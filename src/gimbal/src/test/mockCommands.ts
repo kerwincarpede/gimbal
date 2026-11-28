@@ -5,6 +5,11 @@ import type { AppInfo } from "../app/api";
 /** The Rust commands the page can call, by name, typed by hand from src-tauri/src/. */
 type Commands = {
   app_info: () => AppInfo;
+  fake_update: () => string | null;
+  check_update: () => string | null;
+  install_update: () => null;
+  /** `relaunch()` from @tauri-apps/plugin-process. */
+  "plugin:process|restart": () => null;
 };
 
 /** A Rust command the page can call. */

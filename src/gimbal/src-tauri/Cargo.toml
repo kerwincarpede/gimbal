@@ -23,6 +23,10 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The in-app updater, which installs Stable releases.
+tauri-plugin-updater = "2"
+# Restarts Gimbal once an update is installed.
+tauri-plugin-process = "2"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

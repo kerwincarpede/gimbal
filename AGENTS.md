@@ -6,7 +6,7 @@ Gimbal is a Tauri 2 desktop app for managing workspaces and profiles on Windows,
 
 - **Every merge to `main` ships.** Nothing lands with a failing check. Merge only what is ready for users.
 - **Three platforms, every time.** Code must build and behave on Windows, macOS and Linux (X11 and Wayland). Platform code sits behind `#[cfg(...)]` with a fallback for the others.
-- **Nothing leaves the computer silently.** Gimbal makes no network requests today. No analytics, no telemetry, no cloud account. Any new network request is added to this rule in the same PR.
+- **Nothing leaves the computer silently.** Gimbal's only network request is the startup update check, which reads `latest.json` from the latest GitHub release. No analytics, no telemetry, no cloud account. Any new network request is added to this rule in the same PR.
 - **Never touch the signing setup.** Leave the updater key, the macOS certificate and their secrets alone, and never regenerate them. Losing them strands every installed copy. The secrets live in the `release` environment, with backups in `~/.gimbal-signing/`.
 - **Keep startup thin.** `lib.rs` `run()` only wires modules together; logic lives in modules with their own tests.
 
@@ -30,6 +30,10 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 `.github/workflows/ci.yml` runs Checks on Linux, the Rust tests on Windows and macOS, and builds the app on four runners. Ordinary PRs link the app without installers; PRs that change packaging inputs (`src-tauri/` outside `src/` and `tests/`, `.github/scripts/`, the workflows, package files) build and upload installers. Force packaging with `gh workflow run ci.yml --ref <branch> -f package=true`. See [docs/development.md](docs/development.md#ci).
 
+## Releases
+
+Every non-docs merge to `main` runs `.github/workflows/release.yml`, which publishes a signed Edge pre-release with `latest.json`; Edge builds are installed by hand. `.github/workflows/promote.yml` makes a chosen Edge release Stable in the `stable` environment. Installed copies check for a Stable update at startup and ask before installing it. The signing secrets live in the `release` environment, with backups in `~/.gimbal-signing/`. See [docs/development.md](docs/development.md#releases).
+
 ## Read before you start
 
 Load only what the task touches.
@@ -41,3 +45,4 @@ Load only what the task touches.
 | Writing UI text, docs or a PR title | [docs/standards/writing.md](docs/standards/writing.md) |
 | Branching, committing or opening a PR | [docs/standards/pull-requests.md](docs/standards/pull-requests.md) |
 | Setting up or running the app | [docs/development.md](docs/development.md) |
+| Changing releases, promotion, signing or updates | [docs/development.md](docs/development.md#releases) |

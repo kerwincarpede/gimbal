@@ -6,6 +6,7 @@
   --accent: #1f7a8c;
   --highlight: #c98a16;
   --border: #dbe3e6;
+  --shadow: 0 6px 24px rgb(19 35 45 / 14%);
 
   color-scheme: light dark;
   font-family: "Instrument Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -25,6 +26,7 @@
     --accent: #5cc8d7;
     --highlight: #f2b84b;
     --border: #253842;
+    --shadow: 0 6px 24px rgb(0 0 0 / 45%);
   }
 }
 
@@ -98,4 +100,62 @@ body {
   color: var(--text-muted);
   font-size: 0.8rem;
   text-align: center;
+}
+
+.update-prompt {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  left: 1rem;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem 1rem;
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 0.75rem 1rem;
+  box-shadow: var(--shadow);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--surface);
+}
+
+.update-prompt p {
+  margin: 0;
+}
+
+.update-prompt .update-error {
+  flex-basis: 100%;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.update-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.update-actions button {
+  padding: 0.4rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.update-actions button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.update-actions button:disabled {
+  cursor: default;
+  opacity: 0.6;
 }

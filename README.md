@@ -16,3 +16,15 @@ Switch between work, personal, and project-focused environments with a single ke
 - **Simple App Startup Commands:** Declaratively launch and position applications as part of any profile
 - **Browser Tab Group Launching:** Open Chrome and Microsoft Edge URLs directly into named tab groups
 - **Instant Profile Switching:** Switch profiles via keyboard shortcuts—rearranging already-open apps and launching missing ones
+
+## Install
+
+Gimbal is in early development: the app opens a placeholder window while workspace features are built.
+
+Download the installer for your platform from the [latest release](https://github.com/kerwincarpede/gimbal/releases/latest): `.msi` or `-setup.exe` for Windows, `_aarch64.dmg` for macOS (Apple silicon only), and `.AppImage`, `.deb` or `.rpm` for Linux. The installers are not signed with a paid certificate, so Windows SmartScreen and macOS Gatekeeper warn on first launch.
+
+Installed copies check for a new Stable release at startup and ask before installing it. Every merge to `main` is also published as an Edge pre-release on the [releases page](https://github.com/kerwincarpede/gimbal/releases); install those by hand to try changes early.
+
+## Development
+
+See [docs/development.md](docs/development.md) for building, checks, CI and releases.
