@@ -1,0 +1,38 @@
+# AGENTS.md
+
+Gimbal is a Tauri 2 desktop app for managing workspaces and profiles on Windows, macOS and Linux: a Rust backend in `src/gimbal/src-tauri/` and a React + TypeScript frontend in `src/gimbal/src/`. The root is an npm workspace with the one lockfile.
+
+## Rules that are never broken
+
+- **Every merge to `main` ships.** Nothing lands with a failing check. Merge only what is ready for users.
+- **Three platforms, every time.** Code must build and behave on Windows, macOS and Linux (X11 and Wayland). Platform code sits behind `#[cfg(...)]` with a fallback for the others.
+- **Nothing leaves the computer silently.** Gimbal makes no network requests today. No analytics, no telemetry, no cloud account. Any new network request is added to this rule in the same PR.
+- **Never touch the signing setup.** Leave the updater key, the macOS certificate and their secrets alone, and never regenerate them. Losing them strands every installed copy. The secrets live in the `release` environment, with backups in `~/.gimbal-signing/`.
+- **Keep startup thin.** `lib.rs` `run()` only wires modules together; logic lives in modules with their own tests.
+
+## Checks
+
+Run these before you push:
+
+```sh
+npm ci                                   # repository root
+cd src/gimbal
+npm run lint && npm run test:coverage && npm run build
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+`npm run test:coverage` fails below 90% of lines or 83% of branches.
+
+## Read before you start
+
+Load only what the task touches.
+
+| When you are... | Read |
+| --- | --- |
+| Changing Rust in `src-tauri/` | [docs/standards/rust.md](docs/standards/rust.md) |
+| Changing the frontend in `src/gimbal/src/` | [docs/standards/frontend.md](docs/standards/frontend.md) |
+| Writing UI text, docs or a PR title | [docs/standards/writing.md](docs/standards/writing.md) |
+| Branching, committing or opening a PR | [docs/standards/pull-requests.md](docs/standards/pull-requests.md) |
+| Setting up or running the app | [docs/development.md](docs/development.md) |
