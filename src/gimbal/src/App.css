@@ -56,17 +56,21 @@ body {
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  padding: 2rem 1rem;
+  /* Sizes below scale with the window's height, reaching their full size at
+     640px tall, so the content and footer fit the 360px minimum unscrolled. */
+  padding: clamp(0.75rem, 5vh, 2rem) 1rem;
   text-align: center;
 }
 
 .mark {
-  margin-bottom: 0.5rem;
+  width: clamp(56px, 15vh, 96px);
+  height: auto;
+  margin-bottom: clamp(0.25rem, 1.25vh, 0.5rem);
 }
 
 .welcome h1 {
   margin: 0;
-  font-size: 2.25rem;
+  font-size: clamp(1.75rem, 5.625vh, 2.25rem);
   font-weight: 650;
   letter-spacing: -0.01em;
 }
@@ -74,11 +78,11 @@ body {
 .tagline {
   margin: 0;
   color: var(--text-muted);
-  font-size: 1.1rem;
+  font-size: clamp(1rem, 2.75vh, 1.1rem);
 }
 
 .note {
-  margin: 1rem 0 0;
+  margin: clamp(0.5rem, 2.5vh, 1rem) 0 0;
   padding: 0.5rem 1rem;
   border: 1px solid var(--border);
   border-radius: 999px;
