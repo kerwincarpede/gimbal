@@ -140,7 +140,7 @@ gh workflow run release.yml -f bump=minor  # force patch, minor or major
 gh run watch                               # follow it
 ```
 
-A release runs only from `main`, and refuses a commit that is already released.
+A release runs only from `main`, and refuses a commit that is already released. The **Protect release tags** ruleset lets publishing a draft create a `v*` tag, but no one can update or delete one afterwards.
 
 ### Versions
 
@@ -152,7 +152,7 @@ Versions come from published `v*` tags and from drafts that reserve versions for
 | `feat:` | minor |
 | anything else | patch |
 
-The first release takes the version in `src/gimbal/src-tauri/tauri.conf.json`. CI stamps the reserved version into `tauri.conf.json` before building, so no version field is bumped by hand.
+The first release, made while main has no `v*` tag or draft, takes the version in `src/gimbal/src-tauri/tauri.conf.json` (0.1.0), however many commits came before it. CI stamps the reserved version into `tauri.conf.json` before building, so no version field is bumped by hand.
 
 A failed run leaves a hidden draft that keeps its version. Retrying that commit with `auto` replaces the draft and keeps the version; other commits never take it. Each release is named by its version, for example `0.2.1` for the tag `v0.2.1`, and its notes open with a one-line **Edge build** paragraph.
 
@@ -167,7 +167,7 @@ gh workflow run promote.yml                  # the newest Edge release
 gh workflow run promote.yml -f version=0.2.1 # a chosen one
 ```
 
-It runs in the `stable` environment, which only `main` may deploy to. Once the repository is public, add the owner as the environment's required reviewer so each promotion waits for approval. [`.github/scripts/promote.py`](../.github/scripts/promote.py) picks the newest `v*` pre-release when no version is given, and refuses a draft or any version not newer than the current Stable release. [`.github/scripts/check_manifest.py`](../.github/scripts/check_manifest.py) checks that the release's `latest.json` has the right version and a signed HTTPS package for every platform. The workflow then drops the **Edge build** line from the notes and marks the release as the latest and no longer a pre-release.
+It runs in the `stable` environment, which only `main` may deploy to, and waits there until the owner approves it. [`.github/scripts/promote.py`](../.github/scripts/promote.py) picks the newest `v*` pre-release when no version is given, and refuses a draft or any version not newer than the current Stable release. [`.github/scripts/check_manifest.py`](../.github/scripts/check_manifest.py) checks that the release's `latest.json` has the right version and a signed HTTPS package for every platform. The workflow then drops the **Edge build** line from the notes and marks the release as the latest and no longer a pre-release.
 
 ### Updates
 

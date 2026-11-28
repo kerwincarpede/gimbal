@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import App from "./App";
 import { mockCommands, type CommandHandlers } from "./test/mockCommands";
@@ -10,6 +10,11 @@ function backend(handlers: CommandHandlers = {}) {
     check_update: () => null,
     ...handlers,
   });
+}
+
+/** Lets every pending promise, such as the startup update check, settle and render. */
+async function settle() {
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 }
 
 describe("App", () => {
@@ -45,6 +50,7 @@ describe("App", () => {
     const calls = backend();
     render(<App />);
     await waitFor(() => expect(calls.map((call) => call.cmd)).toContain("check_update"));
+    await settle();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -65,6 +71,7 @@ describe("App", () => {
     });
     render(<App />);
     await waitFor(() => expect(calls.map((call) => call.cmd)).toContain("check_update"));
+    await settle();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });

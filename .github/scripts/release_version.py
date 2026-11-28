@@ -59,6 +59,10 @@ def choose(commits, anchors, initial, kind="auto"):
         if kind != "auto":
             raise ValueError("This commit already has a version reservation; retry with auto.")
         return anchors[target]
+    # Before the first tag or draft, the first release is the version in
+    # tauri.conf.json, however many commits main already holds.
+    if not any(commit["sha"] in anchors for commit in commits):
+        return initial
     version = None
     for commit in commits:
         sha = commit["sha"]

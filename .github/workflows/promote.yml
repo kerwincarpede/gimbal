@@ -6,8 +6,7 @@ name: Promote to Stable
 #   Actions → Promote to Stable → Run workflow, or
 #   gh workflow run promote.yml                  # the newest Edge release
 #   gh workflow run promote.yml -f version=0.9.3
-# Only main may deploy to the stable environment. Once the repository is
-# public, add the owner as its required reviewer so the job waits for approval.
+# The job waits in the stable environment until the owner approves it.
 on:
   workflow_dispatch:
     inputs:

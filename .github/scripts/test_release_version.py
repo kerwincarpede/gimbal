@@ -44,6 +44,12 @@ class Versions(unittest.TestCase):
 
     def test_first_release_uses_config_and_dispatch_can_release_docs(self):
         self.assertEqual(choose([commit("one")], {}, (0, 2, 0)), (0, 2, 0))
+        earlier = [commit("init", "chore: initialize", [".gitignore"]),
+                   commit("scaffold", "feat: scaffold the app"),
+                   commit("ci", "ci: check every PR", [".github/workflows/ci.yml"]),
+                   commit("release", "feat!: release builds")]
+        self.assertEqual(choose(earlier, {}, (0, 1, 0)), (0, 1, 0))
+        self.assertEqual(choose(earlier, {}, (0, 1, 0), "minor"), (0, 1, 0))
         self.assertEqual(choose([commit("base"), commit("docs", paths=["README.md"])],
                                 {"base": (1, 2, 3)}, (0, 2, 0), "minor"), (1, 3, 0))
 
