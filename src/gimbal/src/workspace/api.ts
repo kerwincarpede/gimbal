@@ -138,6 +138,9 @@ export interface WorkspaceResults {
   save: WorkspaceSnapshot;
 }
 
+/** Announced when an activation or layout restore starts or ends, from `ACTIVATION_EVENT` in Rust. */
+export const ACTIVATION_EVENT = "workspace://activation";
+
 /** Sends one request to the workspace feature. */
 export function workspace<K extends WorkspaceRequest["kind"]>(
   request: Extract<WorkspaceRequest, { kind: K }>,

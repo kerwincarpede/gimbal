@@ -542,4 +542,19 @@ describe("WorkspacePage", () => {
     expect(await screen.findByText("Layout could not be restored.")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("This command is not trusted yet.");
   });
+
+  it("follows an activation started from a leader menu without starting another", async () => {
+    let progress: Activation | null = null;
+    const { calls } = backend(initial(work), ({ request }) => (request.kind === "activation" ? progress : undefined));
+    render(<WorkspacePage />);
+    await screen.findByRole("button", { name: "Activate Work" });
+    progress = {
+      id: 9, state: "running", profileName: "Work",
+      items: [{ id: "browser", label: "Browser", result: { state: "running" } }],
+    };
+    await act(() => emit("workspace://activation"));
+    expect(await screen.findByRole("button", { name: "Cancel activation" })).toBeInTheDocument();
+    expect(button("Activate Work")).toBeDisabled();
+    expect(calls.some(({ payload }) => (payload && "request" in payload ? (payload.request as WorkspaceRequest).kind : undefined) === "activate")).toBe(false);
+  });
 });

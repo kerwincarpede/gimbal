@@ -142,4 +142,65 @@ describe("Overlay", () => {
       }),
     );
   });
+
+  it("runs a workspace item by its keys alone and shows a refused or partial activation", async () => {
+    const workspaceConfig: LeaderConfig = {
+      ...config,
+      helpMode: "always",
+      items: [{ type: "workspace", key: "w", label: "Work profile", profileId: "work", mode: "activate" }],
+    };
+    let refuse = true;
+    const calls = mockCommands({
+      leader_request: () => {
+        if (refuse) throw new Error("A workspace profile is already activating.");
+        return { id: 2, profileName: "Work", state: "running", items: [] };
+      },
+    });
+    render(<Overlay config={workspaceConfig} />);
+    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
+    expect(screen.getByRole("list", { name: "Options" })).toHaveTextContent("Work profile");
+    fireEvent.keyDown(overlay, { key: "w" });
+    expect(await screen.findByRole("status")).toHaveTextContent("already activating");
+    refuse = false;
+    fireEvent.keyDown(overlay, { key: "w" });
+    const runs = calls.filter((call) => call.cmd === "leader_request");
+    // The page never names a profile; the backend resolves the stored item.
+    expect(runs.map((call) => call.payload)).toEqual([
+      { request: { kind: "run", keys: ["w"] } },
+      { request: { kind: "run", keys: ["w"] } },
+    ]);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await emit("leader://error", "Work was not fully activated. 1 of 2 items failed.");
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("not fully activated");
+  });
+
+  it("never runs or navigates from a reopened report until a trigger opens the menu again", async () => {
+    const reportConfig: LeaderConfig = {
+      ...config,
+      helpMode: "always",
+      items: [...config.items, { type: "workspace", key: "w", label: "Work profile", profileId: "work", mode: "activate" }],
+    };
+    const calls = mockCommands({ leader_request: () => null });
+    render(<Overlay config={reportConfig} />);
+    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await emit("leader://error", "Work was not fully activated. It was cancelled.");
+    });
+    expect(screen.queryByRole("list", { name: "Options" })).not.toBeInTheDocument();
+    // Stray typing meant for another app neither runs nor enters a menu.
+    for (const key of ["w", "o", "b", "?"]) fireEvent.keyDown(overlay, { key });
+    const requests = () => calls.filter((call) => call.cmd === "leader_request").map((call) => call.payload);
+    expect(requests()).toEqual([]);
+    expect(screen.getByRole("status")).toHaveTextContent("It was cancelled.");
+    fireEvent.keyDown(overlay, { key: "Escape" });
+    expect(requests()).toEqual([{ request: { kind: "dismiss" } }]);
+    await act(async () => {
+      await emit("leader://activate");
+    });
+    fireEvent.keyDown(overlay, { key: "w" });
+    expect(requests()).toContainEqual({ request: { kind: "run", keys: ["w"] } });
+  });
 });

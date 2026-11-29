@@ -54,7 +54,7 @@ Under **Show options**, choose **After a pause** (with **Pause (ms)** defaulting
 
 Use the menu editor to organise nested menus without editing JSON:
 
-- Choose **Add action** or **Add menu** to add an entry with the next free key.
+- Choose **Add action**, **Add workspace action** or **Add menu** to add an entry with the next free key.
 - Select an entry to change its **Key** and **Label**, reorder it with **↑** and **↓**, **Duplicate** it (creating fresh action IDs), **Delete** it, or **Move to** another submenu (moving or renaming a submenu updates any triggers pointing at it; deleting a submenu is blocked while a trigger still points to it).
 - Choose **Preview** to test key navigation in place. Preview never executes actions.
 
@@ -65,6 +65,19 @@ Each action has a target per platform (**macOS**, **Windows**, **Linux**) under 
 - **URL**: opens a web link or custom URI scheme unchanged.
 - **Command**: runs an argument list or shell script asynchronously off the main thread with optional working folder, environment variables (`NAME=value` per line), timeout (up to 1 hour) and output limit (up to 1 MiB).
 - **Not available**: marks the action as unavailable on that platform without breaking other platforms.
+
+### Workspace actions
+
+A workspace action starts a saved [workspace profile](workspaces.md) from the menu. Choose **Add workspace action**, pick the profile under **Workspace profile**, and choose what happens under **When chosen**:
+
+- **Activate the profile**: the same as **Activate** on the workspace page. Gimbal opens or reuses the profile's items and restores its layout.
+- **Restore its layout only**: the same as **Restore layout**. Gimbal moves windows that are already open and launches nothing. The picker marks profiles with no display layout as **(no layout)**, and **Save** stays disabled until you choose one with a layout or switch to **Activate the profile**. A profile with a layout only for another platform can be saved, but restoring it on this computer is refused, and the editor says so.
+
+The action stores only the profile's ID, so renaming the profile keeps it working. The label follows the profile you pick until you change it.
+
+When you choose the action, the overlay closes before anything launches, so focus goes back to the window you were in. Progress, **Cancel activation** and item-level results show in the workspace section of the main window, exactly as for an activation started there. Only one activation or restore runs at a time: choosing the action while one is running shows **A workspace profile is already activating.** in the overlay and starts nothing.
+
+If an item fails, is unavailable on this platform or is skipped after cancellation, or the layout is only partly restored or cannot be restored here (on Wayland without a compositor command, for example), the overlay opens again, centred, with a summary, however quickly the run ends. A window that was not found during a restore is reported as not placed, with the reason. The summary only shows the result. Keys typed into it never run or open anything, `Escape` closes it, and it closes by itself if you move to another window. Open the menu again with a trigger to choose another action. A profile that was deleted, damaged or replaced by an import is never swapped for another one. The overlay says it was removed, and the menu editor flags the action and disables **Save** until you choose another profile.
 
 ### Raycast commands
 

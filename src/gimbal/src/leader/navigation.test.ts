@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { unavailableTargets } from "../runtime/types";
-import { breadcrumbs, isModifierKey, itemsAt, menuProblem, step } from "./navigation";
+import { breadcrumbs, isModifierKey, itemLabel, itemsAt, menuProblem, step } from "./navigation";
 import type { MenuItem } from "./types";
 
 const action = (key: string, label = key): MenuItem => ({
@@ -64,5 +64,26 @@ describe("leader navigation", () => {
   it("treats modifier keys as modifiers, not choices", () => {
     for (const key of ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"]) expect(isModifierKey(key)).toBe(true);
     for (const key of ["?", "a", "Escape", "Backspace"]) expect(isModifierKey(key)).toBe(false);
+  });
+
+  it("runs workspace items by key path and checks their profile before saving", () => {
+    const work: MenuItem = { type: "workspace", key: "w", label: "Work", profileId: "work", mode: "activate" };
+    const items: MenuItem[] = [{ type: "submenu", key: "p", label: "Profiles", items: [work] }];
+    expect(step(items, ["p"], "w")).toEqual({ kind: "run", keys: ["p", "w"], label: "Work" });
+    expect(itemLabel(work)).toBe("Work");
+    expect(itemLabel(items[0])).toBe("Profiles …");
+    expect(menuProblem(items)).toBeNull();
+    const profile = { id: "work", name: "Work", items: [] };
+    expect(menuProblem(items, [profile])).toBeNull();
+    expect(menuProblem(items, [{ ...profile, id: "home" }])).toMatch(/Work: its workspace profile was removed/);
+    // Restoring needs a layout somewhere, as the backend's restore check does.
+    const restoring: MenuItem[] = [{ ...work, mode: "restore" }];
+    expect(menuProblem(restoring, [profile])).toMatch(/Work has no display layout to restore/);
+    const placement = { id: "p", itemId: "i", title: "", displayId: "d", rect: { x: 0, y: 0, width: 50, height: 50 } };
+    expect(menuProblem(restoring, [{ ...profile, layouts: [{ platform: "macos", displays: ["d"], placements: [placement] }] }])).toBeNull();
+    expect(menuProblem(restoring, [{ ...profile, layouts: [{ platform: "macos", displays: ["d"], placements: [] }] }])).not.toBeNull();
+    expect(menuProblem(restoring, [{ ...profile, waylandCommand: { mode: "shell", script: "swaymsg", cwd: null, env: [], timeoutMs: 1000, maxOutputBytes: 1024 } }])).toBeNull();
+    expect(menuProblem([{ ...work, profileId: "" }])).toMatch(/choose a workspace profile/);
+    expect(menuProblem([{ ...work, label: " " }])).toMatch(/label/);
   });
 });

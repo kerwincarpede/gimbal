@@ -1,5 +1,6 @@
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
-import { workspace, type Activation, type WorkspaceSnapshot } from "./api";
+import { ACTIVATION_EVENT, workspace, type Activation, type WorkspaceSnapshot } from "./api";
 
 /** Follows the backend's activation or layout restore without owning its lifetime. */
 export function useActivation() {
@@ -7,7 +8,16 @@ export function useActivation() {
   const [busy, setBusy] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
+  // Bumped when a run starts or ends elsewhere, such as from a leader menu.
+  const [announced, setAnnounced] = useState(0);
   const running = activation?.state === "running" || activation?.state === "cancelling";
+
+  useEffect(() => {
+    const stop = listen(ACTIVATION_EVENT, () => setAnnounced((count) => count + 1));
+    return () => {
+      void stop.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, []);
 
   useEffect(() => {
     if (busy) return;
@@ -34,7 +44,7 @@ export function useActivation() {
       current = false;
       clearTimeout(timer);
     };
-  }, [busy, running]);
+  }, [busy, running, announced]);
 
   const send = async (request: Parameters<typeof workspace<"activate" | "restore" | "cancel">>[0]) => {
     setBusy(true);

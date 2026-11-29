@@ -2,13 +2,14 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Settings from "../app/Settings";
 import { CONFIG_CHANGED_EVENT, runtime } from "../runtime/api";
-import type { ConfigSnapshot } from "../runtime/types";
+import type { ConfigSnapshot, Platform } from "../runtime/types";
 import { leader, TRIGGER_STATUS_EVENT } from "./api";
 import MenuEditor from "./MenuEditor";
 import { menuProblem } from "./navigation";
 import Setup from "./Setup";
 import { leaderConfigOf } from "./config";
 import type { LeaderConfig, LeaderStatus } from "./types";
+import { workspace, type Profile } from "../workspace/api";
 import { triggerProblem } from "./triggers";
 import "./leader.css";
 
@@ -22,7 +23,33 @@ export default function LeaderPage() {
   const [editorVersion, setEditorVersion] = useState(0);
   const [changedOutside, setChangedOutside] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [profiles, setProfiles] = useState<Profile[] | null>(null);
+  const [hostPlatform, setHostPlatform] = useState<Platform | null>(null);
   const revisionRef = useRef<string | null>(null);
+
+  // Workspace actions store only a profile ID; the names and the check for
+  // removed profiles come from the workspace feature's own reading.
+  const reloadProfiles = useCallback(() => {
+    workspace({ kind: "load" })
+      .then((next) => setProfiles(next.config.profiles))
+      .catch(() => setProfiles(null));
+  }, []);
+
+  useEffect(() => {
+    runtime({ kind: "platform" })
+      .then((next) => setHostPlatform(next ?? null))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    reloadProfiles();
+    const stop = listen(CONFIG_CHANGED_EVENT, reloadProfiles);
+    window.addEventListener("focus", reloadProfiles);
+    return () => {
+      window.removeEventListener("focus", reloadProfiles);
+      void stop.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, [reloadProfiles]);
 
   const adopt = useCallback((next: ConfigSnapshot, defaultTrigger: LeaderStatus["defaultTrigger"]) => {
     revisionRef.current = next.revision;
@@ -109,7 +136,7 @@ export default function LeaderPage() {
     <div className="leader-page">
       <fieldset className="leader-editing" disabled={saving}>
       {status && <Setup key={`setup-${editorVersion}`} status={status} config={config} onChange={edit} />}
-      <MenuEditor key={`menu-${editorVersion}`} config={config} onChange={edit} />
+      <MenuEditor key={`menu-${editorVersion}`} config={config} profiles={profiles} hostPlatform={hostPlatform} onChange={edit} />
       <label>
         Show options
         <select value={config.helpMode} onChange={(e) => edit({ ...config, helpMode: e.target.value as LeaderConfig["helpMode"] })}>
@@ -125,7 +152,7 @@ export default function LeaderPage() {
         </label>
       )}
       <div className="menu-row">
-        <button type="button" className="cta" disabled={!dirty || changedOutside || menuProblem(config.items) !== null || triggerProblem(config.triggers, config.items) !== null} onClick={() => save(config)}>
+        <button type="button" className="cta" disabled={!dirty || changedOutside || menuProblem(config.items, profiles ?? undefined) !== null || triggerProblem(config.triggers, config.items) !== null} onClick={() => save(config)}>
           Save
         </button>
       </div>

@@ -65,6 +65,28 @@ pub struct LeaderState {
     /// Serialises save, import/watch refresh and recording without holding the
     /// binding lock while the shortcut plugin calls into the main thread.
     update: Mutex<()>,
+    /// When the overlay last reopened to report a result, if it has not
+    /// opened as a menu since.
+    reported: Mutex<Option<Instant>>,
+}
+
+/// How long a reopened report ignores losing focus. Hiding the menu before
+/// a run, or a click on Gimbal's own window during it, can deliver a focus
+/// change after the report is shown; without this the report closes at once.
+pub const REPORT_GRACE: Duration = Duration::from_millis(1000);
+
+/// Whether a focus loss at `now` belongs to the report shown at `reported`
+/// rather than to the user clicking away from it.
+fn within_grace(reported: Option<Instant>, now: Instant) -> bool {
+    reported.is_some_and(|shown| now.saturating_duration_since(shown) < REPORT_GRACE)
+}
+
+/// The overlay lost focus: close the menu, unless a report has just opened.
+pub fn on_blur<R: Runtime>(app: &AppHandle<R>) {
+    let reported = *lock(&app.state::<LeaderState>().reported);
+    if !within_grace(reported, Instant::now()) {
+        dismiss(app);
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -159,21 +181,33 @@ fn present_menu<R: Runtime>(app: &AppHandle<R>, mut live: Activation, path: &[St
         && model::menu_at(&live.config.items, path).is_some()
     {
         live.path = path.to_vec();
+        *lock(&app.state::<LeaderState>().reported) = None;
         app.state::<LeaderState>().native.menu(true);
         let _ = overlay.emit(ACTIVATE_EVENT, live);
         present(&overlay);
     }
 }
 
+/// Whether the overlay has been shown in this process. The first showing
+/// is centred by its `center` setting in `tauri.conf.json`; centring it
+/// ourselves then can run before GTK knows its size and put its corner at
+/// the screen centre.
+static PRESENTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Shows the overlay and gives it keyboard focus, the first time in a new
-/// process as well as every later one.
+/// process as well as every later one. Later showings are centred again,
+/// since the window manager may place a re-mapped window where it likes.
 fn present<R: Runtime>(overlay: &WebviewWindow<R>) {
+    let recentre = PRESENTED.swap(true, std::sync::atomic::Ordering::SeqCst);
     #[cfg(target_os = "linux")]
     {
         // The overlay is created unfocused so startup never takes focus,
         // which on GTK leaves it unable to take focus until it is first
         // drawn: the first activation would map it without focus.
         let _ = overlay.set_focusable(true);
+        if recentre {
+            let _ = overlay.center();
+        }
         let _ = overlay.show();
         // Showing is queued on GTK, and focusing a window that is not yet
         // shown does nothing, so focus once it is.
@@ -185,12 +219,18 @@ fn present<R: Runtime>(overlay: &WebviewWindow<R>) {
                 Duration::from_millis(10),
             );
             if shown {
+                if recentre {
+                    let _ = window.center();
+                }
                 let _ = window.set_focus();
             }
         });
     }
     #[cfg(not(target_os = "linux"))]
     {
+        if recentre {
+            let _ = overlay.center();
+        }
         let _ = overlay.show();
         let _ = overlay.set_focus();
     }
@@ -495,11 +535,45 @@ fn record<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<(), String> {
 }
 
 /// Shows an action's failure where the user is looking: in the overlay.
+///
+/// A result can arrive while the menu's own hide is still queued, so the
+/// report waits for that hide, then ignores the focus loss it may still
+/// deliver for [`REPORT_GRACE`]. If it has no focus when the grace ends, it
+/// closes rather than taking focus back. Off the caller's thread, which may
+/// be an async worker.
 fn show_error<R: Runtime>(app: &AppHandle<R>, message: &str) {
-    if let Some(overlay) = app.get_webview_window(OVERLAY) {
+    let Some(overlay) = app.get_webview_window(OVERLAY) else {
+        return;
+    };
+    let app = app.clone();
+    let message = message.to_owned();
+    std::thread::spawn(move || {
+        wait_for(
+            || !overlay.is_visible().unwrap_or(false),
+            Duration::from_millis(500),
+            Duration::from_millis(10),
+        );
+        *lock(&app.state::<LeaderState>().reported) = Some(Instant::now());
+        let _ = overlay.emit(ERROR_EVENT, &message);
         present(&overlay);
-        let _ = overlay.emit(ERROR_EVENT, message);
-    }
+        std::thread::sleep(REPORT_GRACE);
+        let still_reporting = lock(&app.state::<LeaderState>().reported).is_some();
+        if still_reporting
+            && closes_after_grace(
+                overlay.is_visible().unwrap_or(false),
+                overlay.is_focused().unwrap_or(false),
+            )
+        {
+            dismiss(&app);
+        }
+    });
+}
+
+/// Whether a report still showing when its grace ends should close. One
+/// without focus closes: the user moved to another window, on purpose or
+/// because the report never got focus, and Gimbal never takes focus back.
+fn closes_after_grace(visible: bool, focused: bool) -> bool {
+    visible && !focused
 }
 
 /// Native and shortcut availability, mirrored by `LeaderStatus` in `src/leader/types.ts`.
@@ -600,6 +674,34 @@ fn command_failure(outcome: &RunOutcome) -> Option<String> {
     }
 }
 
+/// Starts a workspace profile through the workspace feature's own path, so
+/// a leader gets the same progress, cancellation, duplicate-run guard and
+/// layout results as the workspace page. A refusal (removed profile, run
+/// already active, no layout to restore) comes back while the overlay is
+/// open; otherwise the overlay closes before anything launches, so focus
+/// returns to the window the user was in, and a partial result reopens it
+/// with the reason.
+async fn run_workspace(
+    app: &AppHandle,
+    profile_id: &str,
+    mode: model::WorkspaceMode,
+) -> Result<Value, String> {
+    let overlay = app.clone();
+    let report = app.clone();
+    crate::workspace::run_saved(
+        app,
+        profile_id,
+        mode == model::WorkspaceMode::Restore,
+        move || dismiss(&overlay),
+        move |shortfall| {
+            if let Some(message) = shortfall {
+                show_error(&report, &message);
+            }
+        },
+    )
+    .await
+}
+
 /// Handles one [`LeaderRequest`].
 #[tauri::command]
 pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Value, String> {
@@ -628,9 +730,13 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
                 return Err("The leader menu changed. Reopen it before running an action.".into());
             }
             let config = live.config;
-            let action = model::find_action(&config.items, &keys)
-                .cloned()
-                .ok_or("That key does not lead to an action.")?;
+            let action = match model::find_leaf(&config.items, &keys).cloned() {
+                Some(MenuItem::Action { action, .. }) => *action,
+                Some(MenuItem::Workspace {
+                    profile_id, mode, ..
+                }) => return run_workspace(&app, &profile_id, mode).await,
+                _ => return Err("That key does not lead to an action.".into()),
+            };
             // Refusals are shown while the overlay is still open.
             let trust = app.state::<RuntimeState>().trust();
             runtime::executor::preflight(&action, Platform::current(), &trust)
@@ -905,6 +1011,88 @@ mod tests {
         let mut edited = command;
         edited.timeout_ms = 2000;
         assert!(!trust.is_trusted(&edited));
+    }
+
+    #[test]
+    fn a_trigger_reaches_a_stored_workspace_item_after_export_and_import() {
+        use crate::runtime::config::ConfigStore;
+
+        let config = LeaderConfig {
+            triggers: Some(vec![LeaderTrigger {
+                key: "Tab".into(),
+                mode: model::TriggerMode::Hold,
+                path: vec!["p".into()],
+                hold_ms: 300,
+            }]),
+            items: vec![MenuItem::Submenu {
+                key: "p".into(),
+                label: "Profiles".into(),
+                items: vec![MenuItem::Workspace {
+                    key: "w".into(),
+                    label: "Work".into(),
+                    profile_id: "work".into(),
+                    mode: model::WorkspaceMode::Restore,
+                }],
+            }],
+            ..LeaderConfig::default()
+        };
+        assert!(model::validate(&config.items).is_ok());
+        assert!(config.validate_triggers().is_ok());
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path().to_path_buf());
+        let first = store.load().unwrap();
+        store
+            .save_namespace(
+                "leader",
+                serde_json::to_value(&config).unwrap(),
+                &first.revision,
+            )
+            .unwrap();
+        let export = dir.path().join("export.json");
+        store.export(&export).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let imported = ConfigStore::new(other.path().to_path_buf());
+        let base = imported.load().unwrap().revision;
+        imported.import(&export, &base).unwrap();
+        let parsed =
+            read_config(imported.load().unwrap().document.namespaces.get("leader")).unwrap();
+
+        // The trigger's menu path plus one key reaches the item, which
+        // carries only the stored profile ID for the workspace feature.
+        let trigger = &parsed.bindings()[0];
+        let keys = [trigger.path.clone(), vec!["w".to_string()]].concat();
+        assert!(matches!(
+            model::find_leaf(&parsed.items, &keys),
+            Some(MenuItem::Workspace { profile_id, mode: model::WorkspaceMode::Restore, .. })
+                if profile_id == "work"
+        ));
+        assert!(model::find_action(&parsed.items, &keys).is_none());
+    }
+
+    #[test]
+    fn a_report_ignores_focus_loss_only_briefly_and_menus_never_do() {
+        let now = Instant::now();
+        assert!(!within_grace(None, now));
+        assert!(within_grace(Some(now), now));
+        assert!(within_grace(
+            Some(now),
+            now + REPORT_GRACE - Duration::from_millis(1)
+        ));
+        assert!(!within_grace(Some(now), now + REPORT_GRACE));
+        // A clock that reads earlier than the report still counts as within.
+        assert!(within_grace(Some(now + Duration::from_millis(5)), now));
+    }
+
+    #[test]
+    fn a_report_left_without_focus_closes_and_never_refocuses() {
+        // The user clicked back into another app during the grace: close.
+        assert!(closes_after_grace(true, false));
+        // Still focused: the user is reading it, so it stays.
+        assert!(!closes_after_grace(true, true));
+        // Already closed by Escape or a later blur: nothing to do.
+        assert!(!closes_after_grace(false, false));
+        assert!(!closes_after_grace(false, true));
     }
 
     #[test]

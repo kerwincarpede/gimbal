@@ -30,7 +30,12 @@ export function isBelow(path: string[], submenu: string[]): boolean {
 
 /** Copies a branch with fresh IDs for all actions below it. */
 export function duplicateItem(item: MenuItem): MenuItem {
-  return item.type === "action"
-    ? { ...item, action: { ...item.action, id: newActionId() } }
-    : { ...item, items: item.items.map(duplicateItem) };
+  switch (item.type) {
+    case "action":
+      return { ...item, action: { ...item.action, id: newActionId() } };
+    case "workspace":
+      return { ...item };
+    case "submenu":
+      return { ...item, items: item.items.map(duplicateItem) };
+  }
 }

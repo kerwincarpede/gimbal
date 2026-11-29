@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { RunOutcome } from "../runtime/types";
+import type { Activation as WorkspaceActivation } from "../workspace/api";
 import type { LeaderConfig, LeaderStatus, MenuItem } from "./types";
 
 /** Mirrors `LeaderRequest` in src-tauri/src/leader/mod.rs. */
@@ -18,7 +19,8 @@ export interface LeaderResults {
   validate: null;
   saveConfig: { revision: string };
   recordTrigger: null;
-  run: RunOutcome;
+  /** A portable action's outcome, or a workspace item's reserved progress. */
+  run: RunOutcome | WorkspaceActivation;
   dismiss: null;
   activate: null;
 }
