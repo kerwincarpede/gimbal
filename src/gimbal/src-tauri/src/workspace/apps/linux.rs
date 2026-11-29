@@ -41,6 +41,19 @@ pub(super) fn is_running(id: &str) -> bool {
     })
 }
 
+pub(in crate::workspace) fn owns_pid(id: &str, pid: u32) -> bool {
+    let session = env::var("XDG_SESSION_ID").ok();
+    let display = env::var("DISPLAY").ok();
+    let desktop = Desktop {
+        session: session.as_deref(),
+        display: display.as_deref(),
+        wayland: None,
+    };
+    fs::read(format!("/proc/{pid}/environ"))
+        .ok()
+        .is_some_and(|bytes| matches_process(&bytes, &pid.to_string(), desktop, id))
+}
+
 fn dbus_matches(
     entry: &KeyFile,
     id: &str,

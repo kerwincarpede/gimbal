@@ -2,6 +2,7 @@
 
 mod activation;
 mod apps;
+mod layout;
 mod profiles;
 
 use std::sync::LazyLock;
@@ -14,11 +15,16 @@ use crate::runtime::{
     RuntimeState, action::Platform, announce_change, config::ConfigStore, executor::SystemLauncher,
 };
 
-use activation::{Activations, ItemResult, execute_action};
-use profiles::WorkspaceConfig;
+use activation::{
+    ActivationMode, Activations, ItemResult, check_restore, execute_action, finalize_layout,
+    plan_layout, restore_existing_item, restore_item_placements, restore_items,
+};
+use layout::Desktop;
+use profiles::{Profile, WorkspaceConfig};
 
 const MOVED: &str =
     "The configuration folder changed. Reload workspace profiles before continuing.";
+const CANCELLED: &str = "Activation was cancelled.";
 
 static ACTIVATIONS: LazyLock<Activations> = LazyLock::new(Activations::default);
 
@@ -36,8 +42,16 @@ pub enum WorkspaceRequest {
     Status,
     /// Reads profiles from the current configuration.
     Load,
+    /// Reads connected displays and native placement capability for this session.
+    Displays,
     /// Starts the selected saved profile, if the page still shows the current configuration.
     Activate {
+        profile_id: String,
+        folder: String,
+        based_on: String,
+    },
+    /// Restores saved window placements for existing windows without launching apps or commands.
+    Restore {
         profile_id: String,
         folder: String,
         based_on: String,
@@ -54,7 +68,7 @@ pub enum WorkspaceRequest {
     },
 }
 
-/// Handles one workspace request, with configuration I/O on a blocking worker.
+/// Handles one workspace request, with configuration and desktop I/O on a blocking worker.
 #[tauri::command]
 pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Result<Value, String> {
     match request {
@@ -66,61 +80,134 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
             ensure_folder(&app.state::<RuntimeState>().store(), &snapshot.folder)?;
             Ok(json!(snapshot))
         }
+        WorkspaceRequest::Displays => {
+            let handle = app.clone();
+            let displays = blocking(move || Ok(layout::inspect(&handle))).await?;
+            Ok(json!(displays))
+        }
         WorkspaceRequest::Activate {
             profile_id,
             folder,
             based_on,
         } => {
-            let handle = app.clone();
-            let requested_folder = folder.clone();
-            let profile = blocking(move || {
-                in_current_folder(
-                    || handle.state::<RuntimeState>().store(),
-                    &folder,
-                    |store| {
-                        let snapshot = profiles::load(store)?;
-                        if snapshot.revision != based_on {
-                            return Err(
-                                "The configuration changed. Reload the profiles before activating."
-                                    .into(),
-                            );
-                        }
-                        if let Some(error) = snapshot.profile_errors.get(&profile_id) {
-                            return Err(error.clone());
-                        }
-                        snapshot
-                            .config
-                            .profiles
-                            .into_iter()
-                            .find(|profile| profile.id == profile_id)
-                            .ok_or_else(|| "This workspace profile could not be found.".into())
-                    },
-                )
-            })
-            .await?;
-            ensure_folder(&app.state::<RuntimeState>().store(), &requested_folder)?;
+            let profile = load_profile(&app, profile_id, folder.clone(), based_on).await?;
             let progress = ACTIVATIONS.start(&profile)?;
             // Keep the job alive if the page reloads, and check the folder and
-            // command trust before handing off each item.
+            // command trust before handing off each item or placement.
             drop(tauri::async_runtime::spawn_blocking(move || {
-                let mut requested_apps = Vec::new();
-                ACTIVATIONS.execute(profile, |item| {
-                    let state = app.state::<RuntimeState>();
-                    let trust = state.trust();
-                    if let Err(reason) = ensure_folder(&state.store(), &requested_folder) {
-                        return ItemResult::Failed { reason };
-                    }
-                    execute_action(
-                        item,
-                        Platform::current(),
-                        &trust,
-                        &SystemLauncher,
-                        apps::is_running,
-                        || ensure_folder(&state.store(), &requested_folder),
-                        &mut requested_apps,
-                    )
+                let platform = Platform::current();
+                let wayland = layout::wayland();
+                let plan = plan_layout(&profile, platform, wayland, || {
+                    let desktop = Desktop::open(&app)?;
+                    desktop.check_access()?;
+                    let displays = desktop.displays()?;
+                    Ok((desktop, displays))
                 });
+                let mut requested_apps = Vec::new();
+                let check = || {
+                    if ACTIVATIONS.cancelling() {
+                        return Err(CANCELLED.into());
+                    }
+                    ensure_folder(&app.state::<RuntimeState>().store(), &folder)
+                };
+                ACTIVATIONS.execute_with_layout(
+                    &profile.items,
+                    |item| {
+                        let state = app.state::<RuntimeState>();
+                        let trust = state.trust();
+                        if let Err(reason) = ensure_folder(&state.store(), &folder) {
+                            return (ItemResult::Failed { reason }, Vec::new());
+                        }
+                        let result = execute_action(
+                            item,
+                            platform,
+                            &trust,
+                            &SystemLauncher,
+                            apps::is_running,
+                            || ensure_folder(&state.store(), &folder),
+                            &mut requested_apps,
+                        );
+                        let placements =
+                            restore_item_placements(&plan, item, platform, &result, true, check);
+                        (result, placements)
+                    },
+                    |cancelled, collected| {
+                        let state = app.state::<RuntimeState>();
+                        let trust = state.trust();
+                        finalize_layout(
+                            &plan,
+                            collected,
+                            cancelled,
+                            ActivationMode::Activate,
+                            &trust,
+                            || ensure_folder(&state.store(), &folder),
+                        )
+                    },
+                );
             }));
+            Ok(json!(progress))
+        }
+        WorkspaceRequest::Restore {
+            profile_id,
+            folder,
+            based_on,
+        } => {
+            let profile = load_profile(&app, profile_id, folder.clone(), based_on).await?;
+            let platform = Platform::current();
+            let wayland = layout::wayland();
+            check_restore(&profile, platform, wayland)?;
+            // The restore lists only items placed in the selected display
+            // setup, which is known once the worker has read the displays.
+            let (reserved, mut started) = tauri::async_runtime::channel(1);
+            drop(tauri::async_runtime::spawn_blocking(move || {
+                let plan = plan_layout(&profile, platform, wayland, || {
+                    let desktop = Desktop::open(&app)?;
+                    desktop.check_access()?;
+                    let displays = desktop.displays()?;
+                    Ok((desktop, displays))
+                });
+                let items = restore_items(&profile, platform, &plan);
+                let progress = ACTIVATIONS.start_restore(&profile, &items);
+                let ready = progress.is_ok();
+                // Run a reserved restore even if the page stopped waiting, so
+                // it finishes and releases the reservation.
+                let _ = reserved.blocking_send(progress);
+                if !ready {
+                    return;
+                }
+                let check = || {
+                    if ACTIVATIONS.cancelling() {
+                        return Err(CANCELLED.into());
+                    }
+                    ensure_folder(&app.state::<RuntimeState>().store(), &folder)
+                };
+                ACTIVATIONS.execute_with_layout(
+                    &items,
+                    |item| {
+                        let state = app.state::<RuntimeState>();
+                        if let Err(reason) = ensure_folder(&state.store(), &folder) {
+                            return (ItemResult::Failed { reason }, Vec::new());
+                        }
+                        restore_existing_item(&plan, item, platform, check)
+                    },
+                    |cancelled, collected| {
+                        let state = app.state::<RuntimeState>();
+                        let trust = state.trust();
+                        finalize_layout(
+                            &plan,
+                            collected,
+                            cancelled,
+                            ActivationMode::Restore,
+                            &trust,
+                            || ensure_folder(&state.store(), &folder),
+                        )
+                    },
+                );
+            }));
+            let progress = started
+                .recv()
+                .await
+                .ok_or("The layout restore stopped before it started.")??;
             Ok(json!(progress))
         }
         WorkspaceRequest::Activation => Ok(json!(ACTIVATIONS.current())),
@@ -144,6 +231,42 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
             Ok(json!(snapshot))
         }
     }
+}
+
+async fn load_profile(
+    app: &AppHandle,
+    profile_id: String,
+    folder: String,
+    based_on: String,
+) -> Result<Profile, String> {
+    let handle = app.clone();
+    let requested_folder = folder.clone();
+    let profile = blocking(move || {
+        in_current_folder(
+            || handle.state::<RuntimeState>().store(),
+            &folder,
+            |store| {
+                let snapshot = profiles::load(store)?;
+                if snapshot.revision != based_on {
+                    return Err(
+                        "The configuration changed. Reload the profiles before activating.".into(),
+                    );
+                }
+                if let Some(error) = snapshot.profile_errors.get(&profile_id) {
+                    return Err(error.clone());
+                }
+                snapshot
+                    .config
+                    .profiles
+                    .into_iter()
+                    .find(|profile| profile.id == profile_id)
+                    .ok_or_else(|| "This workspace profile could not be found.".into())
+            },
+        )
+    })
+    .await?;
+    ensure_folder(&app.state::<RuntimeState>().store(), &requested_folder)?;
+    Ok(profile)
 }
 
 fn ensure_folder(store: &ConfigStore, folder: &str) -> Result<(), String> {

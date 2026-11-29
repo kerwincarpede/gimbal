@@ -3,9 +3,9 @@
 use crate::runtime::action::AppId;
 
 #[cfg(target_os = "linux")]
-mod linux;
+pub(in crate::workspace) mod linux;
 #[cfg(target_os = "windows")]
-mod windows;
+pub(in crate::workspace) mod windows;
 
 pub(super) fn is_running(app: &AppId) -> bool {
     match app {

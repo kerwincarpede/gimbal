@@ -72,7 +72,7 @@ fn session_of(pid: u32) -> Option<u32> {
     Some(session)
 }
 
-fn process_matches(pid: u32, app: &AppId, buffer: &mut [u16]) -> bool {
+pub(in crate::workspace) fn process_matches(pid: u32, app: &AppId, buffer: &mut [u16]) -> bool {
     // SAFETY: The PID comes from an enumerated process. Processes which
     // exited in the meantime or deny access are skipped.
     let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
