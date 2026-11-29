@@ -61,6 +61,14 @@ pub fn xdg_trigger(shortcut: &str) -> String {
 /// bound again.
 static WANTED: Mutex<Option<String>> = Mutex::new(None);
 
+/// The open portal session, closed before another is bound.
+#[cfg(target_os = "linux")]
+static SESSION: Mutex<
+    Option<
+        std::sync::Arc<ashpd::desktop::Session<ashpd::desktop::global_shortcuts::GlobalShortcuts>>,
+    >,
+> = Mutex::new(None);
+
 /// The running binding, stopped when the shortcut changes.
 #[cfg(target_os = "linux")]
 static TASK: Mutex<Option<tauri::async_runtime::JoinHandle<()>>> = Mutex::new(None);
@@ -93,9 +101,15 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, shortcut: Option<String>) {
             old.abort();
         }
         set_status(PortalStatus::NotUsed);
-        let Some(shortcut) = shortcut else { return };
         let app = app.clone();
         *task = Some(tauri::async_runtime::spawn(async move {
+            // Dropping a session does not end it, so the old binding is
+            // closed first; otherwise its shortcut stays taken until exit.
+            let old = SESSION.lock().unwrap_or_else(|p| p.into_inner()).take();
+            if let Some(old) = old {
+                let _ = old.close().await;
+            }
+            let Some(shortcut) = shortcut else { return };
             if let Err(error) = bind(&app, &shortcut).await {
                 set_status(PortalStatus::Unavailable { reason: error });
             }
@@ -113,10 +127,19 @@ async fn bind<R: Runtime>(app: &AppHandle<R>, shortcut: &str) -> Result<(), Stri
 
     let text = |e: ashpd::Error| e.to_string();
     let portal = GlobalShortcuts::new().await.map_err(text)?;
-    let session = portal
-        .create_session(CreateSessionOptions::default())
-        .await
-        .map_err(text)?;
+    let session = std::sync::Arc::new(
+        portal
+            .create_session(CreateSessionOptions::default())
+            .await
+            .map_err(text)?,
+    );
+    // Kept at once, so a rebind can close it even while binding.
+    *SESSION.lock().unwrap_or_else(|p| p.into_inner()) = Some(session.clone());
+    // The session's object path; activations from any other session on
+    // ashpd's shared connection are ignored.
+    let path = serde_json::to_value(&*session)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from));
     let trigger = xdg_trigger(shortcut);
     let root = NewShortcut::new("leader-root", "Open the Gimbal leader menu")
         .preferred_trigger(trigger.as_str());
@@ -129,16 +152,39 @@ async fn bind<R: Runtime>(app: &AppHandle<R>, shortcut: &str) -> Result<(), Stri
     set_status(PortalStatus::Bound);
     let mut activated = portal.receive_activated().await.map_err(text)?;
     while let Some(event) = activated.next().await {
-        if event.shortcut_id() == "leader-root" {
+        if accepts(&event, path.as_deref()) {
             super::activate(app);
         }
     }
     Ok(())
 }
 
+/// Whether an activation is the root shortcut of the current session.
+#[cfg(target_os = "linux")]
+fn accepts(event: &ashpd::desktop::global_shortcuts::Activated, session: Option<&str>) -> bool {
+    event.shortcut_id() == "leader-root" && is_current(event.session_handle().as_str(), session)
+}
+
+/// Whether `handle` names the current session. Unknown when the session's
+/// path could not be read; the old session is closed either way.
+pub fn is_current(handle: &str, session: Option<&str>) -> bool {
+    session.is_none_or(|path| path == handle)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_current_session_s_activations_count() {
+        let current = "/org/freedesktop/portal/desktop/session/1_2/gimbal2";
+        assert!(is_current(current, Some(current)));
+        assert!(!is_current(
+            "/org/freedesktop/portal/desktop/session/1_2/gimbal1",
+            Some(current)
+        ));
+        assert!(is_current(current, None));
+    }
 
     #[test]
     fn shortcuts_become_xdg_triggers() {
