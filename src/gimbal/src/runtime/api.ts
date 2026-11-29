@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { BackgroundStatus, CommandSpec, ConfigSnapshot, Platform } from "./types";
+import type { BackgroundStatus, CommandSpec, ConfigSnapshot, PermissionName, Permissions, Platform } from "./types";
 
 /**
  * Mirrors `RuntimeRequest` in src-tauri/src/runtime/mod.rs. Add a variant on
@@ -19,7 +19,12 @@ export type RuntimeRequest =
   | { kind: "startAtLogin" }
   | { kind: "setStartAtLogin"; enabled: boolean }
   | { kind: "quit" }
-  | { kind: "background" };
+  | { kind: "background" }
+  | { kind: "pickFolder" }
+  | { kind: "revealFolder" }
+  | { kind: "firstRun" }
+  | { kind: "permissions" }
+  | { kind: "openPermission"; which: PermissionName };
 
 /** What each runtime request returns. */
 export interface RuntimeResults {
@@ -36,6 +41,11 @@ export interface RuntimeResults {
   setStartAtLogin: boolean;
   quit: null;
   background: BackgroundStatus;
+  pickFolder: string | null;
+  revealFolder: null;
+  firstRun: boolean;
+  permissions: Permissions;
+  openPermission: null;
 }
 
 /** Announced with `{ revision }` when the configuration is replaced; from `CONFIG_CHANGED_EVENT` in Rust. */

@@ -1,9 +1,17 @@
 import type { KeyboardEvent } from "react";
-import { itemsAt } from "./navigation";
-import type { LeaderTrigger, MenuItem, TriggerMode } from "./types";
+import { keyLabel } from "../app/keys";
+import { seconds } from "../app/format";
+import type { Platform } from "../runtime/types";
+import type { Profile } from "../workspace/api";
+import { menuProblem } from "./navigation";
+import { DEFAULT_HOLD_MS, type Leader, type MenuItem, type Trigger, type TriggerMode } from "./types";
 
 export const NATIVE_KEYS = /^(Tab|Space|MetaRight|F([1-9]|1[0-2]))$/;
 const MODIFIERS = /^(Shift|Control|Alt|Meta)(Left|Right)$/;
+
+/** The hold slider's range and the fader for hints, in milliseconds. */
+export const HOLD_RANGE = { min: 100, max: 1000, step: 50 } as const;
+export const HINT_RANGE = { min: 500, max: 5000, step: 100 } as const;
 
 /** The physical key names shared by the shortcut and native backends. */
 export function recordedKey(event: KeyboardEvent, mode: TriggerMode): string | null {
@@ -21,47 +29,140 @@ export function recordedKey(event: KeyboardEvent, mode: TriggerMode): string | n
   return [...modifiers.filter(Boolean), event.code].join("+");
 }
 
-/** A readable key label for recorded physical keys and old shortcut names. */
-export function triggerLabel(key: string): string {
-  return key.replace(/^MetaRight$/, "Right Command").replace(/\bKey([A-Z])\b|\bDigit([0-9])\b/g, "$1$2");
+/** "Tap Right ⌘", "Hold Tab", "⌃⌥Space": how a trigger is pressed. */
+export function triggerPhrase(trigger: Trigger, platform: Platform): string {
+  if (!trigger.key) return "No key yet";
+  const label = keyLabel(trigger.key, platform);
+  if (trigger.mode === "tap") return `Tap ${label}`;
+  if (trigger.mode === "hold") return `Hold ${label}`;
+  return label;
 }
 
-export interface MenuDestination {
-  path: string[];
-  label: string;
+/** "Tap", "Hold 0.3 s" or "Shortcut", for a leader's row. */
+export function modeWord(trigger: Trigger): string {
+  if (trigger.mode === "tap") return "Tap";
+  if (trigger.mode === "hold") return `Hold ${seconds(trigger.holdMs)}`;
+  return "Shortcut";
 }
 
-/** All submenu destinations, with breadcrumbs distinguishing identical labels. */
-export function destinations(items: MenuItem[], path: string[] = [], label = "Root"): MenuDestination[] {
+/** The plain line under each way a leader opens. */
+export const MODE_HELP: Record<TriggerMode, string> = {
+  tap: "Press and release the key on its own. Used with other keys, it types as normal.",
+  hold: "Hold the key to open the menu. A short press still types it.",
+  shortcut: "A key combination. Works on every desktop, including Wayland.",
+};
+
+/** Every item in a menu tree, submenus included. */
+export function countItems(items: MenuItem[]): number {
+  return items.reduce((total, item) => total + 1 + (item.type === "submenu" ? countItems(item.items) : 0), 0);
+}
+
+/** "Tap · 14 items" or "Hold 0.3 s · empty". */
+export function leaderSummary(leader: Leader): string {
+  const count = countItems(leader.items);
+  return `${modeWord(leader.trigger)} · ${count ? `${count} item${count === 1 ? "" : "s"}` : "empty"}`;
+}
+
+/** Normalises spellings so `Ctrl+Option+K` and `Control+Alt+KeyK` match. */
+function identity(key: string): string {
+  const aliases: Record<string, string> = { ctrl: "control", option: "alt", cmd: "super", command: "super", meta: "super" };
+  return key
+    .replace(/\bKey([A-Z])\b|\bDigit([0-9])\b/g, "$1$2")
+    .toLowerCase()
+    .split("+")
+    .map((part) => aliases[part] ?? part)
+    .sort()
+    .join("+");
+}
+
+/** The leaders whose key another leader uses too. */
+export function conflicts(leaders: Leader[]): Set<string> {
+  const byKey = new Map<string, string[]>();
+  for (const leader of leaders) {
+    if (!leader.trigger.key) continue;
+    const key = identity(leader.trigger.key);
+    byKey.set(key, [...(byKey.get(key) ?? []), leader.id]);
+  }
+  return new Set([...byKey.values()].filter((ids) => ids.length > 1).flat());
+}
+
+/** Why one leader's key cannot be used, or null. Mirrors `validate` in leader/model.rs. */
+export function triggerProblem(trigger: Trigger, platform: Platform): string | null {
+  if (!trigger.key) return null;
+  const parts = identity(trigger.key).split("+");
+  if (parts.some((part) => ["escape", "esc", "backspace", "?"].includes(part))) {
+    return `${keyLabel(trigger.key, platform)} is kept for closing and going back in menus.`;
+  }
+  if (trigger.mode !== "shortcut" && !NATIVE_KEYS.test(trigger.key)) {
+    return "Tap and Hold work with Tab, Space, F1 to F12 and Right ⌘. Choose Shortcut for other keys.";
+  }
+  if (trigger.mode === "hold" && (!Number.isInteger(trigger.holdMs) || trigger.holdMs < 1 || trigger.holdMs > 5000)) {
+    return "Set how long to hold between 0.1 s and 1 s.";
+  }
+  return null;
+}
+
+/**
+ * Why the leaders cannot be saved, or null: a missing name, two leaders on
+ * one key, a key they cannot use, or a menu problem.
+ */
+export function leadersProblem(leaders: Leader[], platform: Platform, profiles?: readonly Profile[]): string | null {
+  const ids = new Set<string>();
+  for (const leader of leaders) {
+    if (!leader.id || ids.has(leader.id)) return "Each leader needs its own ID.";
+    ids.add(leader.id);
+    if (!leader.name.trim()) return "Name each leader.";
+    const trigger = triggerProblem(leader.trigger, platform);
+    if (trigger) return `${leader.name}: ${trigger}`;
+    const menu = menuProblem(leader.items, profiles);
+    if (menu) return `${leader.name}: ${menu}`;
+  }
+  const clash = leaders.find((leader) => conflicts(leaders).has(leader.id));
+  if (clash) return `Two leaders use ${keyLabel(clash.trigger.key, platform)}. Give one of them another key.`;
+  return null;
+}
+
+/** A key path from a leader to a workspace item. */
+export interface WorkspacePath {
+  leader: Leader;
+  keys: string[];
+  mode: "activate" | "restore";
+}
+
+/** Every key path that launches or rearranges `profileId`. */
+export function workspacePaths(leaders: Leader[], profileId: string): WorkspacePath[] {
+  const found: WorkspacePath[] = [];
+  const walk = (leader: Leader, items: MenuItem[], keys: string[]) => {
+    for (const item of items) {
+      if (item.type === "workspace" && item.profileId === profileId) found.push({ leader, keys: [...keys, item.key], mode: item.mode });
+      if (item.type === "submenu") walk(leader, item.items, [...keys, item.key]);
+    }
+  };
+  for (const leader of leaders) walk(leader, leader.items, []);
+  return found;
+}
+
+/** Every menu in a leader, as a path and its breadcrumb label. */
+export function menusOf(items: MenuItem[], path: string[] = [], label = "Top of the menu"): { path: string[]; label: string }[] {
   return [
     { path, label },
     ...items.flatMap((item) => item.type === "submenu"
-      ? destinations(item.items, [...path, item.key], `${label} › ${item.label}`)
+      ? menusOf(item.items, [...path, item.key], path.length ? `${label} › ${item.label}` : item.label)
       : []),
   ];
 }
 
-function identity(key: string): string {
-  const aliases: Record<string, string> = { ctrl: "control", option: "alt", cmd: "super", command: "super" };
-  return triggerLabel(key).toLowerCase().split("+").map((part) => aliases[part] ?? part).sort().join("+");
+/** The first letter of `name` no item at this level uses, else the first free letter. */
+export function suggestKey(name: string, taken: Iterable<string>): string | null {
+  const used = new Set(taken);
+  return [...name.toLowerCase().replace(/[^a-z0-9]/g, ""), ..."abcdefghijklmnopqrstuvwxyz0123456789"].find((key) => !used.has(key)) ?? null;
 }
 
-/** Incomplete, duplicate and stale bindings are reported before saving. */
-export function triggerProblem(triggers: LeaderTrigger[], items: MenuItem[]): string | null {
-  const seen = new Set<string>();
-  for (const trigger of triggers) {
-    if (!trigger.key) return "Record a key for each leader.";
-    const key = identity(trigger.key);
-    if (key.split("+").some((part) => ["escape", "esc", "backspace", "?"].includes(part))) {
-      return `${triggerLabel(trigger.key)} is reserved for menu navigation.`;
-    }
-    if (seen.has(key)) return `Two triggers use ${triggerLabel(trigger.key)}.`;
-    seen.add(key);
-    if (trigger.mode !== "shortcut" && !NATIVE_KEYS.test(trigger.key)) return "Record a supported key for tap or hold.";
-    if (trigger.mode === "hold" && (!Number.isInteger(trigger.holdMs) || trigger.holdMs < 1 || trigger.holdMs > 5000)) {
-      return "Set the hold threshold between 1 ms and 5000 ms.";
-    }
-    if (!itemsAt(items, trigger.path)) return `The menu for ${triggerLabel(trigger.key)} could not be found.`;
-  }
-  return null;
+/** Leaders that suit this computer, in the order they are offered. */
+export function suggestedTriggers(platform: Platform, native: boolean, shortcuts: string[]): Trigger[] {
+  const nativeOnes: Trigger[] = platform === "macos"
+    ? [{ key: "MetaRight", mode: "tap", holdMs: DEFAULT_HOLD_MS }, { key: "Space", mode: "hold", holdMs: DEFAULT_HOLD_MS }, { key: "F12", mode: "tap", holdMs: DEFAULT_HOLD_MS }]
+    : [{ key: "Space", mode: "hold", holdMs: DEFAULT_HOLD_MS }, { key: "F12", mode: "tap", holdMs: DEFAULT_HOLD_MS }];
+  const combos: Trigger[] = shortcuts.slice(0, 3).map((key) => ({ key, mode: "shortcut", holdMs: DEFAULT_HOLD_MS }));
+  return [...(native ? nativeOnes : []), ...combos];
 }

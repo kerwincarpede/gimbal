@@ -1,104 +1,219 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import App from "./App";
-import { mockCommands, type CommandHandlers } from "./test/mockCommands";
+import type { LeaderRequest } from "./leader/api";
+import type { Leader, LeaderConfig } from "./leader/types";
+import type { Platform } from "./runtime/types";
+import { mockCommands, type CommandCall } from "./test/mockCommands";
+import type { WorkspaceSnapshot } from "./workspace/api";
 
-const emptySnapshot = { folder: "/config", revision: "none", document: { version: 1, namespaces: {} }, recoveredFrom: null };
+const MAIN: Leader = {
+  id: "main",
+  name: "Main",
+  trigger: { key: "Control+Alt+Space", mode: "shortcut", holdMs: 300 },
+  helpMode: "delayed",
+  helpDelayMs: 2000,
+  items: [],
+};
 
-function backend(handlers: CommandHandlers = {}) {
+const DEV: Leader = { ...MAIN, id: "dev", name: "Dev", trigger: { key: "F5", mode: "shortcut", holdMs: 300 } };
+
+const WORKSPACES: WorkspaceSnapshot = { folder: "/home/me/.config/gimbal", revision: "w1", recoveredFrom: null, config: { profiles: [] }, profileErrors: {} };
+
+interface Backend {
+  platform?: Platform;
+  firstRun?: boolean;
+  update?: string | null;
+  leaders?: LeaderConfig;
+}
+
+/** A whole backend: an empty set of workspaces and the given leaders. */
+function backend({ platform = "linux", firstRun = false, update = null, leaders = { leaders: [MAIN, DEV] } }: Backend = {}): CommandCall[] {
+  let revision = 1;
   return mockCommands({
-    app_info: () => ({ name: "Gimbal", version: "0.1.0" }),
+    app_info: () => ({ name: "Gimbal", version: "0.4.0" }),
     fake_update: () => null,
-    check_update: () => null,
+    check_update: () => update,
     runtime_request: ({ request }) => {
-      if (request.kind === "platform") return "linux";
-      if (request.kind === "load") return emptySnapshot;
-      if (request.kind === "startAtLogin") return false;
-      if (request.kind === "background") return { tray: true };
-      throw new Error(`unexpected ${request.kind}`);
+      switch (request.kind) {
+        case "platform":
+          return platform;
+        case "firstRun":
+          return firstRun;
+        case "permissions":
+          return { accessibility: "notNeeded", inputMonitoring: "notNeeded" };
+        case "startAtLogin":
+          return false;
+        case "background":
+          return { tray: true };
+        case "revision":
+          return `r${revision}`;
+        default:
+          throw new Error(`Unexpected runtime ${request.kind}`);
+      }
     },
     workspace_request: ({ request }) => {
-      if (request.kind === "load") return { folder: "/config", revision: "none", recoveredFrom: null, config: { profiles: [] }, profileErrors: {} };
-      if (request.kind === "activation") return null;
-      throw new Error(`unexpected ${request.kind}`);
+      switch (request.kind) {
+        case "displays":
+          return { platform, displays: [], wayland: false, unavailable: null };
+        case "load":
+          return WORKSPACES;
+        case "openWindows":
+          return { available: false, reason: "Not here", displays: [], windows: [] };
+        case "activation":
+          return null;
+        default:
+          throw new Error(`Unexpected workspace ${request.kind}`);
+      }
     },
-    leader_request: () => ({ shortcut: null, error: null, suggestions: ["Control+Alt+Space"], nativeInput: false, portal: { state: "notUsed" } }),
-    ...handlers,
+    leader_request: ({ request }) => {
+      switch (request.kind) {
+        case "load":
+          return { config: leaders, revision: `r${revision}`, recoveredFrom: null };
+        case "status":
+          return { error: null, suggestions: [], nativeInput: true, portal: { state: "notUsed" } };
+        case "saveConfig":
+          revision += 1;
+          return { revision: `r${revision}` };
+        case "recordTrigger":
+          return null;
+        default:
+          throw new Error(`Unexpected leader ${request.kind}`);
+      }
+    },
   });
 }
 
-/** Lets every pending promise, such as the startup update check, settle and render. */
-async function settle() {
-  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+function leaderRequests(calls: CommandCall[], kind: LeaderRequest["kind"]): LeaderRequest[] {
+  return calls
+    .filter((call) => call.cmd === "leader_request")
+    .map((call) => (call.payload as { request: LeaderRequest }).request)
+    .filter((request) => request.kind === kind);
+}
+
+function sections() {
+  return screen.getByRole("navigation", { name: "Sections" });
+}
+
+/** Waits until the host platform has arrived, which the gear's title names. */
+async function ready(shortcut: string) {
+  await waitFor(() => expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("title", `Settings (${shortcut})`));
 }
 
 describe("App", () => {
-  it("shows the name, the tagline and the leader setup", async () => {
+  it("opens on Workspaces and moves between the two places", async () => {
     backend();
     render(<App />);
-    expect(screen.getByRole("heading", { name: "Gimbal" })).toBeInTheDocument();
-    expect(screen.getByText("Cross-platform workspace and profile manager")).toBeInTheDocument();
-    expect(await screen.findByRole("region", { name: "Leader menu" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Workspace profiles" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
+    expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
+
+    fireEvent.click(within(sections()).getByRole("button", { name: "Leader Cuts" }));
+    expect(await screen.findByRole("heading", { name: "Leader Cuts" })).toBeInTheDocument();
+    expect(within(sections()).getByRole("button", { name: "Leader Cuts" })).toHaveAttribute("aria-current", "page");
+
+    fireEvent.click(within(sections()).getByRole("button", { name: "Workspaces" }));
+    expect(await screen.findByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
   });
 
-  it("shows the name and version from app_info in the footer", async () => {
-    const calls = backend({ app_info: () => ({ name: "Gimbal", version: "1.2.3" }) });
+  it("shows each saved leader's key in the toolbar and opens that leader in Leader Cuts", async () => {
+    backend();
     render(<App />);
-    const footer = screen.getByRole("contentinfo", { name: "About Gimbal" });
-    await waitFor(() => expect(footer).toHaveTextContent("Gimbal 1.2.3"));
-    expect(calls.map((call) => call.cmd)).toContain("app_info");
+    const group = await screen.findByRole("group", { name: "Your leaders" });
+    expect(within(group).getByRole("button", { name: "Main leader, Ctrl+Alt+Space" })).toHaveTextContent("Ctrl+Alt+Space");
+    fireEvent.click(within(group).getByRole("button", { name: "Dev leader, F5" }));
+    const list = await screen.findByRole("list", { name: "Leaders" });
+    expect(within(list).getByRole("button", { name: /Dev/ })).toHaveAttribute("aria-current", "true");
+    expect(within(list).getByRole("button", { name: /Main/ })).toHaveAttribute("aria-current", "false");
   });
 
-  it("leaves the footer empty when app_info fails", async () => {
-    const calls = backend({
-      app_info: () => {
-        throw new Error("no backend");
-      },
-    });
-    render(<App />);
-    await waitFor(() => expect(calls.map((call) => call.cmd)).toContain("app_info"));
-    expect(screen.getByRole("contentinfo", { name: "About Gimbal" })).toBeEmptyDOMElement();
-    expect(screen.getByRole("heading", { name: "Gimbal" })).toBeInTheDocument();
+  it("marks the window while Leader Cuts has unsaved changes", async () => {
+    backend();
+    const { container } = render(<App />);
+    fireEvent.click(within(sections()).getByRole("button", { name: "Leader Cuts" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add leader" }));
+    expect(container.querySelector(".app")).toHaveClass("dirty");
+    expect(screen.getByRole("region", { name: "Unsaved changes" })).toHaveAttribute("aria-hidden", "false");
   });
 
-  it("checks for an update at startup and offers nothing when up to date", async () => {
-    const calls = backend();
+  it("opens Settings from the gear and closes it", async () => {
+    backend();
     render(<App />);
-    await waitFor(() => expect(calls.map((call) => call.cmd)).toContain("check_update"));
-    await settle();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    expect(within(dialog).getByRole("heading", { name: "General" })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
   });
 
-  it("offers the Stable update it finds, and Not now puts the prompt away", async () => {
-    const calls = backend({ check_update: () => "0.2.0" });
+  it("opens Settings with Ctrl , on Linux", async () => {
+    backend({ platform: "linux" });
     render(<App />);
-    expect(await screen.findByRole("dialog", { name: "Gimbal 0.2.0 is ready. Install and restart?" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(calls.map((call) => call.cmd)).not.toContain("install_update");
+    await ready("Ctrl ,");
+    fireEvent.keyDown(window, { key: ",", metaKey: true });
+    expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
   });
 
-  it("stays silent when the update check fails", async () => {
-    const calls = backend({
-      check_update: () => {
-        throw "Could not check for updates: 404 Not Found";
-      },
-    });
+  it("opens Settings with ⌘ , on macOS, keeping the section already open", async () => {
+    backend({ platform: "macos" });
     render(<App />);
-    await waitFor(() => expect(calls.map((call) => call.cmd)).toContain("check_update"));
-    await settle();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await ready("⌘ ,");
+    fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+    expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: ",", metaKey: true });
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Updates" }));
+    fireEvent.keyDown(window, { key: ",", metaKey: true });
+    expect(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("heading", { name: "Updates" })).toBeInTheDocument();
   });
 
-  it("offers the fake update GIMBAL_FAKE_UPDATE sets, without checking GitHub", async () => {
-    const calls = backend({ fake_update: () => "99.0.0" });
+  it("shows first-run setup instead of the pages, and Skip setup saves the leaders and finishes", async () => {
+    const calls = backend({ firstRun: true });
     render(<App />);
-    expect(await screen.findByRole("dialog", { name: "Gimbal 99.0.0 is ready. Install and restart?" })).toBeInTheDocument();
-    expect(calls.map((call) => call.cmd)).not.toContain("check_update");
-    fireEvent.click(screen.getByRole("button", { name: "Install and restart" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(calls.map((call) => call.cmd)).not.toContain("install_update");
+    expect(await screen.findByRole("heading", { name: "Welcome to Gimbal" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Sections" })).not.toBeInTheDocument();
+    await waitFor(() => expect(leaderRequests(calls, "load")).toHaveLength(1));
+    await waitFor(() => expect(leaderRequests(calls, "status")).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Skip setup" }));
+    expect(await screen.findByRole("navigation", { name: "Sections" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Welcome to Gimbal" })).not.toBeInTheDocument();
+    expect(leaderRequests(calls, "saveConfig").length).toBeGreaterThan(0);
+  });
+
+  it("goes to the page first-run setup ends on", async () => {
+    backend({ firstRun: true });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Get started" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("heading", { name: "Choose your main leader" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Go to workspaces" }));
+    expect(await screen.findByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
+    expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("offers the update the startup check found, and Not now closes the prompt", async () => {
+    backend({ update: "0.5.0" });
+    render(<App />);
+    const prompt = await screen.findByRole("dialog", { name: "Gimbal 0.5.0 is ready. Install and restart?" });
+    fireEvent.click(within(prompt).getByRole("button", { name: "Not now" }));
+    expect(screen.queryByRole("dialog", { name: /Install and restart/ })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Updates" }));
+    expect(screen.getByText("Gimbal 0.5.0 is ready")).toBeInTheDocument();
+  });
+
+  it("offers nothing when Gimbal is up to date", async () => {
+    backend({ update: null });
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Updates" }));
+    expect(await screen.findByText("Up to date")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: /Install and restart/ })).not.toBeInTheDocument();
   });
 });

@@ -1,458 +1,357 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { emit } from "@tauri-apps/api/event";
-import { describe, expect, it } from "vitest";
-import type { RuntimeRequest } from "../runtime/api";
-import type { ConfigSnapshot } from "../runtime/types";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { HostContext, type Host } from "../app/platform";
+import { ToastProvider } from "../app/toasts";
+import { unavailableTargets } from "../runtime/types";
 import { mockCommands } from "../test/mockCommands";
-import type { LeaderRequest } from "./api";
-import LeaderPage from "./LeaderPage";
-import type { LeaderStatus } from "./types";
 import type { Profile } from "../workspace/api";
+import { WorkspacesContext, type Workspaces } from "../workspace/useWorkspaces";
+import LeaderPage, { type LeaderFocus } from "./LeaderPage";
+import type { Leader, LeaderConfig, LeaderStatus, MenuItem } from "./types";
+import { LeadersContext, type Leaders } from "./useLeaders";
 
-const snapshot = (extra: Partial<ConfigSnapshot> = {}): ConfigSnapshot => ({
-  folder: "/config",
-  revision: "r1",
-  document: { version: 1, namespaces: {} },
-  recoveredFrom: null,
-  ...extra,
-});
+const slack: MenuItem = {
+  type: "action",
+  key: "a",
+  action: { id: "slack", label: "Slack", targets: { ...unavailableTargets(), linux: { type: "url", url: "https://slack.com" } } },
+};
+const term: MenuItem = {
+  type: "action",
+  key: "t",
+  action: { id: "term", label: "Terminal", targets: { ...unavailableTargets(), linux: { type: "app", app: { kind: "desktopId", id: "term.desktop" } } } },
+};
+const empty: MenuItem = { type: "submenu", key: "e", label: "Empty", items: [] };
+const tools: MenuItem = { type: "submenu", key: "m", label: "Tools", items: [term, empty] };
+const desk: MenuItem = { type: "workspace", key: "d", label: "Launch Desk", profileId: "desk", mode: "activate" };
 
-const defaultStatus = (extra: Partial<LeaderStatus> = {}): LeaderStatus => ({
-  defaultTrigger: null,
-  error: null,
-  suggestions: ["Control+Alt+Space"],
-  nativeInput: true,
-  nativeError: null,
-  portal: { state: "notUsed" },
-  ...extra,
-});
+const main: Leader = {
+  id: "main",
+  name: "Main",
+  trigger: { key: "Control+Alt+Space", mode: "shortcut", holdMs: 300 },
+  helpMode: "delayed",
+  helpDelayMs: 2000,
+  items: [slack, tools, desk],
+};
+const code: Leader = { ...main, id: "code", name: "Code", trigger: { key: "", mode: "shortcut", holdMs: 300 }, items: [] };
 
-function backend({
-  onRuntime = () => null,
-  onLeader = () => null,
-  first = snapshot(),
-  status = defaultStatus(),
-  profiles,
-}: {
-  onRuntime?: (request: RuntimeRequest) => unknown;
-  onLeader?: (request: LeaderRequest) => unknown;
-  first?: ConfigSnapshot;
-  status?: LeaderStatus;
-  /** Saved workspace profiles; without them, reading profiles fails. */
+const status: LeaderStatus = { error: null, suggestions: [], nativeInput: true, portal: { state: "notUsed" } };
+const deskProfile: Profile = { id: "desk", name: "Desk", items: [] };
+
+interface Options {
+  config?: LeaderConfig | null;
+  focus?: LeaderFocus | null;
   profiles?: Profile[];
-} = {}) {
-  return mockCommands({
-    ...(profiles && {
-      workspace_request: ({ request }) => {
-        if (request.kind !== "load") throw new Error(`Unexpected workspace request ${request.kind}`);
-        return {
-          folder: "/config",
-          revision: first.revision,
-          recoveredFrom: null,
-          profileErrors: {},
-          config: { profiles },
-        };
-      },
-    }),
-    runtime_request: ({ request }) => {
-      const answer = onRuntime(request);
-      if (answer !== null) return answer as never;
-      if (request.kind === "load") return first;
-      if (request.kind === "startAtLogin" || request.kind === "setStartAtLogin") return request.kind === "setStartAtLogin" && request.enabled;
-      if (request.kind === "background") return { tray: false };
-      if (request.kind === "revision") return first.revision;
-      if (request.kind === "isTrusted") return false;
-      if (request.kind === "setTrust") return request.trusted;
-      return null;
-    },
-    leader_request: ({ request }) => {
-      const answer = onLeader(request);
-      if (answer !== null) return answer as never;
-      if (request.kind === "status") return status;
-      if (request.kind === "saveConfig") return { revision: "r2" };
-      return null;
-    },
-  });
+  host?: Host;
 }
 
-const kinds = (calls: ReturnType<typeof backend>) =>
-  calls.map((c) => (c.payload as { request?: { kind: string } } | undefined)?.request?.kind);
+/** Leader Cuts with a draft held in state, as the real store holds it. */
+function show({ config = { leaders: [main, code] }, focus = null, profiles = [deskProfile], host = { platform: "linux", wayland: false } }: Options = {}) {
+  const calls = mockCommands({
+    leader_request: () => null,
+    runtime_request: ({ request }) => {
+      if (request.kind === "permissions") return { accessibility: "allowed", inputMonitoring: "allowed" };
+      throw new Error(`Unexpected ${request.kind}`);
+    },
+  });
+  const edits = vi.fn<(next: LeaderConfig) => void>();
+  const workspaces: Workspaces = { snapshot: null, profiles, error: null, save: { state: "saved" }, change: () => {}, reload: async () => null };
+
+  function Harness() {
+    const [draft, setDraft] = useState(config);
+    const leaders: Leaders = {
+      config: draft,
+      saved: config,
+      status,
+      dirty: !!draft && draft !== config,
+      saving: false,
+      changedOutside: false,
+      error: null,
+      recoveredFrom: null,
+      edit: (next) => {
+        setDraft(next);
+        edits(next);
+      },
+      save: async () => true,
+      discard: () => setDraft(config),
+      reload: () => {},
+    };
+    return (
+      <HostContext.Provider value={host}>
+        <WorkspacesContext.Provider value={workspaces}>
+          <LeadersContext.Provider value={leaders}>
+            <ToastProvider>
+              <LeaderPage focus={focus} />
+            </ToastProvider>
+          </LeadersContext.Provider>
+        </WorkspacesContext.Provider>
+      </HostContext.Provider>
+    );
+  }
+
+  render(<Harness />);
+  /** The leaders as last edited. */
+  const latest = () => edits.mock.lastCall?.[0].leaders ?? [];
+  return { calls, edits, latest };
+}
+
+const map = () => screen.getByRole("group", { name: "Keys in this menu" });
+const tree = () => screen.getByRole("region", { name: "Menu tree" });
+const inspector = () => screen.getByRole("complementary", { name: "Inspector" });
+const crumbs = () => screen.getByRole("navigation", { name: "Menu path" });
+const here = () => within(crumbs()).getByRole("button", { current: "location" });
 
 describe("LeaderPage", () => {
-  it("builds a menu and saves it through leader saveConfig against the loaded revision", async () => {
-    const calls = backend();
-    render(<LeaderPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add menu" }));
-    fireEvent.click(screen.getByRole("button", { name: "Open" }));
-    fireEvent.click(screen.getByRole("button", { name: "Add action" }));
-    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Browser" } });
-    expect(screen.getByRole("navigation", { name: "Breadcrumbs" })).toHaveTextContent("New menu");
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("Saved.")).toBeInTheDocument();
-    const save = calls.find((c) => kinds([c])[0] === "saveConfig");
-    expect(save?.payload).toMatchObject({
-      request: {
-        kind: "saveConfig",
-        basedOn: "r1",
-        config: { items: [{ type: "submenu", items: [{ action: { label: "Browser" } }] }] },
-      },
-    });
+  it("waits for the leaders to load", () => {
+    show({ config: null });
+    expect(screen.getByText("Loading Leader Cuts…")).toBeInTheDocument();
   });
 
-  it("records multiple triggers, adjusts hold threshold, assigns submenu targets and detects conflicts", async () => {
-    const calls = backend();
-    render(<LeaderPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add menu" }));
-    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Work" } });
+  it("starts with no leaders, adds one and fills it from an idea", async () => {
+    const { latest } = show({ config: { leaders: [] }, profiles: [] });
+    expect(screen.getByText("No leaders yet")).toBeInTheDocument();
+    expect(screen.getByText(/such as Ctrl\+Alt\+Space, that opens a menu/)).toBeInTheDocument();
 
-    // Pick a suggested shortcut for trigger 1.
-    fireEvent.click(screen.getByRole("button", { name: "Control+Alt+Space" }));
-    expect(screen.getByRole("button", { name: "Record again (Control+Alt+Space)" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add leader" }));
+    expect(await screen.findByText("Added Leader 1. Name it, record its key, then save.")).toBeInTheDocument();
+    expect(within(inspector()).getByLabelText("Leader name")).toHaveValue("Leader 1");
+    expect(screen.getByRole("heading", { name: "What should Leader 1 do?" })).toBeInTheDocument();
 
-    // Add trigger 2, switch to Hold, record Tab, adjust threshold and assign to Work submenu.
-    fireEvent.click(screen.getByRole("button", { name: "Add trigger" }));
-    const modes = screen.getAllByLabelText("Activation");
-    fireEvent.change(modes[1], { target: { value: "hold" } });
-    expect(screen.getByLabelText("Hold threshold (ms)")).toHaveValue(300);
-    expect(screen.getByText(/short press sends the original key on release/)).toBeInTheDocument();
+    const workspaces = screen.getByRole("button", { name: /^Workspaces/ });
+    expect(workspaces).toBeDisabled();
+    expect(workspaces).toHaveTextContent("Make a workspace first, then give each one a key here.");
 
-    const recordBtn = screen.getByRole("button", { name: "Record a key" });
-    fireEvent.click(recordBtn);
-    await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ payload: { request: { kind: "recordTrigger", enabled: true } } })));
-    const activeBtn = await screen.findByRole("button", { name: /Press a key/ });
-    // Reject unsupported key and MetaRight on non-macOS before accepting Tab.
-    fireEvent.keyDown(activeBtn, { code: "KeyA" });
-    expect(screen.getByText(/Use Tab, Space or F1 through F12/)).toHaveAttribute("role", "alert");
-    fireEvent.keyDown(activeBtn, { code: "MetaRight", metaKey: true });
-    expect(screen.getByText(/On macOS you can also use Right Command/)).toHaveAttribute("role", "alert");
-    fireEvent.keyDown(activeBtn, { code: "Tab" });
-    expect(screen.getByRole("button", { name: "Record again (Tab)" })).toBeInTheDocument();
-
-    // Threshold out of range disables Save; valid value enables it.
-    fireEvent.change(screen.getByLabelText("Hold threshold (ms)"), { target: { value: "0" } });
-    expect(screen.getByRole("alert")).toHaveTextContent("Set the hold threshold between 1 ms and 5000 ms.");
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Hold threshold (ms)"), { target: { value: "450" } });
-
-    const targets = screen.getAllByLabelText("Opens");
-    fireEvent.change(targets[1], { target: { value: JSON.stringify(["a"]) } });
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-
-    // Deleting a submenu targeted by a trigger is blocked until reassigned.
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(/Reassign the triggers/);
-
-    // Renaming the submenu key remaps the trigger path automatically.
-    fireEvent.keyDown(screen.getByLabelText("Key"), { key: "w" });
-    expect(screen.getAllByLabelText("Opens")[1]).toHaveValue(JSON.stringify(["w"]));
-
-    // Duplicate trigger key is flagged and disables Save.
-    fireEvent.click(screen.getByRole("button", { name: "Add trigger" }));
-    fireEvent.click(screen.getByRole("button", { name: "Record a key" }));
-    const thirdBtn = await screen.findByRole("button", { name: /Press a key/ });
-    fireEvent.keyDown(thirdBtn, { code: "Space", ctrlKey: true, altKey: true });
-    expect(screen.getByRole("alert")).toHaveTextContent("Two triggers use Control+Alt+Space.");
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Remove trigger 3" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Links/ }));
+    expect(await screen.findByText("Links filled with 3 keys. Change any of them, then save.")).toBeInTheDocument();
+    expect(latest()[0]).toMatchObject({ name: "Links", items: [{ key: "g" }, { key: "c" }, { key: "m" }] });
+    expect(within(inspector()).getByRole("button", { name: "Key g. Click, then press a new key." })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /What should/ })).not.toBeInTheDocument();
   });
 
-  it("stops recording cleanly on Escape and allows Right Command on macOS", async () => {
-    const macStatus = defaultStatus({
-      defaultTrigger: { key: "MetaRight", mode: "tap", path: [], holdMs: 300 },
-    });
-    const calls = backend({ status: macStatus });
-    render(<LeaderPage />);
-    const btn = await screen.findByRole("button", { name: "Record again (Right Command)" });
-    fireEvent.click(btn);
-    const active = await screen.findByRole("button", { name: /Press a key/ });
-    fireEvent.keyDown(active, { code: "Escape" });
-    await waitFor(() =>
-      expect(calls).toContainEqual(expect.objectContaining({ payload: { request: { kind: "recordTrigger", enabled: false } } })),
-    );
-    // Switch mode to shortcut clears MetaRight so user picks a shortcut key.
-    fireEvent.change(screen.getByLabelText("Activation"), { target: { value: "shortcut" } });
-    expect(screen.getByRole("button", { name: "Record a key" })).toBeInTheDocument();
+  it("offers Right ⌘ as the example leader on macOS", () => {
+    show({ config: { leaders: [] }, host: { platform: "macos", wayland: false } });
+    expect(screen.getByText(/such as Right ⌘, that opens a menu/)).toBeInTheDocument();
   });
 
-  it("shows platform availability and Wayland portal guidance when native capture is unavailable", async () => {
-    backend({
-      status: defaultStatus({
-        nativeInput: false,
-        nativeError: "Wayland does not allow Gimbal to capture key holds.",
-        portal: { state: "unavailable", reason: "your desktop has no shortcuts portal" },
-      }),
-      first: snapshot({
-        document: {
-          version: 1,
-          namespaces: {
-            leader: {
-              triggers: [{ key: "Tab", mode: "hold", path: [], holdMs: 300 }],
-              items: [],
-            },
-          },
-        },
-      }),
-    });
-    render(<LeaderPage />);
-    const section = await screen.findByRole("region", { name: "Leader triggers" });
-    expect(section).toHaveTextContent("Wayland does not allow Gimbal to capture key holds.");
-    expect(section).toHaveTextContent("Set a shortcut to open a menu.");
-    expect(section).toHaveTextContent("gimbal --leader");
-    expect(section).toHaveTextContent("Choose Shortcut to use this leader on this desktop.");
-    expect(screen.getByRole("option", { name: "Tap" })).toBeDisabled();
-    expect(screen.getByRole("option", { name: "Hold" })).toBeDisabled();
+  it("lists the leaders, selects one and fills a named leader without renaming it", async () => {
+    const { latest } = show();
+    const list = screen.getByRole("list", { name: "Leaders" });
+    const mainRow = within(list).getByRole("button", { name: /Main/ });
+    expect(mainRow).toHaveAttribute("aria-current", "true");
+    expect(mainRow).toHaveTextContent("Shortcut · 5 items");
+    const codeRow = within(list).getByRole("button", { name: /Code/ });
+    expect(codeRow).toHaveTextContent("No key yet · empty");
+    expect(codeRow).toHaveTextContent("—");
+
+    fireEvent.click(codeRow);
+    expect(codeRow).toHaveAttribute("aria-current", "true");
+    expect(within(inspector()).getByLabelText("Leader name")).toHaveValue("Code");
+    expect(screen.getByText("Code menu")).toBeInTheDocument();
+
+    // A named leader keeps its name.
+    fireEvent.click(screen.getByRole("button", { name: /^Projects/ }));
+    expect(await screen.findByText("Code filled with 1 key. Change any of them, then save.")).toBeInTheDocument();
+    expect(latest()[1]).toMatchObject({ name: "Code", items: [{ type: "submenu", key: "p", label: "My project" }] });
+    // The first item is selected.
+    expect(within(inspector()).getByRole("button", { name: /^Key p/ })).toBeInTheDocument();
+
+    // The other leader's key on the map switches back.
+    fireEvent.click(within(map()).getByRole("button", { name: /^Main leader/ }));
+    expect(within(inspector()).getByLabelText("Leader name")).toHaveValue("Main");
   });
 
-  it("shows portal pending and bound messages and surfaces backend trigger errors", async () => {
-    backend({
-      status: defaultStatus({
-        nativeInput: false,
-        portal: { state: "pending" },
-        error: "Could not register shortcut.",
-      }),
-    });
-    render(<LeaderPage />);
-    const section = await screen.findByRole("region", { name: "Leader triggers" });
-    expect(section).toHaveTextContent("Approve the shortcuts in your desktop’s prompt.");
-    expect(screen.getByRole("alert")).toHaveTextContent("Could not register shortcut.");
+  it("fills a workspaces idea from the saved workspaces", async () => {
+    const { latest } = show({ config: { leaders: [{ ...main, name: "Leader 2", items: [] }] } });
+    fireEvent.click(screen.getByRole("button", { name: /^Workspaces/ }));
+    expect(await screen.findByText("Workspaces filled with 1 key. Change any of them, then save.")).toBeInTheDocument();
+    expect(latest()[0]).toMatchObject({ name: "Workspaces", items: [{ type: "workspace", key: "d", profileId: "desk" }] });
   });
 
-  it("moves, reorders, duplicates and deletes items, and refuses duplicate keys", async () => {
-    backend();
-    render(<LeaderPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add menu" }));
-    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Apps" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add action" }));
-    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Notes" } });
-    fireEvent.click(screen.getAllByRole("button", { name: "Duplicate" })[1]);
-    fireEvent.click(screen.getByRole("button", { name: "Move c up" }));
-    expect(screen.getAllByRole("listitem")[1]).toHaveTextContent("c");
-
-    // Move duplicated action into the Apps submenu.
-    fireEvent.change(screen.getByLabelText("Move to"), { target: { value: JSON.stringify(["a"]) } });
-    fireEvent.click(screen.getByRole("button", { name: "Move" }));
-    expect(screen.getByRole("navigation", { name: "Breadcrumbs" })).toHaveTextContent("Apps");
-    expect(screen.getAllByRole("listitem")).toHaveLength(1);
-
-    // Go back to root and verify duplicate key refusal.
-    fireEvent.click(screen.getByRole("button", { name: "Root" }));
-    fireEvent.click(screen.getByRole("button", { name: "Notes" }));
-    fireEvent.keyDown(screen.getByLabelText("Key"), { key: "a" });
-    expect(screen.getByRole("alert")).toHaveTextContent("Two items in one menu use a.");
-    fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[1]);
-    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  it("flags two leaders on one key", () => {
+    show({ config: { leaders: [main, { ...code, trigger: main.trigger }] } });
+    expect(screen.getAllByLabelText("Another leader uses the same key")).toHaveLength(2);
   });
 
-  it("offers Raycast deeplink setup and preserves encoded arguments around the shared target editor", async () => {
-    backend();
-    render(<LeaderPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add action" }));
-    expect(screen.getByText(/unavailable on the selected platform/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Use Raycast deeplink" }));
-    expect(screen.getByText(/Raycast handles its own confirmation/)).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("Paste the full Raycast deeplink.");
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("URL"), {
-      target: { value: "raycast://extensions/raycast/emoji-symbols/search?arguments=%7B%22query%22%3A%22hi%22%7D" },
-    });
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  it("adds an item on a free key of the keyboard map", () => {
+    const { latest } = show();
+    fireEvent.click(within(map()).getByRole("button", { name: "Q, free" }));
+    const add = screen.getByRole("menu", { name: "Add on q" });
+    fireEvent.click(within(add).getByRole("menuitem", { name: "Open website" }));
+    expect(screen.queryByRole("menu", { name: "Add on q" })).not.toBeInTheDocument();
+    expect(latest()[0].items).toHaveLength(4);
+    expect(latest()[0].items[3]).toMatchObject({ type: "action", key: "q", action: { label: "Open website", targets: { linux: { type: "url", url: "" } } } });
+    expect(within(map()).getByRole("button", { name: "Q, Website, Open website" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(inspector()).getByLabelText("Label")).toHaveValue("Open website");
   });
 
-  it("previews navigation without running anything", async () => {
-    const calls = backend();
-    render(<LeaderPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add action" }));
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    const preview = screen.getByRole("group", { name: "Preview" });
-    fireEvent.keyDown(preview, { key: "a" });
-    expect(screen.getByText(/Would run New action/)).toBeInTheDocument();
-    fireEvent.keyDown(preview, { key: "Control" });
-    expect(screen.queryByText("Nothing on Control.")).not.toBeInTheDocument();
-    fireEvent.keyDown(preview, { key: "q" });
-    expect(screen.getByText("Nothing on q.")).toBeInTheDocument();
-    expect(kinds(calls)).not.toContain("run");
+  it("selects a typed key, opens a menu and goes back up with ⌫ and the breadcrumbs", () => {
+    show();
+    fireEvent.click(within(map()).getByRole("button", { name: "A, Website, Slack" }));
+    expect(within(inspector()).getByLabelText("Label")).toHaveValue("Slack");
+    expect(within(tree()).getByRole("button", { name: "Slack" })).toHaveAttribute("aria-current", "true");
+
+    fireEvent.doubleClick(within(map()).getByRole("button", { name: "M, Menu, Tools" }));
+    expect(here()).toHaveTextContent("Tools");
+    expect(within(map()).getByRole("button", { name: "T, App, Terminal" })).toBeInTheDocument();
+    expect(within(inspector()).getByLabelText("Label")).toHaveValue("Tools");
+    expect(screen.getByRole("button", { name: "Add to Tools" })).toBeInTheDocument();
+
+    // ⌫ while typing in a field stays put.
+    fireEvent.keyDown(within(inspector()).getByLabelText("Label"), { key: "Backspace" });
+    expect(here()).toHaveTextContent("Tools");
+
+    fireEvent.keyDown(document.body, { key: "Backspace" });
+    expect(here()).toHaveTextContent("Main");
+    expect(within(inspector()).getByLabelText("Leader name")).toHaveValue("Main");
+    // At the top ⌫ does nothing.
+    fireEvent.keyDown(document.body, { key: "Backspace" });
+    expect(here()).toHaveTextContent("Main");
+
+    fireEvent.click(within(tree()).getByRole("button", { name: "Terminal" }));
+    expect(here()).toHaveTextContent("Tools");
+    expect(within(inspector()).getByLabelText("Label")).toHaveValue("Terminal");
+    expect(screen.getByRole("button", { name: "Add to Tools" })).toBeInTheDocument();
+    fireEvent.click(within(crumbs()).getByRole("button", { name: "Main" }));
+    expect(here()).toHaveTextContent("Main");
+    expect(within(inspector()).getByLabelText("Leader name")).toHaveValue("Main");
   });
 
-  it("reports external editing conflicts on save, watch event and focus, and reloads", async () => {
-    backend({
-      onLeader: (request) => {
-        if (request.kind === "saveConfig") throw new Error("The configuration changed outside Gimbal. Reload it before saving.");
-        return null;
-      },
-    });
-    render(<LeaderPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add action" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    const reload = await screen.findByRole("button", { name: "Reload" });
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    fireEvent.click(reload);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Reload" })).not.toBeInTheDocument());
-
-    await act(async () => {
-      await emit("runtime://config-changed", { revision: "r99" });
-    });
-    expect(await screen.findByText(/changed outside Gimbal/)).toBeInTheDocument();
+  it("opens a menu from the item inspector", () => {
+    show();
+    fireEvent.click(within(tree()).getByRole("button", { name: "Tools" }));
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Open menu" }));
+    expect(here()).toHaveTextContent("Tools");
+    // The menu stays selected as you enter it.
+    expect(within(inspector()).getByLabelText("Label")).toHaveValue("Tools");
   });
 
-  it("notices outside edits when the window regains focus", async () => {
-    backend({ onRuntime: (request) => (request.kind === "revision" ? "r9" : null) });
-    render(<LeaderPage />);
-    await screen.findByRole("button", { name: "Add action" });
-    await waitFor(() => {
-      fireEvent.focus(window);
-      expect(screen.getByText(/changed outside Gimbal/)).toBeInTheDocument();
-    });
+  it("opens on a focused item, says when a menu is empty and goes up with ⌫", () => {
+    show({ focus: { leaderId: "main", keys: ["m", "e", "x"] } });
+    expect(here()).toHaveTextContent("Empty");
+    expect(within(inspector()).getByText("Pick a key")).toBeInTheDocument();
+    expect(within(inspector()).getByText("This menu is empty.")).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "Backspace" });
+    expect(here()).toHaveTextContent("Tools");
+    expect(within(inspector()).getByLabelText("Label")).toHaveValue("Empty");
   });
 
-  it("keeps each action's command environment and trust toggle across actions and platform tabs", async () => {
-    const calls = backend();
-    render(<LeaderPage />);
-    const env = () => screen.getByLabelText("Environment, one NAME=value per line");
-    fireEvent.click(await screen.findByRole("button", { name: "Add action" }));
-    fireEvent.change(screen.getByLabelText("Type"), { target: { value: "command" } });
-    fireEvent.change(screen.getByLabelText("Program"), { target: { value: "echo" } });
-    fireEvent.change(env(), { target: { value: "FOO=1" } });
-    const trustBox = screen.getByRole("checkbox", { name: "Trust this command" });
-    expect(trustBox).not.toBeChecked();
-    fireEvent.click(trustBox);
-    await waitFor(() => expect(trustBox).toBeChecked());
-    expect(calls).toContainEqual(
-      expect.objectContaining({ payload: { request: expect.objectContaining({ kind: "setTrust", trusted: true }) } }),
-    );
-
-    fireEvent.click(screen.getByRole("tab", { name: "Linux" }));
-    fireEvent.click(screen.getByRole("button", { name: "Add action" }));
-    expect(screen.getByRole("tab", { name: "Linux" })).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(screen.getByRole("tab", { name: "macOS" }));
-    fireEvent.click(screen.getAllByRole("button", { name: "New action" })[0]);
-    expect(env()).toHaveValue("FOO=1");
+  it("opens on a leader's item from a focus", () => {
+    show({ focus: { leaderId: "main", keys: ["m", "t"] } });
+    expect(here()).toHaveTextContent("Tools");
+    expect(within(inspector()).getByLabelText("Label")).toHaveValue("Terminal");
+    fireEvent.keyDown(document.body, { key: "Backspace" });
+    expect(here()).toHaveTextContent("Main");
+    expect(within(inspector()).getByLabelText("Label")).toHaveValue("Tools");
   });
 
-  it("says when the last good copy was opened", async () => {
-    backend({ first: snapshot({ recoveredFrom: "bad JSON" }) });
-    render(<LeaderPage />);
-    expect(await screen.findByText(/last good copy was opened/)).toBeInTheDocument();
+  it("selects, collapses and reorders the tree", () => {
+    const { latest } = show();
+    fireEvent.click(within(tree()).getByRole("button", { name: "Slack" }));
+    expect(within(inspector()).getByLabelText("Label")).toHaveValue("Slack");
+
+    fireEvent.click(within(tree()).getByRole("button", { name: "Collapse Tools" }));
+    expect(within(tree()).queryByRole("button", { name: "Terminal" })).not.toBeInTheDocument();
+    fireEvent.click(within(tree()).getByRole("button", { name: "Expand Tools" }));
+    expect(within(tree()).getByRole("button", { name: "Terminal" })).toBeInTheDocument();
+
+    // Collapsed menus open again when the map goes into them.
+    fireEvent.click(within(tree()).getByRole("button", { name: "Collapse Tools" }));
+    fireEvent.doubleClick(within(map()).getByRole("button", { name: "M, Menu, Tools" }));
+    expect(within(tree()).getByRole("button", { name: "Terminal" })).toBeInTheDocument();
+    fireEvent.click(within(crumbs()).getByRole("button", { name: "Main" }));
+
+    const grip = within(tree()).getByRole("button", { name: "Move Slack. Use the arrow keys." });
+    fireEvent.keyDown(grip, { key: "ArrowUp" });
+    expect(latest()).toEqual([]);
+    fireEvent.click(within(tree()).getByRole("button", { name: "Slack" }));
+    fireEvent.keyDown(grip, { key: "ArrowDown" });
+    expect(latest()[0].items.map((item) => item.key)).toEqual(["m", "a", "d"]);
+    // The moved item stays selected.
+    expect(within(inspector()).getByLabelText("Label")).toHaveValue("Slack");
+
+    fireEvent.keyDown(within(tree()).getByRole("button", { name: "Move Launch Desk. Use the arrow keys." }), { key: "ArrowUp" });
+    expect(latest()[0].items.map((item) => item.key)).toEqual(["m", "d", "a"]);
+    expect(within(inspector()).getByLabelText("Label")).toHaveValue("Slack");
+
+    fireEvent.click(within(tree()).getByRole("button", { name: "How it opens" }));
+    expect(within(inspector()).getByLabelText("Leader name")).toHaveValue("Main");
   });
 
-  it("wires Settings folder, import, export, Start at login and Quit, and warns before replacing dirty edits", async () => {
-    const imported = snapshot({ revision: "r5" });
-    const calls = backend({
-      onRuntime: (request) => {
-        if (request.kind === "import") return imported;
-        return null;
-      },
-    });
-    render(<LeaderPage />);
-    const box = await screen.findByRole("checkbox", { name: "Start at login" });
-    expect(box).not.toBeChecked();
-    expect(await screen.findByText(/Open Gimbal again/)).toBeInTheDocument();
-    fireEvent.click(box);
-    await waitFor(() => expect(box).toBeChecked());
+  it("adds items from the Add menu at the top and inside a menu", () => {
+    const { latest } = show();
+    const add = () => screen.getByRole("button", { name: /^Add( to .*)?$/ });
+    fireEvent.click(add());
+    expect(add()).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: /^Action/ }), { key: "Escape" });
+    expect(screen.queryByRole("menuitem", { name: /^Action/ })).not.toBeInTheDocument();
 
-    // Editing shows the dirty hint before import/folder replacement.
-    fireEvent.click(screen.getByRole("button", { name: "Add action" }));
-    expect(screen.getByText(/Save your edits before importing/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Choose folder…" }));
-    fireEvent.click(screen.getByRole("button", { name: "Import…" }));
-    fireEvent.click(screen.getByRole("button", { name: "Export…" }));
-    fireEvent.click(screen.getByRole("button", { name: "Quit Gimbal" }));
-    await waitFor(() => expect(kinds(calls)).toEqual(expect.arrayContaining(["chooseFolder", "import", "export", "quit"])));
-    expect(await screen.findByText(/changed outside Gimbal/)).toBeInTheDocument();
+    fireEvent.click(add());
+    fireEvent.mouseDown(screen.getByRole("menuitem", { name: /^Menu/ }));
+    expect(screen.getByRole("menuitem", { name: /^Menu/ })).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("menuitem", { name: /^Menu/ })).not.toBeInTheDocument();
+
+    fireEvent.click(add());
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Menu/ }));
+    expect(latest()[0].items[3]).toEqual({ type: "submenu", key: "b", label: "New menu", items: [] });
+    expect(within(inspector()).getByLabelText("Label")).toHaveValue("New menu");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add to New menu" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Workspace/ }));
+    expect(latest()[0].items[3]).toMatchObject({ key: "b", items: [{ type: "workspace", key: "a", profileId: "", mode: "activate" }] });
+    expect(here()).toHaveTextContent("New menu");
+    expect(within(inspector()).getByLabelText("Workspace")).toHaveValue("");
   });
 
-  const macLayout = {
-    platform: "macos" as const,
-    displays: ["d"],
-    placements: [{ id: "p", itemId: "i", title: "", displayId: "d", rect: { x: 0, y: 0, width: 50, height: 50 } }],
-  };
-
-  it("adds a workspace action by picking a saved profile and saves only its ID", async () => {
-    const calls = backend({
-      profiles: [
-        { id: "work", name: "Work", items: [] },
-        { id: "home", name: "Home", items: [], layouts: [macLayout] },
-      ],
-    });
-    render(<LeaderPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add workspace action" }));
-    const picker = screen.getByLabelText("Workspace profile");
-    await waitFor(() => expect(picker).toBeEnabled());
-    expect(screen.getByRole("alert")).toHaveTextContent("New workspace action: choose a workspace profile.");
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    fireEvent.change(picker, { target: { value: "home" } });
-    // A label that named nothing yet follows the chosen profile.
-    expect(screen.getByLabelText("Label")).toHaveValue("Home");
-    fireEvent.change(screen.getByLabelText("When chosen"), { target: { value: "restore" } });
-    expect(screen.getByText(/Nothing is launched/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("Saved.")).toBeInTheDocument();
-    const save = calls.find((c) => kinds([c])[0] === "saveConfig");
-    expect(save?.payload).toMatchObject({
-      request: { config: { items: [{ type: "workspace", key: "a", label: "Home", profileId: "home", mode: "restore" }] } },
-    });
+  it("says when a menu has no free key", async () => {
+    const keys = [..."abcdefghijklmnopqrstuvwxyz0123456789"];
+    const full: Leader = { ...main, items: keys.map((key) => ({ ...desk, key })) };
+    const { edits } = show({ config: { leaders: [full] } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Action/ }));
+    expect(await screen.findByText("This menu has no free key. Change a key or add a menu.")).toBeInTheDocument();
+    expect(edits).not.toHaveBeenCalled();
   });
 
-  it("flags a workspace action whose profile was removed by an import until another is chosen", async () => {
-    backend({
-      profiles: [{ id: "work", name: "Work", items: [] }],
-      first: snapshot({
-        document: {
-          version: 1,
-          namespaces: {
-            leader: {
-              triggers: [],
-              items: [{ type: "workspace", key: "w", label: "Old", profileId: "gone", mode: "activate" }],
-            },
-          },
-        },
-      }),
-    });
-    render(<LeaderPage />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Old: its workspace profile was removed. Choose another profile.");
-    fireEvent.click(screen.getByRole("button", { name: "Old" }));
-    expect(screen.getByText(/removed or replaced by an import/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Workspace profile")).toHaveValue("");
-    fireEvent.change(screen.getByLabelText("Workspace profile"), { target: { value: "work" } });
-    // A label the user chose stays.
-    expect(screen.getByLabelText("Label")).toHaveValue("Old");
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  it("changes an item's key and deletes items", async () => {
+    const { latest } = show();
+    fireEvent.click(within(tree()).getByRole("button", { name: "Slack" }));
+    fireEvent.click(within(inspector()).getByRole("button", { name: /^Key a/ }));
+    fireEvent.keyDown(within(inspector()).getByRole("button", { name: /^Listening/ }), { key: "z" });
+    expect(latest()[0].items[0]).toMatchObject({ key: "z", action: { label: "Slack" } });
+    expect(within(inspector()).getByRole("button", { name: /^Key z/ })).toBeInTheDocument();
+
+    fireEvent.change(within(inspector()).getByLabelText("Label"), { target: { value: "Chat" } });
+    expect(latest()[0].items[0]).toMatchObject({ key: "z", action: { label: "Chat" } });
+
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("Deleted Chat. Save to keep it deleted.")).toBeInTheDocument();
+    expect(latest()[0].items.map((item) => item.key)).toEqual(["m", "d"]);
+    expect(within(inspector()).getByLabelText("Leader name")).toHaveValue("Main");
+
+    // Deleting inside a menu selects the menu.
+    fireEvent.click(within(tree()).getByRole("button", { name: "Terminal" }));
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Delete" }));
+    expect(latest()[0].items[0]).toMatchObject({ key: "m", items: [{ key: "e" }] });
+    expect(within(inspector()).getByLabelText("Label")).toHaveValue("Tools");
   });
 
-  it("keeps workspace actions editable when profiles cannot be read", async () => {
-    backend();
-    render(<LeaderPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add workspace action" }));
-    expect(screen.getByLabelText("Workspace profile")).toBeDisabled();
-    expect(screen.getByText(/loading or could not be read/)).toBeInTheDocument();
-  });
+  it("renames a leader, lets you try it only while saved, and removes it", async () => {
+    const { calls, latest } = show();
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Try it" }));
+    await waitFor(() => expect(calls).toContainEqual({ cmd: "leader_request", payload: { request: { kind: "open", leaderId: "main" } } }));
 
-  it("flags a restore-only workspace action whose profile has no layout here or anywhere", async () => {
-    backend({
-      onRuntime: (request) => (request.kind === "platform" ? "linux" : null),
-      profiles: [
-        { id: "bare", name: "Bare", items: [] },
-        { id: "mac", name: "Mac desk", items: [], layouts: [macLayout] },
-      ],
-    });
-    render(<LeaderPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add workspace action" }));
-    const picker = screen.getByLabelText("Workspace profile");
-    await waitFor(() => expect(picker).toBeEnabled());
-    fireEvent.change(screen.getByLabelText("When chosen"), { target: { value: "restore" } });
-    expect(screen.getByRole("option", { name: "Bare (no layout)" })).toBeInTheDocument();
-    fireEvent.change(picker, { target: { value: "bare" } });
-    expect(screen.getByText(/Bare has no display layout, so there is nothing to restore/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    fireEvent.change(picker, { target: { value: "mac" } });
-    await waitFor(() =>
-      expect(screen.getByText(/Mac desk has no display layout for Linux, so restoring it on this computer is refused/)).toBeInTheDocument(),
-    );
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    fireEvent.change(within(inspector()).getByLabelText("Leader name"), { target: { value: "Apps" } });
+    expect(latest()[0].name).toBe("Apps");
+    expect(within(screen.getByRole("list", { name: "Leaders" })).getByRole("button", { name: /Apps/ })).toBeInTheDocument();
+    expect(within(inspector()).getByRole("button", { name: "Try it" })).toBeDisabled();
+
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Remove leader" }));
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Remove" }));
+    expect(await screen.findByText("Removed Apps. Save to keep it removed.")).toBeInTheDocument();
+    expect(latest().map((leader) => leader.id)).toEqual(["code"]);
+    expect(within(inspector()).getByLabelText("Leader name")).toHaveValue("Code");
   });
 });

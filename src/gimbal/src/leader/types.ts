@@ -15,27 +15,41 @@ export type MenuItem =
 /** Mirrors `TriggerMode` in src-tauri/src/leader/model.rs. */
 export type TriggerMode = "shortcut" | "tap" | "hold";
 
-/** Mirrors `LeaderTrigger` in src-tauri/src/leader/model.rs. */
-export interface LeaderTrigger {
+/** Mirrors `Trigger` in src-tauri/src/leader/model.rs. An empty key is not recorded yet. */
+export interface Trigger {
   key: string;
   mode: TriggerMode;
-  path: string[];
   holdMs: number;
 }
 
-export const DEFAULT_HOLD_MS = 300;
-
-/** Mirrors `LeaderConfig` in src-tauri/src/leader/model.rs. */
-export interface LeaderConfig {
-  triggers: LeaderTrigger[];
+/** Mirrors `Leader` in src-tauri/src/leader/model.rs: one key and its own menu. */
+export interface Leader {
+  id: string;
+  name: string;
+  trigger: Trigger;
   helpMode: HelpMode;
   helpDelayMs: number;
   items: MenuItem[];
 }
 
-/** Mirrors `Activation` in src-tauri/src/leader/mod.rs. */
+export const DEFAULT_HOLD_MS = 300;
+export const DEFAULT_HELP_DELAY_MS = 2000;
+
+/** Mirrors `LeaderConfig` in src-tauri/src/leader/model.rs. */
+export interface LeaderConfig {
+  leaders: Leader[];
+}
+
+/** Mirrors `Loaded` in src-tauri/src/leader/mod.rs. */
+export interface LoadedConfig {
+  config: LeaderConfig;
+  revision: string;
+  recoveredFrom: string | null;
+}
+
+/** Mirrors `Activation` in src-tauri/src/leader/mod.rs: the leader the overlay opens on. */
 export interface Activation {
-  config: Omit<LeaderConfig, "triggers"> & { triggers?: LeaderTrigger[] };
+  leader: Leader;
   revision: string;
   path: string[];
 }
@@ -45,7 +59,7 @@ export type PortalStatus = { state: "notUsed" } | { state: "pending" } | { state
 
 /** Mirrors `LeaderStatus` in src-tauri/src/leader/mod.rs. */
 export interface LeaderStatus {
-  defaultTrigger?: LeaderTrigger | null;
+  defaultTrigger?: { key: string; mode: TriggerMode; holdMs: number } | null;
   error: string | null;
   suggestions: string[];
   nativeInput: boolean;
@@ -53,7 +67,22 @@ export interface LeaderStatus {
   portal: PortalStatus;
 }
 
-/** A new user's configuration: no shortcut, help after two seconds. */
-export function defaultLeaderConfig(): LeaderConfig {
-  return { triggers: [], helpMode: "delayed", helpDelayMs: 2000, items: [] };
+let counter = 0;
+
+/** A new leader ID, unique within this session and across saved files. */
+export function newLeaderId(): string {
+  counter += 1;
+  return `leader-${Date.now().toString(36)}-${counter}`;
+}
+
+/** A new leader with no key yet and an empty menu. */
+export function newLeader(name: string, trigger: Partial<Trigger> = {}): Leader {
+  return {
+    id: newLeaderId(),
+    name,
+    trigger: { key: "", mode: "shortcut", holdMs: DEFAULT_HOLD_MS, ...trigger },
+    helpMode: "delayed",
+    helpDelayMs: DEFAULT_HELP_DELAY_MS,
+    items: [],
+  };
 }

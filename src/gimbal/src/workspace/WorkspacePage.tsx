@@ -1,319 +1,240 @@
-import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { CONFIG_CHANGED_EVENT, runtime } from "../runtime/api";
-import type { Platform } from "../runtime/types";
-import {
-  workspace,
-  type Displays,
-  type Profile,
-  type WorkspaceConfig,
-  type WorkspaceSnapshot,
-} from "./api";
-import ActivationProgress from "./ActivationProgress";
-import { profileHasLayoutForPlatform } from "./layouts";
-import ProfileEditor from "./ProfileEditor";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Dialog from "../app/Dialog";
+import { Icon } from "../app/icons";
+import { useHost } from "../app/platform";
+import { useToast } from "../app/toast";
+import type { LeaderFocus } from "../leader/LeaderPage";
+import { workspacePaths } from "../leader/triggers";
+import { useLeaders } from "../leader/useLeaders";
+import { workspace, type Displays, type OpenWindows, type Profile } from "./api";
+import Arrange from "./Arrange";
+import { healthOf, needsAttention, useHealthChecks } from "./health";
+import Inspector from "./Inspector";
+import { sameAppIdentity } from "./layouts";
+import NewWorkspace, { type Start } from "./NewWorkspace";
+import Plate from "./Plate";
+import { duplicateProfile, metaLine, plural } from "./profile";
+import { settledCount } from "./run";
 import { useActivation } from "./useActivation";
+import { useWorkspaces } from "./useWorkspaces";
 import "./workspace.css";
 
-interface Edit {
-  base: WorkspaceSnapshot;
-  profile: Profile;
+interface Props {
+  onShowLeader: (focus: LeaderFocus) => void;
+  /** Opens the New workspace dialog at once, as first-run setup asks. */
+  initialStart?: Start | null;
 }
 
-/** The profile library and editor in the main window. */
-export default function WorkspacePage() {
-  const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
-  const [platform, setPlatform] = useState<Platform>("macos");
-  const [displays, setDisplays] = useState<Displays | null>(null);
-  const [edit, setEdit] = useState<Edit | null>(null);
-  const [deleting, setDeleting] = useState<Edit | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+/** Workspaces: the list on the left and the selected workspace's inspector. */
+export default function WorkspacePage({ onShowLeader, initialStart = null }: Props) {
+  const { platform, wayland } = useHost();
+  const { snapshot, profiles, error, save, change, reload } = useWorkspaces();
+  const { config } = useLeaders();
+  const toast = useToast();
   const activation = useActivation();
-  const latestLoad = useRef<Promise<WorkspaceSnapshot | undefined> | undefined>(undefined);
-
-  const reloadDisplays = useCallback(() => {
-    void workspace({ kind: "displays" })
-      .then((next) => setDisplays(next))
-      .catch(() => {});
-  }, []);
-
-  const reload = useCallback(() => {
-    const result: Promise<WorkspaceSnapshot | undefined> = workspace({ kind: "load" }).then(
-      (next) => {
-        if (latestLoad.current !== result) return latestLoad.current;
-        setSnapshot(next);
-        setError(null);
-        return next;
-      },
-      (reason: unknown) => {
-        if (latestLoad.current !== result) return latestLoad.current;
-        setSnapshot(null);
-        setError(String(reason));
-      },
-    );
-    latestLoad.current = result;
-    return result;
-  }, []);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [arrived, setArrived] = useState<string | null>(null);
+  const [creating, setCreating] = useState<Start | null>(initialStart);
+  const [adjusting, setAdjusting] = useState(false);
+  const [displays, setDisplays] = useState<Displays | null>(null);
+  const [trustVersion, setTrustVersion] = useState(0);
+  const [open, setOpen] = useState<OpenWindows | null>(null);
+  const [dismissed, setDismissed] = useState<Set<string>>(new Set());
+  const [hiddenRun, setHiddenRun] = useState<number | null>(null);
+  const allItems = useMemo(() => profiles.flatMap((profile) => profile.items), [profiles]);
+  const checks = useHealthChecks(allItems, platform, trustVersion);
+  const health = useCallback((item: Profile["items"][number]) => healthOf(item, platform, checks.installed, checks.trusted), [platform, checks]);
 
   useEffect(() => {
-    let active = true;
-    void runtime({ kind: "platform" })
-      .then((next) => {
-        if (active) setPlatform(next);
-      })
-      .catch(() => {});
-    void workspace({ kind: "displays" })
-      .then((next) => {
-        if (active) setDisplays(next);
-      })
-      .catch(() => {});
-    void Promise.resolve().then(() => {
-      if (active) void reload();
-    });
-    const stop = listen(CONFIG_CHANGED_EVENT, () => void reload());
-    const focus = () => {
-      void reload();
-      reloadDisplays();
+    const read = () => {
+      workspace({ kind: "displays" }).then(setDisplays).catch(() => {});
+      workspace({ kind: "openWindows" }).then(setOpen).catch(() => setOpen(null));
     };
-    window.addEventListener("focus", focus);
-    return () => {
-      active = false;
-      latestLoad.current = undefined;
-      window.removeEventListener("focus", focus);
-      void stop.then((unlisten) => unlisten()).catch(() => {});
-    };
-  }, [reload, reloadDisplays]);
+    read();
+    window.addEventListener("focus", read);
+    return () => window.removeEventListener("focus", read);
+  }, []);
 
-  const persist = async (config: WorkspaceConfig, base: WorkspaceSnapshot, feedback: string) => {
-    setSaving(true);
-    setMessage(null);
-    setError(null);
-    try {
-      const saved = await workspace({
-        kind: "save",
-        config,
-        folder: base.folder,
-        basedOn: base.revision,
-      });
-      const current = await reload();
-      if (current?.folder !== saved.folder || current.revision !== saved.revision) {
-        setError("The active configuration changed before the save could be confirmed.");
-        return;
-      }
-      setEdit(null);
-      setDeleting(null);
-      setMessage(feedback);
-    } catch (reason) {
-      await reload();
-      setError(String(reason));
-    } finally {
-      setSaving(false);
-    }
+  const current = profiles.find(({ id }) => id === selected) ?? profiles[0] ?? null;
+  const run = activation.activation && activation.activation.id !== hiddenRun ? activation.activation : null;
+  const running = activation.active;
+  const attention = profiles.filter((profile) => profile.items.some((item) => needsAttention(health(item))));
+
+  const profileChange = (next: Profile, options?: { quiet?: boolean }) => change((list) => list.map((profile) => (profile.id === next.id ? next : profile)), options);
+
+  const suggestionFor = (profile: Profile) => {
+    if (!open?.available || !activation.activation || activation.activation.profileName !== profile.name) return null;
+    const missing = open.windows.find((window) => !dismissed.has(`${profile.id}:${window.appName}`)
+      && !profile.items.some((item) => {
+        const target = item.targets[platform];
+        return target.type === "app" && sameAppIdentity(target.app, window.app);
+      }));
+    if (!missing) return null;
+    return {
+      name: missing.appName,
+      add: () => {
+        profileChange({ ...profile, items: [...profile.items, { id: crypto.randomUUID(), label: missing.appName, targets: { windows: { type: "unavailable" }, macos: { type: "unavailable" }, linux: { type: "unavailable" }, [platform]: { type: "app", app: missing.app } } }] });
+        toast(`Added ${missing.appName} to ${profile.name}`);
+      },
+      dismiss: () => setDismissed((before) => new Set(before).add(`${profile.id}:${missing.appName}`)),
+    };
   };
 
-  const base = edit?.base ?? deleting?.base;
-  const stale = !!base && (base.revision !== snapshot?.revision || base.folder !== snapshot?.folder);
-  const profiles = snapshot?.config.profiles ?? [];
-  const saveProfile = () => {
-    if (!edit || stale || saving) return;
-    const profile: Profile = {
-      ...edit.profile,
-      name: edit.profile.name.trim(),
-      layouts: edit.profile.layouts ?? [],
-      waylandCommand: edit.profile.waylandCommand ?? null,
-    };
-    const previous = edit.base.config.profiles;
-    const next = previous.some(({ id }) => id === profile.id)
-      ? previous.map((item) => (item.id === profile.id ? profile : item))
-      : [...previous, profile];
-    void persist({ profiles: next }, edit.base, "Profile saved.");
-  };
-
-  const wayland = displays?.wayland ?? false;
-
-  return (
-    <section className="workspace-page" aria-labelledby="workspace-heading">
-      <div className="workspace-row workspace-heading">
-        <h2 id="workspace-heading">Workspace profiles</h2>
-        <button
-          type="button"
-          disabled={!snapshot || !!edit || !!deleting || saving}
-          onClick={() => {
-            if (snapshot) {
-              setEdit({
-                base: snapshot,
-                profile: { id: crypto.randomUUID(), name: "", items: [], layouts: [], waylandCommand: null },
-              });
-            }
-          }}
-        >
-          New profile
-        </button>
+  if (!snapshot) {
+    return (
+      <div className="loading" role="status">
+        {error ? (
+          <>
+            <p>{error}</p>
+            <button type="button" className="btn" onClick={() => void reload()}>Try again</button>
+          </>
+        ) : "Loading workspaces…"}
       </div>
-      {displays?.unavailable && !edit && (
-        <div className="layout-notice" role="status">
-          <strong>{displays.wayland ? "Wayland session" : "Window placement notice"}</strong>
-          <p>{displays.unavailable}</p>
-        </div>
-      )}
-      {snapshot && profiles.length === 0 && !edit && <p>No profiles yet.</p>}
-      {!snapshot && !error && <p>Loading profiles…</p>}
-      {snapshot?.recoveredFrom && (
-        <p role="status">Opened workspace profiles from the last good configuration.</p>
-      )}
-      <ul className="workspace-list">
-        {profiles.map((profile) => {
-          const profileError =
-            snapshot && Object.prototype.hasOwnProperty.call(snapshot.profileErrors, profile.id)
-              ? snapshot.profileErrors[profile.id]
-              : null;
-          const layoutCount = (profile.layouts ?? []).length;
-          const canRestore = profileHasLayoutForPlatform(profile, platform, wayland);
-          return (
-            <li key={profile.id} className="workspace-card workspace-row">
-              <div>
-                <h3>{profile.name}</h3>
-                {profileError && <p className="field-problem">{profileError}</p>}
-                {!profile.items.length && <p className="workspace-item-status">No items</p>}
-                {(layoutCount > 0 || profile.waylandCommand) && (
-                  <p className="workspace-item-status">
-                    {[
-                      layoutCount > 0 ? `${layoutCount} display layout${layoutCount === 1 ? "" : "s"}` : null,
-                      profile.waylandCommand ? "Wayland command" : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </p>
-                )}
-              </div>
-              <div className="workspace-row">
-                <button
-                  type="button"
-                  className="cta"
-                  aria-label={`Activate ${profile.name}`}
-                  disabled={
-                    !!profileError ||
-                    !profile.items.length ||
-                    activation.active ||
-                    !!edit ||
-                    !!deleting ||
-                    saving
-                  }
-                  onClick={() => {
-                    if (snapshot) void activation.activate(profile.id, snapshot);
-                  }}
-                >
-                  Activate
-                </button>
-                {canRestore && (
-                  <button
-                    type="button"
-                    aria-label={`Restore layout for ${profile.name}`}
-                    disabled={!!profileError || activation.active || !!edit || !!deleting || saving}
-                    onClick={() => {
-                      if (snapshot) void activation.restore(profile.id, snapshot);
-                    }}
-                  >
-                    Restore layout
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-label={`Edit ${profile.name}`}
-                  disabled={!!edit || !!deleting || saving}
-                  onClick={() => {
-                    if (snapshot) setEdit({ base: snapshot, profile });
-                  }}
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Delete ${profile.name}`}
-                  disabled={!!edit || !!deleting || saving}
-                  onClick={() => {
-                    if (snapshot) setDeleting({ base: snapshot, profile });
-                  }}
-                >
-                  Delete
-                </button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      {stale && (
-        <p role="alert">
-          The configuration changed while you were editing. Cancel and reopen the profile to work from
-          the latest copy.
-        </p>
-      )}
-      {edit && (
-        <ProfileEditor
-          profile={edit.profile}
-          platform={platform}
-          displays={displays}
-          onRefreshDisplays={reloadDisplays}
-          duplicateName={profiles.some(
-            ({ id, name }) =>
-              id !== edit.profile.id &&
-              name.trim().toLowerCase() === edit.profile.name.trim().toLowerCase(),
-          )}
-          saving={saving}
-          stale={stale}
-          onChange={(profile) => setEdit({ ...edit, profile })}
-          onSave={saveProfile}
-          onCancel={() => setEdit(null)}
-        />
-      )}
-      {deleting && (
-        <div className="workspace-card">
-          <p>Delete {deleting.profile.name}?</p>
-          <div className="workspace-row">
-            <button
-              type="button"
-              disabled={stale || saving}
-              onClick={() =>
-                void persist(
-                  {
-                    profiles: deleting.base.config.profiles.filter(
-                      ({ id }) => id !== deleting.profile.id,
-                    ),
-                  },
-                  deleting.base,
-                  "Profile deleted.",
-                )
-              }
-            >
-              Delete profile
-            </button>
-            <button type="button" disabled={saving} onClick={() => setDeleting(null)}>
-              Keep profile
-            </button>
+    );
+  }
+
+  const dialog = creating && (
+    <NewWorkspace
+      profiles={profiles}
+      displays={displays}
+      start={creating}
+      onClose={() => setCreating(null)}
+      onCreate={(profile) => {
+        change((list) => [...list, profile]);
+        setCreating(null);
+        setSelected(profile.id);
+        setArrived(profile.id);
+        toast(`Created ${profile.name}`);
+      }}
+    />
+  );
+
+  if (!profiles.length) {
+    return (
+      <>
+        <div className="emptyws">
+          <svg className="empty-art" viewBox="0 0 220 90" aria-hidden="true">
+            <rect x="2" y="4" width="132" height="76" rx="6" fill="none" style={{ stroke: "var(--ink-3)" }} strokeWidth="1.5" />
+            <rect x="146" y="30" width="72" height="50" rx="5" fill="none" style={{ stroke: "var(--ink-3)" }} strokeWidth="1.5" />
+            <rect x="10" y="12" width="74" height="60" rx="3" fill="none" style={{ stroke: "var(--line-2)" }} strokeDasharray="4 3" strokeWidth="1.5" />
+            <rect x="90" y="12" width="36" height="60" rx="3" fill="none" style={{ stroke: "var(--line-2)" }} strokeDasharray="4 3" strokeWidth="1.5" />
+            <rect x="153" y="37" width="58" height="36" rx="3" fill="none" style={{ stroke: "var(--line-2)" }} strokeDasharray="4 3" strokeWidth="1.5" />
+            <circle cx="47" cy="42" r="4" style={{ fill: "var(--signal)" }} />
+          </svg>
+          <h2>Open a whole project in one go</h2>
+          <p>A workspace opens the apps, folders, websites and commands a project needs, then puts each window where it belongs.</p>
+          <div className="row">
+            <button type="button" className="btn signal" onClick={() => setCreating("capture")}><Icon name="capture" />From what's open now</button>
+            <button type="button" className="btn" onClick={() => setCreating("blank")}><Icon name="blank" />Start blank</button>
           </div>
         </div>
-      )}
-      {activation.activation && (
-        <ActivationProgress
-          activation={activation.activation}
-          busy={activation.busy}
-          onCancel={() => {
-            if (activation.activation) void activation.cancel(activation.activation.id);
-          }}
-        />
-      )}
-      {activation.error && <p role="alert">{activation.error}</p>}
-      {message && <p role="status">{message}</p>}
-      {error && (
-        <div className="workspace-row">
-          <p role="alert">{error}</p>
-          <button type="button" onClick={() => void reload()}>
-            Reload profiles
-          </button>
+        {dialog}
+      </>
+    );
+  }
+
+  return (
+    <div className="split">
+      <aside className="list-pane" aria-label="Workspaces">
+        <div className="lp-head">
+          <h1>Workspaces</h1>
+          <button type="button" className="btn signal sm" onClick={() => setCreating("start")}><Icon name="plus" />New</button>
         </div>
+        <p className="lp-sub">{plural(profiles.length, "workspace")}</p>
+        {attention.length > 0 && (
+          <button type="button" className="health-sum" onClick={() => setSelected(attention[0].id)}>
+            <Icon name="warn" />
+            {plural(attention.length, "workspace")} {attention.length === 1 ? "needs" : "need"} attention
+          </button>
+        )}
+        {snapshot.recoveredFrom && <p className="notice warn" role="status"><Icon name="warn" />Opened the last good copy of your configuration. {snapshot.recoveredFrom}</p>}
+        <ul className="wsl" aria-label="Workspace list">
+          {profiles.map((profile) => {
+            const keys = workspacePaths(config?.leaders ?? [], profile.id).find((path) => path.mode === "activate");
+            const issues = profile.items.filter((item) => needsAttention(health(item))).length;
+            const mine = run && run.profileName === profile.name && (run.state === "running" || run.state === "cancelling") ? run : null;
+            const damaged = snapshot.profileErrors[profile.id];
+            return (
+              <li key={profile.id}>
+                <button type="button" className={`wsr${profile.id === current?.id ? " sel" : ""}${profile.id === arrived ? " flash" : ""}`} aria-current={profile.id === current?.id} aria-label={`${profile.name}, ${damaged ? "needs fixing" : metaLine(profile, platform, wayland)}${keys ? `, keys ${keys.keys.join(" ")}` : ""}${issues > 0 || damaged ? ", needs attention" : ""}`} onClick={() => setSelected(profile.id)}>
+                  <Plate profile={profile} />
+                  <span className="wsr-txt">
+                    <b>{profile.name}</b>
+                    <small>{damaged ? "Needs fixing" : metaLine(profile, platform, wayland)}</small>
+                  </span>
+                  <span className="wsr-end">
+                    {keys?.keys.map((key, index) => <kbd key={index} className="kc xs">{key}</kbd>)}
+                    {(issues > 0 || damaged) && <span className="hdot" title={damaged ?? `${plural(issues, "item")} ${issues === 1 ? "needs" : "need"} attention`} />}
+                  </span>
+                  {mine && <span className="rowprog" aria-hidden="true"><i style={{ width: `${(settledCount(mine) / Math.max(1, mine.items.length)) * 100}%` }} /></span>}
+                </button>
+                <button type="button" className="wsr-go" aria-label={`Launch ${profile.name}`} disabled={running || !profile.items.length || !!damaged} onClick={() => void activation.activate(profile.id, snapshot)}>
+                  <Icon name="play" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="lp-foot">
+          <p className="engrave">Tip</p>
+          <p className="faint">Hover a workspace and press <Icon name="play" /> to launch it without opening it.</p>
+        </div>
+      </aside>
+      <section className="insp-pane" aria-label="Selected workspace">
+        {current && (
+          <>
+            {snapshot.profileErrors[current.id] && <p className="notice bad" role="alert"><Icon name="warn" />{snapshot.profileErrors[current.id]}</p>}
+            <Inspector
+              key={current.id}
+              profile={current}
+              profiles={profiles}
+              displays={displays}
+              save={save}
+              health={health}
+              activation={run}
+              running={running}
+              busy={activation.busy}
+              arrive={arrived === current.id}
+              suggestion={suggestionFor(current)}
+              activityVersion={run && !running ? run.id : 0}
+              onChange={profileChange}
+              onLaunch={() => void activation.activate(current.id, snapshot)}
+              onRearrange={() => void activation.restore(current.id, snapshot)}
+              onCancel={() => run && void activation.cancel(run.id)}
+              onDoneRun={() => run && setHiddenRun(run.id)}
+              onDuplicate={() => {
+                const copy = duplicateProfile(current, profiles);
+                change((list) => [...list, copy]);
+                setSelected(copy.id);
+                setArrived(copy.id);
+                toast(`Duplicated as ${copy.name}`);
+              }}
+              onDelete={() => {
+                change((list) => list.filter(({ id }) => id !== current.id));
+                setSelected(null);
+                toast(`Deleted ${current.name}`, "info");
+              }}
+              onAdjust={() => setAdjusting(true)}
+              onTrust={() => setTrustVersion((n) => n + 1)}
+              onShowLeader={onShowLeader}
+            />
+            {activation.error && <p className="msg bad" role="alert">{activation.error}</p>}
+          </>
+        )}
+      </section>
+      {dialog}
+      {adjusting && current && (
+        <Dialog title={current.name} eyebrow="Arrange windows" onClose={() => setAdjusting(false)} footer={
+          <>
+            <span className="why"><Icon name="info" />Changes save as you go.</span>
+            <button type="button" className="btn signal" onClick={() => setAdjusting(false)}>Done</button>
+          </>
+        }>
+          <div className="dlg-body">
+            <Arrange profile={current} displays={displays} onChange={profileChange} />
+          </div>
+        </Dialog>
       )}
-    </section>
+    </div>
   );
 }

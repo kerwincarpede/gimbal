@@ -1,5 +1,5 @@
 import { targetProblem, type Action, type AppId, type Platform } from "../runtime/types";
-import type { Profile, RelativeRect, SavedLayout, WorkspaceDisplay } from "./api";
+import type { OpenWindow, OpenWindows, Placement, Profile, RelativeRect, SavedLayout, WorkspaceDisplay } from "./api";
 
 /** Named work-area-relative rectangle presets offered in the visual editor. */
 export interface LayoutPreset {
@@ -11,13 +11,19 @@ export const LAYOUT_PRESETS: LayoutPreset[] = [
   { name: "Full", rect: { x: 0, y: 0, width: 100, height: 100 } },
   { name: "Left half", rect: { x: 0, y: 0, width: 50, height: 100 } },
   { name: "Right half", rect: { x: 50, y: 0, width: 50, height: 100 } },
-  { name: "Top half", rect: { x: 0, y: 0, width: 100, height: 50 } },
-  { name: "Bottom half", rect: { x: 0, y: 50, width: 100, height: 50 } },
-  { name: "Top left", rect: { x: 0, y: 0, width: 50, height: 50 } },
-  { name: "Top right", rect: { x: 50, y: 0, width: 50, height: 50 } },
-  { name: "Bottom left", rect: { x: 0, y: 50, width: 50, height: 50 } },
-  { name: "Bottom right", rect: { x: 50, y: 50, width: 50, height: 50 } },
+  { name: "Left third", rect: { x: 0, y: 0, width: 33, height: 100 } },
+  { name: "Centre third", rect: { x: 33, y: 0, width: 34, height: 100 } },
+  { name: "Right third", rect: { x: 67, y: 0, width: 33, height: 100 } },
+  { name: "Top-left quarter", rect: { x: 0, y: 0, width: 50, height: 50 } },
+  { name: "Top-right quarter", rect: { x: 50, y: 0, width: 50, height: 50 } },
+  { name: "Bottom-left quarter", rect: { x: 0, y: 50, width: 50, height: 50 } },
+  { name: "Bottom-right quarter", rect: { x: 50, y: 50, width: 50, height: 50 } },
 ];
+
+/** The preset a rectangle matches exactly, if any. */
+export function presetOf(rect: RelativeRect): LayoutPreset | undefined {
+  return LAYOUT_PRESETS.find(({ rect: r }) => r.x === rect.x && r.y === rect.y && r.width === rect.width && r.height === rect.height);
+}
 
 /** Clamps a work-area-relative rectangle so it stays inside 0–100%. */
 export function clampRect(rect: RelativeRect): RelativeRect {
@@ -244,4 +250,143 @@ export function buildDisplayPreview(
     width: slotWidth,
     height: 100,
   }));
+}
+
+/** A display drawn on the arrange canvas, in percent of the canvas. */
+export interface CanvasDisplay {
+  id: string;
+  name: string;
+  connected: boolean;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** The canvas is 16:7. */
+const CANVAS = { width: 1600, height: 700 };
+
+/**
+ * Lays a display setup out on the canvas, to scale and in position when its
+ * displays are connected, side by side when they are not.
+ */
+export function canvasDisplays(layout: Pick<SavedLayout, "displays" | "displayNames">, live: WorkspaceDisplay[]): CanvasDisplay[] {
+  const byId = new Map(live.map((display) => [display.id, display]));
+  const allLive = layout.displays.length > 0 && layout.displays.every((id) => {
+    const display = byId.get(id);
+    return !!display && display.workArea.width > 0 && display.workArea.height > 0;
+  });
+  const rects = layout.displays.map((id, index) => {
+    const display = byId.get(id);
+    return allLive && display ? display.workArea : { x: index * 1800, y: 0, width: 1600, height: 1000 };
+  });
+  if (!rects.length) return [];
+  const minX = Math.min(...rects.map((r) => r.x));
+  const minY = Math.min(...rects.map((r) => r.y));
+  const spanX = Math.max(1, Math.max(...rects.map((r) => r.x + r.width)) - minX);
+  const spanY = Math.max(1, Math.max(...rects.map((r) => r.y + r.height)) - minY);
+  const scale = Math.min((CANVAS.width * 0.9) / spanX, (CANVAS.height * 0.84) / spanY);
+  const offsetX = (CANVAS.width - spanX * scale) / 2;
+  const offsetY = (CANVAS.height - spanY * scale) / 2;
+  return layout.displays.map((id, index) => {
+    const r = rects[index];
+    return {
+      id,
+      name: displayLabel(id, layout, live),
+      connected: byId.has(id),
+      left: ((offsetX + (r.x - minX) * scale) / CANVAS.width) * 100,
+      top: ((offsetY + (r.y - minY) * scale) / CANVAS.height) * 100,
+      width: ((r.width * scale) / CANVAS.width) * 100,
+      height: ((r.height * scale) / CANVAS.height) * 100,
+    };
+  });
+}
+
+/** A new display setup for the displays connected now. */
+export function connectedSetup(platform: SavedLayout["platform"], displays: WorkspaceDisplay[]): SavedLayout {
+  return {
+    platform,
+    displays: displays.map((display) => display.id),
+    displayNames: Object.fromEntries(displays.map((display) => [display.id, display.name])),
+    placements: [],
+  };
+}
+
+/**
+ * Puts `windows` into the display setup for `displays`: each placement for
+ * the same app (and title, when it has one) takes the window's place.
+ * Returns the new layouts and how many placements moved or were added.
+ */
+export function placeFromWindows(
+  profile: Profile,
+  platform: SavedLayout["platform"],
+  displays: WorkspaceDisplay[],
+  windows: OpenWindow[],
+  addMissing = true,
+): { layouts: SavedLayout[]; placed: number } {
+  const layouts = [...(profile.layouts ?? [])];
+  const ids = displays.map((display) => display.id);
+  let index = layouts.findIndex((layout) => layout.platform === platform && sameTopology(layout.displays, ids));
+  if (index < 0) {
+    layouts.push(connectedSetup(platform, displays));
+    index = layouts.length - 1;
+  }
+  const layout = layouts[index];
+  const used = new Set<string>();
+  let placed = 0;
+  const placements: Placement[] = layout.placements.map((placement) => {
+    const item = profile.items.find(({ id }) => id === placement.itemId);
+    const target = item?.targets[platform];
+    if (!target || target.type !== "app") return placement;
+    const window = windows.find((candidate) => !used.has(candidate.id)
+      && sameAppIdentity(candidate.app, target.app)
+      && (!placement.title.trim() || candidate.title === placement.title.trim()));
+    if (!window) return placement;
+    used.add(window.id);
+    placed += 1;
+    return { ...placement, displayId: window.displayId, rect: clampRect(window.rect) };
+  });
+  if (addMissing) {
+    for (const item of profile.items) {
+      const target = item.targets[platform];
+      if (target.type !== "app" || placements.some((placement) => placement.itemId === item.id)) continue;
+      const window = windows.find((candidate) => !used.has(candidate.id) && sameAppIdentity(candidate.app, target.app));
+      if (!window) continue;
+      used.add(window.id);
+      placed += 1;
+      placements.push({ id: crypto.randomUUID(), itemId: item.id, title: "", displayId: window.displayId, rect: clampRect(window.rect) });
+    }
+  }
+  layouts[index] = {
+    ...layout,
+    displayNames: { ...(layout.displayNames ?? {}), ...Object.fromEntries(displays.map((display) => [display.id, display.name])) },
+    placements,
+  };
+  return { layouts, placed };
+}
+
+/** What a group of captured windows of one app becomes: one item, a placement per window. */
+export function captureItems(open: OpenWindows, chosen: Set<string>, platform: SavedLayout["platform"]): { items: Action[]; layouts: SavedLayout[] } {
+  const picked = open.windows.filter((window) => chosen.has(window.id));
+  const groups: { app: OpenWindow["app"]; name: string; windows: OpenWindow[] }[] = [];
+  for (const window of picked) {
+    const group = groups.find((candidate) => sameAppIdentity(candidate.app, window.app));
+    if (group) group.windows.push(window);
+    else groups.push({ app: window.app, name: window.appName, windows: [window] });
+  }
+  const items = groups.map((group) => ({
+    id: crypto.randomUUID(),
+    label: group.name,
+    targets: { windows: { type: "unavailable" as const }, macos: { type: "unavailable" as const }, linux: { type: "unavailable" as const }, [platform]: { type: "app" as const, app: group.app } },
+  }));
+  if (!open.displays.length) return { items, layouts: [] };
+  const layout = connectedSetup(platform, open.displays);
+  layout.placements = groups.flatMap((group, index) => group.windows.map((window) => ({
+    id: crypto.randomUUID(),
+    itemId: items[index].id,
+    title: group.windows.length > 1 ? window.title : "",
+    displayId: window.displayId,
+    rect: clampRect(window.rect),
+  })));
+  return { items, layouts: [layout] };
 }

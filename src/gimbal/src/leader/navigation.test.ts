@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { unavailableTargets } from "../runtime/types";
-import { breadcrumbs, isModifierKey, itemLabel, itemsAt, menuProblem, step } from "./navigation";
+import { breadcrumbs, isModifierKey, itemLabel, itemsAt, menuProblem, restorable, step } from "./navigation";
 import type { MenuItem } from "./types";
 
 const action = (key: string, label = key): MenuItem => ({
@@ -42,7 +42,7 @@ describe("leader navigation", () => {
       key: "u",
       action: { id: "u", label: "Docs", targets: { ...unavailableTargets(), macos: { type: "url", url: "" } } },
     };
-    expect(menuProblem([badUrl])).toMatch(/Docs on macOS: Enter a full URL/);
+    expect(menuProblem([badUrl])).toMatch(/Docs on macOS: Enter a full address/);
     const incompleteRaycast: MenuItem = {
       type: "action",
       key: "r",
@@ -75,15 +75,49 @@ describe("leader navigation", () => {
     expect(menuProblem(items)).toBeNull();
     const profile = { id: "work", name: "Work", items: [] };
     expect(menuProblem(items, [profile])).toBeNull();
-    expect(menuProblem(items, [{ ...profile, id: "home" }])).toMatch(/Work: its workspace profile was removed/);
+    expect(menuProblem(items, [{ ...profile, id: "home" }])).toMatch(/Work: its workspace was removed/);
     // Restoring needs a layout somewhere, as the backend's restore check does.
     const restoring: MenuItem[] = [{ ...work, mode: "restore" }];
-    expect(menuProblem(restoring, [profile])).toMatch(/Work has no display layout to restore/);
+    expect(menuProblem(restoring, [profile])).toMatch(/Work has no window layout to rearrange/);
     const placement = { id: "p", itemId: "i", title: "", displayId: "d", rect: { x: 0, y: 0, width: 50, height: 50 } };
     expect(menuProblem(restoring, [{ ...profile, layouts: [{ platform: "macos", displays: ["d"], placements: [placement] }] }])).toBeNull();
     expect(menuProblem(restoring, [{ ...profile, layouts: [{ platform: "macos", displays: ["d"], placements: [] }] }])).not.toBeNull();
     expect(menuProblem(restoring, [{ ...profile, waylandCommand: { mode: "shell", script: "swaymsg", cwd: null, env: [], timeoutMs: 1000, maxOutputBytes: 1024 } }])).toBeNull();
-    expect(menuProblem([{ ...work, profileId: "" }])).toMatch(/choose a workspace profile/);
+    expect(menuProblem([{ ...work, profileId: "" }])).toMatch(/choose a workspace\./);
     expect(menuProblem([{ ...work, label: " " }])).toMatch(/label/);
+  });
+
+  it("stops breadcrumbs and items where the path no longer leads", () => {
+    expect(breadcrumbs(menu, ["o", "b", "x"])).toEqual(["Open"]);
+    expect(breadcrumbs(menu, ["z"])).toEqual([]);
+    expect(itemsAt(menu, [])).toBe(menu);
+    expect(itemsAt(menu, ["z"])).toBeNull();
+    // A stale path shows nothing to choose rather than throwing.
+    expect(step(menu, ["z"], "b")).toEqual({ kind: "unknown", key: "b" });
+  });
+
+  it("finds problems inside submenus and in commands", () => {
+    const nested: MenuItem[] = [{ type: "submenu", key: "s", label: "Sub", items: [action("a"), action("a")] }];
+    expect(menuProblem(nested)).toMatch(/Two items/);
+    expect(menuProblem([action("ab")])).toMatch(/"ab" is not a single key/);
+    expect(menuProblem([action(" ")])).toMatch(/single key/);
+    expect(menuProblem([action("Escape")])).toMatch(/not a single key/);
+    const blankCommand: MenuItem = {
+      type: "action",
+      key: "c",
+      action: {
+        id: "c",
+        label: "Build",
+        targets: { ...unavailableTargets(), linux: { type: "command", command: { mode: "shell", script: "", cwd: null, env: [], timeoutMs: 1000, maxOutputBytes: 1024 } } },
+      },
+    };
+    expect(menuProblem([blankCommand])).toBe("Build on Linux: Enter a command to run.");
+  });
+
+  it("knows which workspaces can be rearranged", () => {
+    const placement = { id: "p", itemId: "i", title: "", displayId: "d", rect: { x: 0, y: 0, width: 50, height: 50 } };
+    expect(restorable({ id: "w", name: "W", items: [] })).toBe(false);
+    expect(restorable({ id: "w", name: "W", items: [], waylandCommand: null })).toBe(false);
+    expect(restorable({ id: "w", name: "W", items: [], layouts: [{ platform: "linux", displays: [], placements: [placement] }] })).toBe(true);
   });
 });

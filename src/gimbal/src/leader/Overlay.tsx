@@ -1,25 +1,36 @@
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ACTIVATE_EVENT, ERROR_EVENT, leader } from "./api";
-import { breadcrumbs, isModifierKey, itemLabel, itemsAt, step } from "./navigation";
-import type { Activation, LeaderConfig } from "./types";
-import "./leader.css";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type CSSProperties } from "react";
+import { Icon } from "../app/icons";
+import { keyLabel } from "../app/keys";
+import { reducedMotion } from "../app/motion";
+import type { Platform } from "../runtime/types";
+import { ACTIVATE_EVENT, ERROR_EVENT, leader as request } from "./api";
+import { KIND_ICONS, kindOf, labelOf } from "./keymap";
+import { breadcrumbs, isModifierKey, itemsAt, step } from "./navigation";
+import type { Activation, Leader } from "./types";
+import "./overlay.css";
 
 interface Props {
-  config: LeaderConfig;
+  leader: Leader;
+  platform: Platform;
   revision?: string;
   initialPath?: string[];
 }
 
+/** How long a chosen row flashes before the backend runs it and closes the menu. */
+const FLASH_MS = 140;
+
 /**
- * The leader overlay: an indicator at once, the options after the help
- * delay. Keys only navigate here; running an action is the backend's job.
+ * The leader overlay: an instrument readout naming its leader. Hints follow
+ * the leader's own setting. Keys only navigate here; running an action is
+ * the backend's job.
  */
-export default function Overlay({ config, revision, initialPath }: Props) {
+export default function Overlay({ leader, platform, revision, initialPath }: Props) {
   const [path, setPath] = useState<string[]>(() => initialPath ?? []);
   const [helpShown, setHelpShown] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [typed, setTyped] = useState(0);
+  const [firing, setFiring] = useState<string | null>(null);
   // A result reported after the menu closed is only read: keys never run
   // or navigate from it until a trigger opens the menu again.
   const [reporting, setReporting] = useState(false);
@@ -33,6 +44,7 @@ export default function Overlay({ config, revision, initialPath }: Props) {
     setFeedback(null);
     setHelpShown(false);
     setReporting(false);
+    setFiring(null);
   }, []);
 
   useEffect(() => {
@@ -56,24 +68,35 @@ export default function Overlay({ config, revision, initialPath }: Props) {
 
   // Each key restarts the delay; the path stays where it is.
   useEffect(() => {
-    if (config.helpMode !== "delayed" || helpShown) return;
-    const timer = setTimeout(() => setHelpShown(true), config.helpDelayMs);
+    if (leader.helpMode !== "delayed" || helpShown) return;
+    const timer = setTimeout(() => setHelpShown(true), leader.helpDelayMs);
     return () => clearTimeout(timer);
-  }, [config.helpMode, config.helpDelayMs, helpShown, typed]);
+  }, [leader.helpMode, leader.helpDelayMs, helpShown, typed]);
 
-  const onKey = (event: KeyboardEvent) => {
-    event.preventDefault();
-    // Shift on its own is not a choice; the `?` it produces is.
-    if (isModifierKey(event.key)) return;
+  const run = (keys: string[], label: string) => {
+    setFiring(keys[keys.length - 1]);
+    setFeedback(`Opening ${label}`);
+    const send = () => {
+      reset();
+      // A refusal (untrusted, unavailable) comes back while the overlay is still open.
+      request(revision ? { kind: "run", leaderId: leader.id, keys, revision } : { kind: "run", leaderId: leader.id, keys })
+        .catch((error: unknown) => setFeedback(String(error)));
+    };
+    if (reducedMotion()) send();
+    else setTimeout(send, FLASH_MS);
+  };
+
+  const press = (key: string) => {
     if (reporting) {
-      if (event.key === "Escape" || event.key === "Backspace") {
+      if (key === "Escape" || key === "Backspace") {
         reset();
-        void leader({ kind: "dismiss" }).catch(() => {});
+        void request({ kind: "dismiss" }).catch(() => {});
       }
       return;
     }
+    if (firing) return;
     setTyped((n) => n + 1);
-    const next = step(config.items, path, event.key);
+    const next = step(leader.items, path, key);
     switch (next.kind) {
       case "enter":
       case "up":
@@ -85,43 +108,87 @@ export default function Overlay({ config, revision, initialPath }: Props) {
         break;
       case "unknown":
         setFeedback(`Nothing on ${next.key}`);
+        // A gentle shake; you keep your place.
+        if (!reducedMotion() && typeof root.current?.animate === "function") {
+          root.current.animate(
+            [{ transform: "none" }, { transform: "translateX(-5px)" }, { transform: "translateX(4px)" }, { transform: "translateX(-2px)" }, { transform: "none" }],
+            { duration: 280, easing: "cubic-bezier(.3,.7,.1,1)" },
+          );
+        }
         break;
       case "cancel":
         reset();
-        void leader({ kind: "dismiss" }).catch(() => {});
+        void request({ kind: "dismiss" }).catch(() => {});
         break;
       case "run":
-        reset();
-        // A refusal (untrusted, unavailable) comes back while the overlay is still open.
-        leader(revision ? { kind: "run", keys: next.keys, revision } : { kind: "run", keys: next.keys })
-          .catch((error: unknown) => setFeedback(String(error)));
+        run(next.keys, next.label);
         break;
     }
   };
 
-  const showing = !reporting && (config.helpMode === "always" || (config.helpMode !== "never" && helpShown));
-  const items = itemsAt(config.items, path) ?? [];
-  const crumbs = ["Leader", ...breadcrumbs(config.items, path)];
+  const onKey = (event: KeyboardEvent) => {
+    event.preventDefault();
+    // Shift on its own is not a choice; the `?` it produces is.
+    if (isModifierKey(event.key)) return;
+    press(event.key);
+  };
+
+  const showing = !reporting && (leader.helpMode === "always" || (leader.helpMode !== "never" && helpShown));
+  const items = itemsAt(leader.items, path) ?? [];
+  const crumbs = [leader.name, ...breadcrumbs(leader.items, path)];
+  const trigger = leader.trigger.key
+    ? `${leader.trigger.mode === "tap" ? "Tap " : leader.trigger.mode === "hold" ? "Hold " : ""}${keyLabel(leader.trigger.key, platform)}`
+    : "";
 
   return (
-    <div ref={root} className="overlay" role="dialog" aria-label="Leader menu" tabIndex={-1} onKeyDown={onKey}>
-      <nav aria-label="Menu path" className="overlay-crumbs">
-        {crumbs.join(" › ")}
-      </nav>
-      {feedback && (
-        <p role="status" className="overlay-feedback">
-          {feedback}
-        </p>
-      )}
-      {showing && (
-        <ul className="overlay-help" aria-label="Options">
-          {items.map((item) => (
-            <li key={item.key}>
-              <kbd>{item.key}</kbd> {itemLabel(item)}
-            </li>
+    <div
+      ref={root}
+      className="ov"
+      role="dialog"
+      aria-label={`${leader.name} leader menu`}
+      tabIndex={-1}
+      onKeyDown={onKey}
+    >
+      <div className="ov-head">
+        <span className="ov-led" aria-hidden="true" />
+        <nav aria-label="Menu path" className="ov-crumbs">
+          {crumbs.map((crumb, i) => (
+            <span key={i}>
+              {i > 0 && <i> › </i>}
+              {i === 0 ? <b className="ov-name">{crumb}</b> : <b>{crumb}</b>}
+            </span>
           ))}
+        </nav>
+        {trigger && <span className="ov-trig">{trigger}</span>}
+      </div>
+      {feedback && <p role="status" className="ov-fb">{feedback}</p>}
+      {showing ? (
+        <ul className="ov-list" aria-label="Options">
+          {items.map((item, index) => {
+            const kind = kindOf(item, platform);
+            return (
+              <li key={`${item.key}-${index}`} style={{ "--i": index } as CSSProperties}>
+                <button type="button" tabIndex={-1} className={firing === item.key ? "fire" : undefined} onClick={() => press(item.key)}>
+                  <kbd className="kc sm">{item.key}</kbd>
+                  <span>{labelOf(item)}</span>
+                  <span className={`ov-type ty-${kind}`}>
+                    <Icon name={KIND_ICONS[kind]} />
+                    {item.type === "submenu" && "▸"}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+          {!items.length && <li className="ov-wait">Nothing in this menu yet.</li>}
         </ul>
+      ) : (
+        !reporting && <p className="ov-wait">Press a key, or <kbd className="kc xs">?</kbd> for options.</p>
       )}
+      <div className="ov-foot">
+        <span><kbd className="kc xs">?</kbd> options</span>
+        <span><kbd className="kc xs">⌫</kbd> back</span>
+        <span><kbd className="kc xs">esc</kbd> close</span>
+      </div>
     </div>
   );
 }

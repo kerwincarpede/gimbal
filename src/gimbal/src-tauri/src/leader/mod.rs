@@ -159,7 +159,7 @@ pub fn read_config(namespace: Option<&Value>) -> Result<LeaderConfig, String> {
 /// The configuration as the editor loads it: migrated exactly as the
 /// overlay and bindings read it, so the page never parses older shapes.
 ///
-/// Mirrored by the `load` result in `src/leader/api.ts`.
+/// Mirrored by `LoadedConfig` in `src/leader/types.ts`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Loaded {

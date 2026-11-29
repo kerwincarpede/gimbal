@@ -1,0 +1,147 @@
+import { listen } from "@tauri-apps/api/event";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { CONFIG_CHANGED_EVENT, runtime } from "../runtime/api";
+import { leader, TRIGGER_STATUS_EVENT } from "./api";
+import type { LeaderConfig, LeaderStatus } from "./types";
+
+export interface Leaders {
+  /** The configuration as edited, or null until it loads. */
+  config: LeaderConfig | null;
+  /** The configuration as saved. */
+  saved: LeaderConfig | null;
+  status: LeaderStatus | null;
+  dirty: boolean;
+  saving: boolean;
+  /** The file changed outside Gimbal while there were edits. */
+  changedOutside: boolean;
+  error: string | null;
+  recoveredFrom: string | null;
+  edit: (next: LeaderConfig) => void;
+  /** Saves the edits, or `next` when given; resolves to whether they were saved. */
+  save: (next?: LeaderConfig) => Promise<boolean>;
+  discard: () => void;
+  reload: () => void;
+}
+
+/**
+ * The leaders and their menus. Edits stay a draft until Save, as the save
+ * bar shows; an edit made outside Gimbal blocks saving until Reload.
+ */
+export function useLeaderStore(): Leaders {
+  const [saved, setSaved] = useState<LeaderConfig | null>(null);
+  const [config, setConfig] = useState<LeaderConfig | null>(null);
+  const [status, setStatus] = useState<LeaderStatus | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [changedOutside, setChangedOutside] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [recoveredFrom, setRecoveredFrom] = useState<string | null>(null);
+  const revision = useRef<string | null>(null);
+  const dirtyRef = useRef(false);
+  const dirty = !!config && config !== saved;
+
+  useEffect(() => {
+    dirtyRef.current = dirty;
+  }, [dirty]);
+
+  const reload = useCallback(() => {
+    leader({ kind: "load" })
+      .then((loaded) => {
+        revision.current = loaded.revision;
+        setSaved(loaded.config);
+        setConfig(loaded.config);
+        setRecoveredFrom(loaded.recoveredFrom);
+        setChangedOutside(false);
+        setError(null);
+      })
+      .catch((reason: unknown) => setError(String(reason)));
+  }, []);
+
+  const refreshStatus = useCallback(() => {
+    leader({ kind: "status" }).then(setStatus).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    reload();
+    refreshStatus();
+    const stops = [
+      listen(TRIGGER_STATUS_EVENT, refreshStatus),
+      // The folder watch announces outside edits; without edits of our own, follow them.
+      listen<{ revision: string }>(CONFIG_CHANGED_EVENT, (event) => {
+        if (!revision.current || event.payload?.revision === revision.current) return;
+        if (dirtyRef.current) setChangedOutside(true);
+        else reload();
+      }),
+    ];
+    // A backstop for folders the watch cannot see.
+    const focus = () => {
+      refreshStatus();
+      if (!revision.current) return;
+      runtime({ kind: "revision" })
+        .then((now) => {
+          if (!revision.current || now === revision.current) return;
+          if (dirtyRef.current) setChangedOutside(true);
+          else reload();
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("focus", focus);
+    return () => {
+      window.removeEventListener("focus", focus);
+      for (const stop of stops) void stop.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, [reload, refreshStatus]);
+
+  const save = useCallback(async (next?: LeaderConfig) => {
+    const target = next ?? config;
+    if (!target || !revision.current) return false;
+    setSaving(true);
+    try {
+      const result = await leader({ kind: "saveConfig", config: target, basedOn: revision.current });
+      revision.current = result.revision;
+      setSaved(target);
+      setConfig(target);
+      setError(null);
+      setChangedOutside(false);
+      return true;
+    } catch (reason) {
+      const message = String(reason);
+      setError(message);
+      if (message.includes("changed outside Gimbal")) setChangedOutside(true);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }, [config]);
+
+  const edit = useCallback((next: LeaderConfig) => {
+    setConfig(next);
+    setError(null);
+  }, []);
+
+  const discard = useCallback(() => {
+    setConfig(saved);
+    setError(null);
+  }, [saved]);
+
+  return { config, saved, status, dirty, saving, changedOutside, error, recoveredFrom, edit, save, discard, reload };
+}
+
+export const LeadersContext = createContext<Leaders>({
+  config: null,
+  saved: null,
+  status: null,
+  dirty: false,
+  saving: false,
+  changedOutside: false,
+  error: null,
+  recoveredFrom: null,
+  edit: () => {},
+  save: async () => false,
+  discard: () => {},
+  reload: () => {},
+});
+
+/** The window's leaders, shared by Leader Cuts, the workspace inspector and the toolbar. */
+export function useLeaders(): Leaders {
+  return useContext(LeadersContext);
+}

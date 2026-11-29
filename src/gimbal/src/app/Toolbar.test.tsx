@@ -1,0 +1,102 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { LeadersContext, type Leaders } from "../leader/useLeaders";
+import type { Leader, LeaderConfig, LeaderStatus } from "../leader/types";
+import type { Platform } from "../runtime/types";
+import { HostContext } from "./platform";
+import Toolbar, { type View } from "./Toolbar";
+
+function leaderOf(id: string, name: string, key: string, mode: Leader["trigger"]["mode"] = "shortcut"): Leader {
+  return { id, name, trigger: { key, mode, holdMs: 300 }, helpMode: "delayed", helpDelayMs: 2000, items: [] };
+}
+
+function leadersValue(saved: LeaderConfig | null, status: LeaderStatus | null = null): Leaders {
+  return {
+    config: saved,
+    saved,
+    status,
+    dirty: false,
+    saving: false,
+    changedOutside: false,
+    error: null,
+    recoveredFrom: null,
+    edit: () => {},
+    save: async () => true,
+    discard: () => {},
+    reload: () => {},
+  };
+}
+
+function toolbar({ platform = "linux", saved = null, status = null, view = "workspaces" }: { platform?: Platform; saved?: LeaderConfig | null; status?: LeaderStatus | null; view?: View } = {}) {
+  const onView = vi.fn();
+  const onLeader = vi.fn();
+  const onSettings = vi.fn();
+  render(
+    <HostContext.Provider value={{ platform, wayland: false }}>
+      <LeadersContext.Provider value={leadersValue(saved, status)}>
+        <Toolbar view={view} onView={onView} onLeader={onLeader} onSettings={onSettings} />
+      </LeadersContext.Provider>
+    </HostContext.Provider>,
+  );
+  return { onView, onLeader, onSettings };
+}
+
+const STATUS: LeaderStatus = { error: null, suggestions: [], nativeInput: true, portal: { state: "notUsed" } };
+
+describe("Toolbar", () => {
+  it("marks the current place and moves between Workspaces and Leader Cuts", () => {
+    const { onView } = toolbar({ view: "workspaces" });
+    const nav = screen.getByRole("navigation", { name: "Sections" });
+    expect(within(nav).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("button", { name: "Leader Cuts" })).not.toHaveAttribute("aria-current");
+    fireEvent.click(within(nav).getByRole("button", { name: "Leader Cuts" }));
+    expect(onView).toHaveBeenCalledWith("leaders");
+  });
+
+  it("shows no leader keys before any leader is saved", () => {
+    toolbar();
+    expect(screen.queryByRole("group", { name: "Your leaders" })).not.toBeInTheDocument();
+  });
+
+  it("shows each saved leader's key as this platform writes it, and opens that leader", () => {
+    const saved = { leaders: [leaderOf("main", "Main", "Control+Alt+Space"), leaderOf("dev", "Dev", "Tab", "hold"), leaderOf("new", "Draft", "")] };
+    const { onLeader } = toolbar({ saved, status: STATUS });
+    const group = screen.getByRole("group", { name: "Your leaders" });
+    const main = within(group).getByRole("button", { name: "Main leader, Ctrl+Alt+Space" });
+    expect(main).toHaveTextContent("Ctrl+Alt+Space");
+    expect(within(group).getByRole("button", { name: "Dev leader, Hold Tab" })).toHaveTextContent("Tab");
+    const draft = within(group).getByRole("button", { name: "Draft leader, No key yet" });
+    expect(draft).toHaveTextContent("—");
+    expect(draft.querySelector(".live")).toHaveClass("off");
+    fireEvent.click(main);
+    expect(onLeader).toHaveBeenCalledWith("main");
+  });
+
+  it("flags leaders that share a key", () => {
+    const saved = { leaders: [leaderOf("a", "One", "Control+KeyK"), leaderOf("b", "Two", "Ctrl+K"), leaderOf("c", "Three", "F5")] };
+    toolbar({ platform: "macos", saved, status: STATUS });
+    expect(screen.getByRole("button", { name: "One leader, ⌃K, needs attention" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Two leader, ⌃K, needs attention" })).toBeInTheDocument();
+    const three = screen.getByRole("button", { name: "Three leader, F5" });
+    expect(three.querySelector(".live")).not.toHaveClass("warn");
+  });
+
+  it("flags every leader when the keys could not be registered", () => {
+    toolbar({ saved: { leaders: [leaderOf("a", "One", "F5")] }, status: { ...STATUS, error: "Key is taken" } });
+    const one = screen.getByRole("button", { name: "One leader, F5, needs attention" });
+    expect(one.querySelector(".live")).toHaveClass("warn");
+  });
+
+  it("opens Settings from the gear, naming the shortcut for this platform", () => {
+    const { onSettings } = toolbar({ platform: "macos" });
+    const gear = screen.getByRole("button", { name: "Settings" });
+    expect(gear).toHaveAttribute("title", "Settings (⌘ ,)");
+    fireEvent.click(gear);
+    expect(onSettings).toHaveBeenCalledOnce();
+  });
+
+  it("names Ctrl , on Linux and Windows", () => {
+    toolbar({ platform: "windows" });
+    expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("title", "Settings (Ctrl ,)");
+  });
+});
