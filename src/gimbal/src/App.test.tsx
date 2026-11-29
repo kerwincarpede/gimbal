@@ -16,7 +16,7 @@ function backend(handlers: CommandHandlers = {}) {
       if (request.kind === "background") return { tray: true };
       throw new Error(`unexpected ${request.kind}`);
     },
-    leader_request: () => ({ shortcut: null, error: null, suggestions: ["Control+Alt+Space"], nativeInput: false }),
+    leader_request: () => ({ shortcut: null, error: null, suggestions: ["Control+Alt+Space"], nativeInput: false, portal: { state: "notUsed" } }),
     ...handlers,
   });
 }

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { emit } from "@tauri-apps/api/event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { unavailableTargets } from "../runtime/types";
 import { mockCommands } from "../test/mockCommands";
@@ -55,6 +56,30 @@ describe("Overlay", () => {
     fireEvent.keyDown(overlay, { key: "o" });
     fireEvent.keyDown(overlay, { key: "b" });
     expect(calls).toContainEqual(expect.objectContaining({ cmd: "leader_request", payload: { request: { kind: "run", keys: ["o", "b"] } } }));
+  });
+
+  it("shows why an action could not run", async () => {
+    mockCommands({
+      leader_request: () => {
+        throw new Error("This command is not trusted yet.");
+      },
+      "plugin:event|listen": () => 1,
+    });
+    render(<Overlay config={config} />);
+    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
+    fireEvent.keyDown(overlay, { key: "o" });
+    fireEvent.keyDown(overlay, { key: "b" });
+    expect(await screen.findByRole("status")).toHaveTextContent("not trusted yet");
+  });
+
+  it("shows a failure the backend reports after closing", async () => {
+    mockCommands({ leader_request: () => null });
+    render(<Overlay config={config} />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await emit("leader://error", "The action could not start: no such file");
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("could not start");
   });
 
   it("goes up with Backspace and dismisses with Escape", () => {

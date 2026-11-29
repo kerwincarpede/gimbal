@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
-import { ACTIVATE_EVENT, leader } from "./api";
+import { ACTIVATE_EVENT, ERROR_EVENT, leader } from "./api";
 import { breadcrumbs, itemsAt, step } from "./navigation";
 import type { LeaderConfig } from "./types";
 import "./leader.css";
@@ -26,9 +26,13 @@ export default function Overlay({ config }: Props) {
   }, []);
 
   useEffect(() => {
-    const stop = listen(ACTIVATE_EVENT, reset);
+    const stops = [
+      listen(ACTIVATE_EVENT, reset),
+      // A run that failed after the overlay closed reopens it with the reason.
+      listen<string>(ERROR_EVENT, (event) => setFeedback(event.payload)),
+    ];
     return () => {
-      void stop.then((unlisten) => unlisten()).catch(() => {});
+      for (const stop of stops) void stop.then((unlisten) => unlisten()).catch(() => {});
     };
   }, [reset]);
 
@@ -61,6 +65,7 @@ export default function Overlay({ config }: Props) {
         break;
       case "run":
         reset();
+        // A refusal (untrusted, unavailable) comes back while the overlay is still open.
         leader({ kind: "run", keys: next.keys }).catch((error: unknown) => setFeedback(String(error)));
         break;
     }

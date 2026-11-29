@@ -68,13 +68,34 @@ pub fn hides_on_close(label: &str) -> bool {
     label == MAIN || label == crate::leader::OVERLAY
 }
 
-/// The window-event hook: closing hides instead of quitting.
+/// The window-event hook: closing hides instead of quitting, and the
+/// overlay closes its menu when the user clicks away from it.
 pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
-    if let WindowEvent::CloseRequested { api, .. } = event
-        && hides_on_close(window.label())
-    {
-        api.prevent_close();
-        let _ = window.hide();
+    match event {
+        WindowEvent::CloseRequested { api, .. } if hides_on_close(window.label()) => {
+            api.prevent_close();
+            let _ = window.hide();
+        }
+        WindowEvent::Focused(false) if dismisses_on_blur(window.label()) => {
+            crate::leader::dismiss(window.app_handle());
+        }
+        _ => {}
+    }
+}
+
+/// Whether losing focus closes the window's menu: only the overlay's.
+pub fn dismisses_on_blur(label: &str) -> bool {
+    label == crate::leader::OVERLAY
+}
+
+/// What a second launch does: opens the leader menu when launched with the
+/// activation argument (a desktop shortcut on Wayland), otherwise reopens
+/// the main window.
+pub fn on_second_launch<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
+    if args.iter().any(|a| a == crate::leader::ACTIVATE_ARG) {
+        crate::leader::activate(app);
+    } else {
+        reopen(app);
     }
 }
 
@@ -142,6 +163,12 @@ mod tests {
         assert_eq!(tray_command("open"), Some(TrayCommand::Open));
         assert_eq!(tray_command("quit"), Some(TrayCommand::Quit));
         assert_eq!(tray_command("other"), None);
+    }
+
+    #[test]
+    fn only_the_overlay_closes_on_blur() {
+        assert!(dismisses_on_blur("overlay"));
+        assert!(!dismisses_on_blur("main"));
     }
 
     #[test]

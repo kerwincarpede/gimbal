@@ -1,3 +1,4 @@
+import { PLATFORMS, PLATFORM_NAMES, targetProblem } from "../runtime/types";
 import type { MenuItem } from "./types";
 
 /** What one key press does in an open menu. */
@@ -59,6 +60,11 @@ export function menuProblem(items: MenuItem[]): string | null {
       if (nested) return nested;
     } else if (!item.action.label.trim()) {
       return "Give the action a label.";
+    } else {
+      for (const platform of PLATFORMS) {
+        const problem = targetProblem(item.action.targets[platform], platform);
+        if (problem) return `${item.action.label} on ${PLATFORM_NAMES[platform]}: ${problem}`;
+      }
     }
   }
   return null;

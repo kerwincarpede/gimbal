@@ -26,7 +26,8 @@ pub enum HelpMode {
 pub enum MenuItem {
     Action {
         key: String,
-        action: Action,
+        /// Boxed: an action is much larger than a submenu entry.
+        action: Box<Action>,
     },
     Submenu {
         key: String,

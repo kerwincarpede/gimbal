@@ -11,13 +11,14 @@ pub mod action;
 pub mod config;
 pub mod executor;
 pub mod trust;
+pub mod watch;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_dialog::DialogExt;
 
 use action::{Action, CommandSpec, Platform};
@@ -25,10 +26,39 @@ use config::{ConfigSnapshot, ConfigStore};
 use executor::{RunOutcome, SystemLauncher};
 use trust::TrustStore;
 
-/// The open configuration store and the trust store.
+/// Announced, with `{ revision }`, whenever the configuration is replaced
+/// by an import, a new folder or an edit made outside Gimbal. The page and
+/// leader-owned Rust listen for it.
+pub const CONFIG_CHANGED_EVENT: &str = "runtime://config-changed";
+
+/// The open configuration store, the trust store and the folder watch.
 pub struct RuntimeState {
     app_config: PathBuf,
     inner: Mutex<(ConfigStore, TrustStore)>,
+    watch: Mutex<Option<watch::ConfigWatch>>,
+}
+
+/// Announces a replaced configuration.
+pub fn announce_change<R: Runtime>(app: &AppHandle<R>, revision: &str) {
+    let _ = app.emit(CONFIG_CHANGED_EVENT, json!({ "revision": revision }));
+}
+
+/// Watches the current configuration folder, replacing any earlier watch.
+/// A watcher that cannot start leaves the page's focus check as the only
+/// way outside edits are noticed.
+pub fn start_watch<R: Runtime>(app: &AppHandle<R>) {
+    let state = app.state::<RuntimeState>();
+    let folder = state.store().folder().to_path_buf();
+    let handle = app.clone();
+    let started = watch::start(folder, move |revision| announce_change(&handle, &revision));
+    let mut slot = state.watch.lock().unwrap_or_else(|p| p.into_inner());
+    match started {
+        Ok(watch) => *slot = Some(watch),
+        Err(error) => {
+            *slot = None;
+            eprintln!("Gimbal is not watching the configuration folder: {error}");
+        }
+    }
 }
 
 impl RuntimeState {
@@ -38,6 +68,7 @@ impl RuntimeState {
         let folder = config::read_location(&app_config, &app_config);
         Self {
             inner: Mutex::new((ConfigStore::new(folder), TrustStore::load(&app_data))),
+            watch: Mutex::new(None),
             app_config,
         }
     }
@@ -187,9 +218,11 @@ pub async fn handle<R: Runtime>(
                 return Ok(Value::Null);
             };
             let folder = picked.into_path().map_err(|e| e.to_string())?;
-            let app = app.clone();
+            let handle = app.clone();
             let snapshot =
-                blocking(move || app.state::<RuntimeState>().relocate(&folder)).await??;
+                blocking(move || handle.state::<RuntimeState>().relocate(&folder)).await??;
+            start_watch(app);
+            announce_change(app, &snapshot.revision);
             to_value(snapshot)
         }
         RuntimeRequest::Import { based_on } => {
@@ -212,6 +245,7 @@ pub async fn handle<R: Runtime>(
             })
             .await?
             .map_err(|e| e.to_string())?;
+            announce_change(app, &snapshot.revision);
             to_value(snapshot)
         }
         RuntimeRequest::Export => {

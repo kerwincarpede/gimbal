@@ -3,7 +3,7 @@ import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { mockCommands } from "../test/mockCommands";
 import TargetEditor from "./TargetEditor";
-import { blankTarget, targetProblem, unavailableTargets, type PlatformTargets } from "./types";
+import { blankTarget, targetProblem, unavailableTargets, type CommandSpec, type PlatformTargets } from "./types";
 
 function Harness({ onValue }: { onValue?: (v: PlatformTargets) => void }) {
   const [value, setValue] = useState(unavailableTargets());
@@ -63,6 +63,18 @@ describe("TargetEditor", () => {
     });
   });
 
+  it("lets several environment variables be typed line by line", () => {
+    mockCommands({ runtime_request: () => false });
+    let last = unavailableTargets();
+    render(<Harness onValue={(v) => (last = v)} />);
+    fireEvent.change(screen.getByLabelText("Type"), { target: { value: "command" } });
+    const env = screen.getByLabelText("Environment, one NAME=value per line");
+    fireEvent.change(env, { target: { value: "A=1\n" } });
+    expect(env).toHaveValue("A=1\n");
+    fireEvent.change(env, { target: { value: "A=1\nB=2" } });
+    expect(last.macos).toMatchObject({ command: { env: [{ name: "A", value: "1" }, { name: "B", value: "2" }] } });
+  });
+
   it("switches commands to shell mode", () => {
     mockCommands({ runtime_request: () => false });
     render(<Harness />);
@@ -82,10 +94,8 @@ describe("targetProblem", () => {
     expect(targetProblem({ type: "app", app: { kind: "bundleId", id: "x" } }, "linux")).toMatch(/does not work/);
     expect(targetProblem(blankTarget("app", "macos"), "macos")).toMatch(/app's ID/);
     expect(targetProblem(blankTarget("command", "linux"), "linux")).toMatch(/command/);
-    const command = blankTarget("command", "linux");
-    if (command.type === "command") {
-      expect(targetProblem({ type: "command", command: { ...command.command, program: "ls", maxOutputBytes: 2e6 } }, "linux")).toMatch(/MiB/);
-      expect(targetProblem({ type: "command", command: { ...command.command, program: "ls", env: [{ name: "", value: "" }] } }, "linux")).toMatch(/Environment/);
-    }
+    const ls: CommandSpec = { mode: "argv", program: "ls", args: [], cwd: null, env: [], timeoutMs: 1000, maxOutputBytes: 64 };
+    expect(targetProblem({ type: "command", command: { ...ls, maxOutputBytes: 2e6 } }, "linux")).toMatch(/MiB/);
+    expect(targetProblem({ type: "command", command: { ...ls, env: [{ name: "", value: "" }] } }, "linux")).toMatch(/Environment/);
   });
 });

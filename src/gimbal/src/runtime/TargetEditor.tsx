@@ -8,6 +8,7 @@ import {
   targetProblem,
   type AppId,
   type CommandSpec,
+  type EnvVar,
   type Platform,
   type PlatformTargets,
   type Target,
@@ -110,8 +111,20 @@ function AppFields({ platform, app, onChange }: { platform: Platform; app: AppId
   );
 }
 
+/** Parses `NAME=value` lines, skipping blank ones. */
+function parseEnv(text: string): EnvVar[] {
+  return text
+    .split("\n")
+    .filter((line) => line)
+    .map((line) => {
+      const at = line.indexOf("=");
+      return at < 0 ? { name: line, value: "" } : { name: line.slice(0, at), value: line.slice(at + 1) };
+    });
+}
+
 function CommandFields({ command, onChange }: { command: CommandSpec; onChange: (c: CommandSpec) => void }) {
   const [trusted, setTrusted] = useState(false);
+  const [envText, setEnvText] = useState(() => command.env.map((v) => `${v.name}=${v.value}`).join("\n"));
   const base = { cwd: command.cwd, env: command.env, timeoutMs: command.timeoutMs, maxOutputBytes: command.maxOutputBytes };
 
   useEffect(() => {
@@ -171,19 +184,12 @@ function CommandFields({ command, onChange }: { command: CommandSpec; onChange: 
       <label>
         Environment, one NAME=value per line
         <textarea
-          value={command.env.map((v) => `${v.name}=${v.value}`).join("\n")}
-          onChange={(e) =>
-            onChange({
-              ...command,
-              env: e.target.value
-                .split("\n")
-                .filter((line) => line)
-                .map((line) => {
-                  const at = line.indexOf("=");
-                  return at < 0 ? { name: line, value: "" } : { name: line.slice(0, at), value: line.slice(at + 1) };
-                }),
-            })
-          }
+          value={envText}
+          onChange={(e) => {
+            // The raw text is kept, so Enter starts a new line before it parses.
+            setEnvText(e.target.value);
+            onChange({ ...command, env: parseEnv(e.target.value) });
+          }}
         />
       </label>
       <label>

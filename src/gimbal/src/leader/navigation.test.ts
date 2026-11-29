@@ -37,5 +37,11 @@ describe("leader navigation", () => {
     expect(menuProblem([{ type: "submenu", key: "s", label: "", items: [] }])).toMatch(/label/);
     expect(menuProblem([action("x", " ")])).toMatch(/label/);
     expect(menuProblem(menu)).toBeNull();
+    const badUrl: MenuItem = {
+      type: "action",
+      key: "u",
+      action: { id: "u", label: "Docs", targets: { ...unavailableTargets(), macos: { type: "url", url: "" } } },
+    };
+    expect(menuProblem([badUrl])).toMatch(/Docs on macOS: Enter a full URL/);
   });
 });

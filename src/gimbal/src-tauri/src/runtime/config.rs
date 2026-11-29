@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -118,15 +120,40 @@ fn parse(bytes: &[u8]) -> Result<ConfigDocument, ConfigError> {
     Ok(document)
 }
 
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Held across every check-then-write, so two saves based on one revision
+/// give one success and one conflict, never a silent overwrite.
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+/// The revision of the last configuration file Gimbal wrote, so the watcher
+/// can tell Gimbal's own saves from outside edits.
+static LAST_WRITTEN: Mutex<Option<String>> = Mutex::new(None);
+
+fn write_guard() -> MutexGuard<'static, ()> {
+    WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The revision of the last file Gimbal itself wrote, if any.
+pub fn last_written() -> Option<String> {
+    LAST_WRITTEN
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+}
+
 /// Writes `bytes` to `path` so a crash leaves either the old or the new file.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
     let folder = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(folder).map_err(io)?;
+    // Unique per write, so two writers never share a temporary file.
+    let unique = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = folder.join(format!(
-        ".{}.tmp",
+        ".{}.{}.{unique}.tmp",
         path.file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("gimbal")
+            .unwrap_or("gimbal"),
+        std::process::id()
     ));
     {
         let mut file = fs::File::create(&temporary).map_err(io)?;
@@ -217,18 +244,42 @@ impl ConfigStore {
 
     /// Writes the whole document if the file is still at `based_on`.
     pub fn save(&self, document: &ConfigDocument, based_on: &str) -> Result<String, ConfigError> {
+        self.save_with(based_on, false, |current| {
+            *current = document.clone();
+            Ok(())
+        })
+    }
+
+    /// Reads, changes and writes the document under the write lock, if the
+    /// file is still at `based_on`.
+    fn save_with(
+        &self,
+        based_on: &str,
+        keep_current: bool,
+        change: impl FnOnce(&mut ConfigDocument) -> Result<(), ConfigError>,
+    ) -> Result<String, ConfigError> {
+        let _guard = write_guard();
         let on_disk = self.current_revision()?;
         if on_disk != based_on {
             return Err(ConfigError::Conflict { on_disk });
         }
+        let mut document = if on_disk == "none" || !keep_current {
+            ConfigDocument::default()
+        } else {
+            self.load()?.document
+        };
+        change(&mut document)?;
+        document.version = CONFIG_VERSION;
         for name in document.namespaces.keys() {
             check_namespace(name)?;
         }
-        let bytes =
-            serde_json::to_vec_pretty(document).map_err(|e| ConfigError::Invalid(e.to_string()))?;
+        let bytes = serde_json::to_vec_pretty(&document)
+            .map_err(|e| ConfigError::Invalid(e.to_string()))?;
+        let written = revision(Some(bytes.as_slice()));
+        *LAST_WRITTEN.lock().unwrap_or_else(|p| p.into_inner()) = Some(written.clone());
         write_atomic(&self.file(), &bytes)?;
         write_atomic(&self.last_good(), &bytes)?;
-        Ok(revision(Some(bytes.as_slice())))
+        Ok(written)
     }
 
     /// Replaces one namespace, keeping the others as they are on disk.
@@ -239,10 +290,10 @@ impl ConfigStore {
         based_on: &str,
     ) -> Result<String, ConfigError> {
         check_namespace(name)?;
-        let mut document = self.load()?.document;
-        document.version = CONFIG_VERSION;
-        document.namespaces.insert(name.into(), value);
-        self.save(&document, based_on)
+        self.save_with(based_on, true, |document| {
+            document.namespaces.insert(name.into(), value);
+            Ok(())
+        })
     }
 
     /// Writes every namespace to `path`.
@@ -346,6 +397,29 @@ mod tests {
         assert_eq!(
             store.load().unwrap().document.namespaces["leader"],
             json!(2)
+        );
+    }
+
+    #[test]
+    fn two_saves_on_one_revision_give_one_success_and_one_conflict() {
+        let (_dir, store) = store();
+        let rev = store.save_namespace("leader", json!(0), "none").unwrap();
+        let results: Vec<_> = (0..8)
+            .map(|i| {
+                let store = store.clone();
+                let rev = rev.clone();
+                std::thread::spawn(move || store.save_namespace("leader", json!(i + 1), &rev))
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect();
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        assert!(
+            results
+                .iter()
+                .filter_map(|r| r.as_ref().err())
+                .all(|e| matches!(e, ConfigError::Conflict { .. }))
         );
     }
 

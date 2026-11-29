@@ -26,7 +26,7 @@ function backend(onRuntime: (request: RuntimeRequest) => unknown = () => null, f
       return null;
     },
     leader_request: ({ request }) =>
-      request.kind === "status" ? { shortcut: null, error: null, suggestions: ["Control+Alt+Space"], nativeInput: false } : null,
+      request.kind === "status" ? { shortcut: null, error: null, suggestions: ["Control+Alt+Space"], nativeInput: false, portal: { state: "notUsed" } } : null,
   });
 }
 
@@ -94,8 +94,32 @@ describe("LeaderPage", () => {
     backend((request) => (request.kind === "revision" ? "r9" : null));
     render(<LeaderPage />);
     await screen.findByRole("button", { name: "Add action" });
-    fireEvent.focus(window);
-    expect(await screen.findByText(/changed outside Gimbal/)).toBeInTheDocument();
+    // Fired until the listener, attached after the load, has seen it.
+    await waitFor(() => {
+      fireEvent.focus(window);
+      expect(screen.getByText(/changed outside Gimbal/)).toBeInTheDocument();
+    });
+  });
+
+  it("keeps Save disabled while a target is invalid", async () => {
+    backend();
+    render(<LeaderPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add action" }));
+    fireEvent.change(screen.getByLabelText("Type"), { target: { value: "url" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("New action on macOS: Enter a full URL");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("saves only the shortcut, leaving unsaved menu edits unsaved", async () => {
+    const calls = backend();
+    render(<LeaderPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add action" }));
+    fireEvent.click(screen.getByRole("button", { name: "Control+Alt+Space" }));
+    await screen.findByText(/Press Control\+Alt\+Space anywhere/);
+    await waitFor(() => expect(kinds(calls)).toContain("saveNamespace"));
+    const save = calls.find((c) => kinds([c])[0] === "saveNamespace");
+    expect(save?.payload).toMatchObject({ request: { value: { rootShortcut: "Control+Alt+Space", items: [] } } });
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
   it("says when the last good copy was opened", async () => {

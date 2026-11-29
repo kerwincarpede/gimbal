@@ -9,14 +9,16 @@
 
 pub mod input;
 pub mod model;
+pub mod portal;
 pub mod shortcut;
 
 use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Listener, Manager, Runtime};
 
+use crate::runtime::action::Platform;
 use crate::runtime::{self, RuntimeState};
 use input::InputGate;
 use model::{LeaderConfig, MenuItem};
@@ -25,6 +27,11 @@ use model::{LeaderConfig, MenuItem};
 pub const OVERLAY: &str = "overlay";
 /// The event the overlay listens for to show the root menu.
 pub const ACTIVATE_EVENT: &str = "leader://activate";
+/// The event that shows an action's failure in the overlay.
+pub const ERROR_EVENT: &str = "leader://error";
+/// The argument that opens the root menu when Gimbal is launched again,
+/// for a desktop shortcut where no global shortcut can be registered.
+pub const ACTIVATE_ARG: &str = "--leader";
 
 /// The leader's live state: the input gate and the registered shortcut.
 #[derive(Default)]
@@ -87,14 +94,41 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Registers the saved root shortcut at startup. A failure is kept for the
-/// page to explain, and never stops Gimbal starting.
+/// Registers the saved root shortcut at startup, and again whenever the
+/// configuration is replaced (import, a new folder, an outside edit). A
+/// failure is kept for the page to explain, and never stops Gimbal starting.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
+    apply_saved_shortcut(app);
+    portal::start(app, lock(&app.state::<LeaderState>().shortcut).clone());
+    let handle = app.clone();
+    app.listen(runtime::CONFIG_CHANGED_EVENT, move |_| {
+        apply_saved_shortcut(&handle)
+    });
+    input::start(app);
+}
+
+fn apply_saved_shortcut<R: Runtime>(app: &AppHandle<R>) {
     let saved = load_config(app).ok().and_then(|c| c.root_shortcut);
     let state = app.state::<LeaderState>();
-    match shortcut::replace(app, None, saved.as_deref()) {
-        Ok(()) => *lock(&state.shortcut) = saved,
+    let old = lock(&state.shortcut).clone();
+    if old == saved {
+        return;
+    }
+    match shortcut::replace(app, old.as_deref(), saved.as_deref()) {
+        Ok(()) => {
+            *lock(&state.shortcut) = saved;
+            *lock(&state.shortcut_error) = None;
+        }
         Err(e) => *lock(&state.shortcut_error) = Some(e),
+    }
+}
+
+/// Shows an action's failure where the user is looking: in the overlay.
+fn show_error<R: Runtime>(app: &AppHandle<R>, message: &str) {
+    if let Some(overlay) = app.get_webview_window(OVERLAY) {
+        let _ = overlay.show();
+        let _ = overlay.set_focus();
+        let _ = overlay.emit(ERROR_EVENT, message);
     }
 }
 
@@ -107,9 +141,11 @@ pub struct LeaderStatus {
     pub shortcut: Option<String>,
     pub error: Option<String>,
     pub suggestions: Vec<String>,
-    /// Whether keys can be intercepted without a shortcut. False in this
-    /// build: menus open through the root shortcut.
+    /// Whether keys can be intercepted without a shortcut on this desktop.
+    /// When false, menus open through the root shortcut.
     pub native_input: bool,
+    /// The Wayland GlobalShortcuts portal's outcome.
+    pub portal: portal::PortalStatus,
 }
 
 /// One request to the leader feature.
@@ -150,7 +186,8 @@ fn status<R: Runtime>(app: &AppHandle<R>) -> LeaderStatus {
             .into_iter()
             .map(String::from)
             .collect(),
-        native_input: false,
+        native_input: input::native_available(),
+        portal: portal::status(),
     }
 }
 
@@ -163,8 +200,12 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
         LeaderRequest::SetShortcut { shortcut } => {
             let state = app.state::<LeaderState>();
             let old = lock(&state.shortcut).clone();
+            // On failure `replace` registers the old shortcut again, so the
+            // one that works is still the one the page shows.
             let result = shortcut::replace(&app, old.as_deref(), shortcut.as_deref());
-            *lock(&state.shortcut) = if result.is_ok() { shortcut } else { None };
+            if result.is_ok() {
+                *lock(&state.shortcut) = shortcut;
+            }
             *lock(&state.shortcut_error) = result.clone().err();
             result.map(|()| Value::Null)
         }
@@ -173,9 +214,18 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
             let action = model::find_action(&config.items, &keys)
                 .cloned()
                 .ok_or("That key does not lead to an action.")?;
+            // Refusals are shown while the overlay is still open.
+            let trust = app.state::<RuntimeState>().trust();
+            runtime::executor::preflight(&action, Platform::current(), &trust)
+                .map_err(|e| e.to_string())?;
             dismiss(&app);
-            let outcome = runtime::run_stored(&app, action).await?;
-            Ok(json!(outcome))
+            match runtime::run_stored(&app, action).await {
+                Ok(outcome) => Ok(json!(outcome)),
+                Err(error) => {
+                    show_error(&app, &error);
+                    Err(error)
+                }
+            }
         }
         LeaderRequest::Dismiss => {
             dismiss(&app);

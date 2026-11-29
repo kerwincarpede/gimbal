@@ -25,19 +25,27 @@ pub fn parse(text: &str) -> Result<Shortcut, String> {
         .map_err(|_| format!("\"{text}\" is not a shortcut Gimbal can register."))
 }
 
-/// Replaces the registered root shortcut. Fails, keeping no shortcut, when
-/// another app already owns the new one.
+/// Replaces the registered root shortcut. When the new one cannot be
+/// registered (another app owns it), the old one is registered again.
 pub fn replace<R: Runtime>(
     app: &AppHandle<R>,
     old: Option<&str>,
     new: Option<&str>,
 ) -> Result<(), String> {
     let shortcuts = app.global_shortcut();
-    if let Some(old) = old.and_then(|o| parse(o).ok()) {
+    let old = old.and_then(|o| parse(o).ok());
+    if let Some(new) = new {
+        // Checked before anything changes.
+        parse(new)?;
+    }
+    if let Some(old) = old {
         let _ = shortcuts.unregister(old);
     }
     let Some(new) = new else { return Ok(()) };
     shortcuts.register(parse(new)?).map_err(|e| {
+        if let Some(old) = old {
+            let _ = shortcuts.register(old);
+        }
         format!(
             "Could not use {new}: another app may already use it. Choose another shortcut. ({e})"
         )

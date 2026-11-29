@@ -38,6 +38,9 @@ export interface RuntimeResults {
   background: BackgroundStatus;
 }
 
+/** Announced with `{ revision }` when the configuration is replaced; from `CONFIG_CHANGED_EVENT` in Rust. */
+export const CONFIG_CHANGED_EVENT = "runtime://config-changed";
+
 /** Sends one request to the shared runtime. */
 export function runtime<K extends RuntimeRequest["kind"]>(
   request: Extract<RuntimeRequest, { kind: K }>,

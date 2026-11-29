@@ -8,7 +8,7 @@ use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -207,6 +207,12 @@ pub fn run_command(spec: &CommandSpec, platform: Platform) -> Result<RunOutcome,
     for var in &spec.env {
         command.env(&var.name, &var.value);
     }
+    // Its own process group on Unix, so a timeout stops the children too.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -215,29 +221,71 @@ pub fn run_command(spec: &CommandSpec, platform: Platform) -> Result<RunOutcome,
         .map_err(|e| RunError::Failed(e.to_string()))?;
     let stdout = read_bounded(child.stdout.take().expect("piped"), spec.max_output_bytes);
     let stderr = read_bounded(child.stderr.take().expect("piped"), spec.max_output_bytes);
-    let deadline = std::time::Instant::now() + Duration::from_millis(spec.timeout_ms);
+    let deadline = Instant::now() + Duration::from_millis(spec.timeout_ms);
     let status = loop {
         match child
             .try_wait()
             .map_err(|e| RunError::Failed(e.to_string()))?
         {
             Some(status) => break status,
-            None if std::time::Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
+            None if Instant::now() >= deadline => {
+                kill_tree(&mut child);
                 return Ok(RunOutcome::TimedOut);
             }
             None => thread::sleep(Duration::from_millis(10)),
         }
     };
-    let (out, out_cut) = stdout.recv().unwrap_or_default();
-    let (err, err_cut) = stderr.recv().unwrap_or_default();
+    // A background child can keep the pipes open after the command exits;
+    // stop waiting for output at the same deadline.
+    let collect = |receiver: mpsc::Receiver<(Vec<u8>, bool)>| {
+        let left = deadline.saturating_duration_since(Instant::now());
+        receiver.recv_timeout(left).unwrap_or((Vec::new(), true))
+    };
+    let (out, out_cut) = collect(stdout);
+    let (err, err_cut) = collect(stderr);
     Ok(RunOutcome::Exited {
         code: status.code(),
         stdout: String::from_utf8_lossy(&out).into_owned(),
         stderr: String::from_utf8_lossy(&err).into_owned(),
         truncated: out_cut || err_cut,
     })
+}
+
+/// Stops a timed-out command and everything it started.
+fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        // The command leads its own group, so this reaches its children.
+        let _ = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{}", child.id())])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Checks an action can run here before anything is hidden or started, so
+/// the overlay can still show why it cannot.
+pub fn preflight(action: &Action, platform: Platform, trust: &TrustStore) -> Result<(), RunError> {
+    let target = action.targets.for_platform(platform);
+    target
+        .validate(platform)
+        .map_err(|e| RunError::Invalid(e.to_string()))?;
+    match target {
+        Target::Unavailable => Err(RunError::Unavailable(platform)),
+        Target::Command { command } if !trust.is_trusted(command) => Err(RunError::Untrusted),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -382,6 +430,49 @@ mod tests {
                 stderr: String::new(),
                 truncated: true,
             }
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn background_children_cannot_outlive_the_timeout() {
+        let mut spec = shell("sleep 5 & echo started");
+        spec.timeout_ms = 300;
+        let started = Instant::now();
+        let outcome = run_command(&spec, Platform::Linux).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(matches!(outcome, RunOutcome::Exited { code: Some(0), .. }));
+    }
+
+    #[test]
+    fn preflight_refuses_what_cannot_run() {
+        assert_eq!(
+            preflight(
+                &action(Target::Unavailable),
+                Platform::Linux,
+                &TrustStore::default()
+            ),
+            Err(RunError::Unavailable(Platform::Linux))
+        );
+        assert_eq!(
+            preflight(
+                &action(Target::Command {
+                    command: shell("ls")
+                }),
+                Platform::Linux,
+                &TrustStore::default()
+            ),
+            Err(RunError::Untrusted)
+        );
+        assert_eq!(
+            preflight(
+                &action(Target::Url {
+                    url: "https://example.com".into()
+                }),
+                Platform::Linux,
+                &TrustStore::default()
+            ),
+            Ok(())
         );
     }
 

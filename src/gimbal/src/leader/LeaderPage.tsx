@@ -1,6 +1,7 @@
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
 import Settings from "../app/Settings";
-import { runtime } from "../runtime/api";
+import { CONFIG_CHANGED_EVENT, runtime } from "../runtime/api";
 import type { ConfigSnapshot } from "../runtime/types";
 import { leader } from "./api";
 import MenuEditor from "./MenuEditor";
@@ -36,7 +37,17 @@ export default function LeaderPage() {
     leader({ kind: "status" }).then(setStatus).catch(() => setStatus(null));
   }, [reload]);
 
-  // Notices edits made outside Gimbal when the window comes back.
+  // The backend's folder watch announces outside edits as they happen.
+  useEffect(() => {
+    const stop = listen<{ revision: string }>(CONFIG_CHANGED_EVENT, (event) => {
+      if (snapshot && event.payload.revision !== snapshot.revision) setChangedOutside(true);
+    });
+    return () => {
+      void stop.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, [snapshot]);
+
+  // A backstop for folders the watch cannot see: check when the window comes back.
   useEffect(() => {
     const check = () => {
       if (!snapshot) return;
@@ -52,11 +63,11 @@ export default function LeaderPage() {
 
   if (!snapshot || !config) return <p className="loading">{message ?? "Loading…"}</p>;
 
-  const save = (next: LeaderConfig) => {
+  const save = (next: LeaderConfig, keepDirty = false) => {
     runtime({ kind: "saveNamespace", namespace: "leader", value: next, basedOn: snapshot.revision })
       .then(({ revision }) => {
         setSnapshot({ ...snapshot, revision, document: { ...snapshot.document, namespaces: { ...snapshot.document.namespaces, leader: next } } });
-        setDirty(false);
+        setDirty(keepDirty);
         setMessage("Saved.");
       })
       .catch((e: unknown) => {
@@ -77,9 +88,9 @@ export default function LeaderPage() {
           status={status}
           shortcut={config.rootShortcut}
           onChosen={(rootShortcut) => {
-            const next = { ...config, rootShortcut };
-            setConfig(next);
-            save(next);
+            // Only the shortcut is saved; unsaved menu edits stay unsaved.
+            setConfig({ ...config, rootShortcut });
+            save({ ...leaderConfigOf(snapshot), rootShortcut }, dirty);
           }}
         />
       )}

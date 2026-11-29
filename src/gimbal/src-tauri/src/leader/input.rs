@@ -13,6 +13,56 @@
 
 use std::collections::BTreeSet;
 
+use tauri::{AppHandle, Runtime};
+
+/// The desktop session this build is running in, which decides whether
+/// keys can be intercepted natively.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Session {
+    Macos,
+    Windows,
+    X11,
+    Wayland,
+}
+
+/// The session from the platform and, on Linux, its environment.
+pub fn session_from(wayland_display: Option<&str>, session_type: Option<&str>) -> Session {
+    if cfg!(target_os = "macos") {
+        Session::Macos
+    } else if cfg!(target_os = "windows") {
+        Session::Windows
+    } else if wayland_display.is_some_and(|v| !v.is_empty()) || session_type == Some("wayland") {
+        Session::Wayland
+    } else {
+        Session::X11
+    }
+}
+
+/// The session Gimbal is running in now.
+pub fn session() -> Session {
+    session_from(
+        std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
+        std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
+    )
+}
+
+/// Whether a native hook is running. Native backends (CGEventTap,
+/// WH_KEYBOARD_LL, X11 grabs) set this once they start; Wayland never
+/// intercepts, and menus open through the root shortcut instead.
+static NATIVE_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether keys are being intercepted natively.
+pub fn native_available() -> bool {
+    NATIVE_RUNNING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Starts native interception for this session, once, from `leader::start`.
+/// No backend runs in this build, so `native_available` stays false and
+/// the root shortcut is the activation route on every desktop.
+pub fn start<R: Runtime>(_app: &AppHandle<R>) {
+    let _session = session();
+}
+
 /// One key event as a native hook sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyEvent {
@@ -88,6 +138,20 @@ impl InputGate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wayland_is_told_apart_from_x11() {
+        assert_eq!(session_from(Some("wayland-0"), None), Session::Wayland);
+        assert_eq!(session_from(None, Some("wayland")), Session::Wayland);
+        assert_eq!(session_from(None, Some("x11")), Session::X11);
+        assert_eq!(session_from(Some(""), None), Session::X11);
+    }
+
+    #[test]
+    fn no_native_hook_is_claimed_without_one() {
+        assert!(!native_available());
+    }
 
     fn key(key: &str, down: bool) -> KeyEvent {
         KeyEvent {

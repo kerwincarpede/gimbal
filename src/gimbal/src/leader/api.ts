@@ -24,6 +24,9 @@ export interface LeaderResults {
 /** The event the overlay listens for, from `ACTIVATE_EVENT` in Rust. */
 export const ACTIVATE_EVENT = "leader://activate";
 
+/** The event carrying an action's failure, from `ERROR_EVENT` in Rust. */
+export const ERROR_EVENT = "leader://error";
+
 /** Sends one request to the leader feature. */
 export function leader<K extends LeaderRequest["kind"]>(
   request: Extract<LeaderRequest, { kind: K }>,

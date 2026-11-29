@@ -16,12 +16,16 @@ export interface LeaderConfig {
   items: MenuItem[];
 }
 
+/** Mirrors `PortalStatus` in src-tauri/src/leader/portal.rs. */
+export type PortalStatus = { state: "notUsed" } | { state: "bound" } | { state: "unavailable"; reason: string };
+
 /** Mirrors `LeaderStatus` in src-tauri/src/leader/mod.rs. */
 export interface LeaderStatus {
   shortcut: string | null;
   error: string | null;
   suggestions: string[];
   nativeInput: boolean;
+  portal: PortalStatus;
 }
 
 /** A new user's configuration: no shortcut, help after two seconds. */

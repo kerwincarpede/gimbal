@@ -39,8 +39,8 @@ pub fn app_version(package: &tauri::PackageInfo) -> String {
 pub fn run() {
     tauri::Builder::default()
         // First, so a second launch reopens the running copy and exits.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            background::reopen(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            background::on_second_launch(app, &args);
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -63,6 +63,7 @@ pub fn run() {
                 paths.app_config_dir()?,
                 paths.app_data_dir()?,
             ));
+            runtime::start_watch(app.handle());
             background::start(app.handle());
             leader::start(app.handle());
             Ok(())

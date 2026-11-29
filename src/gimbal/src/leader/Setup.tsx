@@ -44,6 +44,13 @@ export default function Setup({ status, shortcut, onChosen }: Props) {
           </button>
         )}
       </div>
+      {status.portal.state === "bound" && <p className="hint">Your desktop has this shortcut; you can change it in its keyboard settings.</p>}
+      {status.portal.state === "unavailable" && (
+        <p className="hint">
+          Your desktop did not accept the shortcut ({status.portal.reason}). Add a keyboard shortcut in your desktop settings that runs{" "}
+          <code>gimbal --leader</code>.
+        </p>
+      )}
       {error && <p className="field-problem" role="alert">{error}</p>}
     </section>
   );
