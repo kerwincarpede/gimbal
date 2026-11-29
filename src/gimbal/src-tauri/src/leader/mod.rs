@@ -525,8 +525,9 @@ fn record<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<(), String> {
 ///
 /// A result can arrive while the menu's own hide is still queued, so the
 /// report waits for that hide, then ignores the focus loss it may still
-/// deliver for [`REPORT_GRACE`], and takes focus again if something took it
-/// meanwhile. Off the caller's thread, which may be an async worker.
+/// deliver for [`REPORT_GRACE`]. If it has no focus when the grace ends, it
+/// closes rather than taking focus back. Off the caller's thread, which may
+/// be an async worker.
 fn show_error<R: Runtime>(app: &AppHandle<R>, message: &str) {
     let Some(overlay) = app.get_webview_window(OVERLAY) else {
         return;
@@ -545,12 +546,21 @@ fn show_error<R: Runtime>(app: &AppHandle<R>, message: &str) {
         std::thread::sleep(REPORT_GRACE);
         let still_reporting = lock(&app.state::<LeaderState>().reported).is_some();
         if still_reporting
-            && overlay.is_visible().unwrap_or(false)
-            && !overlay.is_focused().unwrap_or(true)
+            && closes_after_grace(
+                overlay.is_visible().unwrap_or(false),
+                overlay.is_focused().unwrap_or(false),
+            )
         {
-            let _ = overlay.set_focus();
+            dismiss(&app);
         }
     });
+}
+
+/// Whether a report still showing when its grace ends should close. One
+/// without focus closes: the user moved to another window, on purpose or
+/// because the report never got focus, and Gimbal never takes focus back.
+fn closes_after_grace(visible: bool, focused: bool) -> bool {
+    visible && !focused
 }
 
 /// Native and shortcut availability, mirrored by `LeaderStatus` in `src/leader/types.ts`.
@@ -1059,6 +1069,17 @@ mod tests {
         assert!(!within_grace(Some(now), now + REPORT_GRACE));
         // A clock that reads earlier than the report still counts as within.
         assert!(within_grace(Some(now + Duration::from_millis(5)), now));
+    }
+
+    #[test]
+    fn a_report_left_without_focus_closes_and_never_refocuses() {
+        // The user clicked back into another app during the grace: close.
+        assert!(closes_after_grace(true, false));
+        // Still focused: the user is reading it, so it stays.
+        assert!(!closes_after_grace(true, true));
+        // Already closed by Escape or a later blur: nothing to do.
+        assert!(!closes_after_grace(false, false));
+        assert!(!closes_after_grace(false, true));
     }
 
     #[test]

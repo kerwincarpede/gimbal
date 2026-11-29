@@ -20,6 +20,9 @@ export default function Overlay({ config, revision, initialPath }: Props) {
   const [helpShown, setHelpShown] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [typed, setTyped] = useState(0);
+  // A result reported after the menu closed is only read: keys never run
+  // or navigate from it until a trigger opens the menu again.
+  const [reporting, setReporting] = useState(false);
   // Keys reach the menu only while it has focus, and `autoFocus` does not
   // focus a div, so it is focused each time the overlay opens.
   const root = useRef<HTMLDivElement>(null);
@@ -29,6 +32,7 @@ export default function Overlay({ config, revision, initialPath }: Props) {
     setPath(nextPath);
     setFeedback(null);
     setHelpShown(false);
+    setReporting(false);
   }, []);
 
   useEffect(() => {
@@ -41,6 +45,7 @@ export default function Overlay({ config, revision, initialPath }: Props) {
       // A run that failed after the overlay closed reopens it with the reason.
       listen<string>(ERROR_EVENT, (event) => {
         setFeedback(event.payload);
+        setReporting(true);
         focus();
       }),
     ];
@@ -60,6 +65,13 @@ export default function Overlay({ config, revision, initialPath }: Props) {
     event.preventDefault();
     // Shift on its own is not a choice; the `?` it produces is.
     if (isModifierKey(event.key)) return;
+    if (reporting) {
+      if (event.key === "Escape" || event.key === "Backspace") {
+        reset();
+        void leader({ kind: "dismiss" }).catch(() => {});
+      }
+      return;
+    }
     setTyped((n) => n + 1);
     const next = step(config.items, path, event.key);
     switch (next.kind) {
@@ -87,7 +99,7 @@ export default function Overlay({ config, revision, initialPath }: Props) {
     }
   };
 
-  const showing = config.helpMode === "always" || (config.helpMode !== "never" && helpShown);
+  const showing = !reporting && (config.helpMode === "always" || (config.helpMode !== "never" && helpShown));
   const items = itemsAt(config.items, path) ?? [];
   const crumbs = ["Leader", ...breadcrumbs(config.items, path)];
 
