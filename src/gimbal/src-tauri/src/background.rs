@@ -130,11 +130,74 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
         .store(created, Ordering::Relaxed);
 }
 
-/// Whether the tray icon is showing.
-pub fn status<R: Runtime>(app: &AppHandle<R>) -> BackgroundStatus {
+/// Whether the tray icon is showing. Creating it succeeds on Linux even
+/// where no tray host runs to show it, so the host is checked too.
+pub async fn status<R: Runtime>(app: &AppHandle<R>) -> BackgroundStatus {
+    let created = app.state::<BackgroundState>().tray.load(Ordering::Relaxed);
     BackgroundStatus {
-        tray: app.state::<BackgroundState>().tray.load(Ordering::Relaxed),
+        tray: tray_shown(created, tray_host().await),
     }
+}
+
+/// Whether an icon that was `created` is seen, given whether a tray host
+/// is running (`None` where the system always shows it).
+pub fn tray_shown(created: bool, host: Option<bool>) -> bool {
+    created && host.unwrap_or(true)
+}
+
+/// Whether a Linux desktop shows tray icons: a StatusNotifierWatcher on
+/// the session bus, or an XEmbed system tray, which the indicator library
+/// falls back to.
+#[cfg(target_os = "linux")]
+async fn tray_host() -> Option<bool> {
+    let xembed = tauri::async_runtime::spawn_blocking(xembed_tray)
+        .await
+        .unwrap_or(false);
+    Some(xembed || status_notifier_watcher().await)
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn tray_host() -> Option<bool> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+async fn status_notifier_watcher() -> bool {
+    use ashpd::zbus;
+    let Ok(connection) = zbus::Connection::session().await else {
+        return false;
+    };
+    let Ok(bus) = zbus::fdo::DBusProxy::new(&connection).await else {
+        return false;
+    };
+    let Ok(name) = zbus::names::BusName::try_from("org.kde.StatusNotifierWatcher") else {
+        return false;
+    };
+    bus.name_has_owner(name).await.unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+fn xembed_tray() -> bool {
+    use x11rb::protocol::xproto::ConnectionExt;
+    if std::env::var_os("DISPLAY").is_none() {
+        return false;
+    }
+    let Ok((connection, screen)) = x11rb::connect(None) else {
+        return false;
+    };
+    let name = format!("_NET_SYSTEM_TRAY_S{screen}");
+    let atom = connection
+        .intern_atom(true, name.as_bytes())
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .map(|reply| reply.atom)
+        .filter(|atom| *atom != x11rb::NONE);
+    let Some(atom) = atom else { return false };
+    connection
+        .get_selection_owner(atom)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .is_some_and(|reply| reply.owner != x11rb::NONE)
 }
 
 /// Whether Gimbal starts at login. Off until the user turns it on.
@@ -163,6 +226,14 @@ mod tests {
         assert_eq!(tray_command("open"), Some(TrayCommand::Open));
         assert_eq!(tray_command("quit"), Some(TrayCommand::Quit));
         assert_eq!(tray_command("other"), None);
+    }
+
+    #[test]
+    fn the_tray_is_shown_only_where_a_host_shows_it() {
+        assert!(tray_shown(true, None));
+        assert!(tray_shown(true, Some(true)));
+        assert!(!tray_shown(true, Some(false)));
+        assert!(!tray_shown(false, None));
     }
 
     #[test]

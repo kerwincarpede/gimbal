@@ -59,23 +59,81 @@ impl std::fmt::Display for RunError {
 
 /// Starts processes. Faked in tests so nothing real is launched.
 pub trait Launcher {
-    /// Starts `program` with `args` and returns without waiting.
+    /// Starts `program` with `args` and returns once it is handed off,
+    /// without waiting for whatever it opened. An opener that fails at
+    /// once is reported as an error.
     fn spawn_detached(&self, program: &str, args: &[String]) -> Result<(), String>;
 }
 
 /// The real launcher.
 pub struct SystemLauncher;
 
+/// How long an opener is watched for an early failure, such as `xdg-open`
+/// finding no app for a link. One still running after this is handed off.
+pub const OPENER_GRACE: Duration = Duration::from_millis(1500);
+
 impl Launcher for SystemLauncher {
     fn spawn_detached(&self, program: &str, args: &[String]) -> Result<(), String> {
-        Command::new(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| format!("{program}: {e}"))
+        spawn_watched(program, args, OPENER_GRACE).map(|_| ())
+    }
+}
+
+/// Starts `program`, waits up to `grace` for it to fail, and otherwise
+/// leaves a thread to reap it, so no opener is left as a zombie. Returns
+/// the child's process ID.
+pub fn spawn_watched(program: &str, args: &[String], grace: Duration) -> Result<u32, String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("{program}: {e}"))?;
+    let id = child.id();
+    let deadline = Instant::now() + grace;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return match status.code() {
+                    Some(code) if code != 0 && reports_failure_by_exit(program) => {
+                        Err(exit_problem(program, code))
+                    }
+                    _ => Ok(id),
+                };
+            }
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+            // Still running (an opener that stays with the app it started):
+            // it is handed off, and reaped whenever it exits.
+            Ok(None) | Err(_) => {
+                thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                return Ok(id);
+            }
+        }
+    }
+}
+
+/// Whether a non-zero exit from `program` means the target did not open.
+/// `explorer.exe` exits with 1 even when it opened the folder.
+fn reports_failure_by_exit(program: &str) -> bool {
+    !program.eq_ignore_ascii_case("explorer.exe")
+}
+
+/// Why an opener that exited with `code` did not open its target.
+pub fn exit_problem(program: &str, code: i32) -> String {
+    let reason = match (program, code) {
+        ("xdg-open", 1) => "the link or path was not understood",
+        ("xdg-open", 2) => "the file or folder does not exist",
+        ("xdg-open", 3) => "no app is set up to open it",
+        ("xdg-open", 4) => "the app that opens it failed",
+        ("gtk-launch", _) => "no app has that desktop entry ID",
+        _ => "",
+    };
+    if reason.is_empty() {
+        format!("{program} exited with code {code}")
+    } else {
+        format!("{reason} ({program} exited with code {code})")
     }
 }
 
@@ -442,6 +500,36 @@ mod tests {
         let outcome = run_command(&spec, Platform::Linux).unwrap();
         assert!(started.elapsed() < Duration::from_secs(3));
         assert!(matches!(outcome, RunOutcome::Exited { code: Some(0), .. }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_opener_that_fails_at_once_says_why() {
+        let args = ["-c".to_string(), "exit 3".to_string()];
+        let error = spawn_watched("sh", &args, Duration::from_secs(2)).unwrap_err();
+        assert_eq!(error, "sh exited with code 3");
+        assert_eq!(
+            exit_problem("xdg-open", 3),
+            "no app is set up to open it (xdg-open exited with code 3)"
+        );
+        assert!(exit_problem("gtk-launch", 1).starts_with("no app has that desktop entry ID"));
+        assert!(!reports_failure_by_exit("explorer.exe"));
+        let ok = ["-c".to_string(), "exit 0".to_string()];
+        assert!(spawn_watched("sh", &ok, Duration::from_secs(2)).is_ok());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_opener_still_running_is_reaped_when_it_exits() {
+        let args = ["-c".to_string(), "sleep 0.3".to_string()];
+        let id = spawn_watched("sh", &args, Duration::from_millis(20)).unwrap();
+        let entry = format!("/proc/{id}");
+        let gone = Instant::now() + Duration::from_secs(5);
+        // A zombie keeps its /proc entry until it is waited for.
+        while std::path::Path::new(&entry).exists() {
+            assert!(Instant::now() < gone, "the opener was never reaped");
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]

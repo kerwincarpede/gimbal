@@ -82,6 +82,25 @@ describe("Overlay", () => {
     expect(screen.getByRole("status")).toHaveTextContent("could not start");
   });
 
+  it("takes keyboard focus when it opens and each time it is activated", async () => {
+    mockCommands({ leader_request: () => null });
+    render(<Overlay config={config} />);
+    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
+    expect(overlay).toHaveFocus();
+    act(() => overlay.blur());
+    expect(overlay).not.toHaveFocus();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await emit("leader://activate");
+    });
+    expect(overlay).toHaveFocus();
+    act(() => overlay.blur());
+    await act(async () => {
+      await emit("leader://error", "The action could not start: no app is set up to open it");
+    });
+    expect(overlay).toHaveFocus();
+  });
+
   it("goes up with Backspace and dismisses with Escape", () => {
     const calls = mockCommands({ leader_request: () => null, "plugin:event|listen": () => 1 });
     render(<Overlay config={{ ...config, helpMode: "never" }} />);

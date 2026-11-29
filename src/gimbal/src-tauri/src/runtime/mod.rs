@@ -286,7 +286,7 @@ pub async fn handle<R: Runtime>(
             crate::background::quit(app);
             Ok(Value::Null)
         }
-        RuntimeRequest::Background => to_value(crate::background::status(app)),
+        RuntimeRequest::Background => to_value(crate::background::status(app).await),
     }
 }
 

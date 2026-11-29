@@ -8,6 +8,13 @@ interface Props {
   onChosen: (shortcut: string | null) => void;
 }
 
+/** What the root shortcut does now, in one sentence that never contradicts the portal's answer. */
+function summary(status: LeaderStatus, shortcut: string | null): string {
+  if (!shortcut) return "Choose a shortcut that opens your leader menu. Gimbal uses none until you choose.";
+  if (status.portal.state === "unavailable") return `Your desktop did not accept ${shortcut}: ${status.portal.reason.replace(/\.$/, "")}.`;
+  return `Press ${shortcut} anywhere to open your leader menu.`;
+}
+
 /** Chooses the root shortcut. Nothing is reserved until the user picks. */
 export default function Setup({ status, shortcut, onChosen }: Props) {
   const [error, setError] = useState<string | null>(status.error);
@@ -24,11 +31,7 @@ export default function Setup({ status, shortcut, onChosen }: Props) {
   return (
     <section className="setup" aria-label="Leader shortcut">
       <h2>Leader shortcut</h2>
-      <p>
-        {shortcut
-          ? `Press ${shortcut} anywhere to open your leader menu.`
-          : "Choose a shortcut that opens your leader menu. Gimbal uses none until you choose."}
-      </p>
+      <p>{summary(status, shortcut)}</p>
       {!status.nativeInput && (
         <p className="hint">This system opens menus with a shortcut. Tap and hold triggers are not available here.</p>
       )}
@@ -44,11 +47,12 @@ export default function Setup({ status, shortcut, onChosen }: Props) {
           </button>
         )}
       </div>
-      {status.portal.state === "bound" && <p className="hint">Your desktop has this shortcut; you can change it in its keyboard settings.</p>}
-      {status.portal.state === "unavailable" && (
+      {shortcut && status.portal.state === "bound" && (
+        <p className="hint">Your desktop has this shortcut; you can change it in its keyboard settings.</p>
+      )}
+      {shortcut && status.portal.state === "unavailable" && (
         <p className="hint">
-          Your desktop did not accept the shortcut ({status.portal.reason}). Add a keyboard shortcut in your desktop settings that runs{" "}
-          <code>gimbal --leader</code>.
+          To open your leader menu, add a keyboard shortcut in your desktop settings that runs <code>gimbal --leader</code>.
         </p>
       )}
       {error && <p className="field-problem" role="alert">{error}</p>}

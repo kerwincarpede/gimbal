@@ -136,6 +136,50 @@ describe("LeaderPage", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
+  it("marks the shortcut in use", async () => {
+    backend();
+    render(<LeaderPage />);
+    const button = await screen.findByRole("button", { name: "Control+Alt+Space" });
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute("aria-pressed", "true"));
+  });
+
+  it("says plainly when the desktop refused the shortcut, without also saying it works", async () => {
+    mockCommands({
+      runtime_request: ({ request }) => {
+        if (request.kind === "load")
+          return snapshot({ document: { version: 1, namespaces: { leader: { rootShortcut: "Control+Alt+Space", items: [] } } } }) as never;
+        if (request.kind === "background") return { tray: true } as never;
+        return false as never;
+      },
+      leader_request: () => ({
+        shortcut: "Control+Alt+Space",
+        error: null,
+        suggestions: ["Control+Alt+Space"],
+        nativeInput: false,
+        portal: { state: "unavailable", reason: "your desktop has no shortcuts portal" },
+      }),
+    });
+    render(<LeaderPage />);
+    const section = await screen.findByRole("region", { name: "Leader shortcut" });
+    await waitFor(() => expect(section).toHaveTextContent("Your desktop did not accept Control+Alt+Space: your desktop has no shortcuts portal."));
+    expect(section).not.toHaveTextContent(/anywhere/);
+    expect(section).toHaveTextContent("runs gimbal --leader");
+    expect(section.textContent).not.toContain("`");
+  });
+
+  it("keeps the platform tab when another action is picked", async () => {
+    backend();
+    render(<LeaderPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add action" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Linux" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add action" }));
+    expect(screen.getByRole("tab", { name: "Linux" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getAllByRole("button", { name: "New action" })[0]);
+    expect(screen.getByRole("tab", { name: "Linux" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("says when the last good copy was opened", async () => {
     backend(() => null, snapshot({ recoveredFrom: "bad JSON" }));
     render(<LeaderPage />);

@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent } from "react";
 import TargetEditor from "../runtime/TargetEditor";
-import { unavailableTargets } from "../runtime/types";
+import { unavailableTargets, type Platform } from "../runtime/types";
 import { breadcrumbs, itemsAt, menuProblem, step } from "./navigation";
 import { freeKey, newActionId, replaceAt } from "./tree";
 import type { LeaderConfig, MenuItem } from "./types";
@@ -15,6 +15,8 @@ export default function MenuEditor({ config, onChange }: Props) {
   const [path, setPath] = useState<string[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [preview, setPreview] = useState<{ path: string[]; message: string } | null>(null);
+  // The platform tab stays where the user left it when another action is picked.
+  const [platform, setPlatform] = useState<Platform>("macos");
   const items = itemsAt(config.items, path) ?? [];
   const setItems = (next: MenuItem[]) => onChange({ ...config, items: replaceAt(config.items, path, next) });
   const problem = menuProblem(config.items);
@@ -135,6 +137,8 @@ export default function MenuEditor({ config, onChange }: Props) {
             <TargetEditor
               key={current.action.id}
               value={current.action.targets}
+              platform={platform}
+              onPlatformChange={setPlatform}
               onChange={(targets) => update(selected, { ...current, action: { ...current.action, targets } })}
             />
           )}

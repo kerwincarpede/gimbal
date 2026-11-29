@@ -57,6 +57,21 @@ pub fn xdg_trigger(shortcut: &str) -> String {
         .join("+")
 }
 
+/// The portal's error as the page shows it: a missing portal said plainly,
+/// and otherwise the D-Bus message without its code quotes.
+pub fn reason(error: &str) -> String {
+    let missing = [
+        "No such interface",
+        "UnknownMethod",
+        "ServiceUnknown",
+        "not provided by any .service",
+    ];
+    if missing.iter().any(|m| error.contains(m)) {
+        return "your desktop has no shortcuts portal".into();
+    }
+    error.replace('`', "")
+}
+
 /// The shortcut the portal was last asked for, so an unchanged one is not
 /// bound again.
 static WANTED: Mutex<Option<String>> = Mutex::new(None);
@@ -125,7 +140,7 @@ async fn bind<R: Runtime>(app: &AppHandle<R>, shortcut: &str) -> Result<(), Stri
     use ashpd::desktop::global_shortcuts::{BindShortcutsOptions, GlobalShortcuts, NewShortcut};
     use futures_util::StreamExt;
 
-    let text = |e: ashpd::Error| e.to_string();
+    let text = |e: ashpd::Error| reason(&e.to_string());
     let portal = GlobalShortcuts::new().await.map_err(text)?;
     let session = std::sync::Arc::new(
         portal
@@ -184,6 +199,21 @@ mod tests {
             Some(current)
         ));
         assert!(is_current(current, None));
+    }
+
+    #[test]
+    fn portal_errors_read_as_plain_text() {
+        assert_eq!(
+            reason(
+                "org.freedesktop.DBus.Error.UnknownMethod: No such interface \
+                 `org.freedesktop.portal.GlobalShortcuts` on object at path /org/freedesktop/portal/desktop"
+            ),
+            "your desktop has no shortcuts portal"
+        );
+        assert_eq!(
+            reason("Portal request `BindShortcuts` was cancelled"),
+            "Portal request BindShortcuts was cancelled"
+        );
     }
 
     #[test]

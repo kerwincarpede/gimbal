@@ -32,11 +32,19 @@ const APP_KIND_NAMES: Record<AppId["kind"], string> = {
 interface Props {
   value: PlatformTargets;
   onChange: (value: PlatformTargets) => void;
+  /** The platform tab shown. Pass it with `onPlatformChange` to keep the tab across actions. */
+  platform?: Platform;
+  onPlatformChange?: (platform: Platform) => void;
 }
 
 /** Edits one action's target on each platform. Shared by leader menus and workspace profiles. */
-export default function TargetEditor({ value, onChange }: Props) {
-  const [platform, setPlatform] = useState<Platform>("macos");
+export default function TargetEditor({ value, onChange, platform: shown, onPlatformChange }: Props) {
+  const [own, setOwn] = useState<Platform>("macos");
+  const platform = shown ?? own;
+  const setPlatform = (next: Platform) => {
+    setOwn(next);
+    onPlatformChange?.(next);
+  };
   const target = value[platform];
   const set = (next: Target) => onChange({ ...value, [platform]: next });
   const problem = targetProblem(target, platform);

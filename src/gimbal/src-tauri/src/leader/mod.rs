@@ -13,10 +13,11 @@ pub mod portal;
 pub mod shortcut;
 
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::{AppHandle, Emitter, Listener, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Listener, Manager, Runtime, WebviewWindow};
 
 use crate::runtime::action::Platform;
 use crate::runtime::{self, RuntimeState};
@@ -66,9 +67,54 @@ fn load_config<R: Runtime>(app: &AppHandle<R>) -> Result<LeaderConfig, String> {
 pub fn activate<R: Runtime>(app: &AppHandle<R>) {
     lock(&app.state::<LeaderState>().gate).activate();
     if let Some(overlay) = app.get_webview_window(OVERLAY) {
+        present(&overlay);
+        let _ = overlay.emit(ACTIVATE_EVENT, ());
+    }
+}
+
+/// Shows the overlay and gives it keyboard focus, the first time in a new
+/// process as well as every later one.
+fn present<R: Runtime>(overlay: &WebviewWindow<R>) {
+    #[cfg(target_os = "linux")]
+    {
+        // The overlay is created unfocused so startup never takes focus,
+        // which on GTK leaves it unable to take focus until it is first
+        // drawn: the first activation would map it without focus.
+        let _ = overlay.set_focusable(true);
+        let _ = overlay.show();
+        // Showing is queued on GTK, and focusing a window that is not yet
+        // shown does nothing, so focus once it is.
+        let window = overlay.clone();
+        std::thread::spawn(move || {
+            let shown = wait_for(
+                || window.is_visible().unwrap_or(false),
+                Duration::from_millis(500),
+                Duration::from_millis(10),
+            );
+            if shown {
+                let _ = window.set_focus();
+            }
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
         let _ = overlay.show();
         let _ = overlay.set_focus();
-        let _ = overlay.emit(ACTIVATE_EVENT, ());
+    }
+}
+
+/// Checks `ready` every `every` until it holds or `limit` passes, and says
+/// whether it held.
+pub fn wait_for(ready: impl Fn() -> bool, limit: Duration, every: Duration) -> bool {
+    let deadline = Instant::now() + limit;
+    loop {
+        if ready() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(every);
     }
 }
 
@@ -128,8 +174,7 @@ fn apply_saved_shortcut<R: Runtime>(app: &AppHandle<R>) {
 /// Shows an action's failure where the user is looking: in the overlay.
 fn show_error<R: Runtime>(app: &AppHandle<R>, message: &str) {
     if let Some(overlay) = app.get_webview_window(OVERLAY) {
-        let _ = overlay.show();
-        let _ = overlay.set_focus();
+        present(&overlay);
         let _ = overlay.emit(ERROR_EVENT, message);
     }
 }
@@ -254,6 +299,26 @@ mod tests {
             serde_json::from_value::<LeaderRequest>(json!({ "kind": "exec", "cmd": "rm" }))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn focus_waits_until_the_overlay_is_shown() {
+        let checks = std::cell::Cell::new(0);
+        let shown = wait_for(
+            || {
+                checks.set(checks.get() + 1);
+                checks.get() >= 3
+            },
+            Duration::from_secs(2),
+            Duration::from_millis(1),
+        );
+        assert!(shown);
+        assert_eq!(checks.get(), 3);
+        assert!(!wait_for(
+            || false,
+            Duration::from_millis(20),
+            Duration::from_millis(5)
+        ));
     }
 
     #[test]

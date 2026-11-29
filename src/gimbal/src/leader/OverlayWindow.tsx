@@ -1,5 +1,7 @@
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 import { runtime } from "../runtime/api";
+import { ACTIVATE_EVENT } from "./api";
 import Overlay from "./Overlay";
 import { leaderConfigOf } from "./config";
 import { defaultLeaderConfig, type LeaderConfig } from "./types";
@@ -14,9 +16,15 @@ export default function OverlayWindow() {
         .catch(() => {});
     };
     refresh();
-    // Picks up menus saved since the overlay last opened.
+    // Picks up menus saved since the overlay last opened. Each activation
+    // reloads, since the overlay can open without the window taking focus;
+    // the focus check stays as a backstop.
+    const stop = listen(ACTIVATE_EVENT, refresh);
     window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      void stop.then((unlisten) => unlisten()).catch(() => {});
+    };
   }, []);
   return <Overlay config={config} />;
 }

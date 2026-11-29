@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ACTIVATE_EVENT, ERROR_EVENT, leader } from "./api";
 import { breadcrumbs, itemsAt, step } from "./navigation";
 import type { LeaderConfig } from "./types";
@@ -18,6 +18,10 @@ export default function Overlay({ config }: Props) {
   const [helpShown, setHelpShown] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [typed, setTyped] = useState(0);
+  // Keys reach the menu only while it has focus, and `autoFocus` does not
+  // focus a div, so it is focused each time the overlay opens.
+  const root = useRef<HTMLDivElement>(null);
+  const focus = useCallback(() => root.current?.focus(), []);
 
   const reset = useCallback(() => {
     setPath([]);
@@ -26,15 +30,22 @@ export default function Overlay({ config }: Props) {
   }, []);
 
   useEffect(() => {
+    focus();
     const stops = [
-      listen(ACTIVATE_EVENT, reset),
+      listen(ACTIVATE_EVENT, () => {
+        reset();
+        focus();
+      }),
       // A run that failed after the overlay closed reopens it with the reason.
-      listen<string>(ERROR_EVENT, (event) => setFeedback(event.payload)),
+      listen<string>(ERROR_EVENT, (event) => {
+        setFeedback(event.payload);
+        focus();
+      }),
     ];
     return () => {
       for (const stop of stops) void stop.then((unlisten) => unlisten()).catch(() => {});
     };
-  }, [reset]);
+  }, [reset, focus]);
 
   // Each key restarts the delay; the path stays where it is.
   useEffect(() => {
@@ -76,7 +87,7 @@ export default function Overlay({ config }: Props) {
   const crumbs = ["Leader", ...breadcrumbs(config.items, path)];
 
   return (
-    <div className="overlay" role="dialog" aria-label="Leader menu" tabIndex={0} autoFocus onKeyDown={onKey}>
+    <div ref={root} className="overlay" role="dialog" aria-label="Leader menu" tabIndex={-1} onKeyDown={onKey}>
       <nav aria-label="Menu path" className="overlay-crumbs">
         {crumbs.join(" › ")}
       </nav>
