@@ -11,9 +11,15 @@ function backend(handlers: CommandHandlers = {}) {
     fake_update: () => null,
     check_update: () => null,
     runtime_request: ({ request }) => {
+      if (request.kind === "platform") return "linux";
       if (request.kind === "load") return emptySnapshot;
       if (request.kind === "startAtLogin") return false;
       if (request.kind === "background") return { tray: true };
+      throw new Error(`unexpected ${request.kind}`);
+    },
+    workspace_request: ({ request }) => {
+      if (request.kind === "load") return { folder: "/config", revision: "none", recoveredFrom: null, config: { profiles: [] } };
+      if (request.kind === "activation") return null;
       throw new Error(`unexpected ${request.kind}`);
     },
     leader_request: () => ({ shortcut: null, error: null, suggestions: ["Control+Alt+Space"], nativeInput: false, portal: { state: "notUsed" } }),
@@ -33,6 +39,7 @@ describe("App", () => {
     expect(screen.getByRole("heading", { name: "Gimbal" })).toBeInTheDocument();
     expect(screen.getByText("Cross-platform workspace and profile manager")).toBeInTheDocument();
     expect(await screen.findByRole("region", { name: "Leader menu" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Workspace profiles" })).toBeInTheDocument();
   });
 
   it("shows the name and version from app_info in the footer", async () => {

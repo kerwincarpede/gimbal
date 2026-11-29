@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { appInfo, type AppInfo } from "./app/api";
 import GimbalMark from "./app/GimbalMark";
 import LeaderPage from "./leader/LeaderPage";
+import WorkspacePage from "./workspace/WorkspacePage";
 import UpdatePrompt from "./app/UpdatePrompt";
 import { findUpdate, type AvailableUpdate } from "./app/updates";
 
@@ -35,6 +36,7 @@ function App() {
         <h1>Gimbal</h1>
         <p className="tagline">Cross-platform workspace and profile manager</p>
       </section>
+      <WorkspacePage />
       <LeaderPage />
       <footer className="footer" aria-label="About Gimbal">
         {info && (
