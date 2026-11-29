@@ -12,16 +12,12 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
 use crate::runtime::{
-    RuntimeState,
-    action::{Action, Platform},
-    announce_change,
-    config::ConfigStore,
-    executor::SystemLauncher,
+    RuntimeState, action::Platform, announce_change, config::ConfigStore, executor::SystemLauncher,
 };
 
 use activation::{
-    ActivationMode, Activations, ItemResult, execute_action, finalize_layout, plan_layout,
-    restore_existing_item, restore_item_placements,
+    ActivationMode, Activations, ItemResult, check_restore, execute_action, finalize_layout,
+    plan_layout, restore_existing_item, restore_item_placements, restore_items,
 };
 use layout::Desktop;
 use profiles::{Profile, WorkspaceConfig};
@@ -159,25 +155,10 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
             let profile = load_profile(&app, profile_id, folder.clone(), based_on).await?;
             let platform = Platform::current();
             let wayland = layout::wayland();
-            let progress = ACTIVATIONS.start_restore(&profile, platform, wayland)?;
-            let restore_items: Vec<Action> = if wayland {
-                Vec::new()
-            } else {
-                profile
-                    .items
-                    .iter()
-                    .filter(|item| {
-                        profile.layouts.iter().any(|saved| {
-                            saved.platform == platform
-                                && saved
-                                    .placements
-                                    .iter()
-                                    .any(|placement| placement.item_id == item.id)
-                        })
-                    })
-                    .cloned()
-                    .collect()
-            };
+            check_restore(&profile, platform, wayland)?;
+            // The restore lists only items placed in the selected display
+            // setup, which is known once the worker has read the displays.
+            let (reserved, mut started) = tauri::async_runtime::channel(1);
             drop(tauri::async_runtime::spawn_blocking(move || {
                 let plan = plan_layout(&profile, platform, wayland, || {
                     let desktop = Desktop::open(&app)?;
@@ -185,6 +166,15 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
                     let displays = desktop.displays()?;
                     Ok((desktop, displays))
                 });
+                let items = restore_items(&profile, platform, &plan);
+                let progress = ACTIVATIONS.start_restore(&profile, &items);
+                let ready = progress.is_ok();
+                // Run a reserved restore even if the page stopped waiting, so
+                // it finishes and releases the reservation.
+                let _ = reserved.blocking_send(progress);
+                if !ready {
+                    return;
+                }
                 let check = || {
                     if ACTIVATIONS.cancelling() {
                         return Err(CANCELLED.into());
@@ -192,7 +182,7 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
                     ensure_folder(&app.state::<RuntimeState>().store(), &folder)
                 };
                 ACTIVATIONS.execute_with_layout(
-                    &restore_items,
+                    &items,
                     |item| {
                         let state = app.state::<RuntimeState>();
                         if let Err(reason) = ensure_folder(&state.store(), &folder) {
@@ -214,6 +204,10 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
                     },
                 );
             }));
+            let progress = started
+                .recv()
+                .await
+                .ok_or("The layout restore stopped before it started.")??;
             Ok(json!(progress))
         }
         WorkspaceRequest::Activation => Ok(json!(ACTIVATIONS.current())),

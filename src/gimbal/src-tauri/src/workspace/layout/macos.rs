@@ -305,16 +305,22 @@ impl WindowAccess for Desktop {
                         }
                         value
                     };
-                    if string(&window, "AXRole")?
-                        .as_deref()
-                        .is_some_and(|role| role != "AXWindow")
-                    {
-                        continue;
-                    }
-                    let Ok(bounds) = frame(&window) else {
+                    // A window closing mid-listing fails its own reads
+                    // (-25202); skip it and keep the rest of the list.
+                    let read = || -> Result<Option<(Rect, String)>, String> {
+                        if string(&window, "AXRole")?
+                            .as_deref()
+                            .is_some_and(|role| role != "AXWindow")
+                        {
+                            return Ok(None);
+                        }
+                        let bounds = frame(&window)?;
+                        let title = string(&window, "AXTitle")?.unwrap_or_default();
+                        Ok(Some((bounds, title)))
+                    };
+                    let Ok(Some((bounds, title))) = read() else {
                         continue;
                     };
-                    let title = string(&window, "AXTitle")?.unwrap_or_default();
                     result.push(Window {
                         frame: bounds,
                         handle: (window, title.clone()),

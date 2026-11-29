@@ -99,44 +99,13 @@ impl Activations {
         )
     }
 
+    /// Reserves a layout restore that reports only the given items.
     pub(super) fn start_restore(
         &self,
         profile: &Profile,
-        platform: Platform,
-        wayland: bool,
+        items: &[Action],
     ) -> Result<Activation, String> {
-        let has_platform_layout = profile
-            .layouts
-            .iter()
-            .any(|layout| layout.platform == platform && !layout.placements.is_empty());
-        let has_wayland_command = platform == Platform::Linux && profile.wayland_command.is_some();
-        if !has_platform_layout && !has_wayland_command {
-            return Err(if wayland {
-                "Configure a display layout or trusted Wayland compositor command before restoring."
-                    .into()
-            } else {
-                "Add a display layout for this platform before restoring.".into()
-            });
-        }
-        let items: Vec<Action> = if wayland {
-            Vec::new()
-        } else {
-            profile
-                .items
-                .iter()
-                .filter(|item| {
-                    profile.layouts.iter().any(|layout| {
-                        layout.platform == platform
-                            && layout
-                                .placements
-                                .iter()
-                                .any(|placement| placement.item_id == item.id)
-                    })
-                })
-                .cloned()
-                .collect()
-        };
-        self.reserve(profile.name.clone(), ActivationMode::Restore, &items)
+        self.reserve(profile.name.clone(), ActivationMode::Restore, items)
     }
 
     fn reserve(
@@ -411,6 +380,61 @@ pub(super) fn plan_layout<'a, D>(
         Ok(None) => LayoutPlan::None,
         Err(reason) => LayoutPlan::Unavailable(reason),
     }
+}
+
+/// Rejects a restore before the desktop is opened when the profile has nothing to restore.
+pub(super) fn check_restore(
+    profile: &Profile,
+    platform: Platform,
+    wayland: bool,
+) -> Result<(), String> {
+    let has_platform_layout = profile
+        .layouts
+        .iter()
+        .any(|layout| layout.platform == platform && !layout.placements.is_empty());
+    let has_wayland_command = platform == Platform::Linux && profile.wayland_command.is_some();
+    if has_platform_layout || has_wayland_command {
+        Ok(())
+    } else if wayland {
+        Err(
+            "Configure a display layout or trusted Wayland compositor command before restoring."
+                .into(),
+        )
+    } else {
+        Err("Add a display layout for this platform before restoring.".into())
+    }
+}
+
+/// Lists the items a layout restore reports on.
+///
+/// Only items placed in the selected display setup are listed, so an item
+/// placed only in another setup is left out instead of shown as unavailable.
+/// When the desktop could not be read, every item placed in a setup for this
+/// platform is listed so each one reports why.
+pub(super) fn restore_items<D>(
+    profile: &Profile,
+    platform: Platform,
+    plan: &LayoutPlan<'_, D>,
+) -> Vec<Action> {
+    let placed = |item: &Action| match plan {
+        LayoutPlan::Selected { placements, .. } => placements
+            .iter()
+            .any(|placement| placement.item_id == item.id),
+        LayoutPlan::Unavailable(_) => profile.layouts.iter().any(|layout| {
+            layout.platform == platform
+                && layout
+                    .placements
+                    .iter()
+                    .any(|placement| placement.item_id == item.id)
+        }),
+        LayoutPlan::None | LayoutPlan::Wayland { .. } => false,
+    };
+    profile
+        .items
+        .iter()
+        .filter(|item| placed(item))
+        .cloned()
+        .collect()
 }
 
 pub(super) fn restore_item_placements<D: WindowAccess>(
@@ -916,13 +940,13 @@ mod tests {
             Ok((desktop, displays))
         });
         let activations = Activations::default();
-        let started = activations
-            .start_restore(&laid_out, Platform::Linux, false)
-            .unwrap();
+        assert_eq!(check_restore(&laid_out, Platform::Linux, false), Ok(()));
+        let items = restore_items(&laid_out, Platform::Linux, &plan);
+        let started = activations.start_restore(&laid_out, &items).unwrap();
         assert_eq!(started.mode, ActivationMode::Restore);
         assert_eq!(started.items.len(), 1);
         activations.execute_with_layout(
-            &laid_out.items[..1],
+            &items,
             |item| restore_existing_item(&plan, item, Platform::Linux, || Ok(())),
             |cancelled, collected| {
                 finalize_layout(
@@ -958,6 +982,7 @@ mod tests {
             }
         );
         assert!(denied_placements.is_empty());
+        assert_eq!(restore_items(&laid_out, Platform::Linux, &denied).len(), 1);
         assert_eq!(
             finalize_layout(
                 &denied,
@@ -1015,6 +1040,266 @@ mod tests {
             ),
             Some(LayoutOutcome::Unavailable { message }) if message.contains("without placing windows")
         ));
+    }
+
+    #[test]
+    fn restore_lists_only_items_placed_in_the_selected_display_setup() {
+        let placement = |item_id: &str, display_id: &str| Placement {
+            id: format!("{item_id}-{display_id}"),
+            item_id: item_id.into(),
+            title: String::new(),
+            display_id: display_id.into(),
+            rect: RelativeRect {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100,
+            },
+        };
+        let mut profile = profile();
+        profile.layouts = vec![
+            SavedLayout {
+                platform: Platform::Linux,
+                displays: vec!["eDP-1".into()],
+                display_names: BTreeMap::new(),
+                placements: vec![placement("Editor", "eDP-1")],
+            },
+            SavedLayout {
+                platform: Platform::Linux,
+                displays: vec!["DP-1".into()],
+                display_names: BTreeMap::new(),
+                placements: vec![placement("Browser", "DP-1")],
+            },
+        ];
+        let desk = vec![Display {
+            id: "DP-1".into(),
+            name: "Desk".into(),
+            work_area: Rect {
+                x: 0,
+                y: 0,
+                width: 2560,
+                height: 1440,
+            },
+            primary: true,
+        }];
+        let window = |handle, title: &str| Window {
+            handle,
+            title: title.into(),
+            frame: Rect {
+                x: 0,
+                y: 0,
+                width: 800,
+                height: 600,
+            },
+        };
+        let desktop = FakeDesktop {
+            windows: vec![window(21, "Browser")],
+            placed: RefCell::new(Vec::new()),
+        };
+        let plan = plan_layout(&profile, Platform::Linux, false, || Ok((desktop, desk)));
+        let items = restore_items(&profile, Platform::Linux, &plan);
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            ["Browser"]
+        );
+
+        let activations = Activations::default();
+        let started = activations.start_restore(&profile, &items).unwrap();
+        assert_eq!(started.items.len(), 1);
+        activations.execute_with_layout(
+            &items,
+            |item| restore_existing_item(&plan, item, Platform::Linux, || Ok(())),
+            |cancelled, collected| {
+                finalize_layout(
+                    &plan,
+                    collected,
+                    cancelled,
+                    ActivationMode::Restore,
+                    &TrustStore::default(),
+                    || Ok(()),
+                )
+            },
+        );
+        let done = activations.current().unwrap();
+        assert_eq!(
+            done.items
+                .iter()
+                .map(|item| (item.id.as_str(), &item.result))
+                .collect::<Vec<_>>(),
+            [("Browser", &ItemResult::Reused)]
+        );
+        assert!(
+            done.items
+                .iter()
+                .all(|item| item.result != ItemResult::Unavailable)
+        );
+
+        // Nothing to restore on Wayland without a command or on a platform
+        // without layouts, and a Wayland plan lists no native items.
+        assert!(check_restore(&profile, Platform::Windows, false).is_err());
+        let mut no_layouts = profile.clone();
+        no_layouts.layouts.clear();
+        assert!(
+            check_restore(&no_layouts, Platform::Linux, true)
+                .is_err_and(|message| message.contains("Wayland compositor command"))
+        );
+        let wayland = plan_layout::<FakeDesktop>(&profile, Platform::Linux, true, || {
+            panic!("Wayland must not open native X11 desktop")
+        });
+        assert!(restore_items(&profile, Platform::Linux, &wayland).is_empty());
+    }
+
+    /// Lists no windows until the given call, then one "Main" window.
+    struct StartingDesktop {
+        ready_on: usize,
+        calls: Cell<usize>,
+        placed: RefCell<Vec<(u32, Rect)>>,
+    }
+
+    impl WindowAccess for StartingDesktop {
+        type Handle = u32;
+
+        fn windows(&self, _: &AppId) -> Result<Vec<Window<Self::Handle>>, String> {
+            self.calls.set(self.calls.get() + 1);
+            if self.calls.get() < self.ready_on {
+                return Ok(Vec::new());
+            }
+            Ok(vec![Window {
+                handle: 7,
+                title: "Main".into(),
+                frame: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 400,
+                    height: 300,
+                },
+            }])
+        }
+
+        fn place(&self, window: &Self::Handle, _: &AppId, rect: Rect) -> Result<(), String> {
+            self.placed.borrow_mut().push((*window, rect));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn activation_places_launched_windows_and_skips_failed_launches() {
+        let placements = [Placement {
+            id: "editor-desk".into(),
+            item_id: "Editor".into(),
+            title: String::new(),
+            display_id: "DP-1".into(),
+            rect: RelativeRect {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100,
+            },
+        }];
+        let plan = |ready_on| LayoutPlan::Selected {
+            desktop: StartingDesktop {
+                ready_on,
+                calls: Cell::new(0),
+                placed: RefCell::new(Vec::new()),
+            },
+            displays: vec![Display {
+                id: "DP-1".into(),
+                name: "Desk".into(),
+                work_area: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 1920,
+                    height: 1080,
+                },
+                primary: true,
+            }],
+            placements: &placements,
+            exact_topology: true,
+        };
+        let editor = action("Editor", app("org.example.Editor"));
+
+        // A launched app is polled until its window appears, then placed.
+        let launched = plan(2);
+        let results = restore_item_placements(
+            &launched,
+            &editor,
+            Platform::Linux,
+            &ItemResult::HandedOff,
+            true,
+            || Ok(()),
+        );
+        assert!(matches!(
+            results.as_slice(),
+            [PlacementResult::Restored { .. }]
+        ));
+        let LayoutPlan::Selected { desktop, .. } = &launched else {
+            unreachable!()
+        };
+        assert_eq!(desktop.calls.get(), 2);
+        assert_eq!(desktop.placed.borrow().len(), 1);
+
+        // A failed launch skips its placements without looking for windows.
+        let failed = plan(1);
+        let results = restore_item_placements(
+            &failed,
+            &editor,
+            Platform::Linux,
+            &ItemResult::Failed {
+                reason: "No such app.".into(),
+            },
+            true,
+            || Ok(()),
+        );
+        assert_eq!(
+            results,
+            vec![PlacementResult::skipped(
+                "Skipped because the application did not start."
+            )]
+        );
+        let LayoutPlan::Selected { desktop, .. } = &failed else {
+            unreachable!()
+        };
+        assert_eq!(desktop.calls.get(), 0);
+        assert!(desktop.placed.borrow().is_empty());
+    }
+
+    #[test]
+    fn activation_skips_the_wayland_command_after_cancellation() {
+        let command = CommandSpec {
+            mode: CommandMode::Shell {
+                script: "echo arranged".into(),
+            },
+            cwd: None,
+            env: Vec::new(),
+            timeout_ms: 2000,
+            max_output_bytes: 1024,
+        };
+        let plan: LayoutPlan<'_, FakeDesktop> = LayoutPlan::Wayland {
+            command: Some(&command),
+            has_linux_layouts: true,
+        };
+        let launched = Cell::new(false);
+        let outcome = finalize_layout(
+            &plan,
+            &[],
+            true,
+            ActivationMode::Activate,
+            &TrustStore::default(),
+            || {
+                launched.set(true);
+                Ok(())
+            },
+        );
+        assert_eq!(
+            outcome,
+            Some(LayoutOutcome::Unavailable {
+                message: "Skipped the Wayland compositor command after cancellation.".into()
+            })
+        );
+        assert!(!launched.get());
     }
 
     #[cfg(unix)]

@@ -175,15 +175,13 @@ impl WindowAccess for Desktop {
             if IsIconic(*window).as_bool() || IsZoomed(*window).as_bool() {
                 return Err("Restore the window from minimised or maximised mode and activate the profile again.".into());
             }
-            let outer = outer_frame(*window).ok_or("Could not read the Windows window bounds.")?;
-            let frame = visible_frame(*window).unwrap_or(outer);
-            // SetWindowPos includes invisible resize borders. Target the
-            // painted frame so it aligns with the visible work area.
-            SetWindowPos(*window, None,
-                rect.x - (frame.x - outer.x), rect.y - (frame.y - outer.y),
-                (rect.width + outer.width - frame.width).max(1), (rect.height + outer.height - frame.height).max(1),
-                SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS,
-            ).map_err(|error| format!("Windows denied the window move. Check whether the application is elevated. {error}"))?;
+        }
+        // Moving onto a monitor with different scaling sends WM_DPICHANGED, and
+        // per-monitor-aware apps then resize themselves by the DPI ratio. The
+        // frame offsets also change with DPI, so once the window has landed on
+        // the target monitor read them again and place it a second time.
+        for _ in 0..2 {
+            set_frame(*window, rect)?;
             for _ in 0..8 {
                 if visible_frame(*window)
                     .or_else(|| outer_frame(*window))
@@ -196,6 +194,30 @@ impl WindowAccess for Desktop {
         }
         Err("The window did not accept the requested position or size. Check its minimum size and display scaling.".into())
     }
+}
+
+/// Places the painted frame at `rect`. SetWindowPos includes invisible resize
+/// borders, so the offsets are measured at the window's current DPI.
+fn set_frame(window: HWND, rect: Rect) -> Result<(), String> {
+    let outer = outer_frame(window).ok_or("Could not read the Windows window bounds.")?;
+    let frame = visible_frame(window).unwrap_or(outer);
+    // SAFETY: The window is an opaque handle the caller has just verified.
+    unsafe {
+        SetWindowPos(
+            window,
+            None,
+            rect.x - (frame.x - outer.x),
+            rect.y - (frame.y - outer.y),
+            (rect.width + outer.width - frame.width).max(1),
+            (rect.height + outer.height - frame.height).max(1),
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS,
+        )
+    }
+    .map_err(|error| {
+        format!(
+            "Windows denied the window move. Check whether the application is elevated. {error}"
+        )
+    })
 }
 
 fn window_title(window: HWND) -> String {

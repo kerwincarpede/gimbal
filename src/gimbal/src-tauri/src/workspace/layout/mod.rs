@@ -424,12 +424,17 @@ pub(super) fn restore_with(
         let deadline = Instant::now() + wait;
         let windows = loop {
             check()?;
-            let windows = desktop.windows(app)?;
-            let missing = placements.iter().any(|placement| {
-                match_window(&windows, placement.title.trim()).is_ok_and(|window| window.is_none())
+            // A starting app can fail to list its windows; that counts as
+            // "not ready yet" until the deadline, when the error is reported.
+            let listing = desktop.windows(app);
+            let ready = listing.as_ref().is_ok_and(|windows| {
+                !placements.iter().any(|placement| {
+                    match_window(windows, placement.title.trim())
+                        .is_ok_and(|window| window.is_none())
+                })
             });
-            if !missing || Instant::now() >= deadline {
-                break windows;
+            if ready || Instant::now() >= deadline {
+                break listing?;
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if !remaining.is_zero() {
@@ -945,6 +950,56 @@ mod tests {
                     height: 1000,
                 }
             )]
+        );
+
+        // A listing error while the app starts is retried until the deadline.
+        let starting = FakeDesktop::new(vec![
+            Err("Accessibility could not read the application's windows (-25204).".into()),
+            Ok(vec![Window {
+                handle: 43,
+                title: "Main".into(),
+                frame: Rect {
+                    x: 10,
+                    y: 10,
+                    width: 800,
+                    height: 600,
+                },
+            }]),
+        ]);
+        let results = restore_with(
+            &starting,
+            &app,
+            &[&p],
+            Ok(displays.clone()),
+            Duration::from_millis(80),
+            Duration::from_millis(5),
+            || Ok(()),
+        );
+        assert_eq!(
+            results,
+            vec![PlacementResult::Restored {
+                message: "Window restored on Desk.".into()
+            }]
+        );
+        assert_eq!(starting.placed.borrow().len(), 1);
+        assert_eq!(starting.placed.borrow()[0].0, 43);
+
+        // A listing error that persists past the deadline is reported.
+        let broken = FakeDesktop::new(vec![Err("Window list failed.".into())]);
+        let results = restore_with(
+            &broken,
+            &app,
+            &[&p],
+            Ok(displays.clone()),
+            Duration::from_millis(20),
+            Duration::from_millis(5),
+            || Ok(()),
+        );
+        assert_eq!(
+            results,
+            vec![PlacementResult::Skipped {
+                message: "Window list failed.".into()
+            }]
         );
 
         // Times out cleanly when window never appears.

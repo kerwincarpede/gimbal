@@ -189,7 +189,15 @@ describe("WorkspacePage", () => {
     await waitFor(() => expect(screen.getByLabelText("Trust Wayland command")).toBeChecked());
 
     // Refresh displays button sends another displays query.
+    const displayQueries = () =>
+      calls.filter(
+        ({ cmd, payload }) =>
+          cmd === "workspace_request" &&
+          (payload && "request" in payload ? (payload.request as WorkspaceRequest).kind : undefined) === "displays",
+      ).length;
+    const queriedBefore = displayQueries();
     fireEvent.click(button("Refresh displays"));
+    await waitFor(() => expect(displayQueries()).toBe(queriedBefore + 1));
 
     fireEvent.click(button("Save profile"));
     expect(await screen.findByRole("heading", { name: "Desk" })).toBeInTheDocument();
