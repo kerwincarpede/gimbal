@@ -1,0 +1,46 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { BackgroundStatus, CommandSpec, ConfigSnapshot, Platform } from "./types";
+
+/**
+ * Mirrors `RuntimeRequest` in src-tauri/src/runtime/mod.rs. Add a variant on
+ * both sides for a new operation; the one `runtime_request` command carries
+ * them all.
+ */
+export type RuntimeRequest =
+  | { kind: "platform" }
+  | { kind: "load" }
+  | { kind: "saveNamespace"; namespace: string; value: unknown; basedOn: string }
+  | { kind: "revision" }
+  | { kind: "chooseFolder" }
+  | { kind: "import"; basedOn: string }
+  | { kind: "export" }
+  | { kind: "isTrusted"; command: CommandSpec }
+  | { kind: "setTrust"; command: CommandSpec; trusted: boolean }
+  | { kind: "startAtLogin" }
+  | { kind: "setStartAtLogin"; enabled: boolean }
+  | { kind: "quit" }
+  | { kind: "background" };
+
+/** What each runtime request returns. */
+export interface RuntimeResults {
+  platform: Platform;
+  load: ConfigSnapshot;
+  saveNamespace: { revision: string };
+  revision: string;
+  chooseFolder: ConfigSnapshot | null;
+  import: ConfigSnapshot | null;
+  export: boolean;
+  isTrusted: boolean;
+  setTrust: boolean;
+  startAtLogin: boolean;
+  setStartAtLogin: boolean;
+  quit: null;
+  background: BackgroundStatus;
+}
+
+/** Sends one request to the shared runtime. */
+export function runtime<K extends RuntimeRequest["kind"]>(
+  request: Extract<RuntimeRequest, { kind: K }>,
+): Promise<RuntimeResults[K]> {
+  return invoke<RuntimeResults[K]>("runtime_request", { request });
+}

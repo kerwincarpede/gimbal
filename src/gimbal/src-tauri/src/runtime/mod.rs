@@ -1,0 +1,299 @@
+//! Shared runtime services: portable actions, the configuration store, the
+//! command-trust store and the executor. Leader menus and workspace profiles
+//! both build on these; their contracts change only together with their
+//! TypeScript mirrors in `src/runtime/`.
+//!
+//! The page reaches them through the one `runtime_request` command, whose
+//! [`RuntimeRequest`] enum grows a variant per operation, so adding one
+//! never touches `lib.rs`.
+
+pub mod action;
+pub mod config;
+pub mod executor;
+pub mod trust;
+
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tauri::{AppHandle, Manager, Runtime};
+use tauri_plugin_dialog::DialogExt;
+
+use action::{Action, CommandSpec, Platform};
+use config::{ConfigSnapshot, ConfigStore};
+use executor::{RunOutcome, SystemLauncher};
+use trust::TrustStore;
+
+/// The open configuration store and the trust store.
+pub struct RuntimeState {
+    app_config: PathBuf,
+    inner: Mutex<(ConfigStore, TrustStore)>,
+}
+
+impl RuntimeState {
+    /// Opens the stores: the configuration in the folder the user chose (the
+    /// app's config folder by default), trust in the app's data folder.
+    pub fn open(app_config: PathBuf, app_data: PathBuf) -> Self {
+        let folder = config::read_location(&app_config, &app_config);
+        Self {
+            inner: Mutex::new((ConfigStore::new(folder), TrustStore::load(&app_data))),
+            app_config,
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, (ConfigStore, TrustStore)> {
+        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// A copy of the configuration store, for reading off the lock.
+    pub fn store(&self) -> ConfigStore {
+        self.lock().0.clone()
+    }
+
+    /// A copy of the trust store, as the executor checks it.
+    pub fn trust(&self) -> TrustStore {
+        self.lock().1.clone()
+    }
+
+    fn relocate(&self, to: &std::path::Path) -> Result<ConfigSnapshot, String> {
+        let mut inner = self.lock();
+        let moved = inner.0.relocate(to).map_err(|e| e.to_string())?;
+        config::write_location(&self.app_config, to).map_err(|e| e.to_string())?;
+        inner.0 = moved;
+        inner.0.load().map_err(|e| e.to_string())
+    }
+
+    fn set_trust(&self, command: &CommandSpec, trusted: bool) -> Result<(), String> {
+        self.lock()
+            .1
+            .set(command, trusted)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Runs a stored action on this platform, on a worker thread.
+pub async fn run_stored<R: Runtime>(
+    app: &AppHandle<R>,
+    action: Action,
+) -> Result<RunOutcome, String> {
+    let trust = app.state::<RuntimeState>().trust();
+    tauri::async_runtime::spawn_blocking(move || {
+        executor::run(&action, Platform::current(), &trust, &SystemLauncher)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+/// One request to the shared runtime.
+///
+/// Mirrored by `RuntimeRequest` in `src/runtime/api.ts`.
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum RuntimeRequest {
+    /// The platform this build runs on.
+    Platform,
+    /// Reads the whole configuration.
+    Load,
+    /// Replaces one namespace, if the file is still at `based_on`.
+    SaveNamespace {
+        namespace: String,
+        value: Value,
+        based_on: String,
+    },
+    /// The file's revision now, to notice edits made outside Gimbal.
+    Revision,
+    /// Asks for a folder and moves the configuration there.
+    ChooseFolder,
+    /// Asks for a file and replaces every namespace with it.
+    Import { based_on: String },
+    /// Asks where to save, and writes every namespace there.
+    Export,
+    /// Whether the command, exactly as given, is trusted.
+    IsTrusted { command: CommandSpec },
+    /// Trusts or stops trusting a command. Only the page's own editor sends
+    /// this, after the user chooses to.
+    SetTrust { command: CommandSpec, trusted: bool },
+    /// Whether Gimbal starts at login.
+    StartAtLogin,
+    /// Turns starting at login on or off.
+    SetStartAtLogin { enabled: bool },
+    /// Quits Gimbal, rather than closing to the background.
+    Quit,
+    /// Whether the tray or menu-bar icon could be shown.
+    Background,
+}
+
+fn to_value<T: serde::Serialize>(value: T) -> Result<Value, String> {
+    serde_json::to_value(value).map_err(|e| e.to_string())
+}
+
+/// Handles one [`RuntimeRequest`]. Off the main thread: Tauri runs async
+/// commands on its worker pool, and dialogs and I/O use blocking tasks.
+#[tauri::command]
+pub async fn runtime_request(app: AppHandle, request: RuntimeRequest) -> Result<Value, String> {
+    handle(&app, request).await
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Handles one [`RuntimeRequest`] for any runtime, so tests can drive it.
+pub async fn handle<R: Runtime>(
+    app: &AppHandle<R>,
+    request: RuntimeRequest,
+) -> Result<Value, String> {
+    let state = app.state::<RuntimeState>();
+    match request {
+        RuntimeRequest::Platform => to_value(Platform::current()),
+        RuntimeRequest::Load => {
+            let store = state.store();
+            to_value(
+                blocking(move || store.load())
+                    .await?
+                    .map_err(|e| e.to_string())?,
+            )
+        }
+        RuntimeRequest::SaveNamespace {
+            namespace,
+            value,
+            based_on,
+        } => {
+            let store = state.store();
+            let revision = blocking(move || store.save_namespace(&namespace, value, &based_on))
+                .await?
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "revision": revision }))
+        }
+        RuntimeRequest::Revision => {
+            let store = state.store();
+            to_value(
+                blocking(move || store.current_revision())
+                    .await?
+                    .map_err(|e| e.to_string())?,
+            )
+        }
+        RuntimeRequest::ChooseFolder => {
+            let dialog = app.dialog().clone();
+            let Some(picked) = blocking(move || dialog.file().blocking_pick_folder()).await? else {
+                return Ok(Value::Null);
+            };
+            let folder = picked.into_path().map_err(|e| e.to_string())?;
+            let app = app.clone();
+            let snapshot =
+                blocking(move || app.state::<RuntimeState>().relocate(&folder)).await??;
+            to_value(snapshot)
+        }
+        RuntimeRequest::Import { based_on } => {
+            let dialog = app.dialog().clone();
+            let picked = blocking(move || {
+                dialog
+                    .file()
+                    .add_filter("Gimbal configuration", &["json"])
+                    .blocking_pick_file()
+            })
+            .await?;
+            let Some(picked) = picked else {
+                return Ok(Value::Null);
+            };
+            let path = picked.into_path().map_err(|e| e.to_string())?;
+            let store = state.store();
+            let snapshot = blocking(move || {
+                store.import(&path, &based_on)?;
+                store.load()
+            })
+            .await?
+            .map_err(|e| e.to_string())?;
+            to_value(snapshot)
+        }
+        RuntimeRequest::Export => {
+            let dialog = app.dialog().clone();
+            let picked = blocking(move || {
+                dialog
+                    .file()
+                    .set_file_name("gimbal.json")
+                    .add_filter("Gimbal configuration", &["json"])
+                    .blocking_save_file()
+            })
+            .await?;
+            let Some(picked) = picked else {
+                return Ok(Value::Bool(false));
+            };
+            let path = picked.into_path().map_err(|e| e.to_string())?;
+            let store = state.store();
+            blocking(move || store.export(&path))
+                .await?
+                .map_err(|e| e.to_string())?;
+            Ok(Value::Bool(true))
+        }
+        RuntimeRequest::IsTrusted { command } => {
+            Ok(Value::Bool(state.trust().is_trusted(&command)))
+        }
+        RuntimeRequest::SetTrust { command, trusted } => {
+            command
+                .validate(Platform::current())
+                .map_err(|e| e.to_string())?;
+            state.set_trust(&command, trusted)?;
+            Ok(Value::Bool(trusted))
+        }
+        RuntimeRequest::StartAtLogin => to_value(crate::background::start_at_login(app)?),
+        RuntimeRequest::SetStartAtLogin { enabled } => {
+            to_value(crate::background::set_start_at_login(app, enabled)?)
+        }
+        RuntimeRequest::Quit => {
+            crate::background::quit(app);
+            Ok(Value::Null)
+        }
+        RuntimeRequest::Background => to_value(crate::background::status(app)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_use_camel_case_kinds_and_fields() {
+        let request: RuntimeRequest = serde_json::from_value(json!({
+            "kind": "saveNamespace",
+            "namespace": "leader",
+            "value": {},
+            "basedOn": "none",
+        }))
+        .unwrap();
+        assert!(
+            matches!(request, RuntimeRequest::SaveNamespace { based_on, .. } if based_on == "none")
+        );
+        let request: RuntimeRequest =
+            serde_json::from_value(json!({ "kind": "setStartAtLogin", "enabled": true })).unwrap();
+        assert!(matches!(
+            request,
+            RuntimeRequest::SetStartAtLogin { enabled: true }
+        ));
+    }
+
+    #[test]
+    fn unknown_requests_are_refused() {
+        assert!(serde_json::from_value::<RuntimeRequest>(json!({ "kind": "runShell" })).is_err());
+    }
+
+    #[test]
+    fn the_stores_open_in_the_chosen_folder() {
+        let config = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let state = RuntimeState::open(config.path().into(), data.path().into());
+        assert_eq!(state.store().folder(), config.path());
+        let elsewhere = tempfile::tempdir().unwrap();
+        state.relocate(elsewhere.path()).unwrap();
+        let reopened = RuntimeState::open(config.path().into(), data.path().into());
+        assert_eq!(reopened.store().folder(), elsewhere.path());
+    }
+}

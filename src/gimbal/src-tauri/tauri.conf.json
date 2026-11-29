@@ -18,6 +18,20 @@
         "height": 640,
         "minWidth": 480,
         "minHeight": 360
+      },
+      {
+        "label": "overlay",
+        "title": "Gimbal leader",
+        "url": "index.html?window=overlay",
+        "width": 520,
+        "height": 360,
+        "center": true,
+        "visible": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "focus": false
       }
     ],
     "security": {

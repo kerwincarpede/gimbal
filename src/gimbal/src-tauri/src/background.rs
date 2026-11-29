@@ -1,0 +1,161 @@
+//! Running in the background: closing the main window hides it, a tray or
+//! menu-bar icon reopens it or quits, and Start at login is opt-in.
+//!
+//! Where no tray can be shown, Gimbal is reopened by launching it again
+//! (the single-instance plugin shows the running copy), by clicking its Dock
+//! icon on macOS, or through the leader menu.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::Serialize;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Manager, Runtime, WindowEvent};
+use tauri_plugin_autostart::ManagerExt;
+
+/// The main window's label.
+pub const MAIN: &str = "main";
+
+/// Whether the tray icon was created.
+#[derive(Default)]
+pub struct BackgroundState {
+    tray: AtomicBool,
+}
+
+/// What the page shows about running in the background.
+///
+/// Mirrored by `BackgroundStatus` in `src/runtime/types.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundStatus {
+    pub tray: bool,
+}
+
+/// What a tray menu item does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayCommand {
+    Open,
+    Quit,
+}
+
+/// The tray item with `id`, if it is one of Gimbal's.
+pub fn tray_command(id: &str) -> Option<TrayCommand> {
+    match id {
+        "open" => Some(TrayCommand::Open),
+        "quit" => Some(TrayCommand::Quit),
+        _ => None,
+    }
+}
+
+/// Shows and focuses the main window.
+pub fn reopen<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Quits for real, releasing any keys the leader holds first.
+pub fn quit<R: Runtime>(app: &AppHandle<R>) {
+    crate::leader::dismiss(app);
+    app.exit(0);
+}
+
+/// Whether the window close should hide instead. Only the main window
+/// closes to the background; the overlay is never closed by the user.
+pub fn hides_on_close(label: &str) -> bool {
+    label == MAIN || label == crate::leader::OVERLAY
+}
+
+/// The window-event hook: closing hides instead of quitting.
+pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
+    if let WindowEvent::CloseRequested { api, .. } = event
+        && hides_on_close(window.label())
+    {
+        api.prevent_close();
+        let _ = window.hide();
+    }
+}
+
+/// Creates the tray icon. A desktop without a tray leaves the other reopen
+/// routes, and the page says so.
+pub fn start<R: Runtime>(app: &AppHandle<R>) {
+    let created = (|| -> tauri::Result<()> {
+        let menu = Menu::with_items(
+            app,
+            &[
+                &MenuItem::with_id(app, "open", "Open Gimbal", true, None::<&str>)?,
+                &MenuItem::with_id(app, "quit", "Quit Gimbal", true, None::<&str>)?,
+            ],
+        )?;
+        let mut tray = TrayIconBuilder::with_id("gimbal")
+            .tooltip("Gimbal")
+            .menu(&menu)
+            .on_menu_event(|app, event| match tray_command(event.id.as_ref()) {
+                Some(TrayCommand::Open) => reopen(app),
+                Some(TrayCommand::Quit) => quit(app),
+                None => {}
+            });
+        if let Some(icon) = app.default_window_icon() {
+            tray = tray.icon(icon.clone());
+        }
+        tray.build(app)?;
+        Ok(())
+    })()
+    .is_ok();
+    app.state::<BackgroundState>()
+        .tray
+        .store(created, Ordering::Relaxed);
+}
+
+/// Whether the tray icon is showing.
+pub fn status<R: Runtime>(app: &AppHandle<R>) -> BackgroundStatus {
+    BackgroundStatus {
+        tray: app.state::<BackgroundState>().tray.load(Ordering::Relaxed),
+    }
+}
+
+/// Whether Gimbal starts at login. Off until the user turns it on.
+pub fn start_at_login<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+/// Turns Start at login on or off, and returns the setting as it now is.
+pub fn set_start_at_login<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<bool, String> {
+    let manager = app.autolaunch();
+    let result = if enabled {
+        manager.enable()
+    } else {
+        manager.disable()
+    };
+    result.map_err(|e| format!("Could not change Start at login: {e}"))?;
+    start_at_login(app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_items_map_to_commands() {
+        assert_eq!(tray_command("open"), Some(TrayCommand::Open));
+        assert_eq!(tray_command("quit"), Some(TrayCommand::Quit));
+        assert_eq!(tray_command("other"), None);
+    }
+
+    #[test]
+    fn closing_hides_gimbal_s_windows() {
+        assert!(hides_on_close("main"));
+        assert!(hides_on_close("overlay"));
+        assert!(!hides_on_close("settings"));
+    }
+
+    #[test]
+    fn start_at_login_is_never_turned_on_at_startup() {
+        // The plugin is registered without enabling it; only the page's
+        // SetStartAtLogin request turns it on.
+        let source = include_str!("lib.rs");
+        assert!(!source.contains(".enable()"));
+    }
+}

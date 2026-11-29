@@ -1,0 +1,133 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { RuntimeRequest } from "../runtime/api";
+import type { ConfigSnapshot } from "../runtime/types";
+import { mockCommands } from "../test/mockCommands";
+import LeaderPage from "./LeaderPage";
+
+const snapshot = (extra: Partial<ConfigSnapshot> = {}): ConfigSnapshot => ({
+  folder: "/config",
+  revision: "r1",
+  document: { version: 1, namespaces: {} },
+  recoveredFrom: null,
+  ...extra,
+});
+
+function backend(onRuntime: (request: RuntimeRequest) => unknown = () => null, first = snapshot()) {
+  return mockCommands({
+    runtime_request: ({ request }) => {
+      const answer = onRuntime(request);
+      if (answer !== null) return answer as never;
+      if (request.kind === "load") return first;
+      if (request.kind === "startAtLogin" || request.kind === "setStartAtLogin") return request.kind === "setStartAtLogin" && request.enabled;
+      if (request.kind === "background") return { tray: false };
+      if (request.kind === "saveNamespace") return { revision: "r2" };
+      if (request.kind === "revision") return "r1";
+      return null;
+    },
+    leader_request: ({ request }) =>
+      request.kind === "status" ? { shortcut: null, error: null, suggestions: ["Control+Alt+Space"], nativeInput: false } : null,
+  });
+}
+
+const kinds = (calls: ReturnType<typeof backend>) =>
+  calls.map((c) => (c.payload as { request?: { kind: string } } | undefined)?.request?.kind);
+
+describe("LeaderPage", () => {
+  it("builds a menu and saves it against the loaded revision", async () => {
+    const calls = backend();
+    render(<LeaderPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add menu" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add action" }));
+    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Browser" } });
+    expect(screen.getByRole("navigation", { name: "Breadcrumbs" })).toHaveTextContent("New menu");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    const save = calls.find((c) => kinds([c])[0] === "saveNamespace");
+    expect(save?.payload).toMatchObject({
+      request: { namespace: "leader", basedOn: "r1", value: { items: [{ type: "submenu", items: [{ action: { label: "Browser" } }] }] } },
+    });
+  });
+
+  it("reorders, duplicates and deletes items, and refuses duplicate keys", async () => {
+    backend();
+    render(<LeaderPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add action" }));
+    fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move b up" }));
+    expect(screen.getAllByRole("listitem")[0]).toHaveTextContent("b");
+    fireEvent.keyDown(screen.getByLabelText("Key"), { key: "a" });
+    expect(screen.getByRole("alert")).toHaveTextContent("Two items in one menu use a.");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]);
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("previews navigation without running anything", async () => {
+    const calls = backend();
+    render(<LeaderPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add action" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const preview = screen.getByRole("group", { name: "Preview" });
+    fireEvent.keyDown(preview, { key: "a" });
+    expect(screen.getByText(/Would run New action/)).toBeInTheDocument();
+    fireEvent.keyDown(preview, { key: "q" });
+    expect(screen.getByText("Nothing on q.")).toBeInTheDocument();
+    expect(kinds(calls)).not.toContain("run");
+  });
+
+  it("reports a conflict and reloads", async () => {
+    backend((request) => {
+      if (request.kind === "saveNamespace") throw new Error("The configuration changed outside Gimbal. Reload it before saving.");
+      return null;
+    });
+    render(<LeaderPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add action" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const reload = await screen.findByRole("button", { name: "Reload" });
+    fireEvent.click(reload);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Reload" })).not.toBeInTheDocument());
+  });
+
+  it("notices outside edits when the window regains focus", async () => {
+    backend((request) => (request.kind === "revision" ? "r9" : null));
+    render(<LeaderPage />);
+    await screen.findByRole("button", { name: "Add action" });
+    fireEvent.focus(window);
+    expect(await screen.findByText(/changed outside Gimbal/)).toBeInTheDocument();
+  });
+
+  it("says when the last good copy was opened", async () => {
+    backend(() => null, snapshot({ recoveredFrom: "bad JSON" }));
+    render(<LeaderPage />);
+    expect(await screen.findByText(/last good copy was opened/)).toBeInTheDocument();
+  });
+
+  it("chooses a root shortcut only when asked", async () => {
+    const calls = backend();
+    render(<LeaderPage />);
+    expect(await screen.findByText(/Gimbal uses none until you choose/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Control+Alt+Space" }));
+    expect(await screen.findByText(/Press Control\+Alt\+Space anywhere/)).toBeInTheDocument();
+    expect(kinds(calls)).toContain("setShortcut");
+    expect(kinds(calls)).toContain("saveNamespace");
+  });
+
+  it("keeps Start at login off until it is turned on, and explains reopening without a tray", async () => {
+    const calls = backend();
+    render(<LeaderPage />);
+    const box = await screen.findByRole("checkbox", { name: "Start at login" });
+    expect(box).not.toBeChecked();
+    expect(await screen.findByText(/Open Gimbal again/)).toBeInTheDocument();
+    fireEvent.click(box);
+    await waitFor(() => expect(box).toBeChecked());
+    expect(calls).toContainEqual(expect.objectContaining({ payload: { request: { kind: "setStartAtLogin", enabled: true } } }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose folder…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Import…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Export…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Quit Gimbal" }));
+    await waitFor(() => expect(kinds(calls)).toEqual(expect.arrayContaining(["chooseFolder", "import", "export"])));
+    await waitFor(() => expect(kinds(calls)).toContain("quit"));
+  });
+});

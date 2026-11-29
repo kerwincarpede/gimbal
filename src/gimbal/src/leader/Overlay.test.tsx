@@ -1,0 +1,72 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { unavailableTargets } from "../runtime/types";
+import { mockCommands } from "../test/mockCommands";
+import Overlay from "./Overlay";
+import type { LeaderConfig } from "./types";
+
+const config: LeaderConfig = {
+  rootShortcut: "Control+Alt+Space",
+  helpMode: "delayed",
+  helpDelayMs: 2000,
+  items: [
+    {
+      type: "submenu",
+      key: "o",
+      label: "Open",
+      items: [{ type: "action", key: "b", action: { id: "b", label: "Browser", targets: unavailableTargets() } }],
+    },
+  ],
+};
+
+afterEach(() => vi.useRealTimers());
+
+describe("Overlay", () => {
+  it("shows the path at once and the options only after the pause", () => {
+    vi.useFakeTimers();
+    mockCommands({ leader_request: () => null, "plugin:event|listen": () => 1 });
+    render(<Overlay config={config} />);
+    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
+    fireEvent.keyDown(overlay, { key: "o" });
+    expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Leader › Open");
+    expect(screen.queryByRole("list", { name: "Options" })).not.toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    fireEvent.keyDown(overlay, { key: "z" });
+    expect(screen.getByRole("status")).toHaveTextContent("Nothing on z");
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(screen.queryByRole("list", { name: "Options" })).not.toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(screen.getByRole("list", { name: "Options" })).toHaveTextContent("Browser");
+    expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Leader › Open");
+  });
+
+  it("sends only the keys pressed, and the backend runs the action", () => {
+    const calls = mockCommands({ leader_request: () => null, "plugin:event|listen": () => 1 });
+    render(<Overlay config={config} />);
+    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
+    fireEvent.keyDown(overlay, { key: "?" });
+    expect(screen.getByRole("list", { name: "Options" })).toHaveTextContent("Open");
+    fireEvent.keyDown(overlay, { key: "o" });
+    fireEvent.keyDown(overlay, { key: "b" });
+    expect(calls).toContainEqual(expect.objectContaining({ cmd: "leader_request", payload: { request: { kind: "run", keys: ["o", "b"] } } }));
+  });
+
+  it("goes up with Backspace and dismisses with Escape", () => {
+    const calls = mockCommands({ leader_request: () => null, "plugin:event|listen": () => 1 });
+    render(<Overlay config={{ ...config, helpMode: "never" }} />);
+    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
+    fireEvent.keyDown(overlay, { key: "o" });
+    fireEvent.keyDown(overlay, { key: "Backspace" });
+    expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent(/^Leader$/);
+    fireEvent.keyDown(overlay, { key: "?" });
+    expect(screen.queryByRole("list", { name: "Options" })).not.toBeInTheDocument();
+    fireEvent.keyDown(overlay, { key: "Escape" });
+    expect(calls).toContainEqual(expect.objectContaining({ payload: { request: { kind: "dismiss" } } }));
+  });
+});

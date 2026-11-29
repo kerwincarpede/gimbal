@@ -1,0 +1,211 @@
+//! Leader menus: a shortcut opens an overlay, and keys walk a menu tree to
+//! an action.
+//!
+//! The menu tree lives in the `leader` configuration namespace. The overlay
+//! only sends the keys pressed; the backend finds the stored action itself,
+//! so the page can never run a command it made up. Requests arrive through
+//! the one `leader_request` command; add a [`LeaderRequest`] variant for a
+//! new operation instead of a new command.
+
+pub mod input;
+pub mod model;
+pub mod shortcut;
+
+use std::sync::{Mutex, MutexGuard};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
+
+use crate::runtime::{self, RuntimeState};
+use input::InputGate;
+use model::{LeaderConfig, MenuItem};
+
+/// The overlay window's label, which `capabilities/overlay.json` names.
+pub const OVERLAY: &str = "overlay";
+/// The event the overlay listens for to show the root menu.
+pub const ACTIVATE_EVENT: &str = "leader://activate";
+
+/// The leader's live state: the input gate and the registered shortcut.
+#[derive(Default)]
+pub struct LeaderState {
+    gate: Mutex<InputGate>,
+    shortcut: Mutex<Option<String>>,
+    shortcut_error: Mutex<Option<String>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Reads the `leader` namespace; an absent one is the default config.
+pub fn read_config(namespace: Option<&Value>) -> Result<LeaderConfig, String> {
+    namespace.map_or_else(
+        || Ok(LeaderConfig::default()),
+        |v| serde_json::from_value(v.clone()).map_err(|e| e.to_string()),
+    )
+}
+
+fn load_config<R: Runtime>(app: &AppHandle<R>) -> Result<LeaderConfig, String> {
+    let snapshot = app
+        .state::<RuntimeState>()
+        .store()
+        .load()
+        .map_err(|e| e.to_string())?;
+    read_config(snapshot.document.namespaces.get("leader"))
+}
+
+/// Opens the root menu: shows the overlay and routes keys to it.
+pub fn activate<R: Runtime>(app: &AppHandle<R>) {
+    lock(&app.state::<LeaderState>().gate).activate();
+    if let Some(overlay) = app.get_webview_window(OVERLAY) {
+        let _ = overlay.show();
+        let _ = overlay.set_focus();
+        let _ = overlay.emit(ACTIVATE_EVENT, ());
+    }
+}
+
+/// Closes the menu and gives focus back to the app the user was in.
+pub fn dismiss<R: Runtime>(app: &AppHandle<R>) {
+    // Releases are injected by native interception; the shortcut route
+    // swallows nothing, so there is nothing to release here.
+    let _released = lock(&app.state::<LeaderState>().gate).cancel();
+    if let Some(overlay) = app.get_webview_window(OVERLAY) {
+        let _ = overlay.hide();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // Hiding the app hands focus back to the previous one, unless the
+        // main window is in use.
+        let main_visible = app
+            .get_webview_window("main")
+            .and_then(|w| w.is_visible().ok())
+            .unwrap_or(false);
+        if !main_visible {
+            let _ = app.hide();
+        }
+    }
+}
+
+/// Registers the saved root shortcut at startup. A failure is kept for the
+/// page to explain, and never stops Gimbal starting.
+pub fn start<R: Runtime>(app: &AppHandle<R>) {
+    let saved = load_config(app).ok().and_then(|c| c.root_shortcut);
+    let state = app.state::<LeaderState>();
+    match shortcut::replace(app, None, saved.as_deref()) {
+        Ok(()) => *lock(&state.shortcut) = saved,
+        Err(e) => *lock(&state.shortcut_error) = Some(e),
+    }
+}
+
+/// The root shortcut's state, for setup and settings.
+///
+/// Mirrored by `LeaderStatus` in `src/leader/types.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeaderStatus {
+    pub shortcut: Option<String>,
+    pub error: Option<String>,
+    pub suggestions: Vec<String>,
+    /// Whether keys can be intercepted without a shortcut. False in this
+    /// build: menus open through the root shortcut.
+    pub native_input: bool,
+}
+
+/// One request to the leader feature.
+///
+/// Mirrored by `LeaderRequest` in `src/leader/api.ts`.
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum LeaderRequest {
+    Status,
+    /// Checks a menu tree before it is saved.
+    Validate {
+        items: Vec<MenuItem>,
+    },
+    /// Registers a new root shortcut, replacing the old one.
+    SetShortcut {
+        shortcut: Option<String>,
+    },
+    /// Runs the stored action the keys lead to.
+    Run {
+        keys: Vec<String>,
+    },
+    /// Closes the overlay.
+    Dismiss,
+    /// Opens the overlay, as the shortcut does.
+    Activate,
+}
+
+fn status<R: Runtime>(app: &AppHandle<R>) -> LeaderStatus {
+    let state = app.state::<LeaderState>();
+    LeaderStatus {
+        shortcut: lock(&state.shortcut).clone(),
+        error: lock(&state.shortcut_error).clone(),
+        suggestions: shortcut::suggestions()
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        native_input: false,
+    }
+}
+
+/// Handles one [`LeaderRequest`].
+#[tauri::command]
+pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Value, String> {
+    match request {
+        LeaderRequest::Status => serde_json::to_value(status(&app)).map_err(|e| e.to_string()),
+        LeaderRequest::Validate { items } => model::validate(&items).map(|()| Value::Null),
+        LeaderRequest::SetShortcut { shortcut } => {
+            let state = app.state::<LeaderState>();
+            let old = lock(&state.shortcut).clone();
+            let result = shortcut::replace(&app, old.as_deref(), shortcut.as_deref());
+            *lock(&state.shortcut) = if result.is_ok() { shortcut } else { None };
+            *lock(&state.shortcut_error) = result.clone().err();
+            result.map(|()| Value::Null)
+        }
+        LeaderRequest::Run { keys } => {
+            let config = load_config(&app)?;
+            let action = model::find_action(&config.items, &keys)
+                .cloned()
+                .ok_or("That key does not lead to an action.")?;
+            dismiss(&app);
+            let outcome = runtime::run_stored(&app, action).await?;
+            Ok(json!(outcome))
+        }
+        LeaderRequest::Dismiss => {
+            dismiss(&app);
+            Ok(Value::Null)
+        }
+        LeaderRequest::Activate => {
+            activate(&app);
+            Ok(Value::Null)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_parse_from_the_page() {
+        let request: LeaderRequest =
+            serde_json::from_value(json!({ "kind": "run", "keys": ["o", "b"] })).unwrap();
+        assert!(matches!(request, LeaderRequest::Run { keys } if keys == ["o", "b"]));
+        assert!(
+            serde_json::from_value::<LeaderRequest>(json!({ "kind": "exec", "cmd": "rm" }))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_missing_namespace_is_the_default_config() {
+        assert_eq!(read_config(None).unwrap(), LeaderConfig::default());
+        assert!(read_config(Some(&json!({ "items": 3 }))).is_err());
+    }
+}

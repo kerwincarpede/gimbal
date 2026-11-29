@@ -3,11 +3,20 @@ import { describe, expect, it } from "vitest";
 import App from "./App";
 import { mockCommands, type CommandHandlers } from "./test/mockCommands";
 
+const emptySnapshot = { folder: "/config", revision: "none", document: { version: 1, namespaces: {} }, recoveredFrom: null };
+
 function backend(handlers: CommandHandlers = {}) {
   return mockCommands({
     app_info: () => ({ name: "Gimbal", version: "0.1.0" }),
     fake_update: () => null,
     check_update: () => null,
+    runtime_request: ({ request }) => {
+      if (request.kind === "load") return emptySnapshot;
+      if (request.kind === "startAtLogin") return false;
+      if (request.kind === "background") return { tray: true };
+      throw new Error(`unexpected ${request.kind}`);
+    },
+    leader_request: () => ({ shortcut: null, error: null, suggestions: ["Control+Alt+Space"], nativeInput: false }),
     ...handlers,
   });
 }
@@ -18,12 +27,12 @@ async function settle() {
 }
 
 describe("App", () => {
-  it("shows the name, the tagline and that profiles are coming", () => {
+  it("shows the name, the tagline and the leader setup", async () => {
     backend();
     render(<App />);
     expect(screen.getByRole("heading", { name: "Gimbal" })).toBeInTheDocument();
     expect(screen.getByText("Cross-platform workspace and profile manager")).toBeInTheDocument();
-    expect(screen.getByText("Workspace profiles are coming soon.")).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Leader menu" })).toBeInTheDocument();
   });
 
   it("shows the name and version from app_info in the footer", async () => {

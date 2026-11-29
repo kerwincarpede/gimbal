@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+import { unavailableTargets } from "../runtime/types";
+import { breadcrumbs, itemsAt, menuProblem, step } from "./navigation";
+import type { MenuItem } from "./types";
+
+const action = (key: string, label = key): MenuItem => ({
+  type: "action",
+  key,
+  action: { id: key, label, targets: unavailableTargets() },
+});
+const menu: MenuItem[] = [{ type: "submenu", key: "o", label: "Open", items: [action("b", "Browser")] }, action("t")];
+
+describe("leader navigation", () => {
+  it("enters submenus and shows breadcrumbs", () => {
+    expect(step(menu, [], "o")).toEqual({ kind: "enter", path: ["o"] });
+    expect(breadcrumbs(menu, ["o"])).toEqual(["Open"]);
+    expect(itemsAt(menu, ["o"])).toHaveLength(1);
+    expect(itemsAt(menu, ["t"])).toBeNull();
+  });
+
+  it("runs actions by their key path", () => {
+    expect(step(menu, ["o"], "b")).toEqual({ kind: "run", keys: ["o", "b"], label: "Browser" });
+  });
+
+  it("keeps the section on unknown keys and handles help, up and cancel", () => {
+    expect(step(menu, ["o"], "z")).toEqual({ kind: "unknown", key: "z" });
+    expect(step(menu, ["o"], "?")).toEqual({ kind: "help" });
+    expect(step(menu, ["o"], "Backspace")).toEqual({ kind: "up", path: [] });
+    expect(step(menu, [], "Backspace")).toEqual({ kind: "cancel" });
+    expect(step(menu, ["o"], "Escape")).toEqual({ kind: "cancel" });
+  });
+
+  it("refuses duplicate, reserved and empty keys", () => {
+    expect(menuProblem([action("a"), action("a")])).toMatch(/Two items/);
+    expect(menuProblem([action("?")])).toMatch(/kept/);
+    expect(menuProblem([action("")])).toMatch(/single key/);
+    expect(menuProblem([{ type: "submenu", key: "s", label: "", items: [] }])).toMatch(/label/);
+    expect(menuProblem([action("x", " ")])).toMatch(/label/);
+    expect(menuProblem(menu)).toBeNull();
+  });
+});

@@ -1,6 +1,14 @@
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { AppInfo } from "../app/api";
+import type { LeaderRequest, LeaderResults } from "../leader/api";
+import type { RuntimeRequest, RuntimeResults } from "../runtime/api";
+import type { WorkspaceRequest, WorkspaceResults } from "../workspace/api";
+
+/** A request command's fake: it gets the request and returns that request's result. Request types live in each feature's api.ts. */
+type RequestCommand<Req extends { kind: string }, Res extends Record<Req["kind"], unknown>> = (args: {
+  request: Req;
+}) => Res[Req["kind"]];
 
 /** The Rust commands the page can call, by name, typed by hand from src-tauri/src/. */
 type Commands = {
@@ -10,6 +18,12 @@ type Commands = {
   install_update: () => null;
   /** `relaunch()` from @tauri-apps/plugin-process. */
   "plugin:process|restart": () => null;
+  runtime_request: RequestCommand<RuntimeRequest, RuntimeResults>;
+  leader_request: RequestCommand<LeaderRequest, LeaderResults>;
+  workspace_request: RequestCommand<WorkspaceRequest, WorkspaceResults>;
+  /** `listen()` from @tauri-apps/api/event. */
+  "plugin:event|listen": () => number;
+  "plugin:event|unlisten": () => null;
 };
 
 /** A Rust command the page can call. */

@@ -58,6 +58,39 @@ cd src/gimbal
 npm run tauri build
 ```
 
+## Shared runtime and feature ownership
+
+Leader menus and workspace profiles share one runtime, so its contracts change only together with their TypeScript mirrors.
+
+| Contract | Rust | TypeScript |
+| --- | --- | --- |
+| Actions: a target per platform (`unavailable`, app, folder, URL, command) | `src-tauri/src/runtime/action.rs` | `src/runtime/types.ts` |
+| Configuration store: one versioned `gimbal.json` with a namespace per feature | `src-tauri/src/runtime/config.rs` | `ConfigSnapshot` in `src/runtime/types.ts` |
+| Command trust, kept outside the configuration folder | `src-tauri/src/runtime/trust.rs` | `isTrusted` and `setTrust` requests |
+| Executor: runs stored actions off the main thread | `src-tauri/src/runtime/executor.rs` | `RunOutcome` |
+| Per-platform target editor | | `src/runtime/TargetEditor.tsx` |
+
+- **Actions.** App targets use a macOS bundle ID, a Windows executable path or AUMID, or a Linux desktop-entry ID. URLs are kept byte for byte, so `raycast://` deeplinks keep their encoded arguments; handing a URL over does not mean its target finished. Commands are an argument list or a shell script, with a working folder, environment, timeout (up to 1 hour) and output limit (up to 1 MiB).
+- **Configuration.** Saves are atomic, and each names the revision it was based on, so an edit made outside Gimbal is reported as a conflict. The last file that loaded cleanly is kept as `gimbal.last-good.json` and opened when `gimbal.json` is broken. Moving the folder, importing and exporting always cover every namespace. Gimbal notices outside edits when its window regains focus; it does not watch the file.
+- **Trust.** `trusted-commands.json` in the app data folder holds each trusted command's fingerprint. Editing a command or importing it needs trust again, and the executor refuses untrusted commands whatever the page sends.
+- **Requests.** The page calls three commands, registered once in `lib.rs`: `runtime_request`, `leader_request` and `workspace_request`. Each takes a `request` tagged by `kind`. A feature adds an operation as a variant of its own request enum (`RuntimeRequest`, `LeaderRequest`, `WorkspaceRequest`) and its TypeScript mirror and result map in its `api.ts`; `src/test/mockCommands.ts` picks them up without changes.
+- **Ownership.** `src/runtime/` and `src-tauri/src/runtime/` are shared. `src/leader/`, `src-tauri/src/leader/` and the `leader` namespace belong to the leader track; `src/workspace/`, `src-tauri/src/workspace/` and the `workspace` namespace to the workspace track. A new namespace is added to `NAMESPACES` in `config.rs`.
+- **Leader input.** Menus open through the root shortcut the user chooses (none until then), using the global-shortcut plugin; the overlay window then takes the keys. Native key hooks are not installed in this build: `leader::input::InputGate` is the synchronous pass, consume or replay decision a hook calls, and it releases every key it swallowed when a menu is cancelled or Gimbal quits.
+- **Background.** Closing the main window hides it. The tray or menu-bar icon offers **Open Gimbal** and **Quit Gimbal**; without a tray, launching Gimbal again (the single-instance plugin) or clicking the Dock icon reopens it. **Start at login** uses the autostart plugin and is off by default.
+
+### Dependencies
+
+| Dependency | Why |
+| --- | --- |
+| `tauri` features `tray-icon`, `image-png` | The tray or menu-bar icon |
+| `tauri-plugin-dialog`, XDG portal backend | Folder and file pickers for the configuration folder, import and export. On Linux the pickers come from the desktop portal (`xdg-desktop-portal`), which GNOME and KDE provide |
+| `tauri-plugin-global-shortcut` | The root leader shortcut |
+| `tauri-plugin-autostart` | Opt-in **Start at login** |
+| `tauri-plugin-single-instance` | A second launch reopens the running copy |
+| `tempfile` (dev) | Temporary folders for the configuration tests |
+
+All are called from Rust, so the page needs no plugin permissions; the overlay window has its own capability, `capabilities/overlay.json`. On Linux the tray needs `libayatana-appindicator3`, already in the prerequisites above.
+
 ## Checks
 
 Run these before you push. CI runs the same ones. From the repository root, test the CI scripts:
