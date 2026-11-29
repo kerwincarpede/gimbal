@@ -76,7 +76,7 @@ fn load(folder: &Path) -> Log {
 
 /// Keeps the newest [`KEPT`] entries, newest first.
 fn trim(entries: &mut Vec<ActivityEntry>) {
-    entries.sort_by(|left, right| right.at.cmp(&left.at));
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.at));
     entries.truncate(KEPT);
 }
 

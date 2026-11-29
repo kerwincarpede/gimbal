@@ -427,6 +427,7 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .gear .i { width: 17px; height: 17px; transition: transform 420ms var(--snap); }
 .gear:hover .i { transform: rotate(60deg); }
 .content { flex: 1; min-height: 0; overflow: auto; position: relative; }
+.view { height: 100%; }
 .enter { animation: viewIn var(--d3) var(--ease); }
 @keyframes viewIn { from { opacity: 0; transform: translateX(var(--from, 10px)); } }
 .loading { padding: 32px; color: var(--ink-3); }
