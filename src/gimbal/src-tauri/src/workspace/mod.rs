@@ -116,6 +116,7 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
                         &trust,
                         &SystemLauncher,
                         apps::is_running,
+                        || ensure_folder(&state.store(), &requested_folder),
                         &mut requested_apps,
                     )
                 });

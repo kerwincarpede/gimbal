@@ -155,6 +155,7 @@ pub(super) fn execute_action(
     trust: &TrustStore,
     launcher: &dyn Launcher,
     is_running: impl FnOnce(&AppId) -> bool,
+    before_launch: impl FnOnce() -> Result<(), String>,
     requested_apps: &mut Vec<AppId>,
 ) -> ItemResult {
     let target = action.targets.for_platform(platform);
@@ -174,6 +175,9 @@ pub(super) fn execute_action(
             };
         }
         _ => {}
+    }
+    if let Err(reason) = before_launch() {
+        return ItemResult::Failed { reason };
     }
     match run(action, platform, trust, launcher) {
         Ok(RunOutcome::HandedOff) => {
@@ -264,6 +268,7 @@ mod tests {
                 &TrustStore::default(),
                 &launcher,
                 |id| matches!(id, AppId::DesktopId { id } if id == "org.example.Browser" || editor_running),
+                || Ok(()),
                 requested,
             )
         };
@@ -302,6 +307,38 @@ mod tests {
             ]
         );
         assert_eq!(launcher.0.get(), 1);
+    }
+
+    #[test]
+    fn switching_folders_during_lookup_prevents_launch() {
+        use super::super::{MOVED, ensure_folder};
+        use crate::runtime::config::ConfigStore;
+
+        let active_folder = Cell::new("original");
+        let check_folder = || ensure_folder(&ConfigStore::new(active_folder.get()), "original");
+        assert!(check_folder().is_ok());
+        let launcher = FakeLauncher::default();
+        let mut requested_apps = Vec::new();
+        let result = execute_action(
+            &action("Editor", app("org.example.Editor")),
+            Platform::Linux,
+            &TrustStore::default(),
+            &launcher,
+            |_| {
+                active_folder.set("other");
+                false
+            },
+            check_folder,
+            &mut requested_apps,
+        );
+        assert_eq!(
+            result,
+            ItemResult::Failed {
+                reason: MOVED.into()
+            }
+        );
+        assert_eq!(launcher.0.get(), 0);
+        assert!(requested_apps.is_empty());
     }
 
     #[test]
@@ -382,6 +419,7 @@ mod tests {
                 &trust,
                 &FakeLauncher::default(),
                 |_| false,
+                || Ok(()),
                 &mut Vec::new(),
             );
             if item.label == "Complete" {
@@ -451,6 +489,7 @@ mod tests {
                 &TrustStore::default(),
                 &launcher,
                 |_| false,
+                || Ok(()),
                 &mut Vec::new(),
             )
         });
