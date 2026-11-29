@@ -9,10 +9,10 @@ use tauri_plugin_global_shortcut::Code;
 use x11rb::CURRENT_TIME;
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
-use x11rb::protocol::xkb::{BoolCtrl, ConnectionExt as _, ID, PerClientFlag};
+use x11rb::protocol::xkb::{BoolCtrl, ConnectionExt as _, Group, ID, PerClientFlag};
 use x11rb::protocol::xproto::{
-    Allow, ConnectionExt, GrabMode, GrabStatus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, KeyPressEvent,
-    ModMask, Window,
+    Allow, ConnectionExt, GrabMode, GrabStatus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, KeyButMask,
+    KeyPressEvent, ModMask, Window,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
@@ -127,11 +127,28 @@ impl BufferedKeys {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct XkbLockState {
+    mods: u8,
+    group: u8,
+}
+
+impl XkbLockState {
+    fn from_event_state(state: KeyButMask, lock_mask: u8) -> Self {
+        let bits = u16::from(state);
+        Self {
+            mods: (bits as u8) & lock_mask,
+            group: ((bits >> 13) & 0x3) as u8,
+        }
+    }
+}
+
 struct Keyboard {
     connection: RustConnection,
     root: Window,
     keys: BTreeMap<u8, Code>,
     locks: Vec<ModMask>,
+    lock_mask: u8,
 }
 
 impl Keyboard {
@@ -147,6 +164,7 @@ impl Keyboard {
             root,
             keys: BTreeMap::new(),
             locks: Vec::new(),
+            lock_mask: 0,
         };
         keyboard.read_mapping()?;
         Ok(keyboard)
@@ -176,16 +194,44 @@ impl Keyboard {
             }
         }
         let mut locks = vec![0_u16];
+        let mut lock_mask = 0_u8;
         let stride = modifiers.keycodes.len() / 8;
         if stride > 0 {
             for (index, keycodes) in modifiers.keycodes.chunks_exact(stride).enumerate() {
                 if keycodes.iter().any(|keycode| lock_keys.contains(keycode)) {
                     let bit = 1_u16 << index;
+                    lock_mask |= bit as u8;
                     locks.extend(locks.clone().into_iter().map(|mask| mask | bit));
                 }
             }
         }
         self.locks = locks.into_iter().map(ModMask::from).collect();
+        self.lock_mask = lock_mask;
+        Ok(())
+    }
+
+    fn restore_xkb_state(&self, state: XkbLockState) -> Result<()> {
+        // Restore locked/latched modifiers and group to the state captured on
+        // the trigger press so replaying buffered lock/group keys via XTest
+        // applies each toggle once instead of twice.
+        let group = match state.group {
+            1 => Group::M2,
+            2 => Group::M3,
+            3 => Group::M4,
+            _ => Group::M1,
+        };
+        self.connection
+            .xkb_latch_lock_state(
+                u16::from(ID::USE_CORE_KBD),
+                ModMask::from(0xff_u16),
+                ModMask::from(u16::from(state.mods)),
+                true,
+                group,
+                ModMask::default(),
+                false,
+                0,
+            )?
+            .check()?;
         Ok(())
     }
 
@@ -252,6 +298,7 @@ impl Keyboard {
         &self,
         grabbed: &[u8],
         key: u8,
+        initial_state: XkbLockState,
         first_unrelated: Option<Edge>,
         queue: &mut EventQueue,
     ) -> Result<()> {
@@ -288,8 +335,11 @@ impl Keyboard {
                 }
                 self.take_keyboard(CURRENT_TIME)?;
             }
-            for edge in buffered.edges {
-                self.fake(edge.key, edge.down)?;
+            if !buffered.edges.is_empty() {
+                self.restore_xkb_state(initial_state)?;
+                for edge in buffered.edges {
+                    self.fake(edge.key, edge.down)?;
+                }
             }
             for &key in grabbed {
                 self.grab(key)?;
@@ -324,6 +374,7 @@ impl Keyboard {
         &self,
         grabbed: &[u8],
         original: u8,
+        initial_state: XkbLockState,
         event: KeyPressEvent,
         down: bool,
     ) -> Result<Vec<(u64, Edge)>> {
@@ -358,6 +409,9 @@ impl Keyboard {
                 self.ungrab(key)?;
             }
             conn.ungrab_keyboard(CURRENT_TIME)?.check()?;
+            if down {
+                self.restore_xkb_state(initial_state)?;
+            }
             self.fake(original, true)?;
             self.fake(event.detail, down)?;
             for &key in grabbed {
@@ -374,7 +428,7 @@ fn run(driver: &Driver) -> Result<()> {
     let mut keyboard = Keyboard::new()?;
     let mut grabbed = Vec::new();
     let mut gate = InputGate::default();
-    let mut original: Option<u8> = None;
+    let mut original: Option<(u8, XkbLockState)> = None;
     let mut version = None;
     let mut queue = EventQueue::default();
     loop {
@@ -415,13 +469,16 @@ fn run(driver: &Driver) -> Result<()> {
             );
             match response.decision {
                 Decision::Defer => {
-                    original = Some(event.detail);
+                    original = Some((
+                        event.detail,
+                        XkbLockState::from_event_state(event.state, keyboard.lock_mask),
+                    ));
                     keyboard
                         .connection
                         .allow_events(Allow::SYNC_KEYBOARD, event.time)?;
                 }
                 Decision::Consume => {
-                    if original == Some(event.detail) && !down {
+                    if original.is_some_and(|(key, _)| key == event.detail) && !down {
                         original = None;
                     }
                     keyboard
@@ -432,12 +489,18 @@ fn run(driver: &Driver) -> Result<()> {
                 // to our grab window is unrelated to the frozen physical queue.
                 Decision::Pass if event.response_type & 0x80 != 0 => {}
                 Decision::Pass if !gate.swallowed.is_empty() => {
-                    if let Some(first) = original.take() {
+                    if let Some((first, initial_state)) = original.take() {
                         let edge = Edge {
                             key: event.detail,
                             down,
                         };
-                        keyboard.finish_hold(&grabbed, first, Some(edge), &mut queue)?;
+                        keyboard.finish_hold(
+                            &grabbed,
+                            first,
+                            initial_state,
+                            Some(edge),
+                            &mut queue,
+                        )?;
                         gate.swallowed.remove(&u32::from(first));
                         gate.down.clear();
                     }
@@ -450,10 +513,14 @@ fn run(driver: &Driver) -> Result<()> {
                         .allow_events(Allow::REPLAY_KEYBOARD, event.time)?;
                 }
                 Decision::Replay => {
-                    if let Some(first) = original.take() {
-                        queue
-                            .resets
-                            .extend(keyboard.replay(&grabbed, first, event, down)?);
+                    if let Some((first, initial_state)) = original.take() {
+                        queue.resets.extend(keyboard.replay(
+                            &grabbed,
+                            first,
+                            initial_state,
+                            event,
+                            down,
+                        )?);
                     }
                     gate.down.clear();
                 }
@@ -462,8 +529,10 @@ fn run(driver: &Driver) -> Result<()> {
             driver.open(response.open, generation);
         }
         let (path, generation) = driver.expire(&mut gate);
-        if let Some(key) = original.filter(|&key| gate.swallowed.contains(&u32::from(key))) {
-            keyboard.finish_hold(&grabbed, key, None, &mut queue)?;
+        if let Some((key, initial_state)) =
+            original.filter(|(key, _)| gate.swallowed.contains(&u32::from(*key)))
+        {
+            keyboard.finish_hold(&grabbed, key, initial_state, None, &mut queue)?;
             gate.swallowed.remove(&u32::from(key));
             gate.down.clear();
             original = None;
@@ -568,6 +637,159 @@ mod tests {
             ]
         );
         assert!(buffer.rewinds().next().is_none());
+    }
+
+    #[test]
+    fn xkb_lock_state_extracts_locks_and_group_from_event_state() {
+        let mask = u16::from(ModMask::LOCK | ModMask::M2) as u8;
+        let state = KeyButMask::from(u16::from(ModMask::LOCK | ModMask::SHIFT) | (2_u16 << 13));
+        assert_eq!(
+            XkbLockState::from_event_state(state, mask),
+            XkbLockState {
+                mods: u16::from(ModMask::LOCK) as u8,
+                group: 2,
+            }
+        );
+    }
+
+    #[test]
+    fn lock_toggle_followed_by_printable_key_preserves_xkb_state_in_x11() {
+        if std::env::var_os("DISPLAY").is_none() {
+            return;
+        }
+        use x11rb::protocol::xproto::{CreateWindowAux, EventMask, InputFocus, WindowClass};
+        use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT};
+
+        let (receiver, screen) = x11rb::connect(None).unwrap();
+        let (sender, _) = x11rb::connect(None).unwrap();
+        let root = receiver.setup().roots[screen].root;
+        let window = receiver.generate_id().unwrap();
+        receiver
+            .create_window(
+                COPY_DEPTH_FROM_PARENT,
+                window,
+                root,
+                0,
+                0,
+                400,
+                300,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                COPY_FROM_PARENT,
+                &CreateWindowAux::new().event_mask(EventMask::KEY_PRESS | EventMask::KEY_RELEASE),
+            )
+            .unwrap()
+            .check()
+            .unwrap();
+        receiver.map_window(window).unwrap().check().unwrap();
+        receiver
+            .set_input_focus(InputFocus::PARENT, window, CURRENT_TIME)
+            .unwrap()
+            .check()
+            .unwrap();
+
+        let keyboard = Keyboard::new().unwrap();
+        let min = sender.setup().min_keycode;
+        let max = sender.setup().max_keycode;
+        let map = sender
+            .get_keyboard_mapping(min, max - min + 1)
+            .unwrap()
+            .reply()
+            .unwrap();
+        let keycode = |sym: u32| {
+            min + map
+                .keysyms
+                .chunks_exact(usize::from(map.keysyms_per_keycode))
+                .position(|values| values.contains(&sym))
+                .unwrap() as u8
+        };
+        let tab = keycode(0xff09);
+        let caps = keycode(0xffe5);
+        let letter_a = keycode(0x61);
+        let send = |key: u8, down: bool| {
+            let kind = if down {
+                KEY_PRESS_EVENT
+            } else {
+                KEY_RELEASE_EVENT
+            };
+            sender
+                .xtest_fake_input(kind, key, CURRENT_TIME, root, 0, 0, 0)
+                .unwrap()
+                .check()
+                .unwrap();
+        };
+
+        // Ensure Caps Lock starts off, then exercise toggling it on and off again.
+        keyboard
+            .restore_xkb_state(XkbLockState { mods: 0, group: 0 })
+            .unwrap();
+        keyboard.grab(tab).unwrap();
+
+        for expected_lock in [true, false] {
+            let mut queue = EventQueue::default();
+            send(tab, true);
+            let lead = loop {
+                if let Event::KeyPress(lead) = keyboard.connection.wait_for_event().unwrap() {
+                    break lead;
+                }
+            };
+            assert_eq!(lead.detail, tab);
+            let initial_state = XkbLockState::from_event_state(lead.state, keyboard.lock_mask);
+            keyboard
+                .connection
+                .allow_events(Allow::SYNC_KEYBOARD, lead.time)
+                .unwrap()
+                .check()
+                .unwrap();
+            assert!(keyboard.connection.poll_for_event().unwrap().is_none());
+
+            // Queue Caps Lock down/up followed by printable key 'a' before finish_hold thaws.
+            send(caps, true);
+            send(caps, false);
+            send(letter_a, true);
+            send(letter_a, false);
+
+            keyboard
+                .finish_hold(&[tab], tab, initial_state, None, &mut queue)
+                .unwrap();
+            send(tab, false);
+
+            let indicator = keyboard
+                .connection
+                .xkb_get_indicator_state(u16::from(ID::USE_CORE_KBD))
+                .unwrap()
+                .reply()
+                .unwrap()
+                .state;
+            assert_eq!(indicator & 1 != 0, expected_lock);
+
+            receiver.get_input_focus().unwrap().reply().unwrap();
+            let mut received = Vec::new();
+            while let Some(event) = receiver.poll_for_event().unwrap() {
+                match event {
+                    Event::KeyPress(e) if e.response_type & 0x80 == 0 => {
+                        received.push((e.detail, true, e.state.contains(KeyButMask::LOCK)));
+                    }
+                    Event::KeyRelease(e) if e.response_type & 0x80 == 0 => {
+                        received.push((e.detail, false, e.state.contains(KeyButMask::LOCK)));
+                    }
+                    _ => {}
+                }
+            }
+            // XKB locks Caps Lock on KeyPress and unlocks it on KeyRelease,
+            // so the release event itself still carries LOCK while the
+            // following printable key sees the toggled state.
+            assert_eq!(
+                received,
+                vec![
+                    (caps, true, !expected_lock),
+                    (caps, false, true),
+                    (letter_a, true, expected_lock),
+                    (letter_a, false, expected_lock),
+                ]
+            );
+        }
+        keyboard.ungrab(tab).unwrap();
     }
 
     #[test]
