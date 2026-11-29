@@ -1,18 +1,22 @@
 import { useState, type KeyboardEvent } from "react";
 import ActionEditor from "./ActionEditor";
+import WorkspaceEditor from "./WorkspaceEditor";
+import type { Profile } from "../workspace/api";
 import { unavailableTargets, type Platform } from "../runtime/types";
-import { breadcrumbs, isModifierKey, itemsAt, menuProblem, step } from "./navigation";
+import { breadcrumbs, isModifierKey, itemLabel, itemsAt, menuProblem, step } from "./navigation";
 import { duplicateItem, freeKey, isBelow, newActionId, replaceAt } from "./tree";
 import { destinations } from "./triggers";
 import type { LeaderConfig, MenuItem } from "./types";
 
 interface Props {
   config: LeaderConfig;
+  /** Saved workspace profiles for workspace actions, or null when unknown. */
+  profiles?: Profile[] | null;
   onChange: (config: LeaderConfig) => void;
 }
 
 /** Builds and edits the leader menu tree without any JSON. */
-export default function MenuEditor({ config, onChange }: Props) {
+export default function MenuEditor({ config, profiles = null, onChange }: Props) {
   const [path, setPath] = useState<string[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [moveTo, setMoveTo] = useState("");
@@ -22,14 +26,16 @@ export default function MenuEditor({ config, onChange }: Props) {
   const [platform, setPlatform] = useState<Platform>("macos");
   const items = itemsAt(config.items, path) ?? [];
   const setItems = (next: MenuItem[]) => onChange({ ...config, items: replaceAt(config.items, path, next) });
-  const problem = menuProblem(config.items);
+  const problem = menuProblem(config.items, profiles ? new Set(profiles.map((profile) => profile.id)) : undefined);
 
   const add = (type: MenuItem["type"]) => {
     const key = freeKey(items);
     const item: MenuItem =
       type === "action"
         ? { type, key, action: { id: newActionId(), label: "New action", targets: unavailableTargets() } }
-        : { type, key, label: "New menu", items: [] };
+        : type === "workspace"
+          ? { type, key, label: "New workspace action", profileId: "", mode: "activate" }
+          : { type, key, label: "New menu", items: [] };
     setItems([...items, item]);
     select(items.length);
   };
@@ -148,7 +154,7 @@ export default function MenuEditor({ config, onChange }: Props) {
           <li key={`${item.key}-${index}`} className="menu-row">
             <kbd>{item.key || "?"}</kbd>
             <button type="button" aria-pressed={selected === index} onClick={() => select(index)}>
-              {item.type === "submenu" ? `${item.label} …` : item.action.label}
+              {itemLabel(item)}
             </button>
             {item.type === "submenu" && (
               <button type="button" onClick={() => { setPath([...path, item.key]); select(null); }}>
@@ -164,6 +170,7 @@ export default function MenuEditor({ config, onChange }: Props) {
       </ul>
       <div className="menu-row">
         <button type="button" onClick={() => add("action")}>Add action</button>
+        <button type="button" onClick={() => add("workspace")}>Add workspace action</button>
         <button type="button" onClick={() => add("submenu")}>Add menu</button>
       </div>
       {current && selected !== null && (
@@ -186,13 +193,13 @@ export default function MenuEditor({ config, onChange }: Props) {
           <label className="item-field">
             Label
             <input
-              value={current.type === "submenu" ? current.label : current.action.label}
+              value={current.type === "action" ? current.action.label : current.label}
               onChange={(e) =>
                 update(
                   selected,
-                  current.type === "submenu"
-                    ? { ...current, label: e.target.value }
-                    : { ...current, action: { ...current.action, label: e.target.value } },
+                  current.type === "action"
+                    ? { ...current, action: { ...current.action, label: e.target.value } }
+                    : { ...current, label: e.target.value },
                 )
               }
             />
@@ -219,6 +226,9 @@ export default function MenuEditor({ config, onChange }: Props) {
               onPlatformChange={setPlatform}
               onChange={(targets) => update(selected, { ...current, action: { ...current.action, targets } })}
             />
+          )}
+          {current.type === "workspace" && (
+            <WorkspaceEditor item={current} profiles={profiles} onChange={(item) => update(selected, item)} />
           )}
         </div>
       )}

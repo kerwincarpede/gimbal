@@ -600,6 +600,34 @@ fn command_failure(outcome: &RunOutcome) -> Option<String> {
     }
 }
 
+/// Starts a workspace profile through the workspace feature's own path, so
+/// a leader gets the same progress, cancellation, duplicate-run guard and
+/// layout results as the workspace page. A refusal (removed profile, run
+/// already active, no layout to restore) comes back while the overlay is
+/// open; otherwise the overlay closes before anything launches, so focus
+/// returns to the window the user was in, and a partial result reopens it
+/// with the reason.
+async fn run_workspace(
+    app: &AppHandle,
+    profile_id: &str,
+    mode: model::WorkspaceMode,
+) -> Result<Value, String> {
+    let overlay = app.clone();
+    let report = app.clone();
+    crate::workspace::run_saved(
+        app,
+        profile_id,
+        mode == model::WorkspaceMode::Restore,
+        move || dismiss(&overlay),
+        move |shortfall| {
+            if let Some(message) = shortfall {
+                show_error(&report, &message);
+            }
+        },
+    )
+    .await
+}
+
 /// Handles one [`LeaderRequest`].
 #[tauri::command]
 pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Value, String> {
@@ -628,9 +656,13 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
                 return Err("The leader menu changed. Reopen it before running an action.".into());
             }
             let config = live.config;
-            let action = model::find_action(&config.items, &keys)
-                .cloned()
-                .ok_or("That key does not lead to an action.")?;
+            let action = match model::find_leaf(&config.items, &keys).cloned() {
+                Some(MenuItem::Action { action, .. }) => *action,
+                Some(MenuItem::Workspace {
+                    profile_id, mode, ..
+                }) => return run_workspace(&app, &profile_id, mode).await,
+                _ => return Err("That key does not lead to an action.".into()),
+            };
             // Refusals are shown while the overlay is still open.
             let trust = app.state::<RuntimeState>().trust();
             runtime::executor::preflight(&action, Platform::current(), &trust)
@@ -905,6 +937,63 @@ mod tests {
         let mut edited = command;
         edited.timeout_ms = 2000;
         assert!(!trust.is_trusted(&edited));
+    }
+
+    #[test]
+    fn a_trigger_reaches_a_stored_workspace_item_after_export_and_import() {
+        use crate::runtime::config::ConfigStore;
+
+        let config = LeaderConfig {
+            triggers: Some(vec![LeaderTrigger {
+                key: "Tab".into(),
+                mode: model::TriggerMode::Hold,
+                path: vec!["p".into()],
+                hold_ms: 300,
+            }]),
+            items: vec![MenuItem::Submenu {
+                key: "p".into(),
+                label: "Profiles".into(),
+                items: vec![MenuItem::Workspace {
+                    key: "w".into(),
+                    label: "Work".into(),
+                    profile_id: "work".into(),
+                    mode: model::WorkspaceMode::Restore,
+                }],
+            }],
+            ..LeaderConfig::default()
+        };
+        assert!(model::validate(&config.items).is_ok());
+        assert!(config.validate_triggers().is_ok());
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path().to_path_buf());
+        let first = store.load().unwrap();
+        store
+            .save_namespace(
+                "leader",
+                serde_json::to_value(&config).unwrap(),
+                &first.revision,
+            )
+            .unwrap();
+        let export = dir.path().join("export.json");
+        store.export(&export).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let imported = ConfigStore::new(other.path().to_path_buf());
+        let base = imported.load().unwrap().revision;
+        imported.import(&export, &base).unwrap();
+        let parsed =
+            read_config(imported.load().unwrap().document.namespaces.get("leader")).unwrap();
+
+        // The trigger's menu path plus one key reaches the item, which
+        // carries only the stored profile ID for the workspace feature.
+        let trigger = &parsed.bindings()[0];
+        let keys = [trigger.path.clone(), vec!["w".to_string()]].concat();
+        assert!(matches!(
+            model::find_leaf(&parsed.items, &keys),
+            Some(MenuItem::Workspace { profile_id, mode: model::WorkspaceMode::Restore, .. })
+                if profile_id == "work"
+        ));
+        assert!(model::find_action(&parsed.items, &keys).is_none());
     }
 
     #[test]

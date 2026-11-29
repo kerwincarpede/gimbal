@@ -19,16 +19,46 @@ pub enum HelpMode {
     Never,
 }
 
-/// One entry in a menu: an action or a nested menu, under one key.
+/// What a workspace item does with its saved profile.
+///
+/// Mirrored by `WorkspaceMode` in `src/leader/types.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkspaceMode {
+    /// Launches the profile's items and restores its layout, as the
+    /// workspace page's Activate does.
+    #[default]
+    Activate,
+    /// Moves existing windows into the saved layout without launching
+    /// anything, as the workspace page's Restore layout does.
+    Restore,
+}
+
+/// One entry in a menu: an action, a workspace profile or a nested menu,
+/// under one key.
 ///
 /// Mirrored by `MenuItem` in `src/leader/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum MenuItem {
     Action {
         key: String,
         /// Boxed: an action is much larger than a submenu entry.
         action: Box<Action>,
+    },
+    /// Starts a saved workspace profile. Only its ID is stored, and the
+    /// workspace feature resolves it when the item runs, so a renamed
+    /// profile keeps working and a removed one is reported, never guessed.
+    Workspace {
+        key: String,
+        label: String,
+        profile_id: String,
+        #[serde(default)]
+        mode: WorkspaceMode,
     },
     Submenu {
         key: String,
@@ -41,7 +71,9 @@ impl MenuItem {
     /// The key that picks this item.
     pub fn key(&self) -> &str {
         match self {
-            Self::Action { key, .. } | Self::Submenu { key, .. } => key,
+            Self::Action { key, .. } | Self::Workspace { key, .. } | Self::Submenu { key, .. } => {
+                key
+            }
         }
     }
 }
@@ -252,6 +284,16 @@ pub fn validate(items: &[MenuItem]) -> Result<(), String> {
                     }
                 }
             }
+            MenuItem::Workspace {
+                label, profile_id, ..
+            } => {
+                if label.trim().is_empty() {
+                    return Err("Give the action a label.".into());
+                }
+                if profile_id.trim().is_empty() {
+                    return Err(format!("{label}: choose a workspace profile."));
+                }
+            }
             MenuItem::Submenu { label, items, .. } => {
                 if label.trim().is_empty() {
                     return Err("Give the menu a label.".into());
@@ -263,13 +305,22 @@ pub fn validate(items: &[MenuItem]) -> Result<(), String> {
     Ok(())
 }
 
-/// The action reached by pressing `keys` from the root, if any.
-pub fn find_action<'a>(items: &'a [MenuItem], keys: &[String]) -> Option<&'a Action> {
+/// The action or workspace item reached by pressing `keys` from the root.
+/// A submenu is never a leaf, so a path that stops at one finds nothing.
+pub fn find_leaf<'a>(items: &'a [MenuItem], keys: &[String]) -> Option<&'a MenuItem> {
     let (first, rest) = keys.split_first()?;
     match items.iter().find(|item| item.key() == first)? {
-        MenuItem::Action { action, .. } if rest.is_empty() => Some(action.as_ref()),
-        MenuItem::Submenu { items, .. } => find_action(items, rest),
-        MenuItem::Action { .. } => None,
+        MenuItem::Submenu { items, .. } => find_leaf(items, rest),
+        leaf if rest.is_empty() => Some(leaf),
+        _ => None,
+    }
+}
+
+/// The portable action reached by pressing `keys` from the root, if any.
+pub fn find_action<'a>(items: &'a [MenuItem], keys: &[String]) -> Option<&'a Action> {
+    match find_leaf(items, keys)? {
+        MenuItem::Action { action, .. } => Some(action.as_ref()),
+        _ => None,
     }
 }
 
@@ -309,6 +360,93 @@ mod tests {
         assert!(find_action(&items, &keys(&["o"])).is_none());
         assert!(find_action(&items, &keys(&["o", "b", "c"])).is_none());
         assert!(find_action(&items, &keys(&["x"])).is_none());
+    }
+
+    fn workspace(key: &str, profile_id: &str) -> MenuItem {
+        MenuItem::Workspace {
+            key: key.into(),
+            label: "Work".into(),
+            profile_id: profile_id.into(),
+            mode: WorkspaceMode::Activate,
+        }
+    }
+
+    #[test]
+    fn workspace_items_store_only_the_profile_id_and_mode() {
+        let item = workspace("w", "profile-1");
+        let value = serde_json::to_value(&item).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "type": "workspace",
+                "key": "w",
+                "label": "Work",
+                "profileId": "profile-1",
+                "mode": "activate",
+            })
+        );
+        // Files written before the mode existed activate the profile.
+        let older: MenuItem = serde_json::from_value(serde_json::json!({
+            "type": "workspace", "key": "w", "label": "Work", "profileId": "p"
+        }))
+        .unwrap();
+        assert!(matches!(
+            older,
+            MenuItem::Workspace {
+                mode: WorkspaceMode::Activate,
+                ..
+            }
+        ));
+        let restore: MenuItem = serde_json::from_value(serde_json::json!({
+            "type": "workspace", "key": "w", "label": "Work", "profileId": "p", "mode": "restore"
+        }))
+        .unwrap();
+        assert!(matches!(
+            restore,
+            MenuItem::Workspace {
+                mode: WorkspaceMode::Restore,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn workspace_items_need_a_label_and_a_profile() {
+        assert!(validate(&[workspace("w", "p")]).is_ok());
+        assert!(
+            validate(&[workspace("w", " ")])
+                .unwrap_err()
+                .contains("choose a workspace profile")
+        );
+        let unlabelled = MenuItem::Workspace {
+            key: "w".into(),
+            label: " ".into(),
+            profile_id: "p".into(),
+            mode: WorkspaceMode::Restore,
+        };
+        assert!(validate(&[unlabelled]).is_err());
+        assert!(validate(&[workspace("w", "p"), action("w")]).is_err());
+    }
+
+    #[test]
+    fn keys_find_workspace_leaves_but_not_as_portable_actions() {
+        let items = vec![MenuItem::Submenu {
+            key: "o".into(),
+            label: "Open".into(),
+            items: vec![workspace("w", "p"), action("b")],
+        }];
+        let keys = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(matches!(
+            find_leaf(&items, &keys(&["o", "w"])),
+            Some(MenuItem::Workspace { profile_id, .. }) if profile_id == "p"
+        ));
+        assert!(find_action(&items, &keys(&["o", "w"])).is_none());
+        assert!(find_leaf(&items, &keys(&["o"])).is_none());
+        assert!(find_leaf(&items, &keys(&["o", "w", "x"])).is_none());
+        assert!(matches!(
+            find_leaf(&items, &keys(&["o", "b"])),
+            Some(MenuItem::Action { .. })
+        ));
     }
 
     #[test]

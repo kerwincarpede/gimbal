@@ -7,6 +7,7 @@ import { mockCommands } from "../test/mockCommands";
 import type { LeaderRequest } from "./api";
 import LeaderPage from "./LeaderPage";
 import type { LeaderStatus } from "./types";
+import type { Profile } from "../workspace/api";
 
 const snapshot = (extra: Partial<ConfigSnapshot> = {}): ConfigSnapshot => ({
   folder: "/config",
@@ -31,13 +32,28 @@ function backend({
   onLeader = () => null,
   first = snapshot(),
   status = defaultStatus(),
+  profiles,
 }: {
   onRuntime?: (request: RuntimeRequest) => unknown;
   onLeader?: (request: LeaderRequest) => unknown;
   first?: ConfigSnapshot;
   status?: LeaderStatus;
+  /** Saved workspace profiles; without them, reading profiles fails. */
+  profiles?: Profile[];
 } = {}) {
   return mockCommands({
+    ...(profiles && {
+      workspace_request: ({ request }) => {
+        if (request.kind !== "load") throw new Error(`Unexpected workspace request ${request.kind}`);
+        return {
+          folder: "/config",
+          revision: first.revision,
+          recoveredFrom: null,
+          profileErrors: {},
+          config: { profiles },
+        };
+      },
+    }),
     runtime_request: ({ request }) => {
       const answer = onRuntime(request);
       if (answer !== null) return answer as never;
@@ -346,5 +362,66 @@ describe("LeaderPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Quit Gimbal" }));
     await waitFor(() => expect(kinds(calls)).toEqual(expect.arrayContaining(["chooseFolder", "import", "export", "quit"])));
     expect(await screen.findByText(/changed outside Gimbal/)).toBeInTheDocument();
+  });
+
+  it("adds a workspace action by picking a saved profile and saves only its ID", async () => {
+    const calls = backend({
+      profiles: [
+        { id: "work", name: "Work", items: [] },
+        { id: "home", name: "Home", items: [] },
+      ],
+    });
+    render(<LeaderPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add workspace action" }));
+    const picker = screen.getByLabelText("Workspace profile");
+    await waitFor(() => expect(picker).toBeEnabled());
+    expect(screen.getByRole("alert")).toHaveTextContent("New workspace action: choose a workspace profile.");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.change(picker, { target: { value: "home" } });
+    // A label that named nothing yet follows the chosen profile.
+    expect(screen.getByLabelText("Label")).toHaveValue("Home");
+    fireEvent.change(screen.getByLabelText("When chosen"), { target: { value: "restore" } });
+    expect(screen.getByText(/Nothing is launched/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    const save = calls.find((c) => kinds([c])[0] === "saveConfig");
+    expect(save?.payload).toMatchObject({
+      request: { config: { items: [{ type: "workspace", key: "a", label: "Home", profileId: "home", mode: "restore" }] } },
+    });
+  });
+
+  it("flags a workspace action whose profile was removed by an import until another is chosen", async () => {
+    backend({
+      profiles: [{ id: "work", name: "Work", items: [] }],
+      first: snapshot({
+        document: {
+          version: 1,
+          namespaces: {
+            leader: {
+              triggers: [],
+              items: [{ type: "workspace", key: "w", label: "Old", profileId: "gone", mode: "activate" }],
+            },
+          },
+        },
+      }),
+    });
+    render(<LeaderPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Old: its workspace profile was removed. Choose another profile.");
+    fireEvent.click(screen.getByRole("button", { name: "Old" }));
+    expect(screen.getByText(/removed or replaced by an import/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Workspace profile")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("Workspace profile"), { target: { value: "work" } });
+    // A label the user chose stays.
+    expect(screen.getByLabelText("Label")).toHaveValue("Old");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("keeps workspace actions editable when profiles cannot be read", async () => {
+    backend();
+    render(<LeaderPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add workspace action" }));
+    expect(screen.getByLabelText("Workspace profile")).toBeDisabled();
+    expect(screen.getByText(/loading or could not be read/)).toBeInTheDocument();
   });
 });

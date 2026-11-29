@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ACTIVATE_EVENT, ERROR_EVENT, leader } from "./api";
-import { breadcrumbs, isModifierKey, itemsAt, step } from "./navigation";
+import { breadcrumbs, isModifierKey, itemLabel, itemsAt, step } from "./navigation";
 import type { Activation, LeaderConfig } from "./types";
 import "./leader.css";
 
@@ -105,7 +105,7 @@ export default function Overlay({ config, revision, initialPath }: Props) {
         <ul className="overlay-help" aria-label="Options">
           {items.map((item) => (
             <li key={item.key}>
-              <kbd>{item.key}</kbd> {item.type === "submenu" ? `${item.label} …` : item.action.label}
+              <kbd>{item.key}</kbd> {itemLabel(item)}
             </li>
           ))}
         </ul>

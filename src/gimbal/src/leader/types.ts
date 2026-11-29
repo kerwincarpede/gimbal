@@ -3,9 +3,13 @@ import type { Action } from "../runtime/types";
 /** Mirrors `HelpMode` in src-tauri/src/leader/model.rs. */
 export type HelpMode = "delayed" | "always" | "never";
 
+/** Mirrors `WorkspaceMode` in src-tauri/src/leader/model.rs. */
+export type WorkspaceMode = "activate" | "restore";
+
 /** Mirrors `MenuItem` in src-tauri/src/leader/model.rs. */
 export type MenuItem =
   | { type: "action"; key: string; action: Action }
+  | { type: "workspace"; key: string; label: string; profileId: string; mode: WorkspaceMode }
   | { type: "submenu"; key: string; label: string; items: MenuItem[] };
 
 /** Mirrors `TriggerMode` in src-tauri/src/leader/model.rs. */

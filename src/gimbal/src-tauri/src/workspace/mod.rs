@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::runtime::{
     RuntimeState, action::Platform, announce_change, config::ConfigStore, executor::SystemLauncher,
@@ -20,11 +20,16 @@ use activation::{
     plan_layout, restore_existing_item, restore_item_placements, restore_items,
 };
 use layout::Desktop;
-use profiles::{Profile, WorkspaceConfig};
+use profiles::{Profile, WorkspaceConfig, WorkspaceSnapshot};
 
 const MOVED: &str =
     "The configuration folder changed. Reload workspace profiles before continuing.";
 const CANCELLED: &str = "Activation was cancelled.";
+const REMOVED: &str = "The workspace profile this item opens was removed. Choose another profile for it in the leader menu.";
+
+/// Announced whenever an activation or layout restore starts or ends, so
+/// the workspace page follows runs started from a leader menu.
+pub const ACTIVATION_EVENT: &str = "workspace://activation";
 
 static ACTIVATIONS: LazyLock<Activations> = LazyLock::new(Activations::default);
 
@@ -91,61 +96,7 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
             based_on,
         } => {
             let profile = load_profile(&app, profile_id, folder.clone(), based_on).await?;
-            let progress = ACTIVATIONS.start(&profile)?;
-            // Keep the job alive if the page reloads, and check the folder and
-            // command trust before handing off each item or placement.
-            drop(tauri::async_runtime::spawn_blocking(move || {
-                let platform = Platform::current();
-                let wayland = layout::wayland();
-                let plan = plan_layout(&profile, platform, wayland, || {
-                    let desktop = Desktop::open(&app)?;
-                    desktop.check_access()?;
-                    let displays = desktop.displays()?;
-                    Ok((desktop, displays))
-                });
-                let mut requested_apps = Vec::new();
-                let check = || {
-                    if ACTIVATIONS.cancelling() {
-                        return Err(CANCELLED.into());
-                    }
-                    ensure_folder(&app.state::<RuntimeState>().store(), &folder)
-                };
-                ACTIVATIONS.execute_with_layout(
-                    &profile.items,
-                    |item| {
-                        let state = app.state::<RuntimeState>();
-                        let trust = state.trust();
-                        if let Err(reason) = ensure_folder(&state.store(), &folder) {
-                            return (ItemResult::Failed { reason }, Vec::new());
-                        }
-                        let result = execute_action(
-                            item,
-                            platform,
-                            &trust,
-                            &SystemLauncher,
-                            apps::is_running,
-                            || ensure_folder(&state.store(), &folder),
-                            &mut requested_apps,
-                        );
-                        let placements =
-                            restore_item_placements(&plan, item, platform, &result, true, check);
-                        (result, placements)
-                    },
-                    |cancelled, collected| {
-                        let state = app.state::<RuntimeState>();
-                        let trust = state.trust();
-                        finalize_layout(
-                            &plan,
-                            collected,
-                            cancelled,
-                            ActivationMode::Activate,
-                            &trust,
-                            || ensure_folder(&state.store(), &folder),
-                        )
-                    },
-                );
-            }));
-            Ok(json!(progress))
+            Ok(json!(begin_activate(app, profile, folder, Hooks::none())?))
         }
         WorkspaceRequest::Restore {
             profile_id,
@@ -153,62 +104,9 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
             based_on,
         } => {
             let profile = load_profile(&app, profile_id, folder.clone(), based_on).await?;
-            let platform = Platform::current();
-            let wayland = layout::wayland();
-            check_restore(&profile, platform, wayland)?;
-            // The restore lists only items placed in the selected display
-            // setup, which is known once the worker has read the displays.
-            let (reserved, mut started) = tauri::async_runtime::channel(1);
-            drop(tauri::async_runtime::spawn_blocking(move || {
-                let plan = plan_layout(&profile, platform, wayland, || {
-                    let desktop = Desktop::open(&app)?;
-                    desktop.check_access()?;
-                    let displays = desktop.displays()?;
-                    Ok((desktop, displays))
-                });
-                let items = restore_items(&profile, platform, &plan);
-                let progress = ACTIVATIONS.start_restore(&profile, &items);
-                let ready = progress.is_ok();
-                // Run a reserved restore even if the page stopped waiting, so
-                // it finishes and releases the reservation.
-                let _ = reserved.blocking_send(progress);
-                if !ready {
-                    return;
-                }
-                let check = || {
-                    if ACTIVATIONS.cancelling() {
-                        return Err(CANCELLED.into());
-                    }
-                    ensure_folder(&app.state::<RuntimeState>().store(), &folder)
-                };
-                ACTIVATIONS.execute_with_layout(
-                    &items,
-                    |item| {
-                        let state = app.state::<RuntimeState>();
-                        if let Err(reason) = ensure_folder(&state.store(), &folder) {
-                            return (ItemResult::Failed { reason }, Vec::new());
-                        }
-                        restore_existing_item(&plan, item, platform, check)
-                    },
-                    |cancelled, collected| {
-                        let state = app.state::<RuntimeState>();
-                        let trust = state.trust();
-                        finalize_layout(
-                            &plan,
-                            collected,
-                            cancelled,
-                            ActivationMode::Restore,
-                            &trust,
-                            || ensure_folder(&state.store(), &folder),
-                        )
-                    },
-                );
-            }));
-            let progress = started
-                .recv()
-                .await
-                .ok_or("The layout restore stopped before it started.")??;
-            Ok(json!(progress))
+            Ok(json!(
+                begin_restore(app, profile, folder, Hooks::none()).await?
+            ))
         }
         WorkspaceRequest::Activation => Ok(json!(ACTIVATIONS.current())),
         WorkspaceRequest::Cancel { id } => Ok(json!(ACTIVATIONS.cancel(id))),
@@ -233,6 +131,223 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
     }
 }
 
+/// What a caller outside the workspace page hears about a run it started.
+struct Hooks {
+    /// Once the run is reserved, before its first item starts.
+    started: Box<dyn FnOnce() + Send>,
+    /// Once the run ends, with [`activation::Activation::shortfall`].
+    finished: Box<dyn FnOnce(Option<String>) + Send>,
+}
+
+impl Hooks {
+    fn none() -> Self {
+        Self {
+            started: Box::new(|| {}),
+            finished: Box::new(|_| {}),
+        }
+    }
+}
+
+/// Announces that the activation changed, so an open workspace page follows
+/// a run it did not start, such as one from a leader menu.
+fn announce(app: &AppHandle) {
+    let _ = app.emit(ACTIVATION_EVENT, ());
+}
+
+fn finish(app: &AppHandle, finished: Box<dyn FnOnce(Option<String>) + Send>) {
+    announce(app);
+    finished(ACTIVATIONS.current().and_then(|done| done.shortfall()));
+}
+
+/// Reserves an activation of `profile` and runs it on a worker: the one path
+/// for the workspace page and leader menus alike.
+fn begin_activate(
+    app: AppHandle,
+    profile: Profile,
+    folder: String,
+    hooks: Hooks,
+) -> Result<activation::Activation, String> {
+    let progress = ACTIVATIONS.start(&profile)?;
+    announce(&app);
+    (hooks.started)();
+    // Keep the job alive if the page reloads, and check the folder and
+    // command trust before handing off each item or placement.
+    drop(tauri::async_runtime::spawn_blocking(move || {
+        let platform = Platform::current();
+        let wayland = layout::wayland();
+        let plan = plan_layout(&profile, platform, wayland, || {
+            let desktop = Desktop::open(&app)?;
+            desktop.check_access()?;
+            let displays = desktop.displays()?;
+            Ok((desktop, displays))
+        });
+        let mut requested_apps = Vec::new();
+        let check = || {
+            if ACTIVATIONS.cancelling() {
+                return Err(CANCELLED.into());
+            }
+            ensure_folder(&app.state::<RuntimeState>().store(), &folder)
+        };
+        ACTIVATIONS.execute_with_layout(
+            &profile.items,
+            |item| {
+                let state = app.state::<RuntimeState>();
+                let trust = state.trust();
+                if let Err(reason) = ensure_folder(&state.store(), &folder) {
+                    return (ItemResult::Failed { reason }, Vec::new());
+                }
+                let result = execute_action(
+                    item,
+                    platform,
+                    &trust,
+                    &SystemLauncher,
+                    apps::is_running,
+                    || ensure_folder(&state.store(), &folder),
+                    &mut requested_apps,
+                );
+                let placements =
+                    restore_item_placements(&plan, item, platform, &result, true, check);
+                (result, placements)
+            },
+            |cancelled, collected| {
+                let state = app.state::<RuntimeState>();
+                let trust = state.trust();
+                finalize_layout(
+                    &plan,
+                    collected,
+                    cancelled,
+                    ActivationMode::Activate,
+                    &trust,
+                    || ensure_folder(&state.store(), &folder),
+                )
+            },
+        );
+        finish(&app, hooks.finished);
+    }));
+    Ok(progress)
+}
+
+/// Reserves a layout restore of `profile`'s existing windows and runs it on
+/// a worker, launching nothing.
+async fn begin_restore(
+    app: AppHandle,
+    profile: Profile,
+    folder: String,
+    hooks: Hooks,
+) -> Result<activation::Activation, String> {
+    let platform = Platform::current();
+    let wayland = layout::wayland();
+    check_restore(&profile, platform, wayland)?;
+    // The restore lists only items placed in the selected display
+    // setup, which is known once the worker has read the displays.
+    let (reserved, mut started) = tauri::async_runtime::channel(1);
+    drop(tauri::async_runtime::spawn_blocking(move || {
+        let plan = plan_layout(&profile, platform, wayland, || {
+            let desktop = Desktop::open(&app)?;
+            desktop.check_access()?;
+            let displays = desktop.displays()?;
+            Ok((desktop, displays))
+        });
+        let items = restore_items(&profile, platform, &plan);
+        let progress = ACTIVATIONS.start_restore(&profile, &items);
+        let ready = progress.is_ok();
+        // Run a reserved restore even if the page stopped waiting, so
+        // it finishes and releases the reservation.
+        let _ = reserved.blocking_send(progress);
+        if !ready {
+            return;
+        }
+        announce(&app);
+        (hooks.started)();
+        let check = || {
+            if ACTIVATIONS.cancelling() {
+                return Err(CANCELLED.into());
+            }
+            ensure_folder(&app.state::<RuntimeState>().store(), &folder)
+        };
+        ACTIVATIONS.execute_with_layout(
+            &items,
+            |item| {
+                let state = app.state::<RuntimeState>();
+                if let Err(reason) = ensure_folder(&state.store(), &folder) {
+                    return (ItemResult::Failed { reason }, Vec::new());
+                }
+                restore_existing_item(&plan, item, platform, check)
+            },
+            |cancelled, collected| {
+                let state = app.state::<RuntimeState>();
+                let trust = state.trust();
+                finalize_layout(
+                    &plan,
+                    collected,
+                    cancelled,
+                    ActivationMode::Restore,
+                    &trust,
+                    || ensure_folder(&state.store(), &folder),
+                )
+            },
+        );
+        finish(&app, hooks.finished);
+    }));
+    started
+        .recv()
+        .await
+        .ok_or("The layout restore stopped before it started.")?
+}
+
+/// Starts the saved profile `profile_id` from the configuration as it is
+/// now, through the same path as the workspace page, and returns the
+/// reserved progress. A leader menu stores only the ID, so a removed,
+/// damaged or re-imported profile is refused here rather than replaced by
+/// a guess, and an activation already running is never doubled.
+///
+/// `started` runs once the run is reserved and before anything launches;
+/// `finished` gets a summary of anything that did not fully succeed.
+pub async fn run_saved(
+    app: &AppHandle,
+    profile_id: &str,
+    restore: bool,
+    started: impl FnOnce() + Send + 'static,
+    finished: impl FnOnce(Option<String>) + Send + 'static,
+) -> Result<Value, String> {
+    let handle = app.clone();
+    let id = profile_id.to_owned();
+    let (profile, folder) = blocking(move || {
+        let snapshot = profiles::load(&handle.state::<RuntimeState>().store())?;
+        let folder = snapshot.folder.clone();
+        Ok((resolve(snapshot, &id, REMOVED)?, folder))
+    })
+    .await?;
+    ensure_folder(&app.state::<RuntimeState>().store(), &folder)?;
+    let hooks = Hooks {
+        started: Box::new(started),
+        finished: Box::new(finished),
+    };
+    let progress = if restore {
+        begin_restore(app.clone(), profile, folder, hooks).await?
+    } else {
+        begin_activate(app.clone(), profile, folder, hooks)?
+    };
+    Ok(json!(progress))
+}
+
+/// The stored profile `profile_id`, unless it is missing or damaged.
+fn resolve(
+    snapshot: WorkspaceSnapshot,
+    profile_id: &str,
+    missing: &str,
+) -> Result<Profile, String> {
+    if let Some(error) = snapshot.profile_errors.get(profile_id) {
+        return Err(error.clone());
+    }
+    snapshot
+        .config
+        .profiles
+        .into_iter()
+        .find(|profile| profile.id == profile_id)
+        .ok_or_else(|| missing.into())
+}
+
 async fn load_profile(
     app: &AppHandle,
     profile_id: String,
@@ -252,15 +367,11 @@ async fn load_profile(
                         "The configuration changed. Reload the profiles before activating.".into(),
                     );
                 }
-                if let Some(error) = snapshot.profile_errors.get(&profile_id) {
-                    return Err(error.clone());
-                }
-                snapshot
-                    .config
-                    .profiles
-                    .into_iter()
-                    .find(|profile| profile.id == profile_id)
-                    .ok_or_else(|| "This workspace profile could not be found.".into())
+                resolve(
+                    snapshot,
+                    &profile_id,
+                    "This workspace profile could not be found.",
+                )
             },
         )
     })
@@ -322,5 +433,59 @@ mod tests {
             |_| panic!("work in an abandoned folder must not start"),
         );
         assert_eq!(result, Err::<(), _>(MOVED.into()));
+    }
+
+    fn snapshot(profiles: Vec<Profile>, errors: &[(&str, &str)]) -> WorkspaceSnapshot {
+        WorkspaceSnapshot {
+            folder: "/config".into(),
+            revision: "r1".into(),
+            recovered_from: None,
+            config: WorkspaceConfig { profiles },
+            profile_errors: errors
+                .iter()
+                .map(|(id, error)| ((*id).to_string(), (*error).to_string()))
+                .collect(),
+        }
+    }
+
+    fn profile(id: &str, name: &str) -> Profile {
+        Profile {
+            id: id.into(),
+            name: name.into(),
+            items: Vec::new(),
+            layouts: Vec::new(),
+            wayland_command: None,
+        }
+    }
+
+    #[test]
+    fn stored_profile_ids_resolve_by_id_not_by_name() {
+        let found = resolve(
+            snapshot(vec![profile("a", "Work"), profile("b", "Home")], &[]),
+            "b",
+            REMOVED,
+        )
+        .unwrap();
+        assert_eq!(found.name, "Home");
+        // A renamed profile keeps its ID, so the leader item still finds it.
+        let renamed = resolve(snapshot(vec![profile("b", "Evening")], &[]), "b", REMOVED);
+        assert_eq!(renamed.unwrap().name, "Evening");
+    }
+
+    #[test]
+    fn removed_and_damaged_profiles_are_refused_without_a_fallback() {
+        // An import that replaced the profiles leaves an ID nothing matches;
+        // no other profile is started in its place.
+        let removed = resolve(snapshot(vec![profile("other", "Work")], &[]), "a", REMOVED);
+        assert_eq!(removed.unwrap_err(), REMOVED);
+        let damaged = resolve(
+            snapshot(
+                vec![profile("a", "Work")],
+                &[("a", "Each item in Work needs a unique ID.")],
+            ),
+            "a",
+            REMOVED,
+        );
+        assert_eq!(damaged.unwrap_err(), "Each item in Work needs a unique ID.");
     }
 }

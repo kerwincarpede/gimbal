@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { unavailableTargets } from "../runtime/types";
-import { breadcrumbs, isModifierKey, itemsAt, menuProblem, step } from "./navigation";
+import { breadcrumbs, isModifierKey, itemLabel, itemsAt, menuProblem, step } from "./navigation";
 import type { MenuItem } from "./types";
 
 const action = (key: string, label = key): MenuItem => ({
@@ -64,5 +64,18 @@ describe("leader navigation", () => {
   it("treats modifier keys as modifiers, not choices", () => {
     for (const key of ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"]) expect(isModifierKey(key)).toBe(true);
     for (const key of ["?", "a", "Escape", "Backspace"]) expect(isModifierKey(key)).toBe(false);
+  });
+
+  it("runs workspace items by key path and checks their profile before saving", () => {
+    const work: MenuItem = { type: "workspace", key: "w", label: "Work", profileId: "work", mode: "activate" };
+    const items: MenuItem[] = [{ type: "submenu", key: "p", label: "Profiles", items: [work] }];
+    expect(step(items, ["p"], "w")).toEqual({ kind: "run", keys: ["p", "w"], label: "Work" });
+    expect(itemLabel(work)).toBe("Work");
+    expect(itemLabel(items[0])).toBe("Profiles …");
+    expect(menuProblem(items)).toBeNull();
+    expect(menuProblem(items, new Set(["work"]))).toBeNull();
+    expect(menuProblem(items, new Set(["home"]))).toMatch(/Work: its workspace profile was removed/);
+    expect(menuProblem([{ ...work, profileId: "" }])).toMatch(/choose a workspace profile/);
+    expect(menuProblem([{ ...work, label: " " }])).toMatch(/label/);
   });
 });

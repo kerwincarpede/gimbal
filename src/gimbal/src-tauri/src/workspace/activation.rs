@@ -76,6 +76,70 @@ pub(super) enum ItemResult {
     Failed { reason: String },
 }
 
+impl Activation {
+    /// A short account of what did not fully succeed, or `None` when every
+    /// item ran and any layout was restored. A leader-started activation
+    /// shows it in the overlay, so a partial result is never reported as
+    /// success just because nobody was watching the workspace page.
+    pub(super) fn shortfall(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        let total = self.items.len();
+        let failed: Vec<&ItemProgress> = self
+            .items
+            .iter()
+            .filter(|item| matches!(item.result, ItemResult::Failed { .. }))
+            .collect();
+        if let Some(first) = failed.first()
+            && let ItemResult::Failed { reason } = &first.result
+        {
+            parts.push(format!(
+                "{} of {total} items failed. {}: {reason}",
+                failed.len(),
+                first.label
+            ));
+        }
+        let unavailable = self
+            .items
+            .iter()
+            .filter(|item| item.result == ItemResult::Unavailable)
+            .count();
+        if unavailable > 0 {
+            parts.push(format!(
+                "{unavailable} of {total} items are unavailable on this platform."
+            ));
+        }
+        if self.state == ActivationState::Cancelled {
+            let skipped = self
+                .items
+                .iter()
+                .filter(|item| item.result == ItemResult::Cancelled)
+                .count();
+            parts.push(format!(
+                "It was cancelled; {skipped} of {total} items were skipped."
+            ));
+        }
+        match &self.layout {
+            Some(
+                LayoutOutcome::Partial { message }
+                | LayoutOutcome::Unavailable { message }
+                | LayoutOutcome::Failed { message },
+            ) => parts.push(message.clone()),
+            Some(LayoutOutcome::Restored { .. }) | None => {}
+        }
+        let verb = match self.mode {
+            ActivationMode::Activate => "activated",
+            ActivationMode::Restore => "restored",
+        };
+        (!parts.is_empty()).then(|| {
+            format!(
+                "{} was not fully {verb}. {}",
+                self.profile_name,
+                parts.join(" ")
+            )
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Activations(Mutex<Option<Activation>>);
 
@@ -691,6 +755,58 @@ mod tests {
             ]
         );
         assert_eq!(launcher.0.get(), 1);
+    }
+
+    #[test]
+    fn shortfalls_report_failures_unavailable_items_cancellation_and_layouts() {
+        let activations = Activations::default();
+        let profile = profile();
+        activations.start(&profile).unwrap();
+        activations.execute(profile.clone(), |_| ItemResult::HandedOff);
+        assert_eq!(activations.current().unwrap().shortfall(), None);
+
+        activations.start(&profile).unwrap();
+        activations.execute(profile.clone(), |item| match item.label.as_str() {
+            "Editor" => ItemResult::Failed {
+                reason: "Not found.".into(),
+            },
+            "Unavailable" => ItemResult::Unavailable,
+            _ => ItemResult::Reused,
+        });
+        let message = activations.current().unwrap().shortfall().unwrap();
+        assert!(
+            message.starts_with("Work was not fully activated."),
+            "{message}"
+        );
+        assert!(message.contains("1 of 4 items failed. Editor: Not found."));
+        assert!(message.contains("1 of 4 items are unavailable on this platform."));
+
+        let next = activations.start(&profile).unwrap();
+        activations.execute(profile.clone(), |_| {
+            activations.cancel(next.id);
+            ItemResult::HandedOff
+        });
+        let message = activations.current().unwrap().shortfall().unwrap();
+        assert!(
+            message.contains("cancelled; 3 of 4 items were skipped"),
+            "{message}"
+        );
+
+        activations.start_restore(&profile, &profile.items).unwrap();
+        activations.execute_with_layout(
+            &profile.items,
+            |_| (ItemResult::Completed, Vec::new()),
+            |_, _| {
+                Some(LayoutOutcome::Unavailable {
+                    message: "No display setup matches.".into(),
+                })
+            },
+        );
+        let message = activations.current().unwrap().shortfall().unwrap();
+        assert_eq!(
+            message,
+            "Work was not fully restored. No display setup matches."
+        );
     }
 
     #[test]

@@ -51,11 +51,27 @@ export function step(items: MenuItem[], path: string[], key: string): Step {
   const item = here.find((candidate) => candidate.key === key);
   if (!item) return { kind: "unknown", key };
   if (item.type === "submenu") return { kind: "enter", path: [...path, key] };
-  return { kind: "run", keys: [...path, key], label: item.action.label };
+  return { kind: "run", keys: [...path, key], label: itemLabel(item) };
 }
 
-/** Why `items` cannot be saved, or null. Mirrors `validate` in leader/model.rs. */
-export function menuProblem(items: MenuItem[]): string | null {
+/** The label a menu shows for `item`, with `…` after a submenu's. */
+export function itemLabel(item: MenuItem): string {
+  switch (item.type) {
+    case "action":
+      return item.action.label;
+    case "workspace":
+      return item.label;
+    case "submenu":
+      return `${item.label} …`;
+  }
+}
+
+/**
+ * Why `items` cannot be saved, or null. Mirrors `validate` in leader/model.rs.
+ * With the saved workspace profile IDs, a workspace item whose profile was
+ * removed is refused too, so it is fixed before it reaches the overlay.
+ */
+export function menuProblem(items: MenuItem[], profileIds?: ReadonlySet<string>): string | null {
   const seen = new Set<string>();
   for (const item of items) {
     if ([...item.key].length !== 1 || !item.key.trim()) return `"${item.key}" is not a single key.`;
@@ -64,8 +80,14 @@ export function menuProblem(items: MenuItem[]): string | null {
     seen.add(item.key);
     if (item.type === "submenu") {
       if (!item.label.trim()) return "Give the menu a label.";
-      const nested = menuProblem(item.items);
+      const nested = menuProblem(item.items, profileIds);
       if (nested) return nested;
+    } else if (item.type === "workspace") {
+      if (!item.label.trim()) return "Give the action a label.";
+      if (!item.profileId.trim()) return `${item.label}: choose a workspace profile.`;
+      if (profileIds && !profileIds.has(item.profileId)) {
+        return `${item.label}: its workspace profile was removed. Choose another profile.`;
+      }
     } else if (!item.action.label.trim()) {
       return "Give the action a label.";
     } else {

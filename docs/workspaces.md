@@ -38,6 +38,7 @@ Each profile can store one or more display setups per platform (for example, lap
 - Gimbal leaves an identifiable running app open and reports **Already running**. For newly launched apps with placements, Gimbal waits up to 4 seconds for the matching window to appear before moving on.
 - **Handed to the system** means the launch request was accepted. It can be too early to tell whether the app or resource finished opening.
 - Items with no target on this platform and items or placements that fail are reported individually. Gimbal continues through the remaining items and never retries a command on its own.
+- A [leader workspace action](leader-keys.md#workspace-actions) activates a profile or restores its layout through the same path, so its progress, cancellation and results appear here too.
 - **Cancel activation** lets the current step finish, interrupts any remaining window wait, skips the items still waiting and leaves anything already opened running.
 
 ## Platform capabilities and permissions
