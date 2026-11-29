@@ -22,3 +22,15 @@ export function replaceAt(items: MenuItem[], path: string[], next: MenuItem[]): 
     item.key === head && item.type === "submenu" ? { ...item, items: replaceAt(item.items, rest, next) } : item,
   );
 }
+
+/** Whether the path is at or below the given submenu. */
+export function isBelow(path: string[], submenu: string[]): boolean {
+  return submenu.every((key, index) => path[index] === key);
+}
+
+/** Copies a branch with fresh IDs for all actions below it. */
+export function duplicateItem(item: MenuItem): MenuItem {
+  return item.type === "action"
+    ? { ...item, action: { ...item.action, id: newActionId() } }
+    : { ...item, items: item.items.map(duplicateItem) };
+}

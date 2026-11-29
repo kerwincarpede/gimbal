@@ -43,6 +43,22 @@ describe("leader navigation", () => {
       action: { id: "u", label: "Docs", targets: { ...unavailableTargets(), macos: { type: "url", url: "" } } },
     };
     expect(menuProblem([badUrl])).toMatch(/Docs on macOS: Enter a full URL/);
+    const incompleteRaycast: MenuItem = {
+      type: "action",
+      key: "r",
+      action: { id: "r", label: "Raycast", targets: { ...unavailableTargets(), macos: { type: "url", url: "raycast://" } } },
+    };
+    expect(menuProblem([incompleteRaycast])).toMatch(/full Raycast deeplink/);
+    const validRaycast: MenuItem = {
+      type: "action",
+      key: "r",
+      action: {
+        id: "r",
+        label: "Raycast",
+        targets: { ...unavailableTargets(), macos: { type: "url", url: "raycast://extensions/a/b?arguments=%7B%7D" } },
+      },
+    };
+    expect(menuProblem([validRaycast])).toBeNull();
   });
 
   it("treats modifier keys as modifiers, not choices", () => {

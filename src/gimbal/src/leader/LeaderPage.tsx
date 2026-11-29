@@ -1,14 +1,15 @@
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Settings from "../app/Settings";
 import { CONFIG_CHANGED_EVENT, runtime } from "../runtime/api";
 import type { ConfigSnapshot } from "../runtime/types";
-import { leader } from "./api";
+import { leader, TRIGGER_STATUS_EVENT } from "./api";
 import MenuEditor from "./MenuEditor";
 import { menuProblem } from "./navigation";
 import Setup from "./Setup";
 import { leaderConfigOf } from "./config";
 import type { LeaderConfig, LeaderStatus } from "./types";
+import { triggerProblem } from "./triggers";
 import "./leader.css";
 
 /** The main window's leader setup, menu editor and settings. */
@@ -17,63 +18,86 @@ export default function LeaderPage() {
   const [config, setConfig] = useState<LeaderConfig | null>(null);
   const [status, setStatus] = useState<LeaderStatus | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [editorVersion, setEditorVersion] = useState(0);
   const [changedOutside, setChangedOutside] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const revisionRef = useRef<string | null>(null);
 
-  const adopt = useCallback((next: ConfigSnapshot) => {
+  const adopt = useCallback((next: ConfigSnapshot, defaultTrigger: LeaderStatus["defaultTrigger"]) => {
+    revisionRef.current = next.revision;
     setSnapshot(next);
-    setConfig(leaderConfigOf(next));
+    setConfig(leaderConfigOf(next, defaultTrigger));
+    setEditorVersion((version) => version + 1);
     setDirty(false);
     setChangedOutside(false);
     setMessage(next.recoveredFrom ? `The configuration could not be read, so the last good copy was opened. ${next.recoveredFrom}` : null);
   }, []);
 
+  const refreshStatus = useCallback(() => {
+    leader({ kind: "status" }).then(setStatus).catch(() => {});
+  }, []);
+
   const reload = useCallback(() => {
-    runtime({ kind: "load" }).then(adopt).catch((e: unknown) => setMessage(String(e)));
+    Promise.all([runtime({ kind: "load" }), leader({ kind: "status" })])
+      .then(([loaded, current]) => {
+        setStatus(current);
+        adopt(loaded, current.defaultTrigger);
+      })
+      .catch((e: unknown) => setMessage(String(e)));
   }, [adopt]);
 
   useEffect(() => {
     reload();
-    leader({ kind: "status" }).then(setStatus).catch(() => setStatus(null));
-  }, [reload]);
+    const stop = listen(TRIGGER_STATUS_EVENT, refreshStatus);
+    window.addEventListener("focus", refreshStatus);
+    return () => {
+      window.removeEventListener("focus", refreshStatus);
+      void stop.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, [reload, refreshStatus]);
 
   // The backend's folder watch announces outside edits as they happen.
   useEffect(() => {
     const stop = listen<{ revision: string }>(CONFIG_CHANGED_EVENT, (event) => {
-      if (snapshot && event.payload.revision !== snapshot.revision) setChangedOutside(true);
+      if (revisionRef.current && event.payload.revision !== revisionRef.current) setChangedOutside(true);
     });
     return () => {
       void stop.then((unlisten) => unlisten()).catch(() => {});
     };
-  }, [snapshot]);
+  }, []);
 
   // A backstop for folders the watch cannot see: check when the window comes back.
   useEffect(() => {
     const check = () => {
-      if (!snapshot) return;
+      if (!revisionRef.current) return;
       runtime({ kind: "revision" })
         .then((revision) => {
-          if (revision !== snapshot.revision) setChangedOutside(true);
+          if (revisionRef.current && revision !== revisionRef.current) setChangedOutside(true);
         })
         .catch(() => {});
     };
     window.addEventListener("focus", check);
     return () => window.removeEventListener("focus", check);
-  }, [snapshot]);
+  }, []);
 
   if (!snapshot || !config) return <p className="loading">{message ?? "Loading…"}</p>;
 
-  const save = (next: LeaderConfig, keepDirty = false) => {
-    runtime({ kind: "saveNamespace", namespace: "leader", value: next, basedOn: snapshot.revision })
+  const save = (next: LeaderConfig) => {
+    setSaving(true);
+    leader({ kind: "saveConfig", config: next, basedOn: snapshot.revision })
       .then(({ revision }) => {
+        revisionRef.current = revision;
         setSnapshot({ ...snapshot, revision, document: { ...snapshot.document, namespaces: { ...snapshot.document.namespaces, leader: next } } });
-        setDirty(keepDirty);
+        setDirty(false);
+        setChangedOutside(false);
         setMessage("Saved.");
       })
       .catch((e: unknown) => {
         setMessage(String(e));
         if (String(e).includes("changed outside Gimbal")) setChangedOutside(true);
-      });
+      })
+      .finally(() => setSaving(false));
   };
 
   const edit = (next: LeaderConfig) => {
@@ -83,18 +107,9 @@ export default function LeaderPage() {
 
   return (
     <div className="leader-page">
-      {status && (
-        <Setup
-          status={status}
-          shortcut={config.rootShortcut}
-          onChosen={(rootShortcut) => {
-            // Only the shortcut is saved; unsaved menu edits stay unsaved.
-            setConfig({ ...config, rootShortcut });
-            save({ ...leaderConfigOf(snapshot), rootShortcut }, dirty);
-          }}
-        />
-      )}
-      <MenuEditor config={config} onChange={edit} />
+      <fieldset className="leader-editing" disabled={saving}>
+      {status && <Setup key={`setup-${editorVersion}`} status={status} config={config} onChange={edit} />}
+      <MenuEditor key={`menu-${editorVersion}`} config={config} onChange={edit} />
       <label>
         Show options
         <select value={config.helpMode} onChange={(e) => edit({ ...config, helpMode: e.target.value as LeaderConfig["helpMode"] })}>
@@ -110,10 +125,11 @@ export default function LeaderPage() {
         </label>
       )}
       <div className="menu-row">
-        <button type="button" className="cta" disabled={!dirty || menuProblem(config.items) !== null} onClick={() => save(config)}>
+        <button type="button" className="cta" disabled={!dirty || changedOutside || menuProblem(config.items) !== null || triggerProblem(config.triggers, config.items) !== null} onClick={() => save(config)}>
           Save
         </button>
       </div>
+      </fieldset>
       {changedOutside && (
         <p role="alert">
           The configuration changed outside Gimbal.{" "}
@@ -123,7 +139,16 @@ export default function LeaderPage() {
         </p>
       )}
       {message && <p role="status">{message}</p>}
-      <Settings snapshot={snapshot} onReplaced={adopt} />
+      <fieldset className="leader-settings" disabled={saving}>
+        {dirty && <p className="hint">Save your edits before importing a configuration or changing its folder.</p>}
+        <Settings snapshot={snapshot} onReplaced={(replacement) => {
+          if (dirty) {
+            setChangedOutside(true);
+            return;
+          }
+          adopt(replacement, status?.defaultTrigger ?? null);
+        }} />
+      </fieldset>
     </div>
   );
 }

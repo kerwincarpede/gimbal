@@ -12,34 +12,59 @@ pub mod model;
 pub mod portal;
 pub mod shortcut;
 
+use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Listener, Manager, Runtime, WebviewWindow};
+use tauri_plugin_global_shortcut::Shortcut;
 
 use crate::runtime::action::Platform;
+use crate::runtime::executor::RunOutcome;
 use crate::runtime::{self, RuntimeState};
-use input::InputGate;
-use model::{LeaderConfig, MenuItem};
+use model::{LeaderConfig, LeaderTrigger, MenuItem};
 
 /// The overlay window's label, which `capabilities/overlay.json` names.
 pub const OVERLAY: &str = "overlay";
-/// The event the overlay listens for to show the root menu.
+/// The event the overlay listens for to open an assigned menu.
 pub const ACTIVATE_EVENT: &str = "leader://activate";
+/// Shortcut registrations or native capture availability changed.
+pub const TRIGGER_STATUS_EVENT: &str = "leader://trigger-status";
 /// The event that shows an action's failure in the overlay.
 pub const ERROR_EVENT: &str = "leader://error";
 /// The argument that opens the root menu when Gimbal is launched again,
 /// for a desktop shortcut where no global shortcut can be registered.
 pub const ACTIVATE_ARG: &str = "--leader";
 
-/// The leader's live state: the input gate and the registered shortcut.
+/// A consistent menu snapshot and its target, mirrored by `Activation` in
+/// `src/leader/types.ts`. The revision prevents stale key paths executing.
+#[derive(Debug, Clone, Serialize)]
+struct Activation {
+    config: LeaderConfig,
+    revision: String,
+    path: Vec<String>,
+}
+
+#[derive(Default)]
+struct Bindings {
+    live: Option<Activation>,
+    registered: Vec<Shortcut>,
+    targets: HashMap<u32, Vec<String>>,
+    error: Option<String>,
+    recording: Option<u64>,
+    lease: u64,
+}
+
+/// The currently configured shortcuts and native capture.
 #[derive(Default)]
 pub struct LeaderState {
-    gate: Mutex<InputGate>,
-    shortcut: Mutex<Option<String>>,
-    shortcut_error: Mutex<Option<String>>,
+    native: input::NativeInput,
+    bindings: Mutex<Bindings>,
+    /// Serialises save, import/watch refresh and recording without holding the
+    /// binding lock while the shortcut plugin calls into the main thread.
+    update: Mutex<()>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -54,21 +79,89 @@ pub fn read_config(namespace: Option<&Value>) -> Result<LeaderConfig, String> {
     )
 }
 
-fn load_config<R: Runtime>(app: &AppHandle<R>) -> Result<LeaderConfig, String> {
+fn load_config<R: Runtime>(app: &AppHandle<R>) -> Result<Activation, String> {
     let snapshot = app
         .state::<RuntimeState>()
         .store()
         .load()
         .map_err(|e| e.to_string())?;
-    read_config(snapshot.document.namespaces.get("leader"))
+    Ok(Activation {
+        config: read_config(snapshot.document.namespaces.get("leader"))?,
+        revision: snapshot.revision,
+        path: Vec::new(),
+    })
 }
 
-/// Opens the root menu: shows the overlay and routes keys to it.
+/// Opens the root menu, including for desktop shortcuts and tray actions.
 pub fn activate<R: Runtime>(app: &AppHandle<R>) {
-    lock(&app.state::<LeaderState>().gate).activate();
-    if let Some(overlay) = app.get_webview_window(OVERLAY) {
+    let state = app.state::<LeaderState>();
+    let bindings = lock(&state.bindings);
+    if bindings.recording.is_some() {
+        return;
+    }
+    let live = bindings.live.clone();
+    drop(bindings);
+    if let Some(live) = live {
+        present_menu(app, live, &[]);
+    } else {
+        // A desktop shortcut can be the first launch, before startup has
+        // loaded the configuration on the blocking worker.
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Ok(live) = load_config(&app) {
+                present_menu(&app, live, &[]);
+            }
+        });
+    }
+}
+
+impl LeaderState {
+    fn with_committed_bindings<T>(&self, select: impl FnOnce(&Bindings) -> Option<T>) -> Option<T> {
+        // A registration update can be waiting on the main thread or hook.
+        // Drop activations during the update instead of blocking either one.
+        let _update = self.update.try_lock().ok()?;
+        let bindings = lock(&self.bindings);
+        if bindings.recording.is_some() {
+            return None;
+        }
+        select(&bindings)
+    }
+}
+
+fn activate_native<R: Runtime>(app: &AppHandle<R>, path: &[String], generation: u64) {
+    let state = app.state::<LeaderState>();
+    let live = state.with_committed_bindings(|bindings| {
+        // An OS edge may have queued this callback just before a swap or
+        // rollback. Its path belongs only to the native generation it saw.
+        bindings
+            .live
+            .as_ref()
+            .filter(|_| state.native.is_current(generation))
+            .cloned()
+    });
+    if let Some(live) = live {
+        present_menu(app, live, path);
+    }
+}
+
+fn activate_shortcut<R: Runtime>(app: &AppHandle<R>, id: u32) {
+    let state = app.state::<LeaderState>();
+    let activation = state.with_committed_bindings(|bindings| {
+        Some((bindings.live.clone()?, bindings.targets.get(&id)?.clone()))
+    });
+    if let Some((live, path)) = activation {
+        present_menu(app, live, &path);
+    }
+}
+
+fn present_menu<R: Runtime>(app: &AppHandle<R>, mut live: Activation, path: &[String]) {
+    if let Some(overlay) = app.get_webview_window(OVERLAY)
+        && model::menu_at(&live.config.items, path).is_some()
+    {
+        live.path = path.to_vec();
+        app.state::<LeaderState>().native.menu(true);
+        let _ = overlay.emit(ACTIVATE_EVENT, live);
         present(&overlay);
-        let _ = overlay.emit(ACTIVATE_EVENT, ());
     }
 }
 
@@ -120,9 +213,9 @@ pub fn wait_for(ready: impl Fn() -> bool, limit: Duration, every: Duration) -> b
 
 /// Closes the menu and gives focus back to the app the user was in.
 pub fn dismiss<R: Runtime>(app: &AppHandle<R>) {
-    // Releases are injected by native interception; the shortcut route
-    // swallows nothing, so there is nothing to release here.
-    let _released = lock(&app.state::<LeaderState>().gate).cancel();
+    // Any still-deferred press was never delivered. The hooks suppress
+    // its matching release, while ordinary keyboard input keeps passing.
+    app.state::<LeaderState>().native.menu(false);
     if let Some(overlay) = app.get_webview_window(OVERLAY) {
         let _ = overlay.hide();
     }
@@ -140,35 +233,265 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Registers the saved root shortcut at startup, and again whenever the
-/// configuration is replaced (import, a new folder, an outside edit). A
-/// failure is kept for the page to explain, and never stops Gimbal starting.
+/// Watches the saved trigger configuration and starts native capture.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
-    apply_saved_shortcut(app);
+    refresh_saved(app);
     let handle = app.clone();
     app.listen(runtime::CONFIG_CHANGED_EVENT, move |_| {
-        apply_saved_shortcut(&handle)
+        refresh_saved(&handle)
     });
     input::start(app);
 }
 
-fn apply_saved_shortcut<R: Runtime>(app: &AppHandle<R>) {
-    let saved = load_config(app).ok().and_then(|c| c.root_shortcut);
-    // The portal follows the saved shortcut even when the plugin cannot
-    // register it, since on Wayland the portal is the route that works.
-    portal::start(app, saved.clone());
-    let state = app.state::<LeaderState>();
-    let old = lock(&state.shortcut).clone();
-    if old == saved {
-        return;
-    }
-    match shortcut::replace(app, old.as_deref(), saved.as_deref()) {
-        Ok(()) => {
-            *lock(&state.shortcut) = saved;
-            *lock(&state.shortcut_error) = None;
+fn refresh_saved<R: Runtime>(app: &AppHandle<R>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<LeaderState>();
+        let _update = lock(&state.update);
+        match load_config(&app) {
+            Ok(live) => {
+                if lock(&state.bindings).live.as_ref().is_some_and(|previous| {
+                    previous.revision == live.revision && previous.config == live.config
+                }) {
+                    return;
+                }
+                let validation = live.config.validate_triggers();
+                let triggers = if validation.is_ok() {
+                    live.config.bindings()
+                } else {
+                    Vec::new()
+                };
+                let registration = replace_triggers(&app, &triggers);
+                if registration.is_err() {
+                    let _ = set_shortcuts(&app, &[]);
+                    state.native.configure(&[]);
+                }
+                let triggers = if registration.is_ok() {
+                    triggers
+                } else {
+                    Vec::new()
+                };
+                install_config(
+                    &app,
+                    live,
+                    &triggers,
+                    validation.err().or_else(|| registration.err()),
+                );
+            }
+            Err(error) => {
+                let _ = install_shortcuts(&app, &[]);
+                let mut bindings = lock(&state.bindings);
+                bindings.live = None;
+                bindings.targets.clear();
+                bindings.error = Some(error);
+                state.native.configure(&[]);
+                portal::start(&app, &[]);
+                let _ = app.emit(TRIGGER_STATUS_EVENT, ());
+            }
         }
-        Err(e) => *lock(&state.shortcut_error) = Some(e),
+    });
+}
+
+fn install_shortcuts<R: Runtime>(
+    app: &AppHandle<R>,
+    triggers: &[LeaderTrigger],
+) -> Result<(), String> {
+    let requested: Vec<_> = shortcut::bindings(triggers)?
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+    set_shortcuts(app, &requested)
+}
+
+fn set_shortcuts<R: Runtime>(app: &AppHandle<R>, requested: &[Shortcut]) -> Result<(), String> {
+    let state = app.state::<LeaderState>();
+    let bindings = lock(&state.bindings);
+    if input::session() == input::Session::Wayland || bindings.recording.is_some() {
+        return Ok(());
     }
+    let old = bindings.registered.clone();
+    drop(bindings);
+    shortcut::replace(app, &old, requested)?;
+    lock(&state.bindings).registered = requested.to_vec();
+    Ok(())
+}
+
+fn replace_triggers<R: Runtime>(
+    app: &AppHandle<R>,
+    triggers: &[LeaderTrigger],
+) -> Result<(), String> {
+    let state = app.state::<LeaderState>();
+    let (old_shortcuts, recording) = {
+        let bindings = lock(&state.bindings);
+        (bindings.registered.clone(), bindings.recording.is_some())
+    };
+    if recording || input::session() != input::Session::X11 {
+        install_shortcuts(app, triggers)?;
+        state.native.configure(triggers);
+        return Ok(());
+    }
+    let old_native = state.native.triggers();
+    let requested = shortcut::bindings(triggers)?;
+    let retained: Vec<_> = old_shortcuts
+        .iter()
+        .copied()
+        .filter(|key| requested.iter().any(|(new, _)| key == new))
+        .collect();
+    // Release obsolete shortcut grabs before installing native bindings,
+    // and wait for the native backend to release its obsolete grabs before
+    // registering new shortcuts. Both X11 clients can own the same key in
+    // different configurations, but they cannot own it at the same time.
+    set_shortcuts(app, &retained)?;
+    if let Err(error) = state
+        .native
+        .apply(triggers)
+        .and_then(|()| install_shortcuts(app, triggers))
+    {
+        let _ = state.native.apply(&old_native);
+        let _ = set_shortcuts(app, &old_shortcuts);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn install_config<R: Runtime>(
+    app: &AppHandle<R>,
+    live: Activation,
+    triggers: &[LeaderTrigger],
+    error: Option<String>,
+) {
+    let state = app.state::<LeaderState>();
+    let targets = shortcut::bindings(triggers)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(key, trigger)| (key.id(), trigger.path.clone()))
+        .collect();
+    {
+        let mut bindings = lock(&state.bindings);
+        bindings.live = Some(live);
+        bindings.targets = targets;
+        bindings.error = error;
+    }
+    portal::start(app, triggers);
+    let _ = app.emit(TRIGGER_STATUS_EVENT, ());
+}
+
+fn live_triggers(
+    live: Option<&Activation>,
+    existing_error: Option<&str>,
+) -> (Vec<LeaderTrigger>, Option<String>) {
+    match live {
+        Some(live) => match live.config.validate_triggers() {
+            Ok(()) => (live.config.bindings(), None),
+            Err(error) => (Vec::new(), Some(error)),
+        },
+        None => (Vec::new(), existing_error.map(str::to_owned)),
+    }
+}
+
+fn save_config<R: Runtime>(
+    app: &AppHandle<R>,
+    config: LeaderConfig,
+    based_on: &str,
+) -> Result<Value, String> {
+    model::validate(&config.items)?;
+    config.validate_triggers()?;
+    let value = serde_json::to_value(&config).map_err(|e| e.to_string())?;
+    let state = app.state::<LeaderState>();
+    let _update = lock(&state.update);
+    let store = app.state::<RuntimeState>().store();
+    let revision = store.current_revision().map_err(|e| e.to_string())?;
+    if revision != based_on {
+        return Err(runtime::config::ConfigError::Conflict { on_disk: revision }.to_string());
+    }
+    let triggers = config.bindings();
+    let (old, old_error, was_recording) = {
+        let mut bindings = lock(&state.bindings);
+        let was_recording = bindings.recording.take().is_some();
+        let (old, old_error) = live_triggers(bindings.live.as_ref(), bindings.error.as_deref());
+        (old, old_error, was_recording)
+    };
+    if was_recording {
+        // End any racing trigger-recording session before verifying and
+        // installing the saved triggers so conflicts cannot bypass checks.
+        state.native.pause(false);
+    }
+    if let Err(error) = replace_triggers(app, &triggers) {
+        if was_recording {
+            let restore = replace_triggers(app, &old);
+            lock(&state.bindings).error = old_error.or_else(|| restore.err());
+            let _ = app.emit(TRIGGER_STATUS_EVENT, ());
+        }
+        return Err(error);
+    }
+    let saved = store.save_namespace("leader", value, based_on);
+    let revision = match saved {
+        Ok(revision) => revision,
+        Err(error) => {
+            let restore = replace_triggers(app, &old);
+            if was_recording {
+                lock(&state.bindings).error = old_error.or_else(|| restore.err());
+                let _ = app.emit(TRIGGER_STATUS_EVENT, ());
+            }
+            return Err(error.to_string());
+        }
+    };
+    install_config(
+        app,
+        Activation {
+            config,
+            revision: revision.clone(),
+            path: Vec::new(),
+        },
+        &triggers,
+        None,
+    );
+    Ok(json!({ "revision": revision }))
+}
+
+fn stop_recording<R: Runtime>(app: &AppHandle<R>, lease: Option<u64>) -> Result<(), String> {
+    let state = app.state::<LeaderState>();
+    let _update = lock(&state.update);
+    let (triggers, validation_error) = {
+        let mut bindings = lock(&state.bindings);
+        if bindings.recording.is_none() || (lease.is_some() && lease != bindings.recording) {
+            return Ok(());
+        }
+        bindings.recording = None;
+        live_triggers(bindings.live.as_ref(), bindings.error.as_deref())
+    };
+    state.native.pause(false);
+    let update = replace_triggers(app, &triggers);
+    lock(&state.bindings).error = validation_error.or_else(|| update.clone().err());
+    let _ = app.emit(TRIGGER_STATUS_EVENT, ());
+    update
+}
+
+fn record<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<(), String> {
+    if !enabled {
+        return stop_recording(app, None);
+    }
+    let state = app.state::<LeaderState>();
+    let _update = lock(&state.update);
+    let old = lock(&state.bindings).registered.clone();
+    shortcut::replace(app, &old, &[])?;
+    let lease = {
+        let mut bindings = lock(&state.bindings);
+        bindings.registered.clear();
+        bindings.lease = bindings.lease.wrapping_add(1);
+        let lease = bindings.lease;
+        bindings.recording = Some(lease);
+        lease
+    };
+    state.native.pause(true);
+    // The page also stops capture on blur and Escape. This lease keeps
+    // shortcuts from staying paused if the page closes or fails to reply.
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(16));
+        let _ = stop_recording(&app, Some(lease));
+    });
+    Ok(())
 }
 
 /// Shows an action's failure where the user is looking: in the overlay.
@@ -179,19 +502,15 @@ fn show_error<R: Runtime>(app: &AppHandle<R>, message: &str) {
     }
 }
 
-/// The root shortcut's state, for setup and settings.
-///
-/// Mirrored by `LeaderStatus` in `src/leader/types.ts`.
+/// Native and shortcut availability, mirrored by `LeaderStatus` in `src/leader/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LeaderStatus {
-    pub shortcut: Option<String>,
+    pub default_trigger: Option<LeaderTrigger>,
     pub error: Option<String>,
     pub suggestions: Vec<String>,
-    /// Whether keys can be intercepted without a shortcut on this desktop.
-    /// When false, menus open through the root shortcut.
     pub native_input: bool,
-    /// The Wayland GlobalShortcuts portal's outcome.
+    pub native_error: Option<String>,
     pub portal: portal::PortalStatus,
 }
 
@@ -210,31 +529,74 @@ pub enum LeaderRequest {
     Validate {
         items: Vec<MenuItem>,
     },
-    /// Registers a new root shortcut, replacing the old one.
-    SetShortcut {
-        shortcut: Option<String>,
+    /// Saves one namespace with shared conflict handling.
+    SaveConfig {
+        config: LeaderConfig,
+        based_on: String,
+    },
+    /// Suspends global captures while the editor records a key.
+    RecordTrigger {
+        enabled: bool,
     },
     /// Runs the stored action the keys lead to.
     Run {
         keys: Vec<String>,
+        revision: Option<String>,
     },
     /// Closes the overlay.
     Dismiss,
-    /// Opens the overlay, as the shortcut does.
+    /// Opens the overlay, as a desktop shortcut does.
     Activate,
 }
 
 fn status<R: Runtime>(app: &AppHandle<R>) -> LeaderStatus {
     let state = app.state::<LeaderState>();
+    let native = state.native.capability();
     LeaderStatus {
-        shortcut: lock(&state.shortcut).clone(),
-        error: lock(&state.shortcut_error).clone(),
+        default_trigger: model::default_trigger(),
+        error: lock(&state.bindings).error.clone(),
         suggestions: shortcut::suggestions()
             .into_iter()
             .map(String::from)
             .collect(),
-        native_input: input::native_available(),
+        native_input: native.available,
+        native_error: native.error,
         portal: portal::status(),
+    }
+}
+
+fn command_failure(outcome: &RunOutcome) -> Option<String> {
+    match outcome {
+        RunOutcome::TimedOut => Some("The command timed out.".into()),
+        RunOutcome::Exited {
+            code,
+            stdout,
+            stderr,
+            truncated,
+        } if *code != Some(0) => {
+            let message = code.map_or_else(
+                || "The command was stopped.".into(),
+                |code| format!("The command exited with code {code}."),
+            );
+            let detail = if stderr.trim().is_empty() {
+                stdout.trim()
+            } else {
+                stderr.trim()
+            };
+            let mut excerpt = detail.chars();
+            let body: String = excerpt.by_ref().take(600).collect();
+            let suffix = if *truncated || excerpt.next().is_some() {
+                " (Output shortened.)"
+            } else {
+                ""
+            };
+            Some(if body.is_empty() {
+                format!("{message}{suffix}")
+            } else {
+                format!("{message}\n{body}{suffix}")
+            })
+        }
+        _ => None,
     }
 }
 
@@ -244,21 +606,28 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
     match request {
         LeaderRequest::Status => serde_json::to_value(status(&app)).map_err(|e| e.to_string()),
         LeaderRequest::Validate { items } => model::validate(&items).map(|()| Value::Null),
-        LeaderRequest::SetShortcut { shortcut } => {
-            let state = app.state::<LeaderState>();
-            let old = lock(&state.shortcut).clone();
-            // On failure `replace` registers the old shortcut again, so the
-            // one that works is still the one the page shows.
-            let result = shortcut::replace(&app, old.as_deref(), shortcut.as_deref());
-            if result.is_ok() {
-                portal::start(&app, shortcut.clone());
-                *lock(&state.shortcut) = shortcut;
-            }
-            *lock(&state.shortcut_error) = result.clone().err();
-            result.map(|()| Value::Null)
+        LeaderRequest::SaveConfig { config, based_on } => {
+            let handle = app.clone();
+            tauri::async_runtime::spawn_blocking(move || save_config(&handle, config, &based_on))
+                .await
+                .map_err(|e| e.to_string())?
         }
-        LeaderRequest::Run { keys } => {
-            let config = load_config(&app)?;
+        LeaderRequest::RecordTrigger { enabled } => {
+            let handle = app.clone();
+            tauri::async_runtime::spawn_blocking(move || record(&handle, enabled))
+                .await
+                .map_err(|e| e.to_string())??;
+            Ok(Value::Null)
+        }
+        LeaderRequest::Run { keys, revision } => {
+            let handle = app.clone();
+            let live = tauri::async_runtime::spawn_blocking(move || load_config(&handle))
+                .await
+                .map_err(|e| e.to_string())??;
+            if revision.is_some_and(|revision| revision != live.revision) {
+                return Err("The leader menu changed. Reopen it before running an action.".into());
+            }
+            let config = live.config;
             let action = model::find_action(&config.items, &keys)
                 .cloned()
                 .ok_or("That key does not lead to an action.")?;
@@ -268,7 +637,12 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
                 .map_err(|e| e.to_string())?;
             dismiss(&app);
             match runtime::run_stored(&app, action).await {
-                Ok(outcome) => Ok(json!(outcome)),
+                Ok(outcome) => {
+                    if let Some(error) = command_failure(&outcome) {
+                        show_error(&app, &error);
+                    }
+                    Ok(json!(outcome))
+                }
                 Err(error) => {
                     show_error(&app, &error);
                     Err(error)
@@ -291,14 +665,246 @@ mod tests {
     use super::*;
 
     #[test]
+    fn triggers_only_see_committed_activation_bindings() {
+        let state = LeaderState::default();
+        let snapshot = |revision: &str| Activation {
+            config: LeaderConfig::default(),
+            revision: revision.to_string(),
+            path: Vec::new(),
+        };
+        lock(&state.bindings).live = Some(snapshot("old"));
+        let current = || {
+            state.with_committed_bindings(|bindings| Some(bindings.live.as_ref()?.revision.clone()))
+        };
+        assert_eq!(current().as_deref(), Some("old"));
+        {
+            let _update = lock(&state.update);
+            assert_eq!(current(), None);
+            lock(&state.bindings).live = Some(snapshot("saved"));
+            assert_eq!(current(), None);
+        }
+        assert_eq!(current().as_deref(), Some("saved"));
+    }
+
+    #[test]
     fn requests_parse_from_the_page() {
-        let request: LeaderRequest =
-            serde_json::from_value(json!({ "kind": "run", "keys": ["o", "b"] })).unwrap();
-        assert!(matches!(request, LeaderRequest::Run { keys } if keys == ["o", "b"]));
+        let request: LeaderRequest = serde_json::from_value(json!({
+            "kind": "run",
+            "keys": ["o", "b"],
+            "revision": "rev-1"
+        }))
+        .unwrap();
+        assert!(
+            matches!(request, LeaderRequest::Run { keys, revision } if keys == ["o", "b"] && revision.as_deref() == Some("rev-1"))
+        );
+        let save: LeaderRequest = serde_json::from_value(json!({
+            "kind": "saveConfig",
+            "config": LeaderConfig::default(),
+            "basedOn": "rev-1"
+        }))
+        .unwrap();
+        assert!(matches!(save, LeaderRequest::SaveConfig { based_on, .. } if based_on == "rev-1"));
+        let record: LeaderRequest =
+            serde_json::from_value(json!({ "kind": "recordTrigger", "enabled": true })).unwrap();
+        assert!(matches!(
+            record,
+            LeaderRequest::RecordTrigger { enabled: true }
+        ));
         assert!(
             serde_json::from_value::<LeaderRequest>(json!({ "kind": "exec", "cmd": "rm" }))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn command_failures_bound_output_and_report_exit_causes() {
+        assert_eq!(command_failure(&RunOutcome::HandedOff), None);
+        assert_eq!(
+            command_failure(&RunOutcome::Exited {
+                code: Some(0),
+                stdout: "ok".into(),
+                stderr: String::new(),
+                truncated: false,
+            }),
+            None
+        );
+        assert_eq!(
+            command_failure(&RunOutcome::TimedOut).as_deref(),
+            Some("The command timed out.")
+        );
+        assert_eq!(
+            command_failure(&RunOutcome::Exited {
+                code: Some(2),
+                stdout: "stdout detail".into(),
+                stderr: "   ".into(),
+                truncated: false,
+            })
+            .as_deref(),
+            Some("The command exited with code 2.\nstdout detail")
+        );
+        assert_eq!(
+            command_failure(&RunOutcome::Exited {
+                code: None,
+                stdout: String::new(),
+                stderr: String::new(),
+                truncated: true,
+            })
+            .as_deref(),
+            Some("The command was stopped. (Output shortened.)")
+        );
+        let huge = "x".repeat(800);
+        let message = command_failure(&RunOutcome::Exited {
+            code: Some(1),
+            stdout: String::new(),
+            stderr: huge,
+            truncated: false,
+        })
+        .unwrap();
+        assert!(message.starts_with("The command exited with code 1.\n"));
+        assert!(message.ends_with(" (Output shortened.)"));
+        assert_eq!(
+            message.split_once('\n').unwrap().1,
+            format!("{} (Output shortened.)", "x".repeat(600))
+        );
+    }
+
+    #[test]
+    fn imported_commands_require_trust_and_editing_conflicts_are_refused() {
+        use crate::runtime::action::{Action, CommandMode, CommandSpec, PlatformTargets, Target};
+        use crate::runtime::config::{ConfigError, ConfigStore};
+        use crate::runtime::executor::{self, Launcher, RunError};
+        use crate::runtime::trust::TrustStore;
+
+        struct NoopLauncher;
+        impl Launcher for NoopLauncher {
+            fn spawn_detached(&self, _program: &str, _args: &[String]) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        // Verify URL handoff works cross-platform and keeps Launcher used on every OS.
+        let raycast = Action {
+            id: "rc".into(),
+            label: "Raycast".into(),
+            targets: PlatformTargets {
+                macos: Target::Url {
+                    url: "raycast://extensions/a/b?arguments=%7B%7D".into(),
+                },
+                windows: Target::Url {
+                    url: "raycast://extensions/a/b?arguments=%7B%7D".into(),
+                },
+                linux: Target::Url {
+                    url: "raycast://extensions/a/b?arguments=%7B%7D".into(),
+                },
+            },
+        };
+        assert_eq!(
+            executor::run(
+                &raycast,
+                Platform::current(),
+                &TrustStore::default(),
+                &NoopLauncher
+            ),
+            Ok(RunOutcome::HandedOff)
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let trust_dir = tempfile::tempdir().unwrap();
+        let export_dir = tempfile::tempdir().unwrap();
+        let export_file = export_dir.path().join("export.json");
+
+        let store = ConfigStore::new(dir.path().to_path_buf());
+        let first = store.load().unwrap();
+        let command = CommandSpec {
+            mode: CommandMode::Shell {
+                script: "printf '1234567890' >&2; exit 4".into(),
+            },
+            cwd: None,
+            env: vec![],
+            timeout_ms: 5000,
+            max_output_bytes: 5,
+        };
+        let config = LeaderConfig {
+            triggers: Some(vec![LeaderTrigger {
+                key: "Tab".into(),
+                mode: model::TriggerMode::Hold,
+                path: vec!["ops".into()],
+                hold_ms: 300,
+            }]),
+            items: vec![MenuItem::Submenu {
+                key: "ops".into(),
+                label: "Ops".into(),
+                items: vec![MenuItem::Action {
+                    key: "r".into(),
+                    action: Box::new(Action {
+                        id: "run-op".into(),
+                        label: "Run op".into(),
+                        targets: PlatformTargets {
+                            macos: Target::Command {
+                                command: command.clone(),
+                            },
+                            windows: Target::Command {
+                                command: command.clone(),
+                            },
+                            linux: Target::Command {
+                                command: command.clone(),
+                            },
+                        },
+                    }),
+                }],
+            }],
+            ..LeaderConfig::default()
+        };
+
+        let saved_rev = store
+            .save_namespace(
+                "leader",
+                serde_json::to_value(&config).unwrap(),
+                &first.revision,
+            )
+            .unwrap();
+        // A save against a stale revision fails with a conflict.
+        assert!(matches!(
+            store.save_namespace(
+                "leader",
+                serde_json::to_value(&config).unwrap(),
+                &first.revision
+            ),
+            Err(ConfigError::Conflict { .. })
+        ));
+
+        // Export and re-import into a fresh config store; imported commands start untrusted.
+        store.export(&export_file).unwrap();
+        let target_dir = tempfile::tempdir().unwrap();
+        let imported_store = ConfigStore::new(target_dir.path().to_path_buf());
+        let initial_rev = imported_store.load().unwrap().revision;
+        imported_store.import(&export_file, &initial_rev).unwrap();
+        let imported = imported_store.load().unwrap();
+        assert_eq!(imported.revision, saved_rev);
+        assert_ne!(imported.revision, initial_rev);
+        let parsed = read_config(imported.document.namespaces.get("leader")).unwrap();
+        let action = model::find_action(&parsed.items, &["ops".into(), "r".into()]).unwrap();
+
+        let mut trust = TrustStore::load(trust_dir.path());
+        assert_eq!(
+            executor::preflight(action, Platform::current(), &trust),
+            Err(RunError::Untrusted)
+        );
+        trust.set(&command, true).unwrap();
+        assert!(executor::preflight(action, Platform::current(), &trust).is_ok());
+
+        #[cfg(unix)]
+        {
+            let outcome = executor::run(action, Platform::Linux, &trust, &NoopLauncher).unwrap();
+            let summary = command_failure(&outcome).unwrap();
+            assert!(summary.contains("exited with code 4"));
+            assert!(summary.contains("12345"));
+            assert!(summary.contains("(Output shortened.)"));
+        }
+
+        // Editing the command withdraws trust automatically.
+        let mut edited = command;
+        edited.timeout_ms = 2000;
+        assert!(!trust.is_trusted(&edited));
     }
 
     #[test]
@@ -325,5 +931,46 @@ mod tests {
     fn a_missing_namespace_is_the_default_config() {
         assert_eq!(read_config(None).unwrap(), LeaderConfig::default());
         assert!(read_config(Some(&json!({ "items": 3 }))).is_err());
+    }
+
+    #[test]
+    fn live_triggers_guards_invalid_configs_and_preserves_errors() {
+        let valid = Activation {
+            config: LeaderConfig {
+                triggers: Some(vec![LeaderTrigger {
+                    key: "Control+Alt+Space".into(),
+                    mode: model::TriggerMode::Shortcut,
+                    path: Vec::new(),
+                    hold_ms: model::DEFAULT_HOLD_MS,
+                }]),
+                ..LeaderConfig::default()
+            },
+            revision: "r1".into(),
+            path: Vec::new(),
+        };
+        let (triggers, error) = live_triggers(Some(&valid), Some("stale error"));
+        assert_eq!(triggers.len(), 1);
+        assert_eq!(error, None);
+
+        let invalid = Activation {
+            config: LeaderConfig {
+                triggers: Some(vec![LeaderTrigger {
+                    key: "Tab".into(),
+                    mode: model::TriggerMode::Hold,
+                    path: vec!["missing".into()],
+                    hold_ms: 300,
+                }]),
+                ..LeaderConfig::default()
+            },
+            revision: "r2".into(),
+            path: Vec::new(),
+        };
+        let (triggers, error) = live_triggers(Some(&invalid), None);
+        assert!(triggers.is_empty());
+        assert!(error.unwrap().contains("could not be found"));
+
+        let (triggers, error) = live_triggers(None, Some("failed to parse leader config"));
+        assert!(triggers.is_empty());
+        assert_eq!(error.as_deref(), Some("failed to parse leader config"));
     }
 }

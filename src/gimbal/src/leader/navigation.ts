@@ -70,7 +70,11 @@ export function menuProblem(items: MenuItem[]): string | null {
       return "Give the action a label.";
     } else {
       for (const platform of PLATFORMS) {
-        const problem = targetProblem(item.action.targets[platform], platform);
+        const target = item.action.targets[platform];
+        if (target.type === "url" && /^raycast:/i.test(target.url) && !/^raycast:\/\/[^/?#\s]/i.test(target.url)) {
+          return "Paste the full Raycast deeplink.";
+        }
+        const problem = targetProblem(target, platform);
         if (problem) return `${item.action.label} on ${PLATFORM_NAMES[platform]}: ${problem}`;
       }
     }

@@ -1,12 +1,12 @@
-//! The root shortcut: the activation route that works everywhere a global
-//! shortcut can be registered, and the fallback where native interception
-//! is unavailable (Wayland, or a denied permission).
+//! Configurable shortcut activation for desktops that can register global
+//! keys, with menu-specific destinations and conflict reporting.
 
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
 
-/// Shortcuts offered at first run. None is registered until the user picks
-/// one, so Gimbal never reserves a key silently.
+use super::model::{LeaderTrigger, TriggerMode};
+
+/// Shortcut choices for someone configuring their first leader.
 pub fn suggestions() -> Vec<&'static str> {
     if cfg!(target_os = "macos") {
         vec!["Alt+Space", "Super+Shift+Space", "Control+Alt+Space"]
@@ -25,37 +25,56 @@ pub fn parse(text: &str) -> Result<Shortcut, String> {
         .map_err(|_| format!("\"{text}\" is not a shortcut Gimbal can register."))
 }
 
-/// Replaces the registered root shortcut. When the new one cannot be
-/// registered (another app owns it), the old one is registered again.
-pub fn replace<R: Runtime>(
-    app: &AppHandle<R>,
-    old: Option<&str>,
-    new: Option<&str>,
-) -> Result<(), String> {
-    let shortcuts = app.global_shortcut();
-    let old = old.and_then(|o| parse(o).ok());
-    if let Some(new) = new {
-        // Checked before anything changes.
-        parse(new)?;
-    }
-    if let Some(old) = old {
-        let _ = shortcuts.unregister(old);
-    }
-    let Some(new) = new else { return Ok(()) };
-    shortcuts.register(parse(new)?).map_err(|e| {
-        if let Some(old) = old {
-            let _ = shortcuts.register(old);
-        }
-        format!(
-            "Could not use {new}: another app may already use it. Choose another shortcut. ({e})"
-        )
-    })
+pub(super) fn bindings(
+    triggers: &[LeaderTrigger],
+) -> Result<Vec<(Shortcut, &LeaderTrigger)>, String> {
+    triggers
+        .iter()
+        .filter(|trigger| trigger.mode == TriggerMode::Shortcut)
+        .map(|trigger| Ok((parse(&trigger.key)?, trigger)))
+        .collect()
 }
 
-/// The plugin's handler: opens the root menu when the shortcut is pressed.
-pub fn on_shortcut<R: Runtime>(app: &AppHandle<R>, _shortcut: &Shortcut, event: ShortcutEvent) {
+/// Keeps unchanged registrations and preserves the old shortcuts if a new
+/// shortcut is taken. The caller publishes the new destinations after save.
+pub fn replace<R: Runtime>(
+    app: &AppHandle<R>,
+    old: &[Shortcut],
+    new: &[Shortcut],
+) -> Result<(), String> {
+    let plugin = app.global_shortcut();
+    let mut added = Vec::new();
+    for &shortcut in new.iter().filter(|key| !old.contains(key)) {
+        if let Err(error) = plugin.register(shortcut) {
+            for registered in added {
+                let _ = plugin.unregister(registered);
+            }
+            return Err(format!(
+                "Could not use {shortcut}. Choose another shortcut or check your desktop settings. ({error})"
+            ));
+        }
+        added.push(shortcut);
+    }
+    let mut removed = Vec::new();
+    for &shortcut in old.iter().filter(|key| !new.contains(key)) {
+        if let Err(error) = plugin.unregister(shortcut) {
+            for key in removed {
+                let _ = plugin.register(key);
+            }
+            for key in added {
+                let _ = plugin.unregister(key);
+            }
+            return Err(error.to_string());
+        }
+        removed.push(shortcut);
+    }
+    Ok(())
+}
+
+/// Dispatches the saved destination for a pressed global shortcut.
+pub fn on_shortcut<R: Runtime>(app: &AppHandle<R>, shortcut: &Shortcut, event: ShortcutEvent) {
     if event.state() == ShortcutState::Pressed {
-        super::activate(app);
+        super::activate_shortcut(app, shortcut.id());
     }
 }
 
@@ -68,6 +87,14 @@ mod tests {
         for text in suggestions() {
             assert!(parse(text).is_ok(), "{text}");
         }
+    }
+
+    #[test]
+    fn recording_and_legacy_spellings_share_an_identity() {
+        assert_eq!(
+            parse("Control+Alt+KeyK").unwrap().id(),
+            parse("Option+Ctrl+K").unwrap().id()
+        );
     }
 
     #[test]

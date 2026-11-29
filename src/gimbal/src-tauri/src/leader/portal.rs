@@ -11,6 +11,8 @@ use std::sync::Mutex;
 use serde::Serialize;
 use tauri::{AppHandle, Runtime};
 
+use super::model::LeaderTrigger;
+
 /// What happened when Gimbal asked the portal for the root shortcut.
 ///
 /// Mirrored by `PortalStatus` in `src/leader/types.ts`.
@@ -19,8 +21,10 @@ use tauri::{AppHandle, Runtime};
 pub enum PortalStatus {
     /// Not a Wayland session, or no shortcut chosen yet.
     NotUsed,
-    /// The desktop bound the shortcut; pressing it opens the menu.
+    /// The desktop bound the shortcuts; each opens its assigned menu.
     Bound,
+    /// The desktop is waiting for the user to approve its shortcuts.
+    Pending,
     /// The portal is missing or refused; the reason is shown.
     Unavailable { reason: String },
 }
@@ -37,8 +41,10 @@ pub fn status() -> PortalStatus {
 }
 
 #[cfg(target_os = "linux")]
-fn set_status(status: PortalStatus) {
+fn set_status<R: Runtime>(app: &AppHandle<R>, status: PortalStatus) {
+    use tauri::Emitter;
     *STATUS.lock().unwrap_or_else(|p| p.into_inner()) = Some(status);
+    let _ = app.emit(super::TRIGGER_STATUS_EVENT, ());
 }
 
 /// Turns a shortcut as the editor records it (`Control+Alt+Space`) into the
@@ -51,6 +57,12 @@ pub fn xdg_trigger(shortcut: &str) -> String {
             "alt" | "option" => "ALT".to_string(),
             "shift" => "SHIFT".to_string(),
             "super" | "meta" | "command" | "cmd" => "LOGO".to_string(),
+            key if key.len() == 4 && key.starts_with("key") => key[3..].to_string(),
+            key if key.len() == 6 && key.starts_with("digit") => key[5..].to_string(),
+            "arrowup" => "Up".into(),
+            "arrowdown" => "Down".into(),
+            "arrowleft" => "Left".into(),
+            "arrowright" => "Right".into(),
             key => key.to_string(),
         })
         .collect::<Vec<_>>()
@@ -76,9 +88,10 @@ pub fn reason(error: &str) -> String {
     error
 }
 
-/// The shortcut the portal was last asked for, so an unchanged one is not
-/// bound again.
-static WANTED: Mutex<Option<String>> = Mutex::new(None);
+/// The last requested shortcuts. Destination changes do not need the
+/// desktop's permission again.
+type Binding = (u32, String);
+static WANTED: Mutex<Vec<Binding>> = Mutex::new(Vec::new());
 
 /// The open portal session, closed before another is bound.
 #[cfg(target_os = "linux")]
@@ -92,54 +105,64 @@ static SESSION: Mutex<
 #[cfg(target_os = "linux")]
 static TASK: Mutex<Option<tauri::async_runtime::JoinHandle<()>>> = Mutex::new(None);
 
-/// Records `wanted` and says whether the portal must be asked again.
-pub fn note_wanted(wanted: Option<&str>) -> bool {
-    let mut current = WANTED.lock().unwrap_or_else(|p| p.into_inner());
-    if current.as_deref() == wanted {
+/// Records `wanted` and says whether the desktop must be asked again.
+fn note_wanted(wanted: &[Binding]) -> bool {
+    let mut current = super::lock(&WANTED);
+    if *current == wanted {
         return false;
     }
-    *current = wanted.map(String::from);
+    *current = wanted.to_vec();
     true
 }
 
-/// Binds `shortcut` through the portal on Wayland, in the background, in a
-/// new session; the binding for any earlier shortcut stops. Called whenever
-/// the root shortcut changes: at startup, from Setup, and after an import,
-/// a new folder or an outside edit.
-pub fn start<R: Runtime>(app: &AppHandle<R>, shortcut: Option<String>) {
+/// Binds all fallback shortcuts in one Wayland GlobalShortcuts session.
+pub fn start<R: Runtime>(app: &AppHandle<R>, triggers: &[LeaderTrigger]) {
     if super::input::session() != super::input::Session::Wayland {
         return;
     }
-    if !note_wanted(shortcut.as_deref()) {
+    let mut wanted: Vec<_> = super::shortcut::bindings(triggers)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(shortcut, trigger)| (shortcut.id(), xdg_trigger(&trigger.key)))
+        .collect();
+    wanted.sort();
+    if !note_wanted(&wanted) {
         return;
     }
     #[cfg(target_os = "linux")]
     {
-        let mut task = TASK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut task = super::lock(&TASK);
         if let Some(old) = task.take() {
             old.abort();
         }
-        set_status(PortalStatus::NotUsed);
+        set_status(
+            app,
+            if wanted.is_empty() {
+                PortalStatus::NotUsed
+            } else {
+                PortalStatus::Pending
+            },
+        );
         let app = app.clone();
         *task = Some(tauri::async_runtime::spawn(async move {
-            // Dropping a session does not end it, so the old binding is
-            // closed first; otherwise its shortcut stays taken until exit.
-            let old = SESSION.lock().unwrap_or_else(|p| p.into_inner()).take();
+            let old = super::lock(&SESSION).take();
             if let Some(old) = old {
                 let _ = old.close().await;
             }
-            let Some(shortcut) = shortcut else { return };
-            if let Err(error) = bind(&app, &shortcut).await {
-                set_status(PortalStatus::Unavailable { reason: error });
+            if wanted.is_empty() {
+                return;
+            }
+            if let Err(error) = bind(&app, &wanted).await {
+                set_status(&app, PortalStatus::Unavailable { reason: error });
             }
         }));
     }
     #[cfg(not(target_os = "linux"))]
-    let _ = (app, shortcut);
+    let _ = app;
 }
 
 #[cfg(target_os = "linux")]
-async fn bind<R: Runtime>(app: &AppHandle<R>, shortcut: &str) -> Result<(), String> {
+async fn bind<R: Runtime>(app: &AppHandle<R>, wanted: &[Binding]) -> Result<(), String> {
     use ashpd::desktop::CreateSessionOptions;
     use ashpd::desktop::global_shortcuts::{BindShortcutsOptions, GlobalShortcuts, NewShortcut};
     use futures_util::StreamExt;
@@ -152,42 +175,57 @@ async fn bind<R: Runtime>(app: &AppHandle<R>, shortcut: &str) -> Result<(), Stri
             .await
             .map_err(text)?,
     );
-    // Kept at once, so a rebind can close it even while binding.
-    *SESSION.lock().unwrap_or_else(|p| p.into_inner()) = Some(session.clone());
-    // The session's object path; activations from any other session on
-    // ashpd's shared connection are ignored.
+    *super::lock(&SESSION) = Some(session.clone());
     let path = serde_json::to_value(&*session)
         .ok()
         .and_then(|v| v.as_str().map(String::from));
-    let trigger = xdg_trigger(shortcut);
-    let root = NewShortcut::new("leader-root", "Open the Gimbal leader menu")
-        .preferred_trigger(trigger.as_str());
-    portal
-        .bind_shortcuts(&session, &[root], None, BindShortcutsOptions::default())
+    let new: Vec<_> = wanted
+        .iter()
+        .map(|(id, trigger)| {
+            NewShortcut::new(
+                id.to_string(),
+                format!("Open a Gimbal leader menu ({trigger})"),
+            )
+            .preferred_trigger(trigger.as_str())
+        })
+        .collect();
+    let mut activated = portal.receive_activated().await.map_err(text)?;
+    let bound = portal
+        .bind_shortcuts(&session, &new, None, BindShortcutsOptions::default())
         .await
         .map_err(text)?
         .response()
         .map_err(text)?;
-    set_status(PortalStatus::Bound);
-    let mut activated = portal.receive_activated().await.map_err(text)?;
+    let all_bound = wanted.iter().all(|(id, _)| {
+        bound
+            .shortcuts()
+            .iter()
+            .any(|item| item.id() == id.to_string())
+    });
+    set_status(
+        app,
+        if all_bound {
+            PortalStatus::Bound
+        } else {
+            PortalStatus::Unavailable {
+                reason: "The desktop did not approve every shortcut.".into(),
+            }
+        },
+    );
     while let Some(event) = activated.next().await {
-        if accepts(&event, path.as_deref()) {
-            super::activate(app);
+        if is_current(event.session_handle().as_str(), path.as_deref())
+            && let Ok(id) = event.shortcut_id().parse()
+        {
+            super::activate_shortcut(app, id);
         }
     }
-    Ok(())
+    Err("The desktop shortcut session ended.".into())
 }
 
-/// Whether an activation is the root shortcut of the current session.
-#[cfg(target_os = "linux")]
-fn accepts(event: &ashpd::desktop::global_shortcuts::Activated, session: Option<&str>) -> bool {
-    event.shortcut_id() == "leader-root" && is_current(event.session_handle().as_str(), session)
-}
-
-/// Whether `handle` names the current session. Unknown when the session's
-/// path could not be read; the old session is closed either way.
+/// Whether `handle` names the current session. An unreadable session path
+/// cannot establish that the event belongs to this binding.
 pub fn is_current(handle: &str, session: Option<&str>) -> bool {
-    session.is_none_or(|path| path == handle)
+    session.is_some_and(|path| path == handle)
 }
 
 #[cfg(test)]
@@ -213,7 +251,7 @@ mod tests {
             "/org/freedesktop/portal/desktop/session/1_2/gimbal1",
             Some(current)
         ));
-        assert!(is_current(current, None));
+        assert!(!is_current(current, None));
     }
 
     #[test]
@@ -239,11 +277,12 @@ mod tests {
 
     #[test]
     fn only_a_changed_shortcut_is_bound_again() {
-        assert!(note_wanted(Some("Control+Alt+Space")));
-        assert!(!note_wanted(Some("Control+Alt+Space")));
-        assert!(note_wanted(Some("Alt+Shift+Space")));
-        assert!(note_wanted(None));
-        assert!(!note_wanted(None));
+        let first = [(1, "CTRL+ALT+space".into())];
+        assert!(note_wanted(&first));
+        assert!(!note_wanted(&first));
+        assert!(note_wanted(&[(2, "ALT+SHIFT+space".into())]));
+        assert!(note_wanted(&[]));
+        assert!(!note_wanted(&[]));
     }
 
     #[test]

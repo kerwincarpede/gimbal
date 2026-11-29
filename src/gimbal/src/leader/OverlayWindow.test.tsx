@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { emit } from "@tauri-apps/api/event";
 import { describe, expect, it } from "vitest";
 import { unavailableTargets } from "../runtime/types";
@@ -53,6 +53,46 @@ describe("OverlayWindow", () => {
       await emit("leader://activate");
     });
     expect(await screen.findByText("Browser")).toBeInTheDocument();
+  });
+
+  it("keeps the targeted submenu snapshot when an older load finishes", async () => {
+    let finishLoad: (snapshot: ReturnType<typeof saved>) => void = () => {};
+    const oldLoad = new Promise<ReturnType<typeof saved>>((resolve) => { finishLoad = resolve; });
+    const calls = mockCommands({
+      runtime_request: () => oldLoad,
+      leader_request: () => null,
+    });
+    render(<OverlayWindow />);
+    await act(async () => {
+      await emit("leader://activate", {
+        revision: "rev-2",
+        path: ["w"],
+        config: {
+          helpMode: "always",
+          helpDelayMs: 2000,
+          items: [
+            {
+              type: "submenu",
+              key: "w",
+              label: "Work",
+              items: [{ type: "action", key: "d", action: { id: "d", label: "Docs", targets: unavailableTargets() } }],
+            },
+          ],
+        },
+      });
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      finishLoad(saved("Terminal"));
+    });
+    expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Leader › Work");
+    expect(screen.getByRole("list", { name: "Options" })).toHaveTextContent("Docs");
+    expect(screen.queryByText("Terminal")).not.toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Leader menu" }), { key: "d" });
+    expect(calls).toContainEqual({
+      cmd: "leader_request",
+      payload: { request: { kind: "run", keys: ["w", "d"], revision: "rev-2" } },
+    });
   });
 });
 

@@ -2,19 +2,21 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ACTIVATE_EVENT, ERROR_EVENT, leader } from "./api";
 import { breadcrumbs, isModifierKey, itemsAt, step } from "./navigation";
-import type { LeaderConfig } from "./types";
+import type { Activation, LeaderConfig } from "./types";
 import "./leader.css";
 
 interface Props {
   config: LeaderConfig;
+  revision?: string;
+  initialPath?: string[];
 }
 
 /**
  * The leader overlay: an indicator at once, the options after the help
  * delay. Keys only navigate here; running an action is the backend's job.
  */
-export default function Overlay({ config }: Props) {
-  const [path, setPath] = useState<string[]>([]);
+export default function Overlay({ config, revision, initialPath }: Props) {
+  const [path, setPath] = useState<string[]>(() => initialPath ?? []);
   const [helpShown, setHelpShown] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [typed, setTyped] = useState(0);
@@ -23,8 +25,8 @@ export default function Overlay({ config }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const focus = useCallback(() => root.current?.focus(), []);
 
-  const reset = useCallback(() => {
-    setPath([]);
+  const reset = useCallback((nextPath: string[] = []) => {
+    setPath(nextPath);
     setFeedback(null);
     setHelpShown(false);
   }, []);
@@ -32,8 +34,8 @@ export default function Overlay({ config }: Props) {
   useEffect(() => {
     focus();
     const stops = [
-      listen(ACTIVATE_EVENT, () => {
-        reset();
+      listen<Partial<Activation> | null | undefined>(ACTIVATE_EVENT, (event) => {
+        reset(event.payload?.path ?? []);
         focus();
       }),
       // A run that failed after the overlay closed reopens it with the reason.
@@ -79,7 +81,8 @@ export default function Overlay({ config }: Props) {
       case "run":
         reset();
         // A refusal (untrusted, unavailable) comes back while the overlay is still open.
-        leader({ kind: "run", keys: next.keys }).catch((error: unknown) => setFeedback(String(error)));
+        leader(revision ? { kind: "run", keys: next.keys, revision } : { kind: "run", keys: next.keys })
+          .catch((error: unknown) => setFeedback(String(error)));
         break;
     }
   };

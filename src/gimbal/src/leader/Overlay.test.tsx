@@ -7,7 +7,7 @@ import Overlay from "./Overlay";
 import type { LeaderConfig } from "./types";
 
 const config: LeaderConfig = {
-  rootShortcut: "Control+Alt+Space",
+  triggers: [{ key: "Control+Alt+Space", mode: "shortcut", path: [], holdMs: 300 }],
   helpMode: "delayed",
   helpDelayMs: 2000,
   items: [
@@ -123,5 +123,23 @@ describe("Overlay", () => {
     expect(screen.queryByRole("list", { name: "Options" })).not.toBeInTheDocument();
     fireEvent.keyDown(overlay, { key: "Escape" });
     expect(calls).toContainEqual(expect.objectContaining({ payload: { request: { kind: "dismiss" } } }));
+  });
+
+  it("opens directly at a submenu path and includes the activation revision when running", async () => {
+    const calls = mockCommands({ leader_request: () => null });
+    render(<Overlay config={config} revision="rev-7" />);
+    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await emit("leader://activate", { config, revision: "rev-7", path: ["o"] });
+    });
+    expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Leader › Open");
+    fireEvent.keyDown(overlay, { key: "b" });
+    expect(calls).toContainEqual(
+      expect.objectContaining({
+        cmd: "leader_request",
+        payload: { request: { kind: "run", keys: ["o", "b"], revision: "rev-7" } },
+      }),
+    );
   });
 });
