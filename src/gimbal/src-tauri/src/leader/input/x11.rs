@@ -143,6 +143,17 @@ impl XkbLockState {
     }
 }
 
+fn has_other_key_down(keys: &[u8; 32], key: u8) -> bool {
+    keys.iter().enumerate().any(|(byte, &bits)| {
+        let mask = if byte == usize::from(key / 8) {
+            bits & !(1 << (key % 8))
+        } else {
+            bits
+        };
+        mask != 0
+    })
+}
+
 struct Keyboard {
     connection: RustConnection,
     root: Window,
@@ -277,6 +288,11 @@ impl Keyboard {
         let sequence = cookie.sequence_number();
         cookie.check()?;
         Ok(sequence)
+    }
+
+    fn other_keys_down(&self, key: u8) -> Result<bool> {
+        let keys = self.connection.query_keymap()?.reply()?.keys;
+        Ok(has_other_key_down(&keys, key))
     }
 
     fn take_keyboard(&self, time: u32) -> Result<()> {
@@ -470,6 +486,13 @@ fn run(driver: &Driver) -> Result<()> {
                 continue;
             }
             let code = keyboard.keys.get(&event.detail).copied();
+            // Passive grabs do not observe non-grabbed keys held beforehand.
+            // Check live physical key state before deferring so rollover typing
+            // (e.g. `e` down, `Space` down) passes straight through.
+            let modified = original.is_none()
+                && down
+                && code.is_some()
+                && keyboard.other_keys_down(event.detail)?;
             let (response, generation) = driver.event(
                 &mut gate,
                 KeyEvent {
@@ -478,7 +501,7 @@ fn run(driver: &Driver) -> Result<()> {
                     down,
                     repeat: false,
                     injected: event.response_type & 0x80 != 0,
-                    modified: false, // The passive grabs only accept lock modifiers.
+                    modified,
                 },
             );
             match response.decision {
@@ -523,11 +546,19 @@ fn run(driver: &Driver) -> Result<()> {
                     }
                 }
                 Decision::Pass => {
-                    original = None;
-                    gate.down.clear(); // Further edges go directly to the focused client.
-                    keyboard
-                        .connection
-                        .allow_events(Allow::REPLAY_KEYBOARD, event.time)?;
+                    if let Some((first, initial_state)) = original.take() {
+                        // A prior non-grabbed key released while the trigger
+                        // was deferred: cancel pending and replay both edges
+                        // instead of dropping the trigger or orphaning pending.
+                        gate.pending = None;
+                        keyboard.replay(&grabbed, first, initial_state, event, down, &mut queue)?;
+                        gate.down.clear();
+                    } else {
+                        gate.down.clear(); // Further edges go directly to the focused client.
+                        keyboard
+                            .connection
+                            .allow_events(Allow::REPLAY_KEYBOARD, event.time)?;
+                    }
                 }
                 Decision::Replay => {
                     if let Some((first, initial_state)) = original.take() {
@@ -663,14 +694,22 @@ mod tests {
         );
     }
 
-    static X11_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static X11_TEST_LOCK: std::sync::Mutex<Option<RustConnection>> = std::sync::Mutex::new(None);
+
+    fn lock_x11_test() -> std::sync::MutexGuard<'static, Option<RustConnection>> {
+        let mut guard = X11_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.is_none() {
+            *guard = x11rb::connect(None).ok().map(|(conn, _)| conn);
+        }
+        guard
+    }
 
     #[test]
     fn lock_toggle_followed_by_printable_key_preserves_xkb_state_in_x11() {
         if std::env::var_os("DISPLAY").is_none() {
             return;
         }
-        let _guard = X11_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = lock_x11_test();
         use x11rb::protocol::xproto::{CreateWindowAux, EventMask, InputFocus, WindowClass};
         use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT};
 
@@ -811,7 +850,7 @@ mod tests {
         if std::env::var_os("DISPLAY").is_none() {
             return;
         }
-        let _guard = X11_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = lock_x11_test();
         use x11rb::protocol::xproto::{CreateWindowAux, EventMask, InputFocus, WindowClass};
         use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT};
 
@@ -1002,6 +1041,253 @@ mod tests {
             ]
         );
         keyboard.ungrab(tab).unwrap();
+    }
+
+    #[test]
+    fn other_keys_down_bitmask_ignores_only_the_trigger_key() {
+        let mut keys = [0_u8; 32];
+        assert!(!has_other_key_down(&keys, 65));
+        keys[65 / 8] |= 1 << (65 % 8);
+        assert!(!has_other_key_down(&keys, 65));
+        keys[26 / 8] |= 1 << (26 % 8);
+        assert!(has_other_key_down(&keys, 65));
+    }
+
+    #[test]
+    fn prior_key_rollover_passes_and_does_not_orphan_pending_in_x11() {
+        if std::env::var_os("DISPLAY").is_none() {
+            return;
+        }
+        let _guard = lock_x11_test();
+        use std::time::Instant;
+        use x11rb::protocol::xproto::{CreateWindowAux, EventMask, InputFocus, WindowClass};
+        use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT};
+
+        let (receiver, screen) = x11rb::connect(None).unwrap();
+        let (sender, _) = x11rb::connect(None).unwrap();
+        let root = receiver.setup().roots[screen].root;
+        let window = receiver.generate_id().unwrap();
+        receiver
+            .create_window(
+                COPY_DEPTH_FROM_PARENT,
+                window,
+                root,
+                0,
+                0,
+                400,
+                300,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                COPY_FROM_PARENT,
+                &CreateWindowAux::new().event_mask(EventMask::KEY_PRESS | EventMask::KEY_RELEASE),
+            )
+            .unwrap()
+            .check()
+            .unwrap();
+        receiver.map_window(window).unwrap().check().unwrap();
+        receiver
+            .set_input_focus(InputFocus::PARENT, window, CURRENT_TIME)
+            .unwrap()
+            .check()
+            .unwrap();
+
+        let keyboard = Keyboard::new().unwrap();
+        let min = sender.setup().min_keycode;
+        let max = sender.setup().max_keycode;
+        let map = sender
+            .get_keyboard_mapping(min, max - min + 1)
+            .unwrap()
+            .reply()
+            .unwrap();
+        let keycode = |sym: u32| {
+            min + map
+                .keysyms
+                .chunks_exact(usize::from(map.keysyms_per_keycode))
+                .position(|values| values.contains(&sym))
+                .unwrap() as u8
+        };
+        let space = keycode(0x20);
+        let letter_e = keycode(0x65);
+        let send = |key: u8, down: bool| {
+            let kind = if down {
+                KEY_PRESS_EVENT
+            } else {
+                KEY_RELEASE_EVENT
+            };
+            sender
+                .xtest_fake_input(kind, key, CURRENT_TIME, root, 0, 0, 0)
+                .unwrap()
+                .check()
+                .unwrap();
+        };
+        let is_down_in_keymap = |key: u8| {
+            let reply = sender.query_keymap().unwrap().reply().unwrap();
+            (reply.keys[usize::from(key / 8)] & (1 << (key % 8))) != 0
+        };
+        let collect_receiver = || {
+            receiver.get_input_focus().unwrap().reply().unwrap();
+            let mut edges = Vec::new();
+            while let Some(event) = receiver.poll_for_event().unwrap() {
+                if let Some(edge) = Edge::physical(&event) {
+                    edges.push(edge);
+                }
+            }
+            edges
+        };
+
+        let tap_space = crate::leader::model::LeaderTrigger {
+            key: "Space".into(),
+            mode: crate::leader::model::TriggerMode::Tap,
+            path: Vec::new(),
+            hold_ms: 300,
+        };
+        keyboard.grab(space).unwrap();
+
+        // 1) e down -> Space down -> Space up -> e up: query_keymap detects e is held so Space passes.
+        let mut gate = InputGate::default();
+        send(letter_e, true);
+        send(space, true);
+        let lead = loop {
+            if let Event::KeyPress(lead) = keyboard.connection.wait_for_event().unwrap() {
+                break lead;
+            }
+        };
+        let modified = keyboard.other_keys_down(lead.detail).unwrap();
+        assert!(modified);
+        let decision = gate.decide(
+            KeyEvent {
+                key: u32::from(lead.detail),
+                code: Some(Code::Space),
+                down: true,
+                repeat: false,
+                injected: false,
+                modified,
+            },
+            Some(&tap_space),
+            Instant::now(),
+        );
+        assert_eq!(decision.decision, Decision::Pass);
+        assert!(gate.pending.is_none());
+        gate.down.clear();
+        keyboard
+            .connection
+            .allow_events(Allow::REPLAY_KEYBOARD, lead.time)
+            .unwrap()
+            .check()
+            .unwrap();
+        send(space, false);
+        send(letter_e, false);
+        assert_eq!(
+            collect_receiver(),
+            vec![
+                Edge {
+                    key: letter_e,
+                    down: true
+                },
+                Edge {
+                    key: space,
+                    down: true
+                },
+                Edge {
+                    key: space,
+                    down: false
+                },
+                Edge {
+                    key: letter_e,
+                    down: false
+                },
+            ]
+        );
+
+        // 2) Race fallback: if Space was deferred and a prior key releases onto the active sync grab,
+        // Decision::Pass cancels gate.pending and replays Space down + e up without dropping Space.
+        let mut gate = InputGate::default();
+        let mut queue = EventQueue::default();
+        let now = Instant::now();
+        let hold_space = crate::leader::model::LeaderTrigger {
+            key: "Space".into(),
+            mode: crate::leader::model::TriggerMode::Hold,
+            path: Vec::new(),
+            hold_ms: 300,
+        };
+        send(letter_e, true);
+        send(space, true);
+        let lead = loop {
+            if let Event::KeyPress(lead) = keyboard.connection.wait_for_event().unwrap() {
+                break lead;
+            }
+        };
+        let initial_state = XkbLockState::from_event_state(lead.state, keyboard.lock_mask);
+        let defer = gate.decide(
+            KeyEvent {
+                key: u32::from(lead.detail),
+                code: Some(Code::Space),
+                down: true,
+                repeat: false,
+                injected: false,
+                modified: false,
+            },
+            Some(&hold_space),
+            now,
+        );
+        assert_eq!(defer.decision, Decision::Defer);
+        keyboard.take_keyboard_sync(lead.time).unwrap();
+        keyboard
+            .connection
+            .allow_events(Allow::SYNC_KEYBOARD, lead.time)
+            .unwrap()
+            .check()
+            .unwrap();
+        send(letter_e, false);
+        let rel = loop {
+            if let Event::KeyRelease(rel) = keyboard.connection.wait_for_event().unwrap() {
+                break rel;
+            }
+        };
+        let pass = gate.decide(
+            KeyEvent {
+                key: u32::from(rel.detail),
+                code: None,
+                down: false,
+                repeat: false,
+                injected: false,
+                modified: false,
+            },
+            None,
+            now + Duration::from_millis(50),
+        );
+        assert_eq!(pass.decision, Decision::Pass);
+        gate.pending = None;
+        keyboard
+            .replay(&[space], space, initial_state, rel, false, &mut queue)
+            .unwrap();
+        gate.down.clear();
+        assert!(gate.expire(now + Duration::from_secs(1)).is_none());
+        send(space, false);
+        assert!(!is_down_in_keymap(letter_e));
+        assert!(!is_down_in_keymap(space));
+        assert_eq!(
+            collect_receiver(),
+            vec![
+                Edge {
+                    key: letter_e,
+                    down: true
+                },
+                Edge {
+                    key: space,
+                    down: true
+                },
+                Edge {
+                    key: letter_e,
+                    down: false
+                },
+                Edge {
+                    key: space,
+                    down: false
+                },
+            ]
+        );
+        keyboard.ungrab(space).unwrap();
     }
 
     #[test]
