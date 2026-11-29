@@ -79,7 +79,7 @@ export default function TargetEditor({ value, onChange }: Props) {
         </label>
       )}
       {target.type === "command" && (
-        <CommandFields command={target.command} onChange={(command) => set({ type: "command", command })} />
+        <CommandFields key={platform} command={target.command} onChange={(command) => set({ type: "command", command })} />
       )}
       {problem && <p className="field-problem">{problem}</p>}
     </fieldset>
@@ -122,9 +122,20 @@ function parseEnv(text: string): EnvVar[] {
     });
 }
 
+function formatEnv(env: EnvVar[]): string {
+  return env.map((v) => `${v.name}=${v.value}`).join("\n");
+}
+
+function sameEnv(a: EnvVar[], b: EnvVar[]): boolean {
+  return a.length === b.length && a.every((v, i) => v.name === b[i].name && v.value === b[i].value);
+}
+
 function CommandFields({ command, onChange }: { command: CommandSpec; onChange: (c: CommandSpec) => void }) {
   const [trusted, setTrusted] = useState(false);
-  const [envText, setEnvText] = useState(() => command.env.map((v) => `${v.name}=${v.value}`).join("\n"));
+  const [envText, setEnvText] = useState(() => formatEnv(command.env));
+  // Another command was loaded into this editor (a different action, a
+  // platform tab, a reload): show its variables, not the last ones typed.
+  if (!sameEnv(parseEnv(envText), command.env)) setEnvText(formatEnv(command.env));
   const base = { cwd: command.cwd, env: command.env, timeoutMs: command.timeoutMs, maxOutputBytes: command.maxOutputBytes };
 
   useEffect(() => {

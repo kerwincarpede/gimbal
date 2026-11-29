@@ -52,7 +52,8 @@ pub fn start(
         let Ok(on_disk) = store.current_revision() else {
             return;
         };
-        if let Some(revision) = outside_revision(on_disk, config::last_written().as_deref()) {
+        if let Some(revision) = outside_revision(on_disk, config::last_written(&watched).as_deref())
+        {
             changed(revision);
         }
     })
@@ -71,6 +72,7 @@ pub fn start(
 mod tests {
     use super::*;
     use notify_debouncer_mini::{DebouncedEvent, DebouncedEventKind};
+    use serde_json::json;
 
     fn batch(path: PathBuf) -> DebouncedEventBatch {
         DebouncedEventBatch::Events(vec![DebouncedEvent::new(path, DebouncedEventKind::Any)])
@@ -84,6 +86,29 @@ mod tests {
             &batch(folder.join("gimbal.last-good.json")),
             folder
         ));
+    }
+
+    #[test]
+    fn a_store_save_is_filtered_but_an_outside_write_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let rev = store.save_namespace("leader", json!(1), "none").unwrap();
+        assert_eq!(config::last_written(dir.path()), Some(rev.clone()));
+        let seen = |store: &ConfigStore| {
+            outside_revision(
+                store.current_revision().unwrap(),
+                config::last_written(dir.path()).as_deref(),
+            )
+        };
+        assert_eq!(seen(&store), None);
+        std::fs::write(
+            dir.path().join(CONFIG_FILE),
+            br#"{"version":1,"namespaces":{}}"#,
+        )
+        .unwrap();
+        let outside = seen(&store);
+        assert!(outside.is_some());
+        assert_ne!(outside, Some(rev));
     }
 
     #[test]

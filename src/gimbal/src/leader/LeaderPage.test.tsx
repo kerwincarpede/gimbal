@@ -101,6 +101,20 @@ describe("LeaderPage", () => {
     });
   });
 
+  it("keeps each action's command environment when switching between actions", async () => {
+    backend();
+    render(<LeaderPage />);
+    const env = () => screen.getByLabelText("Environment, one NAME=value per line");
+    fireEvent.click(await screen.findByRole("button", { name: "Add action" }));
+    fireEvent.change(screen.getByLabelText("Type"), { target: { value: "command" } });
+    fireEvent.change(env(), { target: { value: "FOO=1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add action" }));
+    fireEvent.change(screen.getByLabelText("Type"), { target: { value: "command" } });
+    expect(env()).toHaveValue("");
+    fireEvent.click(screen.getAllByRole("button", { name: "New action" })[0]);
+    expect(env()).toHaveValue("FOO=1");
+  });
+
   it("keeps Save disabled while a target is invalid", async () => {
     backend();
     render(<LeaderPage />);

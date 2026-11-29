@@ -126,20 +126,21 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// give one success and one conflict, never a silent overwrite.
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-/// The revision of the last configuration file Gimbal wrote, so the watcher
-/// can tell Gimbal's own saves from outside edits.
-static LAST_WRITTEN: Mutex<Option<String>> = Mutex::new(None);
+/// The revision of the last configuration file Gimbal wrote in each folder,
+/// so the watcher can tell Gimbal's own saves from outside edits.
+static LAST_WRITTEN: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
 
 fn write_guard() -> MutexGuard<'static, ()> {
     WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// The revision of the last file Gimbal itself wrote, if any.
-pub fn last_written() -> Option<String> {
+/// The revision of the last file Gimbal itself wrote in `folder`, if any.
+pub fn last_written(folder: &Path) -> Option<String> {
     LAST_WRITTEN
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .clone()
+        .get(folder)
+        .cloned()
 }
 
 /// Writes `bytes` to `path` so a crash leaves either the old or the new file.
@@ -276,7 +277,10 @@ impl ConfigStore {
         let bytes = serde_json::to_vec_pretty(&document)
             .map_err(|e| ConfigError::Invalid(e.to_string()))?;
         let written = revision(Some(bytes.as_slice()));
-        *LAST_WRITTEN.lock().unwrap_or_else(|p| p.into_inner()) = Some(written.clone());
+        LAST_WRITTEN
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(self.folder.clone(), written.clone());
         write_atomic(&self.file(), &bytes)?;
         write_atomic(&self.last_good(), &bytes)?;
         Ok(written)

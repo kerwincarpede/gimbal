@@ -99,7 +99,6 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>) {
 /// failure is kept for the page to explain, and never stops Gimbal starting.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
     apply_saved_shortcut(app);
-    portal::start(app, lock(&app.state::<LeaderState>().shortcut).clone());
     let handle = app.clone();
     app.listen(runtime::CONFIG_CHANGED_EVENT, move |_| {
         apply_saved_shortcut(&handle)
@@ -109,6 +108,9 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
 
 fn apply_saved_shortcut<R: Runtime>(app: &AppHandle<R>) {
     let saved = load_config(app).ok().and_then(|c| c.root_shortcut);
+    // The portal follows the saved shortcut even when the plugin cannot
+    // register it, since on Wayland the portal is the route that works.
+    portal::start(app, saved.clone());
     let state = app.state::<LeaderState>();
     let old = lock(&state.shortcut).clone();
     if old == saved {
@@ -204,6 +206,7 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
             // one that works is still the one the page shows.
             let result = shortcut::replace(&app, old.as_deref(), shortcut.as_deref());
             if result.is_ok() {
+                portal::start(&app, shortcut.clone());
                 *lock(&state.shortcut) = shortcut;
             }
             *lock(&state.shortcut_error) = result.clone().err();

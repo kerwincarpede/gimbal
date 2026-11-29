@@ -57,20 +57,49 @@ pub fn xdg_trigger(shortcut: &str) -> String {
         .join("+")
 }
 
-/// Asks the portal for the root shortcut on Wayland, in the background.
+/// The shortcut the portal was last asked for, so an unchanged one is not
+/// bound again.
+static WANTED: Mutex<Option<String>> = Mutex::new(None);
+
+/// The running binding, stopped when the shortcut changes.
+#[cfg(target_os = "linux")]
+static TASK: Mutex<Option<tauri::async_runtime::JoinHandle<()>>> = Mutex::new(None);
+
+/// Records `wanted` and says whether the portal must be asked again.
+pub fn note_wanted(wanted: Option<&str>) -> bool {
+    let mut current = WANTED.lock().unwrap_or_else(|p| p.into_inner());
+    if current.as_deref() == wanted {
+        return false;
+    }
+    *current = wanted.map(String::from);
+    true
+}
+
+/// Binds `shortcut` through the portal on Wayland, in the background, in a
+/// new session; the binding for any earlier shortcut stops. Called whenever
+/// the root shortcut changes: at startup, from Setup, and after an import,
+/// a new folder or an outside edit.
 pub fn start<R: Runtime>(app: &AppHandle<R>, shortcut: Option<String>) {
     if super::input::session() != super::input::Session::Wayland {
         return;
     }
-    let Some(shortcut) = shortcut else { return };
+    if !note_wanted(shortcut.as_deref()) {
+        return;
+    }
     #[cfg(target_os = "linux")]
     {
+        let mut task = TASK.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(old) = task.take() {
+            old.abort();
+        }
+        set_status(PortalStatus::NotUsed);
+        let Some(shortcut) = shortcut else { return };
         let app = app.clone();
-        tauri::async_runtime::spawn(async move {
+        *task = Some(tauri::async_runtime::spawn(async move {
             if let Err(error) = bind(&app, &shortcut).await {
                 set_status(PortalStatus::Unavailable { reason: error });
             }
-        });
+        }));
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (app, shortcut);
@@ -115,6 +144,15 @@ mod tests {
     fn shortcuts_become_xdg_triggers() {
         assert_eq!(xdg_trigger("Control+Alt+Space"), "CTRL+ALT+space");
         assert_eq!(xdg_trigger("Super+Shift+Space"), "LOGO+SHIFT+space");
+    }
+
+    #[test]
+    fn only_a_changed_shortcut_is_bound_again() {
+        assert!(note_wanted(Some("Control+Alt+Space")));
+        assert!(!note_wanted(Some("Control+Alt+Space")));
+        assert!(note_wanted(Some("Alt+Shift+Space")));
+        assert!(note_wanted(None));
+        assert!(!note_wanted(None));
     }
 
     #[test]

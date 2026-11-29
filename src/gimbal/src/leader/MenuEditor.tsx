@@ -133,6 +133,7 @@ export default function MenuEditor({ config, onChange }: Props) {
           </label>
           {current.type === "action" && (
             <TargetEditor
+              key={current.action.id}
               value={current.action.targets}
               onChange={(targets) => update(selected, { ...current, action: { ...current.action, targets } })}
             />

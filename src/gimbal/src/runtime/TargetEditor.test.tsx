@@ -75,6 +75,23 @@ describe("TargetEditor", () => {
     expect(last.macos).toMatchObject({ command: { env: [{ name: "A", value: "1" }, { name: "B", value: "2" }] } });
   });
 
+  it("shows each command's own environment when the edited command changes", () => {
+    mockCommands({ runtime_request: () => false });
+    const withEnv = (env: { name: string; value: string }[]): PlatformTargets => ({
+      ...unavailableTargets(),
+      macos: { type: "command", command: { mode: "argv", program: "x", args: [], cwd: null, env, timeoutMs: 1000, maxOutputBytes: 64 } },
+    });
+    const a = withEnv([{ name: "FOO", value: "1" }]);
+    const b = withEnv([]);
+    const { rerender } = render(<TargetEditor value={a} onChange={() => {}} />);
+    const box = () => screen.getByLabelText("Environment, one NAME=value per line");
+    expect(box()).toHaveValue("FOO=1");
+    rerender(<TargetEditor value={b} onChange={() => {}} />);
+    expect(box()).toHaveValue("");
+    rerender(<TargetEditor value={a} onChange={() => {}} />);
+    expect(box()).toHaveValue("FOO=1");
+  });
+
   it("switches commands to shell mode", () => {
     mockCommands({ runtime_request: () => false });
     render(<Harness />);
