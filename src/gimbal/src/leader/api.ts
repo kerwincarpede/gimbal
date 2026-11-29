@@ -1,13 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { RunOutcome } from "../runtime/types";
-import type { LeaderStatus, MenuItem } from "./types";
+import type { LeaderConfig, LeaderStatus, MenuItem } from "./types";
 
 /** Mirrors `LeaderRequest` in src-tauri/src/leader/mod.rs. */
 export type LeaderRequest =
   | { kind: "status" }
   | { kind: "validate"; items: MenuItem[] }
-  | { kind: "setShortcut"; shortcut: string | null }
-  | { kind: "run"; keys: string[] }
+  | { kind: "saveConfig"; config: LeaderConfig; basedOn: string }
+  | { kind: "recordTrigger"; enabled: boolean }
+  | { kind: "run"; keys: string[]; revision?: string }
   | { kind: "dismiss" }
   | { kind: "activate" };
 
@@ -15,7 +16,8 @@ export type LeaderRequest =
 export interface LeaderResults {
   status: LeaderStatus;
   validate: null;
-  setShortcut: null;
+  saveConfig: { revision: string };
+  recordTrigger: null;
   run: RunOutcome;
   dismiss: null;
   activate: null;
@@ -23,6 +25,9 @@ export interface LeaderResults {
 
 /** The event the overlay listens for, from `ACTIVATE_EVENT` in Rust. */
 export const ACTIVATE_EVENT = "leader://activate";
+
+/** Availability or registration has changed. */
+export const TRIGGER_STATUS_EVENT = "leader://trigger-status";
 
 /** The event carrying an action's failure, from `ERROR_EVENT` in Rust. */
 export const ERROR_EVENT = "leader://error";

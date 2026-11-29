@@ -1,8 +1,16 @@
 import type { ConfigSnapshot } from "../runtime/types";
-import { defaultLeaderConfig, type LeaderConfig } from "./types";
+import { DEFAULT_HOLD_MS, defaultLeaderConfig, type LeaderConfig, type LeaderTrigger } from "./types";
 
-/** Reads the `leader` namespace, filling in defaults for a new user. */
-export function leaderConfigOf(snapshot: ConfigSnapshot): LeaderConfig {
-  const stored = snapshot.document.namespaces.leader as Partial<LeaderConfig> | undefined;
-  return { ...defaultLeaderConfig(), ...stored };
+interface StoredConfig extends Partial<LeaderConfig> {
+  rootShortcut?: string | null;
+}
+
+/** Reads the leader namespace, including the root shortcut in older files. */
+export function leaderConfigOf(snapshot: ConfigSnapshot, defaultTrigger?: LeaderTrigger | null): LeaderConfig {
+  const { rootShortcut, triggers, ...saved } = (snapshot.document.namespaces.leader ?? {}) as StoredConfig;
+  const legacyTrigger: LeaderTrigger | null = rootShortcut
+    ? { key: rootShortcut, mode: "shortcut", path: [], holdMs: DEFAULT_HOLD_MS }
+    : null;
+  const initial = legacyTrigger ?? defaultTrigger;
+  return { ...defaultLeaderConfig(), ...saved, triggers: triggers ?? (initial ? [initial] : []) };
 }

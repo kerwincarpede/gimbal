@@ -54,6 +54,32 @@ describe("OverlayWindow", () => {
     });
     expect(await screen.findByText("Browser")).toBeInTheDocument();
   });
+
+  it("adopts the activation snapshot and opens the targeted submenu directly", async () => {
+    mockCommands({ runtime_request: () => saved("Terminal") });
+    render(<OverlayWindow />);
+    expect(await screen.findByText("Terminal")).toBeInTheDocument();
+    await act(async () => {
+      await emit("leader://activate", {
+        revision: "rev-2",
+        path: ["w"],
+        config: {
+          helpMode: "always",
+          helpDelayMs: 2000,
+          items: [
+            {
+              type: "submenu",
+              key: "w",
+              label: "Work",
+              items: [{ type: "action", key: "d", action: { id: "d", label: "Docs", targets: unavailableTargets() } }],
+            },
+          ],
+        },
+      });
+    });
+    expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Leader › Work");
+    expect(screen.getByRole("list", { name: "Options" })).toHaveTextContent("Docs");
+  });
 });
 
 describe("menu tree helpers", () => {

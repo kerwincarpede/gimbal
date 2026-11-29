@@ -1,0 +1,201 @@
+//! Quartz tap for native macOS keys, including the right Command modifier.
+
+use std::cell::{Cell, RefCell};
+use std::ffi::c_void;
+use std::time::Duration;
+
+use core_graphics::event::{
+    CGEvent, CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement,
+    CGEventTapProxy, CGEventType, CallbackResult, EventField, KeyCode,
+};
+use tauri_plugin_global_shortcut::Code;
+
+use super::{Decision, Driver, InputGate, KeyEvent};
+
+const REPLAY_TAG: i64 = 0x4749_4d42;
+const LEFT_COMMAND_FLAG: u64 = 0x08;
+const RIGHT_COMMAND_FLAG: u64 = 0x10;
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    static kCFRunLoopDefaultMode: *const c_void;
+    fn CFRunLoopRunInMode(mode: *const c_void, seconds: f64, return_after_source: u8) -> i32;
+}
+
+pub(super) fn start(driver: Driver) {
+    std::thread::spawn(move || {
+        loop {
+            run(&driver);
+            driver.capability(
+            false,
+            Some("Allow Gimbal in Accessibility and Input Monitoring in System Settings to capture taps and holds.".into()),
+        );
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    });
+}
+
+fn code(key: u16) -> Option<Code> {
+    Some(match key {
+        KeyCode::RIGHT_COMMAND => Code::MetaRight,
+        KeyCode::TAB => Code::Tab,
+        KeyCode::SPACE => Code::Space,
+        KeyCode::F1 => Code::F1,
+        KeyCode::F2 => Code::F2,
+        KeyCode::F3 => Code::F3,
+        KeyCode::F4 => Code::F4,
+        KeyCode::F5 => Code::F5,
+        KeyCode::F6 => Code::F6,
+        KeyCode::F7 => Code::F7,
+        KeyCode::F8 => Code::F8,
+        KeyCode::F9 => Code::F9,
+        KeyCode::F10 => Code::F10,
+        KeyCode::F11 => Code::F11,
+        KeyCode::F12 => Code::F12,
+        _ => return None,
+    })
+}
+
+/// A FlagsChanged event has no up/down type. Use the side-specific device
+/// bits for the modifier pairs, since the ordinary Command flag stays set
+/// when one of two held Command keys is released.
+fn modifier_down(key: u16, flags: CGEventFlags) -> bool {
+    let flag = match key {
+        KeyCode::COMMAND => LEFT_COMMAND_FLAG,
+        KeyCode::RIGHT_COMMAND => RIGHT_COMMAND_FLAG,
+        KeyCode::SHIFT => 0x02,
+        KeyCode::RIGHT_SHIFT => 0x04,
+        KeyCode::OPTION => 0x20,
+        KeyCode::RIGHT_OPTION => 0x40,
+        KeyCode::CONTROL => 0x01,
+        KeyCode::RIGHT_CONTROL => 0x2000,
+        KeyCode::FUNCTION => CGEventFlags::CGEventFlagSecondaryFn.bits(),
+        // Caps Lock is a toggle. Do not treat it as a modifier held down.
+        _ => 0,
+    };
+    flags.bits() & flag != 0
+}
+
+fn modified(key: u16, flags: CGEventFlags) -> bool {
+    let others = CGEventFlags::CGEventFlagShift
+        | CGEventFlags::CGEventFlagControl
+        | CGEventFlags::CGEventFlagAlternate;
+    flags.intersects(others)
+        || if key == KeyCode::RIGHT_COMMAND {
+            flags.bits() & LEFT_COMMAND_FLAG != 0
+        } else {
+            flags.contains(CGEventFlags::CGEventFlagCommand)
+        }
+}
+
+fn replay(proxy: CGEventTapProxy, event: &CGEvent) {
+    event.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, REPLAY_TAG);
+    event.post_from_tap(proxy);
+}
+
+fn run(driver: &Driver) {
+    // Both closures run on this thread. No Quartz event crosses threads.
+    let gate = RefCell::new(InputGate::default());
+    let deferred = RefCell::new(None::<CGEvent>);
+    let disabled = Cell::new(false);
+    let _ = CGEventTap::with_enabled(
+        CGEventTapLocation::HID,
+        CGEventTapPlacement::HeadInsertEventTap,
+        CGEventTapOptions::Default,
+        vec![
+            CGEventType::KeyDown,
+            CGEventType::KeyUp,
+            CGEventType::FlagsChanged,
+        ],
+        |proxy, event_type, event| {
+            if matches!(
+                event_type,
+                CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
+            ) {
+                // Lost capture can strand a pending key in our own state.
+                // Recreate the tap and state instead of activating it later.
+                disabled.set(true);
+                return CallbackResult::Keep;
+            }
+            let flags = event.get_flags();
+            let key = event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) as u16;
+            let down = match event_type {
+                CGEventType::KeyDown => true,
+                CGEventType::FlagsChanged => modifier_down(key, flags),
+                _ => false,
+            };
+            // Do not let the hardware Fn key prevent an F-key trigger.
+            if key == KeyCode::FUNCTION {
+                return CallbackResult::Keep;
+            }
+            let response = driver.event(
+                &mut gate.borrow_mut(),
+                KeyEvent {
+                    key: u32::from(key),
+                    code: code(key),
+                    down,
+                    repeat: event.get_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT)
+                        != 0,
+                    injected: event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA)
+                        == REPLAY_TAG,
+                    modified: modified(key, flags),
+                },
+            );
+            driver.open(response.open);
+            match response.decision {
+                Decision::Pass => {
+                    deferred.borrow_mut().take();
+                    CallbackResult::Keep
+                }
+                Decision::Consume => {
+                    deferred.borrow_mut().take();
+                    CallbackResult::Drop
+                }
+                Decision::Defer => {
+                    *deferred.borrow_mut() = Some(event.clone());
+                    CallbackResult::Drop
+                }
+                Decision::Replay => {
+                    let press = deferred.borrow_mut().take();
+                    if let Some(press) = press {
+                        replay(proxy, &press);
+                    }
+                    replay(proxy, event);
+                    CallbackResult::Drop
+                }
+            }
+        },
+        || {
+            driver.capability(true, None);
+            while !disabled.get() {
+                // SAFETY: Quartz installed a live source on this thread's
+                // run loop. The global default mode is a CoreFoundation constant.
+                unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.008, 1) };
+                driver.tick(&mut gate.borrow_mut());
+            }
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_supported_keycodes_and_modifier_flags() {
+        assert_eq!(code(KeyCode::RIGHT_COMMAND), Some(Code::MetaRight));
+        assert_eq!(code(KeyCode::TAB), Some(Code::Tab));
+        assert_eq!(code(KeyCode::SPACE), Some(Code::Space));
+        assert_eq!(code(KeyCode::F12), Some(Code::F12));
+        assert_eq!(code(KeyCode::RETURN), None);
+
+        let right_cmd = CGEventFlags::from_bits_truncate(RIGHT_COMMAND_FLAG);
+        let left_cmd = CGEventFlags::from_bits_truncate(LEFT_COMMAND_FLAG);
+        assert!(modifier_down(KeyCode::RIGHT_COMMAND, right_cmd));
+        assert!(!modifier_down(KeyCode::RIGHT_COMMAND, left_cmd));
+        assert!(!modified(KeyCode::RIGHT_COMMAND, right_cmd));
+        assert!(modified(KeyCode::RIGHT_COMMAND, right_cmd | left_cmd));
+        assert!(modified(KeyCode::TAB, CGEventFlags::CGEventFlagShift));
+        assert!(!modified(KeyCode::TAB, CGEventFlags::empty()));
+    }
+}
