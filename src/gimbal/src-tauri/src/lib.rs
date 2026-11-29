@@ -1,5 +1,7 @@
 use serde::Serialize;
 
+mod update;
+
 /// The app's name and version, for the window footer.
 ///
 /// Mirrored by `AppInfo` in `src/app/api.ts`.
@@ -31,7 +33,15 @@ pub fn app_version(package: &tauri::PackageInfo) -> String {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![app_info])
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .manage(update::PendingUpdate::default())
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            update::fake_update,
+            update::check_update,
+            update::install_update,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Gimbal");
 }

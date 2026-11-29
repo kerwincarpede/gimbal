@@ -2,15 +2,29 @@ import "./App.css";
 import { useEffect, useState } from "react";
 import { appInfo, type AppInfo } from "./app/api";
 import GimbalMark from "./app/GimbalMark";
+import UpdatePrompt from "./app/UpdatePrompt";
+import { findUpdate, type AvailableUpdate } from "./app/updates";
 
 function App() {
   const [info, setInfo] = useState<AppInfo | null>(null);
+  const [update, setUpdate] = useState<AvailableUpdate | null>(null);
 
   useEffect(() => {
     appInfo()
       .then(setInfo)
       // Without the backend's answer the footer stays empty; nothing else depends on it.
       .catch(() => {});
+  }, []);
+
+  // Checked once at startup. findUpdate never rejects: a failed check offers nothing.
+  useEffect(() => {
+    let current = true;
+    void findUpdate().then((found) => {
+      if (current) setUpdate(found);
+    });
+    return () => {
+      current = false;
+    };
   }, []);
 
   return (
@@ -28,6 +42,7 @@ function App() {
           </span>
         )}
       </footer>
+      {update && <UpdatePrompt update={update} onClose={() => setUpdate(null)} />}
     </main>
   );
 }

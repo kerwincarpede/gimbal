@@ -41,6 +41,16 @@ This starts Vite on port 1420 and opens the Gimbal window. Frontend changes relo
 
 The window shows Gimbal's name and tagline, with its name and version in the footer from the `app_info` command. The frontend tests fake the backend with `mockCommands`, so no test needs the Rust side running.
 
+### Fake updates
+
+To see the update prompt without a newer release, set `GIMBAL_FAKE_UPDATE` in a debug build. `1` offers version 99.0.0; any other value is the version offered:
+
+```sh
+GIMBAL_FAKE_UPDATE=1 npm run tauri dev
+```
+
+Choosing **Install and restart** on a fake update only closes the prompt. Release builds ignore the variable.
+
 To build an installer for your platform:
 
 ```sh
@@ -80,7 +90,7 @@ On Windows, Tauri embeds the Common Controls 6 manifest only in the app, so the 
 
 ## CI
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every pull request except those that change only `docs/` or Markdown, and never publishes anything. Release builds call it through `workflow_call` with a `version` and a draft `release_id`.
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every pull request except those that change only `docs/` or Markdown, and never publishes anything. Release builds call it through `workflow_call` with a `version` and a draft `release_id` (see [Releases](#releases)); those builds are main's CI.
 
 | Job | Runs on | What it does |
 | --- | --- | --- |
@@ -108,3 +118,74 @@ To force packaging for any branch, open **Actions → CI → Run workflow** on G
 ```sh
 gh workflow run ci.yml --ref my-branch -f package=true
 ```
+
+## Releases
+
+Each non-docs push to `main`, such as a merged code pull request, is released as an Edge build: a [GitHub release](https://github.com/kerwincarpede/gimbal/releases) of that commit, marked as a pre-release and never as the latest release, with the installers attached (`.msi` and `-setup.exe` for Windows, an Apple silicon `_aarch64.dmg` for macOS, and `.AppImage`, `.deb` and `.rpm` for Linux). Edge builds are installed by hand. A Stable release is an Edge release promoted later, with the same installers (see [Promoting to Stable](#promoting-to-stable)), and installed copies offer only those.
+
+[`.github/workflows/release.yml`](../.github/workflows/release.yml) has three jobs:
+
+| Job | What it does |
+| --- | --- |
+| Version | Reserves the next version and opens a draft release for it |
+| CI | Runs `ci.yml` with that `version` and `release_id`: every check, and installers for all four platforms uploaded into the draft |
+| Publish release | Writes `latest.json`, attaches it, and publishes the draft as an Edge pre-release, which creates its tag |
+
+Only the short Version job runs one at a time (`queue: max`); two installer pipelines can run together. Every code merge keeps its release, even if a later one finishes first.
+
+To force a bump the commits would not give, or to retry a failed release, open **Actions → Release → Run workflow**, or from a terminal:
+
+```sh
+gh workflow run release.yml -f bump=minor  # force patch, minor or major
+gh run watch                               # follow it
+```
+
+A release runs only from `main`, and refuses a commit that is already released. The **Protect release tags** ruleset lets publishing a draft create a `v*` tag, but no one can update or delete one afterwards.
+
+### Versions
+
+Versions come from published `v*` tags and from drafts that reserve versions for builds still running. [`.github/scripts/release_version.py`](../.github/scripts/release_version.py) walks main's first-parent history from the nearest reservation, skipping docs-only commits, so each code merge takes its own version in commit order. The default `auto` bump takes the highest [Conventional Commits](https://www.conventionalcommits.org/) bump from the commit message and any commits it merges, including the subjects GitHub lists in a squash message:
+
+| Conventional Commit marker | Bump |
+| --- | --- |
+| `!` after the type, or a `BREAKING CHANGE:` footer | major |
+| `feat:` | minor |
+| anything else | patch |
+
+The first release, made while main has no `v*` tag or draft, takes the version in `src/gimbal/src-tauri/tauri.conf.json` (0.1.0), however many commits came before it. CI stamps the reserved version into `tauri.conf.json` before building, so no version field is bumped by hand.
+
+A failed run leaves a hidden draft that keeps its version. Retrying that commit with `auto` replaces the draft and keeps the version; other commits never take it. Each release is named by its version, for example `0.2.1` for the tag `v0.2.1`, and its notes open with a one-line **Edge build** paragraph.
+
+Before publishing, the workflow cleans up GitHub's generated **What's Changed** list: it removes Conventional Commits prefixes and skips `ci`, `docs`, `chore`, `build`, `refactor`, `style` and `test` entries. Releases are immutable once published, so every asset, `latest.json` included, is attached first.
+
+### Promoting to Stable
+
+[`.github/workflows/promote.yml`](../.github/workflows/promote.yml) makes an Edge release the latest release, which installed copies update to. Nothing is rebuilt. Run it from `main` with **Actions → Promote to Stable → Run workflow**, or:
+
+```sh
+gh workflow run promote.yml                  # the newest Edge release
+gh workflow run promote.yml -f version=0.2.1 # a chosen one
+```
+
+It runs in the `stable` environment, which only `main` may deploy to, and waits there until the owner approves it. [`.github/scripts/promote.py`](../.github/scripts/promote.py) picks the newest `v*` pre-release when no version is given, and refuses a draft or any version not newer than the current Stable release. [`.github/scripts/check_manifest.py`](../.github/scripts/check_manifest.py) checks that the release's `latest.json` has the right version and a signed HTTPS package for every platform. The workflow then drops the **Edge build** line from the notes and marks the release as the latest and no longer a pre-release.
+
+### Updates
+
+Installed copies update themselves with Tauri's [updater plugin](https://v2.tauri.app/plugin/updater/), driven from Rust (`src/gimbal/src-tauri/src/update.rs`): `check_update` reads the latest release's manifest, `https://github.com/kerwincarpede/gimbal/releases/latest/download/latest.json` (`plugins.updater.endpoints` in `tauri.conf.json`), and keeps the update it finds; `install_update` downloads and installs the package for the platform and installer type. The page (`src/gimbal/src/app/updates.ts`) checks once at startup. When there is a newer version, Gimbal shows **Gimbal \<version\> is ready. Install and restart?** with **Install and restart** and **Not now**. Install and restart then restarts Gimbal with `relaunch()` from the process plugin. Not now closes the prompt until the next launch. A failed check, including the 404 before the first Stable release, shows nothing.
+
+A release builds the update packages because CI turns on `bundle.createUpdaterArtifacts` when it stamps the version: the `.app.tar.gz` on macOS, and the installers themselves elsewhere, each with a `.sig`. The publish job writes `latest.json` from those signatures ([`.github/scripts/updater_manifest.py`](../.github/scripts/updater_manifest.py)) and refuses to publish a release that is missing macOS, Linux or Windows.
+
+### Signing
+
+Releases run in the `release` environment, which only `main` may deploy to. Its secrets:
+
+| Secret | What it is |
+| --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | The updater key. The updater accepts only packages signed with it; its public half is `plugins.updater.pubkey` in `tauri.conf.json` |
+| `MACOS_CERTIFICATE`, `MACOS_CERTIFICATE_PASSWORD` | The "Gimbal Self-Signed Code Signing" certificate, a base64 `.p12`, and its password |
+
+Pull request builds get neither, so they make no update packages and sign the macOS app ad-hoc.
+
+macOS remembers permissions and keychain access by an app's signature. An ad-hoc signature is tied to one exact build, so every update would look like a new app; the certificate gives every release the same identity. Tauri's own `APPLE_CERTIFICATE` import accepts only Apple-issued certificates, so CI imports this one into a temporary keychain itself, hands its name to Tauri as `APPLE_SIGNING_IDENTITY`, and fails the build if the signature is not tied to it. An `APPLE_SIGNING_IDENTITY` secret (a paid certificate) would take precedence. The certificate was made once with [`.github/scripts/make_macos_signing_cert.sh`](../.github/scripts/make_macos_signing_cert.sh), valid for 20 years; the script passes `-legacy` to `openssl pkcs12` only when that openssl supports it, since macOS reads only the older encryption.
+
+**Never regenerate either one.** A new updater key strands every installed copy, which then has to be updated by hand; a new certificate makes macOS treat Gimbal as a new app. The owner keeps the backups in `~/.gimbal-signing/`: `updater.key`, `updater.key.pub` and `updater.password` for the updater key, and `gimbal-signing.p12`, `gimbal-signing.password` and `cert.pem` for the certificate.
