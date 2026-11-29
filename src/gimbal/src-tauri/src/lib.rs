@@ -1,6 +1,11 @@
 use serde::Serialize;
+use tauri::Manager;
 
+pub mod background;
+pub mod leader;
+pub mod runtime;
 mod update;
+pub mod workspace;
 
 /// The app's name and version, for the window footer.
 ///
@@ -33,17 +38,59 @@ pub fn app_version(package: &tauri::PackageInfo) -> String {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // First, so a second launch reopens the running copy and exits.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            background::on_second_launch(app, &args);
+        }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(leader::shortcut::on_shortcut)
+                .build(),
+        )
         .manage(update::PendingUpdate::default())
+        .manage(leader::LeaderState::default())
+        .manage(background::BackgroundState::default())
+        .setup(|app| {
+            let paths = app.path();
+            app.manage(runtime::RuntimeState::open(
+                paths.app_config_dir()?,
+                paths.app_data_dir()?,
+            ));
+            runtime::start_watch(app.handle());
+            background::start(app.handle());
+            leader::start(app.handle());
+            let args: Vec<String> = std::env::args().collect();
+            background::on_first_launch(app.handle(), &args);
+            Ok(())
+        })
+        .on_window_event(background::on_window_event)
         .invoke_handler(tauri::generate_handler![
             app_info,
             update::fake_update,
             update::check_update,
             update::install_update,
+            runtime::runtime_request,
+            leader::leader_request,
+            workspace::workspace_request,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Gimbal");
+        .build(tauri::generate_context!())
+        .expect("error while building Gimbal")
+        .run(|app, event| {
+            // Clicking the Dock icon reopens the main window on macOS.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                background::reopen(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }
 
 #[cfg(test)]

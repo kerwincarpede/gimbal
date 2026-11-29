@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "overlay",
+  "description": "Capability for the leader overlay: it only listens for activation and sends leader requests",
+  "windows": ["overlay"],
+  "permissions": [
+    "core:default"
+  ]
+}

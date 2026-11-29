@@ -58,6 +58,42 @@ cd src/gimbal
 npm run tauri build
 ```
 
+## Shared runtime and feature ownership
+
+Leader menus and workspace profiles share one runtime, so its contracts change only together with their TypeScript mirrors.
+
+| Contract | Rust | TypeScript |
+| --- | --- | --- |
+| Actions: a target per platform (`unavailable`, app, folder, URL, command) | `src-tauri/src/runtime/action.rs` | `src/runtime/types.ts` |
+| Configuration store: one versioned `gimbal.json` with a namespace per feature | `src-tauri/src/runtime/config.rs` | `ConfigSnapshot` in `src/runtime/types.ts` |
+| Command trust, kept outside the configuration folder | `src-tauri/src/runtime/trust.rs` | `isTrusted` and `setTrust` requests |
+| Executor: runs stored actions off the main thread | `src-tauri/src/runtime/executor.rs` | `RunOutcome` |
+| Per-platform target editor | | `src/runtime/TargetEditor.tsx` |
+
+- **Actions.** App targets use a macOS bundle ID, a Windows executable path or AUMID, or a Linux desktop-entry ID. URLs are kept byte for byte, so `raycast://` deeplinks keep their encoded arguments; handing a URL over does not mean its target finished. Commands are an argument list or a shell script, with a working folder, environment, timeout (up to 1 hour) and output limit (up to 1 MiB).
+- **Configuration.** Saves are atomic and serialised, and each names the revision it was based on, so an edit made outside Gimbal is reported as a conflict. The last file that loaded cleanly is kept as `gimbal.last-good.json` and opened when `gimbal.json` is broken. Moving the folder, importing and exporting always cover every namespace. `runtime::watch` watches the folder (not the file, since saves replace it by rename), ignores Gimbal's own saves by revision, and emits `runtime://config-changed` with `{ revision }`; import and a new folder emit it too, and the leader registers the root shortcut again on it. The main window also checks the revision when it regains focus, for folders where notifications are missed.
+- **Trust.** `trusted-commands.json` in the app data folder holds each trusted command's fingerprint. Editing a command or importing it needs trust again, and the executor refuses untrusted commands whatever the page sends.
+- **Requests.** The page calls three commands, registered once in `lib.rs`: `runtime_request`, `leader_request` and `workspace_request`. Each takes a `request` tagged by `kind`. A feature adds an operation as a variant of its own request enum (`RuntimeRequest`, `LeaderRequest`, `WorkspaceRequest`) and its TypeScript mirror and result map in its `api.ts`; `src/test/mockCommands.ts` picks them up without changes.
+- **Ownership.** `src/runtime/` and `src-tauri/src/runtime/` are shared. `src/leader/`, `src-tauri/src/leader/` and the `leader` namespace belong to the leader track; `src/workspace/`, `src-tauri/src/workspace/` and the `workspace` namespace to the workspace track. A new namespace is added to `NAMESPACES` in `config.rs`.
+- **Leader input.** Menus open through the root shortcut the user chooses (none until then), using the global-shortcut plugin; the overlay window then takes the keys and closes when it loses focus. On Wayland the shortcut is also bound through the GlobalShortcuts portal (`leader::portal`), in a new session each time the root shortcut changes; where that fails, a desktop shortcut running `gimbal --leader` opens the menu through the single-instance plugin. `leader::input::InputGate` is the synchronous pass, consume or replay decision native hooks call, and it releases every key it swallowed when a menu is cancelled or Gimbal quits. `leader::input::start` runs once from `leader::start`; the native backends are not written yet, so `nativeInput` reports false everywhere.
+- **Background.** Closing the main window hides it. The tray or menu-bar icon offers **Open Gimbal** and **Quit Gimbal**; without a tray, launching Gimbal again (the single-instance plugin) or clicking the Dock icon reopens it. On Linux, Settings counts a tray as present only when a StatusNotifierWatcher is on the session bus or an XEmbed system tray is running, since the icon is created either way. **Start at login** uses the autostart plugin and is off by default.
+
+### Dependencies
+
+| Dependency | Why |
+| --- | --- |
+| `tauri` features `tray-icon`, `image-png` | The tray or menu-bar icon |
+| `tauri-plugin-dialog`, XDG portal backend | Folder and file pickers for the configuration folder, import and export. On Linux the pickers come from the desktop portal (`xdg-desktop-portal`), which GNOME and KDE provide |
+| `tauri-plugin-global-shortcut` | The root leader shortcut |
+| `tauri-plugin-autostart` | Opt-in **Start at login** |
+| `tauri-plugin-single-instance` | A second launch reopens the running copy |
+| `notify-debouncer-mini` | Watches the configuration folder |
+| `core-graphics` (macOS), `windows` (Windows), `x11rb` with `xtest` (Linux) | Native key interception backends; each reuses a version tauri already locks |
+| `ashpd` 0.13 and `futures-util` (Linux) | The Wayland GlobalShortcuts portal; 0.13 reuses tauri's zbus 5 |
+| `tempfile` (dev) | Temporary folders for the configuration tests |
+
+All are called from Rust, so the page needs no plugin permissions; the overlay window has its own capability, `capabilities/overlay.json`. On Linux the tray needs `libayatana-appindicator3`, already in the prerequisites above.
+
 ## Checks
 
 Run these before you push. CI runs the same ones. From the repository root, test the CI scripts:

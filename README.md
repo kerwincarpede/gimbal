@@ -19,7 +19,9 @@ Switch between work, personal, and project-focused environments with a single ke
 
 ## Install
 
-Gimbal is in early development: the app opens a placeholder window while workspace features are built.
+Gimbal is in early development. Today it offers leader menus: choose a shortcut, build menus of keys, and press the shortcut anywhere to open an application, folder or URL (including `raycast://` links) or run a command. Each action can have a different target on macOS, Windows and Linux. Commands run only after you choose **Trust this command**, and importing a configuration never trusts or runs anything. Workspace profiles are still being built.
+
+Closing the window keeps Gimbal running in the tray or menu bar; choose **Quit Gimbal** there or in **Settings** to quit. Where there is no tray, open Gimbal again to bring the window back. **Start at login** is off until you turn it on.
 
 Download the installer for your platform from the [latest release](https://github.com/kerwincarpede/gimbal/releases/latest): `.msi` or `-setup.exe` for Windows, `_aarch64.dmg` for macOS (Apple silicon only), and `.AppImage`, `.deb` or `.rpm` for Linux. The installers are not signed with a paid certificate, so Windows SmartScreen and macOS Gatekeeper warn on first launch.
 

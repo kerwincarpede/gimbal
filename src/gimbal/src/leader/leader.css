@@ -1,0 +1,72 @@
+.overlay {
+  display: grid;
+  gap: 0.5rem;
+  min-height: 100vh;
+  align-content: start;
+  padding: 1rem;
+  background: var(--float);
+  color: var(--on-float);
+  outline: none;
+}
+
+.overlay-crumbs {
+  font-weight: 600;
+}
+
+.overlay-feedback {
+  margin: 0;
+  color: var(--on-float);
+  opacity: 0.8;
+}
+
+.overlay-help {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.menu-editor {
+  display: grid;
+  gap: 0.75rem;
+}
+
+/* Rows wrap, so nothing runs past the edge at the 480px minimum width. */
+.menu-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.menu-item-form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+/* Only the Key and Label fields; the target editor keeps its own layout. */
+.menu-item-form .item-field {
+  display: grid;
+  gap: 0.25rem;
+  justify-items: start;
+}
+
+.menu-item-form .item-field > input:not(.key) {
+  width: 100%;
+}
+
+/* Wrapped item rows stay visibly apart at narrow widths. */
+.menu-items {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.menu-item-form input.key {
+  width: 3rem;
+  text-align: center;
+}

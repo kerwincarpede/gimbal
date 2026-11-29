@@ -20,13 +20,53 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The in-app updater, which installs Stable releases.
 tauri-plugin-updater = "2"
 # Restarts Gimbal once an update is installed.
 tauri-plugin-process = "2"
+# Folder and file pickers for the configuration folder, import and export.
+# The XDG portal backend on Linux: the default GTK 3 backend pins an older
+# gtk-rs than tauri, which would downgrade tauri.
+tauri-plugin-dialog = { version = "2", default-features = false, features = ["xdg-portal"] }
+# The root leader shortcut.
+tauri-plugin-global-shortcut = "2"
+# Opt-in Start at login.
+tauri-plugin-autostart = "2"
+# A second launch reopens the running copy, the reopen route without a tray.
+tauri-plugin-single-instance = "2"
+# Watches the configuration folder for edits made outside Gimbal.
+notify-debouncer-mini = "0.8"
+
+# Native key interception for leader triggers, one backend per platform.
+# Each reuses a crate tauri already locks, so the lockfile only gains
+# features. Declared here so leader features need no package edits.
+[target.'cfg(target_os = "macos")'.dependencies]
+# CGEventTap: pass, drop or replace each key event.
+core-graphics = "0.25"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# WH_KEYBOARD_LL and SendInput.
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Threading",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# X11 key grabs and XTest replay; connects only when DISPLAY is set.
+x11rb = { version = "0.13", features = ["xtest"] }
+# The Wayland GlobalShortcuts portal; 0.13 reuses the zbus 5 tauri locks.
+ashpd = { version = "0.13", default-features = false, features = ["tokio", "global_shortcuts"] }
+# Reads the portal's activation stream.
+futures-util = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
