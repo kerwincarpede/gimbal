@@ -1,6 +1,6 @@
 //! Workspace's part of the shared configuration document.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -9,7 +9,7 @@ use crate::runtime::{action::Action, config::ConfigStore};
 const NAMESPACE: &str = "workspace";
 
 /// Mirrors `Profile` in `src/workspace/api.ts`.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Profile {
     pub id: String,
     pub name: String,
@@ -31,10 +31,11 @@ pub(super) struct WorkspaceSnapshot {
     pub(super) revision: String,
     pub(super) recovered_from: Option<String>,
     pub(super) config: WorkspaceConfig,
+    pub(super) profile_errors: BTreeMap<String, String>,
 }
 
 impl WorkspaceConfig {
-    fn validate(&self) -> Result<(), String> {
+    fn validate_structure(&self) -> Result<(), String> {
         let mut ids = HashSet::new();
         let mut names = HashSet::new();
         for profile in &self.profiles {
@@ -48,15 +49,35 @@ impl WorkspaceConfig {
             if profile.id.trim().is_empty() || !ids.insert(&profile.id) {
                 return Err("Each profile needs a unique ID.".into());
             }
-            let mut item_ids = HashSet::new();
-            for item in &profile.items {
-                if !item_ids.insert(&item.id) {
-                    return Err(format!("Each item in {name} needs a unique ID."));
-                }
-                item.validate().map_err(|error| error.to_string())?;
-            }
         }
         Ok(())
+    }
+}
+
+impl Profile {
+    fn validate_items(&self) -> Result<(), String> {
+        let mut ids = HashSet::new();
+        for item in &self.items {
+            if !ids.insert(&item.id) {
+                return Err(format!("Each item in {} needs a unique ID.", self.name));
+            }
+            item.validate().map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+impl WorkspaceConfig {
+    fn profile_errors(&self) -> BTreeMap<String, String> {
+        self.profiles
+            .iter()
+            .filter_map(|profile| {
+                profile
+                    .validate_items()
+                    .err()
+                    .map(|error| (profile.id.clone(), error))
+            })
+            .collect()
     }
 }
 
@@ -72,12 +93,14 @@ pub(super) fn load(store: &ConfigStore) -> Result<WorkspaceSnapshot, String> {
         .map_err(|error| format!("Workspace profiles could not be read. {error}"))?
         .unwrap_or_default();
     // IDs must resolve to a single stored profile and render as stable keys.
-    config.validate()?;
+    config.validate_structure()?;
+    let profile_errors = config.profile_errors();
     Ok(WorkspaceSnapshot {
         folder: snapshot.folder,
         revision: snapshot.revision,
         recovered_from: snapshot.recovered_from,
         config,
+        profile_errors,
     })
 }
 
@@ -92,7 +115,20 @@ pub(super) fn save(
             "The configuration folder changed. Reload workspace profiles before saving.".into(),
         );
     }
-    config.validate()?;
+    config.validate_structure()?;
+    let profile_errors = config.profile_errors();
+    if !profile_errors.is_empty() {
+        // Preserve unchanged damaged profiles so each can be repaired or removed
+        // independently, without accepting new invalid actions from the page.
+        let previous = load(store)?.config;
+        for profile in &config.profiles {
+            if let Some(error) = profile_errors.get(&profile.id)
+                && !previous.profiles.contains(profile)
+            {
+                return Err(error.clone());
+            }
+        }
+    }
     let value = serde_json::to_value(&config).map_err(|error| error.to_string())?;
     let revision = store
         .save_namespace(NAMESPACE, value, based_on)
@@ -102,6 +138,7 @@ pub(super) fn save(
         revision,
         recovered_from: None,
         config,
+        profile_errors,
     })
 }
 
@@ -182,20 +219,52 @@ mod tests {
     }
 
     #[test]
+    fn invalid_items_can_be_repaired_without_hiding_other_profiles() {
+        let home = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(home.path());
+        let mut imported = config();
+        let mut broken = imported.profiles[0].clone();
+        broken.id = "broken".into();
+        broken.name = "Broken".into();
+        broken.items[0].targets.linux = Target::Url {
+            url: "example.com".into(),
+        };
+        imported.profiles.push(broken);
+        store
+            .save_namespace(NAMESPACE, serde_json::to_value(imported).unwrap(), "none")
+            .unwrap();
+        let mut loaded = load(&store).unwrap();
+        assert!(!loaded.profile_errors.contains_key("work"));
+        assert!(loaded.profile_errors.contains_key("broken"));
+        loaded.config.profiles[0].name = "Renamed".into();
+        let mut saved = save(&store, loaded.config, loaded.folder, &loaded.revision).unwrap();
+        assert!(saved.profile_errors.contains_key("broken"));
+        saved.config.profiles[1].items[0].targets.linux = Target::Url {
+            url: "https://example.com".into(),
+        };
+        let repaired = save(&store, saved.config, saved.folder, &saved.revision).unwrap();
+        assert!(repaired.profile_errors.is_empty());
+    }
+
+    #[test]
     fn profile_names_and_ids_are_unique_and_items_are_valid() {
         let mut next = config();
         let mut duplicate = next.profiles[0].clone();
         duplicate.id = "elsewhere".into();
         duplicate.name = " work ".into();
         next.profiles.push(duplicate);
-        assert!(next.validate().unwrap_err().contains("already exists"));
+        assert!(
+            next.validate_structure()
+                .unwrap_err()
+                .contains("already exists")
+        );
         next.profiles[1].name = "Personal".into();
         next.profiles[1].id = "work".into();
-        assert!(next.validate().unwrap_err().contains("unique ID"));
+        assert!(next.validate_structure().unwrap_err().contains("unique ID"));
         next.profiles.pop();
         next.profiles[0].items[0].targets.linux = Target::Url {
             url: "example.com".into(),
         };
-        assert!(next.validate().is_err());
+        assert!(next.profiles[0].validate_items().is_err());
     }
 }

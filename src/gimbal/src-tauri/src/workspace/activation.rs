@@ -336,6 +336,75 @@ mod tests {
     }
 
     #[test]
+    fn trusted_commands_run_once_through_failure_and_cancellation() {
+        let temp = tempfile::tempdir().unwrap();
+        let platform = Platform::current();
+        let mut trust = TrustStore::load(temp.path());
+        let mut trusted_item = |label: &str, log: &str, code: u32| {
+            let exit = if platform == Platform::Windows {
+                format!(" & exit /b {code}")
+            } else {
+                format!("; exit {code}")
+            };
+            let command = CommandSpec {
+                mode: CommandMode::Shell {
+                    script: format!("echo ran>>{log}{exit}"),
+                },
+                cwd: Some(temp.path().display().to_string()),
+                env: vec![],
+                timeout_ms: 5000,
+                max_output_bytes: 1024,
+            };
+            trust.set(&command, true).unwrap();
+            let mut item = action(label, Target::Unavailable);
+            let target = Target::Command { command };
+            match platform {
+                Platform::Windows => item.targets.windows = target,
+                Platform::Macos => item.targets.macos = target,
+                Platform::Linux => item.targets.linux = target,
+            }
+            item
+        };
+        let profile = Profile {
+            items: vec![
+                trusted_item("Fail", "failed.log", 7),
+                trusted_item("Complete", "complete.log", 0),
+                trusted_item("Skip", "skipped.log", 0),
+            ],
+            ..profile()
+        };
+        let activations = Activations::default();
+        let first = activations.start(&profile).unwrap();
+        activations.execute(profile, |item| {
+            let outcome = execute_action(
+                item,
+                platform,
+                &trust,
+                &FakeLauncher::default(),
+                |_| false,
+                &mut Vec::new(),
+            );
+            if item.label == "Complete" {
+                activations.cancel(first.id);
+            }
+            outcome
+        });
+
+        let progress = activations.current().unwrap();
+        assert_eq!(progress.state, ActivationState::Cancelled);
+        assert!(
+            matches!(&progress.items[0].result, ItemResult::Failed { reason } if reason.contains("code 7"))
+        );
+        assert_eq!(progress.items[1].result, ItemResult::Completed);
+        assert_eq!(progress.items[2].result, ItemResult::Cancelled);
+        for log in ["failed.log", "complete.log"] {
+            let contents = std::fs::read_to_string(temp.path().join(log)).unwrap();
+            assert_eq!(contents.lines().map(str::trim).collect::<Vec<_>>(), ["ran"]);
+        }
+        assert!(!temp.path().join("skipped.log").exists());
+    }
+
+    #[test]
     fn activation_reports_failures_and_continues_without_retrying() {
         let temp = tempfile::tempdir().unwrap();
         let missing = temp.path().join("missing");

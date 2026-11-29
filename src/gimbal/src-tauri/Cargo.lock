@@ -1325,6 +1325,7 @@ dependencies = [
  "ashpd",
  "core-graphics",
  "futures-util",
+ "gio",
  "notify-debouncer-mini",
  "objc2",
  "objc2-app-kit",

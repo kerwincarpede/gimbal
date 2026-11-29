@@ -19,6 +19,7 @@ export interface WorkspaceSnapshot {
   revision: string;
   recoveredFrom: string | null;
   config: WorkspaceConfig;
+  profileErrors: Record<string, string>;
 }
 
 /** Mirrors `ActivationState` in src-tauri/src/workspace/activation.rs. */

@@ -18,7 +18,7 @@ function backend(handlers: CommandHandlers = {}) {
       throw new Error(`unexpected ${request.kind}`);
     },
     workspace_request: ({ request }) => {
-      if (request.kind === "load") return { folder: "/config", revision: "none", recoveredFrom: null, config: { profiles: [] } };
+      if (request.kind === "load") return { folder: "/config", revision: "none", recoveredFrom: null, config: { profiles: [] }, profileErrors: {} };
       if (request.kind === "activation") return null;
       throw new Error(`unexpected ${request.kind}`);
     },

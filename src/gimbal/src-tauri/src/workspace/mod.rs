@@ -10,10 +10,15 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
-use crate::runtime::{RuntimeState, action::Platform, announce_change, executor::SystemLauncher};
+use crate::runtime::{
+    RuntimeState, action::Platform, announce_change, config::ConfigStore, executor::SystemLauncher,
+};
 
-use activation::{Activations, execute_action};
+use activation::{Activations, ItemResult, execute_action};
 use profiles::WorkspaceConfig;
+
+const MOVED: &str =
+    "The configuration folder changed. Reload workspace profiles before continuing.";
 
 static ACTIVATIONS: LazyLock<Activations> = LazyLock::new(Activations::default);
 
@@ -55,8 +60,10 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
     match request {
         WorkspaceRequest::Status => Ok(json!({ "profiles": true })),
         WorkspaceRequest::Load => {
-            let store = app.state::<RuntimeState>().store();
-            let snapshot = blocking(move || profiles::load(&store)).await?;
+            let handle = app.clone();
+            let snapshot =
+                blocking(move || profiles::load(&handle.state::<RuntimeState>().store())).await?;
+            ensure_folder(&app.state::<RuntimeState>().store(), &snapshot.folder)?;
             Ok(json!(snapshot))
         }
         WorkspaceRequest::Activate {
@@ -64,29 +71,49 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
             folder,
             based_on,
         } => {
-            let store = app.state::<RuntimeState>().store();
-            let snapshot = blocking(move || profiles::load(&store)).await?;
-            if snapshot.folder != folder || snapshot.revision != based_on {
-                return Err(
-                    "The configuration changed. Reload the profiles before activating.".into(),
-                );
-            }
-            let profile = snapshot
-                .config
-                .profiles
-                .into_iter()
-                .find(|profile| profile.id == profile_id)
-                .ok_or("This workspace profile could not be found.")?;
+            let handle = app.clone();
+            let requested_folder = folder.clone();
+            let profile = blocking(move || {
+                in_current_folder(
+                    || handle.state::<RuntimeState>().store(),
+                    &folder,
+                    |store| {
+                        let snapshot = profiles::load(store)?;
+                        if snapshot.revision != based_on {
+                            return Err(
+                                "The configuration changed. Reload the profiles before activating."
+                                    .into(),
+                            );
+                        }
+                        if let Some(error) = snapshot.profile_errors.get(&profile_id) {
+                            return Err(error.clone());
+                        }
+                        snapshot
+                            .config
+                            .profiles
+                            .into_iter()
+                            .find(|profile| profile.id == profile_id)
+                            .ok_or_else(|| "This workspace profile could not be found.".into())
+                    },
+                )
+            })
+            .await?;
+            ensure_folder(&app.state::<RuntimeState>().store(), &requested_folder)?;
             let progress = ACTIVATIONS.start(&profile)?;
-            // Keep the job alive if the page reloads, and fetch command trust
-            // just before each item runs, since it can change during activation.
+            // Keep the job alive if the page reloads, and check the folder and
+            // command trust before handing off each item.
             drop(tauri::async_runtime::spawn_blocking(move || {
                 let mut requested_apps = Vec::new();
                 ACTIVATIONS.execute(profile, |item| {
+                    let state = app.state::<RuntimeState>();
+                    let trust = state.trust();
+                    if let Err(reason) = ensure_folder(&state.store(), &requested_folder) {
+                        return ItemResult::Failed { reason };
+                    }
                     execute_action(
                         item,
                         Platform::current(),
-                        &app.state::<RuntimeState>().trust(),
+                        &trust,
                         &SystemLauncher,
                         apps::is_running,
                         &mut requested_apps,
@@ -102,13 +129,40 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
             folder,
             based_on,
         } => {
-            let store = app.state::<RuntimeState>().store();
-            let snapshot =
-                blocking(move || profiles::save(&store, config, folder, &based_on)).await?;
+            let handle = app.clone();
+            let snapshot = blocking(move || {
+                in_current_folder(
+                    || handle.state::<RuntimeState>().store(),
+                    &folder,
+                    |store| profiles::save(store, config, folder.clone(), &based_on),
+                )
+            })
+            .await?;
+            ensure_folder(&app.state::<RuntimeState>().store(), &snapshot.folder)?;
             announce_change(&app, &snapshot.revision);
             Ok(json!(snapshot))
         }
     }
+}
+
+fn ensure_folder(store: &ConfigStore, folder: &str) -> Result<(), String> {
+    if store.folder().to_string_lossy() == folder {
+        Ok(())
+    } else {
+        Err(MOVED.into())
+    }
+}
+
+fn in_current_folder<T>(
+    current_store: impl Fn() -> ConfigStore,
+    folder: &str,
+    work: impl FnOnce(&ConfigStore) -> Result<T, String>,
+) -> Result<T, String> {
+    let store = current_store();
+    ensure_folder(&store, folder)?;
+    let result = work(&store);
+    ensure_folder(&current_store(), folder)?;
+    result
 }
 
 async fn blocking<T: Send + 'static>(
@@ -117,4 +171,32 @@ async fn blocking<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[test]
+    fn a_folder_switch_during_work_invalidates_the_result() {
+        let current = Cell::new("original");
+        let result = in_current_folder(
+            || ConfigStore::new(current.get()),
+            "original",
+            |store| {
+                assert_eq!(store.folder().to_str(), Some("original"));
+                current.set("moved");
+                Ok(())
+            },
+        );
+        assert_eq!(result, Err(MOVED.into()));
+        let result = in_current_folder(
+            || ConfigStore::new(current.get()),
+            "original",
+            |_| panic!("work in an abandoned folder must not start"),
+        );
+        assert_eq!(result, Err::<(), _>(MOVED.into()));
+    }
 }

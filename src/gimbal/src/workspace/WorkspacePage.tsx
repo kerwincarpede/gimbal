@@ -23,20 +23,24 @@ export default function WorkspacePage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const activation = useActivation();
-  const loadSequence = useRef(0);
+  const latestLoad = useRef<Promise<WorkspaceSnapshot | undefined> | undefined>(undefined);
 
-  const reload = useCallback(async () => {
-    const load = ++loadSequence.current;
-    try {
-      const next = await workspace({ kind: "load" });
-      if (load !== loadSequence.current) return;
-      setSnapshot(next);
-      setError(null);
-    } catch (reason) {
-      if (load !== loadSequence.current) return;
-      setSnapshot(null);
-      setError(String(reason));
-    }
+  const reload = useCallback(() => {
+    const result: Promise<WorkspaceSnapshot | undefined> = workspace({ kind: "load" }).then(
+      (next) => {
+        if (latestLoad.current !== result) return latestLoad.current;
+        setSnapshot(next);
+        setError(null);
+        return next;
+      },
+      (reason: unknown) => {
+        if (latestLoad.current !== result) return latestLoad.current;
+        setSnapshot(null);
+        setError(String(reason));
+      },
+    );
+    latestLoad.current = result;
+    return result;
   }, []);
 
   useEffect(() => {
@@ -44,13 +48,15 @@ export default function WorkspacePage() {
     void runtime({ kind: "platform" }).then((next) => {
       if (active) setPlatform(next);
     }).catch(() => {});
-    void reload();
+    void Promise.resolve().then(() => {
+      if (active) void reload();
+    });
     const stop = listen(CONFIG_CHANGED_EVENT, () => void reload());
     const focus = () => void reload();
     window.addEventListener("focus", focus);
     return () => {
       active = false;
-      loadSequence.current += 1;
+      latestLoad.current = undefined;
       window.removeEventListener("focus", focus);
       void stop.then((unlisten) => unlisten()).catch(() => {});
     };
@@ -62,12 +68,14 @@ export default function WorkspacePage() {
     setError(null);
     try {
       const saved = await workspace({ kind: "save", config, folder: base.folder, basedOn: base.revision });
-      // An announcement from another configuration change can race this reply.
+      const current = await reload();
+      if (current?.folder !== saved.folder || current.revision !== saved.revision) {
+        setError("The active configuration changed before the save could be confirmed.");
+        return;
+      }
       setEdit(null);
       setDeleting(null);
       setMessage(feedback);
-      setSnapshot(saved);
-      await reload();
     } catch (reason) {
       await reload();
       setError(String(reason));
@@ -101,15 +109,19 @@ export default function WorkspacePage() {
       {!snapshot && !error && <p>Loading profiles…</p>}
       {snapshot?.recoveredFrom && <p role="status">Opened workspace profiles from the last good configuration.</p>}
       <ul className="workspace-list">
-        {profiles.map((profile) => (
-          <li key={profile.id} className="workspace-card workspace-row">
+        {profiles.map((profile) => {
+          const profileError = snapshot && Object.prototype.hasOwnProperty.call(snapshot.profileErrors, profile.id)
+            ? snapshot.profileErrors[profile.id]
+            : null;
+          return <li key={profile.id} className="workspace-card workspace-row">
             <div>
               <h3>{profile.name}</h3>
+              {profileError && <p className="field-problem">{profileError}</p>}
               {!profile.items.length && <p className="workspace-item-status">No items</p>}
             </div>
             <div className="workspace-row">
               <button type="button" className="cta" aria-label={`Activate ${profile.name}`}
-                disabled={!profile.items.length || activation.active || !!edit || !!deleting || saving} onClick={() => {
+                disabled={!!profileError || !profile.items.length || activation.active || !!edit || !!deleting || saving} onClick={() => {
                   if (snapshot) void activation.activate(profile.id, snapshot);
                 }}>Activate</button>
               <button type="button" aria-label={`Edit ${profile.name}`} disabled={!!edit || !!deleting || saving} onClick={() => {
@@ -119,8 +131,8 @@ export default function WorkspacePage() {
                 if (snapshot) setDeleting({ base: snapshot, profile });
               }}>Delete</button>
             </div>
-          </li>
-        ))}
+          </li>;
+        })}
       </ul>
       {stale && <p role="alert">The configuration changed while you were editing. Cancel and reopen the profile to work from the latest copy.</p>}
       {edit && (

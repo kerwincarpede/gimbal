@@ -20,6 +20,7 @@ const initial = (...profiles: Profile[]): WorkspaceSnapshot => ({
   folder: "/config",
   revision: "r1",
   recoveredFrom: null,
+  profileErrors: {},
   config: { profiles },
 });
 
@@ -74,7 +75,7 @@ describe("WorkspacePage", () => {
     change("Folder", "C:\\project");
     fireEvent.click(button("Save profile"));
     expect(await screen.findByRole("heading", { name: "Work" })).toBeInTheDocument();
-    expect(calls.find(({ payload }) => (payload?.request as { kind?: string })?.kind === "save")?.payload).toMatchObject({
+    expect(calls.find(({ payload }) => (payload && "request" in payload ? (payload.request as WorkspaceRequest).kind : undefined) === "save")?.payload).toMatchObject({
       request: {
         folder: "/config", basedOn: "r1", config: { profiles: [{
           name: "Work",
@@ -135,6 +136,37 @@ describe("WorkspacePage", () => {
     expect(screen.getByText("No profiles yet.")).toBeInTheDocument();
   });
 
+  it("keeps an edit when the save reply arrives after the folder switches", async () => {
+    const { replace } = backend(initial(work), ({ request }) => {
+      if (request.kind !== "save") return undefined;
+      replace({ ...initial(), folder: "/other" });
+      return { ...initial(...request.config.profiles), revision: "saved" };
+    });
+    render(<WorkspacePage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Work" }));
+    change("Profile name", "Keep this draft");
+    fireEvent.click(button("Save profile"));
+    expect(await screen.findByText("The active configuration changed before the save could be confirmed.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Profile name")).toHaveValue("Keep this draft");
+    expect(screen.queryByText("Profile saved.")).toBeNull();
+  });
+
+  it("leaves other profiles usable and lets the user remove an invalid profile", async () => {
+    const broken = { ...work, id: "broken", name: "Broken" };
+    backend({ ...initial(work, broken), profileErrors: { broken: "Enter a URL with a scheme." } });
+    render(<WorkspacePage />);
+    expect(await screen.findByText("Enter a URL with a scheme.")).toBeInTheDocument();
+    expect(button("Activate Work")).toBeEnabled();
+    expect(button("Activate Broken")).toBeDisabled();
+    fireEvent.click(button("Edit Broken"));
+    expect(screen.getByLabelText("Profile name")).toHaveValue("Broken");
+    fireEvent.click(button("Cancel editing"));
+    fireEvent.click(button("Delete Broken"));
+    fireEvent.click(button("Delete profile"));
+    expect(await screen.findByText("Profile deleted.")).toBeInTheDocument();
+    expect(button("Activate Work")).toBeEnabled();
+  });
+
   it("shows a save conflict that occurred before the window saw the outside change", async () => {
     backend(initial(work), ({ request }) => {
       if (request.kind === "save") throw new Error("The configuration changed outside Gimbal.");
@@ -190,7 +222,7 @@ describe("WorkspacePage", () => {
     expect(await within(region).findByText("Activation finished with issues.")).toBeInTheDocument();
     expect(within(region).getByText("Already running")).toBeInTheDocument();
     expect(within(region).getByText("Trust this command.")).toBeInTheDocument();
-    const activations = calls.filter(({ payload }) => (payload?.request as { kind?: string })?.kind === "activate");
+    const activations = calls.filter(({ payload }) => (payload && "request" in payload ? (payload.request as WorkspaceRequest).kind : undefined) === "activate");
     expect(activations).toEqual([{
       cmd: "workspace_request",
       payload: { request: { kind: "activate", profileId: "work", folder: "/config", basedOn: "r1" } },
