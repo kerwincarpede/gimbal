@@ -155,23 +155,30 @@ impl Keyboard {
         Ok(sequence)
     }
 
-    // Replay the unrelated edge to the focused client, then keep listening
-    // for the consumed leader's release. The server grab closes the gap so
-    // no other client's request can interrupt the transfer.
-    fn pass_while_held(&self, time: u32) -> Result<()> {
+    fn take_keyboard(&self, time: u32) -> Result<()> {
+        let status = self
+            .connection
+            .grab_keyboard(false, self.root, time, GrabMode::ASYNC, GrabMode::ASYNC)?
+            .reply()?
+            .status;
+        if status != GrabStatus::SUCCESS {
+            return Err("Could not transfer the X11 keyboard grab.".into());
+        }
+        Ok(())
+    }
+
+    // Reset the swallowed key in the server while the keyboard still
+    // routes to us. That stops repeat and makes the later physical release
+    // redundant. Release the grab before presenting the menu so selecting
+    // an action goes directly to the focused overlay.
+    fn finish_hold(&self, key: u8) -> Result<u64> {
         let conn = &self.connection;
         conn.grab_server()?.check()?;
         let result = (|| {
-            conn.allow_events(Allow::REPLAY_KEYBOARD, time)?.check()?;
-            let status = conn
-                .grab_keyboard(false, self.root, time, GrabMode::ASYNC, GrabMode::SYNC)?
-                .reply()?
-                .status;
-            if status != GrabStatus::SUCCESS {
-                return Err("Could not keep the X11 keyboard grab until key release.".into());
-            }
-            conn.allow_events(Allow::SYNC_KEYBOARD, time)?.check()?;
-            Ok(())
+            self.take_keyboard(CURRENT_TIME)?;
+            let release = self.fake(key, false);
+            conn.ungrab_keyboard(CURRENT_TIME)?.check()?;
+            release
         })();
         conn.ungrab_server()?.check()?;
         result
@@ -183,6 +190,7 @@ impl Keyboard {
         original: u8,
         event: KeyPressEvent,
         down: bool,
+        keep_original: bool,
     ) -> Result<Vec<(u64, u8)>> {
         let conn = &self.connection;
         conn.grab_server()?.check()?;
@@ -193,18 +201,7 @@ impl Keyboard {
                 // would ignore another press. Reset both inside an explicit
                 // grab before replay. The later physical releases then
                 // balance the replayed presses in the focused client.
-                let result = conn
-                    .grab_keyboard(
-                        false,
-                        self.root,
-                        event.time,
-                        GrabMode::ASYNC,
-                        GrabMode::ASYNC,
-                    )?
-                    .reply()?;
-                if result.status != GrabStatus::SUCCESS {
-                    return Err("Could not transfer the X11 keyboard grab.".into());
-                }
+                self.take_keyboard(event.time)?;
                 ignored.push((self.fake(event.detail, false)?, event.detail));
                 ignored.push((self.fake(original, false)?, original));
             }
@@ -214,7 +211,9 @@ impl Keyboard {
                 self.ungrab(key)?;
             }
             conn.ungrab_keyboard(CURRENT_TIME)?.check()?;
-            self.fake(original, true)?;
+            if keep_original {
+                self.fake(original, true)?;
+            }
             self.fake(event.detail, down)?;
             for &key in grabbed {
                 self.grab(key)?;
@@ -232,7 +231,6 @@ fn run(driver: &Driver) -> Result<()> {
     let mut gate = InputGate::default();
     let mut original: Option<u8> = None;
     let mut version = None;
-    let mut retained_grab = false;
     let mut ignored = Vec::<(u64, u8)>::new();
     loop {
         while let Some((event, sequence)) = keyboard.connection.poll_for_event_with_sequence()? {
@@ -255,7 +253,7 @@ fn run(driver: &Driver) -> Result<()> {
                 continue;
             }
             let code = keyboard.keys.get(&event.detail).copied();
-            let response = driver.event(
+            let (response, generation) = driver.event(
                 &mut gate,
                 KeyEvent {
                     key: u32::from(event.detail),
@@ -277,19 +275,19 @@ fn run(driver: &Driver) -> Result<()> {
                     if original == Some(event.detail) && !down {
                         original = None;
                     }
-                    if retained_grab && gate.swallowed.is_empty() {
-                        keyboard.connection.ungrab_keyboard(event.time)?;
-                        gate.down.clear();
-                        retained_grab = false;
-                    } else {
-                        keyboard
-                            .connection
-                            .allow_events(Allow::SYNC_KEYBOARD, event.time)?;
-                    }
+                    keyboard
+                        .connection
+                        .allow_events(Allow::SYNC_KEYBOARD, event.time)?;
                 }
+                // SendEvent ignores grabs. A synthetic edge explicitly sent
+                // to our grab window is unrelated to the frozen physical queue.
+                Decision::Pass if event.response_type & 0x80 != 0 => {}
                 Decision::Pass if !gate.swallowed.is_empty() => {
-                    keyboard.pass_while_held(event.time)?;
-                    retained_grab = true;
+                    if let Some(first) = original.take() {
+                        ignored.extend(keyboard.replay(&grabbed, first, event, down, false)?);
+                        gate.swallowed.remove(&u32::from(first));
+                        gate.down.clear();
+                    }
                 }
                 Decision::Pass => {
                     original = None;
@@ -300,15 +298,22 @@ fn run(driver: &Driver) -> Result<()> {
                 }
                 Decision::Replay => {
                     if let Some(first) = original.take() {
-                        ignored.extend(keyboard.replay(&grabbed, first, event, down)?);
+                        ignored.extend(keyboard.replay(&grabbed, first, event, down, true)?);
                     }
                     gate.down.clear();
                 }
             }
             keyboard.connection.flush()?;
-            driver.open(response.open);
+            driver.open(response.open, generation);
         }
-        driver.tick(&mut gate);
+        let (path, generation) = driver.expire(&mut gate);
+        if let Some(key) = original.filter(|&key| gate.swallowed.contains(&u32::from(key))) {
+            ignored.push((keyboard.finish_hold(key)?, key));
+            gate.swallowed.remove(&u32::from(key));
+            gate.down.clear();
+            original = None;
+        }
+        driver.open(path, generation);
         let rules = lock(&driver.input.rules);
         if version != Some(rules.version) {
             version = Some(rules.version);

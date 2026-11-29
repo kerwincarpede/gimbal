@@ -94,10 +94,6 @@ fn load_config<R: Runtime>(app: &AppHandle<R>) -> Result<Activation, String> {
 
 /// Opens the root menu, including for desktop shortcuts and tray actions.
 pub fn activate<R: Runtime>(app: &AppHandle<R>) {
-    activate_path(app, &[]);
-}
-
-fn activate_path<R: Runtime>(app: &AppHandle<R>, path: &[String]) {
     let state = app.state::<LeaderState>();
     let bindings = lock(&state.bindings);
     if bindings.recording.is_some() {
@@ -106,8 +102,8 @@ fn activate_path<R: Runtime>(app: &AppHandle<R>, path: &[String]) {
     let live = bindings.live.clone();
     drop(bindings);
     if let Some(live) = live {
-        present_menu(app, live, path);
-    } else if path.is_empty() {
+        present_menu(app, live, &[]);
+    } else {
         // A desktop shortcut can be the first launch, before startup has
         // loaded the configuration on the blocking worker.
         let app = app.clone();
@@ -119,11 +115,42 @@ fn activate_path<R: Runtime>(app: &AppHandle<R>, path: &[String]) {
     }
 }
 
+impl LeaderState {
+    fn with_committed_bindings<T>(&self, select: impl FnOnce(&Bindings) -> Option<T>) -> Option<T> {
+        // A registration update can be waiting on the main thread or hook.
+        // Drop activations during the update instead of blocking either one.
+        let _update = self.update.try_lock().ok()?;
+        let bindings = lock(&self.bindings);
+        if bindings.recording.is_some() {
+            return None;
+        }
+        select(&bindings)
+    }
+}
+
+fn activate_native<R: Runtime>(app: &AppHandle<R>, path: &[String], generation: u64) {
+    let state = app.state::<LeaderState>();
+    let live = state.with_committed_bindings(|bindings| {
+        // An OS edge may have queued this callback just before a swap or
+        // rollback. Its path belongs only to the native generation it saw.
+        bindings
+            .live
+            .as_ref()
+            .filter(|_| state.native.is_current(generation))
+            .cloned()
+    });
+    if let Some(live) = live {
+        present_menu(app, live, path);
+    }
+}
+
 fn activate_shortcut<R: Runtime>(app: &AppHandle<R>, id: u32) {
     let state = app.state::<LeaderState>();
-    let path = lock(&state.bindings).targets.get(&id).cloned();
-    if let Some(path) = path {
-        activate_path(app, &path);
+    let activation = state.with_committed_bindings(|bindings| {
+        Some((bindings.live.clone()?, bindings.targets.get(&id)?.clone()))
+    });
+    if let Some((live, path)) = activation {
+        present_menu(app, live, &path);
     }
 }
 
@@ -609,6 +636,28 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn triggers_only_see_committed_activation_bindings() {
+        let state = LeaderState::default();
+        let snapshot = |revision: &str| Activation {
+            config: LeaderConfig::default(),
+            revision: revision.to_string(),
+            path: Vec::new(),
+        };
+        lock(&state.bindings).live = Some(snapshot("old"));
+        let current = || {
+            state.with_committed_bindings(|bindings| Some(bindings.live.as_ref()?.revision.clone()))
+        };
+        assert_eq!(current().as_deref(), Some("old"));
+        {
+            let _update = lock(&state.update);
+            assert_eq!(current(), None);
+            lock(&state.bindings).live = Some(snapshot("saved"));
+            assert_eq!(current(), None);
+        }
+        assert_eq!(current().as_deref(), Some("saved"));
+    }
 
     #[test]
     fn requests_parse_from_the_page() {

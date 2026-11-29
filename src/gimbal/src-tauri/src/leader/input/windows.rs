@@ -59,8 +59,9 @@ fn run(driver: &Driver) -> windows::core::Result<()> {
         let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(callback), Some(HINSTANCE(module.0)), 0)?;
         let timer = SetTimer(None, 0, 8, None);
         if timer == 0 {
+            let error = windows::core::Error::from_thread();
             let _ = UnhookWindowsHookEx(hook);
-            return Err(windows::core::Error::from_win32());
+            return Err(error);
         }
         driver.capability(true, None);
         let mut msg = MSG::default();
@@ -70,7 +71,7 @@ fn run(driver: &Driver) -> windows::core::Result<()> {
                 break if status == 0 {
                     Ok(())
                 } else {
-                    Err(windows::core::Error::from_win32())
+                    Err(windows::core::Error::from_thread())
                 };
             }
             if msg.message == WM_TIMER {
@@ -154,7 +155,7 @@ unsafe extern "system" fn callback(action: i32, message: WPARAM, details: LPARAM
             if event.flags.contains(LLKHF_INJECTED) || event.dwExtraInfo == REPLAY_TAG {
                 return None;
             }
-            let response = hook.driver.event(
+            let (response, generation) = hook.driver.event(
                 &mut hook.gate,
                 KeyEvent {
                     key: (event.scanCode << 9)
@@ -167,7 +168,7 @@ unsafe extern "system" fn callback(action: i32, message: WPARAM, details: LPARAM
                     modified: modified(),
                 },
             );
-            hook.driver.open(response.open);
+            hook.driver.open(response.open, generation);
             let deferred = hook
                 .gate
                 .update_deferred(response.decision, &mut hook.deferred, || event);

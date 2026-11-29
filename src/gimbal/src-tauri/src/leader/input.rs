@@ -16,7 +16,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_global_shortcut::Code;
 
 use super::model::{LeaderTrigger, TriggerMode, native_code};
-use super::{LeaderState, TRIGGER_STATUS_EVENT, activate_path, lock};
+use super::{LeaderState, TRIGGER_STATUS_EVENT, activate_native, lock};
 
 /// The kind of desktop session determines the available capture route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +82,10 @@ pub(super) struct Capability {
 impl NativeInput {
     pub(super) fn capability(&self) -> Capability {
         lock(&self.capability).clone()
+    }
+
+    pub(super) fn is_current(&self, generation: u64) -> bool {
+        lock(&self.rules).cancelled == generation
     }
 
     pub(super) fn triggers(&self) -> Vec<LeaderTrigger> {
@@ -150,7 +154,7 @@ impl NativeInput {
 #[derive(Clone)]
 struct Driver {
     input: NativeInput,
-    activate: Arc<dyn Fn(Vec<String>) + Send + Sync>,
+    activate: Arc<dyn Fn(Vec<String>, u64) + Send + Sync>,
     notify: Arc<dyn Fn() + Send + Sync>,
 }
 
@@ -171,7 +175,7 @@ impl Driver {
         }
     }
 
-    fn event(&self, gate: &mut InputGate, event: KeyEvent) -> Response {
+    fn event(&self, gate: &mut InputGate, event: KeyEvent) -> (Response, u64) {
         let rules = lock(&self.input.rules);
         gate.sync_cancel(rules.cancelled);
         let binding = if rules.paused || rules.menu_open {
@@ -179,17 +183,24 @@ impl Driver {
         } else {
             event.code.and_then(|code| rules.bindings.get(&code))
         };
-        gate.decide(event, binding, Instant::now())
+        (gate.decide(event, binding, Instant::now()), rules.cancelled)
     }
 
+    fn expire(&self, gate: &mut InputGate) -> (Option<Vec<String>>, u64) {
+        let generation = lock(&self.input.rules).cancelled;
+        gate.sync_cancel(generation);
+        (gate.expire(Instant::now()), generation)
+    }
+
+    #[cfg(any(test, target_os = "macos", target_os = "windows"))]
     fn tick(&self, gate: &mut InputGate) {
-        gate.sync_cancel(lock(&self.input.rules).cancelled);
-        self.open(gate.expire(Instant::now()));
+        let (path, generation) = self.expire(gate);
+        self.open(path, generation);
     }
 
-    fn open(&self, path: Option<Vec<String>>) {
+    fn open(&self, path: Option<Vec<String>>, generation: u64) {
         if let Some(path) = path {
-            (self.activate)(path);
+            (self.activate)(path, generation);
         }
     }
 }
@@ -202,9 +213,10 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
     let on_change = app.clone();
     let driver = Driver {
         input,
-        activate: Arc::new(move |path| {
+        activate: Arc::new(move |path, generation| {
             let app = on_activate.clone();
-            let _ = on_activate.run_on_main_thread(move || activate_path(&app, &path));
+            let _ =
+                on_activate.run_on_main_thread(move || activate_native(&app, &path, generation));
         }),
         notify: Arc::new(move || {
             let _ = on_change.emit(TRIGGER_STATUS_EVENT, ());
@@ -672,7 +684,7 @@ mod tests {
             input: input.clone(),
             activate: {
                 let activated = activated.clone();
-                Arc::new(move |path| lock(&activated).push(path))
+                Arc::new(move |path, _| lock(&activated).push(path))
             },
             notify: {
                 let notifications = notifications.clone();
@@ -708,18 +720,18 @@ mod tests {
         ]);
         let mut gate = InputGate::default();
         assert_eq!(
-            driver.event(&mut gate, key(0, true)).decision,
+            driver.event(&mut gate, key(0, true)).0.decision,
             Decision::Defer
         );
 
         // Pausing for recording cancels pending key and stops capturing new presses.
         input.pause(true);
         assert_eq!(
-            driver.event(&mut gate, key(0, false)).decision,
+            driver.event(&mut gate, key(0, false)).0.decision,
             Decision::Consume
         );
         assert_eq!(
-            driver.event(&mut gate, key(0, true)).decision,
+            driver.event(&mut gate, key(0, true)).0.decision,
             Decision::Pass
         );
         driver.event(&mut gate, key(0, false));
@@ -727,22 +739,24 @@ mod tests {
         // Unpausing restores tap capture; opening the menu suspends it again.
         input.pause(false);
         assert_eq!(
-            driver.event(&mut gate, key(0, true)).decision,
+            driver.event(&mut gate, key(0, true)).0.decision,
             Decision::Defer
         );
-        let up = driver.event(&mut gate, key(0, false));
-        driver.open(up.open);
+        let (up, generation) = driver.event(&mut gate, key(0, false));
+        assert!(input.is_current(generation));
+        driver.open(up.open, generation);
         assert_eq!(*lock(&activated), vec![vec!["w".to_string()]]);
 
         input.menu(true);
+        assert!(!input.is_current(generation));
         assert_eq!(
-            driver.event(&mut gate, key(0, true)).decision,
+            driver.event(&mut gate, key(0, true)).0.decision,
             Decision::Pass
         );
         input.menu(false);
         driver.tick(&mut gate);
         assert_eq!(
-            driver.event(&mut gate, key(0, true)).decision,
+            driver.event(&mut gate, key(0, true)).0.decision,
             Decision::Defer
         );
     }

@@ -131,7 +131,7 @@ fn run(driver: &Driver) {
             {
                 return CallbackResult::Keep;
             }
-            let response = driver.event(
+            let (response, generation) = driver.event(
                 &mut gate.borrow_mut(),
                 KeyEvent {
                     key: u32::from(key),
@@ -143,7 +143,7 @@ fn run(driver: &Driver) {
                     modified: modified(key, flags),
                 },
             );
-            driver.open(response.open);
+            driver.open(response.open, generation);
             let press = gate.borrow().update_deferred(
                 response.decision,
                 &mut deferred.borrow_mut(),
