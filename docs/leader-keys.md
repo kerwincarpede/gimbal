@@ -1,93 +1,103 @@
 # Leader keys
 
-Gimbal lets you open the root menu or any submenu from the keyboard, then step through nested menus with single keys. Everything is configured in the main window without editing JSON.
+A leader is one key plus a menu of its own. Press the leader anywhere, then single keys walk its menu to open an app, folder or website, run a trusted command, or launch a workspace. You can have as many leaders as you like, for example tapping `Right ⌘` for apps and links and holding `Tab` for workspaces.
 
-## Leader triggers
+Everything is set up in **Leader Cuts** in the toolbar. The toolbar's **Leaders** status shows each leader's key with a live dot, which turns amber when the leader needs attention; click a key to open that leader.
 
-Open **Leader triggers** in the main window and choose **Add trigger** (or pick one of the suggested shortcuts if no trigger is configured yet).
+## The Leader Cuts page
 
-Each trigger has four settings:
+- **Leaders**, top left: one row per leader with its key, name, how it opens and how many items it has, such as "Tap · 14 items" or "Hold 0.3 s · empty". **Add leader** adds one.
+- **Keyboard map**, top right: the current menu level on a keyboard. Keys that do something are filled in their type's colour (the legend names them) with their label; free keys are dashed. The bottom row holds the keys every menu keeps, `esc` (Close), `⌫` (Back) and `?` (Hints), then every leader's own key; click another leader's key to switch to it.
+  - Click a filled key to select it. Click a dashed key to choose what it does and add it there.
+  - Double-click a menu key, or choose **Open menu**, to go into it; `⌫` or a breadcrumb goes back up.
+- **Menu tree**, bottom left: the whole menu with full labels. The first row, **How it opens**, selects the leader's own settings. Drag a handle to reorder an item, or drop it on a menu to move it inside; the arrow keys on a handle move it up and down. A key used twice in one menu turns both keycaps red and says so beside them.
+- **Inspector**, bottom right: the selected leader or item.
 
-- **Record a key** (or **Record again**): pauses active leader captures so you can press the key or shortcut you want. Press `Escape` to stop recording without changing the key.
-- **Activation**:
-  - **Shortcut**: registers a global keyboard shortcut such as `Control+Alt+Space`. Works alongside normal typing and on desktops where tap/hold capture is unavailable.
-  - **Tap**: opens the menu when you press and release a supported key (`Tab`, `Space`, `F1`–`F12`, or `Right Command` on macOS) on its own. Pressing another key while holding it replays the chord normally (for example, `Right Command` combinations on macOS).
-  - **Hold**: opens the menu once you hold a supported key past **Hold threshold (ms)** (300 ms by default, adjustable from 1 ms to 5000 ms). A short press below the threshold delivers the original key on release, and normal modifier combinations such as `Shift+Tab` pass straight through.
-- **Opens**: chooses whether the trigger opens **Root** or a specific nested submenu.
+The tree, the map and the inspector always show the same selection.
 
-Gimbal checks triggers before you **Save** and reports duplicate keys (including equivalent modifier spellings), reserved navigation keys (`Escape`, `Backspace`, `?`), out-of-range hold thresholds, and triggers pointing at a missing menu.
+### Saving
 
-### Hold behaviour and safety
+Leader Cuts changes stay unsaved until you save them. A save bar slides up with **Discard** and **Save**, and says what blocks saving, such as two leaders on one key or a menu item without a label. If the configuration changes outside Gimbal while you have changes, saving is blocked and the bar offers **Reload**.
 
-- Holding a key past the threshold activates the assigned menu once and suppresses key auto-repeats and the matching release, so the trigger key does not leak into the focused application.
-- Because a hold key cannot be told apart from a short press until you release it or reach the threshold, short taps are delivered on release.
-- Gimbal guards its own replayed keys against reactivation. Cancelling or closing a menu releases capture without leaving keys stuck down.
+## A leader's settings
+
+Select **How it opens** in the tree:
+
+- **Leader name**.
+- **The key:** click the large keycap (or **Change key**) and press the key you want; `Esc` stops recording without changing it. Recording pauses every leader until you finish.
+- **How it opens:**
+  - **Tap:** press and release the key on its own. Used with other keys, it types as normal. Works with `Tab`, `Space`, `F1`–`F12`, and `Right ⌘` on macOS.
+  - **Hold:** hold the key to open the menu. A short press still types it. **Hold for** sets how long, from 0.1 s to 1 s (0.3 s at first).
+  - **Shortcut:** a key combination, such as `Ctrl+Alt+Space`. Works on every desktop, including Wayland.
+- **Try it** opens the overlay for this leader, once it is saved.
+- **Key hints in this menu:** **After a pause** (with **Show after**, 0.5 s to 5 s, 2 s at first), **Always** or **Never**.
+- **Remove leader** asks you to confirm. Your only leader can't be removed.
+
+Gimbal refuses two leaders on the same key (including different spellings of the same shortcut) and the keys every menu keeps (`Escape`, `Backspace`, `?`). A leader without a key yet is kept, but no key opens it until you record one.
+
+### An empty leader
+
+A new or empty leader asks **What should it do?** with cards that fill a starter menu in one click:
+
+- **Workspaces:** one key per workspace that launches it, such as `c` for Client work, and `Shift` with the same key (`C`) to rearrange the workspaces that have a layout. A leader still called "Leader 2" is renamed after the card.
+- **Projects:** a menu for one project with keys to open its folder, open it in an editor and start its dev server. Fill in the folder, the app and the command, then save.
+- **Links:** a few web bookmarks, and a `raycast://` link on macOS.
+
+## Menu items
+
+Select an item to edit it:
+
+- **Key:** click the keycap, then press a letter, number or symbol.
+- **Label.**
+- **Does:** **Open app**, **Open folder**, **Open website**, **Run command**, **Launch workspace**, **Rearrange windows** or **Open menu**, with the matching fields. These are the same pickers and trust controls as [workspaces](workspaces.md#what-each-thing-opens), for this computer first; **Also on…** sets the same key up on the other platforms.
+- The item's full key path, such as `Right ⌘` `a` `t`, and **Delete**.
+
+Each action has its own target per platform, so one key can open an app on macOS and a website on Windows. A key with nothing set up here does nothing on this computer.
+
+### Workspace keys
+
+**Launch workspace** opens a saved workspace's items and restores its layout, as **Launch** does. **Rearrange windows** moves windows that are already open into its layout and launches nothing; the picker marks workspaces with no layout. The key stores only the workspace's ID, so renaming the workspace keeps it working, and a removed workspace is flagged in the menu and blocks saving until you choose another.
+
+When you choose a workspace key, the overlay closes before anything launches, so focus goes back to the window you were in. Progress, **Cancel** and each item's result show in **Workspaces**, exactly as for a launch started there. Only one launch or rearrange runs at a time.
+
+## The overlay
+
+When a leader fires, the overlay opens at once. Its header names the leader and the path, such as `Main › Apps`, with the key that opened it.
+
+- Press a key for a menu to go into it, or for an action to run it: the row flashes and the overlay closes.
+- `?` shows the options; `Backspace` goes up a level, or closes the overlay at the top; `Escape` closes it and gives focus back to the app you were in.
+- An unknown key shakes the overlay gently and says "Nothing on x"; you keep your place.
+- Key hints follow the leader's own setting: **After a pause** shows the options once you stop typing for the set time, and each key restarts the wait.
+- A refusal, such as an untrusted command, shows while the overlay is still open. A failure that comes back after it closed, such as a workspace that only partly opened, reopens it with the reason. That report only shows the result: keys never run anything from it, `Escape` closes it, and it closes by itself if you move to another window.
 
 ## Platform capabilities
 
-| Platform | Default trigger | Tap and hold capture | Fallback when capture is unavailable |
-| --- | --- | --- | --- |
-| macOS | `Right Command` (**Tap**) | Supported for `Right Command`, `Tab`, `Space` and `F1`–`F12` via a Quartz event tap. Allow Gimbal in **Accessibility** and **Input Monitoring** in System Settings. | Choose **Shortcut** to register a global shortcut instead. |
-| Windows | None until you choose | Supported for `Tab`, `Space` and `F1`–`F12` via a low-level keyboard hook. Note that elevated (administrator) windows may ignore replayed keys. | Choose **Shortcut** to register a global shortcut instead. |
-| Linux (X11) | None until you choose | Supported for `Tab`, `Space` and `F1`–`F12` via passive root-window grabs (requires the XTest extension and XKB detectable auto-repeat). | If another desktop binding already claims the key, Gimbal reports the conflict so you can pick another key or choose **Shortcut**. |
-| Linux (Wayland) | None until you choose | Not supported: Wayland compositors do not allow arbitrary tap or hold key capture. **Tap** and **Hold** are disabled and Gimbal offers a configurable **Shortcut** instead. | Gimbal registers **Shortcut** triggers through the XDG GlobalShortcuts portal (approve them in your desktop prompt and manage them in desktop keyboard settings). If your desktop has no shortcuts portal or declines a shortcut, add a desktop shortcut that runs `gimbal --leader` to open the root menu. |
+| Platform | Tap and Hold | When they aren't available |
+| --- | --- | --- |
+| macOS | `Right ⌘`, `Tab`, `Space` and `F1`–`F12`, through a Quartz event tap. Allow Gimbal in **Accessibility** and **Input Monitoring**; **Settings → Permissions** opens them. | Choose **Shortcut**. |
+| Windows | `Tab`, `Space` and `F1`–`F12`, through a low-level keyboard hook. Administrator windows may ignore keys Gimbal passes back. | Choose **Shortcut**. |
+| Linux (X11) | `Tab`, `Space` and `F1`–`F12`, through passive root-window grabs (needs the XTest extension and XKB detectable auto-repeat). | If another desktop binding already claims the key, Gimbal reports the conflict; pick another key or choose **Shortcut**. |
+| Linux (Wayland) | Not available: Wayland doesn't let apps watch for a tapped or held key, so **Tap** and **Hold** are disabled. | Shortcuts are registered through the desktop's GlobalShortcuts portal; approve them in your desktop's prompt and manage them in its keyboard settings. Without a portal, add a desktop shortcut that runs `gimbal --leader` to open your first leader. |
 
-If you import a configuration containing a **Tap** or **Hold** trigger (or a macOS `Right Command` trigger) onto a desktop that cannot capture it, Gimbal keeps the entry intact and prompts you to switch **Activation** to **Shortcut** for that desktop.
+On macOS a new configuration starts with one leader, **Main**, on a tap of `Right ⌘`. Elsewhere there is no leader until you add one, or choose one in first-run setup.
 
-On X11, the core keyboard stream marks events sent with SendEvent but cannot
-identify outside XTest events as synthetic. Desktop automation that uses
-XTest can activate a configured trigger.
+A **Tap** or **Hold** leader imported onto a desktop that can't capture it is kept as it is, and its settings say to choose **Shortcut** there.
 
-## Navigating the menu
+On X11, the core keyboard stream marks events sent with SendEvent but can't identify outside XTest events as synthetic, so desktop automation that uses XTest can activate a leader.
 
-When a leader trigger fires, Gimbal opens the overlay immediately and shows the current menu path (for example, `Leader › Work`).
+### Hold behaviour and safety
 
-- Press a key assigned to a submenu to enter it, or a key assigned to an action to run it.
-- Press `?` to show the options at the current level (unless **Show options** is set to **Never**).
-- Press `Backspace` to go up one level, or to close the overlay from the root menu.
-- Press `Escape` to cancel and return focus to the previous application.
-- Pressing an unassigned key shows feedback and keeps your place in the current menu.
+- Holding a key past its time opens the menu once and swallows the key's auto-repeats and release, so the key doesn't leak into the app you're in.
+- A hold key can't be told apart from a short press until you release it or reach the time, so short presses are delivered on release.
+- Gimbal guards its own replayed keys against reopening the menu. Closing a menu releases every key it held, so none are left stuck down.
 
-Under **Show options**, choose **After a pause** (with **Pause (ms)** defaulting to 2000 ms; each key press resets the timer without resetting your path), **Always**, or **Never**.
+## Configurations from older versions
 
-## Editing menus and portable actions
-
-Use the menu editor to organise nested menus without editing JSON:
-
-- Choose **Add action**, **Add workspace action** or **Add menu** to add an entry with the next free key.
-- Select an entry to change its **Key** and **Label**, reorder it with **↑** and **↓**, **Duplicate** it (creating fresh action IDs), **Delete** it, or **Move to** another submenu (moving or renaming a submenu updates any triggers pointing at it; deleting a submenu is blocked while a trigger still points to it).
-- Choose **Preview** to test key navigation in place. Preview never executes actions.
-
-Each action has a target per platform (**macOS**, **Windows**, **Linux**) under **Targets**:
-
-- **Application**: macOS bundle ID, Windows executable path or App User Model ID, or Linux desktop entry ID.
-- **Folder**: opens the folder in the system file manager.
-- **URL**: opens a web link or custom URI scheme unchanged.
-- **Command**: runs an argument list or shell script asynchronously off the main thread with optional working folder, environment variables (`NAME=value` per line), timeout (up to 1 hour) and output limit (up to 1 MiB).
-- **Not available**: marks the action as unavailable on that platform without breaking other platforms.
-
-### Workspace actions
-
-A workspace action starts a saved [workspace profile](workspaces.md) from the menu. Choose **Add workspace action**, pick the profile under **Workspace profile**, and choose what happens under **When chosen**:
-
-- **Activate the profile**: the same as **Activate** on the workspace page. Gimbal opens or reuses the profile's items and restores its layout.
-- **Restore its layout only**: the same as **Restore layout**. Gimbal moves windows that are already open and launches nothing. The picker marks profiles with no display layout as **(no layout)**, and **Save** stays disabled until you choose one with a layout or switch to **Activate the profile**. A profile with a layout only for another platform can be saved, but restoring it on this computer is refused, and the editor says so.
-
-The action stores only the profile's ID, so renaming the profile keeps it working. The label follows the profile you pick until you change it.
-
-When you choose the action, the overlay closes before anything launches, so focus goes back to the window you were in. Progress, **Cancel activation** and item-level results show in the workspace section of the main window, exactly as for an activation started there. Only one activation or restore runs at a time: choosing the action while one is running shows **A workspace profile is already activating.** in the overlay and starts nothing.
-
-If an item fails, is unavailable on this platform or is skipped after cancellation, or the layout is only partly restored or cannot be restored here (on Wayland without a compositor command, for example), the overlay opens again, centred, with a summary, however quickly the run ends. A window that was not found during a restore is reported as not placed, with the reason. The summary only shows the result. Keys typed into it never run or open anything, `Escape` closes it, and it closes by itself if you move to another window. Open the menu again with a trigger to choose another action. A profile that was deleted, damaged or replaced by an import is never swapped for another one. The overlay says it was removed, and the menu editor flags the action and disables **Save** until you choose another profile.
-
-### Raycast commands
-
-On an action target, choose **Use Raycast deeplink** to configure a `raycast://` command. Paste the full deeplink copied from Raycast, including any encoded `arguments` query parameter. Gimbal hands the URL to the system byte for byte so Raycast keeps its encoded arguments and shows its own confirmation; handing off a URL does not prove the target command completed.
+A configuration saved before Leader Cuts had one menu and several triggers. Gimbal reads it as several leaders: each trigger becomes a leader with the same key. A trigger that opened the whole menu keeps the whole menu and is called **Main**; a trigger that opened a submenu gets a copy of that submenu, named after it. Every leader keeps the old hint setting. Nothing changes on disk until you save.
 
 ## Configuration safety and command trust
 
-Settings at the bottom of the window use Gimbal's shared configuration store across all features:
-
-- **Atomic saves and recovery**: saves write atomically and keep the last clean file as `gimbal.last-good.json`, which Gimbal opens automatically if `gimbal.json` cannot be read.
-- **External-edit protection**: Gimbal watches the configuration folder and checks the file revision on save and window focus. If the file changes outside Gimbal, **Save** is disabled and you can choose **Reload**.
-- **Folder, import and export**: use **Choose folder…** to relocate the configuration folder, **Import…** to replace the configuration from a JSON file, and **Export…** to save a copy. Save pending edits before importing or changing folders.
-- **Command trust**: commands never run until you tick **Trust this command**. Trust fingerprints are stored in Gimbal's app data folder outside the configuration folder, so importing a configuration never executes or trusts commands automatically, and editing a command requires trusting it again.
+- **Atomic saves and recovery:** saves are atomic, and Gimbal keeps the last clean file as `gimbal.last-good.json` and opens it if `gimbal.json` can't be read.
+- **Outside edits:** Gimbal watches the configuration folder and checks the file when you save and when the window comes back to the front.
+- **Folder, import and export:** **Settings → Configuration** has **Change…**, **Show in Finder** (or File Explorer, or Files), **Import…** and **Export…**. Save or discard Leader Cuts changes before importing or changing the folder.
+- **Command trust:** commands never run until you switch on **Trust this command**. Trust lives in Gimbal's app data folder, outside the configuration folder, so importing never trusts or runs a command, and editing a command needs trust again.
