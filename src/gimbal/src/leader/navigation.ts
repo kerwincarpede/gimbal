@@ -34,6 +34,14 @@ export function breadcrumbs(items: MenuItem[], path: string[]): string[] {
   return labels;
 }
 
+/** Keys that only modify another key, such as Shift while typing `?`. */
+const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "OS", "Super", "Hyper", "Fn"]);
+
+/** Whether `key` only modifies another key, so a menu should ignore it. */
+export function isModifierKey(key: string): boolean {
+  return MODIFIER_KEYS.has(key);
+}
+
 /** What pressing `key` at `path` does. Never runs anything itself. */
 export function step(items: MenuItem[], path: string[], key: string): Step {
   if (key === "Escape") return { kind: "cancel" };

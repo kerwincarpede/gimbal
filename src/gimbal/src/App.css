@@ -181,9 +181,22 @@ body {
   color: var(--bg);
 }
 
-.update-actions button:disabled {
+.update-actions button:disabled,
+button.cta:disabled {
   cursor: default;
-  opacity: 0.6;
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text-faint);
+}
+
+/* Long text wraps inside the column; a command never breaks mid-token. */
+.leader-page p {
+  overflow-wrap: anywhere;
+}
+
+.leader-page code {
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 
 button,
@@ -221,9 +234,22 @@ button.cta {
   color: var(--on-accent);
 }
 
-button:disabled {
+button:disabled,
+button.cta:disabled {
   cursor: default;
-  opacity: 0.6;
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text-faint);
+}
+
+/* Long text wraps inside the column; a command never breaks mid-token. */
+.leader-page p {
+  overflow-wrap: anywhere;
+}
+
+.leader-page code {
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 
 :focus-visible {

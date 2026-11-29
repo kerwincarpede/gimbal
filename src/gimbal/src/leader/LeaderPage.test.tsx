@@ -72,6 +72,8 @@ describe("LeaderPage", () => {
     const preview = screen.getByRole("group", { name: "Preview" });
     fireEvent.keyDown(preview, { key: "a" });
     expect(screen.getByText(/Would run New action/)).toBeInTheDocument();
+    fireEvent.keyDown(preview, { key: "Control" });
+    expect(screen.queryByText("Nothing on Control.")).not.toBeInTheDocument();
     fireEvent.keyDown(preview, { key: "q" });
     expect(screen.getByText("Nothing on q.")).toBeInTheDocument();
     expect(kinds(calls)).not.toContain("run");

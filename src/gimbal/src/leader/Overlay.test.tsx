@@ -101,6 +101,17 @@ describe("Overlay", () => {
     expect(overlay).toHaveFocus();
   });
 
+  it("ignores Shift while ? is typed", () => {
+    mockCommands({ leader_request: () => null, "plugin:event|listen": () => 1 });
+    render(<Overlay config={config} />);
+    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
+    fireEvent.keyDown(overlay, { key: "Shift" });
+    expect(screen.queryByText(/Nothing on Shift/)).not.toBeInTheDocument();
+    fireEvent.keyDown(overlay, { key: "?", shiftKey: true });
+    expect(screen.getByRole("list", { name: "Options" })).toHaveTextContent("Open");
+    expect(screen.queryByText(/Nothing on/)).not.toBeInTheDocument();
+  });
+
   it("goes up with Backspace and dismisses with Escape", () => {
     const calls = mockCommands({ leader_request: () => null, "plugin:event|listen": () => 1 });
     render(<Overlay config={{ ...config, helpMode: "never" }} />);

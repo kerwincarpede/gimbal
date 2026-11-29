@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { unavailableTargets } from "../runtime/types";
-import { breadcrumbs, itemsAt, menuProblem, step } from "./navigation";
+import { breadcrumbs, isModifierKey, itemsAt, menuProblem, step } from "./navigation";
 import type { MenuItem } from "./types";
 
 const action = (key: string, label = key): MenuItem => ({
@@ -43,5 +43,10 @@ describe("leader navigation", () => {
       action: { id: "u", label: "Docs", targets: { ...unavailableTargets(), macos: { type: "url", url: "" } } },
     };
     expect(menuProblem([badUrl])).toMatch(/Docs on macOS: Enter a full URL/);
+  });
+
+  it("treats modifier keys as modifiers, not choices", () => {
+    for (const key of ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"]) expect(isModifierKey(key)).toBe(true);
+    for (const key of ["?", "a", "Escape", "Backspace"]) expect(isModifierKey(key)).toBe(false);
   });
 });

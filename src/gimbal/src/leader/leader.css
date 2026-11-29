@@ -32,13 +32,31 @@
   gap: 0.75rem;
 }
 
+/* Rows wrap, so nothing runs past the edge at the 480px minimum width. */
 .menu-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
+  min-width: 0;
 }
 
-.menu-row input.key {
+.menu-item-form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.menu-item-form label {
+  display: grid;
+  gap: 0.25rem;
+  justify-items: start;
+}
+
+.menu-item-form label > input:not(.key) {
+  width: 100%;
+}
+
+.menu-item-form input.key {
   width: 3rem;
   text-align: center;
 }

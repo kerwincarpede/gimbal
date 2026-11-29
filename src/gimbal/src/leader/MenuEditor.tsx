@@ -1,7 +1,7 @@
 import { useState, type KeyboardEvent } from "react";
 import TargetEditor from "../runtime/TargetEditor";
 import { unavailableTargets, type Platform } from "../runtime/types";
-import { breadcrumbs, itemsAt, menuProblem, step } from "./navigation";
+import { breadcrumbs, isModifierKey, itemsAt, menuProblem, step } from "./navigation";
 import { freeKey, newActionId, replaceAt } from "./tree";
 import type { LeaderConfig, MenuItem } from "./types";
 
@@ -52,7 +52,7 @@ export default function MenuEditor({ config, onChange }: Props) {
   const current = selected !== null ? items[selected] : undefined;
 
   const onPreviewKey = (event: KeyboardEvent) => {
-    if (!preview) return;
+    if (!preview || isModifierKey(event.key)) return;
     event.preventDefault();
     const next = step(config.items, preview.path, event.key);
     const message = {

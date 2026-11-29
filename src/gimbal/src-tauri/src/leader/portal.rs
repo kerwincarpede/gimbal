@@ -65,6 +65,8 @@ pub fn reason(error: &str) -> String {
         "UnknownMethod",
         "ServiceUnknown",
         "not provided by any .service",
+        // xdg-desktop-portal is running, but no backend offers shortcuts.
+        "portal frontend implementing org.freedesktop.portal.GlobalShortcuts was not found",
     ];
     if missing.iter().any(|m| error.contains(m)) {
         return "your desktop has no shortcuts portal".into();
@@ -189,6 +191,17 @@ pub fn is_current(handle: &str, session: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_shortcuts_backend_reads_as_a_missing_portal() {
+        let raw = "Portal request failed: A portal frontend implementing org.freedesktop.portal.GlobalShortcuts was not found";
+        assert_eq!(reason(raw), "your desktop has no shortcuts portal");
+        assert_eq!(
+            reason("ServiceUnknown: x"),
+            "your desktop has no shortcuts portal"
+        );
+        assert_eq!(reason("denied by `user`"), "denied by user");
+    }
 
     #[test]
     fn only_the_current_session_s_activations_count() {

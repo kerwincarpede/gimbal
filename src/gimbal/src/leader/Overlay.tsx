@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ACTIVATE_EVENT, ERROR_EVENT, leader } from "./api";
-import { breadcrumbs, itemsAt, step } from "./navigation";
+import { breadcrumbs, isModifierKey, itemsAt, step } from "./navigation";
 import type { LeaderConfig } from "./types";
 import "./leader.css";
 
@@ -56,6 +56,8 @@ export default function Overlay({ config }: Props) {
 
   const onKey = (event: KeyboardEvent) => {
     event.preventDefault();
+    // Shift on its own is not a choice; the `?` it produces is.
+    if (isModifierKey(event.key)) return;
     setTyped((n) => n + 1);
     const next = step(config.items, path, event.key);
     switch (next.kind) {
