@@ -379,7 +379,7 @@ export default function LayoutEditor({
                     </label>
 
                     <label>
-                      Window title (exact, optional)
+                      Window title (optional)
                       <input
                         value={placement.title}
                         placeholder="Leave blank for single-window apps"

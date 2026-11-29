@@ -112,11 +112,11 @@ impl Desktop {
     pub(in crate::workspace) fn displays(&self) -> Result<Vec<Display>, String> {
         let desktop = self.desktop_index()?.unwrap_or(0) as usize;
         let areas = self.values(self.root, self.atoms._NET_WORKAREA, AtomEnum::CARDINAL)?;
-        let area = areas
-            .chunks_exact(4)
-            .nth(desktop)
-            .or_else(|| areas.chunks_exact(4).next())
-            .and_then(xywh)
+        let (chunks, _) = areas.as_chunks::<4>();
+        let area = chunks
+            .get(desktop)
+            .or_else(|| chunks.first())
+            .and_then(|values| xywh(values.as_slice()))
             .ok_or("No X11 work area could be read for the current desktop.")?;
         let resources = self
             .conn
@@ -377,5 +377,44 @@ impl WindowAccess for Desktop {
             thread::sleep(Duration::from_millis(60));
         }
         Err("The X11 window manager or application did not accept the requested placement. Leave full screen and check its minimum window size.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_x11_workarea_quads_and_desktop_ids() {
+        assert_eq!(
+            xywh(&[0, 32, 1920, 1048]),
+            Some(Rect {
+                x: 0,
+                y: 32,
+                width: 1920,
+                height: 1048,
+            })
+        );
+        assert_eq!(xywh(&[0, 0, 100]), None);
+        assert_eq!(xywh(&[0, 0, u32::MAX, 100]), None);
+        assert_eq!(
+            desktop_id(&AppId::DesktopId {
+                id: "org.example.App.desktop".into()
+            }),
+            Ok("org.example.App")
+        );
+        assert_eq!(
+            desktop_id(&AppId::DesktopId {
+                id: "org.example.App".into()
+            }),
+            Ok("org.example.App")
+        );
+        assert!(
+            desktop_id(&AppId::BundleId {
+                id: "com.example.App".into()
+            })
+            .is_err()
+        );
+        assert!(error("disconnected").contains("X11 window"));
     }
 }

@@ -138,9 +138,23 @@
 
 .layout-manual-display {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   align-items: end;
-  gap: 0.5rem;
+  gap: 0.65rem;
+}
+
+.layout-manual-display > label,
+.layout-placement-grid > label,
+.layout-rect-grid > label {
+  min-width: 0;
+}
+
+.layout-manual-display input,
+.layout-placement-grid input,
+.layout-placement-grid select,
+.layout-rect-grid input {
+  width: 100%;
+  min-width: 0;
 }
 
 .layout-canvas {
@@ -244,14 +258,14 @@
 
 .layout-placement-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  gap: 0.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.65rem;
 }
 
 .layout-rect-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
-  gap: 0.5rem;
+  gap: 0.65rem;
 }
 
 .layout-preset-btn {

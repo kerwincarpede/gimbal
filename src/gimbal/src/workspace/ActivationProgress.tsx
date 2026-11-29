@@ -85,9 +85,11 @@ export default function ActivationProgress({
           {activation.items.map(({ id, label, result, placements }) => (
             <li key={id}>
               <strong>{label}</strong>
-              <div className={result.state === "failed" ? "field-problem" : "workspace-item-status"}>
-                {result.state === "failed" ? result.reason : ITEM_TEXT[result.state]}
-              </div>
+              {!(activation.mode === "restore" && placements && placements.length > 0 && result.state !== "failed") && (
+                <div className={result.state === "failed" ? "field-problem" : "workspace-item-status"}>
+                  {result.state === "failed" ? result.reason : ITEM_TEXT[result.state]}
+                </div>
+              )}
               {placements && placements.length > 0 && (
                 <ul className="layout-placement-results" aria-label={`${label} placements`}>
                   {placements.map((placement, index) => (

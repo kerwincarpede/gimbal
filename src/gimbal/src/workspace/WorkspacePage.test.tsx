@@ -157,7 +157,7 @@ describe("WorkspacePage", () => {
     expect(screen.getAllByRole("tab", { name: "Laptop + Desk Monitor" })).toHaveLength(1);
 
     fireEvent.click(button("Add placement"));
-    change("Window title (exact, optional)", "Main");
+    change("Window title (optional)", "Main");
     change("Display target", "DP-1");
     fireEvent.click(button("Right half"));
     expect(screen.getByLabelText("Left (%)")).toHaveValue(50);
