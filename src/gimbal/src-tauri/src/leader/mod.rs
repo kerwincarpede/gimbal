@@ -188,20 +188,29 @@ fn present_menu<R: Runtime>(app: &AppHandle<R>, mut live: Activation, path: &[St
     }
 }
 
+/// Whether the overlay has been shown in this process. The first showing
+/// is centred by its `center` setting in `tauri.conf.json`; centring it
+/// ourselves then can run before GTK knows its size and put its corner at
+/// the screen centre.
+static PRESENTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Shows the overlay and gives it keyboard focus, the first time in a new
-/// process as well as every later one.
+/// process as well as every later one. Later showings are centred again,
+/// since the window manager may place a re-mapped window where it likes.
 fn present<R: Runtime>(overlay: &WebviewWindow<R>) {
+    let recentre = PRESENTED.swap(true, std::sync::atomic::Ordering::SeqCst);
     #[cfg(target_os = "linux")]
     {
         // The overlay is created unfocused so startup never takes focus,
         // which on GTK leaves it unable to take focus until it is first
         // drawn: the first activation would map it without focus.
         let _ = overlay.set_focusable(true);
-        let _ = overlay.center();
+        if recentre {
+            let _ = overlay.center();
+        }
         let _ = overlay.show();
         // Showing is queued on GTK, and focusing a window that is not yet
-        // shown does nothing, so focus once it is. The window manager may
-        // also place a re-mapped window where it likes, so centre it again.
+        // shown does nothing, so focus once it is.
         let window = overlay.clone();
         std::thread::spawn(move || {
             let shown = wait_for(
@@ -210,14 +219,18 @@ fn present<R: Runtime>(overlay: &WebviewWindow<R>) {
                 Duration::from_millis(10),
             );
             if shown {
-                let _ = window.center();
+                if recentre {
+                    let _ = window.center();
+                }
                 let _ = window.set_focus();
             }
         });
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = overlay.center();
+        if recentre {
+            let _ = overlay.center();
+        }
         let _ = overlay.show();
         let _ = overlay.set_focus();
     }
