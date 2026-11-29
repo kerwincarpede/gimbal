@@ -59,6 +59,9 @@ const POSITION: u32 = 1;
 const SIZE: u32 = 2;
 const UNSUPPORTED_ATTRIBUTE: i32 = -25205;
 const NO_VALUE: i32 = -25212;
+const INVALID_ELEMENT: i32 = -25202;
+const NO_GEOMETRY: &str = "This window does not expose its geometry through Accessibility.";
+const UNSUPPORTED_GEOMETRY: &str = "macOS returned unsupported window geometry.";
 
 const ACCESSIBILITY: &str =
     "Allow Gimbal in System Settings → Privacy & Security → Accessibility, then try again.";
@@ -155,6 +158,11 @@ fn ax_error(code: i32) -> String {
     )
 }
 
+/// Whether a window read failed because that window alone cannot be listed.
+fn skips_window(error: &str) -> bool {
+    error == ax_error(INVALID_ELEMENT) || error == NO_GEOMETRY || error == UNSUPPORTED_GEOMETRY
+}
+
 fn attribute(element: &CFType, name: &str) -> Result<Option<CFType>, String> {
     let name = CFString::new(name);
     let mut value = ptr::null();
@@ -183,8 +191,7 @@ fn string(element: &CFType, name: &str) -> Result<Option<String>, String> {
 }
 
 fn ax_geometry<T: Default>(element: &CFType, name: &str, kind: u32) -> Result<T, String> {
-    let value = attribute(element, name)?
-        .ok_or("This window does not expose its geometry through Accessibility.")?;
+    let value = attribute(element, name)?.ok_or(NO_GEOMETRY)?;
     let mut data = T::default();
     // SAFETY: Calls pair the geometry kind with its corresponding CGPoint
     // or CGSize output. Only an AXValue may be passed to AXValueGetValue.
@@ -194,7 +201,7 @@ fn ax_geometry<T: Default>(element: &CFType, name: &str, kind: u32) -> Result<T,
     } {
         Ok(data)
     } else {
-        Err("macOS returned unsupported window geometry.".into())
+        Err(UNSUPPORTED_GEOMETRY.into())
     }
 }
 
@@ -306,7 +313,10 @@ impl WindowAccess for Desktop {
                         value
                     };
                     // A window closing mid-listing fails its own reads
-                    // (-25202); skip it and keep the rest of the list.
+                    // (-25202), and one without geometry cannot be placed;
+                    // skip those. Any other error, such as a busy app
+                    // (-25204), fails the listing so an ambiguous match is
+                    // never narrowed to one window.
                     let read = || -> Result<Option<(Rect, String)>, String> {
                         if string(&window, "AXRole")?
                             .as_deref()
@@ -318,8 +328,11 @@ impl WindowAccess for Desktop {
                         let title = string(&window, "AXTitle")?.unwrap_or_default();
                         Ok(Some((bounds, title)))
                     };
-                    let Ok(Some((bounds, title))) = read() else {
-                        continue;
+                    let (bounds, title) = match read() {
+                        Ok(Some(entry)) => entry,
+                        Ok(None) => continue,
+                        Err(error) if skips_window(&error) => continue,
+                        Err(error) => return Err(error),
                     };
                     result.push(Window {
                         frame: bounds,
@@ -363,5 +376,22 @@ impl WindowAccess for Desktop {
                     .into(),
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skips_only_closed_or_geometry_less_windows() {
+        assert!(skips_window(&ax_error(INVALID_ELEMENT)));
+        assert!(skips_window(NO_GEOMETRY));
+        assert!(skips_window(UNSUPPORTED_GEOMETRY));
+        assert!(!skips_window(&ax_error(-25204)));
+        assert!(!skips_window(&ax_error(-25211)));
+        assert!(!skips_window(
+            "macOS did not finish reading the application's windows in time."
+        ));
     }
 }
