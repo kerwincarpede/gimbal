@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { workspace, type Activation, type WorkspaceSnapshot } from "./api";
 
-/** Follows the backend's activation without owning its lifetime. */
+/** Follows the backend's activation or layout restore without owning its lifetime. */
 export function useActivation() {
   const [activation, setActivation] = useState<Activation | null>(null);
   const [busy, setBusy] = useState(false);
@@ -36,7 +36,7 @@ export function useActivation() {
     };
   }, [busy, running]);
 
-  const send = async (request: Parameters<typeof workspace<"activate" | "cancel">>[0]) => {
+  const send = async (request: Parameters<typeof workspace<"activate" | "restore" | "cancel">>[0]) => {
     setBusy(true);
     setRequestError(null);
     try {
@@ -53,9 +53,20 @@ export function useActivation() {
     active: busy || running,
     busy,
     error: requestError ?? statusError,
-    activate: (profileId: string, snapshot: WorkspaceSnapshot) => send({
-      kind: "activate", profileId, folder: snapshot.folder, basedOn: snapshot.revision,
-    }),
+    activate: (profileId: string, snapshot: WorkspaceSnapshot) =>
+      send({
+        kind: "activate",
+        profileId,
+        folder: snapshot.folder,
+        basedOn: snapshot.revision,
+      }),
+    restore: (profileId: string, snapshot: WorkspaceSnapshot) =>
+      send({
+        kind: "restore",
+        profileId,
+        folder: snapshot.folder,
+        basedOn: snapshot.revision,
+      }),
     cancel: (id: number) => send({ kind: "cancel", id }),
   };
 }

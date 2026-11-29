@@ -46,15 +46,20 @@ notify-debouncer-mini = "0.8"
 [target.'cfg(target_os = "macos")'.dependencies]
 # CGEventTap: pass, drop or replace each key event.
 core-graphics = "0.25"
+# Accessibility window attributes and persistent display UUIDs.
+core-foundation = "0.10"
 # Bundle IDs of running applications.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSRunningApplication"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphics", "NSRunningApplication", "NSScreen"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSDictionary", "NSValue"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # WH_KEYBOARD_LL and SendInput.
 windows = { version = "0.62", features = [
   "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_HiDpi",
   "Win32_UI_WindowsAndMessaging",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_System_LibraryLoader",
@@ -67,7 +72,7 @@ windows = { version = "0.62", features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # X11 key grabs and XTest replay; connects only when DISPLAY is set.
-x11rb = { version = "0.13", features = ["xtest"] }
+x11rb = { version = "0.13", features = ["randr", "xtest"] }
 # The Wayland GlobalShortcuts portal; 0.13 reuses the zbus 5 tauri locks.
 ashpd = { version = "0.13", default-features = false, features = ["tokio", "global_shortcuts"] }
 # Reads the portal's activation stream.

@@ -1,0 +1,1196 @@
+//! Selects the saved display layout and restores identified windows.
+
+use std::collections::{BTreeMap, HashSet};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
+
+use crate::runtime::action::{AppId, Platform, Target};
+
+use super::{apps, profiles::Profile};
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "linux")]
+mod x11;
+
+#[cfg(target_os = "macos")]
+pub(super) use macos::Desktop;
+#[cfg(target_os = "windows")]
+pub(super) use windows::Desktop;
+#[cfg(target_os = "linux")]
+pub(super) use x11::Desktop;
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+mod unsupported;
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+pub(super) use unsupported::Desktop;
+
+pub(super) const WINDOW_WAIT: Duration = Duration::from_secs(4);
+const POLL: Duration = Duration::from_millis(125);
+
+pub(super) const WAYLAND_GUIDANCE: &str = "Native window placement is unavailable on Wayland. Configure a trusted compositor command to arrange windows.";
+
+/// Mirrors `SavedLayout` in `src/workspace/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedLayout {
+    pub(super) platform: Platform,
+    pub(super) displays: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) display_names: BTreeMap<String, String>,
+    pub(super) placements: Vec<Placement>,
+}
+
+/// Mirrors `Placement` in `src/workspace/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Placement {
+    pub(super) id: String,
+    pub(super) item_id: String,
+    pub(super) title: String,
+    pub(super) display_id: String,
+    pub(super) rect: RelativeRect,
+}
+
+/// Mirrors `RelativeRect` in `src/workspace/api.ts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub(super) struct RelativeRect {
+    pub(super) x: u8,
+    pub(super) y: u8,
+    pub(super) width: u8,
+    pub(super) height: u8,
+}
+
+/// Mirrors `DisplayRect` in `src/workspace/api.ts`. Units are native desktop
+/// coordinates (points on macOS, pixels on Windows and X11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Rect {
+    pub(super) x: i32,
+    pub(super) y: i32,
+    pub(super) width: i32,
+    pub(super) height: i32,
+}
+
+/// Mirrors `WorkspaceDisplay` in `src/workspace/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Display {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) work_area: Rect,
+    pub(super) primary: bool,
+}
+
+/// Mirrors `Displays` in `src/workspace/api.ts`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Displays {
+    pub(super) platform: Platform,
+    pub(super) displays: Vec<Display>,
+    pub(super) wayland: bool,
+    pub(super) unavailable: Option<String>,
+}
+
+/// Mirrors `LayoutOutcome` in `src/workspace/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub(super) enum LayoutOutcome {
+    Restored { message: String },
+    Partial { message: String },
+    Unavailable { message: String },
+    Failed { message: String },
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(clippy::missing_const_for_fn))]
+pub(super) fn wayland() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::env::var("XDG_SESSION_TYPE").is_ok_and(|kind| kind == "wayland")
+            || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty())
+            || std::env::var_os("WAYLAND_SOCKET").is_some()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+pub(super) fn inspect(app: &AppHandle) -> Displays {
+    let wayland = wayland();
+    if wayland {
+        return Displays {
+            platform: Platform::current(),
+            displays: Vec::new(),
+            wayland,
+            unavailable: Some(WAYLAND_GUIDANCE.into()),
+        };
+    }
+    let result = Desktop::open(app).and_then(|desktop| {
+        let displays = desktop.displays()?;
+        Ok((displays, desktop.check_access().err()))
+    });
+    let (displays, unavailable) = match result {
+        Ok(result) => result,
+        Err(reason) => (Vec::new(), Some(reason)),
+    };
+    Displays {
+        platform: Platform::current(),
+        displays,
+        wayland,
+        unavailable,
+    }
+}
+
+pub(super) fn validate(profile: &Profile) -> Result<(), String> {
+    if let Some(command) = &profile.wayland_command {
+        Target::Command {
+            command: command.clone(),
+        }
+        .validate(Platform::Linux)
+        .map_err(|error| format!("Wayland command. {error}"))?;
+    }
+    let mut topologies = Vec::new();
+    for layout in &profile.layouts {
+        let topology = display_set(layout.displays.iter().map(|id| id.trim()));
+        if topology.is_empty()
+            || topology.len() != layout.displays.len()
+            || topology.contains("")
+            || topologies.contains(&(layout.platform, topology.clone()))
+        {
+            return Err("Each display setup needs a distinct set of displays.".into());
+        }
+        topologies.push((layout.platform, topology));
+        let mut ids = HashSet::new();
+        let mut selectors: Vec<(&AppId, &str)> = Vec::new();
+        for placement in &layout.placements {
+            if placement.id.trim().is_empty() || !ids.insert(&placement.id) {
+                return Err("Each window placement needs a unique ID.".into());
+            }
+            let Some(Target::App { app }) = profile
+                .items
+                .iter()
+                .find(|item| item.id == placement.item_id)
+                .map(|item| item.targets.for_platform(layout.platform))
+            else {
+                return Err("Each placement needs a profile application on its platform.".into());
+            };
+            let title = placement.title.trim();
+            if selectors.iter().any(|(existing, other)| {
+                apps::same_identity(existing, app)
+                    && (title.is_empty() || other.is_empty() || *other == title)
+            }) {
+                return Err(
+                    "Give placements for the same application distinct window titles.".into(),
+                );
+            }
+            selectors.push((app, title));
+            if !layout.displays.contains(&placement.display_id) {
+                return Err("Choose a display from this setup for each placement.".into());
+            }
+            let rect = placement.rect;
+            if rect.width == 0
+                || rect.height == 0
+                || [rect.x, rect.y, rect.width, rect.height]
+                    .iter()
+                    .any(|value| *value > 100)
+            {
+                return Err("Placement offsets must be 0–100% and sizes must be 1–100%.".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn display_set<'a>(ids: impl Iterator<Item = &'a str>) -> HashSet<&'a str> {
+    ids.collect()
+}
+
+/// Gives exact setups priority, then uses the uniquely closest saved setup by
+/// symmetric difference. Ties are reported so arbitrary windows aren't moved.
+pub(super) fn select<'a>(
+    layouts: &'a [SavedLayout],
+    platform: Platform,
+    displays: &[Display],
+) -> Result<Option<(&'a SavedLayout, bool)>, String> {
+    let current = display_set(displays.iter().map(|display| display.id.as_str()));
+    let mut ranked = layouts
+        .iter()
+        .filter(|layout| layout.platform == platform)
+        .map(|layout| {
+            let saved = display_set(layout.displays.iter().map(String::as_str));
+            (current.symmetric_difference(&saved).count(), layout)
+        })
+        .collect::<Vec<_>>();
+    ranked.sort_by_key(|(distance, _)| *distance);
+    match ranked.as_slice() {
+        [(first, _), (second, _), ..] if first == second => Err(
+            "Multiple saved layouts match this display setup equally. Add a layout for the connected displays."
+                .into(),
+        ),
+        [(distance, layout), ..] => Ok(Some((*layout, *distance == 0))),
+        [] => Ok(None),
+    }
+}
+
+impl Rect {
+    pub(super) fn from_edges(left: i32, top: i32, right: i32, bottom: i32) -> Self {
+        Self {
+            x: left,
+            y: top,
+            width: right.saturating_sub(left),
+            height: bottom.saturating_sub(top),
+        }
+    }
+
+    pub(super) fn intersection(self, other: Self) -> Option<Self> {
+        let right = i64::from(self.x) + i64::from(self.width);
+        let bottom = i64::from(self.y) + i64::from(self.height);
+        let other_right = i64::from(other.x) + i64::from(other.width);
+        let other_bottom = i64::from(other.y) + i64::from(other.height);
+        let left = i64::from(self.x).max(i64::from(other.x));
+        let top = i64::from(self.y).max(i64::from(other.y));
+        let width = right.min(other_right) - left;
+        let height = bottom.min(other_bottom) - top;
+        if width > 0 && height > 0 {
+            Some(Self {
+                x: left as i32,
+                y: top as i32,
+                width: width.min(i64::from(i32::MAX)) as i32,
+                height: height.min(i64::from(i32::MAX)) as i32,
+            })
+        } else {
+            None
+        }
+    }
+
+    fn area(self) -> i64 {
+        i64::from(self.width.max(0)) * i64::from(self.height.max(0))
+    }
+
+    pub(super) fn scaled(self, fraction: RelativeRect) -> Self {
+        let available_w = self.width.max(1);
+        let available_h = self.height.max(1);
+        let percent = |available: i32, portion: u8| {
+            ((i64::from(available) * i64::from(portion) + 50) / 100) as i32
+        };
+        let width = percent(available_w, fraction.width).clamp(1, available_w);
+        let height = percent(available_h, fraction.height).clamp(1, available_h);
+        Self {
+            x: self
+                .x
+                .saturating_add(percent(available_w, fraction.x).clamp(0, available_w - width)),
+            y: self
+                .y
+                .saturating_add(percent(available_h, fraction.y).clamp(0, available_h - height)),
+            width,
+            height,
+        }
+    }
+
+    pub(super) fn near(self, other: Self, tolerance: u32) -> bool {
+        self.x.abs_diff(other.x) <= tolerance
+            && self.y.abs_diff(other.y) <= tolerance
+            && self.width.abs_diff(other.width) <= tolerance
+            && self.height.abs_diff(other.height) <= tolerance
+    }
+}
+
+pub(super) struct Window<T> {
+    pub(super) handle: T,
+    pub(super) title: String,
+    pub(super) frame: Rect,
+}
+
+pub(super) trait WindowAccess {
+    type Handle;
+    fn windows(&self, app: &AppId) -> Result<Vec<Window<Self::Handle>>, String>;
+    fn place(&self, window: &Self::Handle, app: &AppId, rect: Rect) -> Result<(), String>;
+}
+
+fn target_display<'a>(
+    displays: &'a [Display],
+    id: &str,
+    window: Rect,
+) -> Option<(&'a Display, bool)> {
+    let usable = || {
+        displays
+            .iter()
+            .filter(|display| display.work_area.width > 0 && display.work_area.height > 0)
+    };
+    if let Some(display) = usable().find(|display| display.id == id) {
+        return Some((display, false));
+    }
+    let centre_x = i64::from(window.x) + i64::from(window.width) / 2;
+    let centre_y = i64::from(window.y) + i64::from(window.height) / 2;
+    let fallback = usable()
+        .find(|display| {
+            let area = display.work_area;
+            let x = i64::from(area.x);
+            let y = i64::from(area.y);
+            (x..x + i64::from(area.width)).contains(&centre_x)
+                && (y..y + i64::from(area.height)).contains(&centre_y)
+        })
+        .or_else(|| {
+            usable()
+                .filter_map(|display| {
+                    display
+                        .work_area
+                        .intersection(window)
+                        .map(|overlap| (overlap.area(), display))
+                })
+                .max_by_key(|(area, _)| *area)
+                .map(|(_, display)| display)
+        })
+        .or_else(|| usable().find(|display| display.primary))
+        .or_else(|| usable().next());
+    fallback.map(|display| (display, true))
+}
+
+fn match_window<'a, T>(
+    windows: &'a [Window<T>],
+    title: &str,
+) -> Result<Option<&'a Window<T>>, String> {
+    let mut matches = windows
+        .iter()
+        .filter(|window| title.is_empty() || window.title == title);
+    let first = matches.next();
+    if matches.next().is_some() {
+        return Err(
+            "Several windows match. Set a unique, exact window title in the profile.".into(),
+        );
+    }
+    Ok(first)
+}
+
+/// Mirrors `PlacementResult` in `src/workspace/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub(super) enum PlacementResult {
+    Restored { message: String },
+    Fallback { message: String },
+    Skipped { message: String },
+}
+
+impl PlacementResult {
+    pub(super) fn skipped(message: impl Into<String>) -> Self {
+        Self::Skipped {
+            message: message.into(),
+        }
+    }
+}
+
+pub(super) fn restore_on(
+    desktop: &impl WindowAccess,
+    displays: &[Display],
+    app: &AppId,
+    placements: &[&Placement],
+    waiting: bool,
+    check: impl Fn() -> Result<(), String>,
+) -> Vec<PlacementResult> {
+    restore_with(
+        desktop,
+        app,
+        placements,
+        Ok(displays.to_vec()),
+        if waiting { WINDOW_WAIT } else { Duration::ZERO },
+        POLL,
+        check,
+    )
+}
+
+pub(super) fn restore_with(
+    desktop: &impl WindowAccess,
+    app: &AppId,
+    placements: &[&Placement],
+    displays: Result<Vec<Display>, String>,
+    wait: Duration,
+    poll: Duration,
+    check: impl Fn() -> Result<(), String>,
+) -> Vec<PlacementResult> {
+    let restore_all = || {
+        let displays = displays?;
+        let deadline = Instant::now() + wait;
+        let windows = loop {
+            check()?;
+            let windows = desktop.windows(app)?;
+            let missing = placements.iter().any(|placement| {
+                match_window(&windows, placement.title.trim()).is_ok_and(|window| window.is_none())
+            });
+            if !missing || Instant::now() >= deadline {
+                break windows;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if !remaining.is_zero() {
+                thread::sleep(poll.min(remaining));
+            }
+        };
+        Ok::<_, String>(
+            placements
+                .iter()
+                .map(|placement| {
+                    let place = || {
+                        let window = match_window(&windows, placement.title.trim())?.ok_or(
+                            "No matching window was found. Check the application ID and exact window title.",
+                        )?;
+                        let (display, fallback) =
+                            target_display(&displays, &placement.display_id, window.frame)
+                                .ok_or("No display work area is available.")?;
+                        check()?;
+                        desktop.place(
+                            &window.handle,
+                            app,
+                            display.work_area.scaled(placement.rect),
+                        )?;
+                        let message = if fallback {
+                            format!(
+                                "Saved display disconnected. Window restored on {}.",
+                                display.name
+                            )
+                        } else {
+                            format!("Window restored on {}.", display.name)
+                        };
+                        Ok::<_, String>(if fallback {
+                            PlacementResult::Fallback { message }
+                        } else {
+                            PlacementResult::Restored { message }
+                        })
+                    };
+                    place().unwrap_or_else(PlacementResult::skipped)
+                })
+                .collect(),
+        )
+    };
+    restore_all().unwrap_or_else(|reason| {
+        placements
+            .iter()
+            .map(|_| PlacementResult::skipped(reason.clone()))
+            .collect()
+    })
+}
+
+pub(super) fn summarize_placements(
+    results: &[PlacementResult],
+    exact_topology: bool,
+) -> Option<LayoutOutcome> {
+    if results.is_empty() {
+        return None;
+    }
+    let mut restored = 0usize;
+    let mut fallback = 0usize;
+    let mut skipped = 0usize;
+    for result in results {
+        match result {
+            PlacementResult::Restored { .. } => restored += 1,
+            PlacementResult::Fallback { .. } => fallback += 1,
+            PlacementResult::Skipped { .. } => skipped += 1,
+        }
+    }
+    if fallback == 0 && skipped == 0 && exact_topology {
+        let noun = if restored == 1 { "window" } else { "windows" };
+        return Some(LayoutOutcome::Restored {
+            message: format!("Restored {restored} {noun}."),
+        });
+    }
+    if restored == 0 && fallback == 0 {
+        let noun = if skipped == 1 {
+            "placement"
+        } else {
+            "placements"
+        };
+        return Some(LayoutOutcome::Unavailable {
+            message: format!("No windows were moved ({skipped} {noun} skipped)."),
+        });
+    }
+    let mut parts = Vec::new();
+    if restored > 0 {
+        parts.push(format!("{restored} restored"));
+    }
+    if fallback > 0 {
+        parts.push(format!("{fallback} on a fallback display"));
+    }
+    if skipped > 0 {
+        parts.push(format!("{skipped} skipped"));
+    }
+    let prefix = if exact_topology {
+        "Layout restored partially"
+    } else {
+        "Closest saved layout restored partially"
+    };
+    Some(LayoutOutcome::Partial {
+        message: format!("{prefix}: {}.", parts.join(", ")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+
+    use super::*;
+    use crate::runtime::action::{Action, CommandMode, CommandSpec, PlatformTargets};
+
+    fn display(
+        id: &str,
+        name: &str,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        primary: bool,
+    ) -> Display {
+        Display {
+            id: id.into(),
+            name: name.into(),
+            work_area: Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+            primary,
+        }
+    }
+
+    fn rect(x: u8, y: u8, width: u8, height: u8) -> RelativeRect {
+        RelativeRect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    fn placement(
+        id: &str,
+        item_id: &str,
+        title: &str,
+        display_id: &str,
+        area: RelativeRect,
+    ) -> Placement {
+        Placement {
+            id: id.into(),
+            item_id: item_id.into(),
+            title: title.into(),
+            display_id: display_id.into(),
+            rect: area,
+        }
+    }
+
+    fn sample_profile() -> Profile {
+        Profile {
+            id: "work".into(),
+            name: "Work".into(),
+            items: vec![
+                Action {
+                    id: "editor".into(),
+                    label: "Editor".into(),
+                    targets: PlatformTargets {
+                        linux: Target::App {
+                            app: AppId::DesktopId {
+                                id: "org.example.Editor".into(),
+                            },
+                        },
+                        macos: Target::App {
+                            app: AppId::BundleId {
+                                id: "com.example.Editor".into(),
+                            },
+                        },
+                        windows: Target::Unavailable,
+                    },
+                },
+                Action {
+                    id: "docs".into(),
+                    label: "Docs".into(),
+                    targets: PlatformTargets {
+                        linux: Target::Url {
+                            url: "https://example.com".into(),
+                        },
+                        ..PlatformTargets::default()
+                    },
+                },
+            ],
+            layouts: vec![SavedLayout {
+                platform: Platform::Linux,
+                displays: vec!["DP-1".into(), "HDMI-1".into()],
+                display_names: BTreeMap::from([
+                    ("DP-1".into(), "Desk Monitor".into()),
+                    ("HDMI-1".into(), "Side Monitor".into()),
+                ]),
+                placements: vec![placement("p1", "editor", "", "DP-1", rect(0, 0, 50, 100))],
+            }],
+            wayland_command: None,
+        }
+    }
+
+    struct FakeDesktop {
+        snapshots: RefCell<Vec<Result<Vec<Window<u32>>, String>>>,
+        placed: RefCell<Vec<(u32, Rect)>>,
+        place_error: RefCell<Option<String>>,
+    }
+
+    impl FakeDesktop {
+        fn new(snapshots: Vec<Result<Vec<Window<u32>>, String>>) -> Self {
+            Self {
+                snapshots: RefCell::new(snapshots),
+                placed: RefCell::new(Vec::new()),
+                place_error: RefCell::new(None),
+            }
+        }
+    }
+
+    impl WindowAccess for FakeDesktop {
+        type Handle = u32;
+
+        fn windows(&self, _: &AppId) -> Result<Vec<Window<Self::Handle>>, String> {
+            let mut queue = self.snapshots.borrow_mut();
+            if queue.len() > 1 {
+                queue.remove(0)
+            } else {
+                queue.first().cloned().unwrap_or_else(|| Ok(Vec::new()))
+            }
+        }
+
+        fn place(&self, window: &Self::Handle, _: &AppId, rect: Rect) -> Result<(), String> {
+            if let Some(error) = self.place_error.borrow().clone() {
+                return Err(error);
+            }
+            self.placed.borrow_mut().push((*window, rect));
+            Ok(())
+        }
+    }
+
+    impl<T: Clone> Clone for Window<T> {
+        fn clone(&self) -> Self {
+            Self {
+                handle: self.handle.clone(),
+                title: self.title.clone(),
+                frame: self.frame,
+            }
+        }
+    }
+
+    #[test]
+    fn validates_topologies_selectors_rects_and_wayland_command() {
+        let valid = sample_profile();
+        assert!(validate(&valid).is_ok());
+
+        let mut dup_topology = valid.clone();
+        dup_topology.layouts.push(SavedLayout {
+            platform: Platform::Linux,
+            displays: vec!["HDMI-1".into(), "DP-1".into()],
+            display_names: BTreeMap::new(),
+            placements: Vec::new(),
+        });
+        assert!(
+            validate(&dup_topology)
+                .unwrap_err()
+                .contains("distinct set")
+        );
+
+        let mut other_platform = valid.clone();
+        other_platform.layouts.push(SavedLayout {
+            platform: Platform::Macos,
+            displays: vec!["DP-1".into(), "HDMI-1".into()],
+            display_names: BTreeMap::new(),
+            placements: vec![placement("p1", "editor", "", "DP-1", rect(0, 0, 100, 100))],
+        });
+        assert!(validate(&other_platform).is_ok());
+
+        let mut non_app = valid.clone();
+        non_app.layouts[0].placements[0].item_id = "docs".into();
+        assert!(
+            validate(&non_app)
+                .unwrap_err()
+                .contains("profile application")
+        );
+
+        let mut ambiguous_selectors = valid.clone();
+        ambiguous_selectors.layouts[0].placements.push(placement(
+            "p2",
+            "editor",
+            "Notes",
+            "HDMI-1",
+            rect(50, 0, 50, 100),
+        ));
+        assert!(
+            validate(&ambiguous_selectors)
+                .unwrap_err()
+                .contains("distinct window titles")
+        );
+
+        ambiguous_selectors.layouts[0].placements[0].title = "Code".into();
+        assert!(validate(&ambiguous_selectors).is_ok());
+
+        let mut missing_display = valid.clone();
+        missing_display.layouts[0].placements[0].display_id = "eDP-1".into();
+        assert!(
+            validate(&missing_display)
+                .unwrap_err()
+                .contains("from this setup")
+        );
+
+        let mut bad_rect = valid.clone();
+        bad_rect.layouts[0].placements[0].rect = rect(0, 0, 0, 100);
+        assert!(validate(&bad_rect).unwrap_err().contains("1–100%"));
+
+        let mut bad_wayland = valid;
+        bad_wayland.wayland_command = Some(CommandSpec {
+            mode: CommandMode::Shell {
+                script: "   ".into(),
+            },
+            cwd: None,
+            env: Vec::new(),
+            timeout_ms: 1000,
+            max_output_bytes: 1024,
+        });
+        assert!(
+            validate(&bad_wayland)
+                .unwrap_err()
+                .contains("Wayland command")
+        );
+    }
+
+    #[test]
+    fn selects_exact_then_closest_topology_and_rejects_ties() {
+        let single = SavedLayout {
+            platform: Platform::Linux,
+            displays: vec!["eDP-1".into()],
+            display_names: BTreeMap::new(),
+            placements: Vec::new(),
+        };
+        let dual = SavedLayout {
+            platform: Platform::Linux,
+            displays: vec!["eDP-1".into(), "DP-1".into()],
+            display_names: BTreeMap::new(),
+            placements: Vec::new(),
+        };
+        let triple = SavedLayout {
+            platform: Platform::Linux,
+            displays: vec!["eDP-1".into(), "DP-1".into(), "HDMI-1".into()],
+            display_names: BTreeMap::new(),
+            placements: Vec::new(),
+        };
+        let layouts = vec![single, dual, triple];
+
+        let exact = select(
+            &layouts,
+            Platform::Linux,
+            &[
+                display("eDP-1", "Laptop", 0, 0, 1440, 900, true),
+                display("DP-1", "Desk", 1440, 0, 2560, 1440, false),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(exact.0.displays.len(), 2);
+        assert!(exact.1);
+
+        let closest = select(
+            &layouts[1..],
+            Platform::Linux,
+            &[display("eDP-1", "Laptop", 0, 0, 1440, 900, true)],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(closest.0.displays.len(), 2);
+        assert!(!closest.1);
+
+        let tied = select(
+            &[layouts[0].clone(), layouts[2].clone()],
+            Platform::Linux,
+            &[
+                display("eDP-1", "Laptop", 0, 0, 1440, 900, true),
+                display("DP-1", "Desk", 1440, 0, 2560, 1440, false),
+            ],
+        );
+        assert!(tied.unwrap_err().contains("equally"));
+
+        assert!(
+            select(
+                &layouts,
+                Platform::Macos,
+                &[display("eDP-1", "Laptop", 0, 0, 1440, 900, true)]
+            )
+            .unwrap()
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn scales_work_areas_across_negative_origins_and_clamps_overflow() {
+        let left_monitor = Rect {
+            x: -1920,
+            y: 32,
+            width: 1920,
+            height: 1048,
+        };
+        assert_eq!(
+            left_monitor.scaled(rect(0, 0, 50, 100)),
+            Rect {
+                x: -1920,
+                y: 32,
+                width: 960,
+                height: 1048,
+            }
+        );
+        // Oversized offset+size stays strictly inside the work area.
+        let clamped = left_monitor.scaled(rect(80, 90, 50, 40));
+        assert_eq!(clamped.x + clamped.width, 0);
+        assert_eq!(clamped.y + clamped.height, 32 + 1048);
+        assert!(clamped.x >= left_monitor.x);
+        assert!(clamped.y >= left_monitor.y);
+
+        // HiDPI/scaled fractional work areas round cleanly without leaving bounds.
+        let hidpi = Rect {
+            x: 0,
+            y: 25,
+            width: 1512,
+            height: 957,
+        };
+        let right_half = hidpi.scaled(rect(50, 0, 50, 100));
+        assert_eq!(
+            right_half,
+            Rect {
+                x: 756,
+                y: 25,
+                width: 756,
+                height: 957
+            }
+        );
+        assert!(right_half.near(
+            Rect {
+                x: 757,
+                y: 24,
+                width: 755,
+                height: 958
+            },
+            2
+        ));
+        assert!(!right_half.near(
+            Rect {
+                x: 760,
+                y: 25,
+                width: 756,
+                height: 957
+            },
+            2
+        ));
+    }
+
+    #[test]
+    fn waits_bounded_time_for_launched_windows_and_handles_timeouts() {
+        let app = AppId::DesktopId {
+            id: "org.example.Editor".into(),
+        };
+        let p = placement("p1", "editor", "Main", "DP-1", rect(0, 0, 50, 100));
+        let displays = vec![display("DP-1", "Desk", 0, 0, 2000, 1000, true)];
+
+        // Appears on the second poll.
+        let appearing = FakeDesktop::new(vec![
+            Ok(Vec::new()),
+            Ok(vec![Window {
+                handle: 42,
+                title: "Main".into(),
+                frame: Rect {
+                    x: 10,
+                    y: 10,
+                    width: 800,
+                    height: 600,
+                },
+            }]),
+        ]);
+        let results = restore_with(
+            &appearing,
+            &app,
+            &[&p],
+            Ok(displays.clone()),
+            Duration::from_millis(80),
+            Duration::from_millis(5),
+            || Ok(()),
+        );
+        assert_eq!(
+            results,
+            vec![PlacementResult::Restored {
+                message: "Window restored on Desk.".into()
+            }]
+        );
+        assert_eq!(
+            *appearing.placed.borrow(),
+            vec![(
+                42,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: 1000,
+                    height: 1000,
+                }
+            )]
+        );
+
+        // Times out cleanly when window never appears.
+        let missing = FakeDesktop::new(vec![Ok(Vec::new())]);
+        let start = Instant::now();
+        let results = restore_with(
+            &missing,
+            &app,
+            &[&p],
+            Ok(displays),
+            Duration::from_millis(25),
+            Duration::from_millis(5),
+            || Ok(()),
+        );
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(matches!(
+            results.as_slice(),
+            [PlacementResult::Skipped { message }] if message.contains("No matching window")
+        ));
+        assert!(missing.placed.borrow().is_empty());
+    }
+
+    #[test]
+    fn surfaces_ambiguous_matches_and_leaves_unrelated_windows_untouched() {
+        let app = AppId::DesktopId {
+            id: "org.example.Editor".into(),
+        };
+        let blank = placement("p1", "editor", "", "DP-1", rect(0, 0, 50, 100));
+        let exact = placement("p2", "editor", "Docs", "DP-1", rect(50, 0, 50, 100));
+        let displays = vec![display("DP-1", "Desk", 0, 0, 2000, 1000, true)];
+        let desktop = FakeDesktop::new(vec![Ok(vec![
+            Window {
+                handle: 1,
+                title: "Docs".into(),
+                frame: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 500,
+                    height: 500,
+                },
+            },
+            Window {
+                handle: 2,
+                title: "Unrelated".into(),
+                frame: Rect {
+                    x: 500,
+                    y: 0,
+                    width: 500,
+                    height: 500,
+                },
+            },
+        ])]);
+
+        let ambiguous = restore_with(
+            &desktop,
+            &app,
+            &[&blank],
+            Ok(displays.clone()),
+            Duration::ZERO,
+            Duration::from_millis(5),
+            || Ok(()),
+        );
+        assert!(matches!(
+            ambiguous.as_slice(),
+            [PlacementResult::Skipped { message }] if message.contains("Several windows match")
+        ));
+        assert!(desktop.placed.borrow().is_empty());
+
+        let exact_results = restore_with(
+            &desktop,
+            &app,
+            &[&exact],
+            Ok(displays),
+            Duration::ZERO,
+            Duration::from_millis(5),
+            || Ok(()),
+        );
+        assert!(matches!(
+            exact_results.as_slice(),
+            [PlacementResult::Restored { .. }]
+        ));
+        assert_eq!(desktop.placed.borrow().len(), 1);
+        assert_eq!(desktop.placed.borrow()[0].0, 1);
+    }
+
+    #[test]
+    fn applies_current_display_and_primary_fallback_and_handles_adapter_failures() {
+        let app = AppId::DesktopId {
+            id: "org.example.Editor".into(),
+        };
+        let p = placement("p1", "editor", "", "MISSING", rect(0, 0, 50, 100));
+        let displays = vec![
+            display("eDP-1", "Laptop", 0, 0, 1440, 900, true),
+            display("HDMI-1", "Side", 1440, 0, 1920, 1080, false),
+        ];
+
+        // Window sits on Side display -> falls back to Side display.
+        let on_side = FakeDesktop::new(vec![Ok(vec![Window {
+            handle: 7,
+            title: "Main".into(),
+            frame: Rect {
+                x: 1600,
+                y: 100,
+                width: 800,
+                height: 600,
+            },
+        }])]);
+        let res = restore_with(
+            &on_side,
+            &app,
+            &[&p],
+            Ok(displays.clone()),
+            Duration::ZERO,
+            Duration::from_millis(5),
+            || Ok(()),
+        );
+        assert_eq!(
+            res,
+            vec![PlacementResult::Fallback {
+                message: "Saved display disconnected. Window restored on Side.".into()
+            }]
+        );
+        assert_eq!(
+            on_side.placed.borrow()[0].1,
+            Rect {
+                x: 1440,
+                y: 0,
+                width: 960,
+                height: 1080
+            }
+        );
+
+        // Window off-screen -> falls back to Primary display (Laptop).
+        let offscreen = FakeDesktop::new(vec![Ok(vec![Window {
+            handle: 8,
+            title: "Main".into(),
+            frame: Rect {
+                x: -4000,
+                y: -4000,
+                width: 400,
+                height: 400,
+            },
+        }])]);
+        let res = restore_with(
+            &offscreen,
+            &app,
+            &[&p],
+            Ok(displays.clone()),
+            Duration::ZERO,
+            Duration::from_millis(5),
+            || Ok(()),
+        );
+        assert_eq!(
+            res,
+            vec![PlacementResult::Fallback {
+                message: "Saved display disconnected. Window restored on Laptop.".into()
+            }]
+        );
+
+        // Adapter unavailable / permission denied.
+        let denied = restore_with(
+            &on_side,
+            &app,
+            &[&p],
+            Err("Allow Gimbal in Accessibility.".into()),
+            Duration::ZERO,
+            Duration::from_millis(5),
+            || Ok(()),
+        );
+        assert_eq!(
+            denied,
+            vec![PlacementResult::Skipped {
+                message: "Allow Gimbal in Accessibility.".into()
+            }]
+        );
+
+        // Place rejection (e.g. elevated/minimised window).
+        *on_side.place_error.borrow_mut() = Some("Windows denied the window move.".into());
+        let rejected = restore_with(
+            &on_side,
+            &app,
+            &[&p],
+            Ok(displays.clone()),
+            Duration::ZERO,
+            Duration::from_millis(5),
+            || Ok(()),
+        );
+        assert_eq!(
+            rejected,
+            vec![PlacementResult::Skipped {
+                message: "Windows denied the window move.".into()
+            }]
+        );
+
+        // Check callback aborts bounded wait immediately (e.g. cancel/folder switch).
+        let checks = Cell::new(0);
+        let aborted = restore_with(
+            &FakeDesktop::new(vec![Ok(Vec::new())]),
+            &app,
+            &[&p],
+            Ok(displays),
+            Duration::from_secs(4),
+            Duration::from_millis(10),
+            || {
+                checks.set(checks.get() + 1);
+                Err("Activation was cancelled.".into())
+            },
+        );
+        assert_eq!(checks.get(), 1);
+        assert_eq!(
+            aborted,
+            vec![PlacementResult::Skipped {
+                message: "Activation was cancelled.".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn summarizes_restored_partial_and_unavailable_outcomes() {
+        assert_eq!(summarize_placements(&[], true), None);
+        assert_eq!(
+            summarize_placements(
+                &[PlacementResult::Restored {
+                    message: "ok".into()
+                }],
+                true
+            ),
+            Some(LayoutOutcome::Restored {
+                message: "Restored 1 window.".into()
+            })
+        );
+        assert_eq!(
+            summarize_placements(
+                &[
+                    PlacementResult::Restored {
+                        message: "ok".into()
+                    },
+                    PlacementResult::Fallback {
+                        message: "fb".into()
+                    },
+                    PlacementResult::Skipped {
+                        message: "sk".into()
+                    },
+                ],
+                false
+            ),
+            Some(LayoutOutcome::Partial {
+                message:
+                    "Closest saved layout restored partially: 1 restored, 1 on a fallback display, 1 skipped."
+                        .into()
+            })
+        );
+        assert_eq!(
+            summarize_placements(
+                &[PlacementResult::Skipped {
+                    message: "sk".into()
+                }],
+                true
+            ),
+            Some(LayoutOutcome::Unavailable {
+                message: "No windows were moved (1 placement skipped).".into()
+            })
+        );
+    }
+}

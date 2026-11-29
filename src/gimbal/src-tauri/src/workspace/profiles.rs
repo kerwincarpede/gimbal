@@ -4,7 +4,12 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::runtime::{action::Action, config::ConfigStore};
+use crate::runtime::{
+    action::{Action, CommandSpec},
+    config::ConfigStore,
+};
+
+use super::layout::{self, SavedLayout};
 
 const NAMESPACE: &str = "workspace";
 
@@ -14,6 +19,14 @@ pub struct Profile {
     pub id: String,
     pub name: String,
     pub items: Vec<Action>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layouts: Vec<SavedLayout>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "waylandCommand"
+    )]
+    pub wayland_command: Option<CommandSpec>,
 }
 
 /// Mirrors `WorkspaceConfig` in `src/workspace/api.ts`.
@@ -63,7 +76,7 @@ impl Profile {
             }
             item.validate().map_err(|error| error.to_string())?;
         }
-        Ok(())
+        layout::validate(self)
     }
 }
 
@@ -153,6 +166,8 @@ mod tests {
             profiles: vec![Profile {
                 id: "work".into(),
                 name: "Work".into(),
+                layouts: Vec::new(),
+                wayland_command: None,
                 items: vec![Action {
                     id: "site".into(),
                     label: "Docs".into(),
@@ -266,5 +281,27 @@ mod tests {
             url: "example.com".into(),
         };
         assert!(next.profiles[0].validate_items().is_err());
+    }
+
+    #[test]
+    fn layouts_and_wayland_command_round_trip_and_default_when_omitted() {
+        let home = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(home.path());
+        store
+            .save_namespace(
+                NAMESPACE,
+                json!({
+                    "profiles": [{
+                        "id": "legacy",
+                        "name": "Legacy",
+                        "items": []
+                    }]
+                }),
+                "none",
+            )
+            .unwrap();
+        let loaded = load(&store).unwrap();
+        assert!(loaded.config.profiles[0].layouts.is_empty());
+        assert!(loaded.config.profiles[0].wayland_command.is_none());
     }
 }

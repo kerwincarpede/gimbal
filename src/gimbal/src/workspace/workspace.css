@@ -14,12 +14,17 @@
 
 .workspace-page h2,
 .workspace-page h3,
+.workspace-page h4,
 .workspace-page p {
   margin: 0;
 }
 
 .workspace-page h3 {
   font-size: 1rem;
+}
+
+.workspace-page h4 {
+  font-size: 0.95rem;
 }
 
 .workspace-row {
@@ -75,6 +80,12 @@
   gap: 0.25rem;
 }
 
+.workspace-editor label.check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .workspace-activation {
   display: grid;
   gap: 0.5rem;
@@ -88,4 +99,177 @@
 .workspace-item-status {
   color: var(--text-muted);
   font-size: 0.875rem;
+}
+
+.layout-section {
+  display: grid;
+  gap: 0.75rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.layout-notice,
+.layout-outcome {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: 0.875rem;
+}
+
+.layout-outcome.is-restored {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.layout-outcome.is-failed {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.layout-setup-bar,
+.layout-topology,
+.layout-wayland {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.layout-manual-display {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.layout-canvas {
+  position: relative;
+  min-height: 11.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.layout-display-box {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  padding: 0.35rem;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+}
+
+.layout-display-box.is-disconnected {
+  border-style: dashed;
+}
+
+.layout-display-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 0.3rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.layout-work-area {
+  position: relative;
+  flex: 1;
+  min-height: 7.5rem;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--bg);
+}
+
+.layout-window-box {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.2rem 0.3rem;
+  border: 1px solid var(--accent);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.layout-window-box.is-selected {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.layout-badge {
+  display: inline-block;
+  padding: 0.05rem 0.35rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.layout-badge.is-restored {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.layout-badge.is-warn,
+.layout-badge.is-fallback {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.layout-badge.is-skipped {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.layout-placement-card {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.layout-placement-card.is-selected {
+  border-color: var(--accent);
+}
+
+.layout-placement-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.5rem;
+}
+
+.layout-rect-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
+  gap: 0.5rem;
+}
+
+.layout-preset-btn {
+  padding: 0.2rem 0.5rem;
+  font-size: 0.8rem;
+}
+
+.layout-placement-results {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .layout-window-box,
+  .layout-preset-btn {
+    transition: none;
+  }
 }
