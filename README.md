@@ -4,7 +4,7 @@ Gimbal is a cross-platform workspace and profile manager for orchestrating appli
 
 ## Core Concept
 
-Switch between work, personal, and project-focused environments with a single keyboard shortcut. Gimbal rearranges already-open applications into their target layout, launches anything missing, and adapts automatically to your active display setup.
+Set up profiles for work, personal projects or any group of apps and resources you open together. Activate a profile from the Gimbal window to reuse apps Gimbal can identify, open missing apps and run trusted startup commands. See [Workspace profiles](docs/workspaces.md) for setup and platform details.
 
 ## Planned Capabilities
 
@@ -19,7 +19,7 @@ Switch between work, personal, and project-focused environments with a single ke
 
 ## Install
 
-Gimbal is in early development. Today it offers leader menus: choose a shortcut, build menus of keys, and press the shortcut anywhere to open an application, folder or URL (including `raycast://` links) or run a command. Each action can have a different target on macOS, Windows and Linux. Commands run only after you choose **Trust this command**, and importing a configuration never trusts or runs anything. Workspace profiles are still being built.
+Gimbal is in early development. Today it offers leader menus: choose a shortcut, build menus of keys, and press the shortcut anywhere to open an application, folder or URL (including `raycast://` links) or run a command. Each action can have a different target on macOS, Windows and Linux. Commands run only after you choose **Trust this command**, and importing a configuration never trusts or runs anything.
 
 Closing the window keeps Gimbal running in the tray or menu bar; choose **Quit Gimbal** there or in **Settings** to quit. Where there is no tray, open Gimbal again to bring the window back. **Start at login** is off until you turn it on.
 
