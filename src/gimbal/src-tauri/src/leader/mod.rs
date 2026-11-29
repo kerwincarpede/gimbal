@@ -65,6 +65,28 @@ pub struct LeaderState {
     /// Serialises save, import/watch refresh and recording without holding the
     /// binding lock while the shortcut plugin calls into the main thread.
     update: Mutex<()>,
+    /// When the overlay last reopened to report a result, if it has not
+    /// opened as a menu since.
+    reported: Mutex<Option<Instant>>,
+}
+
+/// How long a reopened report ignores losing focus. Hiding the menu before
+/// a run, or a click on Gimbal's own window during it, can deliver a focus
+/// change after the report is shown; without this the report closes at once.
+pub const REPORT_GRACE: Duration = Duration::from_millis(1000);
+
+/// Whether a focus loss at `now` belongs to the report shown at `reported`
+/// rather than to the user clicking away from it.
+fn within_grace(reported: Option<Instant>, now: Instant) -> bool {
+    reported.is_some_and(|shown| now.saturating_duration_since(shown) < REPORT_GRACE)
+}
+
+/// The overlay lost focus: close the menu, unless a report has just opened.
+pub fn on_blur<R: Runtime>(app: &AppHandle<R>) {
+    let reported = *lock(&app.state::<LeaderState>().reported);
+    if !within_grace(reported, Instant::now()) {
+        dismiss(app);
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -159,6 +181,7 @@ fn present_menu<R: Runtime>(app: &AppHandle<R>, mut live: Activation, path: &[St
         && model::menu_at(&live.config.items, path).is_some()
     {
         live.path = path.to_vec();
+        *lock(&app.state::<LeaderState>().reported) = None;
         app.state::<LeaderState>().native.menu(true);
         let _ = overlay.emit(ACTIVATE_EVENT, live);
         present(&overlay);
@@ -174,9 +197,11 @@ fn present<R: Runtime>(overlay: &WebviewWindow<R>) {
         // which on GTK leaves it unable to take focus until it is first
         // drawn: the first activation would map it without focus.
         let _ = overlay.set_focusable(true);
+        let _ = overlay.center();
         let _ = overlay.show();
         // Showing is queued on GTK, and focusing a window that is not yet
-        // shown does nothing, so focus once it is.
+        // shown does nothing, so focus once it is. The window manager may
+        // also place a re-mapped window where it likes, so centre it again.
         let window = overlay.clone();
         std::thread::spawn(move || {
             let shown = wait_for(
@@ -185,12 +210,14 @@ fn present<R: Runtime>(overlay: &WebviewWindow<R>) {
                 Duration::from_millis(10),
             );
             if shown {
+                let _ = window.center();
                 let _ = window.set_focus();
             }
         });
     }
     #[cfg(not(target_os = "linux"))]
     {
+        let _ = overlay.center();
         let _ = overlay.show();
         let _ = overlay.set_focus();
     }
@@ -495,11 +522,35 @@ fn record<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<(), String> {
 }
 
 /// Shows an action's failure where the user is looking: in the overlay.
+///
+/// A result can arrive while the menu's own hide is still queued, so the
+/// report waits for that hide, then ignores the focus loss it may still
+/// deliver for [`REPORT_GRACE`], and takes focus again if something took it
+/// meanwhile. Off the caller's thread, which may be an async worker.
 fn show_error<R: Runtime>(app: &AppHandle<R>, message: &str) {
-    if let Some(overlay) = app.get_webview_window(OVERLAY) {
+    let Some(overlay) = app.get_webview_window(OVERLAY) else {
+        return;
+    };
+    let app = app.clone();
+    let message = message.to_owned();
+    std::thread::spawn(move || {
+        wait_for(
+            || !overlay.is_visible().unwrap_or(false),
+            Duration::from_millis(500),
+            Duration::from_millis(10),
+        );
+        *lock(&app.state::<LeaderState>().reported) = Some(Instant::now());
+        let _ = overlay.emit(ERROR_EVENT, &message);
         present(&overlay);
-        let _ = overlay.emit(ERROR_EVENT, message);
-    }
+        std::thread::sleep(REPORT_GRACE);
+        let still_reporting = lock(&app.state::<LeaderState>().reported).is_some();
+        if still_reporting
+            && overlay.is_visible().unwrap_or(false)
+            && !overlay.is_focused().unwrap_or(true)
+        {
+            let _ = overlay.set_focus();
+        }
+    });
 }
 
 /// Native and shortcut availability, mirrored by `LeaderStatus` in `src/leader/types.ts`.
@@ -994,6 +1045,20 @@ mod tests {
                 if profile_id == "work"
         ));
         assert!(model::find_action(&parsed.items, &keys).is_none());
+    }
+
+    #[test]
+    fn a_report_ignores_focus_loss_only_briefly_and_menus_never_do() {
+        let now = Instant::now();
+        assert!(!within_grace(None, now));
+        assert!(within_grace(Some(now), now));
+        assert!(within_grace(
+            Some(now),
+            now + REPORT_GRACE - Duration::from_millis(1)
+        ));
+        assert!(!within_grace(Some(now), now + REPORT_GRACE));
+        // A clock that reads earlier than the report still counts as within.
+        assert!(within_grace(Some(now + Duration::from_millis(5)), now));
     }
 
     #[test]

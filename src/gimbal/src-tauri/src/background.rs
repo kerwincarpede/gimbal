@@ -77,7 +77,7 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEven
             let _ = window.hide();
         }
         WindowEvent::Focused(false) if dismisses_on_blur(window.label()) => {
-            crate::leader::dismiss(window.app_handle());
+            crate::leader::on_blur(window.app_handle());
         }
         _ => {}
     }

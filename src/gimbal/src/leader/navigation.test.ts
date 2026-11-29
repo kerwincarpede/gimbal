@@ -73,8 +73,16 @@ describe("leader navigation", () => {
     expect(itemLabel(work)).toBe("Work");
     expect(itemLabel(items[0])).toBe("Profiles …");
     expect(menuProblem(items)).toBeNull();
-    expect(menuProblem(items, new Set(["work"]))).toBeNull();
-    expect(menuProblem(items, new Set(["home"]))).toMatch(/Work: its workspace profile was removed/);
+    const profile = { id: "work", name: "Work", items: [] };
+    expect(menuProblem(items, [profile])).toBeNull();
+    expect(menuProblem(items, [{ ...profile, id: "home" }])).toMatch(/Work: its workspace profile was removed/);
+    // Restoring needs a layout somewhere, as the backend's restore check does.
+    const restoring: MenuItem[] = [{ ...work, mode: "restore" }];
+    expect(menuProblem(restoring, [profile])).toMatch(/Work has no display layout to restore/);
+    const placement = { id: "p", itemId: "i", title: "", displayId: "d", rect: { x: 0, y: 0, width: 50, height: 50 } };
+    expect(menuProblem(restoring, [{ ...profile, layouts: [{ platform: "macos", displays: ["d"], placements: [placement] }] }])).toBeNull();
+    expect(menuProblem(restoring, [{ ...profile, layouts: [{ platform: "macos", displays: ["d"], placements: [] }] }])).not.toBeNull();
+    expect(menuProblem(restoring, [{ ...profile, waylandCommand: { mode: "shell", script: "swaymsg", cwd: null, env: [], timeoutMs: 1000, maxOutputBytes: 1024 } }])).toBeNull();
     expect(menuProblem([{ ...work, profileId: "" }])).toMatch(/choose a workspace profile/);
     expect(menuProblem([{ ...work, label: " " }])).toMatch(/label/);
   });

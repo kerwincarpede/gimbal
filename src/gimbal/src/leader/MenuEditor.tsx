@@ -12,11 +12,13 @@ interface Props {
   config: LeaderConfig;
   /** Saved workspace profiles for workspace actions, or null when unknown. */
   profiles?: Profile[] | null;
+  /** The platform Gimbal runs on, for workspace restore hints. */
+  hostPlatform?: Platform | null;
   onChange: (config: LeaderConfig) => void;
 }
 
 /** Builds and edits the leader menu tree without any JSON. */
-export default function MenuEditor({ config, profiles = null, onChange }: Props) {
+export default function MenuEditor({ config, profiles = null, hostPlatform = null, onChange }: Props) {
   const [path, setPath] = useState<string[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [moveTo, setMoveTo] = useState("");
@@ -26,7 +28,7 @@ export default function MenuEditor({ config, profiles = null, onChange }: Props)
   const [platform, setPlatform] = useState<Platform>("macos");
   const items = itemsAt(config.items, path) ?? [];
   const setItems = (next: MenuItem[]) => onChange({ ...config, items: replaceAt(config.items, path, next) });
-  const problem = menuProblem(config.items, profiles ? new Set(profiles.map((profile) => profile.id)) : undefined);
+  const problem = menuProblem(config.items, profiles ?? undefined);
 
   const add = (type: MenuItem["type"]) => {
     const key = freeKey(items);
@@ -228,7 +230,7 @@ export default function MenuEditor({ config, profiles = null, onChange }: Props)
             />
           )}
           {current.type === "workspace" && (
-            <WorkspaceEditor item={current} profiles={profiles} onChange={(item) => update(selected, item)} />
+            <WorkspaceEditor item={current} profiles={profiles} platform={hostPlatform} onChange={(item) => update(selected, item)} />
           )}
         </div>
       )}

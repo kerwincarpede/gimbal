@@ -92,21 +92,40 @@ impl Activation {
         if let Some(first) = failed.first()
             && let ItemResult::Failed { reason } = &first.result
         {
-            parts.push(format!(
-                "{} of {total} items failed. {}: {reason}",
-                failed.len(),
-                first.label
-            ));
+            parts.push(format!("{} failed.", of_items(failed.len(), total)));
+            parts.push(format!("{}: {reason}", first.label));
         }
-        let unavailable = self
+        let unavailable: Vec<&ItemProgress> = self
             .items
             .iter()
             .filter(|item| item.result == ItemResult::Unavailable)
-            .count();
-        if unavailable > 0 {
-            parts.push(format!(
-                "{unavailable} of {total} items are unavailable on this platform."
-            ));
+            .collect();
+        match self.mode {
+            // An activation marks an item unavailable when it has no
+            // target on this platform.
+            ActivationMode::Activate if !unavailable.is_empty() => parts.push(format!(
+                "{} {} unavailable on this platform.",
+                of_items(unavailable.len(), total),
+                is_are(unavailable.len())
+            )),
+            // A restore marks an item unavailable when none of its windows
+            // could be placed; each placement says why.
+            ActivationMode::Restore => {
+                for item in unavailable {
+                    let reason = item
+                        .placements
+                        .iter()
+                        .find_map(|placement| match placement {
+                            PlacementResult::Skipped { message } => Some(message.as_str()),
+                            _ => None,
+                        });
+                    parts.push(match reason {
+                        Some(reason) => format!("{} was not placed: {reason}", item.label),
+                        None => format!("{} was not placed.", item.label),
+                    });
+                }
+            }
+            ActivationMode::Activate => {}
         }
         if self.state == ActivationState::Cancelled {
             let skipped = self
@@ -114,9 +133,15 @@ impl Activation {
                 .iter()
                 .filter(|item| item.result == ItemResult::Cancelled)
                 .count();
-            parts.push(format!(
-                "It was cancelled; {skipped} of {total} items were skipped."
-            ));
+            parts.push(if skipped == 0 {
+                "It was cancelled.".into()
+            } else {
+                format!(
+                    "It was cancelled, so {} {} skipped.",
+                    of_items(skipped, total),
+                    if skipped == 1 { "was" } else { "were" }
+                )
+            });
         }
         match &self.layout {
             Some(
@@ -131,12 +156,34 @@ impl Activation {
             ActivationMode::Restore => "restored",
         };
         (!parts.is_empty()).then(|| {
+            let sentences: Vec<String> = parts.iter().map(|part| sentence(part)).collect();
             format!(
                 "{} was not fully {verb}. {}",
                 self.profile_name,
-                parts.join(" ")
+                sentences.join(" ")
             )
         })
+    }
+}
+
+/// "1 of 1 item", "2 of 3 items".
+fn of_items(count: usize, total: usize) -> String {
+    let noun = if total == 1 { "item" } else { "items" };
+    format!("{count} of {total} {noun}")
+}
+
+fn is_are(count: usize) -> &'static str {
+    if count == 1 { "is" } else { "are" }
+}
+
+/// Ends `text` with a full stop unless it already ends a sentence, so
+/// reasons from commands and adapters join into readable text.
+fn sentence(text: &str) -> String {
+    let text = text.trim();
+    if text.ends_with(['.', '!', '?']) {
+        text.to_string()
+    } else {
+        format!("{text}.")
     }
 }
 
@@ -767,46 +814,76 @@ mod tests {
 
         activations.start(&profile).unwrap();
         activations.execute(profile.clone(), |item| match item.label.as_str() {
+            // A reason without a full stop still ends its sentence.
             "Editor" => ItemResult::Failed {
-                reason: "Not found.".into(),
+                reason: "Not found (gtk-launch exited with code 2)".into(),
             },
             "Unavailable" => ItemResult::Unavailable,
             _ => ItemResult::Reused,
         });
-        let message = activations.current().unwrap().shortfall().unwrap();
-        assert!(
-            message.starts_with("Work was not fully activated."),
-            "{message}"
+        assert_eq!(
+            activations.current().unwrap().shortfall().unwrap(),
+            "Work was not fully activated. 1 of 4 items failed. Editor: Not found \
+             (gtk-launch exited with code 2). 1 of 4 items is unavailable on this platform."
         );
-        assert!(message.contains("1 of 4 items failed. Editor: Not found."));
-        assert!(message.contains("1 of 4 items are unavailable on this platform."));
 
         let next = activations.start(&profile).unwrap();
         activations.execute(profile.clone(), |_| {
             activations.cancel(next.id);
             ItemResult::HandedOff
         });
-        let message = activations.current().unwrap().shortfall().unwrap();
-        assert!(
-            message.contains("cancelled; 3 of 4 items were skipped"),
-            "{message}"
+        assert_eq!(
+            activations.current().unwrap().shortfall().unwrap(),
+            "Work was not fully activated. It was cancelled, so 3 of 4 items were skipped."
         );
 
-        activations.start_restore(&profile, &profile.items).unwrap();
+        // Cancelling during the only item skips nothing, and says no count.
+        let single = Profile {
+            items: profile.items[..1].to_vec(),
+            ..profile.clone()
+        };
+        let only = activations.start(&single).unwrap();
+        activations.execute(single.clone(), |_| {
+            activations.cancel(only.id);
+            ItemResult::HandedOff
+        });
+        assert_eq!(
+            activations.current().unwrap().shortfall().unwrap(),
+            "Work was not fully activated. It was cancelled."
+        );
+
+        activations.start(&single).unwrap();
+        activations.execute(single.clone(), |_| ItemResult::Unavailable);
+        assert_eq!(
+            activations.current().unwrap().shortfall().unwrap(),
+            "Work was not fully activated. 1 of 1 item is unavailable on this platform."
+        );
+
+        // A restore's unplaced window is not found, not unavailable here.
+        activations.start_restore(&single, &single.items).unwrap();
         activations.execute_with_layout(
-            &profile.items,
-            |_| (ItemResult::Completed, Vec::new()),
+            &single.items,
+            |_| {
+                (
+                    ItemResult::Unavailable,
+                    vec![PlacementResult::Skipped {
+                        message: "No matching window was found.".into(),
+                    }],
+                )
+            },
             |_, _| {
                 Some(LayoutOutcome::Unavailable {
-                    message: "No display setup matches.".into(),
+                    message: "No windows were moved (1 placement skipped).".into(),
                 })
             },
         );
         let message = activations.current().unwrap().shortfall().unwrap();
         assert_eq!(
             message,
-            "Work was not fully restored. No display setup matches."
+            "Work was not fully restored. Browser was not placed: No matching window was found. \
+             No windows were moved (1 placement skipped)."
         );
+        assert!(!message.contains("unavailable on this platform"));
     }
 
     #[test]

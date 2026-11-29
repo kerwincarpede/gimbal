@@ -364,11 +364,17 @@ describe("LeaderPage", () => {
     expect(await screen.findByText(/changed outside Gimbal/)).toBeInTheDocument();
   });
 
+  const macLayout = {
+    platform: "macos" as const,
+    displays: ["d"],
+    placements: [{ id: "p", itemId: "i", title: "", displayId: "d", rect: { x: 0, y: 0, width: 50, height: 50 } }],
+  };
+
   it("adds a workspace action by picking a saved profile and saves only its ID", async () => {
     const calls = backend({
       profiles: [
         { id: "work", name: "Work", items: [] },
-        { id: "home", name: "Home", items: [] },
+        { id: "home", name: "Home", items: [], layouts: [macLayout] },
       ],
     });
     render(<LeaderPage />);
@@ -423,5 +429,30 @@ describe("LeaderPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Add workspace action" }));
     expect(screen.getByLabelText("Workspace profile")).toBeDisabled();
     expect(screen.getByText(/loading or could not be read/)).toBeInTheDocument();
+  });
+
+  it("flags a restore-only workspace action whose profile has no layout here or anywhere", async () => {
+    backend({
+      onRuntime: (request) => (request.kind === "platform" ? "linux" : null),
+      profiles: [
+        { id: "bare", name: "Bare", items: [] },
+        { id: "mac", name: "Mac desk", items: [], layouts: [macLayout] },
+      ],
+    });
+    render(<LeaderPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add workspace action" }));
+    const picker = screen.getByLabelText("Workspace profile");
+    await waitFor(() => expect(picker).toBeEnabled());
+    fireEvent.change(screen.getByLabelText("When chosen"), { target: { value: "restore" } });
+    expect(screen.getByRole("option", { name: "Bare (no layout)" })).toBeInTheDocument();
+    fireEvent.change(picker, { target: { value: "bare" } });
+    expect(screen.getByText(/Bare has no display layout, so there is nothing to restore/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.change(picker, { target: { value: "mac" } });
+    await waitFor(() =>
+      expect(screen.getByText(/Mac desk has no display layout for Linux, so restoring it on this computer is refused/)).toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 });

@@ -1,4 +1,5 @@
 import { PLATFORMS, PLATFORM_NAMES, targetProblem } from "../runtime/types";
+import type { Profile } from "../workspace/api";
 import type { MenuItem } from "./types";
 
 /** What one key press does in an open menu. */
@@ -66,12 +67,18 @@ export function itemLabel(item: MenuItem): string {
   }
 }
 
+/** Whether `profile` has a layout restore could use on some platform, as `check_restore` in Rust accepts. */
+export function restorable(profile: Profile): boolean {
+  return (profile.layouts ?? []).some((layout) => layout.placements.length > 0) || !!profile.waylandCommand;
+}
+
 /**
  * Why `items` cannot be saved, or null. Mirrors `validate` in leader/model.rs.
- * With the saved workspace profile IDs, a workspace item whose profile was
- * removed is refused too, so it is fixed before it reaches the overlay.
+ * With the saved workspace profiles, a workspace item whose profile was
+ * removed, or that restores a profile with no layout anywhere, is refused
+ * too, so it is fixed before it reaches the overlay.
  */
-export function menuProblem(items: MenuItem[], profileIds?: ReadonlySet<string>): string | null {
+export function menuProblem(items: MenuItem[], profiles?: readonly Profile[]): string | null {
   const seen = new Set<string>();
   for (const item of items) {
     if ([...item.key].length !== 1 || !item.key.trim()) return `"${item.key}" is not a single key.`;
@@ -80,13 +87,17 @@ export function menuProblem(items: MenuItem[], profileIds?: ReadonlySet<string>)
     seen.add(item.key);
     if (item.type === "submenu") {
       if (!item.label.trim()) return "Give the menu a label.";
-      const nested = menuProblem(item.items, profileIds);
+      const nested = menuProblem(item.items, profiles);
       if (nested) return nested;
     } else if (item.type === "workspace") {
       if (!item.label.trim()) return "Give the action a label.";
       if (!item.profileId.trim()) return `${item.label}: choose a workspace profile.`;
-      if (profileIds && !profileIds.has(item.profileId)) {
-        return `${item.label}: its workspace profile was removed. Choose another profile.`;
+      if (profiles) {
+        const profile = profiles.find(({ id }) => id === item.profileId);
+        if (!profile) return `${item.label}: its workspace profile was removed. Choose another profile.`;
+        if (item.mode === "restore" && !restorable(profile)) {
+          return `${item.label}: ${profile.name} has no display layout to restore. Add one in the workspace section, or choose Activate.`;
+        }
       }
     } else if (!item.action.label.trim()) {
       return "Give the action a label.";
