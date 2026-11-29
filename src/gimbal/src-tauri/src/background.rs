@@ -88,11 +88,27 @@ pub fn dismisses_on_blur(label: &str) -> bool {
     label == crate::leader::OVERLAY
 }
 
+/// What the first launch does with its arguments: `--leader` (a desktop
+/// shortcut on Wayland) opens the leader menu instead of the main window.
+pub fn on_first_launch<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
+    if opens_leader(args) {
+        if let Some(window) = app.get_webview_window(MAIN) {
+            let _ = window.hide();
+        }
+        crate::leader::activate(app);
+    }
+}
+
+/// Whether the launch arguments ask for the leader menu.
+pub fn opens_leader(args: &[String]) -> bool {
+    args.iter().any(|a| a == crate::leader::ACTIVATE_ARG)
+}
+
 /// What a second launch does: opens the leader menu when launched with the
 /// activation argument (a desktop shortcut on Wayland), otherwise reopens
 /// the main window.
 pub fn on_second_launch<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
-    if args.iter().any(|a| a == crate::leader::ACTIVATE_ARG) {
+    if opens_leader(args) {
         crate::leader::activate(app);
     } else {
         reopen(app);
@@ -234,6 +250,14 @@ mod tests {
         assert!(tray_shown(true, Some(true)));
         assert!(!tray_shown(true, Some(false)));
         assert!(!tray_shown(false, None));
+    }
+
+    #[test]
+    fn only_the_leader_argument_opens_the_menu() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(opens_leader(&args(&["gimbal", "--leader"])));
+        assert!(!opens_leader(&args(&["gimbal"])));
+        assert!(!opens_leader(&args(&["gimbal", "--leaders"])));
     }
 
     #[test]

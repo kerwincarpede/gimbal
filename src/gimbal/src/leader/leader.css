@@ -46,14 +46,24 @@
   gap: 0.75rem;
 }
 
-.menu-item-form label {
+/* Only the Key and Label fields; the target editor keeps its own layout. */
+.menu-item-form .item-field {
   display: grid;
   gap: 0.25rem;
   justify-items: start;
 }
 
-.menu-item-form label > input:not(.key) {
+.menu-item-form .item-field > input:not(.key) {
   width: 100%;
+}
+
+/* Wrapped item rows stay visibly apart at narrow widths. */
+.menu-items {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .menu-item-form input.key {

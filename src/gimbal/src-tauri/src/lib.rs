@@ -66,6 +66,8 @@ pub fn run() {
             runtime::start_watch(app.handle());
             background::start(app.handle());
             leader::start(app.handle());
+            let args: Vec<String> = std::env::args().collect();
+            background::on_first_launch(app.handle(), &args);
             Ok(())
         })
         .on_window_event(background::on_window_event)

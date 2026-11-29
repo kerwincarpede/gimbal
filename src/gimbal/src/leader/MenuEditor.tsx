@@ -79,7 +79,7 @@ export default function MenuEditor({ config, onChange }: Props) {
           </button>
         ))}
       </nav>
-      <ul aria-label="Items">
+      <ul aria-label="Items" className="menu-items">
         {items.map((item, index) => (
           <li key={`${item.key}-${index}`} className="menu-row">
             <kbd>{item.key || "?"}</kbd>
@@ -104,7 +104,7 @@ export default function MenuEditor({ config, onChange }: Props) {
       </div>
       {current && selected !== null && (
         <div className="menu-item-form">
-          <label>
+          <label className="item-field">
             Key
             <input
               className="key"
@@ -119,7 +119,7 @@ export default function MenuEditor({ config, onChange }: Props) {
               onChange={(e) => update(selected, { ...current, key: e.target.value })}
             />
           </label>
-          <label>
+          <label className="item-field">
             Label
             <input
               value={current.type === "submenu" ? current.label : current.action.label}

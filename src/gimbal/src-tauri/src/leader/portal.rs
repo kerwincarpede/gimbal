@@ -60,6 +60,8 @@ pub fn xdg_trigger(shortcut: &str) -> String {
 /// The portal's error as the page shows it: a missing portal said plainly,
 /// and otherwise the D-Bus message without its code quotes.
 pub fn reason(error: &str) -> String {
+    // ashpd quotes names in backticks; strip them before matching.
+    let error = error.replace('`', "");
     let missing = [
         "No such interface",
         "UnknownMethod",
@@ -71,7 +73,7 @@ pub fn reason(error: &str) -> String {
     if missing.iter().any(|m| error.contains(m)) {
         return "your desktop has no shortcuts portal".into();
     }
-    error.replace('`', "")
+    error
 }
 
 /// The shortcut the portal was last asked for, so an unchanged one is not
@@ -194,7 +196,7 @@ mod tests {
 
     #[test]
     fn a_missing_shortcuts_backend_reads_as_a_missing_portal() {
-        let raw = "Portal request failed: A portal frontend implementing org.freedesktop.portal.GlobalShortcuts was not found";
+        let raw = "Portal request failed: A portal frontend implementing `org.freedesktop.portal.GlobalShortcuts` was not found";
         assert_eq!(reason(raw), "your desktop has no shortcuts portal");
         assert_eq!(
             reason("ServiceUnknown: x"),
