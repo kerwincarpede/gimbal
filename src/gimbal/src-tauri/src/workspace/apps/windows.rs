@@ -121,6 +121,9 @@ pub(super) fn check(apps: &[AppId]) -> Vec<bool> {
     };
     apps.iter()
         .map(|app| match app {
+            // A bare name such as `notepad.exe` is found on PATH at launch,
+            // so only an absolute path can be checked here.
+            AppId::Exe { path } if !Path::new(path).is_absolute() => true,
             AppId::Exe { path } => is_program(path) && Path::new(path).is_file(),
             AppId::Aumid { id } => packaged.contains(&id.to_lowercase()),
             _ => false,

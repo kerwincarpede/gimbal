@@ -46,14 +46,22 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
   const health = useCallback((item: Profile["items"][number]) => healthOf(item, platform, checks.installed, checks.trusted), [platform, checks]);
 
   useEffect(() => {
-    const read = () => {
-      workspace({ kind: "displays" }).then(setDisplays).catch(() => {});
-      workspace({ kind: "openWindows" }).then(setOpen).catch(() => setOpen(null));
-    };
-    read();
+    const read = () => workspace({ kind: "displays" }).then(setDisplays).catch(() => {});
+    void read();
     window.addEventListener("focus", read);
     return () => window.removeEventListener("focus", read);
   }, []);
+
+  // Open windows feed only the suggestion after a launch, so they are read
+  // only while there is one, not on every focus.
+  const lastRun = activation.activation?.id ?? null;
+  useEffect(() => {
+    if (lastRun === null) return;
+    const read = () => workspace({ kind: "openWindows" }).then(setOpen).catch(() => setOpen(null));
+    void read();
+    window.addEventListener("focus", read);
+    return () => window.removeEventListener("focus", read);
+  }, [lastRun]);
 
   const current = profiles.find(({ id }) => id === selected) ?? profiles[0] ?? null;
   const run = activation.activation && activation.activation.id !== hiddenRun ? activation.activation : null;

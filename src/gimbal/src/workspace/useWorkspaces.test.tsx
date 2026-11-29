@@ -216,6 +216,23 @@ describe("useWorkspaceStore", () => {
     expect(result.current.snapshot?.revision).toBe("rev-2");
   });
 
+  it("carries an edit still to save onto the revision a Leader Cuts save made", async () => {
+    let current = snapshot([profile("desk", "Desk")], "rev-1");
+    const { result, saves } = await loadedStore({ load: () => current });
+    // An empty name waits, unsaved.
+    act(() => result.current.change(rename(" ")));
+    await waitFor(() => expect(result.current.save.state).toBe("waiting"));
+    // Leader Cuts saved: same profiles, new revision.
+    current = snapshot([profile("desk", "Desk")], "rev-2");
+    await act(() => emit(CONFIG_CHANGED_EVENT, { revision: "rev-2" }));
+    // Launch uses the snapshot's revision, so it moves on too.
+    await waitFor(() => expect(result.current.snapshot?.revision).toBe("rev-2"));
+    act(() => result.current.change(rename("Studio")));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(saves()[0].basedOn).toBe("rev-2");
+    expect(result.current.profiles[0].name).toBe("Studio");
+  });
+
   it("reloads when the window gets focus, and stops when it unmounts", async () => {
     let current = snapshot([profile("desk", "Desk")], "rev-1");
     const { result, loads, saves, unmount } = await loadedStore({ load: () => current });

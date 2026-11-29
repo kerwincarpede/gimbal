@@ -93,7 +93,7 @@ On X11, the core keyboard stream marks events sent with SendEvent but can't iden
 
 ## Configurations from older versions
 
-A configuration saved before Leader Cuts had one menu and several triggers. Gimbal reads it as several leaders: each trigger becomes a leader with the same key. A trigger that opened the whole menu keeps the whole menu and is called **Main**; a trigger that opened a submenu gets a copy of that submenu, named after it. Every leader keeps the old hint setting. Nothing changes on disk until you save.
+A configuration saved before Leader Cuts had one menu and several triggers. Gimbal reads it as several leaders: each trigger becomes a leader with the same key. A trigger that opened the whole menu keeps the whole menu and is called **Main**; a trigger that opened a submenu gets a copy of that submenu, named after it. When no trigger opened the whole menu, it is kept too, as a first leader called **Main** with no key yet. Every leader keeps the old hint setting. Nothing changes on disk until you save.
 
 ## Configuration safety and command trust
 

@@ -8,6 +8,7 @@ import { itemsAt } from "../leader/navigation";
 import { replaceAt } from "../leader/tree";
 import { menusOf, suggestKey, workspacePaths } from "../leader/triggers";
 import { useLeaders } from "../leader/useLeaders";
+import { useWorkspaces } from "./useWorkspaces";
 import type { LeaderFocus } from "../leader/LeaderPage";
 import { RESERVED_ITEM_KEYS } from "../leader/keymap";
 import { TrustRow } from "../runtime/TargetFields";
@@ -55,13 +56,13 @@ export function Activity({ profileId, version }: { profileId: string; version: n
 interface WindowsProps {
   profile: Profile;
   displays: Displays | null;
-  onChange: (profile: Profile) => void;
   onAdjust: () => void;
 }
 
 /** Thumbnails of each display setup, with Update from what's open and Adjust. */
-export function WindowsSection({ profile, displays, onChange, onAdjust }: WindowsProps) {
+export function WindowsSection({ profile, displays, onAdjust }: WindowsProps) {
   const { platform, wayland } = useHost();
+  const { change } = useWorkspaces();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const mine = (profile.layouts ?? []).filter((layout) => layout.platform === platform);
@@ -102,12 +103,13 @@ export function WindowsSection({ profile, displays, onChange, onAdjust }: Window
           toast(open.reason ?? "Gimbal can't see the open windows here.", "warn");
           return;
         }
-        const { layouts, placed } = placeFromWindows(profile, platform, open.displays, open.windows);
+        const { placed } = placeFromWindows(profile, platform, open.displays, open.windows);
         if (!placed) {
           toast(`None of ${profile.name}'s apps has a window open.`, "warn");
           return;
         }
-        onChange({ ...profile, layouts });
+        // Apply to the workspace as it is now: edits made while windows were read stay.
+        change((list) => list.map((p) => (p.id === profile.id ? { ...p, layouts: placeFromWindows(p, platform, open.displays, open.windows).layouts } : p)));
         setChosen(null);
         toast(`Saved where ${plural(placed, "window")} ${placed === 1 ? "is" : "are"} now`);
       })

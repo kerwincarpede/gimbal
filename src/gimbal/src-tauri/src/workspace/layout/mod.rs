@@ -247,6 +247,9 @@ pub(super) fn capture<D: WindowAccess>(
     let mut apps_seen = HashSet::new();
     running.retain(|running| apps_seen.insert(apps::identity_key(&running.app)));
     let mut windows_seen = HashSet::new();
+    // Keys can be built from handle addresses (macOS), so every counted
+    // handle stays alive until the capture ends and no address is reused.
+    let mut kept = Vec::new();
     let mut found = Vec::new();
     for running in running.iter().take(MAX_CAPTURED_APPS) {
         if Instant::now() >= deadline {
@@ -267,6 +270,7 @@ pub(super) fn capture<D: WindowAccess>(
             if !windows_seen.insert(key) {
                 continue;
             }
+            kept.push(window.handle);
             let Some((display, _)) = target_display(displays, "", window.frame) else {
                 continue;
             };

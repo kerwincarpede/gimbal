@@ -108,7 +108,7 @@ describe("WindowsSection", () => {
   it("picks the setup for the connected displays and switches between setups", () => {
     mockCommands({});
     const onAdjust = vi.fn();
-    render(wrap(<WindowsSection profile={work} displays={displays} onChange={() => {}} onAdjust={onAdjust} />));
+    render(wrap(<WindowsSection profile={work} displays={displays} onAdjust={onAdjust} />));
     const tabs = screen.getByRole("tablist", { name: "Display setups" });
     const [both, laptop] = within(tabs).getAllByRole("tab");
     expect(laptop).toHaveAttribute("aria-selected", "true");
@@ -125,13 +125,13 @@ describe("WindowsSection", () => {
 
   it("uses the first setup when no displays are known, and can't capture an empty workspace", () => {
     mockCommands({});
-    const { unmount } = render(wrap(<WindowsSection profile={{ ...work, layouts: [layout(["d1", "d2"])] }} displays={null} onChange={() => {}} onAdjust={() => {}} />));
+    const { unmount } = render(wrap(<WindowsSection profile={{ ...work, layouts: [layout(["d1", "d2"])] }} displays={null} onAdjust={() => {}} />));
     expect(screen.getByRole("tab")).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab")).toHaveTextContent("2 displays");
     unmount();
 
     const onAdjust = vi.fn();
-    render(wrap(<WindowsSection profile={{ id: "empty", name: "Empty", items: [] }} displays={{ ...displays, displays: [builtIn, studio] }} onChange={() => {}} onAdjust={onAdjust} />));
+    render(wrap(<WindowsSection profile={{ id: "empty", name: "Empty", items: [] }} displays={{ ...displays, displays: [builtIn, studio] }} onAdjust={onAdjust} />));
     expect(screen.getByRole("button", { name: "Capture from what's open" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Arrange by hand…" }));
     expect(onAdjust).toHaveBeenCalled();
@@ -141,14 +141,14 @@ describe("WindowsSection", () => {
     mockCommands({ runtime_request: () => true });
     const wayland: Host = { platform: "linux", wayland: true };
     const onAdjust = vi.fn();
-    const { unmount } = render(wrap(<WindowsSection profile={{ ...work, waylandCommand: null }} displays={null} onChange={() => {}} onAdjust={onAdjust} />, { host: wayland }));
+    const { unmount } = render(wrap(<WindowsSection profile={{ ...work, waylandCommand: null }} displays={null} onAdjust={onAdjust} />, { host: wayland }));
     expect(screen.getByText(/Wayland can't move other apps' windows/)).toBeInTheDocument();
     expect(screen.getByText("No compositor command yet.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Add a command…" }));
     expect(onAdjust).toHaveBeenCalledTimes(1);
     unmount();
 
-    render(wrap(<WindowsSection profile={{ ...work, waylandCommand: newShellCommand("niri msg action focus") }} displays={null} onChange={() => {}} onAdjust={onAdjust} />, { host: wayland }));
+    render(wrap(<WindowsSection profile={{ ...work, waylandCommand: newShellCommand("niri msg action focus") }} displays={null} onAdjust={onAdjust} />, { host: wayland }));
     expect(screen.getByText("niri msg action focus")).toBeInTheDocument();
     expect(await screen.findByRole("switch", { name: "Trust this command" })).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "Change command…" }));

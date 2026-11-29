@@ -209,7 +209,7 @@ export default function Inspector(props: Props) {
           }}
         />
       </section>
-      <WindowsSection profile={profile} displays={displays} onChange={props.onChange} onAdjust={props.onAdjust} />
+      <WindowsSection profile={profile} displays={displays} onAdjust={props.onAdjust} />
       <LeaderCutsSection profile={profile} onShowLeader={props.onShowLeader} />
       <Activity profileId={profile.id} version={props.activityVersion} />
     </div>

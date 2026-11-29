@@ -367,6 +367,17 @@ impl LegacyConfig {
                 items,
             });
         };
+        // The root menu was always reachable (`gimbal --leader` opened it),
+        // so when no trigger opened it, it stays as a first leader with no
+        // key instead of being lost on the next save.
+        if !self.items.is_empty() && !bindings.iter().any(|binding| binding.path.is_empty()) {
+            add(
+                bindings.len() + 1,
+                "Main".into(),
+                Trigger::default(),
+                self.items.clone(),
+            );
+        }
         for (index, binding) in bindings.iter().enumerate() {
             let number = index + 1;
             let fallback = || format!("Leader {number}");
@@ -393,9 +404,6 @@ impl LegacyConfig {
                 hold_ms: binding.hold_ms,
             };
             add(number, name, trigger, items);
-        }
-        if bindings.is_empty() && !self.items.is_empty() {
-            add(1, "Main".into(), Trigger::default(), self.items.clone());
         }
         LeaderConfig { leaders }
     }
@@ -844,6 +852,39 @@ mod tests {
                 .leaders
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn submenu_triggers_keep_the_root_menu_as_an_unbound_main() {
+        let tree = vec![
+            action("t"),
+            MenuItem::Submenu {
+                key: "w".into(),
+                label: "Work".into(),
+                items: vec![action("b")],
+            },
+        ];
+        let migrated = read(
+            json!({ "triggers": [{ "key": "Tab", "mode": "hold", "path": ["w"] }], "items": tree }),
+            None,
+        );
+        let names: Vec<_> = migrated
+            .leaders
+            .iter()
+            .map(|leader| {
+                (
+                    leader.id.as_str(),
+                    leader.name.as_str(),
+                    leader.trigger.key.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            names,
+            vec![("leader-2", "Main", ""), ("leader-1", "Work", "Tab")]
+        );
+        assert_eq!(migrated.leaders[0].items, tree);
+        assert_eq!(migrated.bindings().len(), 1);
     }
 
     fn migrated_default(tree: &[MenuItem]) -> LeaderConfig {

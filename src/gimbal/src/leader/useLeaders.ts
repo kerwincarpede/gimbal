@@ -4,6 +4,15 @@ import { CONFIG_CHANGED_EVENT, runtime } from "../runtime/api";
 import { leader, TRIGGER_STATUS_EVENT } from "./api";
 import type { LeaderConfig, LeaderStatus } from "./types";
 
+/** JSON with sorted keys, so two copies of one configuration compare equal. */
+function stable(value: unknown): string {
+  return JSON.stringify(value, (_, inner: unknown) =>
+    inner && typeof inner === "object" && !Array.isArray(inner)
+      ? Object.fromEntries(Object.entries(inner as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+      : inner,
+  );
+}
+
 export interface Leaders {
   /** The configuration as edited, or null until it loads. */
   config: LeaderConfig | null;
@@ -39,9 +48,11 @@ export function useLeaderStore(): Leaders {
   const dirtyRef = useRef(false);
   const dirty = !!config && config !== saved;
 
+  const savedRef = useRef<LeaderConfig | null>(null);
   useEffect(() => {
     dirtyRef.current = dirty;
-  }, [dirty]);
+    savedRef.current = saved;
+  }, [dirty, saved]);
 
   const reload = useCallback(() => {
     leader({ kind: "load" })
@@ -56,6 +67,22 @@ export function useLeaderStore(): Leaders {
       .catch((reason: unknown) => setError(String(reason)));
   }, []);
 
+  /**
+   * The file changed while there are edits. A save of another part of the
+   * configuration (such as a workspace) leaves the leaders as saved, so the
+   * edits carry on against the new revision; anything else blocks saving.
+   */
+  const follow = useCallback(() => {
+    leader({ kind: "load" })
+      .then((loaded) => {
+        // Our own save's announcement can arrive before its reply: nothing to do.
+        if (loaded.revision === revision.current) return;
+        if (stable(loaded.config) === stable(savedRef.current)) revision.current = loaded.revision;
+        else setChangedOutside(true);
+      })
+      .catch(() => setChangedOutside(true));
+  }, []);
+
   const refreshStatus = useCallback(() => {
     leader({ kind: "status" }).then(setStatus).catch(() => {});
   }, []);
@@ -68,7 +95,7 @@ export function useLeaderStore(): Leaders {
       // The folder watch announces outside edits; without edits of our own, follow them.
       listen<{ revision: string }>(CONFIG_CHANGED_EVENT, (event) => {
         if (!revision.current || event.payload?.revision === revision.current) return;
-        if (dirtyRef.current) setChangedOutside(true);
+        if (dirtyRef.current) follow();
         else reload();
       }),
     ];
@@ -79,7 +106,7 @@ export function useLeaderStore(): Leaders {
       runtime({ kind: "revision" })
         .then((now) => {
           if (!revision.current || now === revision.current) return;
-          if (dirtyRef.current) setChangedOutside(true);
+          if (dirtyRef.current) follow();
           else reload();
         })
         .catch(() => {});
@@ -89,7 +116,7 @@ export function useLeaderStore(): Leaders {
       window.removeEventListener("focus", focus);
       for (const stop of stops) void stop.then((unlisten) => unlisten()).catch(() => {});
     };
-  }, [reload, refreshStatus]);
+  }, [reload, refreshStatus, follow]);
 
   const save = useCallback(async (next?: LeaderConfig) => {
     const target = next ?? config;

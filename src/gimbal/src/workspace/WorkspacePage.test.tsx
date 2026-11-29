@@ -267,15 +267,16 @@ describe("WorkspacePage", () => {
     expect(within(inspector()).getByText("Not installed on this Mac")).toBeInTheDocument();
   });
 
-  it("re-reads the displays and open windows when the window gets focus", async () => {
+  it("re-reads the displays when the window gets focus, and open windows only once something ran", async () => {
     const calls = backend();
     renderPage();
     await screen.findByRole("heading", { name: "Workspaces" });
-    const before = requests(calls, "openWindows").length;
+    const before = requests(calls, "displays").length;
     act(() => {
       window.dispatchEvent(new Event("focus"));
     });
-    await waitFor(() => expect(requests(calls, "openWindows").length).toBeGreaterThan(before));
+    await waitFor(() => expect(requests(calls, "displays").length).toBeGreaterThan(before));
+    expect(requests(calls, "openWindows")).toHaveLength(0);
   });
 
   it("shows a recovered copy and a workspace that needs fixing", async () => {

@@ -153,16 +153,56 @@ describe("useLeaderStore", () => {
     expect(loads()).toBe(2);
 
     act(() => result.current.edit(config("Mine")));
+    revision = "rev-3";
+    name = "Changed";
     await act(() => emit(CONFIG_CHANGED_EVENT, { revision: "rev-3" }));
-    expect(result.current.changedOutside).toBe(true);
+    await waitFor(() => expect(result.current.changedOutside).toBe(true));
     expect(result.current.config).toEqual(config("Mine"));
-    expect(loads()).toBe(2);
+    expect(loads()).toBe(3);
 
     // Reload takes the latest and lifts the block.
-    revision = "rev-3";
+    revision = "rev-4";
     name = "Latest";
     act(() => result.current.reload());
     await waitFor(() => expect(result.current.config).toEqual(config("Latest")));
+    expect(result.current.changedOutside).toBe(false);
+    expect(result.current.dirty).toBe(false);
+  });
+
+  it("keeps edits when another part of the file was saved, and saves them on the new revision", async () => {
+    let revision = "rev-1";
+    const { result, requests } = await loadedStore({ load: () => ({ config: config("Main"), revision, recoveredFrom: null }) });
+    act(() => result.current.edit(config("Mine")));
+    // A workspace save changes the file's revision but not the leaders.
+    revision = "rev-2";
+    await act(() => emit(CONFIG_CHANGED_EVENT, { revision: "rev-2" }));
+    await waitFor(() => expect(requests().filter(({ kind }) => kind === "load")).toHaveLength(2));
+    expect(result.current.changedOutside).toBe(false);
+    expect(result.current.config).toEqual(config("Mine"));
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(requests()).toContainEqual({ kind: "saveConfig", config: config("Mine"), basedOn: "rev-2" });
+  });
+
+  it("does not flag its own save's announcement as an outside change", async () => {
+    let revision = "rev-1";
+    let name = "Main";
+    const { result } = await loadedStore({
+      load: () => ({ config: config(name), revision, recoveredFrom: null }),
+      save: () => ({ revision: "rev-2" }),
+    });
+    act(() => result.current.edit(config("Mine")));
+    // The event can arrive before the save replies; by the time its load
+    // returns, the save has already moved to the same revision.
+    revision = "rev-2";
+    name = "Mine";
+    await act(async () => {
+      const saving = result.current.save();
+      await emit(CONFIG_CHANGED_EVENT, { revision: "rev-2" });
+      await saving;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(result.current.changedOutside).toBe(false);
     expect(result.current.dirty).toBe(false);
   });
@@ -217,6 +257,7 @@ describe("useLeaderStore", () => {
     // Changed with edits: it blocks saving.
     act(() => result.current.edit(config("Mine")));
     revision = "rev-3";
+    name = "Changed";
     act(() => {
       window.dispatchEvent(new Event("focus"));
     });

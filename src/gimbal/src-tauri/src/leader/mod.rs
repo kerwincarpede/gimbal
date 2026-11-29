@@ -567,6 +567,8 @@ fn save_config<R: Runtime>(
         &triggers,
         None,
     );
+    // The workspace page keeps its own copy of the file's revision.
+    runtime::announce_change(app, &revision);
     Ok(json!({ "revision": revision }))
 }
 

@@ -55,9 +55,14 @@ export function useWorkspaceStore(): Workspaces {
   const reload = useCallback(async () => {
     try {
       const next = await workspace({ kind: "load" });
-      // Edits not saved yet stay on screen; their save reports any conflict.
+      // Edits not saved yet stay on screen. When only another part of the
+      // file changed (a Leader Cuts save), they carry on against its revision.
       const clean = shown.current === latest.current?.config.profiles;
       if (!busy.current && !timer.current && (clean || !latest.current)) adopt(next);
+      else if (latest.current && next.folder === latest.current.folder && JSON.stringify(next.config.profiles) === JSON.stringify(latest.current.config.profiles)) {
+        latest.current = { ...next, config: latest.current.config };
+        setSnapshot(latest.current);
+      }
       return next;
     } catch (reason) {
       setError(String(reason));
