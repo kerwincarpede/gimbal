@@ -1,0 +1,101 @@
+:root {
+  --bg: #f3f6f7;
+  --surface: #ffffff;
+  --text: #13232d;
+  --text-muted: #5b6b74;
+  --accent: #1f7a8c;
+  --highlight: #c98a16;
+  --border: #dbe3e6;
+
+  color-scheme: light dark;
+  font-family: "Instrument Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--text);
+  background-color: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1a21;
+    --surface: #17252e;
+    --text: #e8f1f2;
+    --text-muted: #9aabb3;
+    --accent: #5cc8d7;
+    --highlight: #f2b84b;
+    --border: #253842;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+}
+
+.window {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.welcome {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  /* Sizes below scale with the window's height, reaching their full size at
+     640px tall, so the content and footer fit the 360px minimum unscrolled. */
+  padding: clamp(0.75rem, 5vh, 2rem) 1rem;
+  text-align: center;
+}
+
+.mark {
+  width: clamp(56px, 15vh, 96px);
+  height: auto;
+  margin-bottom: clamp(0.25rem, 1.25vh, 0.5rem);
+}
+
+.welcome h1 {
+  margin: 0;
+  font-size: clamp(1.75rem, 5.625vh, 2.25rem);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.tagline {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: clamp(1rem, 2.75vh, 1.1rem);
+}
+
+.note {
+  margin: clamp(0.5rem, 2.5vh, 1rem) 0 0;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.footer {
+  min-height: 2.5rem;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  text-align: center;
+}

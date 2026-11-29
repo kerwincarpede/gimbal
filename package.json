@@ -1,0 +1,7 @@
+{
+  "name": "gimbal-workspace",
+  "private": true,
+  "workspaces": [
+    "src/*"
+  ]
+}

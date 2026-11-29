@@ -29,3 +29,7 @@ Desktop.ini
 .env
 .env.local
 .env.*.local
+
+# Dependencies and caches
+node_modules/
+__pycache__/
