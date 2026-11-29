@@ -2,7 +2,7 @@
 //! grabbed during an activation gesture, and normal modifier combinations
 //! continue to reach the focused application.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use tauri_plugin_global_shortcut::Code;
@@ -48,6 +48,84 @@ const KEYS: &[(u32, Code)] = &[
     (0xffc8, Code::F11),
     (0xffc9, Code::F12),
 ];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Edge {
+    key: u8,
+    down: bool,
+}
+
+impl Edge {
+    fn physical(event: &Event) -> Option<Self> {
+        let (key, down) = match event {
+            Event::KeyPress(key) => (key, true),
+            Event::KeyRelease(key) => (key, false),
+            _ => return None,
+        };
+        (key.response_type & 0x80 == 0).then_some(Self {
+            key: key.detail,
+            down,
+        })
+    }
+}
+
+#[derive(Default)]
+struct EventQueue {
+    pending: VecDeque<(Event, u64)>,
+    resets: Vec<(u64, Edge)>,
+}
+
+impl EventQueue {
+    fn next(&mut self, connection: &RustConnection) -> Result<Option<(Event, u64)>> {
+        if let Some(event) = self.pending.pop_front() {
+            return Ok(Some(event));
+        }
+        Ok(connection.poll_for_event_with_sequence()?)
+    }
+
+    fn reset_event(&mut self, sequence: u64, edge: Edge) -> bool {
+        self.resets.retain(|(earlier, _)| *earlier >= sequence);
+        if let Some(index) = self
+            .resets
+            .iter()
+            .position(|reset| *reset == (sequence, edge))
+        {
+            self.resets.swap_remove(index);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+#[derive(Default)]
+struct BufferedKeys {
+    edges: Vec<Edge>,
+    // (State before the first buffered edge, state currently on the server).
+    states: BTreeMap<u8, (bool, bool)>,
+}
+
+impl BufferedKeys {
+    fn record(&mut self, edge: Edge) {
+        self.states
+            .entry(edge.key)
+            .or_insert((!edge.down, edge.down))
+            .1 = edge.down;
+        self.edges.push(edge);
+    }
+
+    fn rewinds(&mut self) -> impl Iterator<Item = Edge> + '_ {
+        self.states
+            .iter_mut()
+            .filter_map(|(&key, (before, actual))| {
+                if before == actual {
+                    return None;
+                }
+                *actual = *before;
+                Some(Edge { key, down: *before })
+            })
+    }
+}
 
 struct Keyboard {
     connection: RustConnection,
@@ -167,21 +245,79 @@ impl Keyboard {
         Ok(())
     }
 
-    // Reset the swallowed key in the server while the keyboard still
-    // routes to us. That stops repeat and makes the later physical release
-    // redundant. Release the grab before presenting the menu so selecting
-    // an action goes directly to the focused overlay.
-    fn finish_hold(&self, key: u8) -> Result<u64> {
+    // Reset the trigger while the explicit grab still owns the keyboard.
+    // Taking the grab thaws physical edges that raced the timer, so collect
+    // those edges and replay them to the original focus before opening.
+    fn finish_hold(
+        &self,
+        grabbed: &[u8],
+        key: u8,
+        first_unrelated: Option<Edge>,
+        queue: &mut EventQueue,
+    ) -> Result<()> {
         let conn = &self.connection;
         conn.grab_server()?.check()?;
         let result = (|| {
+            // Keep Gimbal's passive grabs out of the replay. Removing them
+            // does not release the current active keyboard grab.
+            for &key in grabbed {
+                self.ungrab(key)?;
+            }
             self.take_keyboard(CURRENT_TIME)?;
-            let release = self.fake(key, false);
-            conn.ungrab_keyboard(CURRENT_TIME)?.check()?;
-            release
+            self.fake(key, false)?;
+            let mut buffered = BufferedKeys::default();
+            if let Some(edge) = first_unrelated {
+                buffered.record(edge);
+            }
+            loop {
+                self.collect_grabbed(key, queue, &mut buffered)?;
+                let mut rewound = false;
+                for edge in buffered.rewinds() {
+                    queue.resets.push((self.fake(edge.key, edge.down)?, edge));
+                    rewound = true;
+                }
+                if rewound {
+                    continue;
+                }
+                conn.ungrab_keyboard(CURRENT_TIME)?.check()?;
+                // Close the receive side of the grab before replaying. Edges
+                // delivered to the grab between the last poll and ungrab
+                // still belong to the buffer; later edges go to the focus.
+                if !self.collect_grabbed(key, queue, &mut buffered)? {
+                    break;
+                }
+                self.take_keyboard(CURRENT_TIME)?;
+            }
+            for edge in buffered.edges {
+                self.fake(edge.key, edge.down)?;
+            }
+            for &key in grabbed {
+                self.grab(key)?;
+            }
+            Ok(())
         })();
         conn.ungrab_server()?.check()?;
         result
+    }
+
+    fn collect_grabbed(
+        &self,
+        muted: u8,
+        queue: &mut EventQueue,
+        buffered: &mut BufferedKeys,
+    ) -> Result<bool> {
+        let mut added = false;
+        while let Some((event, sequence)) = self.connection.poll_for_event_with_sequence()? {
+            if let Some(edge) = Edge::physical(&event) {
+                if edge.key != muted && !queue.reset_event(sequence, edge) {
+                    buffered.record(edge);
+                    added = true;
+                }
+            } else {
+                queue.pending.push_back((event, sequence));
+            }
+        }
+        Ok(added)
     }
 
     fn replay(
@@ -190,8 +326,7 @@ impl Keyboard {
         original: u8,
         event: KeyPressEvent,
         down: bool,
-        keep_original: bool,
-    ) -> Result<Vec<(u64, u8)>> {
+    ) -> Result<Vec<(u64, Edge)>> {
         let conn = &self.connection;
         conn.grab_server()?.check()?;
         let result = (|| {
@@ -202,8 +337,20 @@ impl Keyboard {
                 // grab before replay. The later physical releases then
                 // balance the replayed presses in the focused client.
                 self.take_keyboard(event.time)?;
-                ignored.push((self.fake(event.detail, false)?, event.detail));
-                ignored.push((self.fake(original, false)?, original));
+                ignored.push((
+                    self.fake(event.detail, false)?,
+                    Edge {
+                        key: event.detail,
+                        down: false,
+                    },
+                ));
+                ignored.push((
+                    self.fake(original, false)?,
+                    Edge {
+                        key: original,
+                        down: false,
+                    },
+                ));
             }
             // XTest has no event tag. Removing passive grabs in this atomic
             // server transaction prevents our own replay from retriggering.
@@ -211,9 +358,7 @@ impl Keyboard {
                 self.ungrab(key)?;
             }
             conn.ungrab_keyboard(CURRENT_TIME)?.check()?;
-            if keep_original {
-                self.fake(original, true)?;
-            }
+            self.fake(original, true)?;
             self.fake(event.detail, down)?;
             for &key in grabbed {
                 self.grab(key)?;
@@ -231,9 +376,9 @@ fn run(driver: &Driver) -> Result<()> {
     let mut gate = InputGate::default();
     let mut original: Option<u8> = None;
     let mut version = None;
-    let mut ignored = Vec::<(u64, u8)>::new();
+    let mut queue = EventQueue::default();
     loop {
-        while let Some((event, sequence)) = keyboard.connection.poll_for_event_with_sequence()? {
+        while let Some((event, sequence)) = queue.next(&keyboard.connection)? {
             let (event, down) = match event {
                 Event::KeyPress(event) => (event, true),
                 Event::KeyRelease(event) => (event, false),
@@ -247,9 +392,13 @@ fn run(driver: &Driver) -> Result<()> {
                 }
                 _ => continue,
             };
-            let replayed = !down && ignored.contains(&(sequence, event.detail));
-            ignored.retain(|(seq, _)| *seq >= sequence);
-            if replayed {
+            if queue.reset_event(
+                sequence,
+                Edge {
+                    key: event.detail,
+                    down,
+                },
+            ) {
                 continue;
             }
             let code = keyboard.keys.get(&event.detail).copied();
@@ -284,7 +433,11 @@ fn run(driver: &Driver) -> Result<()> {
                 Decision::Pass if event.response_type & 0x80 != 0 => {}
                 Decision::Pass if !gate.swallowed.is_empty() => {
                     if let Some(first) = original.take() {
-                        ignored.extend(keyboard.replay(&grabbed, first, event, down, false)?);
+                        let edge = Edge {
+                            key: event.detail,
+                            down,
+                        };
+                        keyboard.finish_hold(&grabbed, first, Some(edge), &mut queue)?;
                         gate.swallowed.remove(&u32::from(first));
                         gate.down.clear();
                     }
@@ -298,7 +451,9 @@ fn run(driver: &Driver) -> Result<()> {
                 }
                 Decision::Replay => {
                     if let Some(first) = original.take() {
-                        ignored.extend(keyboard.replay(&grabbed, first, event, down, true)?);
+                        queue
+                            .resets
+                            .extend(keyboard.replay(&grabbed, first, event, down)?);
                     }
                     gate.down.clear();
                 }
@@ -308,7 +463,7 @@ fn run(driver: &Driver) -> Result<()> {
         }
         let (path, generation) = driver.expire(&mut gate);
         if let Some(key) = original.filter(|&key| gate.swallowed.contains(&u32::from(key))) {
-            ignored.push((keyboard.finish_hold(key)?, key));
+            keyboard.finish_hold(&grabbed, key, None, &mut queue)?;
             gate.swallowed.remove(&u32::from(key));
             gate.down.clear();
             original = None;
@@ -374,6 +529,46 @@ fn enable_detectable_repeat(conn: &RustConnection) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buffered_edges_preserve_order_and_restore_pre_grab_key_state() {
+        let mut buffer = BufferedKeys::default();
+        let first_down = Edge {
+            key: 20,
+            down: true,
+        };
+        let first_up = Edge {
+            key: 20,
+            down: false,
+        };
+        let held_down = Edge {
+            key: 21,
+            down: true,
+        };
+        let existing_up = Edge {
+            key: 22,
+            down: false,
+        };
+        for edge in [first_down, held_down, first_up, existing_up] {
+            buffer.record(edge);
+        }
+        assert_eq!(buffer.edges, [first_down, held_down, first_up, existing_up]);
+        let rewinds: Vec<_> = buffer.rewinds().collect();
+        assert_eq!(
+            rewinds,
+            [
+                Edge {
+                    key: 21,
+                    down: false
+                },
+                Edge {
+                    key: 22,
+                    down: true
+                }
+            ]
+        );
+        assert!(buffer.rewinds().next().is_none());
+    }
 
     #[test]
     fn key_table_covers_all_non_macos_native_keys() {
