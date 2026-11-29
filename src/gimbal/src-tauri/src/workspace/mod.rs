@@ -21,7 +21,7 @@ use crate::runtime::{
 
 use activation::{
     ActivationMode, Activations, ItemResult, execute_action, finalize_layout, plan_layout,
-    restore_item_placements,
+    restore_existing_item, restore_item_placements,
 };
 use layout::Desktop;
 use profiles::{Profile, WorkspaceConfig};
@@ -108,7 +108,6 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
                     Ok((desktop, displays))
                 });
                 let mut requested_apps = Vec::new();
-                let mut collected = Vec::new();
                 let check = || {
                     if ACTIVATIONS.cancelling() {
                         return Err(CANCELLED.into());
@@ -132,23 +131,16 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
                             || ensure_folder(&state.store(), &folder),
                             &mut requested_apps,
                         );
-                        let placements = restore_item_placements(
-                            &plan,
-                            item,
-                            platform,
-                            &result,
-                            true,
-                            check,
-                            &mut collected,
-                        );
+                        let placements =
+                            restore_item_placements(&plan, item, platform, &result, true, check);
                         (result, placements)
                     },
-                    |cancelled| {
+                    |cancelled, collected| {
                         let state = app.state::<RuntimeState>();
                         let trust = state.trust();
                         finalize_layout(
                             &plan,
-                            &collected,
+                            collected,
                             cancelled,
                             ActivationMode::Activate,
                             &trust,
@@ -193,7 +185,6 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
                     let displays = desktop.displays()?;
                     Ok((desktop, displays))
                 });
-                let mut collected = Vec::new();
                 let check = || {
                     if ACTIVATIONS.cancelling() {
                         return Err(CANCELLED.into());
@@ -207,23 +198,14 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
                         if let Err(reason) = ensure_folder(&state.store(), &folder) {
                             return (ItemResult::Failed { reason }, Vec::new());
                         }
-                        let placements = restore_item_placements(
-                            &plan,
-                            item,
-                            platform,
-                            &ItemResult::Reused,
-                            false,
-                            check,
-                            &mut collected,
-                        );
-                        (ItemResult::Reused, placements)
+                        restore_existing_item(&plan, item, platform, check)
                     },
-                    |cancelled| {
+                    |cancelled, collected| {
                         let state = app.state::<RuntimeState>();
                         let trust = state.trust();
                         finalize_layout(
                             &plan,
-                            &collected,
+                            collected,
                             cancelled,
                             ActivationMode::Restore,
                             &trust,

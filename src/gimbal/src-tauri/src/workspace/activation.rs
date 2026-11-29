@@ -200,7 +200,7 @@ impl Activations {
         self.execute_with_layout(
             &profile.items,
             |action| (run_item(action), Vec::new()),
-            |_| None,
+            |_, _| None,
         );
     }
 
@@ -208,8 +208,9 @@ impl Activations {
         &self,
         items: &[Action],
         mut run_item: impl FnMut(&Action) -> (ItemResult, Vec<PlacementResult>),
-        finish_layout: impl FnOnce(bool) -> Option<LayoutOutcome>,
+        finish_layout: impl FnOnce(bool, &[PlacementResult]) -> Option<LayoutOutcome>,
     ) {
+        let mut collected = Vec::new();
         for (index, action) in items.iter().enumerate() {
             let go = self.update(|active| {
                 let plan = active
@@ -225,6 +226,7 @@ impl Activations {
                 break;
             }
             let (result, placements) = run_item(action);
+            collected.extend(placements.iter().cloned());
             self.update(|active| {
                 let item = &mut active.as_mut().expect("activation remains reserved").items[index];
                 item.result = result;
@@ -232,7 +234,7 @@ impl Activations {
             });
         }
         let cancelled = self.cancelling();
-        let layout = finish_layout(cancelled);
+        let layout = finish_layout(cancelled, &collected);
         self.update(|active| {
             let plan = active.as_mut().expect("activation remains reserved");
             plan.layout = layout;
@@ -418,7 +420,6 @@ pub(super) fn restore_item_placements<D: WindowAccess>(
     item_result: &ItemResult,
     waiting: bool,
     check: impl Fn() -> Result<(), String>,
-    collected: &mut Vec<PlacementResult>,
 ) -> Vec<PlacementResult> {
     let LayoutPlan::Selected {
         desktop,
@@ -436,7 +437,7 @@ pub(super) fn restore_item_placements<D: WindowAccess>(
     if matching.is_empty() {
         return Vec::new();
     }
-    let results = match (item.targets.for_platform(platform), item_result) {
+    match (item.targets.for_platform(platform), item_result) {
         (Target::App { app }, ItemResult::Reused) => {
             restore_on(desktop, displays, app, &matching, false, check)
         }
@@ -447,9 +448,43 @@ pub(super) fn restore_item_placements<D: WindowAccess>(
             .iter()
             .map(|_| PlacementResult::skipped("Skipped because the application did not start."))
             .collect(),
-    };
-    collected.extend(results.iter().cloned());
-    results
+    }
+}
+
+pub(super) fn restore_existing_item<D: WindowAccess>(
+    plan: &LayoutPlan<'_, D>,
+    item: &Action,
+    platform: Platform,
+    check: impl Fn() -> Result<(), String>,
+) -> (ItemResult, Vec<PlacementResult>) {
+    match plan {
+        LayoutPlan::Unavailable(reason) => (
+            ItemResult::Failed {
+                reason: reason.clone(),
+            },
+            Vec::new(),
+        ),
+        LayoutPlan::Selected { placements, .. } => {
+            let has_placements = placements
+                .iter()
+                .any(|placement| placement.item_id == item.id);
+            if !has_placements {
+                return (ItemResult::Unavailable, Vec::new());
+            }
+            let results =
+                restore_item_placements(plan, item, platform, &ItemResult::Reused, false, check);
+            let moved_any = results
+                .iter()
+                .any(|result| !matches!(result, PlacementResult::Skipped { .. }));
+            let status = if moved_any {
+                ItemResult::Reused
+            } else {
+                ItemResult::Unavailable
+            };
+            (status, results)
+        }
+        LayoutPlan::None | LayoutPlan::Wayland { .. } => (ItemResult::Unavailable, Vec::new()),
+    }
 }
 
 pub(super) fn finalize_layout<D>(
@@ -493,7 +528,13 @@ pub(super) fn finalize_layout<D>(
             has_linux_layouts: false,
         } => None,
         LayoutPlan::Selected { exact_topology, .. } => {
-            summarize_placements(collected, *exact_topology)
+            match summarize_placements(collected, *exact_topology) {
+                Some(outcome) => Some(outcome),
+                None if mode == ActivationMode::Restore => Some(LayoutOutcome::Unavailable {
+                    message: "This display setup has no window placements configured.".into(),
+                }),
+                None => None,
+            }
         }
     }
 }
@@ -880,25 +921,13 @@ mod tests {
             .unwrap();
         assert_eq!(started.mode, ActivationMode::Restore);
         assert_eq!(started.items.len(), 1);
-        let mut collected = Vec::new();
         activations.execute_with_layout(
             &laid_out.items[..1],
-            |item| {
-                let placements = restore_item_placements(
-                    &plan,
-                    item,
-                    Platform::Linux,
-                    &ItemResult::Reused,
-                    false,
-                    || Ok(()),
-                    &mut collected,
-                );
-                (ItemResult::Reused, placements)
-            },
-            |cancelled| {
+            |item| restore_existing_item(&plan, item, Platform::Linux, || Ok(())),
+            |cancelled, collected| {
                 finalize_layout(
                     &plan,
-                    &collected,
+                    collected,
                     cancelled,
                     ActivationMode::Restore,
                     &TrustStore::default(),
@@ -913,12 +942,22 @@ mod tests {
                 message: "Restored 1 window.".into()
             })
         );
+        assert_eq!(done.items[0].result, ItemResult::Reused);
         assert_eq!(done.items[0].placements.len(), 1);
 
-        // Unavailable adapter reports permission/capability failure.
+        // Unavailable adapter reports permission/capability failure without claiming Reused.
         let denied = plan_layout::<FakeDesktop>(&laid_out, Platform::Linux, false, || {
             Err("Permission denied.".into())
         });
+        let (denied_item, denied_placements) =
+            restore_existing_item(&denied, &laid_out.items[0], Platform::Linux, || Ok(()));
+        assert_eq!(
+            denied_item,
+            ItemResult::Failed {
+                reason: "Permission denied.".into()
+            }
+        );
+        assert!(denied_placements.is_empty());
         assert_eq!(
             finalize_layout(
                 &denied,
@@ -932,6 +971,34 @@ mod tests {
                 message: "Permission denied.".into()
             })
         );
+
+        // Empty selected topology in Restore mode reports Unavailable instead of Restored.
+        let empty_selected: LayoutPlan<'_, FakeDesktop> = LayoutPlan::Selected {
+            desktop: FakeDesktop {
+                windows: Vec::new(),
+                placed: RefCell::new(Vec::new()),
+            },
+            displays: Vec::new(),
+            placements: &[],
+            exact_topology: true,
+        };
+        assert_eq!(
+            restore_existing_item(&empty_selected, &laid_out.items[0], Platform::Linux, || Ok(
+                ()
+            )),
+            (ItemResult::Unavailable, Vec::new())
+        );
+        assert!(matches!(
+            finalize_layout(
+                &empty_selected,
+                &[],
+                false,
+                ActivationMode::Restore,
+                &TrustStore::default(),
+                || Ok(()),
+            ),
+            Some(LayoutOutcome::Unavailable { message }) if message.contains("no window placements")
+        ));
 
         // Wayland without compositor command reports launch-only honestly.
         let wayland_only = plan_layout::<FakeDesktop>(&laid_out, Platform::Linux, true, || {

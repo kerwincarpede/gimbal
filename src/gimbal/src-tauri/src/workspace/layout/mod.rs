@@ -156,10 +156,16 @@ pub(super) fn validate(profile: &Profile) -> Result<(), String> {
     }
     let mut topologies = Vec::new();
     for layout in &profile.layouts {
-        let topology = display_set(layout.displays.iter().map(|id| id.trim()));
+        if layout
+            .displays
+            .iter()
+            .any(|id| id.is_empty() || id.trim() != id)
+        {
+            return Err("Each display setup needs a distinct set of displays.".into());
+        }
+        let topology = display_set(layout.displays.iter().map(String::as_str));
         if topology.is_empty()
             || topology.len() != layout.displays.len()
-            || topology.contains("")
             || topologies.contains(&(layout.platform, topology.clone()))
         {
             return Err("Each display setup needs a distinct set of displays.".into());
@@ -238,6 +244,7 @@ pub(super) fn select<'a>(
 }
 
 impl Rect {
+    #[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
     pub(super) fn from_edges(left: i32, top: i32, right: i32, bottom: i32) -> Self {
         Self {
             x: left,
@@ -737,6 +744,14 @@ mod tests {
         bad_rect.layouts[0].placements[0].rect = rect(0, 0, 0, 100);
         assert!(validate(&bad_rect).unwrap_err().contains("1–100%"));
 
+        let mut padded_display = valid.clone();
+        padded_display.layouts[0].displays[0] = " DP-1 ".into();
+        assert!(
+            validate(&padded_display)
+                .unwrap_err()
+                .contains("distinct set")
+        );
+
         let mut bad_wayland = valid;
         bad_wayland.wayland_command = Some(CommandSpec {
             mode: CommandMode::Shell {
@@ -799,8 +814,9 @@ mod tests {
         assert_eq!(closest.0.displays.len(), 2);
         assert!(!closest.1);
 
+        let pair = [layouts[0].clone(), layouts[2].clone()];
         let tied = select(
-            &[layouts[0].clone(), layouts[2].clone()],
+            &pair,
             Platform::Linux,
             &[
                 display("eDP-1", "Laptop", 0, 0, 1440, 900, true),

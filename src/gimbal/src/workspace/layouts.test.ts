@@ -12,6 +12,7 @@ import {
   pruneLayoutsForRemovedItem,
   sameAppIdentity,
   sameTopology,
+  updateRectField,
 } from "./layouts";
 
 const liveDisplays: WorkspaceDisplay[] = [
@@ -53,6 +54,9 @@ describe("layout helpers", () => {
     expect(clampRect({ x: -10, y: 85, width: 50, height: 40 })).toEqual({ x: 0, y: 60, width: 50, height: 40 });
     expect(clampRect({ x: 90, y: 0, width: 0, height: 150 })).toEqual({ x: 90, y: 0, width: 1, height: 100 });
     expect(clampRect({ x: Number.NaN, y: 10, width: 30, height: 30 })).toEqual({ x: 0, y: 10, width: 30, height: 30 });
+    expect(updateRectField({ x: 0, y: 0, width: 100, height: 100 }, "x", 20)).toEqual({ x: 20, y: 0, width: 80, height: 100 });
+    expect(updateRectField({ x: 50, y: 0, width: 50, height: 100 }, "y", 10)).toEqual({ x: 50, y: 10, width: 50, height: 90 });
+    expect(updateRectField({ x: 50, y: 10, width: 50, height: 90 }, "width", 40)).toEqual({ x: 50, y: 10, width: 40, height: 90 });
   });
 
   it("compares display topologies independent of order and resolves labels", () => {
@@ -92,6 +96,13 @@ describe("layout helpers", () => {
         waylandCommand: { mode: "shell", script: "  ", cwd: null, env: [], timeoutMs: 1000, maxOutputBytes: 1024 },
       }),
     ).toContain("Wayland command");
+
+    expect(
+      layoutProblem({
+        ...base,
+        layouts: [{ platform: "linux", displays: [" DP-1 "], placements: [] }],
+      }),
+    ).toContain("distinct set");
 
     expect(
       layoutProblem({

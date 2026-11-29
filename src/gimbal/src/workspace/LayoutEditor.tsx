@@ -12,10 +12,10 @@ import {
   LAYOUT_PRESETS,
   appItemsForPlatform,
   buildDisplayPreview,
-  clampRect,
   displayLabel,
   layoutTopologyLabel,
   sameTopology,
+  updateRectField,
 } from "./layouts";
 
 interface Props {
@@ -273,6 +273,12 @@ export default function LayoutEditor({
         </div>
       </div>
 
+      {!activeEntry && appItems.length === 0 && (
+        <p className="workspace-item-status">
+          Add an Application item for {PLATFORM_NAMES[shownPlatform]} above to place its windows.
+        </p>
+      )}
+
       {activeEntry && (
         <div className="layout-topology">
           <div className="layout-canvas" aria-label="Display layout preview">
@@ -361,6 +367,9 @@ export default function LayoutEditor({
                         value={placement.itemId}
                         onChange={(event) => updatePlacement(placement.id, { itemId: event.target.value })}
                       >
+                        {!appItems.some((item) => item.id === placement.itemId) && (
+                          <option value={placement.itemId}>Unavailable application item</option>
+                        )}
                         {appItems.map((item) => (
                           <option key={item.id} value={item.id}>
                             {item.label || item.id}
@@ -422,7 +431,7 @@ export default function LayoutEditor({
                         value={placement.rect.x}
                         onChange={(event) =>
                           updatePlacement(placement.id, {
-                            rect: clampRect({ ...placement.rect, x: Number(event.target.value) }),
+                            rect: updateRectField(placement.rect, "x", Number(event.target.value)),
                           })
                         }
                       />
@@ -436,7 +445,7 @@ export default function LayoutEditor({
                         value={placement.rect.y}
                         onChange={(event) =>
                           updatePlacement(placement.id, {
-                            rect: clampRect({ ...placement.rect, y: Number(event.target.value) }),
+                            rect: updateRectField(placement.rect, "y", Number(event.target.value)),
                           })
                         }
                       />
@@ -450,7 +459,7 @@ export default function LayoutEditor({
                         value={placement.rect.width}
                         onChange={(event) =>
                           updatePlacement(placement.id, {
-                            rect: clampRect({ ...placement.rect, width: Number(event.target.value) }),
+                            rect: updateRectField(placement.rect, "width", Number(event.target.value)),
                           })
                         }
                       />
@@ -464,7 +473,7 @@ export default function LayoutEditor({
                         value={placement.rect.height}
                         onChange={(event) =>
                           updatePlacement(placement.id, {
-                            rect: clampRect({ ...placement.rect, height: Number(event.target.value) }),
+                            rect: updateRectField(placement.rect, "height", Number(event.target.value)),
                           })
                         }
                       />

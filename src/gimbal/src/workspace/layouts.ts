@@ -29,6 +29,26 @@ export function clampRect(rect: RelativeRect): RelativeRect {
   return { x, y, width, height };
 }
 
+/** Updates one rectangle field while keeping the rectangle inside 0–100%. */
+export function updateRectField(
+  rect: RelativeRect,
+  field: keyof RelativeRect,
+  rawValue: number,
+): RelativeRect {
+  const value = Number.isFinite(rawValue) ? Math.round(rawValue) : 0;
+  if (field === "x") {
+    const x = Math.min(99, Math.max(0, value));
+    const width = Math.min(rect.width, 100 - x);
+    return clampRect({ ...rect, x, width });
+  }
+  if (field === "y") {
+    const y = Math.min(99, Math.max(0, value));
+    const height = Math.min(rect.height, 100 - y);
+    return clampRect({ ...rect, y, height });
+  }
+  return clampRect({ ...rect, [field]: value });
+}
+
 /** Whether two display ID lists describe the same set of displays. */
 export function sameTopology(left: string[], right: string[]): boolean {
   const a = new Set(left.map((id) => id.trim()).filter(Boolean));
@@ -90,8 +110,10 @@ export function layoutProblem(profile: Profile): string | null {
   const layouts = profile.layouts ?? [];
   const seenTopologies: SavedLayout[] = [];
   for (const layout of layouts) {
-    const trimmed = layout.displays.map((id) => id.trim());
-    const unique = new Set(trimmed.filter(Boolean));
+    if (layout.displays.some((id) => !id || id.trim() !== id)) {
+      return "Each display setup needs a distinct set of displays.";
+    }
+    const unique = new Set(layout.displays);
     if (unique.size === 0 || unique.size !== layout.displays.length) {
       return "Each display setup needs a distinct set of displays.";
     }

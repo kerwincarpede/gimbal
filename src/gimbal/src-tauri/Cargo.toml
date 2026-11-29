@@ -50,7 +50,7 @@ core-graphics = "0.25"
 core-foundation = "0.10"
 # Bundle IDs of running applications.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphics", "NSRunningApplication", "NSScreen"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphics", "NSRunningApplication", "NSScreen", "libc"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSDictionary", "NSValue"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
