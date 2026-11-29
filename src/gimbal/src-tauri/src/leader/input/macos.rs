@@ -15,11 +15,22 @@ use super::{Decision, Driver, InputGate, KeyEvent};
 const REPLAY_TAG: i64 = 0x4749_4d42;
 const LEFT_COMMAND_FLAG: u64 = 0x08;
 const RIGHT_COMMAND_FLAG: u64 = 0x10;
+const HID_SYSTEM_STATE: i32 = 1;
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     static kCFRunLoopDefaultMode: *const c_void;
     fn CFRunLoopRunInMode(mode: *const c_void, seconds: f64, return_after_source: u8) -> i32;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventSourceKeyState(state_id: i32, key: u16) -> bool;
+}
+
+fn key_is_down(key: u32) -> bool {
+    // SAFETY: CGEventSourceKeyState queries the HID system key state for a virtual keycode.
+    unsafe { CGEventSourceKeyState(HID_SYSTEM_STATE, key as u16) }
 }
 
 pub(super) fn start(driver: Driver) {
@@ -131,14 +142,19 @@ fn run(driver: &Driver) {
             {
                 return CallbackResult::Keep;
             }
+            let repeat = event.get_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT) != 0;
+            if down && !repeat {
+                let current = u32::from(key);
+                gate.borrow_mut()
+                    .reconcile_down(|held| held != current && key_is_down(held));
+            }
             let (response, generation) = driver.event(
                 &mut gate.borrow_mut(),
                 KeyEvent {
                     key: u32::from(key),
                     code: code(key),
                     down,
-                    repeat: event.get_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT)
-                        != 0,
+                    repeat,
                     injected: false,
                     modified: modified(key, flags),
                 },

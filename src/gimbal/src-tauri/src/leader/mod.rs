@@ -376,6 +376,19 @@ fn install_config<R: Runtime>(
     let _ = app.emit(TRIGGER_STATUS_EVENT, ());
 }
 
+fn live_triggers(
+    live: Option<&Activation>,
+    existing_error: Option<&str>,
+) -> (Vec<LeaderTrigger>, Option<String>) {
+    match live {
+        Some(live) => match live.config.validate_triggers() {
+            Ok(()) => (live.config.bindings(), None),
+            Err(error) => (Vec::new(), Some(error)),
+        },
+        None => (Vec::new(), existing_error.map(str::to_owned)),
+    }
+}
+
 fn save_config<R: Runtime>(
     app: &AppHandle<R>,
     config: LeaderConfig,
@@ -392,17 +405,34 @@ fn save_config<R: Runtime>(
         return Err(runtime::config::ConfigError::Conflict { on_disk: revision }.to_string());
     }
     let triggers = config.bindings();
-    let old = lock(&state.bindings)
-        .live
-        .as_ref()
-        .map(|activation| activation.config.bindings())
-        .unwrap_or_default();
-    replace_triggers(app, &triggers)?;
+    let (old, old_error, was_recording) = {
+        let mut bindings = lock(&state.bindings);
+        let was_recording = bindings.recording.take().is_some();
+        let (old, old_error) = live_triggers(bindings.live.as_ref(), bindings.error.as_deref());
+        (old, old_error, was_recording)
+    };
+    if was_recording {
+        // End any racing trigger-recording session before verifying and
+        // installing the saved triggers so conflicts cannot bypass checks.
+        state.native.pause(false);
+    }
+    if let Err(error) = replace_triggers(app, &triggers) {
+        if was_recording {
+            let restore = replace_triggers(app, &old);
+            lock(&state.bindings).error = old_error.or_else(|| restore.err());
+            let _ = app.emit(TRIGGER_STATUS_EVENT, ());
+        }
+        return Err(error);
+    }
     let saved = store.save_namespace("leader", value, based_on);
     let revision = match saved {
         Ok(revision) => revision,
         Err(error) => {
-            let _ = replace_triggers(app, &old);
+            let restore = replace_triggers(app, &old);
+            if was_recording {
+                lock(&state.bindings).error = old_error.or_else(|| restore.err());
+                let _ = app.emit(TRIGGER_STATUS_EVENT, ());
+            }
             return Err(error.to_string());
         }
     };
@@ -422,20 +452,17 @@ fn save_config<R: Runtime>(
 fn stop_recording<R: Runtime>(app: &AppHandle<R>, lease: Option<u64>) -> Result<(), String> {
     let state = app.state::<LeaderState>();
     let _update = lock(&state.update);
-    let mut bindings = lock(&state.bindings);
-    if bindings.recording.is_none() || (lease.is_some() && lease != bindings.recording) {
-        return Ok(());
-    }
-    bindings.recording = None;
-    let triggers = bindings
-        .live
-        .as_ref()
-        .map(|live| live.config.bindings())
-        .unwrap_or_default();
-    drop(bindings);
+    let (triggers, validation_error) = {
+        let mut bindings = lock(&state.bindings);
+        if bindings.recording.is_none() || (lease.is_some() && lease != bindings.recording) {
+            return Ok(());
+        }
+        bindings.recording = None;
+        live_triggers(bindings.live.as_ref(), bindings.error.as_deref())
+    };
     state.native.pause(false);
-    let update = install_shortcuts(app, &triggers);
-    lock(&state.bindings).error = update.clone().err();
+    let update = replace_triggers(app, &triggers);
+    lock(&state.bindings).error = validation_error.or_else(|| update.clone().err());
     let _ = app.emit(TRIGGER_STATUS_EVENT, ());
     update
 }
@@ -904,5 +931,46 @@ mod tests {
     fn a_missing_namespace_is_the_default_config() {
         assert_eq!(read_config(None).unwrap(), LeaderConfig::default());
         assert!(read_config(Some(&json!({ "items": 3 }))).is_err());
+    }
+
+    #[test]
+    fn live_triggers_guards_invalid_configs_and_preserves_errors() {
+        let valid = Activation {
+            config: LeaderConfig {
+                triggers: Some(vec![LeaderTrigger {
+                    key: "Control+Alt+Space".into(),
+                    mode: model::TriggerMode::Shortcut,
+                    path: Vec::new(),
+                    hold_ms: model::DEFAULT_HOLD_MS,
+                }]),
+                ..LeaderConfig::default()
+            },
+            revision: "r1".into(),
+            path: Vec::new(),
+        };
+        let (triggers, error) = live_triggers(Some(&valid), Some("stale error"));
+        assert_eq!(triggers.len(), 1);
+        assert_eq!(error, None);
+
+        let invalid = Activation {
+            config: LeaderConfig {
+                triggers: Some(vec![LeaderTrigger {
+                    key: "Tab".into(),
+                    mode: model::TriggerMode::Hold,
+                    path: vec!["missing".into()],
+                    hold_ms: 300,
+                }]),
+                ..LeaderConfig::default()
+            },
+            revision: "r2".into(),
+            path: Vec::new(),
+        };
+        let (triggers, error) = live_triggers(Some(&invalid), None);
+        assert!(triggers.is_empty());
+        assert!(error.unwrap().contains("could not be found"));
+
+        let (triggers, error) = live_triggers(None, Some("failed to parse leader config"));
+        assert!(triggers.is_empty());
+        assert_eq!(error.as_deref(), Some("failed to parse leader config"));
     }
 }

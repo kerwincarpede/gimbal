@@ -291,6 +291,57 @@ impl Keyboard {
         Ok(())
     }
 
+    // Upgrade a passive key grab to an explicit synchronous keyboard grab so
+    // releasing the trigger key refreezes queued events instead of terminating
+    // the grab before replay can preserve key order.
+    fn take_keyboard_sync(&self, time: u32) -> Result<()> {
+        let status = self
+            .connection
+            .grab_keyboard(false, self.root, time, GrabMode::ASYNC, GrabMode::SYNC)?
+            .reply()?
+            .status;
+        if status != GrabStatus::SUCCESS {
+            return Err("Could not hold the X11 synchronous keyboard grab.".into());
+        }
+        Ok(())
+    }
+
+    fn drain_and_replay(
+        &self,
+        muted: Option<u8>,
+        initial_state: XkbLockState,
+        mut buffered: BufferedKeys,
+        queue: &mut EventQueue,
+    ) -> Result<()> {
+        let conn = &self.connection;
+        loop {
+            self.collect_grabbed(muted, queue, &mut buffered)?;
+            let mut rewound = false;
+            for edge in buffered.rewinds() {
+                queue.resets.push((self.fake(edge.key, edge.down)?, edge));
+                rewound = true;
+            }
+            if rewound {
+                continue;
+            }
+            conn.ungrab_keyboard(CURRENT_TIME)?.check()?;
+            // Close the receive side of the grab before replaying. Edges
+            // delivered to the grab between the last poll and ungrab
+            // still belong to the buffer; later edges go to the focus.
+            if !self.collect_grabbed(muted, queue, &mut buffered)? {
+                break;
+            }
+            self.take_keyboard(CURRENT_TIME)?;
+        }
+        if !buffered.edges.is_empty() {
+            self.restore_xkb_state(initial_state)?;
+            for edge in buffered.edges {
+                self.fake(edge.key, edge.down)?;
+            }
+        }
+        Ok(())
+    }
+
     // Reset the trigger while the explicit grab still owns the keyboard.
     // Taking the grab thaws physical edges that raced the timer, so collect
     // those edges and replay them to the original focus before opening.
@@ -316,31 +367,7 @@ impl Keyboard {
             if let Some(edge) = first_unrelated {
                 buffered.record(edge);
             }
-            loop {
-                self.collect_grabbed(key, queue, &mut buffered)?;
-                let mut rewound = false;
-                for edge in buffered.rewinds() {
-                    queue.resets.push((self.fake(edge.key, edge.down)?, edge));
-                    rewound = true;
-                }
-                if rewound {
-                    continue;
-                }
-                conn.ungrab_keyboard(CURRENT_TIME)?.check()?;
-                // Close the receive side of the grab before replaying. Edges
-                // delivered to the grab between the last poll and ungrab
-                // still belong to the buffer; later edges go to the focus.
-                if !self.collect_grabbed(key, queue, &mut buffered)? {
-                    break;
-                }
-                self.take_keyboard(CURRENT_TIME)?;
-            }
-            if !buffered.edges.is_empty() {
-                self.restore_xkb_state(initial_state)?;
-                for edge in buffered.edges {
-                    self.fake(edge.key, edge.down)?;
-                }
-            }
+            self.drain_and_replay(Some(key), initial_state, buffered, queue)?;
             for &key in grabbed {
                 self.grab(key)?;
             }
@@ -352,14 +379,14 @@ impl Keyboard {
 
     fn collect_grabbed(
         &self,
-        muted: u8,
+        muted: Option<u8>,
         queue: &mut EventQueue,
         buffered: &mut BufferedKeys,
     ) -> Result<bool> {
         let mut added = false;
         while let Some((event, sequence)) = self.connection.poll_for_event_with_sequence()? {
             if let Some(edge) = Edge::physical(&event) {
-                if edge.key != muted && !queue.reset_event(sequence, edge) {
+                if muted != Some(edge.key) && !queue.reset_event(sequence, edge) {
                     buffered.record(edge);
                     added = true;
                 }
@@ -377,47 +404,34 @@ impl Keyboard {
         initial_state: XkbLockState,
         event: KeyPressEvent,
         down: bool,
-    ) -> Result<Vec<(u64, Edge)>> {
+        queue: &mut EventQueue,
+    ) -> Result<()> {
         let conn = &self.connection;
         conn.grab_server()?.check()?;
         let result = (|| {
-            let mut ignored = Vec::new();
-            if down {
-                // The physical keys are down in the core key state, so XTest
-                // would ignore another press. Reset both inside an explicit
-                // grab before replay. The later physical releases then
-                // balance the replayed presses in the focused client.
-                self.take_keyboard(event.time)?;
-                ignored.push((
-                    self.fake(event.detail, false)?,
-                    Edge {
-                        key: event.detail,
-                        down: false,
-                    },
-                ));
-                ignored.push((
-                    self.fake(original, false)?,
-                    Edge {
-                        key: original,
-                        down: false,
-                    },
-                ));
-            }
             // XTest has no event tag. Removing passive grabs in this atomic
             // server transaction prevents our own replay from retriggering.
             for &key in grabbed {
                 self.ungrab(key)?;
             }
-            conn.ungrab_keyboard(CURRENT_TIME)?.check()?;
-            if down {
-                self.restore_xkb_state(initial_state)?;
-            }
-            self.fake(original, true)?;
-            self.fake(event.detail, down)?;
+            // Take the active grab so any physical edges queued behind the
+            // synchronous passive grab thaw into our buffer instead of racing
+            // ahead of the replayed key or getting stranded without release.
+            self.take_keyboard(CURRENT_TIME)?;
+            let mut buffered = BufferedKeys::default();
+            buffered.record(Edge {
+                key: original,
+                down: true,
+            });
+            buffered.record(Edge {
+                key: event.detail,
+                down,
+            });
+            self.drain_and_replay(None, initial_state, buffered, queue)?;
             for &key in grabbed {
                 self.grab(key)?;
             }
-            Ok(ignored)
+            Ok(())
         })();
         conn.ungrab_server()?.check()?;
         result
@@ -473,6 +487,7 @@ fn run(driver: &Driver) -> Result<()> {
                         event.detail,
                         XkbLockState::from_event_state(event.state, keyboard.lock_mask),
                     ));
+                    keyboard.take_keyboard_sync(event.time)?;
                     keyboard
                         .connection
                         .allow_events(Allow::SYNC_KEYBOARD, event.time)?;
@@ -480,10 +495,12 @@ fn run(driver: &Driver) -> Result<()> {
                 Decision::Consume => {
                     if original.is_some_and(|(key, _)| key == event.detail) && !down {
                         original = None;
+                        keyboard.connection.ungrab_keyboard(CURRENT_TIME)?.check()?;
+                    } else {
+                        keyboard
+                            .connection
+                            .allow_events(Allow::SYNC_KEYBOARD, event.time)?;
                     }
-                    keyboard
-                        .connection
-                        .allow_events(Allow::SYNC_KEYBOARD, event.time)?;
                 }
                 // SendEvent ignores grabs. A synthetic edge explicitly sent
                 // to our grab window is unrelated to the frozen physical queue.
@@ -514,13 +531,7 @@ fn run(driver: &Driver) -> Result<()> {
                 }
                 Decision::Replay => {
                     if let Some((first, initial_state)) = original.take() {
-                        queue.resets.extend(keyboard.replay(
-                            &grabbed,
-                            first,
-                            initial_state,
-                            event,
-                            down,
-                        )?);
+                        keyboard.replay(&grabbed, first, initial_state, event, down, &mut queue)?;
                     }
                     gate.down.clear();
                 }
@@ -652,11 +663,14 @@ mod tests {
         );
     }
 
+    static X11_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn lock_toggle_followed_by_printable_key_preserves_xkb_state_in_x11() {
         if std::env::var_os("DISPLAY").is_none() {
             return;
         }
+        let _guard = X11_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         use x11rb::protocol::xproto::{CreateWindowAux, EventMask, InputFocus, WindowClass};
         use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT};
 
@@ -789,6 +803,204 @@ mod tests {
                 ]
             );
         }
+        keyboard.ungrab(tab).unwrap();
+    }
+
+    #[test]
+    fn replay_drains_rollover_release_and_preserves_fast_tap_order_in_x11() {
+        if std::env::var_os("DISPLAY").is_none() {
+            return;
+        }
+        let _guard = X11_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        use x11rb::protocol::xproto::{CreateWindowAux, EventMask, InputFocus, WindowClass};
+        use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT};
+
+        let (receiver, screen) = x11rb::connect(None).unwrap();
+        let (sender, _) = x11rb::connect(None).unwrap();
+        let root = receiver.setup().roots[screen].root;
+        let window = receiver.generate_id().unwrap();
+        receiver
+            .create_window(
+                COPY_DEPTH_FROM_PARENT,
+                window,
+                root,
+                0,
+                0,
+                400,
+                300,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                COPY_FROM_PARENT,
+                &CreateWindowAux::new().event_mask(EventMask::KEY_PRESS | EventMask::KEY_RELEASE),
+            )
+            .unwrap()
+            .check()
+            .unwrap();
+        receiver.map_window(window).unwrap().check().unwrap();
+        receiver
+            .set_input_focus(InputFocus::PARENT, window, CURRENT_TIME)
+            .unwrap()
+            .check()
+            .unwrap();
+
+        let keyboard = Keyboard::new().unwrap();
+        let min = sender.setup().min_keycode;
+        let max = sender.setup().max_keycode;
+        let map = sender
+            .get_keyboard_mapping(min, max - min + 1)
+            .unwrap()
+            .reply()
+            .unwrap();
+        let keycode = |sym: u32| {
+            min + map
+                .keysyms
+                .chunks_exact(usize::from(map.keysyms_per_keycode))
+                .position(|values| values.contains(&sym))
+                .unwrap() as u8
+        };
+        let space = keycode(0x20);
+        let tab = keycode(0xff09);
+        let letter_w = keycode(0x77);
+        let letter_a = keycode(0x61);
+        let send = |key: u8, down: bool| {
+            let kind = if down {
+                KEY_PRESS_EVENT
+            } else {
+                KEY_RELEASE_EVENT
+            };
+            sender
+                .xtest_fake_input(kind, key, CURRENT_TIME, root, 0, 0, 0)
+                .unwrap()
+                .check()
+                .unwrap();
+        };
+        let is_down_in_keymap = |key: u8| {
+            let reply = sender.query_keymap().unwrap().reply().unwrap();
+            (reply.keys[usize::from(key / 8)] & (1 << (key % 8))) != 0
+        };
+        let collect_receiver = || {
+            receiver.get_input_focus().unwrap().reply().unwrap();
+            let mut edges = Vec::new();
+            while let Some(event) = receiver.poll_for_event().unwrap() {
+                if let Some(edge) = Edge::physical(&event) {
+                    edges.push(edge);
+                }
+            }
+            edges
+        };
+
+        // Scenario 1: rollover typing (Space down, w down, Space up queued before replay(down=true)).
+        keyboard.grab(space).unwrap();
+        let mut queue = EventQueue::default();
+        send(space, true);
+        let lead = loop {
+            if let Event::KeyPress(lead) = keyboard.connection.wait_for_event().unwrap() {
+                break lead;
+            }
+        };
+        let initial_state = XkbLockState::from_event_state(lead.state, keyboard.lock_mask);
+        keyboard.take_keyboard_sync(lead.time).unwrap();
+        keyboard
+            .connection
+            .allow_events(Allow::SYNC_KEYBOARD, lead.time)
+            .unwrap()
+            .check()
+            .unwrap();
+        send(letter_w, true);
+        let second = loop {
+            if let Event::KeyPress(second) = keyboard.connection.wait_for_event().unwrap() {
+                break second;
+            }
+        };
+        // Queue Space release while keyboard is still frozen on `w down`, before replay runs.
+        send(space, false);
+        keyboard
+            .replay(&[space], space, initial_state, second, true, &mut queue)
+            .unwrap();
+        assert!(
+            !is_down_in_keymap(space),
+            "Space must not remain stuck down"
+        );
+        assert!(
+            is_down_in_keymap(letter_w),
+            "w should still be physically down"
+        );
+        send(letter_w, false);
+        assert!(!is_down_in_keymap(letter_w));
+        assert_eq!(
+            collect_receiver(),
+            vec![
+                Edge {
+                    key: space,
+                    down: true
+                },
+                Edge {
+                    key: letter_w,
+                    down: true
+                },
+                Edge {
+                    key: space,
+                    down: false
+                },
+                Edge {
+                    key: letter_w,
+                    down: false
+                },
+            ]
+        );
+        keyboard.ungrab(space).unwrap();
+
+        // Scenario 2: fast tap followed by another key (Tab down, Tab up, a down, a up queued before replay(down=false)).
+        keyboard.grab(tab).unwrap();
+        let mut queue = EventQueue::default();
+        send(tab, true);
+        let lead = loop {
+            if let Event::KeyPress(lead) = keyboard.connection.wait_for_event().unwrap() {
+                break lead;
+            }
+        };
+        let initial_state = XkbLockState::from_event_state(lead.state, keyboard.lock_mask);
+        keyboard.take_keyboard_sync(lead.time).unwrap();
+        keyboard
+            .connection
+            .allow_events(Allow::SYNC_KEYBOARD, lead.time)
+            .unwrap()
+            .check()
+            .unwrap();
+        send(tab, false);
+        let release = loop {
+            if let Event::KeyRelease(release) = keyboard.connection.wait_for_event().unwrap() {
+                break release;
+            }
+        };
+        send(letter_a, true);
+        send(letter_a, false);
+        keyboard
+            .replay(&[tab], tab, initial_state, release, false, &mut queue)
+            .unwrap();
+        assert!(!is_down_in_keymap(tab));
+        assert!(!is_down_in_keymap(letter_a));
+        assert_eq!(
+            collect_receiver(),
+            vec![
+                Edge {
+                    key: tab,
+                    down: true
+                },
+                Edge {
+                    key: tab,
+                    down: false
+                },
+                Edge {
+                    key: letter_a,
+                    down: true
+                },
+                Edge {
+                    key: letter_a,
+                    down: false
+                },
+            ]
+        );
         keyboard.ungrab(tab).unwrap();
     }
 

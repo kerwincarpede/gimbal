@@ -117,6 +117,12 @@ fn modified() -> bool {
         .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0)
 }
 
+fn key_is_down(encoded: u32) -> bool {
+    let vk = (encoded & 0xff) as i32;
+    // SAFETY: GetAsyncKeyState accepts any virtual-key code in 0..=255.
+    unsafe { GetAsyncKeyState(vk) < 0 }
+}
+
 fn input(event: KBDLLHOOKSTRUCT) -> INPUT {
     let mut flags = KEYBD_EVENT_FLAGS::default();
     if event.flags.contains(LLKHF_EXTENDED) {
@@ -155,6 +161,10 @@ unsafe extern "system" fn callback(action: i32, message: WPARAM, details: LPARAM
             if event.flags.contains(LLKHF_INJECTED) || event.dwExtraInfo == REPLAY_TAG {
                 return None;
             }
+            let down = !event.flags.contains(LLKHF_UP);
+            if down {
+                hook.gate.reconcile_down(key_is_down);
+            }
             let (response, generation) = hook.driver.event(
                 &mut hook.gate,
                 KeyEvent {
@@ -162,7 +172,7 @@ unsafe extern "system" fn callback(action: i32, message: WPARAM, details: LPARAM
                         | (u32::from(event.flags.contains(LLKHF_EXTENDED)) << 8)
                         | event.vkCode,
                     code: code(event.vkCode),
-                    down: !event.flags.contains(LLKHF_UP),
+                    down,
                     repeat: false,
                     injected: false,
                     modified: modified(),

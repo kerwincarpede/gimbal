@@ -358,6 +358,15 @@ impl InputGate {
         Pass.into()
     }
 
+    /// Prunes keys from `down` that the OS no longer reports as physically held
+    /// after lock screen, UAC, or Secure Event Input drops a key-up.
+    #[cfg(any(test, target_os = "macos", target_os = "windows"))]
+    fn reconcile_down(&mut self, mut is_down: impl FnMut(u32) -> bool) {
+        if self.pending.is_none() && !self.down.is_empty() {
+            self.down.retain(|&key| is_down(key));
+        }
+    }
+
     // The OS adapters save the original edge until this gesture resolves.
     // A consumed repeat must leave the original press available for replay.
     #[cfg(any(test, target_os = "macos", target_os = "windows"))]
@@ -758,6 +767,38 @@ mod tests {
         assert_eq!(
             driver.event(&mut gate, key(0, true)).0.decision,
             Decision::Defer
+        );
+    }
+
+    #[test]
+    fn reconcile_down_prunes_stale_keys_without_breaking_held_rollover() {
+        let mut gate = InputGate::default();
+        let at = Instant::now();
+        let tap = trigger(TriggerMode::Tap);
+        let mut other = key(9, true);
+        other.code = None;
+        assert_eq!(gate.decide(other, None, at).decision, Decision::Pass);
+
+        // While key 9 is genuinely held, reconcile keeps it and Tab passes through as rollover.
+        gate.reconcile_down(|held| held == 9);
+        assert_eq!(
+            gate.decide(key(0, true), Some(&tap), at).decision,
+            Decision::Pass
+        );
+        gate.decide(key(0, false), Some(&tap), at);
+
+        // Once the OS reports key 9 is no longer held (missed key-up after lock/UAC/Secure Input),
+        // reconcile prunes it so the next trigger press defers and activates normally.
+        gate.reconcile_down(|_| false);
+        assert_eq!(
+            gate.decide(key(0, true), Some(&tap), at).decision,
+            Decision::Defer
+        );
+        // Active pending state is not cleared by reconcile_down.
+        gate.reconcile_down(|_| false);
+        assert_eq!(
+            gate.decide(key(0, false), Some(&tap), at).open,
+            Some(tap.path)
         );
     }
 }
