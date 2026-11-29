@@ -234,7 +234,16 @@ fn refresh_saved<R: Runtime>(app: &AppHandle<R>) {
                 } else {
                     Vec::new()
                 };
-                let registration = install_shortcuts(&app, &triggers);
+                let registration = replace_triggers(&app, &triggers);
+                if registration.is_err() {
+                    let _ = set_shortcuts(&app, &[]);
+                    state.native.configure(&[]);
+                }
+                let triggers = if registration.is_ok() {
+                    triggers
+                } else {
+                    Vec::new()
+                };
                 install_config(
                     &app,
                     live,
@@ -260,6 +269,14 @@ fn install_shortcuts<R: Runtime>(
     app: &AppHandle<R>,
     triggers: &[LeaderTrigger],
 ) -> Result<(), String> {
+    let requested: Vec<_> = shortcut::bindings(triggers)?
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+    set_shortcuts(app, &requested)
+}
+
+fn set_shortcuts<R: Runtime>(app: &AppHandle<R>, requested: &[Shortcut]) -> Result<(), String> {
     let state = app.state::<LeaderState>();
     let bindings = lock(&state.bindings);
     if input::session() == input::Session::Wayland || bindings.recording.is_some() {
@@ -267,12 +284,46 @@ fn install_shortcuts<R: Runtime>(
     }
     let old = bindings.registered.clone();
     drop(bindings);
-    let requested: Vec<_> = shortcut::bindings(triggers)?
-        .into_iter()
-        .map(|(key, _)| key)
+    shortcut::replace(app, &old, requested)?;
+    lock(&state.bindings).registered = requested.to_vec();
+    Ok(())
+}
+
+fn replace_triggers<R: Runtime>(
+    app: &AppHandle<R>,
+    triggers: &[LeaderTrigger],
+) -> Result<(), String> {
+    let state = app.state::<LeaderState>();
+    let (old_shortcuts, recording) = {
+        let bindings = lock(&state.bindings);
+        (bindings.registered.clone(), bindings.recording.is_some())
+    };
+    if recording || input::session() != input::Session::X11 {
+        install_shortcuts(app, triggers)?;
+        state.native.configure(triggers);
+        return Ok(());
+    }
+    let old_native = state.native.triggers();
+    let requested = shortcut::bindings(triggers)?;
+    let retained: Vec<_> = old_shortcuts
+        .iter()
+        .copied()
+        .filter(|key| requested.iter().any(|(new, _)| key == new))
         .collect();
-    shortcut::replace(app, &old, &requested)?;
-    lock(&state.bindings).registered = requested;
+    // Release obsolete shortcut grabs before installing native bindings,
+    // and wait for the native backend to release its obsolete grabs before
+    // registering new shortcuts. Both X11 clients can own the same key in
+    // different configurations, but they cannot own it at the same time.
+    set_shortcuts(app, &retained)?;
+    if let Err(error) = state
+        .native
+        .apply(triggers)
+        .and_then(|()| install_shortcuts(app, triggers))
+    {
+        let _ = state.native.apply(&old_native);
+        let _ = set_shortcuts(app, &old_shortcuts);
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -294,7 +345,6 @@ fn install_config<R: Runtime>(
         bindings.targets = targets;
         bindings.error = error;
     }
-    state.native.configure(triggers);
     portal::start(app, triggers);
     let _ = app.emit(TRIGGER_STATUS_EVENT, ());
 }
@@ -315,17 +365,17 @@ fn save_config<R: Runtime>(
         return Err(runtime::config::ConfigError::Conflict { on_disk: revision }.to_string());
     }
     let triggers = config.bindings();
-    let old = lock(&state.bindings).registered.clone();
-    state.native.check_bindings(&triggers)?;
-    install_shortcuts(app, &triggers)?;
+    let old = lock(&state.bindings)
+        .live
+        .as_ref()
+        .map(|activation| activation.config.bindings())
+        .unwrap_or_default();
+    replace_triggers(app, &triggers)?;
     let saved = store.save_namespace("leader", value, based_on);
     let revision = match saved {
         Ok(revision) => revision,
         Err(error) => {
-            let registered = lock(&state.bindings).registered.clone();
-            if shortcut::replace(app, &registered, &old).is_ok() {
-                lock(&state.bindings).registered = old;
-            }
+            let _ = replace_triggers(app, &old);
             return Err(error.to_string());
         }
     };
@@ -636,7 +686,10 @@ mod tests {
         .unwrap();
         assert!(message.starts_with("The command exited with code 1.\n"));
         assert!(message.ends_with(" (Output shortened.)"));
-        assert_eq!(message.matches('x').count(), 600);
+        assert_eq!(
+            message.split_once('\n').unwrap().1,
+            format!("{} (Output shortened.)", "x".repeat(600))
+        );
     }
 
     #[test]
@@ -750,7 +803,8 @@ mod tests {
         let initial_rev = imported_store.load().unwrap().revision;
         imported_store.import(&export_file, &initial_rev).unwrap();
         let imported = imported_store.load().unwrap();
-        assert_ne!(imported.revision, saved_rev);
+        assert_eq!(imported.revision, saved_rev);
+        assert_ne!(imported.revision, initial_rev);
         let parsed = read_config(imported.document.namespaces.get("leader")).unwrap();
         let action = model::find_action(&parsed.items, &["ops".into(), "r".into()]).unwrap();
 

@@ -21,7 +21,7 @@ Gimbal checks triggers before you **Save** and reports duplicate keys (including
 
 - Holding a key past the threshold activates the assigned menu once and suppresses key auto-repeats and the matching release, so the trigger key does not leak into the focused application.
 - Because a hold key cannot be told apart from a short press until you release it or reach the threshold, short taps are delivered on release.
-- Replayed keys are tagged so Gimbal does not re-intercept its own output, and cancelling or closing a menu releases capture cleanly without leaving keys stuck down.
+- Gimbal guards its own replayed keys against reactivation. Cancelling or closing a menu releases capture without leaving keys stuck down.
 
 ## Platform capabilities
 
@@ -33,6 +33,10 @@ Gimbal checks triggers before you **Save** and reports duplicate keys (including
 | Linux (Wayland) | None until you choose | Not supported: Wayland compositors do not allow arbitrary tap or hold key capture. **Tap** and **Hold** are disabled and Gimbal offers a configurable **Shortcut** instead. | Gimbal registers **Shortcut** triggers through the XDG GlobalShortcuts portal (approve them in your desktop prompt and manage them in desktop keyboard settings). If your desktop has no shortcuts portal or declines a shortcut, add a desktop shortcut that runs `gimbal --leader` to open the root menu. |
 
 If you import a configuration containing a **Tap** or **Hold** trigger (or a macOS `Right Command` trigger) onto a desktop that cannot capture it, Gimbal keeps the entry intact and prompts you to switch **Activation** to **Shortcut** for that desktop.
+
+On X11, the core keyboard stream marks events sent with SendEvent but cannot
+identify outside XTest events as synthetic. Desktop automation that uses
+XTest can activate a configured trigger.
 
 ## Navigating the menu
 

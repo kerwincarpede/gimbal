@@ -2,7 +2,7 @@
 //! grabbed during an activation gesture, and normal modifier combinations
 //! continue to reach the focused application.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use tauri_plugin_global_shortcut::Code;
@@ -30,23 +30,6 @@ pub(super) fn start(driver: Driver) {
             );
         }
     });
-}
-
-/// Tests new grabs on an independent connection. Closing it releases all
-/// provisional registrations without changing the current input hook.
-pub(super) fn check_bindings(added: &HashSet<Code>) -> std::result::Result<(), String> {
-    if added.is_empty() {
-        return Ok(());
-    }
-    let keyboard = Keyboard::new().map_err(|error| error.to_string())?;
-    for (&key, code) in &keyboard.keys {
-        if added.contains(code) && keyboard.grab(key).is_err() {
-            return Err(format!(
-                "Could not capture {code}. Check your desktop bindings or choose a shortcut."
-            ));
-        }
-    }
-    Ok(())
 }
 
 const KEYS: &[(u32, Code)] = &[
@@ -172,6 +155,28 @@ impl Keyboard {
         Ok(sequence)
     }
 
+    // Replay the unrelated edge to the focused client, then keep listening
+    // for the consumed leader's release. The server grab closes the gap so
+    // no other client's request can interrupt the transfer.
+    fn pass_while_held(&self, time: u32) -> Result<()> {
+        let conn = &self.connection;
+        conn.grab_server()?.check()?;
+        let result = (|| {
+            conn.allow_events(Allow::REPLAY_KEYBOARD, time)?.check()?;
+            let status = conn
+                .grab_keyboard(false, self.root, time, GrabMode::ASYNC, GrabMode::SYNC)?
+                .reply()?
+                .status;
+            if status != GrabStatus::SUCCESS {
+                return Err("Could not keep the X11 keyboard grab until key release.".into());
+            }
+            conn.allow_events(Allow::SYNC_KEYBOARD, time)?.check()?;
+            Ok(())
+        })();
+        conn.ungrab_server()?.check()?;
+        result
+    }
+
     fn replay(
         &self,
         grabbed: &[u8],
@@ -227,6 +232,7 @@ fn run(driver: &Driver) -> Result<()> {
     let mut gate = InputGate::default();
     let mut original: Option<u8> = None;
     let mut version = None;
+    let mut retained_grab = false;
     let mut ignored = Vec::<(u64, u8)>::new();
     loop {
         while let Some((event, sequence)) = keyboard.connection.poll_for_event_with_sequence()? {
@@ -271,14 +277,23 @@ fn run(driver: &Driver) -> Result<()> {
                     if original == Some(event.detail) && !down {
                         original = None;
                     }
-                    keyboard
-                        .connection
-                        .allow_events(Allow::SYNC_KEYBOARD, event.time)?;
+                    if retained_grab && gate.swallowed.is_empty() {
+                        keyboard.connection.ungrab_keyboard(event.time)?;
+                        gate.down.clear();
+                        retained_grab = false;
+                    } else {
+                        keyboard
+                            .connection
+                            .allow_events(Allow::SYNC_KEYBOARD, event.time)?;
+                    }
+                }
+                Decision::Pass if !gate.swallowed.is_empty() => {
+                    keyboard.pass_while_held(event.time)?;
+                    retained_grab = true;
                 }
                 Decision::Pass => {
                     original = None;
                     gate.down.clear(); // Further edges go directly to the focused client.
-                    gate.swallowed.clear();
                     keyboard
                         .connection
                         .allow_events(Allow::REPLAY_KEYBOARD, event.time)?;
@@ -320,6 +335,11 @@ fn run(driver: &Driver) -> Result<()> {
                     }
                 }
             }
+            {
+                let applied = &driver.input.x11_applied;
+                *lock(&applied.status) = (version.unwrap_or_default(), error.clone());
+                applied.changed.notify_all();
+            }
             driver.capability(true, error);
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -352,7 +372,7 @@ mod tests {
 
     #[test]
     fn key_table_covers_all_non_macos_native_keys() {
-        let codes: HashSet<_> = KEYS.iter().map(|(_, code)| *code).collect();
+        let codes: std::collections::HashSet<_> = KEYS.iter().map(|(_, code)| *code).collect();
         for expected in [
             Code::Tab,
             Code::Space,

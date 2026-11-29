@@ -62,6 +62,15 @@ struct Rules {
 pub struct NativeInput {
     rules: Arc<Mutex<Rules>>,
     capability: Arc<Mutex<Capability>>,
+    #[cfg(target_os = "linux")]
+    x11_applied: Arc<X11Applied>,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct X11Applied {
+    status: Mutex<(u64, Option<String>)>,
+    changed: std::sync::Condvar,
 }
 
 #[derive(Default, Clone, PartialEq, Eq)]
@@ -75,19 +84,36 @@ impl NativeInput {
         lock(&self.capability).clone()
     }
 
-    pub(super) fn check_bindings(&self, triggers: &[LeaderTrigger]) -> Result<(), String> {
+    pub(super) fn triggers(&self) -> Vec<LeaderTrigger> {
+        lock(&self.rules).bindings.values().cloned().collect()
+    }
+
+    pub(super) fn apply(&self, triggers: &[LeaderTrigger]) -> Result<(), String> {
+        self.configure(triggers);
         #[cfg(target_os = "linux")]
         if session() == Session::X11 && self.capability().available {
-            let current: HashSet<_> = lock(&self.rules).bindings.keys().copied().collect();
-            let added: HashSet<_> = triggers
-                .iter()
-                .filter(|trigger| trigger.mode != TriggerMode::Shortcut)
-                .filter_map(|trigger| native_code(&trigger.key))
-                .filter(|key| !current.contains(key))
-                .collect();
-            return x11::check_bindings(&added);
+            let (version, paused) = {
+                let rules = lock(&self.rules);
+                (rules.version, rules.paused)
+            };
+            if !paused {
+                let applied = &self.x11_applied;
+                let (status, _) = applied
+                    .changed
+                    .wait_timeout_while(
+                        lock(&applied.status),
+                        Duration::from_secs(1),
+                        |(installed, _)| *installed < version,
+                    )
+                    .unwrap_or_else(|p| p.into_inner());
+                if status.0 < version {
+                    return Err("X11 did not finish updating the leader keys.".into());
+                }
+                if let Some(error) = &status.1 {
+                    return Err(error.clone());
+                }
+            }
         }
-        let _ = triggers;
         Ok(())
     }
 
@@ -269,7 +295,7 @@ impl InputGate {
             return Pass.into();
         }
 
-        let alone = self.down.is_empty();
+        let alone = self.down.is_empty() && self.swallowed.is_empty();
         let repeat = if event.down {
             !self.down.insert(event.key) || event.repeat
         } else {
@@ -318,6 +344,24 @@ impl InputGate {
             return Defer.into();
         }
         Pass.into()
+    }
+
+    // The OS adapters save the original edge until this gesture resolves.
+    // A consumed repeat must leave the original press available for replay.
+    #[cfg(any(test, target_os = "macos", target_os = "windows"))]
+    fn update_deferred<E>(
+        &self,
+        decision: Decision,
+        deferred: &mut Option<E>,
+        original: impl FnOnce() -> E,
+    ) -> Option<E> {
+        match decision {
+            Decision::Defer => *deferred = Some(original()),
+            Decision::Replay => return deferred.take(),
+            Decision::Pass | Decision::Consume if self.pending.is_none() => *deferred = None,
+            Decision::Pass | Decision::Consume => {}
+        }
+        None
     }
 
     fn expire(&mut self, now: Instant) -> Option<Vec<String>> {
@@ -395,6 +439,36 @@ mod tests {
             Decision::Replay
         );
         assert!(gate.expire(start + Duration::from_millis(300)).is_none());
+    }
+
+    #[test]
+    fn a_repeat_keeps_the_original_os_edge_for_short_hold_replay() {
+        let mut gate = InputGate::default();
+        let mut deferred = None;
+        let start = Instant::now();
+        let mut hold = trigger(TriggerMode::Hold);
+        hold.hold_ms = 1_000;
+        let events = [
+            (key(0, true), 0, "press", Decision::Defer),
+            (key(0, true), 500, "repeat", Decision::Consume),
+            (
+                KeyEvent {
+                    injected: true,
+                    ..key(1, true)
+                },
+                600,
+                "injected",
+                Decision::Pass,
+            ),
+            (key(0, false), 800, "release", Decision::Replay),
+        ];
+        for (event, millis, edge, expected) in events {
+            let result = gate.decide(event, Some(&hold), start + Duration::from_millis(millis));
+            assert_eq!(result.decision, expected);
+            let replay = gate.update_deferred(result.decision, &mut deferred, || edge);
+            assert_eq!(replay, (expected == Decision::Replay).then_some("press"));
+        }
+        assert!(deferred.is_none());
     }
 
     #[test]

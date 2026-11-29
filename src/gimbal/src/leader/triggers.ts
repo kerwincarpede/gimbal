@@ -23,7 +23,7 @@ export function recordedKey(event: KeyboardEvent, mode: TriggerMode): string | n
 
 /** A readable key label for recorded physical keys and old shortcut names. */
 export function triggerLabel(key: string): string {
-  return key.replace(/^MetaRight$/, "Right Command").replaceAll(/\bKey([A-Z])\b|\bDigit([0-9])\b/g, "$1$2");
+  return key.replace(/^MetaRight$/, "Right Command").replace(/\bKey([A-Z])\b|\bDigit([0-9])\b/g, "$1$2");
 }
 
 export interface MenuDestination {

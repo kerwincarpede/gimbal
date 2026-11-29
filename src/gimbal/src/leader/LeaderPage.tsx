@@ -108,8 +108,8 @@ export default function LeaderPage() {
   return (
     <div className="leader-page">
       <fieldset className="leader-editing" disabled={saving}>
-      {status && <Setup key={editorVersion} status={status} config={config} onChange={edit} />}
-      <MenuEditor key={editorVersion} config={config} onChange={edit} />
+      {status && <Setup key={`setup-${editorVersion}`} status={status} config={config} onChange={edit} />}
+      <MenuEditor key={`menu-${editorVersion}`} config={config} onChange={edit} />
       <label>
         Show options
         <select value={config.helpMode} onChange={(e) => edit({ ...config, helpMode: e.target.value as LeaderConfig["helpMode"] })}>

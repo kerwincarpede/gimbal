@@ -106,9 +106,9 @@ describe("LeaderPage", () => {
     const activeBtn = await screen.findByRole("button", { name: /Press a key/ });
     // Reject unsupported key and MetaRight on non-macOS before accepting Tab.
     fireEvent.keyDown(activeBtn, { code: "KeyA" });
-    expect(screen.getByRole("alert")).toHaveTextContent(/Use Tab, Space or F1 through F12/);
+    expect(screen.getByText(/Use Tab, Space or F1 through F12/)).toHaveAttribute("role", "alert");
     fireEvent.keyDown(activeBtn, { code: "MetaRight", metaKey: true });
-    expect(screen.getByRole("alert")).toHaveTextContent(/On macOS you can also use Right Command/);
+    expect(screen.getByText(/On macOS you can also use Right Command/)).toHaveAttribute("role", "alert");
     fireEvent.keyDown(activeBtn, { code: "Tab" });
     expect(screen.getByRole("button", { name: "Record again (Tab)" })).toBeInTheDocument();
 

@@ -6,40 +6,60 @@ import Overlay from "./Overlay";
 import { leaderConfigOf } from "./config";
 import { defaultLeaderConfig, type Activation, type LeaderConfig } from "./types";
 
+interface MenuSnapshot {
+  config: LeaderConfig;
+  revision?: string;
+  path: string[];
+  activation: number;
+}
+
 /** The overlay window: reads the saved menus, then shows the overlay. */
 export default function OverlayWindow() {
-  const [config, setConfig] = useState<LeaderConfig>(defaultLeaderConfig());
-  const [revision, setRevision] = useState<string | undefined>(undefined);
-  const [initialPath, setInitialPath] = useState<string[]>([]);
+  const [menu, setMenu] = useState<MenuSnapshot>(() => ({
+    config: defaultLeaderConfig(),
+    path: [],
+    activation: 0,
+  }));
 
   useEffect(() => {
+    let latest = 0;
+    let activation = 0;
+    let hasActivationSnapshot = false;
     const refresh = () => {
+      if (hasActivationSnapshot) return;
+      const request = ++latest;
+      const activationAtRequest = activation;
       runtime({ kind: "load" })
         .then((snapshot) => {
-          setConfig(leaderConfigOf(snapshot));
-          setRevision(snapshot.revision);
+          if (request === latest) {
+            setMenu({ config: leaderConfigOf(snapshot), revision: snapshot.revision, path: [], activation: activationAtRequest });
+          }
         })
         .catch(() => {});
     };
-    refresh();
-    // Picks up menus saved since the overlay last opened. Each activation
-    // carries the snapshot and target path; the focus check stays as a backstop.
     const stop = listen<Activation | null | undefined>(ACTIVATE_EVENT, (event) => {
       const payload = event.payload;
-      if (payload && typeof payload === "object" && "config" in payload) {
-        setConfig({ ...defaultLeaderConfig(), ...payload.config, triggers: payload.config.triggers ?? [] });
-        setRevision(payload.revision);
-        setInitialPath(payload.path ?? []);
+      activation += 1;
+      hasActivationSnapshot = !!payload && typeof payload === "object" && "config" in payload;
+      if (hasActivationSnapshot && payload) {
+        latest += 1;
+        setMenu({
+          config: { ...defaultLeaderConfig(), ...payload.config, triggers: payload.config.triggers ?? [] },
+          revision: payload.revision,
+          path: payload.path ?? [],
+          activation,
+        });
       } else {
-        setInitialPath([]);
         refresh();
       }
     });
+    refresh();
     window.addEventListener("focus", refresh);
     return () => {
+      latest += 1;
       window.removeEventListener("focus", refresh);
       void stop.then((unlisten) => unlisten()).catch(() => {});
     };
   }, []);
-  return <Overlay config={config} revision={revision} initialPath={initialPath} />;
+  return <Overlay key={menu.activation} config={menu.config} revision={menu.revision} initialPath={menu.path} />;
 }

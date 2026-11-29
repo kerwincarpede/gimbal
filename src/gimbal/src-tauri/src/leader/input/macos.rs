@@ -125,7 +125,10 @@ fn run(driver: &Driver) {
                 _ => false,
             };
             // Do not let the hardware Fn key prevent an F-key trigger.
-            if key == KeyCode::FUNCTION {
+            if key == KeyCode::FUNCTION
+                || event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA) == REPLAY_TAG
+                || event.get_integer_value_field(EventField::EVENT_SOURCE_UNIX_PROCESS_ID) > 0
+            {
                 return CallbackResult::Keep;
             }
             let response = driver.event(
@@ -136,27 +139,20 @@ fn run(driver: &Driver) {
                     down,
                     repeat: event.get_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT)
                         != 0,
-                    injected: event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA)
-                        == REPLAY_TAG,
+                    injected: false,
                     modified: modified(key, flags),
                 },
             );
             driver.open(response.open);
+            let press = gate.borrow().update_deferred(
+                response.decision,
+                &mut deferred.borrow_mut(),
+                || event.clone(),
+            );
             match response.decision {
-                Decision::Pass => {
-                    deferred.borrow_mut().take();
-                    CallbackResult::Keep
-                }
-                Decision::Consume => {
-                    deferred.borrow_mut().take();
-                    CallbackResult::Drop
-                }
-                Decision::Defer => {
-                    *deferred.borrow_mut() = Some(event.clone());
-                    CallbackResult::Drop
-                }
+                Decision::Pass => CallbackResult::Keep,
+                Decision::Consume | Decision::Defer => CallbackResult::Drop,
                 Decision::Replay => {
-                    let press = deferred.borrow_mut().take();
                     if let Some(press) = press {
                         replay(proxy, &press);
                     }
@@ -189,8 +185,8 @@ mod tests {
         assert_eq!(code(KeyCode::F12), Some(Code::F12));
         assert_eq!(code(KeyCode::RETURN), None);
 
-        let right_cmd = CGEventFlags::from_bits_truncate(RIGHT_COMMAND_FLAG);
-        let left_cmd = CGEventFlags::from_bits_truncate(LEFT_COMMAND_FLAG);
+        let right_cmd = CGEventFlags::from_bits_retain(RIGHT_COMMAND_FLAG);
+        let left_cmd = CGEventFlags::from_bits_retain(LEFT_COMMAND_FLAG);
         assert!(modifier_down(KeyCode::RIGHT_COMMAND, right_cmd));
         assert!(!modifier_down(KeyCode::RIGHT_COMMAND, left_cmd));
         assert!(!modified(KeyCode::RIGHT_COMMAND, right_cmd));

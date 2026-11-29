@@ -41,11 +41,11 @@ export type PortalStatus = { state: "notUsed" } | { state: "pending" } | { state
 
 /** Mirrors `LeaderStatus` in src-tauri/src/leader/mod.rs. */
 export interface LeaderStatus {
-  defaultTrigger: LeaderTrigger | null;
+  defaultTrigger?: LeaderTrigger | null;
   error: string | null;
   suggestions: string[];
   nativeInput: boolean;
-  nativeError: string | null;
+  nativeError?: string | null;
   portal: PortalStatus;
 }
 

@@ -168,17 +168,9 @@ unsafe extern "system" fn callback(action: i32, message: WPARAM, details: LPARAM
                 },
             );
             hook.driver.open(response.open);
-            let deferred = match response.decision {
-                Decision::Defer => {
-                    hook.deferred = Some(event);
-                    None
-                }
-                Decision::Replay => hook.deferred.take(),
-                Decision::Consume | Decision::Pass => {
-                    hook.deferred = None;
-                    None
-                }
-            };
+            let deferred = hook
+                .gate
+                .update_deferred(response.decision, &mut hook.deferred, || event);
             Some((response.decision, deferred))
         });
         if let Some((decision, deferred)) = result {
