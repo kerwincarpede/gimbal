@@ -90,6 +90,7 @@ Leader menus and workspace profiles share one runtime, so its contracts change o
 | `tauri-plugin-single-instance` | A second launch reopens the running copy |
 | `notify-debouncer-mini` | Watches the configuration folder |
 | `core-graphics` (macOS), `windows` (Windows), `x11rb` with `xtest` (Linux) | Native key interception backends; each reuses a version tauri already locks |
+| `objc2-app-kit` `NSWorkspace` and `objc2-foundation` `NSBundle` (macOS), `windows` `Win32_UI_Shell`, `Win32_System_Com` and `Win32_Storage_EnhancedStorage` (Windows), `gio` (Linux) | The installed apps a workspace item can open, read from app bundles, the shell's Apps folder and desktop entries; features of crates already locked |
 | `ashpd` 0.13 and `futures-util` (Linux) | The Wayland GlobalShortcuts portal; 0.13 reuses tauri's zbus 5 |
 | `tempfile` (dev) | Temporary folders for the configuration tests |
 

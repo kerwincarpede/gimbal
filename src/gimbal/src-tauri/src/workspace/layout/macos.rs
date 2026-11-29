@@ -16,13 +16,13 @@ use core_foundation::{
 };
 use core_graphics::geometry::{CGPoint, CGSize};
 use objc2::{MainThreadMarker, rc::autoreleasepool};
-use objc2_app_kit::{NSRunningApplication, NSScreen};
+use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSScreen, NSWorkspace};
 use objc2_foundation::{NSNumber, NSString};
 use tauri::AppHandle;
 
 use crate::runtime::action::AppId;
 
-use super::{Display, Rect, Window, WindowAccess};
+use super::{Display, Rect, RunningApp, Window, WindowAccess};
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
@@ -80,6 +80,52 @@ impl Desktop {
         } else {
             Err(ACCESSIBILITY.into())
         }
+    }
+
+    /// The regular apps running now: those with a Dock icon and a bundle ID.
+    pub(in crate::workspace) fn running_apps(&self) -> Vec<RunningApp> {
+        autoreleasepool(|_| {
+            NSWorkspace::sharedWorkspace()
+                .runningApplications()
+                .iter()
+                .filter(|app| {
+                    app.activationPolicy() == NSApplicationActivationPolicy::Regular
+                        && !app.isTerminated()
+                        && app.processIdentifier() > 0
+                        && app.processIdentifier() as u32 != std::process::id()
+                })
+                .filter_map(|app| {
+                    let id = app.bundleIdentifier()?.to_string();
+                    let name = app
+                        .localizedName()
+                        .map(|name| name.to_string())
+                        .unwrap_or_else(|| id.clone());
+                    Some(RunningApp {
+                        app: AppId::BundleId { id },
+                        name,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    /// Names a window a capture lists: a standard window that is not
+    /// minimised. Sheets, panels and other subroles are left out.
+    pub(in crate::workspace) fn window_key(
+        &self,
+        (window, _): &(CFType, String),
+    ) -> Option<String> {
+        let subrole = string(window, "AXSubrole").ok()?;
+        if subrole.is_some_and(|subrole| subrole != "AXStandardWindow") {
+            return None;
+        }
+        let minimized = attribute(window, "AXMinimized")
+            .ok()?
+            .and_then(|value| value.downcast::<CFBoolean>());
+        if minimized.is_some_and(bool::from) {
+            return None;
+        }
+        Some(format!("{:p}", window.as_CFTypeRef()))
     }
 
     pub(in crate::workspace) fn displays(&self) -> Result<Vec<Display>, String> {

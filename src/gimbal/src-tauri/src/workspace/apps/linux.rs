@@ -1,11 +1,72 @@
-//! Matches running Linux apps by their configured desktop entry and session.
+//! Matches running Linux apps by their configured desktop entry and session,
+//! and lists the desktop entries a user can launch.
 
-use std::{env, fs};
+use std::{collections::HashSet, env, fs};
 
 use gio::{
-    Cancellable, DBusCallFlags, DBusConnection, DBusConnectionFlags,
+    AppInfo, Cancellable, DBusCallFlags, DBusConnection, DBusConnectionFlags,
     glib::{KeyFile, KeyFileFlags, variant::ToVariant},
+    prelude::AppInfoExt,
 };
+
+use crate::runtime::action::AppId;
+
+use super::{InstalledApp, desktop_id};
+
+/// The desktop entries shown in app launchers, as desktop-entry IDs without
+/// the `.desktop` suffix, which `gtk-launch` starts. Hidden and `NoDisplay`
+/// entries, such as URL handlers and helpers, are left out. Works on X11 and
+/// Wayland alike, since it reads only the installed entries.
+pub(super) fn installed() -> Vec<InstalledApp> {
+    AppInfo::all()
+        .into_iter()
+        .filter(AppInfoExt::should_show)
+        .filter_map(|info| {
+            let id = info.id()?;
+            Some(InstalledApp {
+                name: info.display_name().to_string(),
+                app: AppId::DesktopId {
+                    id: desktop_id(&id).to_owned(),
+                },
+            })
+        })
+        .collect()
+}
+
+/// The IDs of every installed desktop entry, including those launchers hide.
+pub(in crate::workspace) fn entry_ids() -> HashSet<String> {
+    AppInfo::all()
+        .into_iter()
+        .filter_map(|info| info.id().map(|id| desktop_id(&id).to_owned()))
+        .collect()
+}
+
+pub(super) fn check(apps: &[AppId]) -> Vec<bool> {
+    let ids = entry_ids();
+    apps.iter()
+        .map(|app| match app {
+            AppId::DesktopId { id } => ids.contains(desktop_id(id)),
+            _ => false,
+        })
+        .collect()
+}
+
+/// The desktop entry GLib recorded when it launched process `pid`, if that
+/// process is the one it launched rather than a child that inherited it.
+pub(in crate::workspace) fn launched_entry(pid: u32) -> Option<String> {
+    let bytes = fs::read(format!("/proc/{pid}/environ")).ok()?;
+    launched_entry_in(&bytes, &pid.to_string())
+}
+
+fn launched_entry_in(bytes: &[u8], pid: &str) -> Option<String> {
+    if variable(bytes, "GIO_LAUNCHED_DESKTOP_FILE_PID=") != Some(pid) {
+        return None;
+    }
+    variable(bytes, "GIO_LAUNCHED_DESKTOP_FILE=")
+        .and_then(|value| value.rsplit_once("/applications/"))
+        .and_then(|(_, relative)| relative.strip_suffix(".desktop"))
+        .map(|path| path.replace('/', "-"))
+}
 
 pub(super) fn is_running(id: &str) -> bool {
     let session = env::var("XDG_SESSION_ID").ok();
@@ -145,11 +206,7 @@ fn variable<'a>(bytes: &'a [u8], prefix: &str) -> Option<&'a str> {
 
 fn matches_process(bytes: &[u8], pid: &str, desktop: Desktop<'_>, id: &str) -> bool {
     // Children inherit the launcher's environment, but their PID differs.
-    variable(bytes, "GIO_LAUNCHED_DESKTOP_FILE_PID=") == Some(pid)
-        && variable(bytes, "GIO_LAUNCHED_DESKTOP_FILE=")
-            .and_then(|value| value.rsplit_once("/applications/"))
-            .and_then(|(_, relative)| relative.strip_suffix(".desktop"))
-            .is_some_and(|path| path.replace('/', "-") == id)
+    launched_entry_in(bytes, pid).is_some_and(|entry| entry == id)
         && desktop.matches(Desktop::from_process(bytes))
 }
 
@@ -173,6 +230,33 @@ mod tests {
             Desktop::default(),
             "vendor-app"
         ));
+    }
+
+    #[test]
+    fn launched_entries_come_only_from_the_launched_process() {
+        let bytes = b"GIO_LAUNCHED_DESKTOP_FILE=/home/me/.local/share/applications/vendor/app.desktop\0GIO_LAUNCHED_DESKTOP_FILE_PID=42\0";
+        assert_eq!(
+            launched_entry_in(bytes, "42").as_deref(),
+            Some("vendor-app")
+        );
+        assert_eq!(launched_entry_in(bytes, "43"), None);
+        assert_eq!(launched_entry_in(b"PATH=/usr/bin\0", "42"), None);
+    }
+
+    #[test]
+    fn checks_only_desktop_ids() {
+        // Other kinds never resolve here, whatever is installed.
+        assert_eq!(
+            check(&[
+                AppId::BundleId {
+                    id: "com.example.App".into()
+                },
+                AppId::DesktopId {
+                    id: "gimbal-test-entry-that-is-not-installed".into()
+                },
+            ]),
+            [false, false]
+        );
     }
 
     #[test]

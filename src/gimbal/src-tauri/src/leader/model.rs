@@ -1,8 +1,9 @@
-//! The leader menu tree as stored in the `leader` configuration namespace.
+//! Leaders and their menu trees as stored in the `leader` configuration namespace.
 
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tauri_plugin_global_shortcut::Code;
 
 use crate::runtime::action::{Action, Platform, Target};
@@ -82,15 +83,22 @@ impl MenuItem {
 pub const DEFAULT_HOLD_MS: u64 = 300;
 
 /// How a saved trigger opens its menu. Mirrors `TriggerMode` in `src/leader/types.ts`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum TriggerMode {
+    #[default]
     Shortcut,
     Tap,
     Hold,
 }
 
-/// The key and submenu path for one trigger. Mirrors `LeaderTrigger` in `src/leader/types.ts`.
+/// One key binding as the input backends see it: the key, how it opens its
+/// menu, and the menu it opens. For a saved leader the path is the leader's
+/// ID alone, since a leader's trigger always opens its own root.
+///
+/// Older files stored a list of these, with `path` naming a submenu. It also
+/// reaches the page as `LeaderStatus.defaultTrigger`, mirrored by
+/// `LeaderTrigger` in `src/leader/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LeaderTrigger {
@@ -147,18 +155,41 @@ pub fn default_trigger() -> Option<LeaderTrigger> {
     })
 }
 
-/// The leader configuration.
+/// The key that opens a leader and how it does so. An empty key means none
+/// has been recorded yet, and the leader is simply not bound.
 ///
-/// Mirrored by `LeaderConfig` in `src/leader/types.ts`.
+/// Mirrored by `Trigger` in `src/leader/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct LeaderConfig {
-    /// Older files used one root shortcut. An explicit trigger list supersedes it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub root_shortcut: Option<String>,
-    /// An absent list gets the legacy shortcut or the local default; an empty list disables all.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub triggers: Option<Vec<LeaderTrigger>>,
+pub struct Trigger {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub mode: TriggerMode,
+    #[serde(default = "default_hold_duration")]
+    pub hold_ms: u64,
+}
+
+impl Default for Trigger {
+    fn default() -> Self {
+        Self {
+            key: String::new(),
+            mode: TriggerMode::Shortcut,
+            hold_ms: DEFAULT_HOLD_MS,
+        }
+    }
+}
+
+/// One leader: a named menu with its own trigger and help settings.
+///
+/// Mirrored by `Leader` in `src/leader/types.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Leader {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub trigger: Trigger,
     #[serde(default)]
     pub help_mode: HelpMode,
     #[serde(default = "default_help_delay")]
@@ -167,25 +198,78 @@ pub struct LeaderConfig {
     pub items: Vec<MenuItem>,
 }
 
+/// The whole `leader` namespace as saved: every leader, in the order the
+/// editor lists them. The first one is what `gimbal --leader` opens.
+///
+/// Mirrored by `LeaderConfig` in `src/leader/types.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LeaderConfig {
+    pub leaders: Vec<Leader>,
+}
+
 impl LeaderConfig {
-    /// Resolves the initial default or the one shortcut stored by older releases.
-    pub fn bindings(&self) -> Vec<LeaderTrigger> {
-        if let Some(triggers) = &self.triggers {
-            return triggers.clone();
+    /// Reads the `leader` namespace. A namespace saved before leaders
+    /// existed is migrated with `default` as the platform's default trigger;
+    /// see [`LegacyConfig::migrate`].
+    pub fn from_namespace(
+        namespace: Option<&Value>,
+        default: Option<LeaderTrigger>,
+    ) -> Result<Self, String> {
+        match namespace {
+            Some(value) if value.get("leaders").is_some() => {
+                serde_json::from_value(value.clone()).map_err(|e| e.to_string())
+            }
+            Some(value) => serde_json::from_value::<LegacyConfig>(value.clone())
+                .map(|legacy| legacy.migrate(default))
+                .map_err(|e| e.to_string()),
+            None => Ok(LegacyConfig::default().migrate(default)),
         }
-        if let Some(key) = &self.root_shortcut {
-            return vec![LeaderTrigger {
-                key: key.clone(),
-                mode: TriggerMode::Shortcut,
-                path: Vec::new(),
-                hold_ms: DEFAULT_HOLD_MS,
-            }];
-        }
-        default_trigger().into_iter().collect()
     }
 
-    /// Checks triggers against the saved menu tree and detects duplicate bindings.
-    pub fn validate_triggers(&self) -> Result<(), String> {
+    /// The leader with this ID.
+    pub fn leader(&self, id: &str) -> Option<&Leader> {
+        self.leaders.iter().find(|leader| leader.id == id)
+    }
+
+    /// One binding per leader with a key, opening that leader's root.
+    pub fn bindings(&self) -> Vec<LeaderTrigger> {
+        self.leaders
+            .iter()
+            .filter(|leader| !leader.trigger.key.is_empty())
+            .map(|leader| LeaderTrigger {
+                key: leader.trigger.key.clone(),
+                mode: leader.trigger.mode,
+                path: vec![leader.id.clone()],
+                hold_ms: leader.trigger.hold_ms,
+            })
+            .collect()
+    }
+
+    /// Checks everything a save needs: IDs and names, every leader's menu,
+    /// and the keys across all leaders.
+    pub fn validate(&self) -> Result<(), String> {
+        for leader in &self.leaders {
+            if leader.name.trim().is_empty() {
+                return Err("Name each leader.".into());
+            }
+            validate(&leader.items)?;
+        }
+        self.validate_bindings()
+    }
+
+    /// Checks what binding the keys needs: unique IDs, and keys that can
+    /// be bound, are not reserved and are not shared by two leaders.
+    pub fn validate_bindings(&self) -> Result<(), String> {
+        let mut ids = BTreeSet::new();
+        for leader in &self.leaders {
+            if leader.id.trim().is_empty() {
+                return Err("A leader is missing its ID. Reload Gimbal and try again.".into());
+            }
+            if !ids.insert(leader.id.as_str()) {
+                return Err("Two leaders share an ID. Reload Gimbal and try again.".into());
+            }
+        }
         let mut seen = BTreeSet::new();
         for trigger in self.bindings() {
             let (key, modifiers) = if trigger.mode == TriggerMode::Shortcut {
@@ -204,17 +288,129 @@ impl LeaderConfig {
                 return Err(format!("{} is reserved for menu navigation.", trigger.key));
             }
             if !seen.insert((key as u32, modifiers)) {
-                return Err(format!("Two triggers use {}.", trigger.key));
+                return Err(format!("Two leaders use {}.", trigger.key));
             }
             if trigger.mode == TriggerMode::Hold && !(1..=5000).contains(&trigger.hold_ms) {
                 return Err("Set the hold threshold between 1 ms and 5000 ms.".into());
             }
-            if menu_at(&self.items, &trigger.path).is_none() {
-                return Err(format!("The menu for {} could not be found.", trigger.key));
-            }
         }
         Ok(())
     }
+}
+
+/// The `leader` namespace as releases before several leaders saved it: one
+/// menu tree, opened by a list of triggers or by one root shortcut.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LegacyConfig {
+    #[serde(default)]
+    root_shortcut: Option<String>,
+    /// An absent list gets the root shortcut or the local default; an
+    /// empty list disables all.
+    #[serde(default)]
+    triggers: Option<Vec<LeaderTrigger>>,
+    #[serde(default)]
+    help_mode: HelpMode,
+    #[serde(default = "default_help_delay")]
+    help_delay_ms: u64,
+    #[serde(default)]
+    items: Vec<MenuItem>,
+}
+
+impl Default for LegacyConfig {
+    fn default() -> Self {
+        Self {
+            root_shortcut: None,
+            triggers: None,
+            help_mode: HelpMode::Delayed,
+            help_delay_ms: default_help_delay(),
+            items: Vec::new(),
+        }
+    }
+}
+
+impl LegacyConfig {
+    /// The triggers the old file bound: its list, else its root shortcut,
+    /// else the platform default.
+    fn bindings(&self, default: Option<LeaderTrigger>) -> Vec<LeaderTrigger> {
+        if let Some(triggers) = &self.triggers {
+            return triggers.clone();
+        }
+        if let Some(key) = &self.root_shortcut {
+            return vec![LeaderTrigger {
+                key: key.clone(),
+                mode: TriggerMode::Shortcut,
+                path: Vec::new(),
+                hold_ms: DEFAULT_HOLD_MS,
+            }];
+        }
+        default.into_iter().collect()
+    }
+
+    /// Turns each old trigger into a leader, `leader-1` onwards in trigger
+    /// order. A root trigger gets the whole tree as "Main"; a submenu
+    /// trigger gets a copy of that submenu under its label; a path that no
+    /// longer resolves gets an empty menu. The result is the same on every
+    /// read, so the overlay can find a leader by ID until the editor saves.
+    fn migrate(self, default: Option<LeaderTrigger>) -> LeaderConfig {
+        let bindings = self.bindings(default);
+        let mut leaders = Vec::with_capacity(bindings.len().max(1));
+        let mut names = BTreeSet::new();
+        let mut add = |number: usize, name: String, trigger: Trigger, items: Vec<MenuItem>| {
+            let name = unique_name(&mut names, name);
+            leaders.push(Leader {
+                id: format!("leader-{number}"),
+                name,
+                trigger,
+                help_mode: self.help_mode,
+                help_delay_ms: self.help_delay_ms,
+                items,
+            });
+        };
+        for (index, binding) in bindings.iter().enumerate() {
+            let number = index + 1;
+            let fallback = || format!("Leader {number}");
+            let (name, items) = match binding.path.split_last() {
+                None => ("Main".to_string(), self.items.clone()),
+                Some((last, parent)) => match menu_at(&self.items, parent)
+                    .and_then(|menu| menu.iter().find(|item| item.key() == last))
+                {
+                    Some(MenuItem::Submenu { label, items, .. }) => {
+                        let label = label.trim();
+                        let name = if label.is_empty() {
+                            fallback()
+                        } else {
+                            label.to_string()
+                        };
+                        (name, items.clone())
+                    }
+                    _ => (fallback(), Vec::new()),
+                },
+            };
+            let trigger = Trigger {
+                key: binding.key.clone(),
+                mode: binding.mode,
+                hold_ms: binding.hold_ms,
+            };
+            add(number, name, trigger, items);
+        }
+        if bindings.is_empty() && !self.items.is_empty() {
+            add(1, "Main".into(), Trigger::default(), self.items.clone());
+        }
+        LeaderConfig { leaders }
+    }
+}
+
+/// `name`, or `name 2`, `name 3` and so on when it is already taken.
+fn unique_name(taken: &mut BTreeSet<String>, name: String) -> String {
+    let mut candidate = name.clone();
+    let mut suffix = 2;
+    while taken.contains(&candidate) {
+        candidate = format!("{name} {suffix}");
+        suffix += 1;
+    }
+    taken.insert(candidate.clone());
+    candidate
 }
 
 /// Resolves a submenu path relative to the root.
@@ -233,18 +429,6 @@ pub fn menu_at<'a>(mut items: &'a [MenuItem], path: &[String]) -> Option<&'a [Me
 
 fn default_help_delay() -> u64 {
     2000
-}
-
-impl Default for LeaderConfig {
-    fn default() -> Self {
-        Self {
-            root_shortcut: None,
-            triggers: None,
-            help_mode: HelpMode::Delayed,
-            help_delay_ms: default_help_delay(),
-            items: Vec::new(),
-        }
-    }
 }
 
 /// Keys the overlay keeps for itself: help, cancel and up.
@@ -328,6 +512,7 @@ pub fn find_action<'a>(items: &'a [MenuItem], keys: &[String]) -> Option<&'a Act
 mod tests {
     use super::*;
     use crate::runtime::action::PlatformTargets;
+    use serde_json::json;
 
     fn action(key: &str) -> MenuItem {
         MenuItem::Action {
@@ -449,141 +634,390 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn a_new_config_reserves_no_shortcut_and_waits_two_seconds() {
-        let config: LeaderConfig = serde_json::from_str("{}").unwrap();
-        assert_eq!(config, LeaderConfig::default());
-        assert_eq!(config.root_shortcut, None);
-        assert_eq!(config.help_delay_ms, 2000);
+    fn submenu(key: &str, label: &str, items: Vec<MenuItem>) -> MenuItem {
+        MenuItem::Submenu {
+            key: key.into(),
+            label: label.into(),
+            items,
+        }
+    }
+
+    fn mac_default() -> Option<LeaderTrigger> {
+        Some(LeaderTrigger {
+            key: "MetaRight".into(),
+            mode: TriggerMode::Tap,
+            path: Vec::new(),
+            hold_ms: DEFAULT_HOLD_MS,
+        })
+    }
+
+    fn read(value: Value, default: Option<LeaderTrigger>) -> LeaderConfig {
+        LeaderConfig::from_namespace(Some(&value), default).unwrap()
+    }
+
+    fn leader(id: &str, key: &str, mode: TriggerMode, hold_ms: u64) -> Leader {
+        Leader {
+            id: id.into(),
+            name: format!("Leader {id}"),
+            trigger: Trigger {
+                key: key.into(),
+                mode,
+                hold_ms,
+            },
+            help_mode: HelpMode::Delayed,
+            help_delay_ms: 2000,
+            items: vec![action("a")],
+        }
+    }
+
+    fn config(leaders: Vec<Leader>) -> LeaderConfig {
+        LeaderConfig { leaders }
     }
 
     #[test]
-    fn legacy_root_shortcut_migrates_and_explicit_triggers_take_precedence() {
-        let legacy: LeaderConfig =
-            serde_json::from_str(r#"{"rootShortcut":"Control+Alt+Space"}"#).unwrap();
-        assert_eq!(
-            legacy.bindings(),
-            vec![LeaderTrigger {
-                key: "Control+Alt+Space".into(),
-                mode: TriggerMode::Shortcut,
-                path: Vec::new(),
-                hold_ms: DEFAULT_HOLD_MS,
-            }]
-        );
-
-        let cleared: LeaderConfig =
-            serde_json::from_str(r#"{"rootShortcut":"Control+Alt+Space","triggers":[]}"#).unwrap();
-        assert!(cleared.bindings().is_empty());
-
-        let fresh = LeaderConfig::default();
-        assert_eq!(
-            fresh.bindings(),
-            default_trigger().into_iter().collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn trigger_validation_checks_modes_thresholds_conflicts_and_targets() {
-        let submenu = MenuItem::Submenu {
-            key: "w".into(),
-            label: "Work".into(),
-            items: vec![action("b")],
+    fn nothing_saved_gives_the_platform_default_leader() {
+        let main = Leader {
+            id: "leader-1".into(),
+            name: "Main".into(),
+            trigger: Trigger {
+                key: "MetaRight".into(),
+                mode: TriggerMode::Tap,
+                hold_ms: 300,
+            },
+            help_mode: HelpMode::Delayed,
+            help_delay_ms: 2000,
+            items: Vec::new(),
         };
-        let mut config = LeaderConfig {
-            triggers: Some(vec![
-                LeaderTrigger {
-                    key: "Control+Alt+KeyK".into(),
+        for namespace in [None, Some(json!({}))] {
+            let mac = LeaderConfig::from_namespace(namespace.as_ref(), mac_default()).unwrap();
+            assert_eq!(mac, config(vec![main.clone()]));
+            let other = LeaderConfig::from_namespace(namespace.as_ref(), None).unwrap();
+            assert_eq!(other, LeaderConfig::default());
+            assert!(other.leaders.is_empty());
+        }
+        assert_eq!(
+            LeaderConfig::from_namespace(None, default_trigger()).unwrap(),
+            read(json!({}), default_trigger())
+        );
+    }
+
+    #[test]
+    fn a_root_shortcut_becomes_the_main_leader_with_the_whole_tree() {
+        let tree = vec![action("a"), submenu("w", "Work", vec![action("b")])];
+        let migrated = read(
+            json!({
+                "rootShortcut": "Control+Alt+Space",
+                "helpMode": "always",
+                "helpDelayMs": 500,
+                "items": tree,
+            }),
+            mac_default(),
+        );
+        assert_eq!(
+            migrated,
+            config(vec![Leader {
+                id: "leader-1".into(),
+                name: "Main".into(),
+                trigger: Trigger {
+                    key: "Control+Alt+Space".into(),
                     mode: TriggerMode::Shortcut,
-                    path: Vec::new(),
                     hold_ms: DEFAULT_HOLD_MS,
+                },
+                help_mode: HelpMode::Always,
+                help_delay_ms: 500,
+                items: tree,
+            }])
+        );
+    }
+
+    #[test]
+    fn each_old_trigger_becomes_a_leader_with_a_copy_of_its_menu() {
+        let nested = submenu("n", "Notes", vec![action("c")]);
+        let work = submenu("w", "Work", vec![action("b"), nested]);
+        let tree = vec![action("a"), work.clone(), submenu("x", "Work", vec![])];
+        let value = json!({
+            "rootShortcut": "Control+Alt+KeyK",
+            "triggers": [
+                { "key": "Control+Alt+Space", "mode": "shortcut", "path": [] },
+                { "key": "Tab", "mode": "hold", "path": ["w"], "holdMs": 450 },
+                { "key": "F5", "mode": "tap", "path": ["w", "n"] },
+                { "key": "F6", "mode": "tap", "path": ["missing"] },
+                { "key": "F7", "mode": "tap", "path": ["a"] },
+                { "key": "F8", "mode": "tap", "path": ["x"] },
+                { "key": "Alt+Shift+Space", "mode": "shortcut" },
+            ],
+            "helpMode": "never",
+            "helpDelayMs": 1500,
+            "items": tree,
+        });
+        let migrated = read(value.clone(), None);
+        let summary: Vec<_> = migrated
+            .leaders
+            .iter()
+            .map(|l| {
+                (
+                    l.id.as_str(),
+                    l.name.as_str(),
+                    l.trigger.key.as_str(),
+                    l.trigger.mode,
+                    l.trigger.hold_ms,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (
+                    "leader-1",
+                    "Main",
+                    "Control+Alt+Space",
+                    TriggerMode::Shortcut,
+                    300
+                ),
+                ("leader-2", "Work", "Tab", TriggerMode::Hold, 450),
+                ("leader-3", "Notes", "F5", TriggerMode::Tap, 300),
+                ("leader-4", "Leader 4", "F6", TriggerMode::Tap, 300),
+                ("leader-5", "Leader 5", "F7", TriggerMode::Tap, 300),
+                ("leader-6", "Work 2", "F8", TriggerMode::Tap, 300),
+                (
+                    "leader-7",
+                    "Main 2",
+                    "Alt+Shift+Space",
+                    TriggerMode::Shortcut,
+                    300
+                ),
+            ]
+        );
+        assert_eq!(migrated.leaders[0].items, tree);
+        let MenuItem::Submenu {
+            items: work_items, ..
+        } = &work
+        else {
+            unreachable!()
+        };
+        assert_eq!(&migrated.leaders[1].items, work_items);
+        assert_eq!(migrated.leaders[2].items, vec![action("c")]);
+        for unresolved in &migrated.leaders[3..5] {
+            assert!(unresolved.items.is_empty());
+        }
+        assert!(
+            migrated
+                .leaders
+                .iter()
+                .all(|l| { l.help_mode == HelpMode::Never && l.help_delay_ms == 1500 })
+        );
+        // The same file always migrates to the same leaders and IDs.
+        assert_eq!(read(value, mac_default()), migrated);
+    }
+
+    #[test]
+    fn a_tree_without_triggers_becomes_one_unbound_leader() {
+        let tree = vec![action("a")];
+        let migrated = read(
+            json!({ "triggers": [], "helpMode": "always", "items": tree }),
+            mac_default(),
+        );
+        assert_eq!(
+            migrated,
+            config(vec![Leader {
+                id: "leader-1".into(),
+                name: "Main".into(),
+                trigger: Trigger {
+                    key: String::new(),
+                    mode: TriggerMode::Shortcut,
+                    hold_ms: DEFAULT_HOLD_MS,
+                },
+                help_mode: HelpMode::Always,
+                help_delay_ms: 2000,
+                items: tree.clone(),
+            }])
+        );
+        assert!(migrated.bindings().is_empty());
+        // No default trigger elsewhere: the tree is kept the same way.
+        assert_eq!(
+            read(json!({ "items": tree }), None),
+            migrated_default(&tree)
+        );
+        // Cleared triggers and no tree leave nothing.
+        assert!(
+            read(json!({ "triggers": [] }), mac_default())
+                .leaders
+                .is_empty()
+        );
+    }
+
+    fn migrated_default(tree: &[MenuItem]) -> LeaderConfig {
+        config(vec![Leader {
+            id: "leader-1".into(),
+            name: "Main".into(),
+            trigger: Trigger::default(),
+            help_mode: HelpMode::Delayed,
+            help_delay_ms: 2000,
+            items: tree.to_vec(),
+        }])
+    }
+
+    #[test]
+    fn saved_leaders_are_read_as_they_are() {
+        let saved = config(vec![leader("a", "Tab", TriggerMode::Tap, 300)]);
+        let mut value = serde_json::to_value(&saved).unwrap();
+        value["rootShortcut"] = json!("Control+Alt+Space");
+        value["items"] = json!([]);
+        assert_eq!(read(value, mac_default()), saved);
+        assert!(
+            read(json!({ "leaders": [] }), mac_default())
+                .leaders
+                .is_empty()
+        );
+        assert!(LeaderConfig::from_namespace(Some(&json!({ "leaders": 3 })), None).is_err());
+        assert!(LeaderConfig::from_namespace(Some(&json!({ "items": 3 })), None).is_err());
+    }
+
+    #[test]
+    fn a_config_saves_only_its_leaders() {
+        let value = serde_json::to_value(config(vec![Leader {
+            items: vec![],
+            ..leader("leader-1", "Control+Alt+Space", TriggerMode::Shortcut, 300)
+        }]))
+        .unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "leaders": [{
+                    "id": "leader-1",
+                    "name": "Leader leader-1",
+                    "trigger": { "key": "Control+Alt+Space", "mode": "shortcut", "holdMs": 300 },
+                    "helpMode": "delayed",
+                    "helpDelayMs": 2000,
+                    "items": [],
+                }]
+            })
+        );
+        // Saves from the page need the list.
+        assert!(serde_json::from_value::<LeaderConfig>(json!({})).is_err());
+    }
+
+    #[test]
+    fn each_leader_with_a_key_binds_its_own_root() {
+        let leaders = config(vec![
+            leader("a", "Control+Alt+Space", TriggerMode::Shortcut, 300),
+            leader("b", "", TriggerMode::Tap, 300),
+            leader("c", "Tab", TriggerMode::Hold, 450),
+        ]);
+        assert_eq!(
+            leaders.bindings(),
+            vec![
+                LeaderTrigger {
+                    key: "Control+Alt+Space".into(),
+                    mode: TriggerMode::Shortcut,
+                    path: vec!["a".into()],
+                    hold_ms: 300,
                 },
                 LeaderTrigger {
                     key: "Tab".into(),
                     mode: TriggerMode::Hold,
-                    path: vec!["w".into()],
-                    hold_ms: 300,
+                    path: vec!["c".into()],
+                    hold_ms: 450,
                 },
-            ]),
-            items: vec![submenu],
-            ..LeaderConfig::default()
-        };
-        assert!(config.validate_triggers().is_ok());
-        assert!(menu_at(&config.items, &[]).is_some());
-        assert!(menu_at(&config.items, &["w".into()]).is_some());
-        assert!(menu_at(&config.items, &["w".into(), "b".into()]).is_none());
+            ]
+        );
+        assert_eq!(leaders.leader("b").unwrap().trigger.key, "");
+        assert!(leaders.leader("missing").is_none());
+    }
 
-        // Alias conflict across different spellings.
-        config.triggers = Some(vec![
-            LeaderTrigger {
-                key: "Control+Alt+KeyK".into(),
-                mode: TriggerMode::Shortcut,
-                path: Vec::new(),
-                hold_ms: DEFAULT_HOLD_MS,
-            },
-            LeaderTrigger {
-                key: "Option+Ctrl+K".into(),
-                mode: TriggerMode::Shortcut,
-                path: vec!["w".into()],
-                hold_ms: DEFAULT_HOLD_MS,
-            },
+    #[test]
+    fn leaders_need_unique_ids_and_names() {
+        assert!(LeaderConfig::default().validate().is_ok());
+        let mut unnamed = leader("a", "Tab", TriggerMode::Tap, 300);
+        unnamed.name = "  ".into();
+        assert_eq!(
+            config(vec![unnamed]).validate().unwrap_err(),
+            "Name each leader."
+        );
+        let mut no_id = leader("a", "", TriggerMode::Tap, 300);
+        no_id.id = " ".into();
+        assert!(config(vec![no_id]).validate().unwrap_err().contains("ID"));
+        let twins = config(vec![
+            leader("a", "", TriggerMode::Tap, 300),
+            leader("a", "", TriggerMode::Tap, 300),
         ]);
+        assert!(twins.validate().unwrap_err().contains("share an ID"));
+        // Every leader's menu is checked.
+        let mut bad_menu = leader("b", "", TriggerMode::Tap, 300);
+        bad_menu.items = vec![action("a"), action("a")];
         assert!(
-            config
-                .validate_triggers()
+            config(vec![leader("a", "", TriggerMode::Tap, 300), bad_menu])
+                .validate()
                 .unwrap_err()
-                .contains("Two triggers")
+                .contains("Two items in one menu")
+        );
+    }
+
+    #[test]
+    fn keys_are_checked_across_all_leaders() {
+        let check = |leaders: Vec<Leader>| config(leaders).validate();
+        assert!(
+            check(vec![
+                leader("a", "Control+Alt+KeyK", TriggerMode::Shortcut, 300),
+                leader("b", "Tab", TriggerMode::Hold, 300),
+                leader("c", "F5", TriggerMode::Tap, 300),
+            ])
+            .is_ok()
         );
 
-        // Cross-mode conflict on the same key.
-        config.triggers = Some(vec![
-            LeaderTrigger {
-                key: "Tab".into(),
-                mode: TriggerMode::Shortcut,
-                path: Vec::new(),
-                hold_ms: DEFAULT_HOLD_MS,
-            },
-            LeaderTrigger {
-                key: "Tab".into(),
-                mode: TriggerMode::Hold,
-                path: vec!["w".into()],
-                hold_ms: 300,
-            },
-        ]);
+        // Unbound leaders never conflict.
         assert!(
-            config
-                .validate_triggers()
-                .unwrap_err()
-                .contains("Two triggers")
+            check(vec![
+                leader("a", "", TriggerMode::Shortcut, 300),
+                leader("b", "", TriggerMode::Hold, 0),
+                leader("c", "", TriggerMode::Tap, 300),
+            ])
+            .is_ok()
         );
 
-        // Reserved navigation keys.
-        for reserved in ["Escape", "Backspace", "Control+?"] {
-            config.triggers = Some(vec![LeaderTrigger {
-                key: reserved.into(),
-                mode: TriggerMode::Shortcut,
-                path: Vec::new(),
-                hold_ms: DEFAULT_HOLD_MS,
-            }]);
-            assert!(config.validate_triggers().is_err(), "{reserved}");
-        }
-
-        // Unsupported native tap/hold keys.
-        for bad in ["KeyA", "Shift+Tab"] {
-            config.triggers = Some(vec![LeaderTrigger {
-                key: bad.into(),
-                mode: TriggerMode::Hold,
-                path: Vec::new(),
-                hold_ms: 300,
-            }]);
-            assert!(
-                config
-                    .validate_triggers()
-                    .unwrap_err()
-                    .contains("not supported")
+        // Different spellings of one shortcut, and one key in two modes.
+        for (first, second) in [
+            (
+                ("Control+Alt+KeyK", TriggerMode::Shortcut),
+                ("Option+Ctrl+K", TriggerMode::Shortcut),
+            ),
+            (("Tab", TriggerMode::Shortcut), ("Tab", TriggerMode::Hold)),
+        ] {
+            assert_eq!(
+                check(vec![
+                    leader("a", first.0, first.1, 300),
+                    leader("b", second.0, second.1, 300),
+                ])
+                .unwrap_err(),
+                format!("Two leaders use {}.", second.0)
             );
         }
 
-        // Hold threshold bounds: 1..=5000 ms.
+        for reserved in ["Escape", "Backspace"] {
+            assert!(
+                check(vec![leader("a", reserved, TriggerMode::Shortcut, 300)])
+                    .unwrap_err()
+                    .contains("reserved"),
+                "{reserved}"
+            );
+        }
+        assert!(check(vec![leader("a", "Control+?", TriggerMode::Shortcut, 300)]).is_err());
+
+        for bad in ["KeyA", "Shift+Tab"] {
+            for mode in [TriggerMode::Tap, TriggerMode::Hold] {
+                assert!(
+                    check(vec![leader("a", bad, mode, 300)])
+                        .unwrap_err()
+                        .contains("not supported")
+                );
+            }
+        }
+        assert!(
+            check(vec![leader("a", "Banana+", TriggerMode::Shortcut, 300)])
+                .unwrap_err()
+                .contains("Banana+")
+        );
+
         for (ms, ok) in [
             (0, false),
             (1, true),
@@ -591,30 +1025,14 @@ mod tests {
             (5000, true),
             (5001, false),
         ] {
-            config.triggers = Some(vec![LeaderTrigger {
-                key: "Tab".into(),
-                mode: TriggerMode::Hold,
-                path: Vec::new(),
-                hold_ms: ms,
-            }]);
-            assert_eq!(config.validate_triggers().is_ok(), ok, "hold_ms={ms}");
-        }
-
-        // Missing or non-submenu target path.
-        for path in [vec!["missing".into()], vec!["w".into(), "b".into()]] {
-            config.triggers = Some(vec![LeaderTrigger {
-                key: "Tab".into(),
-                mode: TriggerMode::Tap,
-                path,
-                hold_ms: 300,
-            }]);
-            assert!(
-                config
-                    .validate_triggers()
-                    .unwrap_err()
-                    .contains("could not be found")
+            assert_eq!(
+                check(vec![leader("a", "Tab", TriggerMode::Hold, ms)]).is_ok(),
+                ok,
+                "hold_ms={ms}"
             );
         }
+        // The threshold matters only for hold.
+        assert!(check(vec![leader("a", "Tab", TriggerMode::Tap, 0)]).is_ok());
     }
 
     #[test]

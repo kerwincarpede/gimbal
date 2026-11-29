@@ -187,6 +187,12 @@ impl ConfigStore {
         self.folder.join(CONFIG_FILE)
     }
 
+    /// Whether nothing was ever saved here: no configuration file and no
+    /// last good copy, as on the first run.
+    pub fn is_new(&self) -> bool {
+        !self.file().exists() && !self.last_good().exists()
+    }
+
     fn last_good(&self) -> PathBuf {
         self.folder.join(LAST_GOOD_FILE)
     }
@@ -364,6 +370,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = ConfigStore::new(dir.path());
         (dir, store)
+    }
+
+    #[test]
+    fn a_folder_is_new_until_something_is_saved_or_recovered() {
+        let (dir, store) = store();
+        assert!(store.is_new());
+        store.save_namespace("leader", json!({}), "none").unwrap();
+        assert!(!store.is_new());
+        fs::rename(
+            dir.path().join(CONFIG_FILE),
+            dir.path().join(LAST_GOOD_FILE),
+        )
+        .unwrap();
+        assert!(!store.is_new());
+        fs::remove_file(dir.path().join(LAST_GOOD_FILE)).unwrap();
+        assert!(store.is_new());
     }
 
     #[test]

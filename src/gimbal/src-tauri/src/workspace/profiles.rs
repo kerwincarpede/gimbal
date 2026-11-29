@@ -27,7 +27,18 @@ pub struct Profile {
         rename = "waylandCommand"
     )]
     pub wayland_command: Option<CommandSpec>,
+    /// The plate colour, 1 to 6, so the profile is recognisable in lists
+    /// and leader menus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<i64>,
+    /// The plate shape, one of [`GLYPHS`], so colour is never the only cue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glyph: Option<String>,
 }
+
+/// The glyph shapes a profile can show. Mirrors `GlyphShape` in
+/// `src/workspace/api.ts`.
+pub const GLYPHS: &[&str] = &["ring", "square", "tri", "diamond", "bars", "cross"];
 
 /// Mirrors `WorkspaceConfig` in `src/workspace/api.ts`.
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -69,6 +80,16 @@ impl WorkspaceConfig {
 
 impl Profile {
     fn validate_items(&self) -> Result<(), String> {
+        if self.color.is_some_and(|color| !(1..=6).contains(&color)) {
+            return Err("Choose one of the six colours.".into());
+        }
+        if self
+            .glyph
+            .as_deref()
+            .is_some_and(|glyph| !GLYPHS.contains(&glyph))
+        {
+            return Err("Choose one of the glyph shapes.".into());
+        }
         let mut ids = HashSet::new();
         for item in &self.items {
             if !ids.insert(&item.id) {
@@ -168,6 +189,8 @@ mod tests {
                 name: "Work".into(),
                 layouts: Vec::new(),
                 wayland_command: None,
+                color: None,
+                glyph: None,
                 items: vec![Action {
                     id: "site".into(),
                     label: "Docs".into(),
@@ -281,6 +304,42 @@ mod tests {
             url: "example.com".into(),
         };
         assert!(next.profiles[0].validate_items().is_err());
+    }
+
+    #[test]
+    fn colours_and_glyphs_are_optional_and_checked_per_profile() {
+        let home = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(home.path());
+        store
+            .save_namespace(
+                NAMESPACE,
+                json!({
+                    "profiles": [
+                        { "id": "a", "name": "A", "items": [], "color": 3, "glyph": "diamond" },
+                        { "id": "b", "name": "B", "items": [], "color": 7 },
+                        { "id": "c", "name": "C", "items": [], "glyph": "star" },
+                        { "id": "d", "name": "D", "items": [], "color": null, "glyph": null }
+                    ]
+                }),
+                "none",
+            )
+            .unwrap();
+        let loaded = load(&store).unwrap();
+        assert_eq!(loaded.config.profiles[0].color, Some(3));
+        assert_eq!(loaded.config.profiles[0].glyph.as_deref(), Some("diamond"));
+        assert!(!loaded.profile_errors.contains_key("a"));
+        assert_eq!(loaded.profile_errors["b"], "Choose one of the six colours.");
+        assert_eq!(
+            loaded.profile_errors["c"],
+            "Choose one of the glyph shapes."
+        );
+        assert!(!loaded.profile_errors.contains_key("d"));
+        // Unset values stay out of the saved file.
+        let saved = serde_json::to_value(&loaded.config.profiles[3]).unwrap();
+        assert!(saved.get("color").is_none() && saved.get("glyph").is_none());
+        let mut next = config();
+        next.profiles[0].color = Some(0);
+        assert!(save(&store, next, loaded.folder, &loaded.revision).is_err());
     }
 
     #[test]
