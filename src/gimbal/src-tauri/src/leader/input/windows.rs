@@ -176,6 +176,7 @@ unsafe extern "system" fn callback(action: i32, message: WPARAM, details: LPARAM
                     repeat: false,
                     injected: false,
                     modified: modified(),
+                    text: None,
                 },
             );
             hook.driver.open(response.open, generation);

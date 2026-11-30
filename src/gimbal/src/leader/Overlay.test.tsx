@@ -37,8 +37,12 @@ function open(leader: Leader, props: { revision?: string; initialPath?: string[]
   render(<Overlay leader={leader} platform={props.platform ?? "macos"} revision={props.revision} initialPath={props.initialPath} settings={props.settings} />);
   const menu = screen.getByRole("dialog", { name: `${leader.name} leader menu` });
   const press = (key: string) => fireEvent.keyDown(menu, { key });
-  const requests = () => calls.filter(({ cmd }) => cmd === "leader_request").map(({ payload }) => (payload as { request: unknown }).request);
-  return { menu, press, requests };
+  const allRequests = () => calls.filter(({ cmd }) => cmd === "leader_request").map(({ payload }) => (payload as { request: unknown }).request);
+  const isReveal = (request: unknown) => (request as { kind?: string }).kind === "reveal";
+  // Revealing the menu is checked on its own; other tests look at what runs.
+  const requests = () => allRequests().filter((request) => !isReveal(request));
+  const reveals = () => allRequests().filter(isReveal).length;
+  return { menu, press, requests, reveals };
 }
 
 // Let the event listeners register before emitting to them.
@@ -79,6 +83,29 @@ describe("Overlay", () => {
     expect(screen.queryByRole("list", { name: "Options" })).not.toBeInTheDocument();
     act(() => vi.advanceTimersByTime(500));
     expect(screen.getByRole("list", { name: "Options" })).toHaveTextContent("Desk");
+  });
+
+  it("comes into view only once its hints are due, or a key needs an answer", async () => {
+    const { press, reveals } = open(leaderWith("delayed"));
+    await settle();
+    expect(reveals()).toBe(0);
+    act(() => vi.advanceTimersByTime(1500));
+    press("m");
+    act(() => vi.advanceTimersByTime(1500));
+    expect(reveals()).toBe(0);
+    act(() => vi.advanceTimersByTime(500));
+    expect(reveals()).toBe(1);
+
+    const never = open(leaderWith("never", { name: "Quiet" }));
+    act(() => vi.advanceTimersByTime(5000));
+    expect(never.reveals()).toBe(0);
+    never.press("x");
+    expect(never.reveals()).toBe(1);
+  });
+
+  it("is in view at once when its hints always show", () => {
+    const { reveals } = open(leaderWith("always"));
+    expect(reveals()).toBe(1);
   });
 
   it("shows hints at once with ? when delayed", () => {

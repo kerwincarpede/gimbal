@@ -139,6 +139,13 @@ export default function Overlay({ leader, platform, revision, initialPath, setti
   };
 
   const showing = !reporting && (leader.helpMode === "always" || (leader.helpMode !== "never" && helpShown));
+  // The menu takes keys out of sight (on a Mac) and comes into view only as
+  // a reminder: once its hints are due, or when a key needs an answer.
+  const answering = reporting || (feedback !== null && firing === null);
+  const seen = showing || answering;
+  useEffect(() => {
+    if (seen) void request({ kind: "reveal" }).catch(() => {});
+  }, [seen]);
   const items = itemsAt(leader.items, path) ?? [];
   const crumbs = [leader.name, ...breadcrumbs(leader.items, path)];
   const trigger = leader.trigger.key

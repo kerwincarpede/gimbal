@@ -36,6 +36,36 @@ unsafe extern "C" {
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGEventSourceKeyState(state_id: i32, key: u16) -> bool;
+    fn CGEventKeyboardGetUnicodeString(
+        event: *mut c_void,
+        max_length: std::ffi::c_ulong,
+        actual_length: *mut std::ffi::c_ulong,
+        buffer: *mut u16,
+    );
+}
+
+/// The one character a key press types with the current layout and
+/// modifiers, such as `1` or `a`; nothing for a key that types none or several.
+fn typed(event: &CGEvent) -> Option<char> {
+    use foreign_types::ForeignType;
+    let mut buffer = [0u16; 4];
+    let mut length: std::ffi::c_ulong = 0;
+    // SAFETY: The event is live for this call, and Quartz writes at most
+    // `buffer.len()` UTF-16 units and their count.
+    unsafe {
+        CGEventKeyboardGetUnicodeString(
+            event.as_ptr().cast(),
+            buffer.len() as std::ffi::c_ulong,
+            &mut length,
+            buffer.as_mut_ptr(),
+        )
+    };
+    let units = buffer.get(..usize::try_from(length).ok()?)?;
+    let mut chars = char::decode_utf16(units.iter().copied());
+    match (chars.next(), chars.next()) {
+        (Some(Ok(c)), None) if !c.is_control() => Some(c),
+        _ => None,
+    }
 }
 
 fn key_is_down(key: u32) -> bool {
@@ -185,6 +215,9 @@ fn run(driver: &Driver) {
                     repeat,
                     injected: false,
                     modified: modified(key, flags),
+                    text: matches!(event_type, CGEventType::KeyDown)
+                        .then(|| typed(event))
+                        .flatten(),
                 },
             );
             driver.open(response.open, generation);

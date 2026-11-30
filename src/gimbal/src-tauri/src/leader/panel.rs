@@ -24,6 +24,29 @@ pub fn is_panel() -> bool {
     }
 }
 
+/// Shows or hides the panel's contents while it stays open with the
+/// keyboard, so a menu can take keys before it is seen. Only a panel is
+/// ever hidden: an ordinary window shows as soon as it opens.
+pub fn reveal<R: Runtime>(overlay: &WebviewWindow<R>, revealed: bool) {
+    #[cfg(target_os = "macos")]
+    if is_panel() {
+        let window = overlay.clone();
+        let _ = overlay.run_on_main_thread(move || {
+            if let Ok(window) = window.ns_window()
+                && !window.is_null()
+            {
+                let alpha: f64 = if revealed { 1.0 } else { 0.0 };
+                // SAFETY: The live NSWindow of the overlay, on the main thread.
+                let _: () = unsafe {
+                    objc2::msg_send![window.cast::<objc2::runtime::AnyObject>(), setAlphaValue: alpha]
+                };
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (overlay, revealed);
+}
+
 /// Turns the overlay into a non-activating panel. Must run on the main
 /// thread, once, before the overlay is first shown. If AppKit's classes are
 /// not laid out as expected the window is left as it is and the menu keeps

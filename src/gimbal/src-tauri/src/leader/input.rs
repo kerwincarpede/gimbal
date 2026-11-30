@@ -12,11 +12,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::Code;
 
 use super::model::{LeaderTrigger, TriggerMode, native_code};
-use super::{LeaderState, TRIGGER_STATUS_EVENT, activate_native, lock};
+use super::{LeaderState, TRIGGER_STATUS_EVENT, activate_native, choose_native, lock};
 
 /// The kind of desktop session determines the available capture route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +51,9 @@ pub fn session() -> Session {
 #[derive(Default)]
 struct Rules {
     bindings: HashMap<Code, LeaderTrigger>,
+    /// The keys of the menu each binding's path opens, which can be pressed
+    /// while its trigger is held to choose straight away.
+    chords: HashMap<Vec<String>, HashSet<String>>,
     version: u64,
     cancelled: u64,
     paused: bool,
@@ -137,6 +140,12 @@ impl NativeInput {
         }
     }
 
+    /// The menu keys that pick an item while a trigger is held, by the
+    /// path each binding opens.
+    pub(super) fn set_chords(&self, chords: HashMap<Vec<String>, HashSet<String>>) {
+        lock(&self.rules).chords = chords;
+    }
+
     pub(super) fn pause(&self, paused: bool) {
         let mut rules = lock(&self.rules);
         if paused != rules.paused {
@@ -167,6 +176,8 @@ impl NativeInput {
 struct Driver {
     input: NativeInput,
     activate: Arc<dyn Fn(Vec<String>, u64) + Send + Sync>,
+    /// Picks `key` in the menu at a path without showing the menu.
+    choose: Arc<dyn Fn(Vec<String>, String, u64) + Send + Sync>,
     notify: Arc<dyn Fn() + Send + Sync>,
 }
 
@@ -195,7 +206,12 @@ impl Driver {
         } else {
             event.code.and_then(|code| rules.bindings.get(&code))
         };
-        (gate.decide(event, binding, Instant::now()), rules.cancelled)
+        let chords = binding.and_then(|binding| rules.chords.get(&binding.path));
+        let response = gate.decide_with(event, binding, chords, Instant::now());
+        if let Some((path, key)) = gate.chosen.take() {
+            (self.choose)(path, key, rules.cancelled);
+        }
+        (response, rules.cancelled)
     }
 
     /// One physical edge seen by the Hyper gate before the leader gate.
@@ -245,16 +261,20 @@ impl Driver {
 
 /// Starts native interception away from the app's UI thread. Wayland
 /// keeps keyboard input under the compositor and uses explicit shortcuts.
-pub fn start<R: Runtime>(app: &AppHandle<R>) {
+pub fn start(app: &AppHandle) {
     let input = app.state::<LeaderState>().native.clone();
     let on_activate = app.clone();
     let on_change = app.clone();
+    let on_choose = app.clone();
     let driver = Driver {
         input,
         activate: Arc::new(move |path, generation| {
             let app = on_activate.clone();
             let _ =
                 on_activate.run_on_main_thread(move || activate_native(&app, &path, generation));
+        }),
+        choose: Arc::new(move |path, key, generation| {
+            choose_native(&on_choose, path, key, generation)
         }),
         notify: Arc::new(move || {
             let _ = on_change.emit(TRIGGER_STATUS_EVENT, ());
@@ -290,6 +310,8 @@ struct KeyEvent {
     repeat: bool,
     injected: bool,
     modified: bool,
+    /// The character the key types, where the adapter knows it.
+    text: Option<char>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -321,6 +343,16 @@ struct Pending {
     key: u32,
     deadline: Option<Instant>,
     path: Vec<String>,
+    /// Keys of the menu at `path` that choose an item while this is held.
+    chords: HashSet<String>,
+}
+
+/// A trigger still held after it chose an item: more of its menu keys
+/// choose again until it is released.
+struct Holding {
+    key: u32,
+    path: Vec<String>,
+    chords: HashSet<String>,
 }
 
 /// Lifetime of one deferred key. Modifiers already held when it starts
@@ -330,19 +362,63 @@ struct InputGate {
     pending: Option<Pending>,
     down: HashSet<u32>,
     swallowed: HashSet<u32>,
+    holding: Option<Holding>,
+    /// A menu key pressed while its trigger was held, as the trigger's path
+    /// and the key, for the driver to act on.
+    chosen: Option<(Vec<String>, String)>,
     cancelled: u64,
 }
 
+/// The menu key `text` names in `chords`, if it chooses an item there.
+fn chord_key(chords: &HashSet<String>, text: Option<char>) -> Option<String> {
+    let key = text?.to_string();
+    chords.contains(&key).then_some(key)
+}
+
 impl InputGate {
+    #[cfg(test)]
     fn decide(
         &mut self,
         event: KeyEvent,
         binding: Option<&LeaderTrigger>,
         now: Instant,
     ) -> Response {
+        self.decide_with(event, binding, None, now)
+    }
+
+    /// Decides one edge. `chords` are the menu keys of the menu `binding`
+    /// opens, which choose an item when pressed while it is held.
+    fn decide_with(
+        &mut self,
+        event: KeyEvent,
+        binding: Option<&LeaderTrigger>,
+        chords: Option<&HashSet<String>>,
+        now: Instant,
+    ) -> Response {
         use Decision::{Consume, Defer, Pass, Replay};
         if event.injected {
             return Pass.into();
+        }
+        if let Some(holding) = &self.holding {
+            if holding.key == event.key {
+                // The trigger's press never reached an app, so neither do
+                // its repeats or its release.
+                if !event.down {
+                    self.down.remove(&event.key);
+                    self.holding = None;
+                }
+                return Consume.into();
+            }
+            if event.down
+                && !event.repeat
+                && !self.down.contains(&event.key)
+                && let Some(key) = chord_key(&holding.chords, event.text)
+            {
+                self.down.insert(event.key);
+                self.swallowed.insert(event.key);
+                self.chosen = Some((holding.path.clone(), key));
+                return Consume.into();
+            }
         }
 
         let alone = self.down.is_empty() && self.swallowed.is_empty();
@@ -376,6 +452,21 @@ impl InputGate {
                 };
             }
             if event.down && !repeat {
+                if let Some(key) = chord_key(&pending.chords, event.text) {
+                    // Held, not tapped: the key chooses in the menu, and
+                    // neither key reaches an app.
+                    let Some(pending) = self.pending.take() else {
+                        return Pass.into();
+                    };
+                    self.swallowed.insert(event.key);
+                    self.chosen = Some((pending.path.clone(), key));
+                    self.holding = Some(Holding {
+                        key: pending.key,
+                        path: pending.path,
+                        chords: pending.chords,
+                    });
+                    return Consume.into();
+                }
                 self.pending = None;
                 return Replay.into();
             }
@@ -390,6 +481,7 @@ impl InputGate {
                 key: event.key,
                 deadline,
                 path: binding.path.clone(),
+                chords: chords.cloned().unwrap_or_default(),
             });
             return Defer.into();
         }
@@ -437,6 +529,10 @@ impl InputGate {
         if self.cancelled != version {
             self.cancelled = version;
             self.down.clear();
+            self.chosen = None;
+            if let Some(holding) = self.holding.take() {
+                self.swallowed.insert(holding.key);
+            }
             if let Some(pending) = self.pending.take() {
                 // The press never left the hook. Swallow its eventual release
                 // too, instead of injecting an unmatched release on cancel.
@@ -539,6 +635,7 @@ mod tests {
             repeat: false,
             injected: false,
             modified: false,
+            text: None,
         }
     }
 
@@ -549,6 +646,61 @@ mod tests {
             path: vec!["a".into()],
             hold_ms: 300,
         }
+    }
+
+    fn typing(key: u32, down: bool, text: char) -> KeyEvent {
+        KeyEvent {
+            code: None,
+            modified: true,
+            text: Some(text),
+            ..super::tests::key(key, down)
+        }
+    }
+
+    #[test]
+    fn a_menu_key_pressed_while_the_trigger_is_held_chooses_it() {
+        use Decision::{Consume, Defer, Pass, Replay};
+        let mut gate = InputGate::default();
+        let now = Instant::now();
+        let tap = trigger(TriggerMode::Tap);
+        let menu: HashSet<String> = ["1".into(), "2".into()].into();
+        let decide = |gate: &mut InputGate, event| {
+            gate.decide_with(event, Some(&tap), Some(&menu), now)
+                .decision
+        };
+        assert_eq!(decide(&mut gate, key(0, true)), Defer);
+        assert_eq!(decide(&mut gate, typing(18, true, '1')), Consume);
+        assert_eq!(gate.chosen.take(), Some((vec!["a".into()], "1".into())));
+        assert_eq!(decide(&mut gate, typing(18, false, '1')), Consume);
+        // Still held: another menu key chooses again; others are typed.
+        assert_eq!(decide(&mut gate, typing(19, true, '2')), Consume);
+        assert_eq!(gate.chosen.take(), Some((vec!["a".into()], "2".into())));
+        assert_eq!(decide(&mut gate, typing(19, false, '2')), Consume);
+        assert_eq!(decide(&mut gate, typing(8, true, 'c')), Pass);
+        assert_eq!(decide(&mut gate, typing(8, false, 'c')), Pass);
+        // The trigger's release opens nothing and reaches no app.
+        let up = gate.decide_with(key(0, false), Some(&tap), Some(&menu), now);
+        assert_eq!(up, Consume.into());
+        assert!(gate.holding.is_none() && gate.chosen.is_none());
+
+        // A key the menu does not have is the ordinary shortcut, as before.
+        assert_eq!(decide(&mut gate, key(0, true)), Defer);
+        assert_eq!(decide(&mut gate, typing(8, true, 'c')), Replay);
+        assert!(gate.chosen.is_none());
+    }
+
+    #[test]
+    fn cancelling_while_held_swallows_the_trigger_release() {
+        let mut gate = InputGate::default();
+        let now = Instant::now();
+        let tap = trigger(TriggerMode::Tap);
+        let menu: HashSet<String> = ["a".into()].into();
+        gate.decide_with(key(0, true), Some(&tap), Some(&menu), now);
+        gate.decide_with(typing(1, true, 'a'), Some(&tap), Some(&menu), now);
+        gate.sync_cancel(1);
+        assert!(gate.holding.is_none() && gate.chosen.is_none());
+        let up = gate.decide_with(key(0, false), Some(&tap), Some(&menu), now);
+        assert_eq!(up.decision, Decision::Consume);
     }
 
     #[test]
@@ -805,6 +957,7 @@ mod tests {
                 let activated = activated.clone();
                 Arc::new(move |path, _| lock(&activated).push(path))
             },
+            choose: Arc::new(|_, _, _| {}),
             notify: {
                 let notifications = notifications.clone();
                 Arc::new(move || {
@@ -1040,6 +1193,7 @@ mod tests {
                 let activated = activated.clone();
                 Arc::new(move |path, _| lock(&activated).push(path))
             },
+            choose: Arc::new(|_, _, _| {}),
             notify: Arc::new(|| {}),
         };
         input.configure(&[caps("caps")]);
