@@ -212,7 +212,7 @@ A release runs only from `main`, and refuses a commit that is already released. 
 
 ### Versions
 
-Versions come from published `v*` tags and from drafts that reserve versions for builds still running. [`.github/scripts/release_version.py`](../.github/scripts/release_version.py) walks main's first-parent history from the nearest reservation, skipping docs-only commits, so each code merge takes its own version in commit order. The default `auto` bump takes the highest [Conventional Commits](https://www.conventionalcommits.org/) bump from the commit message and any commits it merges, including the subjects GitHub lists in a squash message:
+Versions come from published `v*` tags and from drafts that reserve versions for builds still running. [`.github/scripts/release_version.py`](../.github/scripts/release_version.py) walks main's first-parent history from the nearest reservation, skipping docs-only commits (the site in `src/gimbal-docs/`, `docs/` or Markdown, as `release.yml` skips), so each code merge takes its own version in commit order. The default `auto` bump takes the highest [Conventional Commits](https://www.conventionalcommits.org/) bump from the commit message and any commits it merges, including the subjects GitHub lists in a squash message:
 
 | Conventional Commit marker | Bump |
 | --- | --- |

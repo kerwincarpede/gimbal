@@ -12,6 +12,7 @@ name: Release
 on:
   push:
     branches: [main]
+    # Kept in step with DOCS_PREFIXES in .github/scripts/release_version.py.
     paths-ignore:
       - src/gimbal-docs/**
       - docs/**

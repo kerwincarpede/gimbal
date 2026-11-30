@@ -42,6 +42,13 @@ class Versions(unittest.TestCase):
         # release.yml ignores every **/*.md path, so this must too.
         self.assertFalse(code_change(["src/gimbal/src-tauri/icons/source/README.md"]))
 
+    def test_docs_site_merges_do_not_consume_a_version(self):
+        site = ["src/gimbal-docs/src/content/docs/index.mdx", "src/gimbal-docs/public/install.sh"]
+        self.assertFalse(code_change(site))
+        self.assertTrue(code_change([*site, "src/gimbal/src/App.tsx"]))
+        commits = [commit("base"), commit("site", "feat: add the docs site", site), commit("one")]
+        self.assertEqual(choose(commits, {"base": (0, 7, 1)}, (0, 2, 0)), (0, 7, 2))
+
     def test_first_release_uses_config_and_dispatch_can_release_docs(self):
         self.assertEqual(choose([commit("one")], {}, (0, 2, 0)), (0, 2, 0))
         earlier = [commit("init", "chore: initialize", [".gitignore"]),
