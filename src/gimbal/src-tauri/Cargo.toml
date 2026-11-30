@@ -23,8 +23,14 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# The in-app updater, which installs Stable releases.
+# The in-app updater, which installs Stable or Edge releases.
 tauri-plugin-updater = "2"
+# Finds the newest Edge release on the GitHub releases API. Both reuse the
+# versions and TLS setup the updater already locks.
+reqwest = { version = "0.13", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# Orders release versions when finding the newest Edge release.
+semver = "1"
 # Restarts Gimbal once an update is installed.
 tauri-plugin-process = "2"
 # Folder and file pickers for the configuration folder, import and export.

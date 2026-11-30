@@ -34,6 +34,8 @@ function backend({ platform = "linux", firstRun = false, update = null, leaders 
     app_info: () => ({ name: "Gimbal", version: "0.4.0" }),
     fake_update: () => null,
     check_update: () => update,
+    update_channel: () => "stable",
+    set_update_channel: () => null,
     runtime_request: ({ request }) => {
       switch (request.kind) {
         case "platform":
@@ -216,5 +218,17 @@ describe("App", () => {
     fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Updates" }));
     expect(await screen.findByText("Up to date")).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: /Install and restart/ })).not.toBeInTheDocument();
+  });
+
+  it("shows the version and channel in the toolbar, which opens Updates", async () => {
+    const calls = backend({ update: null });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Gimbal 0.4.0, Stable channel" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    expect(within(dialog).getByRole("heading", { name: "Updates" })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Edge" }));
+    expect(await screen.findByRole("button", { name: "Gimbal 0.4.0, Edge channel" })).toBeInTheDocument();
+    expect(calls).toContainEqual({ cmd: "set_update_channel", payload: { channel: "edge" } });
+    await waitFor(() => expect(calls.filter((call) => call.cmd === "check_update")).toHaveLength(2));
   });
 });

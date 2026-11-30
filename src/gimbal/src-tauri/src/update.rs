@@ -1,44 +1,217 @@
-//! Checking for, and installing, Stable updates.
+//! Checking for, and installing, updates from the channel the user picked.
 //!
-//! Installed copies read the `latest.json` of the release GitHub marks as
-//! latest: the endpoint in `plugins.updater` in tauri.conf.json, which only
-//! promote.yml moves. Edge pre-releases are never latest, so they are
-//! installed by hand. Each manifest's packages are signed with the key in
-//! tauri.conf.json, and the updater refuses anything else.
+//! **Stable** reads the `latest.json` of the release GitHub marks as latest:
+//! the endpoint in `plugins.updater` in tauri.conf.json, which only
+//! promote.yml moves. **Edge** asks the GitHub releases API for the newest
+//! published version and reads that release's own `latest.json`. Each
+//! manifest's packages are signed with the key in tauri.conf.json, and the
+//! updater refuses anything else. Only a newer version counts as an update,
+//! so moving from Edge back to Stable keeps this version until Stable passes
+//! it.
 //!
-//! The page checks once at startup. When it finds a newer version it asks
-//! before installing; once `install_update` returns, it restarts Gimbal
-//! through the process plugin.
+//! The channel belongs to this computer, not to the configuration folder, so
+//! it is kept in the app's config folder as `updates.json`.
+//!
+//! The page checks at startup, every few hours and when asked. When it finds
+//! a newer version it asks before installing; once `install_update` returns,
+//! it restarts Gimbal through the process plugin.
 //!
 //! A debug build run with `GIMBAL_FAKE_UPDATE` set offers a fake update
 //! instead, so the prompt can be seen without a newer release.
 
+use std::fs;
+use std::io;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
-use tauri::{AppHandle, Manager};
+use semver::Version;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+/// Where Stable's manifest is: the release GitHub marks as latest. The same
+/// address as `plugins.updater.endpoints` in tauri.conf.json.
+const STABLE_ENDPOINT: &str =
+    "https://github.com/kerwincarpede/gimbal/releases/latest/download/latest.json";
+
+/// The releases Edge picks from, newest first, a page at a time.
+const RELEASES_API: &str = "https://api.github.com/repos/kerwincarpede/gimbal/releases";
+const RELEASE_PAGE_SIZE: usize = 100;
+/// Enough pages for years of releases; a bound so a bad answer cannot loop.
+const MAX_RELEASE_PAGES: usize = 20;
+/// How long finding the newest Edge release may take, per request.
+const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The file in the app's config folder that keeps the channel.
+const CHANNEL_FILE: &str = "updates.json";
+
+/// Which releases this copy updates to.
+///
+/// Mirrored by `UpdateChannel` in `src/app/updates.ts`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateChannel {
+    /// Releases the owner has promoted after trying them on Edge.
+    #[default]
+    Stable,
+    /// Every merge to main, as soon as it is released.
+    Edge,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ChannelFile {
+    channel: UpdateChannel,
+}
+
+/// The channel saved in `dir`. A missing or unreadable file is Stable.
+pub fn read_channel(dir: &Path) -> UpdateChannel {
+    fs::read_to_string(dir.join(CHANNEL_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str::<ChannelFile>(&text).ok())
+        .map(|file| file.channel)
+        .unwrap_or_default()
+}
+
+/// Saves `channel` in `dir`, creating the folder if needed.
+pub fn write_channel(dir: &Path, channel: UpdateChannel) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let text = serde_json::to_string_pretty(&ChannelFile { channel })?;
+    fs::write(dir.join(CHANNEL_FILE), text + "\n")
+}
+
+/// A release as the GitHub releases API lists it.
+#[derive(Deserialize)]
+struct GithubRelease {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    assets: Vec<GithubAsset>,
+}
+
+#[derive(Deserialize)]
+struct GithubAsset {
+    name: String,
+}
+
+/// The newest version among `releases` that Edge can update to: published,
+/// tagged `v<major>.<minor>.<patch>` and carrying its `latest.json`.
+fn edge_candidate(releases: &[GithubRelease]) -> Option<Version> {
+    releases
+        .iter()
+        .filter(|release| {
+            !release.draft
+                && release
+                    .assets
+                    .iter()
+                    .any(|asset| asset.name == "latest.json")
+        })
+        .filter_map(|release| release.tag_name.strip_prefix('v'))
+        .filter_map(|tag| Version::parse(tag).ok())
+        .filter(|version| version.pre.is_empty() && version.build.is_empty())
+        .max()
+}
+
+/// The manifest address of the release tagged `v<version>`.
+fn release_manifest(version: &Version) -> String {
+    format!("https://github.com/kerwincarpede/gimbal/releases/download/v{version}/latest.json")
+}
+
+/// Finds the newest published release and returns its manifest address.
+/// Releases can finish out of order, so every page is read and the highest
+/// version wins, rather than the most recent one.
+async fn edge_endpoint() -> Result<String, String> {
+    let failed = |err: reqwest::Error| format!("Could not find the newest Edge release: {err}");
+    // The updater installs the same provider before its own requests.
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    let client = reqwest::Client::builder()
+        .user_agent("Gimbal updater")
+        .timeout(DISCOVERY_TIMEOUT)
+        .build()
+        .map_err(failed)?;
+    let mut newest = None;
+    for page in 1..=MAX_RELEASE_PAGES {
+        let text = client
+            .get(format!(
+                "{RELEASES_API}?per_page={RELEASE_PAGE_SIZE}&page={page}"
+            ))
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(failed)?
+            .text()
+            .await
+            .map_err(failed)?;
+        let releases: Vec<GithubRelease> = serde_json::from_str(&text)
+            .map_err(|err| format!("Could not read the Edge releases: {err}"))?;
+        newest = newest.max(edge_candidate(&releases));
+        if releases.len() < RELEASE_PAGE_SIZE {
+            break;
+        }
+    }
+    let version = newest.ok_or("There is no Edge release yet.")?;
+    Ok(release_manifest(&version))
+}
+
+/// Where `channel`'s `latest.json` is.
+async fn endpoint(channel: UpdateChannel) -> Result<String, String> {
+    match channel {
+        UpdateChannel::Stable => Ok(STABLE_ENDPOINT.into()),
+        UpdateChannel::Edge => edge_endpoint().await,
+    }
+}
+
 /// The update the last check found, kept until it is installed or a later
-/// check replaces it.
-pub struct Pending<T>(Mutex<Option<T>>);
+/// check replaces it. A channel switch forgets it, and a check that started
+/// before the switch keeps nothing.
+pub struct Pending<T> {
+    update: Mutex<Option<T>>,
+    switches: AtomicU64,
+}
 
 impl<T> Default for Pending<T> {
     fn default() -> Self {
-        Self(Mutex::new(None))
+        Self {
+            update: Mutex::new(None),
+            switches: AtomicU64::new(0),
+        }
     }
 }
 
 impl<T> Pending<T> {
     fn lock(&self) -> MutexGuard<'_, Option<T>> {
         // A panic while holding the lock leaves the update as it was.
-        self.0
+        self.update
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Keeps what a check found, or forgets the last one.
-    fn keep(&self, found: Option<T>) {
-        *self.lock() = found;
+    /// Marks the start of a check, for [`Pending::keep`].
+    fn started(&self) -> u64 {
+        self.switches.load(Ordering::SeqCst)
+    }
+
+    /// Keeps what a check that began at `started` found, or forgets the last
+    /// one. Returns false, keeping nothing, when the channel changed since.
+    fn keep(&self, started: u64, found: Option<T>) -> bool {
+        let mut pending = self.lock();
+        if self.switches.load(Ordering::SeqCst) != started {
+            return false;
+        }
+        *pending = found;
+        true
+    }
+
+    /// Forgets the update the old channel offered.
+    fn forget(&self) {
+        let mut pending = self.lock();
+        self.switches.fetch_add(1, Ordering::SeqCst);
+        *pending = None;
     }
 
     /// Takes the update to install. Refused when there is none.
@@ -60,21 +233,53 @@ impl<T> Pending<T> {
 /// The pending update as the app manages it.
 pub type PendingUpdate = Pending<Update>;
 
-/// Checks the Stable release for a version newer than this copy and keeps it
+fn config_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path().app_config_dir().map_err(|err| err.to_string())
+}
+
+/// The channel this copy updates from.
+#[tauri::command]
+pub fn update_channel(app: AppHandle) -> UpdateChannel {
+    config_dir(&app)
+        .map(|dir| read_channel(&dir))
+        .unwrap_or_default()
+}
+
+/// Saves the channel and forgets the update the old one offered. The page
+/// checks the new channel straight after.
+#[tauri::command]
+pub fn set_update_channel(app: AppHandle, channel: UpdateChannel) -> Result<(), String> {
+    write_channel(&config_dir(&app)?, channel)
+        .map_err(|err| format!("Could not save the update channel: {err}"))?;
+    app.state::<PendingUpdate>().forget();
+    Ok(())
+}
+
+/// Checks the chosen channel for a version newer than this copy and keeps it
 /// as the pending update. Returns its version, or `None` when this copy is up
-/// to date.
+/// to date or the channel changed during the check.
 #[tauri::command]
 pub async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
+    let pending = app.state::<PendingUpdate>();
+    let started = pending.started();
+    let channel = update_channel(app.clone());
     let failed = |err: tauri_plugin_updater::Error| format!("Could not check for updates: {err}");
+    let url = Url::parse(&endpoint(channel).await?).map_err(|err| err.to_string())?;
     let update = app
-        .updater()
+        .updater_builder()
+        .endpoints(vec![url])
+        .map_err(failed)?
+        .build()
         .map_err(failed)?
         .check()
         .await
         .map_err(failed)?;
     let version = update.as_ref().map(|update| update.version.clone());
-    app.state::<PendingUpdate>().keep(update);
-    Ok(version)
+    Ok(if pending.keep(started, update) {
+        version
+    } else {
+        None
+    })
 }
 
 /// Downloads and installs the update the last check found. The page restarts
@@ -177,7 +382,7 @@ mod tests {
     #[test]
     fn a_pending_update_is_installed_once() {
         let pending = Pending::default();
-        pending.keep(Some("0.2.0"));
+        pending.keep(pending.started(), Some("0.2.0"));
         assert_eq!(pending.take(), Ok("0.2.0"));
         assert!(pending.take().unwrap_err().contains("no update to install"));
     }
@@ -185,11 +390,11 @@ mod tests {
     #[test]
     fn a_later_check_replaces_or_forgets_the_pending_update() {
         let pending = Pending::default();
-        pending.keep(Some("0.2.0"));
-        pending.keep(Some("0.3.0"));
+        pending.keep(pending.started(), Some("0.2.0"));
+        pending.keep(pending.started(), Some("0.3.0"));
         assert_eq!(pending.take(), Ok("0.3.0"));
-        pending.keep(Some("0.3.0"));
-        pending.keep(None);
+        pending.keep(pending.started(), Some("0.3.0"));
+        pending.keep(pending.started(), None);
         assert!(pending.take().is_err());
     }
 
@@ -198,8 +403,87 @@ mod tests {
         let pending = Pending::default();
         pending.put_back("0.2.0");
         assert_eq!(pending.take(), Ok("0.2.0"));
-        pending.keep(Some("0.3.0"));
+        pending.keep(pending.started(), Some("0.3.0"));
         pending.put_back("0.2.0");
         assert_eq!(pending.take(), Ok("0.3.0"));
+    }
+
+    #[test]
+    fn a_channel_switch_forgets_the_update_and_drops_a_check_already_running() {
+        let pending = Pending::default();
+        pending.keep(pending.started(), Some("0.2.0"));
+        let running = pending.started();
+        pending.forget();
+        assert!(pending.take().is_err());
+        assert!(!pending.keep(running, Some("0.3.0")));
+        assert!(pending.take().is_err());
+        assert!(pending.keep(pending.started(), Some("0.4.0")));
+        assert_eq!(pending.take(), Ok("0.4.0"));
+    }
+
+    #[test]
+    fn the_channel_is_stable_until_edge_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_channel(dir.path()), UpdateChannel::Stable);
+        let nested = dir.path().join("config");
+        write_channel(&nested, UpdateChannel::Edge).unwrap();
+        assert_eq!(read_channel(&nested), UpdateChannel::Edge);
+        write_channel(&nested, UpdateChannel::Stable).unwrap();
+        assert_eq!(read_channel(&nested), UpdateChannel::Stable);
+    }
+
+    #[test]
+    fn an_unreadable_channel_file_is_stable() {
+        let dir = tempfile::tempdir().unwrap();
+        for text in ["", "not json", r#"{"channel":"nightly"}"#, r#"{}"#] {
+            fs::write(dir.path().join(CHANNEL_FILE), text).unwrap();
+            assert_eq!(read_channel(dir.path()), UpdateChannel::Stable, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_channel_serialises_as_the_page_expects() {
+        assert_eq!(serde_json::to_value(UpdateChannel::Edge).unwrap(), "edge");
+        assert_eq!(
+            serde_json::to_value(UpdateChannel::Stable).unwrap(),
+            "stable"
+        );
+        assert_eq!(
+            serde_json::from_value::<UpdateChannel>("edge".into()).unwrap(),
+            UpdateChannel::Edge
+        );
+    }
+
+    #[test]
+    fn stable_reads_the_endpoint_in_tauri_conf() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(
+            config["plugins"]["updater"]["endpoints"][0],
+            STABLE_ENDPOINT
+        );
+    }
+
+    #[test]
+    fn edge_takes_the_highest_published_version_with_a_manifest() {
+        let releases: Vec<GithubRelease> = serde_json::from_str(
+            r#"[
+                {"tag_name":"v0.9.2", "draft":true, "assets":[{"name":"latest.json"}]},
+                {"tag_name":"v0.9.0", "draft":false, "assets":[{"name":"latest.json"}]},
+                {"tag_name":"v0.10.0", "draft":false, "assets":[{"name":"latest.json"}]},
+                {"tag_name":"v0.11.0", "draft":false, "assets":[{"name":"Gimbal.dmg"}]},
+                {"tag_name":"v1.0.0-rc.1", "draft":false, "assets":[{"name":"latest.json"}]},
+                {"tag_name":"edge", "draft":false, "assets":[{"name":"latest.json"}]},
+                {"tag_name":"v0.7.1"}
+            ]"#,
+        )
+        .unwrap();
+        let newest = edge_candidate(&releases).unwrap();
+        assert_eq!(newest, Version::new(0, 10, 0));
+        assert_eq!(
+            release_manifest(&newest),
+            "https://github.com/kerwincarpede/gimbal/releases/download/v0.10.0/latest.json"
+        );
+        assert_eq!(edge_candidate(&[]), None);
     }
 }

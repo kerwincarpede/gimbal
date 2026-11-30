@@ -1,6 +1,7 @@
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { AppInfo } from "../app/api";
+import type { UpdateChannel } from "../app/updates";
 import type { LeaderRequest, LeaderResults } from "../leader/api";
 import type { RuntimeRequest, RuntimeResults } from "../runtime/api";
 import type { WorkspaceRequest, WorkspaceResults } from "../workspace/api";
@@ -16,6 +17,8 @@ type Commands = {
   fake_update: () => string | null;
   check_update: () => string | null;
   install_update: () => null;
+  update_channel: () => UpdateChannel;
+  set_update_channel: (args: { channel: UpdateChannel }) => null;
   /** `relaunch()` from @tauri-apps/plugin-process. */
   "plugin:process|restart": () => null;
   runtime_request: RequestCommand<RuntimeRequest, RuntimeResults>;

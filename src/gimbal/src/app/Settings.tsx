@@ -3,13 +3,15 @@ import { runtime } from "../runtime/api";
 import type { BackgroundStatus, PermissionName, Permissions } from "../runtime/types";
 import { useLeaders } from "../leader/useLeaders";
 import { appInfo } from "./api";
-import { Switch } from "./controls";
+import { Segmented, Switch } from "./controls";
 import Dialog from "./Dialog";
 import { Icon, type IconName } from "./icons";
 import { keyLabel } from "./keys";
 import { fileManager, trayName, useHost } from "./platform";
 import { useToast } from "./toast";
 import type { SettingsSection } from "./openSettings";
+import type { UpdateChannel } from "./updates";
+import { channelName, type Updates } from "./useUpdates";
 import "./settings.css";
 
 
@@ -24,12 +26,12 @@ interface Props {
   section: SettingsSection;
   onSection: (section: SettingsSection) => void;
   onClose: () => void;
-  /** The version the startup check offered, or null when up to date or unknown. */
-  update: string | null;
+  /** This copy's version and channel, and what checking for updates found. */
+  updates: Updates;
 }
 
 /** Settings, in a dialog: General, Permissions, Configuration and Updates. */
-export default function Settings({ section, onSection, onClose, update }: Props) {
+export default function Settings({ section, onSection, onClose, updates }: Props) {
   const [version, setVersion] = useState<string | null>(null);
   const [permissions, setPermissions] = useState<Permissions | null>(null);
 
@@ -59,7 +61,7 @@ export default function Settings({ section, onSection, onClose, update }: Props)
           {section === "general" && <General />}
           {section === "permissions" && <PermissionsSection permissions={permissions} onChange={setPermissions} />}
           {section === "configuration" && <Configuration />}
-          {section === "updates" && <Updates version={version} update={update} />}
+          {section === "updates" && <UpdatesSection updates={updates} />}
         </div>
       </div>
     </Dialog>
@@ -279,29 +281,72 @@ function Configuration() {
   );
 }
 
-function Updates({ version, update }: { version: string | null; update: string | null }) {
+const CHANNELS: { value: UpdateChannel; text: string }[] = [
+  { value: "stable", text: "Get updates after they've been tried on Edge." },
+  { value: "edge", text: "Get new features and fixes sooner. You may run into bugs." },
+];
+
+function UpdatesSection({ updates }: { updates: Updates }) {
+  const { version, channel, available, state, error } = updates;
+  const [message, setMessage] = useState<string | null>(null);
+  const name = channel ? channelName(channel) : "";
+  const status =
+    state === "checking" ? "Checking for updates…" : state === "failed" ? "Couldn't check for updates." : available ? `Gimbal ${available.version} is ready.` : "Up to date.";
+  const switchTo = (next: UpdateChannel) => {
+    if (next === channel) return;
+    setMessage(null);
+    updates.setChannel(next).catch((e: unknown) => setMessage(String(e)));
+  };
   return (
     <>
       <div>
         <h3>Updates</h3>
-        <p className="sub">Gimbal asks before it installs anything.</p>
+        <p className="sub">Gimbal checks when it starts and every few hours, and asks before it installs anything.</p>
       </div>
       <section className="set-group">
         <div className="set-row">
           <div>
             <b>Gimbal {version ?? ""}</b>
-            <p>Stable · checked when Gimbal started.</p>
+            <p>{name ? `${name} · ` : ""}{status}</p>
           </div>
-          {update ? (
-            <span className="pill warn"><Icon name="update" />Gimbal {update} is ready</span>
-          ) : (
-            <span className="pill ok"><Icon name="check" />Up to date</span>
+          <div className="row">
+            {available ? (
+              <>
+                <span className="pill warn"><Icon name="update" />Gimbal {available.version} is ready</span>
+                <button type="button" className="btn sm signal" onClick={updates.showPrompt}>Install…</button>
+              </>
+            ) : (
+              <>
+                {state === "done" && <span className="pill ok"><Icon name="check" />Up to date</span>}
+                <button type="button" className="btn sm" disabled={state === "checking"} onClick={() => void updates.check()}>
+                  {state === "checking" ? "Checking…" : "Check now"}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="set-row">
+          <div>
+            <b>Update channel</b>
+            <p>{CHANNELS.find((option) => option.value === (channel ?? "stable"))?.text}</p>
+          </div>
+          {channel && (
+            <Segmented<UpdateChannel>
+              label="Update channel"
+              size="sm"
+              value={channel}
+              onChange={switchTo}
+              options={CHANNELS.map((option) => ({ value: option.value, label: channelName(option.value) }))}
+            />
           )}
         </div>
       </section>
+      {channel === "edge" && <p className="msg warn">Gimbal never installs an older version, so moving back to Stable keeps this version until Stable passes it.</p>}
+      {state === "failed" && error && <p className="msg bad" role="alert">{error}</p>}
+      {message && <p className="msg bad" role="alert">{message}</p>}
       <p className="privacy">
         <Icon name="shield" />
-        <span>Gimbal goes online to check for updates when it starts. No account, no analytics.</span>
+        <span>Gimbal goes online only to check GitHub for updates. No account, no analytics.</span>
       </p>
     </>
   );

@@ -6,7 +6,7 @@ import Settings from "./app/Settings";
 import Toolbar, { type View } from "./app/Toolbar";
 import { ToastProvider } from "./app/toasts";
 import UpdatePrompt from "./app/UpdatePrompt";
-import { findUpdate, type AvailableUpdate } from "./app/updates";
+import { useUpdates } from "./app/useUpdates";
 import LeaderPage, { type LeaderFocus } from "./leader/LeaderPage";
 import SaveBar from "./leader/SaveBar";
 import { LeadersContext, useLeaderStore } from "./leader/useLeaders";
@@ -25,8 +25,7 @@ function App() {
   const [from, setFrom] = useState(0);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [firstRun, setFirstRun] = useState(false);
-  const [update, setUpdate] = useState<AvailableUpdate | null>(null);
-  const [offered, setOffered] = useState<string | null>(null);
+  const updates = useUpdates();
   const [focus, setFocus] = useState<LeaderFocus | null>(null);
   const [focusCount, setFocusCount] = useState(0);
 
@@ -34,19 +33,6 @@ function App() {
     runtime({ kind: "platform" }).then((platform) => setHost((current) => ({ ...current, platform }))).catch(() => {});
     workspace({ kind: "displays" }).then((displays) => setHost((current) => ({ ...current, wayland: displays.wayland }))).catch(() => {});
     runtime({ kind: "firstRun" }).then(setFirstRun).catch(() => {});
-  }, []);
-
-  // Checked once at startup. findUpdate never rejects: a failed check offers nothing.
-  useEffect(() => {
-    let current = true;
-    void findUpdate().then((found) => {
-      if (!current) return;
-      setUpdate(found);
-      setOffered(found?.version ?? null);
-    });
-    return () => {
-      current = false;
-    };
   }, []);
 
   // ⌘ , on macOS and Ctrl , elsewhere open Settings.
@@ -91,7 +77,7 @@ function App() {
                 }} />
               ) : (
                 <>
-                  <Toolbar view={view} onView={go} onLeader={(leaderId) => showLeader({ leaderId })} onSettings={() => openSettings()} />
+                  <Toolbar view={view} onView={go} onLeader={(leaderId) => showLeader({ leaderId })} onSettings={() => openSettings()} updates={updates} onUpdates={() => openSettings("updates")} />
                   <main className="content">
                     <div key={view} className="view enter" style={{ "--from": `${from}px` } as CSSProperties}>
                       {view === "workspaces" ? <WorkspacePage onShowLeader={showLeader} /> : <LeaderPage key={focusCount} focus={focus} />}
@@ -100,8 +86,8 @@ function App() {
                 </>
               )}
               <SaveBar />
-              {settings && <Settings section={settings} onSection={setSettings} onClose={() => setSettings(null)} update={offered} />}
-              {update && <UpdatePrompt update={update} onClose={() => setUpdate(null)} />}
+              {settings && <Settings section={settings} onSection={setSettings} onClose={() => setSettings(null)} updates={updates} />}
+              {updates.available && updates.prompting && <UpdatePrompt update={updates.available} onClose={updates.dismiss} />}
             </ToastProvider>
           </div>
           </OpenSettingsContext.Provider>

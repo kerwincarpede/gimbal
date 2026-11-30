@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkForUpdate, fakeUpdate, findUpdate } from "./updates";
+import { checkForUpdate, fakeUpdate, setUpdateChannel, updateChannel } from "./updates";
 import { mockCommands } from "../test/mockCommands";
 
 describe("fakeUpdate", () => {
@@ -67,24 +67,14 @@ describe("checkForUpdate", () => {
   });
 });
 
-describe("findUpdate", () => {
-  it("offers what the check finds", async () => {
-    mockCommands({ fake_update: () => null, check_update: () => "0.4.0" });
-    await expect(findUpdate()).resolves.toMatchObject({ version: "0.4.0" });
-  });
-
-  it("stays silent when there is no Stable release yet", async () => {
-    mockCommands({
-      fake_update: () => null,
-      check_update: () => {
-        throw "Could not check for updates: 404 Not Found";
-      },
-    });
-    await expect(findUpdate()).resolves.toBeNull();
-  });
-
-  it("stays silent when the backend cannot answer", async () => {
-    mockCommands({});
-    await expect(findUpdate()).resolves.toBeNull();
+describe("the update channel", () => {
+  it("reads the channel and saves a new one", async () => {
+    const calls = mockCommands({ update_channel: () => "edge", set_update_channel: () => null });
+    await expect(updateChannel()).resolves.toBe("edge");
+    await setUpdateChannel("stable");
+    expect(calls).toEqual([
+      { cmd: "update_channel", payload: {} },
+      { cmd: "set_update_channel", payload: { channel: "stable" } },
+    ]);
   });
 });

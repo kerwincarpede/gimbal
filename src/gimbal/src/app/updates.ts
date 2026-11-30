@@ -1,6 +1,19 @@
 import { invoke } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 
+/** Which releases this copy updates to. Mirrors `UpdateChannel` in src-tauri/src/update.rs. */
+export type UpdateChannel = "stable" | "edge";
+
+/** The channel this copy updates from. */
+export function updateChannel(): Promise<UpdateChannel> {
+  return invoke<UpdateChannel>("update_channel");
+}
+
+/** Saves the channel and forgets the update the old one offered. */
+export function setUpdateChannel(channel: UpdateChannel): Promise<void> {
+  return invoke<void>("set_update_channel", { channel });
+}
+
 /** An update this copy can install. */
 export interface AvailableUpdate {
   version: string;
@@ -17,7 +30,7 @@ export function fakeUpdate(): Promise<string | null> {
 }
 
 /**
- * The newer Stable release, or null when this copy is up to date. Rejects
+ * The newer release on the chosen channel, or null when this copy is up to date. Rejects
  * with the reason when the check fails.
  */
 export async function checkForUpdate(): Promise<AvailableUpdate | null> {
@@ -37,14 +50,3 @@ export async function checkForUpdate(): Promise<AvailableUpdate | null> {
   };
 }
 
-/**
- * The startup check: like `checkForUpdate`, but a failed check, such as a
- * 404 before the first Stable release, is null.
- */
-export async function findUpdate(): Promise<AvailableUpdate | null> {
-  try {
-    return await checkForUpdate();
-  } catch {
-    return null;
-  }
-}
