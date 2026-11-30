@@ -166,6 +166,22 @@ describe("LeaderCutsSection", () => {
     expect(onShowLeader).toHaveBeenCalledWith({ leaderId: "main", keys: ["w", "r"] });
   });
 
+  it("prints named and numpad keys as the leader's keyboard does", () => {
+    const numpad = leader("num", "Num", "F5", [
+      { type: "submenu", key: "PageUp", label: "Up", items: [{ type: "workspace", key: "Numpad5", label: "Launch Client work", profileId: "work", mode: "activate" }] },
+    ]);
+    render(wrap(<LeaderCutsSection profile={work} onShowLeader={() => {}} />, { value: leaders({ leaders: [numpad] }), host: { platform: "windows", wayland: false } }));
+    expect(screen.getByText("PgUp")).toBeInTheDocument();
+    expect(screen.getByText("Num 5")).toBeInTheDocument();
+    expect(screen.queryByText("Numpad5")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add to Leader Cuts" }));
+    fireEvent.change(screen.getByLabelText("Menu"), { target: { value: JSON.stringify(["PageUp"]) } });
+    expect(screen.getByText("Then press F5, PgUp and the key.")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Use / })[0]);
+    expect(screen.getByText(/^F5 then PgUp \S+ launches Client work\. Save Leader Cuts to keep it\.$/)).toBeInTheDocument();
+  });
+
   it("adds a rearrange key in a submenu of another leader", () => {
     const edit = vi.fn();
     render(wrap(<LeaderCutsSection profile={work} onShowLeader={() => {}} />, { value: leaders({ leaders: [main, second] }, edit) }));

@@ -11,6 +11,7 @@ import { useLeaders } from "../leader/useLeaders";
 import { useWorkspaces } from "./useWorkspaces";
 import type { LeaderFocus } from "../leader/LeaderPage";
 import { RESERVED_ITEM_KEYS } from "../leader/keymap";
+import { keyText } from "../leader/menuKeys";
 import { TrustRow } from "../runtime/TargetFields";
 import { activityText, when } from "./activity";
 import { workspace, type ActivityEntry, type Displays, type Profile } from "./api";
@@ -193,7 +194,7 @@ export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
     const item = { type: "workspace" as const, key, label: `${mode === "restore" ? "Rearrange" : "Launch"} ${profile.name}`, profileId: profile.id, mode };
     edit({ leaders: leaders.map((l) => (l.id === leader.id ? { ...l, items: replaceAt(l.items, path, [...level, item]) } : l)) });
     setGiving(false);
-    toast(`${keyLabel(leader.trigger.key, platform)} then ${[...path, key].join(" ")} ${mode === "restore" ? "rearranges" : "launches"} ${profile.name}. Save Leader Cuts to keep it.`, "info");
+    toast(`${keyLabel(leader.trigger.key, platform)} then ${[...path, key].map((k) => keyText(k, platform)).join(" ")} ${mode === "restore" ? "rearranges" : "launches"} ${profile.name}. Save Leader Cuts to keep it.`, "info");
   };
 
   return (
@@ -221,7 +222,7 @@ export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
             <div className="lc-path" key={`${found.leader.id}-${found.keys.join("")}`}>
               <kbd className="kc sm">{keyLabel(found.leader.trigger.key, platform)}</kbd>
               <span className="faint">then</span>
-              {found.keys.map((key, i) => <kbd key={i} className="kc sm">{key}</kbd>)}
+              {found.keys.map((key, i) => <kbd key={i} className="kc sm">{keyText(key, platform)}</kbd>)}
               <span>{found.mode === "restore" ? "rearranges its windows" : "launches it"}</span>
               <button type="button" className="link-btn" onClick={() => onShowLeader({ leaderId: found.leader.id, keys: found.keys })}>Show</button>
             </div>
@@ -284,7 +285,7 @@ export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
             </div>
           </div>
           <div className="row spread">
-            <span className="faint small">Then press {keyLabel(leader.trigger.key, platform)}{path.length ? `, ${path.join(", ")}` : ""} and the key.</span>
+            <span className="faint small">Then press {keyLabel(leader.trigger.key, platform)}{path.length ? `, ${path.map((k) => keyText(k, platform)).join(", ")}` : ""} and the key.</span>
             <button type="button" className="btn sm ghost" onClick={() => setGiving(false)}>Cancel</button>
           </div>
         </div>

@@ -10,8 +10,9 @@ import { TargetFields } from "../runtime/TargetFields";
 import { PLATFORMS, type Permissions } from "../runtime/types";
 import type { Profile } from "../workspace/api";
 import { leader as request } from "./api";
-import { KINDS, RESERVED_ITEM_KEYS, convertItem, kindOf, labelOf, type Kind } from "./keymap";
-import { restorable } from "./navigation";
+import { KINDS, convertItem, kindOf, labelOf, type Kind } from "./keymap";
+import { isNamedKey, isReservedKey, keySpoken, keyText, menuKeyOf } from "./menuKeys";
+import { isModifierKey, restorable } from "./navigation";
 import { HINT_RANGE, HOLD_RANGE, MODE_HELP, conflicts, recordedKey, triggerPhrase, triggerProblem } from "./triggers";
 import type { HelpMode, Leader, LeaderStatus, MenuItem, TriggerMode } from "./types";
 
@@ -230,33 +231,34 @@ export function ItemSettings({ item, path, leader, siblings, profiles, onChange,
 
   const recordKey = (event: KeyboardEvent) => {
     if (!listening) return;
-    if (["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) return;
+    if (isModifierKey(event.key)) return;
     event.preventDefault();
     if (event.key === "Escape") {
       setListening(false);
       return;
     }
-    if ([...event.key].length !== 1 || RESERVED_ITEM_KEYS.includes(event.key) || !event.key.trim()) {
-      setMessage("Use a letter, number or symbol. Esc, ⌫ and ? are kept for every menu.");
+    const key = menuKeyOf(event);
+    if (!key || isReservedKey(key)) {
+      setMessage("Use a letter, number, symbol, F key, arrow or numpad key. Esc, ⌫ and ? are kept for every menu.");
       return;
     }
     setMessage(null);
     setListening(false);
-    onChange({ ...item, key: event.key });
+    onChange({ ...item, key });
   };
 
   return (
     <>
       <div className="insp-key">
-        <button type="button" className={`kc lg${duplicate ? " bad" : ""}${listening ? " listening" : ""}`} aria-label={listening ? "Listening. Press a letter, number or symbol. Esc to stop." : `Key ${item.key}. Click, then press a new key.`} onClick={() => setListening(true)} onKeyDown={recordKey} onBlur={() => setListening(false)}>
-          {listening ? "…" : item.key || "?"}
+        <button type="button" className={`kc lg${duplicate ? " bad" : ""}${listening ? " listening" : ""}`} aria-label={listening ? "Listening. Press the key you want. Esc to stop." : `Key ${isNamedKey(item.key) ? keySpoken(item.key, platform) : item.key}. Click, then press a new key.`} onClick={() => setListening(true)} onKeyDown={recordKey} onBlur={() => setListening(false)}>
+          {listening ? "…" : item.key ? keyText(item.key, platform) : "?"}
         </button>
         <div>
           <b>Key</b>
-          <small>{listening ? "Press a letter, number or symbol. Esc to stop." : "Click it, then press a new key"}</small>
+          <small>{listening ? "Press the key you want. Esc to stop." : "Click it, then press a new key"}</small>
         </div>
       </div>
-      {duplicate && <p className="msg bad" role="alert"><Icon name="warn" />Another item in this menu uses “{item.key}”. Pick a different key.</p>}
+      {duplicate && <p className="msg bad" role="alert"><Icon name="warn" />Another item in this menu uses “{keyText(item.key, platform)}”. Pick a different key.</p>}
       {message && <p className="msg bad" role="alert">{message}</p>}
       <div className="field">
         <label htmlFor={`${ids}-label`}>Label</label>
@@ -310,7 +312,7 @@ export function ItemSettings({ item, path, leader, siblings, profiles, onChange,
       <div className="insp-foot">
         <span className="row tight" aria-label="Key path">
           <kbd className="kc">{leader.trigger.key ? keyLabel(leader.trigger.key, platform) : "—"}</kbd>
-          {path.map((key, i) => <kbd key={i} className="kc">{key}</kbd>)}
+          {path.map((key, i) => <kbd key={i} className="kc">{keyText(key, platform)}</kbd>)}
         </span>
         {deleting ? (
           <span className="row">

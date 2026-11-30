@@ -8,10 +8,11 @@
 .ov-crumbs b { font-weight: 500; }
 .ov-crumbs .ov-name { font-family: var(--ui); font-weight: 650; }
 .ov-trig { font-size: 10.5px; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.08em; white-space: nowrap; }
-.ov-list { list-style: none; margin: 0; padding: 6px; flex: 1; overflow: auto; }
-.ov-list li { animation: rowIn 200ms var(--ease) both; animation-delay: calc(var(--i) * 18ms); }
+/* One shared keycap column, as wide as the widest legend (such as `Num Enter`), keeps every label aligned. */
+.ov-list { list-style: none; margin: 0; padding: 6px; flex: 1; overflow: auto; display: grid; grid-template-columns: minmax(34px, max-content) minmax(0, 1fr) auto; column-gap: 10px; align-content: start; }
+.ov-list li { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; animation: rowIn 200ms var(--ease) both; animation-delay: calc(var(--i) * 18ms); }
 @keyframes rowIn { from { opacity: 0; transform: translateY(-3px); } }
-.ov-list button { width: 100%; display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; text-align: left; font-size: 13.5px; transition: background var(--d1); }
+.ov-list button { width: 100%; grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; gap: 10px; align-items: center; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; text-align: left; font-size: 13.5px; transition: background var(--d1); }
 .ov-list button:hover { background: var(--sunk); }
 .ov-list button.fire { background: var(--signal-soft); }
 .ov-list button.fire .kc { transform: translateY(2px); box-shadow: 0 0 0 var(--key-edge); }

@@ -101,7 +101,10 @@ describe("leader navigation", () => {
     expect(menuProblem(nested)).toMatch(/Two items/);
     expect(menuProblem([action("ab")])).toMatch(/"ab" is not a single key/);
     expect(menuProblem([action(" ")])).toMatch(/single key/);
-    expect(menuProblem([action("Escape")])).toMatch(/not a single key/);
+    expect(menuProblem([action("Escape")])).toBe("Escape is kept for help, cancel and going up.");
+    expect(menuProblem([action("CapsLock")])).toMatch(/not a single key/);
+    expect(menuProblem([action("F5"), action("Numpad5"), action("5"), action("Tab"), action("!"), action("/")])).toBeNull();
+    expect(menuProblem([action("Numpad5"), action("Numpad5")])).toBe("Two items in one menu use Numpad5.");
     const blankCommand: MenuItem = {
       type: "action",
       key: "c",

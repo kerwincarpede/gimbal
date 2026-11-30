@@ -1,5 +1,6 @@
 import { PLATFORMS, PLATFORM_NAMES, targetProblem } from "../runtime/types";
 import type { Profile } from "../workspace/api";
+import { menuKeyProblem } from "./menuKeys";
 import type { MenuItem } from "./types";
 
 /** What one key press does in an open menu. */
@@ -81,8 +82,8 @@ export function restorable(profile: Profile): boolean {
 export function menuProblem(items: MenuItem[], profiles?: readonly Profile[]): string | null {
   const seen = new Set<string>();
   for (const item of items) {
-    if ([...item.key].length !== 1 || !item.key.trim()) return `"${item.key}" is not a single key.`;
-    if (["?", "Escape", "Backspace"].includes(item.key)) return `${item.key} is kept for help, cancel and going up.`;
+    const keyProblem = menuKeyProblem(item.key);
+    if (keyProblem) return keyProblem;
     if (seen.has(item.key)) return `Two items in one menu use ${item.key}.`;
     seen.add(item.key);
     if (item.type === "submenu") {

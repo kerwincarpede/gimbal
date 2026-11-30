@@ -23,6 +23,8 @@ const tools: MenuItem = {
 };
 const comma: MenuItem = { type: "workspace", key: ",", label: "Desk", profileId: "desk", mode: "activate" };
 const twin: MenuItem = { type: "workspace", key: "a", label: "Twin", profileId: "desk", mode: "restore" };
+const bang: MenuItem = { type: "workspace", key: "!", label: "Shout", profileId: "desk", mode: "activate" };
+const named = (key: string, label: string): MenuItem => ({ type: "workspace", key, label, profileId: "desk", mode: "activate" });
 
 const main: Leader = {
   id: "main",
@@ -30,7 +32,7 @@ const main: Leader = {
   trigger: { key: "MetaRight", mode: "tap", holdMs: 300 },
   helpMode: "delayed",
   helpDelayMs: 2000,
-  items: [slack, notes, tools, comma],
+  items: [slack, notes, tools, comma, bang],
 };
 const other: Leader = { ...main, id: "other", name: "Code", trigger: { key: "", mode: "shortcut", holdMs: 300 }, items: [] };
 
@@ -57,8 +59,10 @@ describe("KeyboardMap", () => {
     expect(within(keys).getByRole("button", { name: "F, Folder, Notes" })).not.toHaveAttribute("aria-pressed");
     expect(within(keys).getByRole("button", { name: "M, Menu, Tools" })).toHaveTextContent("▸");
     expect(within(keys).getByRole("button", { name: "B, free" })).toBeInTheDocument();
-    expect(screen.getByText("Other keys")).toBeInTheDocument();
     expect(within(keys).getByRole("button", { name: ",, Workspace, Desk" })).toBeInTheDocument();
+    // A shifted key has no place of its own on the map, so it is listed apart.
+    expect(screen.getByText("Other keys")).toBeInTheDocument();
+    expect(within(keys).getByRole("button", { name: "!, Workspace, Shout" })).toBeInTheDocument();
     expect(screen.getByLabelText("Colours")).toHaveTextContent("Rearrange");
     expect(screen.queryByText(/or a breadcrumb goes up/)).not.toBeInTheDocument();
   });
@@ -141,5 +145,109 @@ describe("KeyboardMap", () => {
     expect(screen.getByRole("button", { name: "Main leader, Tap Right Win, this leader" })).toBeInTheDocument();
     // Slack is only set up on macOS, so it still counts as an app here.
     expect(screen.getByRole("button", { name: "A, App, Slack" })).toBeInTheDocument();
+  });
+
+  it("lays out a full-size keyboard with the function row, navigation keys and numpad", () => {
+    show({ leader: { ...main, items: [named("F5", "Refresh"), named("Numpad5", "Numpad five"), named("5", "Five")] } });
+    const keys = screen.getByRole("group", { name: "Keys in this menu" });
+    const f5 = within(keys).getByRole("button", { name: "F5, Workspace, Refresh" });
+    const at = (element: HTMLElement) => [element.style.getPropertyValue("--x"), element.style.getPropertyValue("--y")];
+    expect(at(f5)).toEqual(["6.5", "0"]);
+    expect(at(within(keys).getByRole("button", { name: "Numpad 5, Workspace, Numpad five" }))).toEqual(["19.5", "3.5"]);
+    expect(at(within(keys).getByRole("button", { name: "5, Workspace, Five" }))).toEqual(["5", "1.5"]);
+    expect(at(within(keys).getByRole("button", { name: "Tab, free" }))).toEqual(["0", "2.5"]);
+    expect(at(within(keys).getByRole("button", { name: "Up Arrow, free" }))).toEqual(["16.25", "4.5"]);
+    for (const name of ["F12, free", "Space, free", "Enter, free", "Page Up, free", "Forward Delete, free", "Numpad Enter, free", "Numpad +, free", "/, free", "F13, free"]) {
+      expect(within(keys).getByRole("button", { name })).toBeEnabled();
+    }
+    expect(within(keys).getByRole("button", { name: "Page Up, free" })).toHaveTextContent("⇞");
+    expect(within(keys).queryByRole("button", { name: /^\?,/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("Other keys")).not.toBeInTheDocument();
+  });
+
+  it("marks reserved and unavailable keys apart from free ones", () => {
+    show();
+    const keys = screen.getByRole("group", { name: "Keys in this menu" });
+    expect(within(keys).getByRole("button", { name: "Escape, kept in every menu: Close" })).toBeDisabled();
+    expect(within(keys).getByRole("button", { name: "Backspace, kept in every menu: Back" })).toHaveClass("rsv");
+    const caps = within(keys).getByRole("button", { name: "Caps Lock, not used in menus" });
+    expect(caps).toBeDisabled();
+    expect(caps).toHaveClass("na");
+    expect(within(keys).getByRole("button", { name: "Fn, not used in menus" })).toHaveTextContent("fn");
+    expect(within(keys).getByRole("button", { name: "G, free" })).toHaveClass("free");
+    expect(screen.getByLabelText("Colours")).toHaveTextContent("Kept");
+  });
+
+  it("writes each platform's legends", () => {
+    render(
+      <HostContext.Provider value={{ platform: "windows", wayland: false }}>
+        <KeyboardMap leader={{ ...main, items: [] }} leaders={[main]} path={[]} selectedKey={null} adding={null} direction={0} onPath={vi.fn()} onSelect={vi.fn()} onOpen={vi.fn()} onFree={vi.fn()} onAdd={vi.fn()} onLeader={vi.fn()} />
+      </HostContext.Provider>,
+    );
+    const keys = screen.getByRole("group", { name: "Keys in this menu" });
+    expect(within(keys).getByRole("button", { name: "Insert, free" })).toHaveTextContent("Ins");
+    expect(within(keys).getByRole("button", { name: "Delete, free" })).toHaveTextContent("Del");
+    expect(within(keys).getByRole("button", { name: "Print Screen, not used in menus" })).toHaveTextContent("PrtSc");
+    expect(within(keys).queryByRole("button", { name: /^F13/ })).not.toBeInTheDocument();
+    expect(within(keys).getByRole("button", { name: /^Right Windows, not used in menus/ })).toHaveTextContent("Win");
+  });
+
+  it("marks leader keys in place without hiding the item on them", () => {
+    const tab: Leader = { ...main, trigger: { key: "Tab", mode: "tap", holdMs: 300 }, items: [named("Tab", "Switch")] };
+    const chord: Leader = { ...other, trigger: { key: "Control+Alt+KeyK", mode: "shortcut", holdMs: 300 } };
+    const { onLeader, onSelect } = show({ leader: tab, leaders: [tab, chord] });
+    const keys = screen.getByRole("group", { name: "Keys in this menu" });
+    const own = within(keys).getByRole("button", { name: "Tab, Workspace, Switch, this leader's key: Tap Tab" });
+    expect(own).toHaveClass("leadk");
+    expect(own).toHaveTextContent("Switch");
+    expect(own).toHaveTextContent("Leader");
+    fireEvent.click(own);
+    expect(onSelect).toHaveBeenCalledWith("Tab");
+    const k = within(keys).getByRole("button", { name: "K, free, Code leader's key: ⌃⌥K" });
+    expect(k).toHaveClass("oleadk");
+    expect(k).toHaveTextContent("⌃⌥ Code");
+    fireEvent.click(screen.getByRole("button", { name: "Code leader, ⌃⌥K" }));
+    expect(onLeader).toHaveBeenCalledWith("other");
+  });
+
+  it("marks a leader on a key menus can't use", () => {
+    show();
+    const meta = within(screen.getByRole("group", { name: "Keys in this menu" })).getByRole("button", { name: "Right Command, not used in menus, this leader's key: Tap Right ⌘" });
+    expect(meta).toHaveClass("na", "leadk");
+  });
+
+  it("closes the add menu on a click elsewhere, and moves it to another free key", () => {
+    const { onFree, onSelect } = show({ adding: "b" });
+    const menu = screen.getByRole("menu", { name: "Add on b" });
+    fireEvent.pointerDown(within(menu).getByRole("menuitem", { name: "Open app" }));
+    expect(onFree).not.toHaveBeenCalled();
+    const q = screen.getByRole("button", { name: "Q, free" });
+    fireEvent.pointerDown(q);
+    expect(onFree).not.toHaveBeenCalled();
+    fireEvent.click(q);
+    expect(onFree).toHaveBeenLastCalledWith("q");
+    fireEvent.pointerDown(screen.getByRole("button", { name: "A, App, Slack" }));
+    expect(onFree).toHaveBeenLastCalledWith(null);
+    fireEvent.click(screen.getByRole("button", { name: "A, App, Slack" }));
+    expect(onSelect).toHaveBeenCalledWith("a");
+    onFree.mockClear();
+    fireEvent.pointerDown(document.body);
+    expect(onFree).toHaveBeenCalledWith(null);
+  });
+
+  it("closes the add menu on Escape anywhere and returns to its key", () => {
+    const { onFree } = show({ adding: "F5" });
+    expect(screen.getByRole("menu", { name: "Add on F5" })).toHaveTextContent("What should F5 do?");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onFree).toHaveBeenCalledWith(null);
+    expect(screen.getByRole("button", { name: "F5, free" })).toHaveFocus();
+  });
+
+  it("stops listening once the add menu closes", () => {
+    const { onFree, rerender } = show({ adding: "b" });
+    rerender(<KeyboardMap leader={main} leaders={[main, other]} path={[]} selectedKey={null} adding={null} direction={0} onPath={vi.fn()} onSelect={vi.fn()} onOpen={vi.fn()} onFree={onFree} onAdd={vi.fn()} onLeader={vi.fn()} />);
+    fireEvent.pointerDown(document.body);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onFree).not.toHaveBeenCalled();
   });
 });
