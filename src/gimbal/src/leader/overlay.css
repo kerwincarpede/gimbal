@@ -76,7 +76,7 @@ html.overlay-window, html.overlay-window body, html.overlay-window #root { backg
 .ov-dk span { max-width: 62px; font-size: 11px; font-weight: 500; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ov-dk.fire .kc, .ov-rk.fire .kc { transform: translateY(3px); box-shadow: 0 0 0 var(--key-edge); }
 .ov-desc { display: flex; align-items: center; flex: none; max-width: 200px; height: 52px; padding-left: 10px; border-left: 1px solid var(--line); }
-.ov.s-dock .ov-fb { padding: 0; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.ov.s-dock .ov-desc .ov-fb { padding: 0; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .ov.m-lively.s-dock { animation: dockIn 360ms var(--snap); }
 .ov.m-lively .ov-dock li { animation: keyIn 420ms var(--snap) both; animation-delay: calc(var(--i) * 28ms + 70ms); --iy: 16px; }
 
@@ -105,6 +105,15 @@ html.overlay-window, html.overlay-window body, html.overlay-window #root { backg
 .ov-rk span { max-width: 70px; font-size: 10.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ov.m-lively.s-ring { animation: ringIn 520ms var(--snap); }
 .ov.m-lively .ov-ring li { animation: keyIn 420ms var(--snap) both; animation-delay: calc(var(--i) * 28ms + 70ms); }
+
+/* The report of a failed run fills the body of Key grid and Dock, and the
+   square inside the Ring's circle, scrolling when it is long. */
+.ov-report { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; overflow: auto; }
+.ov-report-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.ov-report .ov-fb { padding: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ov-report small { font-size: 11px; color: var(--ink-3); display: inline-flex; align-items: center; gap: 6px; }
+.ov.s-dock .ov-report { align-self: stretch; padding: 2px 6px; }
+.ov.s-ring .ov-report { position: absolute; inset: 15%; align-items: center; justify-content: safe center; text-align: center; }
 
 /* Calm fades each style's keys in; Off leaves them still. */
 .ov.m-calm .ov-gextra li, .ov.m-calm .ov-grid li, .ov.m-calm .ov-dock li, .ov.m-calm .ov-ring li { animation: ovFade var(--d2) var(--ease) both; animation-delay: calc(var(--i) * 10ms); }

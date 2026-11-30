@@ -430,6 +430,30 @@ describe("Overlay", () => {
       expect(screen.getByText("Nothing in this menu yet.")).toBeInTheDocument();
     });
 
+    it.each<MenuStyle>(["keyGrid", "dock", "ring"])("gives a failed run's report the whole %s window", async (style) => {
+      const reason = "Couldn't start code: No such file or directory (os error 2)\nTried /usr/local/bin/code and /opt/homebrew/bin/code, and neither could be started.";
+      const { menu, press, requests } = open(leaderWith("always"), { settings: styled(style) });
+      await settle();
+      await act(() => emit(ERROR_EVENT, reason));
+      const report = screen.getByRole("status");
+      expect(report.textContent).toBe(reason);
+      expect(report.parentElement).toHaveClass("ov-report");
+      // None of the one-line or clamped feedback spots hold it.
+      expect(menu.querySelector(".ov-head, .ov-desc, .ov-hub")).toBeNull();
+      expect(screen.queryByRole("list", { name: "Options" })).not.toBeInTheDocument();
+      // A key never runs anything from the report; Escape closes it.
+      press("s");
+      press("Escape");
+      await act(async () => {});
+      expect(requests()).toEqual([{ kind: "dismiss" }]);
+    });
+
+    it("keeps a one-line message in the Key grid's header while the menu is open", () => {
+      const { menu, press } = open(leaderWith("always"), { settings: styled("keyGrid") });
+      press("x");
+      expect(within(menu.querySelector(".ov-head") as HTMLElement).getByRole("status")).toHaveAttribute("title", "Nothing on x");
+    });
+
     it.each<MenuStyle>(["keyGrid", "dock", "ring"])("moves calmly or not at all in %s", (style) => {
       const { menu } = open(leaderWith("always", { name: style }), { settings: styled(style, "calm") });
       expect(menu).toHaveClass("m-calm");

@@ -27,6 +27,9 @@ export interface MenuView {
 
 /** The menu's body in the chosen style. */
 export default function MenuBody({ style, view }: { style: MenuStyle; view: MenuView }) {
+  // A failure reported after the menu closed gets the whole window, so a
+  // long reason is never cut short. Glass list already shows it in full.
+  if (view.reporting && style !== "glassList") return <Report view={view} />;
   switch (style) {
     case "keyGrid":
       return <KeyGrid view={view} />;
@@ -57,7 +60,21 @@ function Crumbs({ crumbs }: { crumbs: string[] }) {
 }
 
 function Feedback({ text }: { text: string | null }) {
-  return text ? <p role="status" className="ov-fb">{text}</p> : null;
+  return text ? <p role="status" className="ov-fb" title={text}>{text}</p> : null;
+}
+
+/** The read-only report of a run that failed after the menu closed, in full. */
+function Report({ view }: { view: MenuView }) {
+  return (
+    <div className="ov-report">
+      <div className="ov-report-head">
+        <Led />
+        <Crumbs crumbs={view.crumbs} />
+      </div>
+      <p role="status" className="ov-fb">{view.feedback}</p>
+      <small><kbd className="kc xs">esc</kbd> close</small>
+    </div>
+  );
 }
 
 function Wait({ view }: { view: MenuView }) {
