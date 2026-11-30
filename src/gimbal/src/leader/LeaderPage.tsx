@@ -240,7 +240,8 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
               onFree={setAdding}
               onAdd={(key, kind) => addItem(kind, key)}
               onLeader={chooseLeader}
-              hyper={!!status?.hyper?.enabled}
+              hyper={status?.hyper?.enabled ? (status.hyper.key ?? "capsLock") : false}
+              hyperIncludeShift={status?.hyper?.includeShift ?? true}
             />
           ) : (
             <div className="insp-ph">

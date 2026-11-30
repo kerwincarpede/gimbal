@@ -122,20 +122,26 @@ On X11, the core keyboard stream marks events sent with SendEvent but can't iden
 
 ### Caps Lock as Hyper
 
-On macOS Gimbal can take over `Caps Lock`, as Raycast's Hyper Key does. It is off until you turn on **Caps Lock as Hyper on this Mac** under **Leader Cuts → Configure Hyper key** and choose **Done**; **Cancel** leaves it as it was. It takes effect straight away, without **Save**. The choice belongs to this Mac: it is kept in Gimbal's app data folder, not in the configuration, so importing or syncing a configuration never turns it on.
+On macOS Gimbal can turn a key into a Hyper key, as Raycast's Hyper Key does. It is **Disabled** until you pick a key under **Leader Cuts → Configure Hyper key** and choose **Done**; **Cancel** leaves it as it was. It takes effect straight away, without **Save**. The settings belong to this Mac: they are kept in Gimbal's app data folder, not in the configuration, so importing or syncing a configuration never turns Hyper on.
+
+Under **Configure Hyper key** you can set:
+
+- **Hyper Key:** **Disabled**, `Caps Lock (⇪)`, or any left or right modifier key (`⌘`, `⌥`, `⌃`, `⇧`). A green dot next to the heading shows when the Hyper key is active.
+- **Quick Press:** what happens when you tap the Hyper key quickly on its own: **Does Nothing** (a leader set to **Tap** `⇪ Caps Lock` still opens when **Hyper Key** is `Caps Lock (⇪)`), **Escape (`⎋`)**, or **Caps Lock (`⇪`)** to toggle capitals.
+- **Include Shift (`⇧`):** on at first, sending left `⌃⌥⇧⌘` when held with another key. Turn it off to send left `⌃⌥⌘` instead so you can combine Hyper with `⇧`.
+- **Secure Input Compatibility:** off at first. Turn it on to route the Hyper key through `Right Control (⌃)` so Gimbal's Hyper shortcuts keep working inside password fields and other Secure Input contexts (other apps' Hyper shortcuts still pause there, `Right Control (⌃)` is reserved for Hyper, and while Secure Input is active `Left Control` combined with a Gimbal Hyper shortcut's key is also absorbed rather than forwarded).
 
 While it is on and Gimbal is running:
 
-- Tap `Caps Lock` on its own to open the leader set to **Tap** `⇪ Caps Lock` (choose it under **Or choose a key**).
-- Hold `Caps Lock` and press another key to press that key with `⌃⌥⇧⌘` (Hyper) in any app. Releasing `Caps Lock` after a chord opens nothing.
+- Hold the chosen key and press another key to press that key with left `⌃⌥⇧⌘` (or `⌃⌥⌘` with **Include Shift** off) in any app. Releasing the Hyper key after a chord triggers no Quick Press action and opens no leader.
 - A leader's shortcut can be a Hyper shortcut, such as `✦K`. Gimbal treats `Hyper+K` and `Control+Alt+Shift+Super+K` as the same shortcut when it checks for clashes.
-- `Caps Lock` no longer turns capitals on.
+- When `Caps Lock` is the Hyper key, Gimbal turns Caps Lock off so its light stays dark unless you choose **Caps Lock (`⇪`)** as the **Quick Press** action.
 
-How it works: Gimbal remaps `Caps Lock` to `F18` with macOS's `hidutil`, then its event tap turns `F18` into Hyper. Keys other apps send are never treated as Hyper. The remap needs **Accessibility** and **Input Monitoring**; until Gimbal has both, `Caps Lock` stays as it is and the setting says so.
+How it works: Gimbal remaps the chosen key on every connected keyboard (including USB and Bluetooth keyboards plugged in later) directly through macOS's IOKit HID API (`UserKeyMapping` to `F20`, or to `Right Control` with **Secure Input Compatibility** on) and verifies that macOS applied the remap. Its Quartz event tap then turns that key into Hyper. Keys other apps send are never treated as Hyper. The remap needs **Accessibility** and **Input Monitoring**; until Gimbal has both, the key stays as it is and the setting says so.
 
 If Raycast's Hyper Key is on, turn it off in Raycast's settings first. Gimbal doesn't change Raycast's settings.
 
-To undo it, turn **Caps Lock as Hyper on this Mac** off, or quit Gimbal: `Caps Lock` toggles capitals again straight away. If Gimbal stops without quitting, it gives `Caps Lock` back the next time it starts, and restarting the Mac always clears the remap. Turning it on replaces any other `hidutil` key remapping, and turning it off clears them.
+To undo it, set **Hyper Key** to **Disabled** or quit Gimbal: Gimbal removes only its own mapping from each keyboard, leaving any other key remappings intact. If Gimbal stops without quitting, it removes its mapping the next time it starts, and restarting the Mac always clears it.
 
 A **Caps Lock** leader imported onto Windows or Linux is kept, and does nothing there.
 

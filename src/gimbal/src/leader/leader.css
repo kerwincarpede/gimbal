@@ -265,6 +265,14 @@ li.dragging > .node { background: var(--surface); box-shadow: var(--pop); }
 .ldr-facts dd { margin: 0; color: var(--ink); }
 .dlg.ldr-dlg { width: min(640px, 100%); height: auto; max-height: 100%; }
 .ldr-dlg-body { gap: 14px; }
+/* Hyper key settings rows inside Configure Hyper key. */
+.hyper-list { display: grid; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.hyper-row { display: grid; gap: 6px; padding: 13px 15px; }
+.hyper-row + .hyper-row { border-top: 1px solid var(--line); }
+.hyper-row-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.hyper-title { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; color: var(--ink); margin: 0; }
+.hyper-help { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--ink-2); text-wrap: pretty; }
+.hyper-select { width: auto; min-width: 170px; background: var(--bg); }
 /* A rule above the hints, drawn by the field itself: a bare <hr> collapsed to a dot in the dialogue's flex column. */
 .hints-field { padding-top: 14px; border-top: 1px solid var(--line); }
 .quick-keys .btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }

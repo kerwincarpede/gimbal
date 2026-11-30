@@ -57,13 +57,45 @@ export interface Activation {
 /** Mirrors `PortalStatus` in src-tauri/src/leader/portal.rs. */
 export type PortalStatus = { state: "notUsed" } | { state: "pending" } | { state: "bound" } | { state: "unavailable"; reason: string };
 
-/** Caps Lock as Hyper on this computer. Mirrors `HyperStatus` in src-tauri/src/leader/hyper.rs. */
+/** Which physical key acts as Hyper on macOS. Mirrors `HyperKey` in src-tauri/src/leader/hyper.rs. */
+export type HyperKey =
+  | "capsLock"
+  | "rightCommand"
+  | "rightOption"
+  | "rightControl"
+  | "rightShift"
+  | "leftControl"
+  | "leftOption"
+  | "leftCommand"
+  | "leftShift";
+
+/** Action performed on a quick solo press of the Hyper key. Mirrors `QuickPress` in src-tauri/src/leader/hyper.rs. */
+export type HyperQuickPress = "none" | "escape" | "capsLock";
+
+/** Editable Hyper key settings on this computer. Mirrors `HyperConfig` in src-tauri/src/leader/hyper.rs. */
+export interface HyperConfig {
+  enabled: boolean;
+  key: HyperKey;
+  quickPress: HyperQuickPress;
+  includeShift: boolean;
+  secureInput: boolean;
+}
+
+/** Hyper key state on this computer. Mirrors `HyperStatus` in src-tauri/src/leader/hyper.rs. */
 export interface HyperStatus {
-  /** Only macOS can remap Caps Lock. */
+  /** Only macOS can remap a key to Hyper. */
   supported: boolean;
   /** Turned on for this computer. */
   enabled: boolean;
-  /** Caps Lock is remapped and works as Hyper right now. */
+  /** Selected trigger key; defaults to Caps Lock on older payloads. */
+  key?: HyperKey;
+  /** Quick solo press action; defaults to Does Nothing on older payloads. */
+  quickPress?: HyperQuickPress;
+  /** Whether Shift is included in the Hyper modifier chord. */
+  includeShift?: boolean;
+  /** Whether Secure Input Compatibility (via Right Control) is enabled. */
+  secureInput?: boolean;
+  /** Hyper is remapped and active right now. */
   active: boolean;
   error: string | null;
 }

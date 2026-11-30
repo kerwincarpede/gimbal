@@ -351,6 +351,31 @@ fn activate_shortcut<R: Runtime>(app: &AppHandle<R>, id: u32) {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn activate_secure_path<R: Runtime>(app: &AppHandle<R>, path: &[String]) {
+    let state = app.state::<LeaderState>();
+    let live = state.with_committed_bindings(|bindings| bindings.live.clone());
+    if let Some(live) = live {
+        present_menu(app, live, path);
+    }
+}
+
+fn sync_secure_input<R: Runtime>(app: &AppHandle<R>, runtime: Option<input::HyperRuntime>) {
+    let state = app.state::<LeaderState>();
+    let (triggers, recording) = {
+        let bindings = lock(&state.bindings);
+        let (triggers, _) = live_triggers(bindings.live.as_ref(), bindings.error.as_deref());
+        (triggers, bindings.recording.is_some())
+    };
+    let entries = match runtime {
+        Some(rt) if rt.secure_input && !recording => {
+            shortcut::secure_hyper_bindings(&triggers, rt.include_shift)
+        }
+        _ => Vec::new(),
+    };
+    shortcut::sync_secure_hotkeys(app, entries);
+}
+
 fn present_first<R: Runtime>(app: &AppHandle<R>, live: Snapshot) {
     if let Some(path) = live.first() {
         present_menu(app, live, &path);
@@ -491,14 +516,14 @@ pub fn start(app: &AppHandle) {
     app.listen(runtime::CONFIG_CHANGED_EVENT, move |_| {
         refresh_saved(&handle)
     });
-    input::start(app);
-    // Capture changes can turn the remap on or off; `sync` only emits
-    // again when it changes something, so this settles.
+    // Register the capture listener before starting native capture so an early
+    // capability notification can never be missed.
     let handle = app.clone();
     app.listen(TRIGGER_STATUS_EVENT, move |_| {
         let app = handle.clone();
         tauri::async_runtime::spawn_blocking(move || hyper::sync(&app));
     });
+    input::start(app);
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || hyper::start(&handle));
     let handle = app.clone();
@@ -636,6 +661,7 @@ fn install_config<R: Runtime>(
         bindings.error = error;
     }
     portal::start(app, triggers);
+    sync_secure_input(app, hyper::active_runtime(app));
     let _ = app.emit(TRIGGER_STATUS_EVENT, ());
 }
 
@@ -725,6 +751,7 @@ fn stop_recording<R: Runtime>(app: &AppHandle<R>, lease: Option<u64>) -> Result<
     };
     state.native.pause(false);
     let update = replace_triggers(app, &triggers);
+    sync_secure_input(app, hyper::active_runtime(app));
     lock(&state.bindings).error = validation_error.or_else(|| update.clone().err());
     let _ = app.emit(TRIGGER_STATUS_EVENT, ());
     update
@@ -747,6 +774,7 @@ fn record<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<(), String> {
         lease
     };
     state.native.pause(true);
+    sync_secure_input(app, None);
     // The page also stops capture on blur and Escape. This lease keeps
     // shortcuts from staying paused if the page closes or fails to reply.
     let app = app.clone();
@@ -839,9 +867,10 @@ pub enum LeaderRequest {
     RecordTrigger {
         enabled: bool,
     },
-    /// Turns Caps Lock as Hyper on or off on this computer.
+    /// Updates the Hyper key settings on this computer.
     SetHyper {
-        enabled: bool,
+        #[serde(flatten)]
+        config: hyper::HyperConfig,
     },
     /// Reads how the menu looks and where it opens on this computer.
     MenuSettings,
@@ -972,10 +1001,10 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
                 .await
                 .map_err(|e| e.to_string())?
         }
-        LeaderRequest::SetHyper { enabled } => {
+        LeaderRequest::SetHyper { config } => {
             let handle = app.clone();
             let status =
-                tauri::async_runtime::spawn_blocking(move || hyper::set_enabled(&handle, enabled))
+                tauri::async_runtime::spawn_blocking(move || hyper::set_config(&handle, config))
                     .await
                     .map_err(|e| e.to_string())??;
             serde_json::to_value(status).map_err(|e| e.to_string())
@@ -1286,6 +1315,35 @@ mod tests {
         assert!(matches!(
             record,
             LeaderRequest::RecordTrigger { enabled: true }
+        ));
+        let hyper_minimal: LeaderRequest =
+            serde_json::from_value(json!({ "kind": "setHyper", "enabled": true })).unwrap();
+        assert!(matches!(
+            hyper_minimal,
+            LeaderRequest::SetHyper { config }
+                if config.enabled
+                    && config.key == hyper::HyperKey::CapsLock
+                    && config.quick_press == hyper::QuickPress::None
+                    && config.include_shift
+                    && !config.secure_input
+        ));
+        let hyper_full: LeaderRequest = serde_json::from_value(json!({
+            "kind": "setHyper",
+            "enabled": true,
+            "key": "rightOption",
+            "quickPress": "escape",
+            "includeShift": false,
+            "secureInput": true
+        }))
+        .unwrap();
+        assert!(matches!(
+            hyper_full,
+            LeaderRequest::SetHyper { config }
+                if config.enabled
+                    && config.key == hyper::HyperKey::RightOption
+                    && config.quick_press == hyper::QuickPress::Escape
+                    && !config.include_shift
+                    && config.secure_input
         ));
         assert!(
             serde_json::from_value::<LeaderRequest>(json!({ "kind": "exec", "cmd": "rm" }))

@@ -306,6 +306,13 @@ describe("KeyboardMap", () => {
     expect(capsKey()).toHaveAccessibleName(/Hyper/);
     // Other modifiers stay faded.
     expect(document.querySelector('.kk[aria-label^="Left Shift"], .kk[aria-label^="Shift"]')).toHaveClass("na");
+
+    // When another key is chosen as Hyper, that key gets the Hyper badge instead.
+    rerender(<KeyboardMap leader={main} {...props} hyper="rightOption" hyperIncludeShift={false} />);
+    const rightOpt = document.querySelector<HTMLElement>('.kk[aria-label^="Right Option"]')!;
+    expect(within(rightOpt).getByText("Hyper ✦")).toBeInTheDocument();
+    expect(rightOpt).toHaveAccessibleName(/⌃⌥⌘/);
+    expect(within(capsKey()).queryByText("Hyper ✦")).not.toBeInTheDocument();
   });
 });
 
