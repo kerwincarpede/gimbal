@@ -49,7 +49,7 @@ export function keyLabel(key: string, platform: Platform): string {
   const main = all.pop() ?? "";
   // On a Mac, where Caps Lock can send Hyper, all four modifiers read as
   // Hyper however they were spelled. Elsewhere Hyper is spelled out.
-  const lower = all.map((part) => ALIASES[part.toLowerCase()] ?? part);
+  const lower: string[] = all.map((part) => ALIASES[part.toLowerCase()] ?? part);
   const four = lower.length === 4 && ["control", "alt", "shift", "meta"].every((mod) => lower.includes(mod));
   const parts = platform === "macos"
     ? (four ? ["hyper"] : all)

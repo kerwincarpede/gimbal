@@ -151,37 +151,94 @@ pub fn set_enabled<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<Hype
         }
         hyper.settings = next;
     }
-    sync(app);
+    // Always announce: the choice changed even when the remap did not, such
+    // as while capture still waits for a permission.
+    sync_and_announce(app, true);
     Ok(status(app))
+}
+
+/// The state after bringing the remap in line with the choice and capture.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Transition {
+    pub settings: Settings,
+    pub error: Option<String>,
+    /// `applied` changed, so the file needs saving.
+    pub save: bool,
+    /// Something the editor shows changed.
+    pub emit: bool,
+}
+
+/// Decides what `sync` does, with `remap` standing in for `hidutil`. A
+/// failed remap keeps `applied` as it was and reports why; the same failure
+/// again does not re-announce itself.
+pub fn transition(
+    settings: &Settings,
+    error: Option<&str>,
+    supported: bool,
+    capture: bool,
+    remap: impl FnOnce(bool) -> Result<(), String>,
+) -> Transition {
+    let want = wanted(supported, settings.enabled, capture);
+    let mut next = settings.clone();
+    let mut next_error = error.map(str::to_owned);
+    if want != settings.applied {
+        match remap(want) {
+            Ok(()) => {
+                next.applied = want;
+                next_error = None;
+            }
+            Err(failure) => next_error = Some(failure),
+        }
+    } else if !want {
+        next_error = None;
+    }
+    Transition {
+        save: next.applied != settings.applied,
+        emit: next.applied != settings.applied || next_error.as_deref() != error,
+        settings: next,
+        error: next_error,
+    }
+}
+
+/// Gives Caps Lock back, clearing `applied` only once `remap` succeeds so a
+/// failure is retried at the next start.
+pub fn released(settings: &Settings, remap: impl FnOnce(bool) -> Result<(), String>) -> Settings {
+    let mut next = settings.clone();
+    if settings.applied && remap(false).is_ok() {
+        next.applied = false;
+    }
+    next
 }
 
 /// Brings the remap in line with the choice and native capture. Runs at
 /// start, on each change of choice and on each capture status change.
 pub fn sync<R: Runtime>(app: &AppHandle<R>) {
+    sync_and_announce(app, false);
+}
+
+fn sync_and_announce<R: Runtime>(app: &AppHandle<R>, always: bool) {
     let state = app.state::<LeaderState>();
     let capture = state.native.capability().available;
-    let changed = {
+    let emit = {
         let mut hyper = lock(&state.hyper);
-        let want = wanted(supported(), hyper.settings.enabled, capture);
-        let before = (hyper.settings.applied, hyper.error.clone());
-        if want != hyper.settings.applied {
-            match remap(want) {
-                Ok(()) => {
-                    hyper.settings.applied = want;
-                    hyper.error = None;
-                    if let Some(folder) = &hyper.folder {
-                        let _ = hyper.settings.save(folder);
-                    }
-                }
-                Err(error) => hyper.error = Some(error),
-            }
-        } else if !want {
-            hyper.error = None;
+        let step = transition(
+            &hyper.settings,
+            hyper.error.as_deref(),
+            supported(),
+            capture,
+            remap,
+        );
+        if step.save
+            && let Some(folder) = &hyper.folder
+        {
+            let _ = step.settings.save(folder);
         }
+        hyper.settings = step.settings;
+        hyper.error = step.error;
         state.native.hyper(hyper.settings.applied);
-        before != (hyper.settings.applied, hyper.error.clone())
+        step.emit
     };
-    if changed {
+    if emit || always {
         let _ = app.emit(TRIGGER_STATUS_EVENT, ());
     }
 }
@@ -193,12 +250,13 @@ pub fn restore<R: Runtime>(app: &AppHandle<R>) {
     };
     state.native.hyper(false);
     let mut hyper = lock(&state.hyper);
-    if hyper.settings.applied && remap(false).is_ok() {
-        hyper.settings.applied = false;
-        if let Some(folder) = &hyper.folder {
-            let _ = hyper.settings.save(folder);
-        }
+    let next = released(&hyper.settings, remap);
+    if next != hyper.settings
+        && let Some(folder) = &hyper.folder
+    {
+        let _ = next.save(folder);
     }
+    hyper.settings = next;
 }
 
 pub fn status<R: Runtime>(app: &AppHandle<R>) -> HyperStatus {
@@ -252,6 +310,100 @@ mod tests {
         assert_eq!(Settings::load(folder.path()), on);
         fs::write(folder.path().join(SETTINGS_FILE), b"not json").unwrap();
         assert!(!Settings::load(folder.path()).enabled);
+    }
+
+    fn on(enabled: bool, applied: bool) -> Settings {
+        Settings { enabled, applied }
+    }
+
+    fn never(_: bool) -> Result<(), String> {
+        panic!("no remap was needed");
+    }
+
+    #[test]
+    fn turning_it_on_remaps_once_capture_works() {
+        let mut calls = Vec::new();
+        let step = transition(&on(true, false), None, true, true, |remap| {
+            calls.push(remap);
+            Ok(())
+        });
+        assert_eq!(calls, [true]);
+        assert_eq!(step.settings, on(true, true));
+        assert!(step.save && step.emit);
+        // Already applied: nothing more to do.
+        let step = transition(&on(true, true), None, true, true, never);
+        assert_eq!(step.settings, on(true, true));
+        assert!(!step.save && !step.emit);
+    }
+
+    #[test]
+    fn a_missing_permission_leaves_caps_lock_alone_and_keeps_the_choice() {
+        let step = transition(&on(true, false), None, true, false, never);
+        assert_eq!(step.settings, on(true, false));
+        assert!(!step.save && !step.emit);
+    }
+
+    #[test]
+    fn losing_capture_or_turning_it_off_gives_caps_lock_back() {
+        for (settings, capture) in [(on(true, true), false), (on(false, true), true)] {
+            let mut calls = Vec::new();
+            let step = transition(&settings, None, true, capture, |remap| {
+                calls.push(remap);
+                Ok(())
+            });
+            assert_eq!(calls, [false]);
+            assert!(!step.settings.applied);
+            assert_eq!(step.settings.enabled, settings.enabled);
+            assert!(step.save && step.emit);
+        }
+    }
+
+    #[test]
+    fn a_crash_is_undone_at_the_next_start() {
+        // `applied` was left on disk; the choice is off, or this is not a Mac.
+        for supported in [true, false] {
+            let mut calls = Vec::new();
+            let step = transition(&on(false, true), None, supported, true, |remap| {
+                calls.push(remap);
+                Ok(())
+            });
+            assert_eq!(calls, [false]);
+            assert_eq!(step.settings, on(false, false));
+            assert!(step.save);
+        }
+    }
+
+    #[test]
+    fn a_failed_remap_keeps_applied_and_reports_once() {
+        let refuse = |_: bool| Err("macOS refused to remap Caps Lock.".to_string());
+        let step = transition(&on(true, false), None, true, true, refuse);
+        assert_eq!(step.settings, on(true, false));
+        assert_eq!(
+            step.error.as_deref(),
+            Some("macOS refused to remap Caps Lock.")
+        );
+        assert!(!step.save && step.emit);
+        // The same failure again is not announced again.
+        let again = transition(&step.settings, step.error.as_deref(), true, true, refuse);
+        assert_eq!(again.error, step.error);
+        assert!(!again.save && !again.emit);
+        // Turning it off clears the error without a remap.
+        let off = transition(&on(false, false), step.error.as_deref(), true, true, never);
+        assert_eq!(off.error, None);
+        assert!(off.emit);
+        // A failed restore keeps `applied`, so the next start retries it.
+        let stuck = transition(&on(false, true), None, true, true, refuse);
+        assert!(stuck.settings.applied);
+    }
+
+    #[test]
+    fn quitting_clears_applied_only_when_the_remap_is_undone() {
+        assert_eq!(released(&on(true, true), |_| Ok(())), on(true, false));
+        assert_eq!(
+            released(&on(true, true), |_| Err("no".into())),
+            on(true, true)
+        );
+        assert_eq!(released(&on(true, false), never), on(true, false));
     }
 
     #[cfg(not(target_os = "macos"))]

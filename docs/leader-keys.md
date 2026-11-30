@@ -90,7 +90,7 @@ On X11, the core keyboard stream marks events sent with SendEvent but can't iden
 
 ### Caps Lock as Hyper
 
-On macOS Gimbal can take over `Caps Lock`, as Raycast's Hyper Key does. It is off until you turn on **Caps Lock as Hyper on this Mac** in a leader's settings. The choice belongs to this Mac: it is kept in Gimbal's app data folder, not in the configuration, so importing or syncing a configuration never turns it on.
+On macOS Gimbal can take over `Caps Lock`, as Raycast's Hyper Key does. It is off until you turn on **Caps Lock as Hyper on this Mac** in a leader's settings and choose **Done** (or **Add leader**); **Cancel** leaves it as it was. It takes effect straight away, without **Save**. The choice belongs to this Mac: it is kept in Gimbal's app data folder, not in the configuration, so importing or syncing a configuration never turns it on.
 
 While it is on and Gimbal is running:
 
