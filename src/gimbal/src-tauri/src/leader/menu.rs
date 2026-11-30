@@ -138,6 +138,15 @@ pub struct Area {
 }
 
 impl Area {
+    fn scaled(self, by: f64) -> Self {
+        Self {
+            x: self.x * by,
+            y: self.y * by,
+            width: self.width * by,
+            height: self.height * by,
+        }
+    }
+
     fn contains(&self, x: f64, y: f64) -> bool {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
@@ -176,7 +185,11 @@ pub const fn space() -> Space {
 /// its scale, and whether it is the main screen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Display {
+    /// The work area, without the menu bar, Dock or taskbar.
     pub area: Area,
+    /// The whole screen, which the pointer is matched against: a pointer
+    /// over the menu bar or the Dock is still on this screen.
+    pub bounds: Area,
     pub scale: f64,
     pub main: bool,
 }
@@ -185,8 +198,10 @@ pub struct Display {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
     pub pointer: Option<(f64, f64)>,
-    /// Each screen's area and the scale its margin uses in this space.
+    /// Each screen's work area and the scale its margin uses in this space.
     pub screens: Vec<(Area, f64)>,
+    /// Each screen's whole bounds in this space.
+    pub bounds: Vec<Area>,
     pub main: Option<usize>,
     pub under_pointer: Option<usize>,
 }
@@ -208,24 +223,23 @@ pub fn layout(space: Space, pointer: Option<(f64, f64)>, displays: &[Display]) -
             pointer.map(|(x, y)| (x / main_scale, y / main_scale)),
             displays
                 .iter()
-                .map(|display| {
-                    let scale = display.scale;
-                    let area = Area {
-                        x: display.area.x / scale,
-                        y: display.area.y / scale,
-                        width: display.area.width / scale,
-                        height: display.area.height / scale,
-                    };
-                    (area, 1.0)
-                })
+                .map(|display| (display.area.scaled(1.0 / display.scale), 1.0))
                 .collect(),
         ),
     };
+    let bounds: Vec<Area> = displays
+        .iter()
+        .map(|display| match space {
+            Space::Physical => display.bounds,
+            Space::Logical => display.bounds.scaled(1.0 / display.scale),
+        })
+        .collect();
     let under_pointer =
-        pointer.and_then(|(x, y)| screens.iter().position(|(area, _)| area.contains(x, y)));
+        pointer.and_then(|(x, y)| bounds.iter().position(|area| area.contains(x, y)));
     Layout {
         pointer,
         screens,
+        bounds,
         main,
         under_pointer,
     }
@@ -243,7 +257,15 @@ pub fn window_size(space: Space, outer: (f64, f64), current: f64, target: f64) -
     }
 }
 
+impl Layout {
+    /// The pointer, when it is on screen `index`, for [`position`].
+    pub fn pointer_on(&self, index: usize) -> Option<(f64, f64)> {
+        self.pointer.filter(|_| self.under_pointer == Some(index))
+    }
+}
+
 /// The window's top-left corner for `place` on `screen`, kept inside it.
+/// `pointer` is given only when it is on that screen.
 /// `scale` turns the logical margin into physical pixels.
 pub fn position(
     place: Place,
@@ -270,7 +292,7 @@ pub fn position(
         Place::BottomLeft => (left, bottom),
         Place::Bottom => (centre_x, bottom),
         Place::BottomRight => (right, bottom),
-        Place::Pointer => match pointer.filter(|&(px, py)| screen.contains(px, py)) {
+        Place::Pointer => match pointer {
             Some((px, py)) => (px - width / 2.0, py - height / 2.0),
             // The pointer is on another screen: its centre is the nearest
             // honest place.
@@ -423,7 +445,14 @@ pub fn place<R: Runtime>(app: &AppHandle<R>, overlay: &WebviewWindow<R>) {
         .iter()
         .map(|monitor| {
             let work = monitor.work_area();
+            let (at, size) = (monitor.position(), monitor.size());
             Display {
+                bounds: Area {
+                    x: f64::from(at.x),
+                    y: f64::from(at.y),
+                    width: f64::from(size.width),
+                    height: f64::from(size.height),
+                },
                 area: Area {
                     x: f64::from(work.position.x),
                     y: f64::from(work.position.y),
@@ -454,7 +483,13 @@ pub fn place<R: Runtime>(app: &AppHandle<R>, overlay: &WebviewWindow<R>) {
         scale,
         margin_scale,
     );
-    let (x, y) = position(settings.place, screen, size, layout.pointer, margin_scale);
+    let (x, y) = position(
+        settings.place,
+        screen,
+        size,
+        layout.pointer_on(index),
+        margin_scale,
+    );
     let _ = match space {
         Space::Physical => overlay.set_position(PhysicalPosition::new(x as i32, y as i32)),
         Space::Logical => overlay.set_position(LogicalPosition::new(x, y)),
@@ -571,11 +606,6 @@ mod tests {
             position(Place::Pointer, SCREEN, MENU, Some((1910.0, 5.0)), 1.0),
             (1400.0, 0.0)
         );
-        // A pointer on another screen centres the menu on this one.
-        assert_eq!(
-            position(Place::Pointer, SCREEN, MENU, Some((3000.0, 500.0)), 1.0),
-            (700.0, 360.0)
-        );
         assert_eq!(
             position(Place::Pointer, SCREEN, MENU, None, 1.0),
             (700.0, 360.0)
@@ -611,16 +641,63 @@ mod tests {
     }
 
     fn display(x: f64, y: f64, width: f64, height: f64, scale: f64, main: bool) -> Display {
+        let area = Area {
+            x,
+            y,
+            width,
+            height,
+        };
         Display {
-            area: Area {
-                x,
-                y,
-                width,
-                height,
-            },
+            area,
+            bounds: area,
             scale,
             main,
         }
+    }
+
+    #[test]
+    fn a_pointer_over_the_menu_bar_or_dock_opens_the_menu_beside_it() {
+        // A 2x Mac screen of 2056x1329 points with a 38-point menu bar and a
+        // 60-point Dock: the work area leaves both out.
+        let mac = Display {
+            area: Area {
+                x: 0.0,
+                y: 76.0,
+                width: 4112.0,
+                height: 2462.0,
+            },
+            bounds: Area {
+                x: 0.0,
+                y: 0.0,
+                width: 4112.0,
+                height: 2658.0,
+            },
+            scale: 2.0,
+            main: true,
+        };
+        let menu_bar = layout(Space::Logical, Some((2000.0, 60.0)), &[mac]);
+        assert_eq!(menu_bar.under_pointer, Some(0));
+        let (area, scale) = menu_bar.screens[0];
+        // Centred on the pointer, then pushed down below the menu bar.
+        assert_eq!(
+            position(Place::Pointer, area, MENU, menu_bar.pointer_on(0), scale),
+            (740.0, 38.0)
+        );
+        let corner = layout(Space::Logical, Some((20.0, 20.0)), &[mac]);
+        assert_eq!(
+            position(Place::Pointer, area, MENU, corner.pointer_on(0), scale),
+            (0.0, 38.0)
+        );
+        // Over the Dock: pushed up above it.
+        let dock = layout(Space::Logical, Some((2000.0, 2620.0)), &[mac]);
+        assert_eq!(dock.under_pointer, Some(0));
+        assert_eq!(
+            position(Place::Pointer, area, MENU, dock.pointer_on(0), scale),
+            (740.0, 38.0 + 1231.0 - 360.0)
+        );
+        // A pointer on no screen at all centres the menu.
+        let nowhere = layout(Space::Logical, Some((-500.0, 0.0)), &[mac]);
+        assert_eq!(nowhere.pointer_on(0), None);
     }
 
     #[test]
@@ -650,7 +727,7 @@ mod tests {
         // At the pointer, on the external screen, in points.
         let (area, scale) = on_external.screens[1];
         assert_eq!(
-            position(Place::Pointer, area, MENU, on_external.pointer, scale),
+            position(Place::Pointer, area, MENU, on_external.pointer_on(1), scale),
             (1740.0, 20.0)
         );
         // The main screen's top right, in points.
