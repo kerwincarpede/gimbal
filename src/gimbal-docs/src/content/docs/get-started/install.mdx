@@ -1,0 +1,98 @@
+---
+title: Install
+description: Install Gimbal with one command on macOS or Linux, or download the installer for Windows, macOS or Linux.
+sidebar:
+  order: 1
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+## macOS and Linux: one command
+
+Paste this into Terminal:
+
+```sh
+curl -fsSL https://kerwincarpede.github.io/gimbal/install.sh | sh
+```
+
+It downloads the latest Gimbal for your computer, installs it and opens it:
+
+- **macOS:** Gimbal goes into **Applications**, ready to open without the "Apple could not verify" prompt. Gimbal runs on Macs with Apple silicon (M1 or later).
+- **Linux:** the `.deb` (Debian, Ubuntu) or `.rpm` (Fedora, openSUSE) is installed with your package manager, which asks for your password. On other distributions, the AppImage goes into `~/.local/bin` and Gimbal appears in your app menu.
+
+Run the same command again any time to reinstall the latest version. Prefer to read it first? [View install.sh](/gimbal/install.sh).
+
+## Or download an installer
+
+Download the installer for your computer from the **[latest release](https://github.com/kerwincarpede/gimbal/releases/latest)** (scroll down to **Assets**). On Windows, this is the way to install.
+
+| Your computer | Download | |
+| --- | --- | --- |
+| **Windows** 10 or 11 | `Gimbal_<version>_x64-setup.exe` | Recommended. The `.msi` works too. |
+| **macOS** on Apple silicon (M1 or later) | `Gimbal_<version>_aarch64.dmg` | Intel Macs are not supported. |
+| **Linux**: Ubuntu, Debian, Mint, Pop!_OS | `Gimbal_<version>_amd64.deb` | On arm64: `Gimbal_<version>_arm64.deb` |
+| **Linux**: Fedora, openSUSE, RHEL | `Gimbal-<version>-1.x86_64.rpm` | On arm64: `Gimbal-<version>-1.aarch64.rpm` |
+| **Linux**: anything else | `Gimbal_<version>_amd64.AppImage` | Runs without installing. On arm64: `Gimbal_<version>_aarch64.AppImage` |
+
+Not sure which Linux build you need? Run `uname -m` in a terminal: `x86_64` takes the `amd64`/`x86_64` files, `aarch64` the `arm64`/`aarch64` ones.
+
+:::note
+Gimbal isn't signed with a paid developer certificate, so Windows and macOS warn you the first time you open a downloaded installer. That's expected. The steps below get you past it.
+:::
+
+<Tabs syncKey="os">
+<TabItem label="Windows" icon="seti:windows">
+
+1. Double-click `Gimbal_<version>_x64-setup.exe`.
+2. If Windows shows **Windows protected your PC**, click **More info**, then **Run anyway**.
+3. Follow the installer, then open Gimbal from the Start menu.
+
+</TabItem>
+<TabItem label="macOS" icon="apple">
+
+1. Open the `.dmg` and drag **Gimbal** into **Applications**.
+2. Open Gimbal from Applications. When macOS says it could not verify Gimbal, click **Done**.
+3. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Gimbal. Confirm, and Gimbal opens.
+
+   *Comfortable with Terminal?* This does the same thing in one line:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/Gimbal.app
+   ```
+
+4. Gimbal opens on its first-run setup, which walks you through the **Accessibility** and **Input Monitoring** permissions, your main leader and your first workspace. **Skip setup** is always there, and **Settings → Permissions** opens the permissions later.
+
+</TabItem>
+<TabItem label="Linux" icon="linux">
+
+**Debian / Ubuntu:**
+
+```sh
+sudo apt install ./Gimbal_*.deb
+```
+
+**Fedora / openSUSE:**
+
+```sh
+sudo dnf install ./Gimbal-*.rpm      # or: sudo zypper install ./Gimbal-*.rpm
+```
+
+**AppImage:**
+
+```sh
+chmod +x Gimbal_*.AppImage
+./Gimbal_*.AppImage
+```
+
+Then open **Gimbal** from your app menu.
+
+:::tip
+Closing the window keeps Gimbal running in the system tray. On GNOME, the tray needs the *AppIndicator and KStatusNotifierItem Support* extension. Ubuntu includes it already; on Fedora, install `gnome-shell-extension-appindicator`. Without a tray, open Gimbal again to bring the window back.
+:::
+
+</TabItem>
+</Tabs>
+
+## Updates
+
+Gimbal checks for a new Stable release when it starts and asks before installing it.

@@ -7,11 +7,13 @@ name: Release
 # and built once, and those builds are the release. To force a bump instead:
 # Actions → Release → Run workflow, or
 #   gh workflow run release.yml -f bump=minor
-# A push that changes only docs (docs/ or Markdown) is not released.
+# A push that changes only docs (the site in src/gimbal-docs/, docs/ or
+# Markdown) is not released.
 on:
   push:
     branches: [main]
     paths-ignore:
+      - src/gimbal-docs/**
       - docs/**
       - '**/*.md'
   workflow_dispatch:
@@ -97,7 +99,13 @@ jobs:
 
           ## Install
 
-          Download the installer for your platform from **Assets** below:
+          **macOS (Apple silicon) and Linux:** install the latest Stable release and open it with one command:
+
+          ```sh
+          curl -fsSL https://kerwincarpede.github.io/gimbal/install.sh | sh
+          ```
+
+          Or download the installer for your platform from **Assets** below:
 
           | Platform | Installer |
           | --- | --- |
@@ -111,6 +119,8 @@ jobs:
           **Windows:** when SmartScreen says it protected your PC, choose **More info**, then **Run anyway**.
 
           **macOS:** open the `.dmg`, drag Gimbal to Applications and open it. When macOS says it cannot verify the app, choose **Done**, then go to **System Settings → Privacy & Security** and click **Open Anyway**. Alternatively run `xattr -dr com.apple.quarantine /Applications/Gimbal.app` once.
+
+          Every way to install, step by step: https://kerwincarpede.github.io/gimbal/get-started/install/
           BODY
           )
 

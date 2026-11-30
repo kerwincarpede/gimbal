@@ -11,6 +11,7 @@ Gimbal is built with Rust and [Tauri 2](https://tauri.app/), with a React + Type
 | `src/gimbal/src/` | Frontend: React + TypeScript + Vite. `app/` holds what the window shares, such as the typed commands in `api.ts` |
 | `src/gimbal/src-tauri/` | Backend: Rust |
 | `src/gimbal/src-tauri/icons/` | App icons, generated from `icons/source/app-icon.svg` (see the README there) |
+| `src/gimbal-docs/` | The docs site: [Starlight](https://starlight.astro.build/), published at <https://kerwincarpede.github.io/gimbal/>, with the one-line installer in `public/install.sh` |
 | `AGENTS.md` | The rules every change follows, and which standard to read for which task |
 | `docs/standards/` | The Rust, frontend, writing and PR standards |
 
@@ -132,7 +133,7 @@ On Windows, Tauri embeds the Common Controls 6 manifest only in the app, so the 
 
 ## CI
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every pull request except those that change only `docs/` or Markdown, and never publishes anything. Release builds call it through `workflow_call` with a `version` and a draft `release_id` (see [Releases](#releases)); those builds are main's CI.
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every pull request except those that change only the docs site in `src/gimbal-docs/`, `docs/` or Markdown, and never publishes anything. Release builds call it through `workflow_call` with a `version` and a draft `release_id` (see [Releases](#releases)); those builds are main's CI.
 
 | Job | Runs on | What it does |
 | --- | --- | --- |
@@ -160,6 +161,31 @@ To force packaging for any branch, open **Actions → CI → Run workflow** on G
 ```sh
 gh workflow run ci.yml --ref my-branch -f package=true
 ```
+
+## Docs site
+
+The site in `src/gimbal-docs/` is built with [Starlight](https://starlight.astro.build/) and served from GitHub Pages at <https://kerwincarpede.github.io/gimbal/>, so every link inside it starts with the `/gimbal` base. It has a splash home page (`src/content/docs/index.mdx`) and the Install page (`src/content/docs/get-started/install.mdx`). It is a workspace of the root `package.json`, so its dependencies are in the one lockfile. To preview it, from the repository root:
+
+```sh
+npm ci
+cd src/gimbal-docs
+npm run dev     # or: npm run build, into dist/
+```
+
+[`.github/workflows/docs.yml`](../.github/workflows/docs.yml) builds the site on pull requests that change it or the lockfile, and deploys it to GitHub Pages when such a change reaches `main`. Pages uses **GitHub Actions** as its source (`gh api -X POST repos/kerwincarpede/gimbal/pages -f build_type=workflow`). `ci.yml` and `release.yml` skip changes that touch only the site, so a docs change is never released.
+
+### One-line installer
+
+`src/gimbal-docs/public/install.sh` is served at <https://kerwincarpede.github.io/gimbal/install.sh>, for `curl -fsSL https://kerwincarpede.github.io/gimbal/install.sh | sh`. It is POSIX `sh`, wrapped in `main()` so a download cut short runs nothing. It reads `latest.json` from the latest (Stable) release, the manifest the updater uses, and installs the package for the machine from it:
+
+| Platform | What it installs |
+| --- | --- |
+| macOS (Apple silicon only) | The `darwin-aarch64-app` `.app.tar.gz`, unpacked into `/Applications` without the quarantine flag, so Gatekeeper does not ask. An Intel Mac is refused. |
+| Linux with `apt` | The `.deb`, through `sudo` unless run as root |
+| Linux with `dnf` or `zypper` | The `.rpm`, through `sudo` unless run as root |
+| Any other Linux | The AppImage in `~/.local/bin`, with an app menu entry and icon |
+
+It then opens Gimbal. It needs `curl`, `tar`, and `jq` or `python3`. [`.github/workflows/install.yml`](../.github/workflows/install.yml) runs ShellCheck on it and installs the latest release with it on macOS, Ubuntu (`.deb`), Fedora (`.rpm`) and Arch Linux (AppImage), for pull requests that change it or that workflow.
 
 ## Releases
 
