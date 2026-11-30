@@ -39,7 +39,66 @@ html.overlay-window, html.overlay-window body, html.overlay-window #root { backg
 .ty-launch { --tc: var(--ty-launch); }
 .ty-rearrange { --tc: var(--ty-rearrange); }
 .ty-menu { --tc: var(--ty-menu); }
+
+/* Key grid: keycaps where they sit on the keyboard, over faint outlines of
+   the rest. Lively ripples them in from the middle of the keyboard. */
+.ov.s-keyGrid { padding: 12px 18px 18px; }
+.ov.s-keyGrid .ov-head { padding: 0 2px 10px; border-bottom: 0; }
+.ov.s-keyGrid .ov-fb { padding: 0 2px 8px; }
+.ov.s-keyGrid .ov-wait { flex: none; padding: 0 2px 8px; }
+.ov-garea { position: relative; width: 588px; flex: none; margin: auto 0; }
+.ov-ghost { position: absolute; width: 50px; height: 50px; box-sizing: border-box; padding: 7px 0 0 8px; border: 1px dashed var(--line-2); border-radius: 10px; font: 500 11px/1 var(--mono); color: var(--ink-3); opacity: 0.6; }
+.ov-grid { list-style: none; margin: 0; padding: 0; }
+.ov-grid li { position: absolute; width: 50px; height: 50px; }
+.ov-gk { position: relative; width: 100%; height: 100%; padding: 0; border-radius: 10px; text-align: left; color: var(--ink); border: 1px solid color-mix(in oklab, var(--tc, var(--ink-3)) 45%, var(--key-line)); background: color-mix(in oklab, var(--tc, var(--ink-3)) 20%, var(--key-top)); box-shadow: 0 3px 0 color-mix(in oklab, var(--tc, var(--ink-3)) 45%, var(--key-edge)), 0 6px 10px -6px var(--key-shade); transition: transform var(--d1) var(--ease), box-shadow var(--d1) var(--ease); }
+.ov-gk:hover { transform: translateY(-2px) scale(1.04); }
+.ov-gk b { position: absolute; top: 6px; left: 8px; font: 600 13px/1 var(--mono); }
+.ov-gk i { position: absolute; top: 5px; right: 7px; font-style: normal; font-size: 10px; font-weight: 700; color: var(--tc); }
+.ov-gk span { position: absolute; left: 6px; right: 4px; bottom: 6px; font-size: 9.5px; font-weight: 600; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-gk.fire { transform: translateY(3px); box-shadow: 0 0 0 var(--key-edge); }
+.ov.m-lively .ov-grid li { animation: keyIn 420ms var(--snap) both; animation-delay: calc(var(--i) * 28ms + 70ms); }
+
+/* Dock: a strip of labelled keycaps. Lively raises it and cascades its keys in. */
+.ov.s-dock { flex-direction: row; align-items: center; gap: 4px; padding: 8px 12px; }
+.ov-dcrumb { display: flex; align-items: center; gap: 8px; flex: none; max-width: 160px; height: 52px; padding: 0 12px 0 6px; border-right: 1px solid var(--line); font-size: 13px; }
+.ov.s-dock .ov-wait { flex: 1; padding: 0 12px; }
+.ov-dock { list-style: none; margin: 0; padding: 0; flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.ov-dock .ov-wait { padding: 0 8px; }
+.ov-dk { width: 66px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 5px 0 3px; border: 0; border-radius: calc(var(--ov-radius) * 0.6); background: transparent; transition: background var(--d1) var(--ease), transform var(--d2) var(--snap); }
+.ov-dk:hover { background: var(--sunk); transform: translateY(-4px); }
+.ov-dk .kc { min-width: 38px; height: 34px; font-size: 14px; border-radius: 9px; border-color: color-mix(in oklab, var(--tc, var(--ink-3)) 45%, var(--key-line)); background: color-mix(in oklab, var(--tc, var(--ink-3)) 18%, var(--key-top)); }
+.ov-dk span { max-width: 62px; font-size: 11px; font-weight: 500; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-dk.fire .kc, .ov-rk.fire .kc { transform: translateY(3px); box-shadow: 0 0 0 var(--key-edge); }
+.ov-desc { display: flex; align-items: center; flex: none; max-width: 200px; height: 52px; padding-left: 10px; border-left: 1px solid var(--line); }
+.ov.s-dock .ov-fb { padding: 0; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.ov.m-lively.s-dock { animation: dockIn 360ms var(--snap); }
+.ov.m-lively .ov-dock li { animation: keyIn 420ms var(--snap) both; animation-delay: calc(var(--i) * 28ms + 70ms); --iy: 16px; }
+
+/* Ring: keys around a hub. Lively spins it open and the keys fly out from the centre. */
+.ov.glass.s-ring { border-radius: 50%; }
+.ov-hub { position: absolute; left: 50%; top: 50%; width: 112px; height: 112px; transform: translate(-50%, -50%); box-sizing: border-box; padding: 10px; border-radius: 50%; border: 1px solid var(--line); background: rgb(var(--ov-tint) / 0.5); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; text-align: center; }
+.ov-hub .ov-crumbs { flex: none; max-width: 100%; font-size: 12px; }
+.ov-hub .ov-crumbs span:not(:last-child) { display: none; }
+.ov-hub .ov-crumbs i { display: none; }
+.ov-hub small { font-size: 10.5px; color: var(--ink-3); }
+.ov-hub .ov-fb { padding: 0; font-size: 10.5px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.ov-ring { list-style: none; margin: 0; padding: 0; }
+.ov-ring li { position: absolute; width: 72px; margin: -30px 0 0 -36px; }
+.ov-rk { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 4px 0; border: 0; border-radius: 12px; background: transparent; transition: background var(--d1), transform var(--d2) var(--snap); }
+.ov-rk:hover { background: var(--sunk); transform: scale(1.08); }
+.ov-rk .kc { min-width: 36px; height: 34px; font-size: 13.5px; border-radius: 50%; border-color: color-mix(in oklab, var(--tc, var(--ink-3)) 50%, var(--key-line)); background: color-mix(in oklab, var(--tc, var(--ink-3)) 20%, var(--key-top)); }
+.ov-rk span { max-width: 70px; font-size: 10.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov.m-lively.s-ring { animation: ringIn 520ms var(--snap); }
+.ov.m-lively .ov-ring li { animation: keyIn 420ms var(--snap) both; animation-delay: calc(var(--i) * 28ms + 70ms); }
+
+/* Calm fades each style's keys in; Off leaves them still. */
+.ov.m-calm .ov-grid li, .ov.m-calm .ov-dock li, .ov.m-calm .ov-ring li { animation: ovFade var(--d2) var(--ease) both; animation-delay: calc(var(--i) * 10ms); }
+.ov.m-off .ov-gk, .ov.m-off .ov-dk, .ov.m-off .ov-rk { transition: none; }
+@keyframes keyIn { from { opacity: 0; transform: translate(var(--ix, 0px), var(--iy, 10px)) scale(0.86); } }
+@keyframes dockIn { from { opacity: 0; transform: translateY(18px) scale(0.96); } }
+@keyframes ringIn { from { opacity: 0; transform: rotate(-28deg) scale(0.55); } }
+
 @media (prefers-reduced-motion: reduce) {
-  .ov.m-lively, .ov.m-lively .ov-list li { animation: none; }
-  .ov-list button { transition: none; }
+  .ov.m-lively, .ov.m-lively .ov-list li, .ov.m-lively .ov-grid li, .ov.m-lively .ov-dock li, .ov.m-lively .ov-ring li { animation: none; }
+  .ov-list button, .ov-gk, .ov-dk, .ov-rk { transition: none; }
 }

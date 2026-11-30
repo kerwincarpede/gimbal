@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { unavailableTargets, type Platform } from "../runtime/types";
 import { mockCommands, type CommandHandlers } from "../test/mockCommands";
 import { ACTIVATE_EVENT, ERROR_EVENT } from "./api";
-import type { MenuSettings } from "./menuSettings";
+import { DEFAULT_MENU_SETTINGS, type MenuSettings, type MenuStyle } from "./menuSettings";
 import Overlay from "./Overlay";
 import type { HelpMode, Leader, MenuItem } from "./types";
 
@@ -282,7 +282,7 @@ describe("Overlay", () => {
   });
 
   describe("glass", () => {
-    const glass = (changes: Partial<MenuSettings>): MenuSettings => ({ place: "center", screen: "pointer", seeThrough: 30, roundness: 16, motion: "lively", ...changes });
+    const glass = (changes: Partial<MenuSettings>): MenuSettings => ({ style: "glassList", place: "center", screen: "pointer", seeThrough: 30, roundness: 16, motion: "lively", ...changes });
 
     it("is as round and see-through as the settings say", () => {
       const { menu } = open(leaderWith("delayed"), { settings: glass({ roundness: 22, seeThrough: 60 }) });
@@ -317,6 +317,97 @@ describe("Overlay", () => {
       } finally {
         vi.unstubAllGlobals();
       }
+    });
+  });
+
+  describe("styles", () => {
+    const styled = (style: MenuStyle, motion: MenuSettings["motion"] = "lively"): MenuSettings => ({ ...DEFAULT_MENU_SETTINGS, style, motion });
+    const fkey: MenuItem = { type: "workspace", key: "F5", label: "Restore", profileId: "desk", mode: "restore" };
+
+    it("opens as a glass list until changed", () => {
+      const { menu } = open(leaderWith("always"));
+      expect(menu).toHaveAttribute("data-style", "glassList");
+      expect(menu).toHaveClass("s-glassList");
+      expect(screen.getByText("options")).toBeInTheDocument();
+    });
+
+    it("puts Key grid keycaps where they sit on the keyboard and ripples them from the middle", () => {
+      const { menu, press, requests } = open(leaderWith("always", { items: [slack, tools, fkey] }), { settings: styled("keyGrid") });
+      expect(menu).toHaveClass("s-keyGrid", "m-lively");
+      const options = screen.getByRole("list", { name: "Options" });
+      const s = within(options).getByRole("button", { name: "s, Slack" }).closest("li") as HTMLElement;
+      expect(s.style.left).toBe("98px");
+      expect(s.style.top).toBe("112px");
+      expect(s.style.getPropertyValue("--i")).toBe("4");
+      // A key with no place on the keyboard goes in the row below.
+      const f5 = within(options).getByRole("button", { name: "F5, Restore" }).closest("li") as HTMLElement;
+      expect([f5.style.left, f5.style.top]).toEqual(["0px", "224px"]);
+      expect(within(options).getByRole("button", { name: "m, Tools" })).toHaveTextContent("▸");
+      // The keyboard's other keys show as outlines.
+      expect(menu.querySelectorAll(".ov-ghost")).toHaveLength(36);
+      fireEvent.click(within(options).getByRole("button", { name: "m, Tools" }));
+      expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Tools");
+      press("Escape");
+      expect(requests()).toContainEqual({ kind: "dismiss" });
+    });
+
+    it("waits for a key in Key grid until hints show", () => {
+      open(leaderWith("delayed"), { settings: styled("keyGrid") });
+      expect(screen.getByText(/Press a key, or/)).toBeInTheDocument();
+      expect(screen.queryByRole("list", { name: "Options" })).not.toBeInTheDocument();
+    });
+
+    it("lines Dock keycaps up in order, cascading in", async () => {
+      const { menu, press, requests } = open(leaderWith("always"), { settings: styled("dock") });
+      expect(menu).toHaveClass("s-dock");
+      const keys = within(screen.getByRole("list", { name: "Options" })).getAllByRole("button");
+      expect(keys.map((key) => key.getAttribute("aria-label"))).toEqual(["s, Slack", "m, Tools"]);
+      expect(keys[1].closest("li")?.style.getPropertyValue("--i")).toBe("1");
+      expect(keys[1]).toHaveTextContent("Tools ▸");
+      expect(menu.querySelector(".ov-desc")).toHaveTextContent("esc");
+      press("x");
+      expect(within(menu.querySelector(".ov-desc") as HTMLElement).getByRole("status")).toHaveTextContent("Nothing on x");
+      fireEvent.click(within(screen.getByRole("list", { name: "Options" })).getByRole("button", { name: "s, Slack" }));
+      expect(within(screen.getByRole("list", { name: "Options" })).getByRole("button", { name: "s, Slack" })).toHaveClass("fire");
+      await act(async () => vi.advanceTimersByTime(200));
+      expect(requests()).toContainEqual({ kind: "run", leaderId: "main", keys: ["s"] });
+    });
+
+    it("says an empty Dock menu has nothing in it", () => {
+      open(leaderWith("always", { items: [] }), { settings: styled("dock") });
+      expect(screen.getByText("Nothing in this menu yet.")).toBeInTheDocument();
+    });
+
+    it("sets Ring keys around the hub, flying out from the centre", () => {
+      const four: MenuItem[] = ["a", "b", "c", "d"].map((key) => ({ type: "workspace", key, label: key.toUpperCase(), profileId: key, mode: "activate" }));
+      const { menu, press } = open(leaderWith("always", { items: [...four, tools] }), { settings: styled("ring") });
+      expect(menu).toHaveClass("s-ring");
+      const at = (name: string) => within(screen.getByRole("list", { name: "Options" })).getByRole("button", { name }).closest("li") as HTMLElement;
+      expect(at("a, A").style.left).toBe("calc(50% + 0px)");
+      expect(at("a, A").style.top).toBe("calc(50% - 124px)");
+      expect(at("a, A").style.getPropertyValue("--iy")).toBe("124px");
+      expect(at("a, A").style.getPropertyValue("--i")).toBe("0");
+      expect(screen.getByText("esc to close")).toBeInTheDocument();
+      press("m");
+      expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Tools");
+      expect(screen.getByText("⌫ back")).toBeInTheDocument();
+      press("x");
+      expect(screen.getByRole("status")).toHaveTextContent("Nothing on x");
+      expect(screen.queryByText("⌫ back")).not.toBeInTheDocument();
+    });
+
+    it("waits for a key in the Ring's hub, and says when a menu is empty", () => {
+      open(leaderWith("delayed"), { settings: styled("ring") });
+      expect(screen.getByText(/Press a key, or/)).toBeInTheDocument();
+      open(leaderWith("always", { name: "Empty", items: [] }), { settings: styled("ring") });
+      expect(screen.getByText("Nothing in this menu yet.")).toBeInTheDocument();
+    });
+
+    it.each<MenuStyle>(["keyGrid", "dock", "ring"])("moves calmly or not at all in %s", (style) => {
+      const { menu } = open(leaderWith("always", { name: style }), { settings: styled(style, "calm") });
+      expect(menu).toHaveClass("m-calm");
+      const other = open(leaderWith("always", { name: `${style} off` }), { settings: styled(style, "off") });
+      expect(other.menu).toHaveClass("m-off", `s-${style}`);
     });
   });
 });

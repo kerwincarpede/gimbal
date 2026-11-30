@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, Runtime, WebviewWindow,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, Runtime,
+    WebviewWindow,
 };
 
 use super::{LeaderState, lock};
@@ -46,6 +47,44 @@ pub enum Place {
     Pointer,
 }
 
+/// How the menu lays out its keys. Mirrored by `MenuStyle` in
+/// `src/leader/menuSettings.ts`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Style {
+    /// A panel listing a row for each key.
+    #[default]
+    GlassList,
+    /// Keycaps at their places on the keyboard.
+    KeyGrid,
+    /// A strip of labelled keycaps.
+    Dock,
+    /// Keys around a hub.
+    Ring,
+}
+
+impl Style {
+    /// The window's size for this style, in logical points. Each style's
+    /// panel fills its window; the sizes match `.s-*` in `src/leader/overlay.css`.
+    pub const fn size(self) -> (f64, f64) {
+        match self {
+            Self::GlassList => (520.0, 360.0),
+            Self::KeyGrid => (626.0, 346.0),
+            Self::Dock => (760.0, 84.0),
+            Self::Ring => (340.0, 340.0),
+        }
+    }
+
+    /// The glass's corner radius in logical points: the ring is a circle,
+    /// half its width; the others follow the roundness setting.
+    pub const fn corner(self, roundness: u8) -> u8 {
+        match self {
+            Self::Ring => 170,
+            _ => roundness,
+        }
+    }
+}
+
 /// Which screen the menu opens on. Mirrored by `MenuScreen` in
 /// `src/leader/menuSettings.ts`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +114,7 @@ pub enum Motion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MenuSettings {
+    pub style: Style,
     pub place: Place,
     pub screen: Screen,
     /// How much shows through the glass, as a percentage.
@@ -87,6 +127,7 @@ pub struct MenuSettings {
 impl Default for MenuSettings {
     fn default() -> Self {
         Self {
+            style: Style::GlassList,
             place: Place::Center,
             screen: Screen::Pointer,
             see_through: 30,
@@ -257,6 +298,16 @@ pub fn window_size(space: Space, outer: (f64, f64), current: f64, target: f64) -
     }
 }
 
+/// The style's window size on the target screen, in `space`'s pixels, no
+/// larger than `screen` so the whole menu stays on it.
+pub fn style_size(space: Space, style: Style, target: f64, screen: Area) -> (f64, f64) {
+    let (width, height) = window_size(space, style.size(), 1.0, target);
+    (
+        width.min(screen.width).round(),
+        height.min(screen.height).round(),
+    )
+}
+
 impl Layout {
     /// The pointer, when it is on screen `index`, for [`position`].
     pub fn pointer_on(&self, index: usize) -> Option<(f64, f64)> {
@@ -359,8 +410,8 @@ pub fn set<R: Runtime>(app: &AppHandle<R>, next: MenuSettings) -> Result<MenuSet
         next.save(folder)?;
     }
     let previous = std::mem::replace(&mut menu.settings, next);
-    if previous.roundness != next.roundness {
-        // Reads the stored roundness when it runs, so the last save wins.
+    if previous.style.corner(previous.roundness) != next.style.corner(next.roundness) {
+        // Reads the stored settings when it runs, so the last save wins.
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || glaze(&handle));
     }
@@ -369,14 +420,15 @@ pub fn set<R: Runtime>(app: &AppHandle<R>, next: MenuSettings) -> Result<MenuSet
 }
 
 /// Puts native frosted glass behind the overlay's transparent page, rounded
-/// to the stored roundness: macOS vibrancy, and Windows acrylic clipped to a
+/// to the stored style's corner (a circle for the ring): macOS vibrancy, and Windows acrylic clipped to a
 /// rounded window region. Other desktops show the page's own translucent
 /// background.
 fn glaze<R: Runtime>(app: &AppHandle<R>) {
     let Some(overlay) = app.get_webview_window(super::OVERLAY) else {
         return;
     };
-    let roundness = settings(app).roundness;
+    let stored = settings(app);
+    let roundness = stored.style.corner(stored.roundness);
     #[cfg(target_os = "macos")]
     {
         use window_vibrancy::{
@@ -430,14 +482,16 @@ fn clip<R: Runtime>(overlay: &WebviewWindow<R>, roundness: u8) {
     }
 }
 
-/// Moves the overlay to where the settings say, before it is shown. Wayland
-/// sessions leave placement to the compositor.
+/// Sizes the overlay to its style and moves it to where the settings say,
+/// before it is shown. Wayland sessions leave placement to the compositor.
 pub fn place<R: Runtime>(app: &AppHandle<R>, overlay: &WebviewWindow<R>) {
+    let settings = settings(app);
+    let (width, height) = settings.style.size();
     if wayland() {
+        let _ = overlay.set_size(LogicalSize::new(width, height));
         let _ = overlay.center();
         return;
     }
-    let settings = settings(app);
     let main = app.primary_monitor().ok().flatten();
     let displays: Vec<Display> = app
         .available_monitors()
@@ -471,18 +525,20 @@ pub fn place<R: Runtime>(app: &AppHandle<R>, overlay: &WebviewWindow<R>) {
     let layout = layout(space, pointer, &displays);
     let chosen = pick_screen(settings.screen, layout.under_pointer, layout.main)
         .or((!layout.screens.is_empty()).then_some(0));
-    let (Some(index), Ok(size), Ok(scale)) = (chosen, overlay.outer_size(), overlay.scale_factor())
-    else {
+    let Some(index) = chosen else {
+        let _ = overlay.set_size(LogicalSize::new(width, height));
         let _ = overlay.center();
         return;
     };
     let (screen, margin_scale) = layout.screens[index];
-    let size = window_size(
-        space,
-        (f64::from(size.width), f64::from(size.height)),
-        scale,
-        margin_scale,
-    );
+    let size = style_size(space, settings.style, margin_scale, screen);
+    // Set in logical points: Windows keeps a window's logical size when it
+    // moves onto a screen with another scale.
+    let points = match space {
+        Space::Physical => (size.0 / margin_scale, size.1 / margin_scale),
+        Space::Logical => size,
+    };
+    let _ = overlay.set_size(LogicalSize::new(points.0, points.1));
     let (x, y) = position(
         settings.place,
         screen,
@@ -495,7 +551,7 @@ pub fn place<R: Runtime>(app: &AppHandle<R>, overlay: &WebviewWindow<R>) {
         Space::Logical => overlay.set_position(LogicalPosition::new(x, y)),
     };
     #[cfg(target_os = "windows")]
-    clip(overlay, settings.roundness);
+    clip(overlay, settings.style.corner(settings.roundness));
 }
 
 #[cfg(test)]
@@ -513,6 +569,7 @@ mod tests {
     #[test]
     fn the_menu_opens_centred_on_the_pointer_s_screen_by_default() {
         let settings = MenuSettings::default();
+        assert_eq!(settings.style, Style::GlassList);
         assert_eq!(settings.place, Place::Center);
         assert_eq!(settings.screen, Screen::Pointer);
         assert_eq!(settings.motion, Motion::Lively);
@@ -523,6 +580,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         assert_eq!(MenuSettings::load(folder.path()), MenuSettings::default());
         let chosen = MenuSettings {
+            style: Style::Ring,
             place: Place::TopRight,
             screen: Screen::Main,
             see_through: 50,
@@ -545,6 +603,7 @@ mod tests {
         .unwrap();
         let loaded = MenuSettings::load(folder.path());
         assert_eq!(loaded.place, Place::Bottom);
+        assert_eq!(loaded.style, Style::GlassList);
         assert_eq!(loaded.screen, Screen::Pointer);
         assert_eq!(loaded.see_through, MAX_SEE_THROUGH);
         assert_eq!(loaded.roundness, MAX_ROUNDNESS);
@@ -553,14 +612,25 @@ mod tests {
     #[test]
     fn settings_cross_the_bridge_in_camel_case() {
         let value = serde_json::to_value(MenuSettings {
+            style: Style::KeyGrid,
             place: Place::BottomLeft,
             ..MenuSettings::default()
         })
         .unwrap();
         assert_eq!(
             value,
-            serde_json::json!({ "place": "bottomLeft", "screen": "pointer", "seeThrough": 30, "roundness": 16, "motion": "lively" })
+            serde_json::json!({ "style": "keyGrid", "place": "bottomLeft", "screen": "pointer", "seeThrough": 30, "roundness": 16, "motion": "lively" })
         );
+        for (style, name) in [
+            (Style::GlassList, "glassList"),
+            (Style::Dock, "dock"),
+            (Style::Ring, "ring"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(style).unwrap(),
+                serde_json::json!(name)
+            );
+        }
         assert!(
             serde_json::from_value::<MenuSettings>(serde_json::json!({ "place": "nowhere" }))
                 .is_err()
@@ -624,6 +694,61 @@ mod tests {
             position(Place::BottomRight, tiny, MENU, None, 1.0),
             (10.0, 10.0)
         );
+    }
+
+    #[test]
+    fn each_style_has_its_own_window_size() {
+        let at = |style| style_size(Space::Logical, style, 2.0, SCREEN);
+        assert_eq!(at(Style::GlassList), (520.0, 360.0));
+        assert_eq!(at(Style::KeyGrid), (626.0, 346.0));
+        assert_eq!(at(Style::Dock), (760.0, 84.0));
+        assert_eq!(at(Style::Ring), (340.0, 340.0));
+        // Windows sizes in the target screen's physical pixels.
+        assert_eq!(
+            style_size(Space::Physical, Style::Ring, 1.5, SCREEN),
+            (510.0, 510.0)
+        );
+    }
+
+    #[test]
+    fn a_style_wider_than_the_screen_shrinks_to_fit_it() {
+        let narrow = Area {
+            x: 0.0,
+            y: 0.0,
+            width: 600.0,
+            height: 300.0,
+        };
+        let size = style_size(Space::Logical, Style::Dock, 1.0, narrow);
+        assert_eq!(size, (600.0, 84.0));
+        assert_eq!(
+            position(Place::BottomRight, narrow, size, None, 1.0),
+            (0.0, 192.0)
+        );
+        assert_eq!(
+            style_size(Space::Logical, Style::KeyGrid, 1.0, narrow),
+            (600.0, 300.0)
+        );
+    }
+
+    #[test]
+    fn a_style_s_window_keeps_to_its_spot() {
+        let dock = style_size(Space::Logical, Style::Dock, 1.0, SCREEN);
+        assert_eq!(
+            position(Place::Bottom, SCREEN, dock, None, 1.0),
+            (580.0, 972.0)
+        );
+        let ring = style_size(Space::Logical, Style::Ring, 1.0, SCREEN);
+        assert_eq!(
+            position(Place::Pointer, SCREEN, ring, Some((10.0, 10.0)), 1.0),
+            (0.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn the_ring_s_glass_is_a_circle() {
+        assert_eq!(f64::from(Style::Ring.corner(8)), Style::Ring.size().0 / 2.0);
+        assert_eq!(Style::GlassList.corner(8), 8);
+        assert_eq!(Style::Dock.corner(0), 0);
     }
 
     #[test]

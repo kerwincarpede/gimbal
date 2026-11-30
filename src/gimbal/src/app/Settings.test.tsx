@@ -483,7 +483,7 @@ describe("Settings › Leader menu", () => {
         throw new Error(`Unexpected ${request.kind}`);
       },
       leader_request: ({ request }) => {
-        if (request.kind === "menuSettings") return { place: "bottom", screen: "main", seeThrough: 30, roundness: 16, motion: "calm" };
+        if (request.kind === "menuSettings") return { style: "glassList", place: "bottom", screen: "main", seeThrough: 30, roundness: 16, motion: "calm" };
         throw new Error(`Unexpected ${request.kind}`);
       },
     });

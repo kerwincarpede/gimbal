@@ -1,4 +1,9 @@
-/* Settings › Leader menu: a tiny screen with nine spots, and two sliders. */
+/* Settings › Leader menu: four style cards, a tiny screen with nine spots, and two sliders. */
+.mset-styles { display: grid; grid-template-columns: repeat(4, 84px); gap: 6px; }
+.mset-style { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px 7px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); color: var(--ink-2); font-size: 11.5px; font-weight: 500; transition: border-color var(--d1), color var(--d1), background var(--d1); }
+.mset-style svg { width: 60px; height: 33px; }
+.mset-style:hover { border-color: var(--accent); }
+.mset-style[aria-checked="true"] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .mset-place { display: flex; align-items: center; gap: 12px; }
 .mset-spots { display: grid; grid-template-columns: repeat(3, 22px); grid-template-rows: repeat(3, 14px); gap: 4px; padding: 6px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--sunk); }
 .mset-spot { width: 22px; height: 14px; padding: 0; border: 1px solid var(--line-2); border-radius: 4px; background: var(--surface); transition: background var(--d1), border-color var(--d1); }
@@ -10,5 +15,5 @@
 .mset-slider input { width: 160px; accent-color: var(--accent); }
 .mset-slider output { min-width: 44px; text-align: right; font-size: 12px; color: var(--ink-2); }
 @media (prefers-reduced-motion: reduce) {
-  .mset-spot { transition: none; }
+  .mset-spot, .mset-style { transition: none; }
 }
