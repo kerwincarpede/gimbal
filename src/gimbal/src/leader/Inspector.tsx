@@ -192,8 +192,7 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
         <div className="chip-note"><Icon name="info" /><span>Windows running as administrator may ignore keys Gimbal passes back.</span></div>
       )}
       {status?.error && <div className="chip-note warn" role="alert"><Icon name="warn" /><span>{status.error}</span></div>}
-      <hr />
-      <div className="field">
+      <div className="field hints-field">
         <span className="label">Key hints in this menu</span>
         <Segmented<HelpMode>
           label="Key hints in this menu"

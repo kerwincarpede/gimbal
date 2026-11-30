@@ -483,6 +483,16 @@ describe("LeaderPage", () => {
     expect(edits).not.toHaveBeenCalled();
   });
 
+  it("draws no empty divider in the dialogue", () => {
+    show();
+    for (const open of ["Edit leader", "Add leader"]) {
+      fireEvent.click(screen.getAllByRole("button", { name: open })[0]);
+      expect(within(dialog()).queryByRole("separator")).not.toBeInTheDocument();
+      expect(within(dialog()).getByText("Key hints in this menu")).toBeInTheDocument();
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    }
+  });
+
   it("keeps ⌫ in the dialogue from walking the map", () => {
     show({ focus: { leaderId: "main", keys: ["m", "t"] } });
     expect(here()).toHaveTextContent("Tools");
