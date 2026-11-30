@@ -258,6 +258,12 @@ describe("App", () => {
     fireEvent.keyDown(window, { key: "-", ctrlKey: true });
     await waitFor(() => expect(screen.getByRole("slider", { name: "Text size" })).toHaveValue("110"));
     fireEvent.keyDown(window, { key: "0", ctrlKey: true });
+    // A field recording a key press keeps it: the window does not resize.
+    const field = document.createElement("input");
+    document.body.append(field);
+    field.addEventListener("keydown", (event) => event.preventDefault());
+    fireEvent.keyDown(field, { key: "-", ctrlKey: true });
+    field.remove();
     expect(calls.filter((call) => call.cmd === "step_text_scale").map((call) => call.payload)).toEqual([
       { step: "bigger" },
       { step: "smaller" },

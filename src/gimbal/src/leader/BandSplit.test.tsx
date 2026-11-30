@@ -1,7 +1,8 @@
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import type { CSSProperties } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
-import BandSplit, { BAND, clampBand, useBand } from "./BandSplit";
+import { BAND, clampBand, useBand } from "./band";
+import BandSplit from "./BandSplit";
 
 /** A page with the splitter and the band it moves. */
 function Page() {
@@ -86,4 +87,3 @@ describe("BandSplit", () => {
     expect(clampBand(Number.NaN)).toBe(BAND.initial);
   });
 });
-
