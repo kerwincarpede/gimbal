@@ -9,8 +9,8 @@ interface Props {
 }
 
 /**
- * Offers the update found at startup. Not now only closes the prompt; the
- * next launch checks, and asks, again.
+ * Offers the update a check found. Not now closes the prompt; the next
+ * launch, or Check now in Settings, asks again.
  */
 export default function UpdatePrompt({ update, onClose }: Props) {
   const [installing, setInstalling] = useState(false);

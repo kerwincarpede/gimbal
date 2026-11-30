@@ -29,7 +29,7 @@ brew install --cask kerwincarpede/tap/gimbal
 
 Or download the installer for your platform from the [latest release](https://github.com/kerwincarpede/gimbal/releases/latest): `.msi` or `-setup.exe` for Windows, `_aarch64.dmg` for macOS, and `.AppImage`, `.deb` or `.rpm` for Linux. The installers are not signed with a paid certificate, so Windows SmartScreen and macOS Gatekeeper warn on first launch; the Install page shows how to open them.
 
-Installed copies check for a new Stable release at startup and ask before installing it. Every merge to `main` is also published as an Edge pre-release on the [releases page](https://github.com/kerwincarpede/gimbal/releases); install those by hand to try changes early.
+Installed copies check for updates at startup and every six hours, and ask before installing one. Every merge to `main` is also published as an Edge pre-release on the [releases page](https://github.com/kerwincarpede/gimbal/releases); to get those as updates, choose **Edge** under **Update channel** in **Settings → Updates**. The toolbar shows the version you're running and its channel.
 
 ## Development
 

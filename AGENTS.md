@@ -6,7 +6,7 @@ Gimbal is a Tauri 2 desktop app for managing workspaces and profiles on Windows,
 
 - **Every merge to `main` ships.** Nothing lands with a failing check. Merge only what is ready for users.
 - **Three platforms, every time.** Code must build and behave on Windows, macOS and Linux (X11 and Wayland). Platform code sits behind `#[cfg(...)]` with a fallback for the others.
-- **Nothing leaves the computer silently.** Gimbal's only automatic network request is the startup update check, which reads `latest.json` from the latest GitHub release. Beyond that, only an action the user configured and then chose to run may reach the network: a URL handed to the system browser or another app, or a trusted command. No analytics, no telemetry, no cloud account, no background discovery. Any new network request is added to this rule in the same PR.
+- **Nothing leaves the computer silently.** Gimbal's only automatic network requests are update checks, at startup and every six hours: Stable reads `latest.json` from the latest GitHub release; Edge first lists releases from the GitHub releases API (`api.github.com/repos/kerwincarpede/gimbal/releases`), then reads the newest one's `latest.json`. Beyond that, only an action the user configured and then chose to run may reach the network: a URL handed to the system browser or another app, or a trusted command. No analytics, no telemetry, no cloud account, no background discovery. Any new network request is added to this rule in the same PR.
 - **Never touch the signing setup.** Leave the updater key, the macOS certificate and their secrets alone, and never regenerate them. Losing them strands every installed copy. The secrets live in the `release` environment, with backups in `~/.gimbal-signing/`.
 - **Keep startup thin.** `lib.rs` `run()` only wires modules together; logic lives in modules with their own tests.
 
@@ -34,7 +34,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## Releases
 
-Every non-docs merge to `main` runs `.github/workflows/release.yml`, which publishes a signed Edge pre-release with `latest.json`; Edge builds are installed by hand. `.github/workflows/promote.yml` makes a chosen Edge release Stable in the `stable` environment. Installed copies check for a Stable update at startup and ask before installing it. The signing secrets live in the `release` environment, with backups in `~/.gimbal-signing/`. See [docs/development.md](docs/development.md#releases).
+Every non-docs merge to `main` runs `.github/workflows/release.yml`, which publishes a signed Edge pre-release with `latest.json`, which copies on the Edge channel update to. `.github/workflows/promote.yml` makes a chosen Edge release Stable in the `stable` environment. Installed copies check their channel (Stable by default, or Edge) at startup and every six hours, and ask before installing an update. The signing secrets live in the `release` environment, with backups in `~/.gimbal-signing/`. See [docs/development.md](docs/development.md#releases).
 
 ## Read before you start
 

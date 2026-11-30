@@ -10,6 +10,7 @@ import type { SettingsSection } from "./openSettings";
 import { HostContext } from "./platform";
 import Settings from "./Settings";
 import { ToastProvider } from "./toasts";
+import type { Updates } from "./useUpdates";
 
 const SNAPSHOT: ConfigSnapshot = { folder: "/home/me/.config/gimbal", revision: "r1", document: { version: 1, namespaces: {} }, recoveredFrom: null };
 
@@ -101,26 +102,43 @@ interface Render {
   platform?: Platform;
   wayland?: boolean;
   value?: Leaders;
-  update?: string | null;
+  updates?: Partial<Updates>;
 }
 
-function Harness({ start, onClose, update }: { start: SettingsSection; onClose: () => void; update: string | null }) {
+function updatesValue(overrides: Partial<Updates> = {}): Updates {
+  return {
+    version: "0.4.0",
+    channel: "stable",
+    available: null,
+    state: "done",
+    error: null,
+    prompting: false,
+    check: vi.fn(async () => {}),
+    setChannel: vi.fn(async () => {}),
+    showPrompt: vi.fn(),
+    dismiss: vi.fn(),
+    ...overrides,
+  };
+}
+
+function Harness({ start, onClose, updates }: { start: SettingsSection; onClose: () => void; updates: Updates }) {
   const [section, setSection] = useState(start);
-  return <Settings section={section} onSection={setSection} onClose={onClose} update={update} />;
+  return <Settings section={section} onSection={setSection} onClose={onClose} updates={updates} />;
 }
 
-function settings({ section = "general", platform = "linux", wayland = false, value = leaders(SAVED), update = null }: Render = {}) {
+function settings({ section = "general", platform = "linux", wayland = false, value = leaders(SAVED), updates: overrides }: Render = {}) {
+  const updates = updatesValue(overrides);
   const onClose = vi.fn();
   render(
     <HostContext.Provider value={{ platform, wayland }}>
       <LeadersContext.Provider value={value}>
         <ToastProvider>
-          <Harness start={section} onClose={onClose} update={update} />
+          <Harness start={section} onClose={onClose} updates={updates} />
         </ToastProvider>
       </LeadersContext.Provider>
     </HostContext.Provider>,
   );
-  return { onClose };
+  return { onClose, updates };
 }
 
 function nav() {
@@ -395,18 +413,63 @@ describe("Settings", () => {
   });
 
   describe("Updates", () => {
-    it("says Gimbal is up to date", async () => {
+    it("says Gimbal is up to date on Stable, and checks again when asked", async () => {
       backend();
-      settings({ section: "updates" });
+      const { updates } = settings({ section: "updates" });
       expect(await screen.findByText("Gimbal 0.4.0", { selector: "b" })).toBeInTheDocument();
+      expect(screen.getByText("Stable · Up to date.")).toBeInTheDocument();
       expect(screen.getByText("Up to date")).toBeInTheDocument();
+      expect(screen.getByRole("radio", { name: "Stable" })).toHaveAttribute("aria-checked", "true");
+      expect(screen.getByText("Get updates after they've been tried on Edge.")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+      expect(updates.check).toHaveBeenCalledOnce();
     });
 
-    it("names the version the startup check found", () => {
+    it("names the version a check found and opens its prompt", () => {
       backend();
-      settings({ section: "updates", update: "0.5.0" });
+      const { updates } = settings({ section: "updates", updates: { available: { version: "0.5.0", install: async () => {} } } });
       expect(screen.getByText("Gimbal 0.5.0 is ready")).toBeInTheDocument();
       expect(screen.queryByText("Up to date")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Install…" }));
+      expect(updates.showPrompt).toHaveBeenCalledOnce();
+    });
+
+    it("waits while a check runs", () => {
+      backend();
+      settings({ section: "updates", updates: { state: "checking" } });
+      expect(screen.getByText("Stable · Checking for updates…")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
+    });
+
+    it("says why a check failed", () => {
+      backend();
+      settings({ section: "updates", updates: { state: "failed", error: "Could not check for updates: offline" } });
+      expect(screen.getByText("Stable · Couldn't check for updates.")).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent("Could not check for updates: offline");
+    });
+
+    it("switches to Edge, and only when the channel changes", () => {
+      backend();
+      const { updates } = settings({ section: "updates" });
+      fireEvent.click(screen.getByRole("radio", { name: "Stable" }));
+      expect(updates.setChannel).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("radio", { name: "Edge" }));
+      expect(updates.setChannel).toHaveBeenCalledWith("edge");
+    });
+
+    it("explains Edge and that moving back keeps this version", () => {
+      backend();
+      settings({ section: "updates", updates: { channel: "edge" } });
+      expect(screen.getByText("Edge · Up to date.")).toBeInTheDocument();
+      expect(screen.getByText("Get new features and fixes sooner. You may run into bugs.")).toBeInTheDocument();
+      expect(screen.getByText(/moving back to Stable keeps this version/)).toBeInTheDocument();
+    });
+
+    it("says why the channel could not be saved", async () => {
+      backend();
+      settings({ section: "updates", updates: { setChannel: vi.fn(async () => Promise.reject("Could not save the update channel: read-only")) } });
+      fireEvent.click(screen.getByRole("radio", { name: "Edge" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the update channel: read-only");
     });
   });
 });

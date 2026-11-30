@@ -76,6 +76,8 @@ pub fn run() {
             update::fake_update,
             update::check_update,
             update::install_update,
+            update::update_channel,
+            update::set_update_channel,
             runtime::runtime_request,
             leader::leader_request,
             workspace::workspace_request,

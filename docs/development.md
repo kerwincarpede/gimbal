@@ -189,7 +189,7 @@ It then opens Gimbal. It needs `curl`, `tar`, and `jq` or `python3`. [`.github/w
 
 ## Releases
 
-Each non-docs push to `main`, such as a merged code pull request, is released as an Edge build: a [GitHub release](https://github.com/kerwincarpede/gimbal/releases) of that commit, marked as a pre-release and never as the latest release, with the installers attached (`.msi` and `-setup.exe` for Windows, an Apple silicon `_aarch64.dmg` for macOS, and `.AppImage`, `.deb` and `.rpm` for Linux). Edge builds are installed by hand. A Stable release is an Edge release promoted later, with the same installers (see [Promoting to Stable](#promoting-to-stable)), and installed copies offer only those.
+Each non-docs push to `main`, such as a merged code pull request, is released as an Edge build: a [GitHub release](https://github.com/kerwincarpede/gimbal/releases) of that commit, marked as a pre-release and never as the latest release, with the installers attached (`.msi` and `-setup.exe` for Windows, an Apple silicon `_aarch64.dmg` for macOS, and `.AppImage`, `.deb` and `.rpm` for Linux). Copies on the Edge channel update to them. A Stable release is an Edge release promoted later, with the same installers (see [Promoting to Stable](#promoting-to-stable)), and installed copies offer only those.
 
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) has three jobs:
 
@@ -254,7 +254,14 @@ python3 .github/scripts/homebrew_cask.py --version 0.2.1 \
 
 ### Updates
 
-Installed copies update themselves with Tauri's [updater plugin](https://v2.tauri.app/plugin/updater/), driven from Rust (`src/gimbal/src-tauri/src/update.rs`): `check_update` reads the latest release's manifest, `https://github.com/kerwincarpede/gimbal/releases/latest/download/latest.json` (`plugins.updater.endpoints` in `tauri.conf.json`), and keeps the update it finds; `install_update` downloads and installs the package for the platform and installer type. The page (`src/gimbal/src/app/updates.ts`) checks once at startup. When there is a newer version, Gimbal shows **Gimbal \<version\> is ready. Install and restart?** with **Install and restart** and **Not now**. Install and restart then restarts Gimbal with `relaunch()` from the process plugin. Not now closes the prompt until the next launch. A failed check, including the 404 before the first Stable release, shows nothing.
+Installed copies update themselves with Tauri's [updater plugin](https://v2.tauri.app/plugin/updater/), driven from Rust (`src/gimbal/src-tauri/src/update.rs`). Each copy has an update channel, saved per computer as `updates.json` in the app's config folder (not the configuration folder, which may be synced), and changed with **Update channel** in **Settings → Updates** (`update_channel` and `set_update_channel`). `check_update` reads the chosen channel's manifest and keeps the update it finds:
+
+- **Stable** reads the latest release's manifest, `https://github.com/kerwincarpede/gimbal/releases/latest/download/latest.json`, the same address as `plugins.updater.endpoints` in `tauri.conf.json`.
+- **Edge** lists releases from `https://api.github.com/repos/kerwincarpede/gimbal/releases`, picks the highest published `vX.Y.Z` tag that has a `latest.json` (drafts and unfinished releases are skipped, and releases can finish out of order), and reads `https://github.com/kerwincarpede/gimbal/releases/download/v<version>/latest.json`. The request is unauthenticated, so GitHub's limit of 60 an hour per address applies.
+
+The updater only offers a version newer than the running one, so moving from Edge back to Stable keeps the Edge version until Stable passes it. Switching channel forgets the pending update, and a check that started before the switch keeps nothing. `install_update` downloads and installs the package for the platform and installer type.
+
+The page (`src/gimbal/src/app/useUpdates.ts`) checks at startup, every six hours and on **Check now**, and shows the version and channel next to the name in the toolbar. When there is a newer version, Gimbal shows **Gimbal \<version\> is ready. Install and restart?** with **Install and restart** and **Not now**. Install and restart then restarts Gimbal with `relaunch()` from the process plugin. Not now closes the prompt; later automatic checks don't ask about that version again until the next launch, but **Check now** and **Install…** in Settings do. A failed check shows its reason in **Settings → Updates** and no prompt, which includes the 404 before the first Stable release.
 
 A release builds the update packages because CI turns on `bundle.createUpdaterArtifacts` when it stamps the version: the `.app.tar.gz` on macOS, and the installers themselves elsewhere, each with a `.sig`. The publish job writes `latest.json` from those signatures ([`.github/scripts/updater_manifest.py`](../.github/scripts/updater_manifest.py)) and refuses to publish a release that is missing macOS, Linux or Windows.
 

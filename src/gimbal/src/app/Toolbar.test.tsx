@@ -27,18 +27,22 @@ function leadersValue(saved: LeaderConfig | null, status: LeaderStatus | null = 
   };
 }
 
-function toolbar({ platform = "linux", saved = null, status = null, view = "workspaces" }: { platform?: Platform; saved?: LeaderConfig | null; status?: LeaderStatus | null; view?: View } = {}) {
+type Badge = Parameters<typeof Toolbar>[0]["updates"];
+const NO_VERSION: Badge = { version: null, channel: null, available: null };
+
+function toolbar({ platform = "linux", saved = null, status = null, view = "workspaces", updates = NO_VERSION }: { platform?: Platform; saved?: LeaderConfig | null; status?: LeaderStatus | null; view?: View; updates?: Badge } = {}) {
   const onView = vi.fn();
   const onLeader = vi.fn();
   const onSettings = vi.fn();
+  const onUpdates = vi.fn();
   render(
     <HostContext.Provider value={{ platform, wayland: false }}>
       <LeadersContext.Provider value={leadersValue(saved, status)}>
-        <Toolbar view={view} onView={onView} onLeader={onLeader} onSettings={onSettings} />
+        <Toolbar view={view} onView={onView} onLeader={onLeader} onSettings={onSettings} updates={updates} onUpdates={onUpdates} />
       </LeadersContext.Provider>
     </HostContext.Provider>,
   );
-  return { onView, onLeader, onSettings };
+  return { onView, onLeader, onSettings, onUpdates };
 }
 
 const STATUS: LeaderStatus = { error: null, suggestions: [], nativeInput: true, portal: { state: "notUsed" } };
@@ -98,5 +102,25 @@ describe("Toolbar", () => {
   it("names Ctrl , on Linux and Windows", () => {
     toolbar({ platform: "windows" });
     expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("title", "Settings (Ctrl ,)");
+  });
+
+  describe("the version", () => {
+    it("is hidden until the version and channel are known", () => {
+      toolbar();
+      expect(screen.queryByRole("button", { name: /^Gimbal / })).not.toBeInTheDocument();
+    });
+
+    it("shows the version and Stable, and opens Updates", () => {
+      const { onUpdates } = toolbar({ updates: { version: "0.9.2", channel: "stable", available: null } });
+      const badge = screen.getByRole("button", { name: "Gimbal 0.9.2, Stable channel" });
+      expect(badge).toHaveTextContent("0.9.2Stable");
+      fireEvent.click(badge);
+      expect(onUpdates).toHaveBeenCalledOnce();
+    });
+
+    it("shows Edge and says when an update is ready", () => {
+      toolbar({ updates: { version: "0.9.2", channel: "edge", available: { version: "0.9.3", install: async () => {} } } });
+      expect(screen.getByRole("button", { name: "Gimbal 0.9.2, Edge channel, 0.9.3 is ready" })).toHaveTextContent("Edge");
+    });
   });
 });
