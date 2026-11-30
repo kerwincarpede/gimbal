@@ -587,7 +587,10 @@ it("saves changes automatically until the switch is turned off, and remembers it
   show();
   const autosave = screen.getByRole("switch", { name: "Save changes automatically" });
   expect(autosave).toHaveAttribute("aria-checked", "true");
-  expect(screen.getByText("Saved")).toBeInTheDocument();
+  // The status sits under the switch in the leaders column, not in the map's header.
+  const leadersColumn = screen.getByRole("complementary", { name: "Leaders" });
+  expect(within(leadersColumn).getByText("Saved")).toBeInTheDocument();
+  expect(within(screen.getByRole("region", { name: "Keyboard map" })).queryByText("Saved")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Add leader" }));
   fireEvent.click(within(dialog()).getByRole("button", { name: "Add leader" }));
   expect(await screen.findByText("Added Leader 3.")).toBeInTheDocument();

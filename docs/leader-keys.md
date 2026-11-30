@@ -23,7 +23,7 @@ The tree, the map and the details column always show the same selection.
 
 ### Saving
 
-Leader Cuts saves each change on its own, 0.6 s after your last edit, including keys added from **Workspaces**. Beside the map's title it says **Saving…**, then **Saved**. When something blocks saving, such as two leaders on one key or a menu item without a label, it says **Not saved** and why, and waits until you fix it. Away from Leader Cuts, such as after adding a key from **Workspaces**, the save bar shows the reason instead. If a save fails, it tries again after your next change. If the configuration changes outside Gimbal while you have changes, saving stops and the status offers **Reload**.
+Leader Cuts saves each change on its own, 0.6 s after your last edit, including keys added from **Workspaces**. Under the **Save changes automatically** switch, below the leaders, it says **Saving…**, then **Saved**. When something blocks saving, such as two leaders on one key or a menu item without a label, it says **Not saved** and why, and waits until you fix it. Away from Leader Cuts, such as after adding a key from **Workspaces**, the save bar shows the reason instead. If a save fails, it tries again after your next change. If the configuration changes outside Gimbal while you have changes, saving stops and the status offers **Reload**.
 
 To save by hand instead, turn off **Save changes automatically** under the leaders. Gimbal remembers the choice on this computer. With it off, changes stay unsaved until you save them: a save bar slides up with **Discard** and **Save**, and says what blocks saving. If the configuration changes outside Gimbal while you have changes, saving is blocked and the bar offers **Reload**.
 

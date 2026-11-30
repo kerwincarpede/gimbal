@@ -57,7 +57,7 @@ export function useShowsStatus() {
   }, []);
 }
 
-/** Whether an autosave status is on screen, such as by Leader Cuts' map title. */
+/** Whether an autosave status is on screen, such as under Leader Cuts' Save changes automatically switch. */
 export function useStatusShown(): boolean {
   return useSyncExternalStore(subscribeStatus, () => statuses > 0);
 }

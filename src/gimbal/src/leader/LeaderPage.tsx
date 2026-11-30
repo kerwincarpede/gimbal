@@ -16,6 +16,7 @@ import MenuTree, { type Drop } from "./MenuTree";
 import { itemsAt } from "./navigation";
 import { conflicts, countItems, leaderSummary, triggerPhrase } from "./triggers";
 import { newLeader, type Leader, type MenuItem } from "./types";
+import SaveStatus from "./SaveStatus";
 import { useAutosave } from "./useAutosave";
 import { useLeaders } from "./useLeaders";
 import "./leader.css";
@@ -218,6 +219,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
             <Switch label="Save changes automatically" checked={autosave} onChange={setAutosave} />
             <span aria-hidden="true">Save changes automatically</span>
           </label>
+          <SaveStatus />
         </aside>
       } second={
         <section className="lc-centre" aria-label="Keyboard map">

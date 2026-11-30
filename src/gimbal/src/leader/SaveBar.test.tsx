@@ -142,7 +142,7 @@ describe("SaveBar with autosave on", () => {
   beforeEach(() => localStorage.removeItem(AUTOSAVE));
 
   const saves = (requests: () => LeaderRequest[]) => requests().filter(({ kind }) => kind === "saveConfig");
-  /** The status by the map title; the toasts are a status region too. */
+  /** The autosave status; the toasts are a status region too. */
   const saveState = () => document.querySelector<HTMLElement>(".save-state[role=status]") as HTMLElement;
   const pause = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
 
@@ -167,9 +167,8 @@ describe("SaveBar with autosave on", () => {
     const { requests } = start(() => ({ revision: "rev-2" }));
     await rename("");
     expect(saveState()).toHaveTextContent("Not saved: Name each leader.");
-    // A long reason truncates; the full text stays in the tooltip and the live region.
+    // The whole reason is on screen, in one wrapping line of text.
     expect(within(saveState()).getByText("Not saved: Name each leader.")).toHaveClass("save-why");
-    expect(within(saveState()).getByText("Not saved: Name each leader.")).toHaveAttribute("title", "Not saved: Name each leader.");
     // The status says why, so the bar stays down.
     expect(bar()).not.toBeInTheDocument();
     await pause(900);
