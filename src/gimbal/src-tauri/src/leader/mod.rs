@@ -9,6 +9,7 @@
 
 pub mod hyper;
 pub mod input;
+pub mod menu;
 pub mod model;
 pub mod portal;
 pub mod shortcut;
@@ -121,6 +122,8 @@ pub struct LeaderState {
     native: input::NativeInput,
     /// Caps Lock as Hyper on this computer.
     hyper: Mutex<hyper::HyperState>,
+    /// How the menu looks and where it opens on this computer.
+    menu: Mutex<menu::MenuState>,
     bindings: Mutex<Bindings>,
     /// Serialises save, import/watch refresh and recording without holding the
     /// binding lock while the shortcut plugin calls into the main thread.
@@ -274,25 +277,27 @@ fn present_menu<R: Runtime>(app: &AppHandle<R>, live: Snapshot, path: &[String])
     }
 }
 
-/// Whether the overlay has been shown in this process. The first showing
-/// is centred by its `center` setting in `tauri.conf.json`; centring it
-/// ourselves then can run before GTK knows its size and put its corner at
-/// the screen centre.
+/// Whether the overlay has been shown in this process. GTK may not know
+/// the window's size before its first showing, so it is placed again once
+/// it is shown.
+#[cfg(target_os = "linux")]
 static PRESENTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Shows the overlay and gives it keyboard focus, the first time in a new
-/// process as well as every later one. Later showings are centred again,
-/// since the window manager may place a re-mapped window where it likes.
+/// Shows the overlay where the menu settings say and gives it keyboard
+/// focus, the first time in a new process as well as every later one. Each
+/// showing is placed again, since the pointer moves and the window manager
+/// may put a re-mapped window where it likes.
 fn present<R: Runtime>(overlay: &WebviewWindow<R>) {
-    let recentre = PRESENTED.swap(true, std::sync::atomic::Ordering::SeqCst);
+    let app = overlay.app_handle().clone();
     #[cfg(target_os = "linux")]
     {
         // The overlay is created unfocused so startup never takes focus,
         // which on GTK leaves it unable to take focus until it is first
         // drawn: the first activation would map it without focus.
         let _ = overlay.set_focusable(true);
-        if recentre {
-            let _ = overlay.center();
+        let first = !PRESENTED.swap(true, std::sync::atomic::Ordering::SeqCst);
+        if !first {
+            menu::place(&app, overlay);
         }
         let _ = overlay.show();
         // Showing is queued on GTK, and focusing a window that is not yet
@@ -305,18 +310,14 @@ fn present<R: Runtime>(overlay: &WebviewWindow<R>) {
                 Duration::from_millis(10),
             );
             if shown {
-                if recentre {
-                    let _ = window.center();
-                }
+                menu::place(&app, &window);
                 let _ = window.set_focus();
             }
         });
     }
     #[cfg(not(target_os = "linux"))]
     {
-        if recentre {
-            let _ = overlay.center();
-        }
+        menu::place(&app, overlay);
         let _ = overlay.show();
         let _ = overlay.set_focus();
     }
@@ -376,6 +377,8 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
     });
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || hyper::start(&handle));
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || menu::start(&handle));
 }
 
 fn refresh_saved<R: Runtime>(app: &AppHandle<R>) {
@@ -714,6 +717,12 @@ pub enum LeaderRequest {
     SetHyper {
         enabled: bool,
     },
+    /// Reads how the menu looks and where it opens on this computer.
+    MenuSettings,
+    /// Saves how the menu looks and where it opens on this computer.
+    SetMenuSettings {
+        settings: menu::MenuSettings,
+    },
     /// Runs the stored action the keys lead to in one leader.
     Run {
         leader_id: String,
@@ -836,6 +845,16 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
                     .await
                     .map_err(|e| e.to_string())??;
             serde_json::to_value(status).map_err(|e| e.to_string())
+        }
+        LeaderRequest::MenuSettings => {
+            serde_json::to_value(menu::settings(&app)).map_err(|e| e.to_string())
+        }
+        LeaderRequest::SetMenuSettings { settings } => {
+            let handle = app.clone();
+            let saved = tauri::async_runtime::spawn_blocking(move || menu::set(&handle, settings))
+                .await
+                .map_err(|e| e.to_string())??;
+            serde_json::to_value(saved).map_err(|e| e.to_string())
         }
         LeaderRequest::RecordTrigger { enabled } => {
             let handle = app.clone();
@@ -1130,7 +1149,15 @@ mod tests {
             serde_json::from_value::<LeaderRequest>(json!({ "kind": "load" })),
             Ok(LeaderRequest::Load)
         ));
-        for kind in ["status", "dismiss", "activate"] {
+        let settings: LeaderRequest = serde_json::from_value(json!({
+            "kind": "setMenuSettings",
+            "settings": { "place": "topRight", "screen": "main", "seeThrough": 40, "roundness": 12, "motion": "calm" }
+        }))
+        .unwrap();
+        assert!(
+            matches!(settings, LeaderRequest::SetMenuSettings { settings } if settings.place == menu::Place::TopRight && settings.motion == menu::Motion::Calm)
+        );
+        for kind in ["status", "dismiss", "activate", "menuSettings"] {
             assert!(serde_json::from_value::<LeaderRequest>(json!({ "kind": kind })).is_ok());
         }
         assert!(matches!(

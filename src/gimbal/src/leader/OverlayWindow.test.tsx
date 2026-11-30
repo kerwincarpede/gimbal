@@ -3,7 +3,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it } from "vitest";
 import type { Platform } from "../runtime/types";
 import { mockCommands, type CommandHandlers } from "../test/mockCommands";
-import { ACTIVATE_EVENT } from "./api";
+import { ACTIVATE_EVENT, MENU_SETTINGS_EVENT } from "./api";
+import type { MenuSettings } from "./menuSettings";
 import OverlayWindow from "./OverlayWindow";
 import type { Leader, LoadedConfig } from "./types";
 
@@ -34,8 +35,10 @@ function start(load: () => LoadedConfig, platform: () => Platform = () => "macos
     ...handlers,
   });
   render(<OverlayWindow />);
-  const leaderRequests = () => calls.filter(({ cmd }) => cmd === "leader_request").map(({ payload }) => (payload as { request: unknown }).request);
-  return { leaderRequests };
+  // Reading the menu settings happens once on every start; the tests below follow the menu.
+  const allRequests = () => calls.filter(({ cmd }) => cmd === "leader_request").map(({ payload }) => (payload as { request: { kind: string } }).request);
+  const leaderRequests = () => allRequests().filter((request) => request.kind !== "menuSettings");
+  return { leaderRequests, allRequests };
 }
 
 describe("OverlayWindow", () => {
@@ -116,5 +119,33 @@ describe("OverlayWindow", () => {
     await act(() => emit(ACTIVATE_EVENT, { leader: leader("code", "Code"), revision: "rev-9", path: [] }));
     await act(async () => finish(loaded([leader("main", "Main")])));
     expect(screen.getByRole("dialog", { name: "Code leader menu" })).toBeInTheDocument();
+  });
+
+  it("dresses the menu in this computer's settings and follows changes", async () => {
+    const saved: MenuSettings = { place: "topRight", screen: "main", seeThrough: 50, roundness: 8, motion: "off" };
+    const { allRequests } = start(() => loaded([leader("main", "Main")]), () => "macos", {
+      leader_request: ({ request }) => (request.kind === "load" ? loaded([leader("main", "Main")]) : request.kind === "menuSettings" ? saved : null),
+    });
+    const menu = await screen.findByRole("dialog", { name: "Main leader menu" });
+    expect(document.documentElement).toHaveClass("overlay-window");
+    await waitFor(() => expect(menu.style.getPropertyValue("--ov-radius")).toBe("8px"));
+    expect(menu.style.getPropertyValue("--ov-alpha")).toBe("0.5");
+    expect(menu).toHaveAttribute("data-motion", "off");
+    expect(allRequests()).toContainEqual({ kind: "menuSettings" });
+    await act(() => emit(MENU_SETTINGS_EVENT, { ...saved, roundness: 24, motion: "calm" }));
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Main leader menu" }).style.getPropertyValue("--ov-radius")).toBe("24px"));
+    expect(screen.getByRole("dialog", { name: "Main leader menu" })).toHaveAttribute("data-motion", "calm");
+  });
+
+  it("keeps the default look when the settings cannot be read", async () => {
+    start(() => loaded([leader("main", "Main")]), () => "macos", {
+      leader_request: ({ request }) => {
+        if (request.kind === "menuSettings") throw new Error("no");
+        return request.kind === "load" ? loaded([leader("main", "Main")]) : null;
+      },
+    });
+    const menu = await screen.findByRole("dialog", { name: "Main leader menu" });
+    expect(menu.style.getPropertyValue("--ov-radius")).toBe("16px");
+    expect(menu).toHaveAttribute("data-motion", "lively");
   });
 });

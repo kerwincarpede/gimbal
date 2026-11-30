@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { unavailableTargets, type Platform } from "../runtime/types";
 import { mockCommands, type CommandHandlers } from "../test/mockCommands";
 import { ACTIVATE_EVENT, ERROR_EVENT } from "./api";
+import type { MenuSettings } from "./menuSettings";
 import Overlay from "./Overlay";
 import type { HelpMode, Leader, MenuItem } from "./types";
 
@@ -31,9 +32,9 @@ function leaderWith(helpMode: HelpMode, changes: Partial<Leader> = {}): Leader {
   };
 }
 
-function open(leader: Leader, props: { revision?: string; initialPath?: string[]; platform?: Platform } = {}, handlers: CommandHandlers = {}) {
+function open(leader: Leader, props: { revision?: string; initialPath?: string[]; platform?: Platform; settings?: MenuSettings } = {}, handlers: CommandHandlers = {}) {
   const calls = mockCommands({ leader_request: () => null, ...handlers });
-  render(<Overlay leader={leader} platform={props.platform ?? "macos"} revision={props.revision} initialPath={props.initialPath} />);
+  render(<Overlay leader={leader} platform={props.platform ?? "macos"} revision={props.revision} initialPath={props.initialPath} settings={props.settings} />);
   const menu = screen.getByRole("dialog", { name: `${leader.name} leader menu` });
   const press = (key: string) => fireEvent.keyDown(menu, { key });
   const requests = () => calls.filter(({ cmd }) => cmd === "leader_request").map(({ payload }) => (payload as { request: unknown }).request);
@@ -278,5 +279,44 @@ describe("Overlay", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     await act(() => emit(ACTIVATE_EVENT, null));
     expect(screen.getByRole("navigation", { name: "Menu path" })).not.toHaveTextContent("Tools");
+  });
+
+  describe("glass", () => {
+    const glass = (changes: Partial<MenuSettings>): MenuSettings => ({ place: "center", screen: "pointer", seeThrough: 30, roundness: 16, motion: "lively", ...changes });
+
+    it("is as round and see-through as the settings say", () => {
+      const { menu } = open(leaderWith("delayed"), { settings: glass({ roundness: 22, seeThrough: 60 }) });
+      expect(menu).toHaveClass("glass");
+      expect(menu.style.getPropertyValue("--ov-radius")).toBe("22px");
+      expect(menu.style.getPropertyValue("--ov-alpha")).toBe("0.4");
+      expect(menu).toHaveAttribute("data-motion", "lively");
+    });
+
+    it("stays still and runs at once with motion off", async () => {
+      const animate = vi.fn();
+      Object.defineProperty(HTMLElement.prototype, "animate", { value: animate, configurable: true, writable: true });
+      try {
+        const { menu, press, requests } = open(leaderWith("delayed"), { settings: glass({ motion: "off" }) });
+        expect(menu).toHaveAttribute("data-motion", "off");
+        press("x");
+        expect(animate).not.toHaveBeenCalled();
+        press("s");
+        await act(async () => {});
+        expect(requests()).toEqual([{ kind: "run", leaderId: "main", keys: ["s"] }]);
+      } finally {
+        Reflect.deleteProperty(HTMLElement.prototype, "animate");
+      }
+    });
+
+    it("moves calmly when the system asks for less motion", () => {
+      vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), media: query }));
+      try {
+        const { menu } = open(leaderWith("delayed"), { settings: glass({ motion: "lively" }) });
+        expect(menu).toHaveAttribute("data-motion", "calm");
+        expect(menu).toHaveClass("m-calm");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
   });
 });

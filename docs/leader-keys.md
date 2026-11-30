@@ -73,11 +73,25 @@ When you choose a workspace key, the overlay closes before anything launches, so
 
 When a leader fires, the overlay opens at once. Its header names the leader and the path, such as `Main › Apps`, with the key that opened it.
 
+The overlay is a rounded panel of frosted glass: macOS and Windows blur what's behind it, and Linux shows it see-through without the blur.
+
 - Press a key for a menu to go into it, or for an action to run it: the row flashes and the overlay closes.
 - `?` shows the options; `Backspace` goes up a level, or closes the overlay at the top; `Escape` closes it and gives focus back to the app you were in.
 - An unknown key shakes the overlay gently and says "Nothing on x"; you keep your place.
 - Key hints follow the leader's own setting: **After a pause** shows the options once you stop typing for the set time, and each key restarts the wait.
 - A refusal, such as an action with nothing set up for this platform, shows while the overlay is still open. A failure that comes back after it closed, such as a workspace that only partly opened, reopens it with the reason. That report only shows the result: keys never run anything from it, `Escape` closes it, and it closes by itself if you move to another window.
+
+### Settings › Leader menu
+
+These settings stay on this computer, in the app data folder, so an imported or synced configuration never moves the menu.
+
+- **Where it opens:** one of nine spots on the screen, or **At the pointer**, which centres the menu on the pointer and keeps it on that screen. The centre at first.
+- **Screen:** **Pointer's screen** (at first) or **Main screen**. When the chosen screen can't be found, the menu opens on the other one.
+- **See-through:** how much shows through the glass, from 0% to 80% (30% at first).
+- **Roundness:** the corner radius, from 0 to 28 px (16 px at first).
+- **Motion:** **Lively** springs the menu open, slides its rows in and shakes on an unknown key; **Calm** only fades it in; **Off** shows it at once. When your system asks for less motion, Lively moves as Calm. Only Lively waits for the chosen row's flash before running it.
+
+On Wayland, the desktop decides where windows open, so **Where it opens** and **Screen** are hidden.
 
 ## Platform capabilities
 

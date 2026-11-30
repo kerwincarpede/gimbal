@@ -1,0 +1,14 @@
+/* Settings › Leader menu: a tiny screen with nine spots, and two sliders. */
+.mset-place { display: flex; align-items: center; gap: 12px; }
+.mset-spots { display: grid; grid-template-columns: repeat(3, 22px); grid-template-rows: repeat(3, 14px); gap: 4px; padding: 6px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--sunk); }
+.mset-spot { width: 22px; height: 14px; padding: 0; border: 1px solid var(--line-2); border-radius: 4px; background: var(--surface); transition: background var(--d1), border-color var(--d1); }
+.mset-spot:hover { border-color: var(--accent); }
+.mset-spot[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.mset-pointer[aria-checked="true"] { border-color: var(--accent); color: var(--accent); }
+.mset-place:has(.mset-pointer[aria-checked="true"]) .mset-spots { opacity: 0.55; }
+.mset-slider { display: inline-flex; align-items: center; gap: 10px; }
+.mset-slider input { width: 160px; accent-color: var(--accent); }
+.mset-slider output { min-width: 44px; text-align: right; font-size: 12px; color: var(--ink-2); }
+@media (prefers-reduced-motion: reduce) {
+  .mset-spot { transition: none; }
+}

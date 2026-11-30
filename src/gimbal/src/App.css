@@ -45,6 +45,8 @@
   --focus: rgb(75 98 227 / 16%);
   --scrim: rgb(16 18 24 / 32%);
   --ov-bg: rgb(255 255 255 / 95%);
+  /* The leader menu's glass tint, as channels so its see-through setting sets the alpha. */
+  --ov-tint: 250 250 251;
   --pill-hover: rgb(255 255 255 / 10%);
   --disp-bezel: #1d1f24;
   --screen: #cfd3da;
@@ -133,6 +135,7 @@
     --focus: rgb(130 151 255 / 20%);
     --scrim: rgb(4 5 7 / 62%);
     --ov-bg: rgb(23 24 27 / 96%);
+    --ov-tint: 23 24 27;
     --pill-hover: rgb(16 17 19 / 8%);
     --disp-bezel: #060708;
     --screen: #26282d;
@@ -212,6 +215,7 @@
   --focus: rgb(130 151 255 / 20%);
   --scrim: rgb(4 5 7 / 62%);
   --ov-bg: rgb(23 24 27 / 96%);
+  --ov-tint: 23 24 27;
   --pill-hover: rgb(16 17 19 / 8%);
   --disp-bezel: #060708;
   --screen: #26282d;
