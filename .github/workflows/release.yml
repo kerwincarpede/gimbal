@@ -106,6 +106,12 @@ jobs:
           curl -fsSL https://kerwincarpede.github.io/gimbal/install.sh | sh
           ```
 
+          **Homebrew (macOS, Apple silicon):** installs the latest Stable release:
+
+          ```sh
+          brew install --cask kerwincarpede/tap/gimbal
+          ```
+
           Or download the installer for your platform from **Assets** below:
 
           | Platform | Installer |

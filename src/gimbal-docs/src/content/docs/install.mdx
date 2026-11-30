@@ -1,6 +1,6 @@
 ---
 title: Install
-description: Install Gimbal with one command on macOS or Linux, or download the installer for Windows, macOS or Linux.
+description: Install Gimbal with one command on macOS or Linux, with Homebrew, or download the installer for Windows, macOS or Linux.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
@@ -19,6 +19,16 @@ It downloads the latest Gimbal for your computer, installs it and opens it:
 - **Linux:** the `.deb` (Debian, Ubuntu) or `.rpm` (Fedora, openSUSE) is installed with your package manager, which asks for your password. On other distributions, the AppImage goes into `~/.local/bin` and Gimbal appears in your app menu.
 
 Run the same command again any time to reinstall the latest version. Prefer to read it first? [View install.sh](/gimbal/install.sh).
+
+## macOS: Homebrew
+
+Already use [Homebrew](https://brew.sh)? Install Gimbal with:
+
+```sh
+brew install --cask kerwincarpede/tap/gimbal
+```
+
+It opens without the "Apple could not verify" prompt, like the one-command install, and needs a Mac with Apple silicon. Gimbal keeps itself up to date, so `brew upgrade` leaves it alone; `brew uninstall --cask gimbal` removes it.
 
 ## Or download an installer
 

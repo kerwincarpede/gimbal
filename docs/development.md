@@ -239,6 +239,19 @@ gh workflow run promote.yml -f version=0.2.1 # a chosen one
 
 It runs in the `stable` environment, which only `main` may deploy to, and waits there until the owner approves it. [`.github/scripts/promote.py`](../.github/scripts/promote.py) picks the newest `v*` pre-release when no version is given, and refuses a draft or any version not newer than the current Stable release. [`.github/scripts/check_manifest.py`](../.github/scripts/check_manifest.py) checks that the release's `latest.json` has the right version and a signed HTTPS package for every platform. The workflow then drops the **Edge build** line from the notes, renames the release to its plain version, and marks the release as the latest and no longer a pre-release.
 
+### Homebrew cask
+
+Homebrew users install the Apple silicon `_aarch64.dmg` through the cask in [kerwincarpede/homebrew-tap](https://github.com/kerwincarpede/homebrew-tap), `Casks/gimbal.rb` (`brew install --cask kerwincarpede/tap/gimbal`). After publishing, promotion downloads the promoted release's `.dmg`, renders the cask for it with [`.github/scripts/homebrew_cask.py`](../.github/scripts/homebrew_cask.py) and pushes it to the tap, so Homebrew installs only Stable. The cask depends on `arch: :arm64`, sets `auto_updates true` because Gimbal updates itself (so `brew upgrade` leaves it alone), clears the quarantine flag in a `postflight` so Gimbal opens without the Gatekeeper prompt, and lists the app's data and its Start at login LaunchAgent for `brew uninstall --zap`.
+
+The push needs the `HOMEBREW_TAP_TOKEN` secret in the `stable` environment: a fine-grained token with **Contents: Read and write** on `kerwincarpede/homebrew-tap` only. Without it, the release is still promoted, the run shows a notice, and the cask stays as it was. The cask is pushed after the release is published, so if that push fails, running the workflow again is refused (the version is already Stable): render the cask by hand and commit it to the tap:
+
+```sh
+gh release download v0.2.1 -p '*_aarch64.dmg'
+python3 .github/scripts/homebrew_cask.py --version 0.2.1 \
+  --url https://github.com/kerwincarpede/gimbal/releases/download/v0.2.1/Gimbal_0.2.1_aarch64.dmg \
+  --sha256 "$(shasum -a 256 Gimbal_0.2.1_aarch64.dmg | cut -d' ' -f1)" > gimbal.rb
+```
+
 ### Updates
 
 Installed copies update themselves with Tauri's [updater plugin](https://v2.tauri.app/plugin/updater/), driven from Rust (`src/gimbal/src-tauri/src/update.rs`): `check_update` reads the latest release's manifest, `https://github.com/kerwincarpede/gimbal/releases/latest/download/latest.json` (`plugins.updater.endpoints` in `tauri.conf.json`), and keeps the update it finds; `install_update` downloads and installs the package for the platform and installer type. The page (`src/gimbal/src/app/updates.ts`) checks once at startup. When there is a newer version, Gimbal shows **Gimbal \<version\> is ready. Install and restart?** with **Install and restart** and **Not now**. Install and restart then restarts Gimbal with `relaunch()` from the process plugin. Not now closes the prompt until the next launch. A failed check, including the 404 before the first Stable release, shows nothing.
