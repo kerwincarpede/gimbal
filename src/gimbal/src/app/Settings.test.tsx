@@ -11,6 +11,7 @@ import { HostContext } from "./platform";
 import Settings from "./Settings";
 import { ToastProvider } from "./toasts";
 import type { Updates } from "./useUpdates";
+import type { TextSize } from "./useTextSize";
 
 const SNAPSHOT: ConfigSnapshot = { folder: "/home/me/.config/gimbal", revision: "r1", document: { version: 1, namespaces: {} }, recoveredFrom: null };
 
@@ -103,6 +104,11 @@ interface Render {
   wayland?: boolean;
   value?: Leaders;
   updates?: Partial<Updates>;
+  textSize?: Partial<TextSize>;
+}
+
+function textSizeValue(overrides: Partial<TextSize> = {}): TextSize {
+  return { scale: 110, set: vi.fn(async () => true), step: vi.fn(async () => true), ...overrides };
 }
 
 function updatesValue(overrides: Partial<Updates> = {}): Updates {
@@ -112,33 +118,37 @@ function updatesValue(overrides: Partial<Updates> = {}): Updates {
     available: null,
     state: "done",
     error: null,
-    prompting: false,
+    installing: null,
+    installError: null,
+    dialog: false,
     check: vi.fn(async () => {}),
     setChannel: vi.fn(async () => {}),
-    showPrompt: vi.fn(),
-    dismiss: vi.fn(),
+    install: vi.fn(async () => {}),
+    openDialog: vi.fn(),
+    closeDialog: vi.fn(),
     ...overrides,
   };
 }
 
-function Harness({ start, onClose, updates }: { start: SettingsSection; onClose: () => void; updates: Updates }) {
+function Harness({ start, onClose, updates, textSize }: { start: SettingsSection; onClose: () => void; updates: Updates; textSize: TextSize }) {
   const [section, setSection] = useState(start);
-  return <Settings section={section} onSection={setSection} onClose={onClose} updates={updates} />;
+  return <Settings section={section} onSection={setSection} onClose={onClose} updates={updates} textSize={textSize} />;
 }
 
-function settings({ section = "general", platform = "linux", wayland = false, value = leaders(SAVED), updates: overrides }: Render = {}) {
+function settings({ section = "general", platform = "linux", wayland = false, value = leaders(SAVED), updates: overrides, textSize: sizeOverrides }: Render = {}) {
   const updates = updatesValue(overrides);
+  const textSize = textSizeValue(sizeOverrides);
   const onClose = vi.fn();
   render(
     <HostContext.Provider value={{ platform, wayland }}>
       <LeadersContext.Provider value={value}>
         <ToastProvider>
-          <Harness start={section} onClose={onClose} updates={updates} />
+          <Harness start={section} onClose={onClose} updates={updates} textSize={textSize} />
         </ToastProvider>
       </LeadersContext.Provider>
     </HostContext.Provider>,
   );
-  return { onClose, updates };
+  return { onClose, updates, textSize };
 }
 
 function nav() {
@@ -186,6 +196,36 @@ describe("Settings", () => {
       fireEvent.click(toggle);
       await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
       expect(requests(calls, "setStartAtLogin")).toEqual([{ kind: "setStartAtLogin", enabled: false }]);
+    });
+
+    it("shows the text size and saves a new one only when the slider is let go", async () => {
+      backend();
+      const { textSize } = settings({ platform: "macos" });
+      const slider = screen.getByRole("slider", { name: "Text size" });
+      expect(slider).toHaveValue("110");
+      expect(slider).toHaveAttribute("min", "85");
+      expect(slider).toHaveAttribute("max", "130");
+      expect(slider).toHaveAttribute("step", "5");
+      expect(screen.getByText(/⌘ \+, ⌘ - and ⌘ 0 change it too/)).toBeInTheDocument();
+      fireEvent.change(slider, { target: { value: "125" } });
+      expect(slider).toHaveAttribute("aria-valuetext", "125%");
+      expect(textSize.set).not.toHaveBeenCalled();
+      fireEvent.pointerUp(slider);
+      expect(textSize.set).toHaveBeenCalledWith(125);
+    });
+
+    it("goes back to the saved size when a new one cannot be saved", async () => {
+      backend();
+      const { textSize } = settings({ textSize: { set: vi.fn(async () => false) } });
+      const slider = screen.getByRole("slider", { name: "Text size" });
+      fireEvent.change(slider, { target: { value: "90" } });
+      fireEvent.keyUp(slider);
+      expect(textSize.set).toHaveBeenCalledWith(90);
+      await waitFor(() => expect(slider).toHaveValue("110"));
+      // Letting go without a change saves nothing.
+      fireEvent.blur(slider);
+      expect(textSize.set).toHaveBeenCalledOnce();
+      expect(screen.getByText(/Ctrl \+, Ctrl - and Ctrl 0/)).toBeInTheDocument();
     });
 
     it("says why Start at login could not change", async () => {
@@ -425,13 +465,14 @@ describe("Settings", () => {
       expect(updates.check).toHaveBeenCalledOnce();
     });
 
-    it("names the version a check found and opens its prompt", () => {
+    it("names the version a check found and opens the Updates dialog", () => {
       backend();
-      const { updates } = settings({ section: "updates", updates: { available: { version: "0.5.0", install: async () => {} } } });
-      expect(screen.getByText("Gimbal 0.5.0 is ready")).toBeInTheDocument();
+      const available = { info: { current: "0.4.0", version: "0.5.0", date: null, changes: [] }, fake: false };
+      const { updates } = settings({ section: "updates", updates: { available } });
+      expect(screen.getByText("Gimbal 0.5.0 is available")).toBeInTheDocument();
       expect(screen.queryByText("Up to date")).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Install…" }));
-      expect(updates.showPrompt).toHaveBeenCalledOnce();
+      expect(updates.openDialog).toHaveBeenCalledOnce();
     });
 
     it("waits while a check runs", () => {

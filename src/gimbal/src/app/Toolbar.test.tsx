@@ -28,7 +28,8 @@ function leadersValue(saved: LeaderConfig | null, status: LeaderStatus | null = 
 }
 
 type Badge = Parameters<typeof Toolbar>[0]["updates"];
-const NO_VERSION: Badge = { version: null, channel: null, available: null };
+const NO_VERSION: Badge = { version: null, channel: null, available: null, installing: null, openDialog: () => {} };
+const OFFER = { info: { current: "0.9.2", version: "0.9.3", date: null, changes: [] }, fake: false };
 
 function toolbar({ platform = "linux", saved = null, status = null, view = "workspaces", updates = NO_VERSION }: { platform?: Platform; saved?: LeaderConfig | null; status?: LeaderStatus | null; view?: View; updates?: Badge } = {}) {
   const onView = vi.fn();
@@ -111,16 +112,37 @@ describe("Toolbar", () => {
     });
 
     it("shows the version and Stable, and opens Updates", () => {
-      const { onUpdates } = toolbar({ updates: { version: "0.9.2", channel: "stable", available: null } });
+      const { onUpdates } = toolbar({ updates: { ...NO_VERSION, version: "0.9.2", channel: "stable" } });
       const badge = screen.getByRole("button", { name: "Gimbal 0.9.2, Stable channel" });
       expect(badge).toHaveTextContent("0.9.2Stable");
       fireEvent.click(badge);
       expect(onUpdates).toHaveBeenCalledOnce();
     });
 
-    it("shows Edge and says when an update is ready", () => {
-      toolbar({ updates: { version: "0.9.2", channel: "edge", available: { version: "0.9.3", install: async () => {} } } });
-      expect(screen.getByRole("button", { name: "Gimbal 0.9.2, Edge channel, 0.9.3 is ready" })).toHaveTextContent("Edge");
+    it("shows Edge", () => {
+      toolbar({ updates: { ...NO_VERSION, version: "0.9.2", channel: "edge" } });
+      expect(screen.getByRole("button", { name: "Gimbal 0.9.2, Edge channel" })).toHaveTextContent("Edge");
+    });
+
+    it("becomes an Update available chip that opens the Updates dialog", () => {
+      const openDialog = vi.fn();
+      const { onUpdates } = toolbar({ updates: { ...NO_VERSION, version: "0.9.2", channel: "edge", available: OFFER, openDialog } });
+      expect(screen.queryByRole("button", { name: /Edge channel/ })).not.toBeInTheDocument();
+      const chip = screen.getByRole("button", { name: "Update available: Gimbal 0.9.3" });
+      expect(chip).toHaveTextContent("Update available");
+      fireEvent.click(chip);
+      expect(openDialog).toHaveBeenCalledOnce();
+      expect(onUpdates).not.toHaveBeenCalled();
+    });
+
+    it("shows how far an install has got", () => {
+      toolbar({ updates: { ...NO_VERSION, version: "0.9.2", channel: "stable", available: OFFER, installing: { downloaded: 42, total: 100 } } });
+      expect(screen.getByRole("button", { name: "Installing Gimbal 0.9.3" })).toHaveTextContent("Installing 42%");
+    });
+
+    it("says Installing while the size is unknown", () => {
+      toolbar({ updates: { ...NO_VERSION, version: "0.9.2", channel: "stable", available: OFFER, installing: { downloaded: 42, total: null } } });
+      expect(screen.getByRole("button", { name: "Installing Gimbal 0.9.3" })).toHaveTextContent("Installing…");
     });
   });
 });

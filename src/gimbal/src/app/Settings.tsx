@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { runtime } from "../runtime/api";
 import type { BackgroundStatus, PermissionName, Permissions } from "../runtime/types";
 import MenuSettingsSection from "../leader/MenuSettingsSection";
@@ -7,10 +7,12 @@ import { appInfo } from "./api";
 import { Segmented, Switch } from "./controls";
 import Dialog from "./Dialog";
 import { Icon, type IconName } from "./icons";
-import { keyLabel } from "./keys";
+import { keyLabel, settingsShortcut } from "./keys";
 import { fileManager, trayName, useHost } from "./platform";
 import { useToast } from "./toast";
 import type { SettingsSection } from "./openSettings";
+import { TEXT_SCALE } from "./textSize";
+import type { TextSize } from "./useTextSize";
 import type { UpdateChannel } from "./updates";
 import { channelName, type Updates } from "./useUpdates";
 import "./settings.css";
@@ -29,10 +31,12 @@ interface Props {
   onClose: () => void;
   /** This copy's version and channel, and what checking for updates found. */
   updates: Updates;
+  /** The text size on this computer. */
+  textSize: TextSize;
 }
 
 /** Settings, in a dialog: General, Leader menu, Permissions, Configuration and Updates. */
-export default function Settings({ section, onSection, onClose, updates }: Props) {
+export default function Settings({ section, onSection, onClose, updates, textSize }: Props) {
   const [version, setVersion] = useState<string | null>(null);
   const [permissions, setPermissions] = useState<Permissions | null>(null);
 
@@ -59,7 +63,7 @@ export default function Settings({ section, onSection, onClose, updates }: Props
           ))}
         </nav>
         <div className="set-body enter" key={section}>
-          {section === "general" && <General />}
+          {section === "general" && <General textSize={textSize} />}
           {section === "leaderMenu" && <MenuSettingsSection />}
           {section === "permissions" && <PermissionsSection permissions={permissions} onChange={setPermissions} />}
           {section === "configuration" && <Configuration />}
@@ -70,7 +74,58 @@ export default function Settings({ section, onSection, onClose, updates }: Props
   );
 }
 
-function General() {
+/**
+ * The text size slider. It shows the value while dragging but saves only on
+ * release, so the window does not rescale under the pointer mid-drag.
+ */
+function TextSizeRow({ textSize }: { textSize: TextSize }) {
+  const { platform } = useHost();
+  const value = textSize.scale;
+  // What is being dragged, tied to the saved value it started from: once a
+  // new value is saved (or comes from the keys) the slider shows that.
+  const [dragging, setDragging] = useState<{ from: number; to: number } | null>(null);
+  const draft = dragging && dragging.from === value ? dragging.to : value;
+  const commit = () => {
+    if (draft === value) return;
+    const attempt = { from: value, to: draft };
+    void textSize.set(draft).then((saved) => {
+      // Shows the saved value again, unless another drag has started since.
+      if (saved) return;
+      setDragging((current) => (current?.from === attempt.from && current.to === attempt.to ? null : current));
+    });
+  };
+  const fill = ((draft - TEXT_SCALE.min) * 100) / (TEXT_SCALE.max - TEXT_SCALE.min);
+  const mod = settingsShortcut(platform).split(" ")[0];
+  return (
+    <div className="set-row">
+      <div>
+        <b><label htmlFor="text-size">Text size</label></b>
+        <p>How large Gimbal and the leader menu are drawn. {mod} +, {mod} - and {mod} 0 change it too.</p>
+      </div>
+      <span className="scale-slider">
+        <span className="scale-a small" aria-hidden="true">A</span>
+        <input
+          id="text-size"
+          type="range"
+          min={TEXT_SCALE.min}
+          max={TEXT_SCALE.max}
+          step={TEXT_SCALE.step}
+          value={draft}
+          aria-valuetext={`${draft}%`}
+          style={{ "--p": `${fill}%` } as CSSProperties}
+          onChange={(event) => setDragging({ from: value, to: Number(event.target.value) })}
+          onPointerUp={commit}
+          onKeyUp={commit}
+          onBlur={commit}
+        />
+        <span className="scale-a large" aria-hidden="true">A</span>
+        <output className="mono" htmlFor="text-size">{draft}%</output>
+      </span>
+    </div>
+  );
+}
+
+function General({ textSize }: { textSize: TextSize }) {
   const { platform } = useHost();
   const [startAtLogin, setStartAtLogin] = useState(false);
   const [background, setBackground] = useState<BackgroundStatus | null>(null);
@@ -86,6 +141,9 @@ function General() {
         <h3>General</h3>
         <p className="sub">Your workspaces and Leader Cuts have their own pages. Everything else is here.</p>
       </div>
+      <section className="set-group">
+        <TextSizeRow textSize={textSize} />
+      </section>
       <section className="set-group">
         <div className="set-row">
           <div>
@@ -289,11 +347,18 @@ const CHANNELS: { value: UpdateChannel; text: string }[] = [
 ];
 
 function UpdatesSection({ updates }: { updates: Updates }) {
-  const { version, channel, available, state, error } = updates;
+  const { version, channel, available, state, installing } = updates;
   const [message, setMessage] = useState<string | null>(null);
   const name = channel ? channelName(channel) : "";
-  const status =
-    state === "checking" ? "Checking for updates…" : state === "failed" ? "Couldn't check for updates." : available ? `Gimbal ${available.version} is ready.` : "Up to date.";
+  const status = installing
+    ? "Installing…"
+    : state === "checking"
+      ? "Checking for updates…"
+      : state === "failed"
+        ? "Couldn't check for updates."
+        : available
+          ? `Gimbal ${available.info.version} is available.`
+          : "Up to date.";
   const switchTo = (next: UpdateChannel) => {
     if (next === channel) return;
     setMessage(null);
@@ -303,7 +368,7 @@ function UpdatesSection({ updates }: { updates: Updates }) {
     <>
       <div>
         <h3>Updates</h3>
-        <p className="sub">Gimbal checks when it starts and every few hours, and asks before it installs anything.</p>
+        <p className="sub">Gimbal checks when it starts and every few hours, and shows Update available in the toolbar. Nothing installs until you choose to.</p>
       </div>
       <section className="set-group">
         <div className="set-row">
@@ -314,8 +379,8 @@ function UpdatesSection({ updates }: { updates: Updates }) {
           <div className="row">
             {available ? (
               <>
-                <span className="pill warn"><Icon name="update" />Gimbal {available.version} is ready</span>
-                <button type="button" className="btn sm signal" onClick={updates.showPrompt}>Install…</button>
+                <span className="pill warn"><Icon name="update" />Gimbal {available.info.version} is available</span>
+                <button type="button" className="btn sm signal" onClick={updates.openDialog}>Install…</button>
               </>
             ) : (
               <>
@@ -344,7 +409,7 @@ function UpdatesSection({ updates }: { updates: Updates }) {
         </div>
       </section>
       {channel === "edge" && <p className="msg warn">Gimbal never installs an older version, so moving back to Stable keeps this version until Stable passes it.</p>}
-      {state === "failed" && error && <p className="msg bad" role="alert">{error}</p>}
+      {state === "failed" && updates.error && <p className="msg bad" role="alert">{updates.error}</p>}
       {message && <p className="msg bad" role="alert">{message}</p>}
       <p className="privacy">
         <Icon name="shield" />

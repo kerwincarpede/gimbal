@@ -5,7 +5,9 @@ import { OpenSettingsContext, type SettingsSection } from "./app/openSettings";
 import Settings from "./app/Settings";
 import Toolbar, { type View } from "./app/Toolbar";
 import { ToastProvider } from "./app/toasts";
-import UpdatePrompt from "./app/UpdatePrompt";
+import { textSizeStep } from "./app/textSize";
+import UpdateDialog from "./app/UpdateDialog";
+import { useTextSize } from "./app/useTextSize";
 import { useUpdates } from "./app/useUpdates";
 import LeaderPage, { type LeaderFocus } from "./leader/LeaderPage";
 import SaveBar from "./leader/SaveBar";
@@ -26,6 +28,7 @@ function App() {
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [firstRun, setFirstRun] = useState(false);
   const updates = useUpdates();
+  const textSize = useTextSize();
   const [focus, setFocus] = useState<LeaderFocus | null>(null);
   const [focusCount, setFocusCount] = useState(0);
 
@@ -35,18 +38,27 @@ function App() {
     runtime({ kind: "firstRun" }).then(setFirstRun).catch(() => {});
   }, []);
 
-  // ⌘ , on macOS and Ctrl , elsewhere open Settings.
+  // ⌘ , on macOS and Ctrl , elsewhere open Settings; with +, - and 0 they change the text size.
+  const stepText = textSize.step;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const modifier = host.platform === "macos" ? event.metaKey : event.ctrlKey;
+      const macos = host.platform === "macos";
+      const modifier = macos ? event.metaKey : event.ctrlKey;
       if (modifier && event.key === ",") {
         event.preventDefault();
         setSettings((current) => current ?? "general");
+        return;
+      }
+      // A field recording a key press has it already.
+      const step = event.defaultPrevented ? null : textSizeStep(event, macos);
+      if (step) {
+        event.preventDefault();
+        void stepText(step);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [host.platform]);
+  }, [host.platform, stepText]);
 
   const go = useCallback((next: View) => {
     setView((current) => {
@@ -86,8 +98,8 @@ function App() {
                 </>
               )}
               <SaveBar />
-              {settings && <Settings section={settings} onSection={setSettings} onClose={() => setSettings(null)} updates={updates} />}
-              {updates.available && updates.prompting && <UpdatePrompt update={updates.available} onClose={updates.dismiss} />}
+              {settings && <Settings section={settings} onSection={setSettings} onClose={() => setSettings(null)} updates={updates} textSize={textSize} />}
+              {updates.dialog && <UpdateDialog updates={updates} />}
             </ToastProvider>
           </div>
           </OpenSettingsContext.Provider>

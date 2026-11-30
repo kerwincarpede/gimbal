@@ -1,7 +1,8 @@
-import type { InvokeArgs } from "@tauri-apps/api/core";
+import type { Channel, InvokeArgs } from "@tauri-apps/api/core";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { AppInfo } from "../app/api";
-import type { UpdateChannel } from "../app/updates";
+import type { TextSizeStep } from "../app/textSize";
+import type { InstallProgress, UpdateChannel, UpdateInfo } from "../app/updates";
 import type { LeaderRequest, LeaderResults } from "../leader/api";
 import type { RuntimeRequest, RuntimeResults } from "../runtime/api";
 import type { WorkspaceRequest, WorkspaceResults } from "../workspace/api";
@@ -14,9 +15,13 @@ type RequestCommand<Req extends { kind: string }, Res extends Record<Req["kind"]
 /** The Rust commands the page can call, by name, typed by hand from src-tauri/src/. */
 type Commands = {
   app_info: () => AppInfo;
-  fake_update: () => string | null;
-  check_update: () => string | null;
-  install_update: () => null;
+  text_scale: () => number;
+  set_text_scale: (args: { scale: number }) => number;
+  step_text_scale: (args: { step: TextSizeStep }) => number;
+  fake_update: () => UpdateInfo | null;
+  check_update: () => UpdateInfo | null;
+  /** `onProgress` is the page's Channel: call its `onmessage` to report progress. */
+  install_update: (args: { onProgress: Channel<InstallProgress> }) => null;
   update_channel: () => UpdateChannel;
   set_update_channel: (args: { channel: UpdateChannel }) => null;
   /** `relaunch()` from @tauri-apps/plugin-process. */

@@ -1,5 +1,5 @@
 /* The Settings dialog: a section list on the left, content on the right. */
-.dlg.set { width: min(840px, 100%); height: min(580px, 100%); }
+.dlg.set { width: min(988px, 100vw - 48px); height: min(780px, 100vh - 48px); }
 .set-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); border-top: 1px solid var(--line); }
 .set-nav { border-right: 1px solid var(--line); padding: 12px 10px; display: grid; align-content: start; gap: 2px; }
 .sn { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; font-size: 13.5px; font-weight: 550; color: var(--ink-2); text-align: left; white-space: nowrap; }
@@ -18,6 +18,13 @@
 .set-row .set-wide .path { margin-top: 8px; }
 .set-row b { font-weight: 600; }
 .set-row p { margin: 2px 0 0; color: var(--ink-2); font-size: 13px; }
+/* Text size: a slider between a small and a large A, with the percentage. */
+.scale-slider { display: inline-flex; align-items: center; gap: 10px; }
+.scale-slider input { width: 200px; }
+.scale-a { color: var(--ink-2); font-weight: 600; line-height: 1; }
+.scale-a.small { font-size: 11px; }
+.scale-a.large { font-size: 17px; }
+.scale-slider output { min-width: 40px; text-align: right; font-size: 12px; color: var(--ink-2); }
 @media (max-width: 760px) {
   .set-grid { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .set-nav { display: flex; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }

@@ -220,16 +220,22 @@ li.dragging > .node { background: var(--surface); box-shadow: var(--pop); }
 .lc-resizer { position: relative; display: grid; place-items: center; cursor: col-resize; touch-action: none; user-select: none; background: linear-gradient(to right, transparent 4px, var(--line) 4px 5px, transparent 5px); }
 .lc-resizer::after { content: ""; position: relative; width: 10px; height: 48px; border-radius: 999px; background: var(--chrome); border: 1px solid var(--line-2); box-shadow: 0 1px 3px var(--key-shade); transition: height var(--d1) var(--ease), border-color var(--d1) var(--ease); }
 .lc-resizer:is(:hover, :active, :focus-visible)::after { height: 60px; border-color: var(--accent); }
+/* The splitter under the keymap band: a strip over the band's bottom border with a grip. */
+.lc-split { position: relative; z-index: 2; flex: none; height: 9px; margin: -5px 0 -4px; display: grid; place-items: center; cursor: row-resize; touch-action: none; user-select: none; }
+.lc-split::after { content: ""; width: 48px; height: 10px; border-radius: 999px; background: var(--chrome); border: 1px solid var(--line-2); box-shadow: 0 1px 3px var(--key-shade); transition: width var(--d1) var(--ease), border-color var(--d1) var(--ease); }
+.lc-split:is(:hover, :active, :focus-visible)::after { width: 60px; border-color: var(--accent); }
+.lc-split:focus-visible { outline: none; }
 @media (min-width: 761px) {
   /* The page is a size container so the map can size its keys to the top band's height. */
   .lc { container-type: size; }
-  .lc-top { --map-room: 65cqh; max-height: 65%; overflow-y: auto; }
+  /* --band is the keymap band's share of the page, set by the splitter below it. */
+  .lc-top { --map-room: calc(var(--band, 0.65) * 100cqh); max-height: calc(var(--band, 0.65) * 100%); overflow-y: auto; }
   .lc-top:only-child { --map-room: 100cqh; max-height: 100%; }
 }
 /* Narrow windows stack: leaders, map, tree, inspector. */
 @media (max-width: 760px) {
   .lc { height: auto; }
-  .lc-resizer { display: none; }
+  .lc-resizer, .lc-split { display: none; }
   .lc-top, .lc-bottom { grid-template-columns: 1fr; }
   .lc-left { border-right: 0; border-bottom: 1px solid var(--line); }
   .lc-centre { padding: 14px 12px; }

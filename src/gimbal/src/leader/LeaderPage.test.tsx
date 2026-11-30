@@ -546,6 +546,21 @@ it("resizes the panels independently and remembers their widths", () => {
   expect(right).toHaveAttribute("aria-valuenow", "460");
 });
 
+it("gives the keyboard map more of the page with the splitter under it, and remembers it", () => {
+  localStorage.clear();
+  show();
+  const split = screen.getByRole("separator", { name: "Resize keyboard map" });
+  const page = split.parentElement;
+  expect(page?.style.getPropertyValue("--band")).toBe("0.65");
+  fireEvent.keyDown(split, { key: "ArrowDown", shiftKey: true });
+  expect(split).toHaveAttribute("aria-valuenow", "73");
+  expect(page?.style.getPropertyValue("--band")).toBe("0.73");
+  expect(localStorage.getItem("gimbal.leaderCuts.mapHeight")).toBe("0.73");
+  cleanup();
+  show();
+  expect(screen.getByRole("separator", { name: "Resize keyboard map" })).toHaveAttribute("aria-valuenow", "73");
+});
+
 it("folds the Details column to a rail and remembers it", () => {
   localStorage.clear();
   show();
