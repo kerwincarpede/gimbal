@@ -1,10 +1,13 @@
-//! Caps Lock as Hyper on macOS, opt in on each computer.
+//! Hyper key on macOS, opt in on each computer.
 //!
-//! While it is on and Gimbal is running, Caps Lock is remapped to F18 with
-//! `hidutil`, so it never toggles. The native tap then treats F18 as Hyper:
-//! tapped alone it opens the leader bound to `CapsLock`, and held with another
-//! key it adds Control, Option, Shift and Command to that key. Turning it off,
-//! losing native capture or quitting restores ordinary Caps Lock.
+//! While it is on and Gimbal is running, the chosen key (Caps Lock by default)
+//! is remapped on every keyboard through IOKit's `IOHIDServiceClientSetProperty`
+//! (`UserKeyMapping`) to F20 (or Right Control with Secure Input Compatibility).
+//! The native event tap then treats that key as Hyper: holding it with another
+//! key adds left Control, Option, Command (and Shift when enabled), while a
+//! quick press on its own performs the chosen Quick Press action or opens a
+//! Caps Lock Tap leader. Turning it off, losing native capture or quitting
+//! restores only Gimbal's mapping without disturbing other key remappings.
 //!
 //! The choice lives in the app data folder, not the configuration, so an
 //! imported or synced configuration never turns it on. A leader bound to
@@ -17,6 +20,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
+use super::input::HyperRuntime;
 use super::{LeaderState, TRIGGER_STATUS_EVENT, lock};
 use crate::runtime::config::write_atomic;
 
@@ -25,27 +29,140 @@ pub const SETTINGS_FILE: &str = "caps-lock-hyper.json";
 /// The trigger key a leader uses to open on a Caps Lock tap.
 pub const CAPS_LOCK: &str = "CapsLock";
 
-/// Caps Lock and F18 as HID usages (page 7), as `hidutil` names them.
-const CAPS_LOCK_USAGE: u64 = 0x7_0000_0039;
-const F18_USAGE: u64 = 0x7_0000_006D;
+/// USB HID page 7 usages used for `UserKeyMapping`.
+pub const CAPS_LOCK_USAGE: u64 = 0x7_0000_0039;
+const LEFT_CONTROL_USAGE: u64 = 0x7_0000_00E0;
+const LEFT_SHIFT_USAGE: u64 = 0x7_0000_00E1;
+const LEFT_OPTION_USAGE: u64 = 0x7_0000_00E2;
+const LEFT_COMMAND_USAGE: u64 = 0x7_0000_00E3;
+pub const RIGHT_CONTROL_USAGE: u64 = 0x7_0000_00E4;
+const RIGHT_SHIFT_USAGE: u64 = 0x7_0000_00E5;
+const RIGHT_OPTION_USAGE: u64 = 0x7_0000_00E6;
+const RIGHT_COMMAND_USAGE: u64 = 0x7_0000_00E7;
+/// Legacy destination used by earlier Gimbal versions, kept so upgrading or
+/// recovering cleans up any old `hidutil` mapping.
+pub const LEGACY_F18_USAGE: u64 = 0x7_0000_006D;
+/// Destination key for normal Hyper mode. Apple keyboards have F16–F19 at
+/// most, so F20 never collides with a physical function key.
+pub const F20_USAGE: u64 = 0x7_0000_006F;
 
-/// Whether this desktop can remap Caps Lock.
+/// Whether this desktop can remap a key to Hyper.
 pub const fn supported() -> bool {
     cfg!(target_os = "macos")
 }
 
-/// The saved choice. `applied` records that Gimbal's remap is in place, so a
-/// crash is undone at the next start without touching anyone else's remap.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+fn default_true() -> bool {
+    true
+}
+
+/// Which physical key acts as Hyper on this Mac.
+/// Mirrored by `HyperKey` in `src/leader/types.ts`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Settings {
+pub enum HyperKey {
+    #[default]
+    CapsLock,
+    RightCommand,
+    RightOption,
+    RightControl,
+    RightShift,
+    LeftControl,
+    LeftOption,
+    LeftCommand,
+    LeftShift,
+}
+
+impl HyperKey {
+    /// USB HID Keyboard/Keypad usage (page 7) for this physical key.
+    pub const fn hid_usage(self) -> u64 {
+        match self {
+            Self::CapsLock => CAPS_LOCK_USAGE,
+            Self::RightCommand => RIGHT_COMMAND_USAGE,
+            Self::RightOption => RIGHT_OPTION_USAGE,
+            Self::RightControl => RIGHT_CONTROL_USAGE,
+            Self::RightShift => RIGHT_SHIFT_USAGE,
+            Self::LeftControl => LEFT_CONTROL_USAGE,
+            Self::LeftOption => LEFT_OPTION_USAGE,
+            Self::LeftCommand => LEFT_COMMAND_USAGE,
+            Self::LeftShift => LEFT_SHIFT_USAGE,
+        }
+    }
+}
+
+/// What a quick solo press of the Hyper key does.
+/// Mirrored by `HyperQuickPress` in `src/leader/types.ts`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QuickPress {
+    #[default]
+    None,
+    Escape,
+    CapsLock,
+}
+
+/// The Hyper key settings chosen on this Mac.
+/// Mirrored by `HyperConfig` in `src/leader/types.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HyperConfig {
     #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
+    pub key: HyperKey,
+    #[serde(default)]
+    pub quick_press: QuickPress,
+    #[serde(default = "default_true")]
+    pub include_shift: bool,
+    #[serde(default)]
+    pub secure_input: bool,
+}
+
+impl Default for HyperConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            key: HyperKey::CapsLock,
+            quick_press: QuickPress::None,
+            include_shift: true,
+            secure_input: false,
+        }
+    }
+}
+
+/// One HID source-to-destination mapping Gimbal installed on keyboards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppliedRemap {
+    pub src: u64,
+    pub dst: u64,
+}
+
+/// The saved choice. `applied_remap` (and legacy `applied`) records the exact
+/// mapping Gimbal placed on keyboards, so a crash is undone at the next start
+/// without touching anyone else's remap.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    #[serde(flatten)]
+    pub config: HyperConfig,
+    #[serde(default)]
     pub applied: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_remap: Option<AppliedRemap>,
 }
 
 impl Settings {
+    /// The HID remap currently recorded as installed, including migrations
+    /// from older files that only stored `applied: true` (Caps Lock -> F18).
+    pub fn installed_remap(&self) -> Option<AppliedRemap> {
+        self.applied_remap.or_else(|| {
+            self.applied.then_some(AppliedRemap {
+                src: CAPS_LOCK_USAGE,
+                dst: LEGACY_F18_USAGE,
+            })
+        })
+    }
+
     pub fn load(folder: &Path) -> Self {
         fs::read(folder.join(SETTINGS_FILE))
             .ok()
@@ -60,61 +177,531 @@ impl Settings {
     }
 }
 
-/// Caps Lock as Hyper for the editor, mirrored by `HyperStatus` in
+/// Hyper key status and settings for the editor, mirrored by `HyperStatus` in
 /// `src/leader/types.ts`.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HyperStatus {
     pub supported: bool,
     pub enabled: bool,
-    /// The remap is in place and Caps Lock acts as Hyper now.
+    pub key: HyperKey,
+    pub quick_press: QuickPress,
+    pub include_shift: bool,
+    pub secure_input: bool,
+    /// Hyper is live and working right now.
     pub active: bool,
     pub error: Option<String>,
 }
 
-/// The remap Gimbal wants given the choice and native capture. Without
-/// capture a remapped Caps Lock would do nothing at all.
+/// Whether Hyper should be live given the platform, choice and native capture.
+/// Without capture a remapped key would do nothing at all.
 pub fn wanted(supported: bool, enabled: bool, capture: bool) -> bool {
     supported && enabled && capture
 }
 
-/// The `hidutil` property that maps Caps Lock to F18, or clears the mapping.
-pub fn mapping(remap: bool) -> String {
-    if remap {
-        format!(
-            r#"{{"UserKeyMapping":[{{"HIDKeyboardModifierMappingSrc":{CAPS_LOCK_USAGE},"HIDKeyboardModifierMappingDst":{F18_USAGE}}}]}}"#
-        )
+/// The HID keyboard remap Gimbal wants installed for `config`.
+/// Right Control with Secure Input Compatibility needs no HID remap because
+/// the key already sends Right Control.
+pub fn desired_remap(config: &HyperConfig, supported: bool, capture: bool) -> Option<AppliedRemap> {
+    if !wanted(supported, config.enabled, capture) {
+        return None;
+    }
+    let src = config.key.hid_usage();
+    let dst = if config.secure_input {
+        RIGHT_CONTROL_USAGE
     } else {
-        r#"{"UserKeyMapping":[]}"#.into()
+        F20_USAGE
+    };
+    (src != dst).then_some(AppliedRemap { src, dst })
+}
+
+/// Updates a keyboard's `UserKeyMapping` list, removing only Gimbal's previous
+/// mapping (if any) and installing the new one while preserving unrelated user
+/// mappings.
+pub fn merge_mappings(
+    existing: &[(u64, u64)],
+    remove: Option<AppliedRemap>,
+    install: Option<AppliedRemap>,
+) -> Vec<(u64, u64)> {
+    let mut next: Vec<(u64, u64)> = existing
+        .iter()
+        .copied()
+        .filter(|&(src, dst)| {
+            if let Some(old) = remove
+                && src == old.src
+                && dst == old.dst
+            {
+                return false;
+            }
+            if let Some(target) = install
+                && src == target.src
+            {
+                return false;
+            }
+            true
+        })
+        .collect();
+    if let Some(target) = install {
+        next.push((target.src, target.dst));
+    }
+    next
+}
+
+/// The state after bringing the remap in line with the choice and capture.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Transition {
+    pub settings: Settings,
+    pub active: bool,
+    pub error: Option<String>,
+    /// The recorded applied remap changed, so the file needs saving.
+    pub save: bool,
+    /// Something the editor shows changed.
+    pub emit: bool,
+}
+
+/// Decides what `sync` does, with `apply` standing in for IOKit. When `force`
+/// is true (at startup, after a possible reboot or crash), an active target
+/// remap is verified and re-applied even if it was already recorded on disk.
+/// A failed remap keeps the previous recorded mapping and reports why; the
+/// same failure again does not re-announce itself.
+pub fn transition(
+    settings: &Settings,
+    was_active: bool,
+    error: Option<&str>,
+    supported: bool,
+    capture: bool,
+    force: bool,
+    apply: impl FnOnce(Option<AppliedRemap>, Option<AppliedRemap>) -> Result<(), String>,
+) -> Transition {
+    let want_live = wanted(supported, settings.config.enabled, capture);
+    let current = settings.installed_remap();
+    let target = desired_remap(&settings.config, supported, capture);
+    let mut next = settings.clone();
+    let mut next_error = error.map(str::to_owned);
+    if current != target || (force && target.is_some()) {
+        match apply(current, target) {
+            Ok(()) => {
+                next.applied_remap = target;
+                next.applied = target.is_some();
+                next_error = None;
+            }
+            Err(failure) => next_error = Some(failure),
+        }
+    } else if !want_live {
+        next_error = None;
+    }
+    let active = want_live && next.installed_remap() == target && next_error.is_none();
+    let save = next.applied_remap != settings.applied_remap || next.applied != settings.applied;
+    let emit = save || active != was_active || next_error.as_deref() != error;
+    Transition {
+        settings: next,
+        active,
+        error: next_error,
+        save,
+        emit,
     }
 }
 
-/// Applies or clears the remap with the system's `hidutil`.
-#[cfg(target_os = "macos")]
-fn remap(on: bool) -> Result<(), String> {
-    let output = std::process::Command::new("/usr/bin/hidutil")
-        .args(["property", "--set", &mapping(on)])
-        .output()
-        .map_err(|e| format!("Could not run hidutil to remap Caps Lock. ({e})"))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "macOS refused to remap Caps Lock. ({})",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
+/// Undoes any installed remap on quit, clearing it only once removal succeeds
+/// so a failure is retried at the next start.
+pub fn released(
+    settings: &Settings,
+    apply: impl FnOnce(Option<AppliedRemap>, Option<AppliedRemap>) -> Result<(), String>,
+) -> Settings {
+    let mut next = settings.clone();
+    if let Some(current) = settings.installed_remap()
+        && apply(Some(current), None).is_ok()
+    {
+        next.applied_remap = None;
+        next.applied = false;
     }
+    next
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use std::ffi::{CStr, c_char, c_void};
+    use std::ptr;
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    use core_foundation::{
+        array::{CFArray, CFArrayRef},
+        base::{CFRelease, CFType, CFTypeRef, TCFType, kCFAllocatorDefault},
+        dictionary::{CFDictionary, CFDictionaryRef},
+        number::CFNumber,
+        string::{CFString, CFStringRef},
+    };
+
+    use super::{AppliedRemap, CAPS_LOCK_USAGE, merge_mappings};
+
+    type IOHIDEventSystemClientRef = *mut c_void;
+    type IOHIDServiceClientRef = *mut c_void;
+    type CFRunLoopRef = *mut c_void;
+    type DeviceCallback = extern "C" fn(*mut c_void, *mut c_void, IOHIDServiceClientRef);
+
+    const HID_PAGE_GENERIC_DESKTOP: i32 = 0x01;
+    const HID_USAGE_GD_KEYBOARD: i32 = 0x06;
+    const IOHID_PARAM_CONNECT_TYPE: u32 = 1;
+    const IOHID_CAPS_LOCK_STATE: i32 = 1;
+
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IOHIDEventSystemClientCreate(allocator: *const c_void) -> IOHIDEventSystemClientRef;
+        fn IOHIDEventSystemClientCreateSimpleClient(
+            allocator: *const c_void,
+        ) -> IOHIDEventSystemClientRef;
+        fn IOHIDEventSystemClientSetMatching(
+            client: IOHIDEventSystemClientRef,
+            matching: CFDictionaryRef,
+        );
+        fn IOHIDEventSystemClientCopyServices(client: IOHIDEventSystemClientRef) -> CFArrayRef;
+        fn IOHIDEventSystemClientRegisterDeviceMatchingCallback(
+            client: IOHIDEventSystemClientRef,
+            callback: DeviceCallback,
+            target: *mut c_void,
+            refcon: *mut c_void,
+        );
+        fn IOHIDEventSystemClientScheduleWithRunLoop(
+            client: IOHIDEventSystemClientRef,
+            run_loop: CFRunLoopRef,
+            mode: CFStringRef,
+        );
+        fn IOHIDServiceClientCopyProperty(
+            service: IOHIDServiceClientRef,
+            key: CFStringRef,
+        ) -> CFTypeRef;
+        fn IOHIDServiceClientSetProperty(
+            service: IOHIDServiceClientRef,
+            key: CFStringRef,
+            property: CFTypeRef,
+        ) -> u8;
+        fn IOServiceMatching(name: *const c_char) -> *mut c_void;
+        fn IOServiceGetMatchingService(main_port: u32, matching: *mut c_void) -> u32;
+        fn IOServiceOpen(
+            service: u32,
+            owning_task: u32,
+            connect_type: u32,
+            connect: *mut u32,
+        ) -> i32;
+        fn IOServiceClose(connect: u32) -> i32;
+        fn IOObjectRelease(object: u32) -> i32;
+        fn IOHIDGetModifierLockState(handle: u32, selector: i32, state: *mut bool) -> i32;
+        fn IOHIDSetModifierLockState(handle: u32, selector: i32, state: bool) -> i32;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFRunLoopDefaultMode: CFStringRef;
+        fn CFRunLoopGetCurrent() -> CFRunLoopRef;
+        fn CFRunLoopRun();
+    }
+
+    unsafe extern "C" {
+        static mach_task_self_: u32;
+    }
+
+    fn keyboard_matching() -> CFDictionary<CFString, CFNumber> {
+        CFDictionary::from_CFType_pairs(&[
+            (
+                CFString::new("PrimaryUsagePage"),
+                CFNumber::from(HID_PAGE_GENERIC_DESKTOP),
+            ),
+            (
+                CFString::new("PrimaryUsage"),
+                CFNumber::from(HID_USAGE_GD_KEYBOARD),
+            ),
+        ])
+    }
+
+    fn read_mappings(service: IOHIDServiceClientRef) -> Vec<(u64, u64)> {
+        let key = CFString::new("UserKeyMapping");
+        // SAFETY: `service` is a live IOHIDServiceClientRef from IOKit and `key` is valid.
+        let raw = unsafe { IOHIDServiceClientCopyProperty(service, key.as_concrete_TypeRef()) };
+        if raw.is_null() {
+            return Vec::new();
+        }
+        // SAFETY: CopyProperty follows the Create Rule, returning a +1 CFTypeRef.
+        let value = unsafe { CFType::wrap_under_create_rule(raw) };
+        let Some(array) = value.downcast::<CFArray>() else {
+            return Vec::new();
+        };
+        let src_key = CFString::new("HIDKeyboardModifierMappingSrc");
+        let dst_key = CFString::new("HIDKeyboardModifierMappingDst");
+        let mut pairs = Vec::new();
+        for ptr in array.iter() {
+            if ptr.is_null() {
+                continue;
+            }
+            // SAFETY: Non-null elements in `UserKeyMapping` are CFTypeRefs owned by `array`.
+            let item = unsafe { CFType::wrap_under_get_rule(*ptr) };
+            let Some(dict) = item.downcast::<CFDictionary>() else {
+                continue;
+            };
+            let number = |key: &CFString| {
+                dict.find(key.as_CFTypeRef())
+                    .filter(|p| !p.is_null())
+                    // SAFETY: Dictionary values are live CFTypeRefs while `dict` is alive.
+                    .map(|p| unsafe { CFType::wrap_under_get_rule(*p) })
+                    .and_then(|v| v.downcast::<CFNumber>())
+                    .and_then(|n| n.to_i64())
+                    .and_then(|n| u64::try_from(n).ok())
+            };
+            if let (Some(src), Some(dst)) = (number(&src_key), number(&dst_key)) {
+                pairs.push((src, dst));
+            }
+        }
+        pairs
+    }
+
+    fn write_mappings(service: IOHIDServiceClientRef, pairs: &[(u64, u64)]) -> bool {
+        let src_key = CFString::new("HIDKeyboardModifierMappingSrc");
+        let dst_key = CFString::new("HIDKeyboardModifierMappingDst");
+        let dicts: Vec<CFDictionary<CFString, CFNumber>> = pairs
+            .iter()
+            .map(|&(src, dst)| {
+                CFDictionary::from_CFType_pairs(&[
+                    (src_key.clone(), CFNumber::from(src as i64)),
+                    (dst_key.clone(), CFNumber::from(dst as i64)),
+                ])
+            })
+            .collect();
+        let array = CFArray::from_CFTypes(&dicts);
+        let key = CFString::new("UserKeyMapping");
+        // SAFETY: `service` is a valid IOHIDServiceClientRef; `key` and `array` are live CFTypes.
+        unsafe {
+            IOHIDServiceClientSetProperty(
+                service,
+                key.as_concrete_TypeRef(),
+                array.as_concrete_TypeRef().cast(),
+            ) != 0
+        }
+    }
+
+    fn update_service(
+        service: IOHIDServiceClientRef,
+        remove: Option<AppliedRemap>,
+        install: Option<AppliedRemap>,
+    ) -> bool {
+        let existing = read_mappings(service);
+        let merged = merge_mappings(&existing, remove, install);
+        if merged == existing {
+            return true;
+        }
+        if !write_mappings(service, &merged) {
+            return false;
+        }
+        // Verify readback so a silent TCC or driver rejection never leaves
+        // Gimbal claiming the Hyper key is active.
+        let verify = read_mappings(service);
+        match install {
+            Some(target) => verify.contains(&(target.src, target.dst)),
+            None => remove.is_none_or(|old| !verify.contains(&(old.src, old.dst))),
+        }
+    }
+
+    /// Sets or clears Caps Lock lock state on the macOS HID system so enabling
+    /// Hyper never leaves the Caps Lock LED stranded on.
+    pub(super) fn set_caps_lock(on: bool) {
+        with_hid_system(|connect| {
+            // SAFETY: `connect` is an open IOHIDSystem parameter connection.
+            let _ = unsafe { IOHIDSetModifierLockState(connect, IOHID_CAPS_LOCK_STATE, on) };
+        });
+    }
+
+    /// Toggles macOS Caps Lock state (and keyboard LED) for Quick Press.
+    pub(super) fn toggle_caps_lock() {
+        with_hid_system(|connect| {
+            let mut state = false;
+            // SAFETY: `connect` is an open IOHIDSystem parameter connection.
+            let ok =
+                unsafe { IOHIDGetModifierLockState(connect, IOHID_CAPS_LOCK_STATE, &mut state) };
+            if ok == 0 {
+                let _ =
+                    unsafe { IOHIDSetModifierLockState(connect, IOHID_CAPS_LOCK_STATE, !state) };
+            }
+        });
+    }
+
+    fn with_hid_system(run: impl FnOnce(u32)) {
+        const SERVICE_NAME: &CStr = c"IOHIDSystem";
+        // SAFETY: IOServiceMatching returns a dictionary consumed by IOServiceGetMatchingService.
+        let service = unsafe {
+            let matching = IOServiceMatching(SERVICE_NAME.as_ptr());
+            if matching.is_null() {
+                return;
+            }
+            IOServiceGetMatchingService(0, matching)
+        };
+        if service == 0 {
+            return;
+        }
+        let mut connect: u32 = 0;
+        // SAFETY: `service` is a valid IOKit service port; `mach_task_self_` is our task port.
+        let opened = unsafe {
+            IOServiceOpen(
+                service,
+                mach_task_self_,
+                IOHID_PARAM_CONNECT_TYPE,
+                &mut connect,
+            )
+        };
+        if opened == 0 && connect != 0 {
+            run(connect);
+            // SAFETY: `connect` was opened above.
+            let _ = unsafe { IOServiceClose(connect) };
+        }
+        // SAFETY: `service` was acquired above.
+        let _ = unsafe { IOObjectRelease(service) };
+    }
+
+    /// Watches for newly attached USB or Bluetooth keyboards so hot-plugged
+    /// keyboards receive the active Hyper key remap automatically.
+    struct Watcher {
+        desired: Arc<Mutex<Option<AppliedRemap>>>,
+    }
+
+    static WATCHER: OnceLock<Watcher> = OnceLock::new();
+
+    extern "C" fn on_keyboard_added(
+        _target: *mut c_void,
+        _refcon: *mut c_void,
+        service: IOHIDServiceClientRef,
+    ) {
+        if service.is_null() {
+            return;
+        }
+        let Some(watcher) = WATCHER.get() else {
+            return;
+        };
+        let desired = *watcher.desired.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(target) = desired {
+            let _ = update_service(service, None, Some(target));
+            if target.src == CAPS_LOCK_USAGE {
+                set_caps_lock(false);
+            }
+        }
+    }
+
+    fn set_watched_remap(target: Option<AppliedRemap>) {
+        if target.is_none() && WATCHER.get().is_none() {
+            return;
+        }
+        let watcher = WATCHER.get_or_init(|| {
+            let desired = Arc::new(Mutex::new(None));
+            std::thread::spawn(move || {
+                // SAFETY: Dedicated background thread owns this HID client and its run loop.
+                unsafe {
+                    let client = IOHIDEventSystemClientCreate(kCFAllocatorDefault);
+                    if client.is_null() {
+                        return;
+                    }
+                    let matching = keyboard_matching();
+                    IOHIDEventSystemClientSetMatching(client, matching.as_concrete_TypeRef());
+                    IOHIDEventSystemClientRegisterDeviceMatchingCallback(
+                        client,
+                        on_keyboard_added,
+                        ptr::null_mut(),
+                        ptr::null_mut(),
+                    );
+                    // CopyServices primes matching notifications on this client.
+                    let existing = IOHIDEventSystemClientCopyServices(client);
+                    if !existing.is_null() {
+                        CFRelease(existing.cast());
+                    }
+                    IOHIDEventSystemClientScheduleWithRunLoop(
+                        client,
+                        CFRunLoopGetCurrent(),
+                        kCFRunLoopDefaultMode,
+                    );
+                    CFRunLoopRun();
+                    CFRelease(client.cast());
+                }
+            });
+            Watcher { desired }
+        });
+        *watcher.desired.lock().unwrap_or_else(|p| p.into_inner()) = target;
+    }
+
+    pub(super) fn apply_remap(
+        remove: Option<AppliedRemap>,
+        install: Option<AppliedRemap>,
+    ) -> Result<(), String> {
+        // SimpleClient matches what `hidutil` uses and needs no monitor entitlement.
+        // SAFETY: CreateSimpleClient returns a +1 client we release before returning.
+        let client = unsafe { IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault) };
+        if client.is_null() {
+            return Err("macOS could not open the HID event system to remap the Hyper key.".into());
+        }
+        let matching = keyboard_matching();
+        // SAFETY: `client` and `matching` are valid.
+        let raw_services = unsafe {
+            IOHIDEventSystemClientSetMatching(client, matching.as_concrete_TypeRef());
+            IOHIDEventSystemClientCopyServices(client)
+        };
+        let mut total = 0usize;
+        let mut updated = 0usize;
+        if !raw_services.is_null() {
+            // SAFETY: CopyServices returns a +1 CFArray of IOHIDServiceClientRef.
+            let services = unsafe { CFArray::<CFType>::wrap_under_create_rule(raw_services) };
+            for item in services.iter() {
+                total += 1;
+                let service = item.as_CFTypeRef() as IOHIDServiceClientRef;
+                if update_service(service, remove, install) {
+                    updated += 1;
+                }
+            }
+        }
+        // SAFETY: `client` was created above and is no longer referenced.
+        unsafe { CFRelease(client.cast()) };
+
+        if let Some(target) = install {
+            if total == 0 {
+                return Err("No keyboard was found to remap for the Hyper key.".into());
+            }
+            if updated == 0 {
+                return Err(
+                    "macOS did not apply the Hyper key remap. Allow Gimbal in Input Monitoring in System Settings and try again."
+                        .into(),
+                );
+            }
+            if target.src == CAPS_LOCK_USAGE {
+                set_caps_lock(false);
+            }
+        } else if remove.is_some() && total > 0 && updated < total {
+            return Err("macOS could not restore the Hyper key on every keyboard.".into());
+        }
+        set_watched_remap(install);
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn apply_remap(remove: Option<AppliedRemap>, install: Option<AppliedRemap>) -> Result<(), String> {
+    macos::apply_remap(remove, install)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn remap(_on: bool) -> Result<(), String> {
-    Err("Caps Lock as Hyper needs macOS.".into())
+fn apply_remap(
+    _remove: Option<AppliedRemap>,
+    _install: Option<AppliedRemap>,
+) -> Result<(), String> {
+    Err("The Hyper key needs macOS.".into())
+}
+
+/// Toggles macOS Caps Lock state for a Quick Press action.
+#[cfg(target_os = "macos")]
+pub(super) fn toggle_caps_lock() {
+    macos::toggle_caps_lock();
 }
 
 /// The state Gimbal keeps between requests.
 #[derive(Default)]
 pub struct HyperState {
     settings: Settings,
+    active: bool,
+    /// Set at startup so a remap recorded before a crash or reboot is verified
+    /// and re-applied on keyboards rather than trusted from disk alone.
+    needs_verify: bool,
     folder: Option<PathBuf>,
     error: Option<String>,
 }
@@ -123,7 +710,7 @@ fn folder<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path().app_data_dir().ok()
 }
 
-/// Loads the choice and undoes a remap a crash left behind.
+/// Loads the choice and undoes or re-applies any remap a crash or reboot left behind.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
     let folder = folder(app);
     let settings = folder.as_deref().map(Settings::load).unwrap_or_default();
@@ -131,21 +718,25 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
         let state = app.state::<LeaderState>();
         let mut hyper = lock(&state.hyper);
         hyper.settings = settings;
+        hyper.needs_verify = true;
         hyper.folder = folder;
     }
     sync(app);
 }
 
-/// Records the user's choice and applies it.
-pub fn set_enabled<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<HyperStatus, String> {
-    if enabled && !supported() {
-        return Err("Caps Lock as Hyper needs macOS.".into());
+/// Records the user's Hyper key settings and applies them.
+pub fn set_config<R: Runtime>(
+    app: &AppHandle<R>,
+    config: HyperConfig,
+) -> Result<HyperStatus, String> {
+    if config.enabled && !supported() {
+        return Err("The Hyper key needs macOS.".into());
     }
     {
         let state = app.state::<LeaderState>();
         let mut hyper = lock(&state.hyper);
         let mut next = hyper.settings.clone();
-        next.enabled = enabled;
+        next.config = config;
         if let Some(folder) = &hyper.folder {
             next.save(folder)?;
         }
@@ -157,59 +748,6 @@ pub fn set_enabled<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<Hype
     Ok(status(app))
 }
 
-/// The state after bringing the remap in line with the choice and capture.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Transition {
-    pub settings: Settings,
-    pub error: Option<String>,
-    /// `applied` changed, so the file needs saving.
-    pub save: bool,
-    /// Something the editor shows changed.
-    pub emit: bool,
-}
-
-/// Decides what `sync` does, with `remap` standing in for `hidutil`. A
-/// failed remap keeps `applied` as it was and reports why; the same failure
-/// again does not re-announce itself.
-pub fn transition(
-    settings: &Settings,
-    error: Option<&str>,
-    supported: bool,
-    capture: bool,
-    remap: impl FnOnce(bool) -> Result<(), String>,
-) -> Transition {
-    let want = wanted(supported, settings.enabled, capture);
-    let mut next = settings.clone();
-    let mut next_error = error.map(str::to_owned);
-    if want != settings.applied {
-        match remap(want) {
-            Ok(()) => {
-                next.applied = want;
-                next_error = None;
-            }
-            Err(failure) => next_error = Some(failure),
-        }
-    } else if !want {
-        next_error = None;
-    }
-    Transition {
-        save: next.applied != settings.applied,
-        emit: next.applied != settings.applied || next_error.as_deref() != error,
-        settings: next,
-        error: next_error,
-    }
-}
-
-/// Gives Caps Lock back, clearing `applied` only once `remap` succeeds so a
-/// failure is retried at the next start.
-pub fn released(settings: &Settings, remap: impl FnOnce(bool) -> Result<(), String>) -> Settings {
-    let mut next = settings.clone();
-    if settings.applied && remap(false).is_ok() {
-        next.applied = false;
-    }
-    next
-}
-
 /// Brings the remap in line with the choice and native capture. Runs at
 /// start, on each change of choice and on each capture status change.
 pub fn sync<R: Runtime>(app: &AppHandle<R>) {
@@ -219,14 +757,17 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>) {
 fn sync_and_announce<R: Runtime>(app: &AppHandle<R>, always: bool) {
     let state = app.state::<LeaderState>();
     let capture = state.native.capability().available;
-    let emit = {
+    let (emit, runtime) = {
         let mut hyper = lock(&state.hyper);
+        let force = hyper.needs_verify;
         let step = transition(
             &hyper.settings,
+            hyper.active,
             hyper.error.as_deref(),
             supported(),
             capture,
-            remap,
+            force,
+            apply_remap,
         );
         if step.save
             && let Some(folder) = &hyper.folder
@@ -234,23 +775,36 @@ fn sync_and_announce<R: Runtime>(app: &AppHandle<R>, always: bool) {
             let _ = step.settings.save(folder);
         }
         hyper.settings = step.settings;
+        hyper.active = step.active;
         hyper.error = step.error;
-        state.native.hyper(hyper.settings.applied);
-        step.emit
+        if hyper.error.is_none() && (capture || !hyper.settings.config.enabled) {
+            hyper.needs_verify = false;
+        }
+        let runtime = hyper.active.then_some(HyperRuntime {
+            key: hyper.settings.config.key,
+            quick_press: hyper.settings.config.quick_press,
+            include_shift: hyper.settings.config.include_shift,
+            secure_input: hyper.settings.config.secure_input,
+        });
+        state.native.set_hyper(runtime);
+        (step.emit, runtime)
     };
+    super::sync_secure_input(app, runtime);
     if emit || always {
         let _ = app.emit(TRIGGER_STATUS_EVENT, ());
     }
 }
 
-/// Gives Caps Lock back as Gimbal quits. The choice itself is kept.
+/// Gives the remapped key back as Gimbal quits. The choice itself is kept.
 pub fn restore<R: Runtime>(app: &AppHandle<R>) {
     let Some(state) = app.try_state::<LeaderState>() else {
         return;
     };
-    state.native.hyper(false);
+    state.native.set_hyper(None);
+    super::sync_secure_input(app, None);
     let mut hyper = lock(&state.hyper);
-    let next = released(&hyper.settings, remap);
+    hyper.active = false;
+    let next = released(&hyper.settings, apply_remap);
     if next != hyper.settings
         && let Some(folder) = &hyper.folder
     {
@@ -259,13 +813,29 @@ pub fn restore<R: Runtime>(app: &AppHandle<R>) {
     hyper.settings = next;
 }
 
+/// The active Hyper runtime state, if Hyper is live right now.
+pub fn active_runtime<R: Runtime>(app: &AppHandle<R>) -> Option<HyperRuntime> {
+    let state = app.state::<LeaderState>();
+    let hyper = lock(&state.hyper);
+    hyper.active.then_some(HyperRuntime {
+        key: hyper.settings.config.key,
+        quick_press: hyper.settings.config.quick_press,
+        include_shift: hyper.settings.config.include_shift,
+        secure_input: hyper.settings.config.secure_input,
+    })
+}
+
 pub fn status<R: Runtime>(app: &AppHandle<R>) -> HyperStatus {
     let state = app.state::<LeaderState>();
     let hyper = lock(&state.hyper);
     HyperStatus {
         supported: supported(),
-        enabled: hyper.settings.enabled,
-        active: hyper.settings.applied,
+        enabled: hyper.settings.config.enabled,
+        key: hyper.settings.config.key,
+        quick_press: hyper.settings.config.quick_press,
+        include_shift: hyper.settings.config.include_shift,
+        secure_input: hyper.settings.config.secure_input,
+        active: hyper.active,
         error: hyper.error.clone(),
     }
 }
@@ -279,137 +849,373 @@ mod tests {
         assert!(wanted(true, true, true));
         assert!(!wanted(false, true, true));
         assert!(!wanted(true, false, true));
-        // A permission failure gives Caps Lock back instead of a dead key.
+        // A permission failure gives the key back instead of a dead key.
         assert!(!wanted(true, true, false));
     }
 
     #[test]
-    fn the_mapping_sends_caps_lock_to_f18_and_clears_it() {
-        let on: serde_json::Value = serde_json::from_str(&mapping(true)).unwrap();
+    fn desired_remap_uses_f20_or_right_control_and_skips_identity() {
+        let caps_default = HyperConfig {
+            enabled: true,
+            ..HyperConfig::default()
+        };
         assert_eq!(
-            on["UserKeyMapping"][0]["HIDKeyboardModifierMappingSrc"],
-            0x7_0000_0039_u64
+            desired_remap(&caps_default, true, true),
+            Some(AppliedRemap {
+                src: CAPS_LOCK_USAGE,
+                dst: F20_USAGE,
+            })
         );
+        let caps_secure = HyperConfig {
+            secure_input: true,
+            ..caps_default.clone()
+        };
         assert_eq!(
-            on["UserKeyMapping"][0]["HIDKeyboardModifierMappingDst"],
-            0x7_0000_006D_u64
+            desired_remap(&caps_secure, true, true),
+            Some(AppliedRemap {
+                src: CAPS_LOCK_USAGE,
+                dst: RIGHT_CONTROL_USAGE,
+            })
         );
-        let off: serde_json::Value = serde_json::from_str(&mapping(false)).unwrap();
-        assert_eq!(off["UserKeyMapping"], serde_json::json!([]));
+        // Right Control with Secure Input Compatibility already sends Right Control.
+        let rctrl_secure = HyperConfig {
+            key: HyperKey::RightControl,
+            secure_input: true,
+            ..caps_default.clone()
+        };
+        assert_eq!(desired_remap(&rctrl_secure, true, true), None);
+        // Without Secure Input Compatibility, Right Control still remaps to F20.
+        let rctrl_normal = HyperConfig {
+            key: HyperKey::RightControl,
+            secure_input: false,
+            ..caps_default
+        };
+        assert_eq!(
+            desired_remap(&rctrl_normal, true, true),
+            Some(AppliedRemap {
+                src: RIGHT_CONTROL_USAGE,
+                dst: F20_USAGE,
+            })
+        );
     }
 
     #[test]
-    fn the_choice_is_off_by_default_and_kept_on_this_computer() {
+    fn merge_mappings_preserves_other_keys_and_replaces_gimbals_entry() {
+        let other = (0x7_0000_0035, 0x7_0000_0064);
+        let caps_f18 = AppliedRemap {
+            src: CAPS_LOCK_USAGE,
+            dst: LEGACY_F18_USAGE,
+        };
+        let caps_f20 = AppliedRemap {
+            src: CAPS_LOCK_USAGE,
+            dst: F20_USAGE,
+        };
+        let ropt_f20 = AppliedRemap {
+            src: RIGHT_OPTION_USAGE,
+            dst: F20_USAGE,
+        };
+        // Installing over an existing mapping keeps unrelated keys and replaces matching src.
+        assert_eq!(
+            merge_mappings(
+                &[other, (CAPS_LOCK_USAGE, 0x7_0000_0029)],
+                None,
+                Some(caps_f20)
+            ),
+            vec![other, (CAPS_LOCK_USAGE, F20_USAGE)]
+        );
+        // Switching keys removes only Gimbal's old mapping and adds the new one.
+        assert_eq!(
+            merge_mappings(
+                &[other, (CAPS_LOCK_USAGE, F20_USAGE)],
+                Some(caps_f20),
+                Some(ropt_f20)
+            ),
+            vec![other, (RIGHT_OPTION_USAGE, F20_USAGE)]
+        );
+        // Removing clears Gimbal's entry while leaving unrelated mappings intact.
+        assert_eq!(
+            merge_mappings(
+                &[other, (CAPS_LOCK_USAGE, LEGACY_F18_USAGE)],
+                Some(caps_f18),
+                None
+            ),
+            vec![other]
+        );
+    }
+
+    #[test]
+    fn settings_round_trip_and_migrate_older_files() {
         let folder = tempfile::tempdir().unwrap();
         assert_eq!(Settings::load(folder.path()), Settings::default());
-        let on = Settings {
-            enabled: true,
+
+        // Legacy file from earlier Gimbal versions.
+        fs::write(
+            folder.path().join(SETTINGS_FILE),
+            br#"{"enabled":true,"applied":true}"#,
+        )
+        .unwrap();
+        let migrated = Settings::load(folder.path());
+        assert!(migrated.config.enabled);
+        assert_eq!(migrated.config.key, HyperKey::CapsLock);
+        assert_eq!(migrated.config.quick_press, QuickPress::None);
+        assert!(migrated.config.include_shift);
+        assert!(!migrated.config.secure_input);
+        assert_eq!(
+            migrated.installed_remap(),
+            Some(AppliedRemap {
+                src: CAPS_LOCK_USAGE,
+                dst: LEGACY_F18_USAGE,
+            })
+        );
+
+        let full = Settings {
+            config: HyperConfig {
+                enabled: true,
+                key: HyperKey::RightOption,
+                quick_press: QuickPress::Escape,
+                include_shift: false,
+                secure_input: true,
+            },
             applied: true,
+            applied_remap: Some(AppliedRemap {
+                src: RIGHT_OPTION_USAGE,
+                dst: RIGHT_CONTROL_USAGE,
+            }),
         };
-        on.save(folder.path()).unwrap();
-        assert_eq!(Settings::load(folder.path()), on);
+        full.save(folder.path()).unwrap();
+        assert_eq!(Settings::load(folder.path()), full);
+
         fs::write(folder.path().join(SETTINGS_FILE), b"not json").unwrap();
-        assert!(!Settings::load(folder.path()).enabled);
+        assert!(!Settings::load(folder.path()).config.enabled);
     }
 
-    fn on(enabled: bool, applied: bool) -> Settings {
-        Settings { enabled, applied }
+    fn cfg(enabled: bool) -> Settings {
+        Settings {
+            config: HyperConfig {
+                enabled,
+                ..HyperConfig::default()
+            },
+            applied: false,
+            applied_remap: None,
+        }
     }
 
-    fn never(_: bool) -> Result<(), String> {
+    fn never(_: Option<AppliedRemap>, _: Option<AppliedRemap>) -> Result<(), String> {
         panic!("no remap was needed");
     }
 
     #[test]
-    fn turning_it_on_remaps_once_capture_works() {
+    fn turning_it_on_remaps_once_capture_works_and_tracks_changes() {
         let mut calls = Vec::new();
-        let step = transition(&on(true, false), None, true, true, |remap| {
-            calls.push(remap);
+        let step = transition(&cfg(true), false, None, true, true, false, |old, new| {
+            calls.push((old, new));
             Ok(())
         });
-        assert_eq!(calls, [true]);
-        assert_eq!(step.settings, on(true, true));
-        assert!(step.save && step.emit);
-        // Already applied: nothing more to do.
-        let step = transition(&on(true, true), None, true, true, never);
-        assert_eq!(step.settings, on(true, true));
+        let f20 = Some(AppliedRemap {
+            src: CAPS_LOCK_USAGE,
+            dst: F20_USAGE,
+        });
+        assert_eq!(calls, [(None, f20)]);
+        assert_eq!(step.settings.applied_remap, f20);
+        assert!(step.active && step.save && step.emit);
+
+        // Already applied: nothing more to do when not forcing startup verification.
+        let steady = transition(&step.settings, true, None, true, true, false, never);
+        assert!(steady.active && !steady.save && !steady.emit);
+
+        // At startup (force=true), a recorded remap is re-applied after a reboot or crash.
+        calls.clear();
+        let verified = transition(&step.settings, false, None, true, true, true, |old, new| {
+            calls.push((old, new));
+            Ok(())
+        });
+        assert_eq!(calls, [(f20, f20)]);
+        assert!(verified.active && !verified.save && verified.emit);
+
+        // Switching to Secure Input Compatibility swaps F20 for Right Control.
+        let mut secure = step.settings.clone();
+        secure.config.secure_input = true;
+        let rctrl = Some(AppliedRemap {
+            src: CAPS_LOCK_USAGE,
+            dst: RIGHT_CONTROL_USAGE,
+        });
+        calls.clear();
+        let swapped = transition(&secure, true, None, true, true, false, |old, new| {
+            calls.push((old, new));
+            Ok(())
+        });
+        assert_eq!(calls, [(f20, rctrl)]);
+        assert_eq!(swapped.settings.applied_remap, rctrl);
+        assert!(swapped.active && swapped.save && swapped.emit);
+
+        // Switching key to Right Control with Secure Input removes the HID remap while staying active.
+        let mut direct = swapped.settings.clone();
+        direct.config.key = HyperKey::RightControl;
+        calls.clear();
+        let identity = transition(&direct, true, None, true, true, false, |old, new| {
+            calls.push((old, new));
+            Ok(())
+        });
+        assert_eq!(calls, [(rctrl, None)]);
+        assert_eq!(identity.settings.applied_remap, None);
+        assert!(identity.active && identity.save && identity.emit);
+    }
+
+    #[test]
+    fn a_missing_permission_leaves_the_key_alone_and_keeps_the_choice() {
+        let step = transition(&cfg(true), false, None, true, false, true, never);
+        assert!(!step.active);
+        assert_eq!(step.settings.applied_remap, None);
         assert!(!step.save && !step.emit);
     }
 
     #[test]
-    fn a_missing_permission_leaves_caps_lock_alone_and_keeps_the_choice() {
-        let step = transition(&on(true, false), None, true, false, never);
-        assert_eq!(step.settings, on(true, false));
-        assert!(!step.save && !step.emit);
-    }
-
-    #[test]
-    fn losing_capture_or_turning_it_off_gives_caps_lock_back() {
-        for (settings, capture) in [(on(true, true), false), (on(false, true), true)] {
+    fn losing_capture_or_turning_it_off_restores_the_key() {
+        let f20 = AppliedRemap {
+            src: CAPS_LOCK_USAGE,
+            dst: F20_USAGE,
+        };
+        let applied_on = Settings {
+            config: HyperConfig {
+                enabled: true,
+                ..HyperConfig::default()
+            },
+            applied: true,
+            applied_remap: Some(f20),
+        };
+        let applied_off = Settings {
+            config: HyperConfig {
+                enabled: false,
+                ..HyperConfig::default()
+            },
+            applied: true,
+            applied_remap: Some(f20),
+        };
+        for (settings, capture) in [(applied_on, false), (applied_off, true)] {
             let mut calls = Vec::new();
-            let step = transition(&settings, None, true, capture, |remap| {
-                calls.push(remap);
+            let step = transition(&settings, true, None, true, capture, false, |old, new| {
+                calls.push((old, new));
                 Ok(())
             });
-            assert_eq!(calls, [false]);
-            assert!(!step.settings.applied);
-            assert_eq!(step.settings.enabled, settings.enabled);
+            assert_eq!(calls, [(Some(f20), None)]);
+            assert!(!step.active);
+            assert_eq!(step.settings.applied_remap, None);
+            assert_eq!(step.settings.config.enabled, settings.config.enabled);
             assert!(step.save && step.emit);
         }
     }
 
     #[test]
-    fn a_crash_is_undone_at_the_next_start() {
-        // `applied` was left on disk; the choice is off, or this is not a Mac.
+    fn a_crash_or_legacy_remap_is_undone_at_the_next_start() {
+        let legacy = Settings {
+            config: HyperConfig::default(),
+            applied: true,
+            applied_remap: None,
+        };
+        let f18 = Some(AppliedRemap {
+            src: CAPS_LOCK_USAGE,
+            dst: LEGACY_F18_USAGE,
+        });
         for supported in [true, false] {
             let mut calls = Vec::new();
-            let step = transition(&on(false, true), None, supported, true, |remap| {
-                calls.push(remap);
+            let step = transition(&legacy, false, None, supported, true, true, |old, new| {
+                calls.push((old, new));
                 Ok(())
             });
-            assert_eq!(calls, [false]);
-            assert_eq!(step.settings, on(false, false));
+            assert_eq!(calls, [(f18, None)]);
+            assert!(!step.settings.applied);
+            assert_eq!(step.settings.applied_remap, None);
             assert!(step.save);
         }
     }
 
     #[test]
     fn a_failed_remap_keeps_applied_and_reports_once() {
-        let refuse = |_: bool| Err("macOS refused to remap Caps Lock.".to_string());
-        let step = transition(&on(true, false), None, true, true, refuse);
-        assert_eq!(step.settings, on(true, false));
+        let refuse = |_: Option<AppliedRemap>, _: Option<AppliedRemap>| {
+            Err("macOS did not apply the Hyper key remap.".to_string())
+        };
+        let step = transition(&cfg(true), false, None, true, true, false, refuse);
+        assert!(!step.active);
+        assert_eq!(step.settings.applied_remap, None);
         assert_eq!(
             step.error.as_deref(),
-            Some("macOS refused to remap Caps Lock.")
+            Some("macOS did not apply the Hyper key remap.")
         );
         assert!(!step.save && step.emit);
         // The same failure again is not announced again.
-        let again = transition(&step.settings, step.error.as_deref(), true, true, refuse);
+        let again = transition(
+            &step.settings,
+            step.active,
+            step.error.as_deref(),
+            true,
+            true,
+            false,
+            refuse,
+        );
         assert_eq!(again.error, step.error);
         assert!(!again.save && !again.emit);
         // Turning it off clears the error without a remap.
-        let off = transition(&on(false, false), step.error.as_deref(), true, true, never);
+        let off = transition(
+            &cfg(false),
+            false,
+            step.error.as_deref(),
+            true,
+            true,
+            false,
+            never,
+        );
         assert_eq!(off.error, None);
         assert!(off.emit);
-        // A failed restore keeps `applied`, so the next start retries it.
-        let stuck = transition(&on(false, true), None, true, true, refuse);
-        assert!(stuck.settings.applied);
     }
 
     #[test]
     fn quitting_clears_applied_only_when_the_remap_is_undone() {
-        assert_eq!(released(&on(true, true), |_| Ok(())), on(true, false));
-        assert_eq!(
-            released(&on(true, true), |_| Err("no".into())),
-            on(true, true)
-        );
-        assert_eq!(released(&on(true, false), never), on(true, false));
+        let f20 = AppliedRemap {
+            src: CAPS_LOCK_USAGE,
+            dst: F20_USAGE,
+        };
+        let active = Settings {
+            config: HyperConfig {
+                enabled: true,
+                ..HyperConfig::default()
+            },
+            applied: true,
+            applied_remap: Some(f20),
+        };
+        let cleared = released(&active, |old, new| {
+            assert_eq!(old, Some(f20));
+            assert_eq!(new, None);
+            Ok(())
+        });
+        assert!(!cleared.applied);
+        assert_eq!(cleared.applied_remap, None);
+        assert_eq!(released(&active, |_, _| Err("no".into())), active);
+        assert_eq!(released(&cfg(true), never), cfg(true));
+    }
+
+    #[test]
+    fn every_hyper_key_has_a_distinct_hid_usage() {
+        let keys = [
+            HyperKey::CapsLock,
+            HyperKey::RightCommand,
+            HyperKey::RightOption,
+            HyperKey::RightControl,
+            HyperKey::RightShift,
+            HyperKey::LeftControl,
+            HyperKey::LeftOption,
+            HyperKey::LeftCommand,
+            HyperKey::LeftShift,
+        ];
+        let mut usages: Vec<u64> = keys.into_iter().map(HyperKey::hid_usage).collect();
+        usages.sort_unstable();
+        usages.dedup();
+        assert_eq!(usages.len(), keys.len());
     }
 
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn other_desktops_refuse_the_remap() {
         assert!(!supported());
-        assert!(remap(true).is_err());
+        assert!(apply_remap(None, None).is_err());
     }
 }

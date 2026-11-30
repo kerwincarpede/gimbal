@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { RunOutcome } from "../runtime/types";
 import type { Activation as WorkspaceActivation } from "../workspace/api";
 import type { MenuSettings } from "./menuSettings";
-import type { HyperStatus, LeaderConfig, LeaderStatus, LoadedConfig, MenuItem } from "./types";
+import type { HyperConfig, HyperStatus, LeaderConfig, LeaderStatus, LoadedConfig, MenuItem } from "./types";
 
 /** Mirrors `LeaderRequest` in src-tauri/src/leader/mod.rs. */
 export type LeaderRequest =
@@ -11,7 +11,7 @@ export type LeaderRequest =
   | { kind: "validate"; items: MenuItem[] }
   | { kind: "saveConfig"; config: LeaderConfig; basedOn: string }
   | { kind: "recordTrigger"; enabled: boolean }
-  | { kind: "setHyper"; enabled: boolean }
+  | ({ kind: "setHyper" } & HyperConfig)
   | { kind: "menuSettings" }
   | { kind: "setMenuSettings"; settings: MenuSettings }
   | { kind: "run"; leaderId: string; keys: string[]; revision?: string }

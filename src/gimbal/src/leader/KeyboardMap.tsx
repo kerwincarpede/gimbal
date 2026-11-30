@@ -4,13 +4,14 @@ import { keyLabel, keyName } from "../app/keys";
 import { useHost } from "../app/platform";
 import GimbalMark from "../app/GimbalMark";
 import type { Platform } from "../runtime/types";
+import { hyperKeySlotCode, hyperModifiersGlyph } from "./hyperOptions";
 import { KINDS, KIND_ICONS, duplicateKeys, kindOf, labelOf, type Kind } from "./keymap";
 import KeyboardPicker from "./KeyboardPicker";
 import { keyboardBoard, triggerCode, type Slot } from "./layout";
 import { isNamedKey, keyCap, keySpoken, keyText } from "./menuKeys";
 import { breadcrumbs, itemsAt } from "./navigation";
 import { triggerPhrase } from "./triggers";
-import type { Leader, MenuItem } from "./types";
+import type { HyperKey, Leader, MenuItem } from "./types";
 import { useKeyboard } from "./useKeyboard";
 
 interface Props {
@@ -28,8 +29,10 @@ interface Props {
   onFree: (key: string | null) => void;
   onAdd: (key: string, kind: Kind) => void;
   onLeader: (leaderId: string) => void;
-  /** Caps Lock as Hyper is on for this computer, so the Caps Lock key is Hyper too. */
-  hyper?: boolean;
+  /** Hyper key is on for this computer: `true` highlights Caps Lock, or a specific `HyperKey` highlights that key. */
+  hyper?: boolean | HyperKey;
+  /** Whether Shift is included in the Hyper modifier chord. */
+  hyperIncludeShift?: boolean;
 }
 
 /** A leader whose trigger ends on a key of the map. */
@@ -61,7 +64,7 @@ function sized(slot: Slot | undefined, cap: string): string {
 
 /** The keyboard map for the current menu level, with its menu path as crumbs, a filter tag for each kind and a keyboard picker. */
 
-export default function KeyboardMap({ leader, leaders, path, selectedKey, adding, direction, onPath, onSelect, onOpen, onFree, onAdd, onLeader, hyper = false }: Props) {
+export default function KeyboardMap({ leader, leaders, path, selectedKey, adding, direction, onPath, onSelect, onOpen, onFree, onAdd, onLeader, hyper = false, hyperIncludeShift = true }: Props) {
   const { platform } = useHost();
   const level = itemsAt(leader.items, path) ?? [];
   const dup = duplicateKeys(level);
@@ -165,12 +168,15 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
     );
   };
 
+  const hyperSlot = hyper === true ? "CapsLock" : hyper ? hyperKeySlotCode(hyper) : null;
+  const hyperMods = hyperModifiersGlyph(hyperIncludeShift);
+
   /** A key menus cannot use: kept for the overlay, or not a menu key at all. */
   const fixed = (slot: Slot) => {
     const found = marks.get(slot.code);
     const why = slot.reserved ? `kept in every menu: ${slot.reserved}` : "not used in menus";
-    // A leader's own key, or Caps Lock as Hyper, is not faded like other keys menus can't use.
-    const isHyper = hyper && slot.code === "CapsLock";
+    // A leader's own key, or the configured Hyper key, is not faded like other keys menus can't use.
+    const isHyper = hyperSlot !== null && slot.code === hyperSlot;
     const trigger = !slot.reserved && (!!found?.length || isHyper);
     const cap = trigger && slot.code === "CapsLock" ? keyName(slot.code, platform) : slot.cap;
     return (
@@ -180,8 +186,8 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
         disabled
         className={`kk ${slot.reserved ? "rsv" : trigger ? "trig" : "na"}${markClass(found)}${sized(slot, cap)}`}
         style={place(slot)}
-        aria-label={`${slot.name}, ${why}${isHyper ? ", Hyper: hold it with a key for ⌃⌥⇧⌘" : ""}${leaderWords(found)}`}
-        title={isHyper ? "Hyper: hold it with another key" : slot.reserved ? `${slot.reserved}: kept in every menu` : "Menus can't use this key"}
+        aria-label={`${slot.name}, ${why}${isHyper ? `, Hyper: hold it with a key for ${hyperMods}` : ""}${leaderWords(found)}`}
+        title={isHyper ? `Hyper: hold it with another key for ${hyperMods}` : slot.reserved ? `${slot.reserved}: kept in every menu` : "Menus can't use this key"}
       >
         <span className="kk-l">{cap}</span>
         {slot.reserved && <span className="kk-n">{slot.reserved}</span>}

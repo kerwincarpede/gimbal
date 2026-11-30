@@ -152,7 +152,14 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
         <div className="field">
           <span className="label">Or choose a key</span>
           <div className="row tight quick-keys" role="group" aria-label="Or choose a key">
-            {quickKeys(platform, !!status?.hyper?.enabled && status.hyper.supported && trigger.mode === "tap").map((key) => (
+            {quickKeys(
+              platform,
+              !!status?.hyper?.enabled
+                && status.hyper.supported
+                && (status.hyper.key ?? "capsLock") === "capsLock"
+                && (status.hyper.quickPress ?? "none") === "none"
+                && trigger.mode === "tap",
+            ).map((key) => (
               <button key={key} type="button" className="btn sm" aria-pressed={trigger.key === key} onClick={() => {
                 setMessage(null);
                 onChange({ ...leader, trigger: { ...trigger, key } });
@@ -191,9 +198,9 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
       {platform === "windows" && trigger.mode !== "shortcut" && (
         <div className="chip-note"><Icon name="info" /><span>Windows running as administrator may ignore keys Gimbal passes back.</span></div>
       )}
-      {trigger.key === CAPS_LOCK && !(platform === "macos" && status?.hyper?.enabled) && (
+      {trigger.key === CAPS_LOCK && !(platform === "macos" && status?.hyper?.enabled && (status.hyper.key ?? "capsLock") === "capsLock" && (status.hyper.quickPress ?? "none") === "none") && (
         <div className="chip-note"><Icon name="info" /><span>{platform === "macos" && status?.hyper?.supported
-          ? "Choose Configure Hyper key in Leader Cuts to open this leader with Caps Lock."
+          ? "Set Hyper Key to Caps Lock with Quick Press set to Does Nothing in Configure Hyper key to open this leader with Caps Lock."
           : "Caps Lock leaders open only on a Mac with Caps Lock as Hyper turned on. This leader is kept but does nothing here."}</span></div>
       )}
       {status?.error && <div className="chip-note warn" role="alert"><Icon name="warn" /><span>{status.error}</span></div>}

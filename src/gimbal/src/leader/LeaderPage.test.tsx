@@ -522,7 +522,7 @@ it("opens Hyper settings independently of adding a leader", () => {
   } });
   fireEvent.click(screen.getByRole("button", { name: "Configure Hyper key" }));
   const hyper = screen.getByRole("dialog", { name: "Configure Hyper key" });
-  expect(within(hyper).getByRole("switch")).toBeInTheDocument();
+  expect(within(hyper).getByLabelText("Hyper Key")).toBeInTheDocument();
   fireEvent.click(within(hyper).getByRole("button", { name: "Cancel" }));
   fireEvent.click(screen.getByRole("button", { name: "Add leader" }));
   expect(within(screen.getByRole("dialog", { name: "Add leader" })).queryByRole("switch", { name: /Hyper/ })).toBeNull();

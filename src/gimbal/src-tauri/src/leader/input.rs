@@ -48,6 +48,15 @@ pub fn session() -> Session {
     )
 }
 
+/// Live Hyper key behaviour for the native event tap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HyperRuntime {
+    pub key: super::hyper::HyperKey,
+    pub quick_press: super::hyper::QuickPress,
+    pub include_shift: bool,
+    pub secure_input: bool,
+}
+
 #[derive(Default)]
 struct Rules {
     bindings: HashMap<Code, LeaderTrigger>,
@@ -58,8 +67,8 @@ struct Rules {
     cancelled: u64,
     paused: bool,
     menu_open: bool,
-    /// Caps Lock is remapped and acts as Hyper.
-    hyper: bool,
+    /// Active Hyper key configuration, if live.
+    hyper: Option<HyperRuntime>,
 }
 
 /// Native capabilities and bindings shared with the hook thread.
@@ -155,12 +164,12 @@ impl NativeInput {
         }
     }
 
-    /// Starts or stops treating the remapped Caps Lock as Hyper. Either way
-    /// any Hyper gesture in progress is cancelled.
-    pub(super) fn hyper(&self, on: bool) {
+    /// Updates the live Hyper key configuration. Any change cancels a Hyper
+    /// gesture currently in progress.
+    pub(super) fn set_hyper(&self, config: Option<HyperRuntime>) {
         let mut rules = lock(&self.rules);
-        if rules.hyper != on {
-            rules.hyper = on;
+        if rules.hyper != config {
+            rules.hyper = config;
             rules.cancelled += 1;
         }
     }
@@ -179,6 +188,8 @@ struct Driver {
     /// Picks `key` in the menu at a path without showing the menu.
     choose: Arc<dyn Fn(Vec<String>, String, u64) + Send + Sync>,
     notify: Arc<dyn Fn() + Send + Sync>,
+    #[cfg(target_os = "macos")]
+    secure_input: Arc<dyn Fn(bool) + Send + Sync>,
 }
 
 impl Driver {
@@ -218,8 +229,14 @@ impl Driver {
         (response, generation)
     }
 
+    /// Returns the active Hyper key runtime settings, if Hyper is live.
+    #[cfg(target_os = "macos")]
+    fn hyper_config(&self) -> Option<HyperRuntime> {
+        lock(&self.input.rules).hyper
+    }
+
     /// One physical edge seen by the Hyper gate before the leader gate.
-    /// `hyper_key` marks the key Caps Lock is remapped to.
+    /// `hyper_key` marks the key Gimbal's Hyper key is remapped to.
     #[cfg(any(test, target_os = "macos"))]
     fn hyper_event(
         &self,
@@ -230,16 +247,16 @@ impl Driver {
     ) -> (HyperResponse, u64) {
         let rules = lock(&self.input.rules);
         gate.sync_cancel(rules.cancelled);
-        if !rules.hyper {
+        let Some(config) = rules.hyper else {
             return (HyperResponse::Pass, rules.cancelled);
-        }
+        };
         let binding = if rules.paused || rules.menu_open {
             None
         } else {
             rules.bindings.get(&Code::CapsLock)
         };
         (
-            gate.decide(hyper_key, down, repeat, binding),
+            gate.decide_at(hyper_key, down, repeat, binding, config, Instant::now()),
             rules.cancelled,
         )
     }
@@ -270,6 +287,8 @@ pub fn start(app: &AppHandle) {
     let on_activate = app.clone();
     let on_change = app.clone();
     let on_choose = app.clone();
+    #[cfg(target_os = "macos")]
+    let on_secure = app.clone();
     let driver = Driver {
         input,
         activate: Arc::new(move |path, generation| {
@@ -284,6 +303,10 @@ pub fn start(app: &AppHandle) {
         }),
         notify: Arc::new(move || {
             let _ = on_change.emit(TRIGGER_STATUS_EVENT, ());
+        }),
+        #[cfg(target_os = "macos")]
+        secure_input: Arc::new(move |active| {
+            super::shortcut::set_secure_input_active(&on_secure, active);
         }),
     };
     if session() == Session::Wayland {
@@ -548,20 +571,37 @@ impl InputGate {
     }
 }
 
+/// Maximum duration of a solo press that still counts as a Quick Press.
+#[cfg(any(test, target_os = "macos"))]
+const QUICK_PRESS_MAX: Duration = Duration::from_millis(300);
+
+/// What a solo tap of the Hyper key should do on release.
+#[derive(Debug, PartialEq, Eq)]
+#[cfg(any(test, target_os = "macos"))]
+enum HyperTap {
+    None,
+    OpenLeader(Vec<String>),
+    SendEscape,
+    ToggleCapsLock,
+}
+
 /// What the Hyper gate does with one edge.
 #[derive(Debug, PartialEq, Eq)]
 #[cfg(any(test, target_os = "macos"))]
 enum HyperResponse {
     /// Not Hyper's: the leader gate decides.
     Pass,
-    /// The Hyper key itself, which never reaches an app. A solo tap also
-    /// opens the leader bound to Caps Lock, if there is one.
-    Consume { open: Option<Vec<String>> },
-    /// Another key while Hyper is held: add all four modifiers to it.
-    Chord,
+    /// The Hyper key itself, which never reaches an app. A solo press may
+    /// perform the Quick Press action or open a Caps Lock leader.
+    Consume { tap: HyperTap },
+    /// Another key while Hyper is held: add the configured Hyper modifiers.
+    Chord {
+        include_shift: bool,
+        strip_right_control: bool,
+    },
 }
 
-/// Tells a solo Caps Lock tap from a chord. Modifiers are added to each
+/// Tells a solo Hyper press from a chord. Modifiers are added to each
 /// chorded key event rather than pressed separately, so there is nothing
 /// held to release when a gesture is cancelled or capture is lost.
 #[derive(Default)]
@@ -569,24 +609,31 @@ enum HyperResponse {
 struct HyperGate {
     held: bool,
     chorded: bool,
-    /// A cancelled hold whose release must open nothing.
+    /// A cancelled hold whose release must trigger nothing.
     stale: bool,
+    pressed_at: Option<Instant>,
     cancelled: u64,
 }
 
 #[cfg(any(test, target_os = "macos"))]
 impl HyperGate {
-    fn decide(
+    fn decide_at(
         &mut self,
         hyper_key: bool,
         down: bool,
         repeat: bool,
         binding: Option<&LeaderTrigger>,
+        config: HyperRuntime,
+        now: Instant,
     ) -> HyperResponse {
+        use super::hyper::{HyperKey, QuickPress};
         if !hyper_key {
             if self.held {
                 self.chorded = true;
-                return HyperResponse::Chord;
+                return HyperResponse::Chord {
+                    include_shift: config.include_shift,
+                    strip_right_control: config.secure_input,
+                };
             }
             return HyperResponse::Pass;
         }
@@ -595,26 +642,55 @@ impl HyperGate {
                 self.held = true;
                 self.chorded = false;
                 self.stale = false;
+                self.pressed_at = Some(now);
             }
-            return HyperResponse::Consume { open: None };
+            return HyperResponse::Consume {
+                tap: HyperTap::None,
+            };
         }
         let solo = self.held && !self.chorded && !self.stale;
+        let quick = self
+            .pressed_at
+            .is_some_and(|at| now.saturating_duration_since(at) <= QUICK_PRESS_MAX);
         self.held = false;
         self.chorded = false;
         self.stale = false;
-        HyperResponse::Consume {
-            open: binding.filter(|_| solo).map(|trigger| trigger.path.clone()),
+        self.pressed_at = None;
+        let tap = if !solo {
+            HyperTap::None
+        } else {
+            match config.quick_press {
+                QuickPress::Escape if quick => HyperTap::SendEscape,
+                QuickPress::CapsLock if quick => HyperTap::ToggleCapsLock,
+                QuickPress::None if config.key == HyperKey::CapsLock => binding
+                    .map(|trigger| HyperTap::OpenLeader(trigger.path.clone()))
+                    .unwrap_or(HyperTap::None),
+                _ => HyperTap::None,
+            }
+        };
+        HyperResponse::Consume { tap }
+    }
+
+    /// Clears a stuck `held` state when the OS reports the Hyper key is no
+    /// longer physically held (for example after Secure Input drops a key-up).
+    fn reconcile_held(&mut self, still_down: bool) {
+        if self.held && !still_down {
+            self.held = false;
+            self.chorded = false;
+            self.stale = false;
+            self.pressed_at = None;
         }
     }
 
     /// A cancellation (menu opened, recording, rebinding, Hyper turned off)
-    /// ends any hold: later keys get no modifiers and the release opens nothing.
+    /// ends any hold: later keys get no modifiers and the release triggers nothing.
     fn sync_cancel(&mut self, version: u64) {
         if self.cancelled != version {
             self.cancelled = version;
             if self.held {
                 self.held = false;
                 self.stale = true;
+                self.pressed_at = None;
             }
         }
     }
@@ -967,6 +1043,8 @@ mod tests {
                 })
             },
             notify: Arc::new(|| {}),
+            #[cfg(target_os = "macos")]
+            secure_input: Arc::new(|_| {}),
         };
         input.configure(&[trigger(TriggerMode::Tap)]);
         input.set_chords([(vec!["a".to_owned()], ["1".to_owned()].into())].into());
@@ -1001,6 +1079,8 @@ mod tests {
                     notifications.fetch_add(1, Ordering::SeqCst);
                 })
             },
+            #[cfg(target_os = "macos")]
+            secure_input: Arc::new(|_| {}),
         };
 
         driver.capability(false, Some("Permission denied".into()));
@@ -1170,53 +1250,179 @@ mod tests {
         }
     }
 
+    fn default_hyper() -> HyperRuntime {
+        HyperRuntime {
+            key: super::super::hyper::HyperKey::CapsLock,
+            quick_press: super::super::hyper::QuickPress::None,
+            include_shift: true,
+            secure_input: false,
+        }
+    }
+
     #[test]
     fn a_solo_caps_lock_tap_opens_its_leader_and_a_chord_does_not() {
         let mut gate = HyperGate::default();
         let leader = caps("caps");
-        let open = |path: Option<&str>| HyperResponse::Consume {
-            open: path.map(|p| vec![p.to_string()]),
+        let cfg = default_hyper();
+        let start = Instant::now();
+        let consume = |tap: HyperTap| HyperResponse::Consume { tap };
+        let chord = HyperResponse::Chord {
+            include_shift: true,
+            strip_right_control: false,
         };
-        assert_eq!(gate.decide(true, true, false, Some(&leader)), open(None));
-        assert_eq!(gate.decide(true, true, true, Some(&leader)), open(None));
         assert_eq!(
-            gate.decide(true, false, false, Some(&leader)),
-            open(Some("caps"))
+            gate.decide_at(true, true, false, Some(&leader), cfg, start),
+            consume(HyperTap::None)
+        );
+        assert_eq!(
+            gate.decide_at(true, true, true, Some(&leader), cfg, start),
+            consume(HyperTap::None)
+        );
+        assert_eq!(
+            gate.decide_at(true, false, false, Some(&leader), cfg, start),
+            consume(HyperTap::OpenLeader(vec!["caps".into()]))
         );
 
         // Held with K: K gets all four modifiers, and the release opens nothing.
-        assert_eq!(gate.decide(true, true, false, Some(&leader)), open(None));
-        assert_eq!(gate.decide(false, true, false, None), HyperResponse::Chord);
-        assert_eq!(gate.decide(false, false, false, None), HyperResponse::Chord);
-        assert_eq!(gate.decide(true, false, false, Some(&leader)), open(None));
+        assert_eq!(
+            gate.decide_at(true, true, false, Some(&leader), cfg, start),
+            consume(HyperTap::None)
+        );
+        assert_eq!(gate.decide_at(false, true, false, None, cfg, start), chord);
+        assert_eq!(gate.decide_at(false, false, false, None, cfg, start), chord);
+        assert_eq!(
+            gate.decide_at(true, false, false, Some(&leader), cfg, start),
+            consume(HyperTap::None)
+        );
 
         // Released before K is: K's release is ordinary again.
-        gate.decide(true, true, false, Some(&leader));
-        assert_eq!(gate.decide(false, true, false, None), HyperResponse::Chord);
-        assert_eq!(gate.decide(true, false, false, Some(&leader)), open(None));
-        assert_eq!(gate.decide(false, false, false, None), HyperResponse::Pass);
+        gate.decide_at(true, true, false, Some(&leader), cfg, start);
+        assert_eq!(gate.decide_at(false, true, false, None, cfg, start), chord);
+        assert_eq!(
+            gate.decide_at(true, false, false, Some(&leader), cfg, start),
+            consume(HyperTap::None)
+        );
+        assert_eq!(
+            gate.decide_at(false, false, false, None, cfg, start),
+            HyperResponse::Pass
+        );
 
         // Without a Caps Lock leader a tap is just swallowed.
-        gate.decide(true, true, false, None);
-        assert_eq!(gate.decide(true, false, false, None), open(None));
+        gate.decide_at(true, true, false, None, cfg, start);
+        assert_eq!(
+            gate.decide_at(true, false, false, None, cfg, start),
+            consume(HyperTap::None)
+        );
+    }
+
+    #[test]
+    fn quick_press_options_include_shift_and_secure_input_are_respected() {
+        let mut gate = HyperGate::default();
+        let start = Instant::now();
+        let esc_cfg = HyperRuntime {
+            quick_press: super::super::hyper::QuickPress::Escape,
+            include_shift: false,
+            secure_input: true,
+            ..default_hyper()
+        };
+        // Quick solo press fires Escape.
+        gate.decide_at(true, true, false, None, esc_cfg, start);
+        assert_eq!(
+            gate.decide_at(
+                true,
+                false,
+                false,
+                None,
+                esc_cfg,
+                start + Duration::from_millis(120)
+            ),
+            HyperResponse::Consume {
+                tap: HyperTap::SendEscape
+            }
+        );
+        // A long hold released without a chord does not fire Escape.
+        gate.decide_at(true, true, false, None, esc_cfg, start);
+        assert_eq!(
+            gate.decide_at(
+                true,
+                false,
+                false,
+                None,
+                esc_cfg,
+                start + Duration::from_millis(450)
+            ),
+            HyperResponse::Consume {
+                tap: HyperTap::None
+            }
+        );
+        // Chord carries include_shift=false and strip_right_control=true.
+        gate.decide_at(true, true, false, None, esc_cfg, start);
+        assert_eq!(
+            gate.decide_at(false, true, false, None, esc_cfg, start),
+            HyperResponse::Chord {
+                include_shift: false,
+                strip_right_control: true
+            }
+        );
+        assert_eq!(
+            gate.decide_at(true, false, false, None, esc_cfg, start),
+            HyperResponse::Consume {
+                tap: HyperTap::None
+            }
+        );
+        // CapsLock quick press toggles Caps Lock on a quick solo tap.
+        let caps_cfg = HyperRuntime {
+            quick_press: super::super::hyper::QuickPress::CapsLock,
+            ..default_hyper()
+        };
+        gate.decide_at(true, true, false, None, caps_cfg, start);
+        assert_eq!(
+            gate.decide_at(
+                true,
+                false,
+                false,
+                None,
+                caps_cfg,
+                start + Duration::from_millis(100)
+            ),
+            HyperResponse::Consume {
+                tap: HyperTap::ToggleCapsLock
+            }
+        );
+        // Reconciling clears a stuck hold after a missed key-up.
+        gate.decide_at(true, true, false, None, caps_cfg, start);
+        gate.reconcile_held(false);
+        assert_eq!(
+            gate.decide_at(false, true, false, None, caps_cfg, start),
+            HyperResponse::Pass
+        );
     }
 
     #[test]
     fn cancelling_a_hyper_hold_drops_modifiers_and_opens_nothing() {
         let mut gate = HyperGate::default();
         let leader = caps("caps");
-        gate.decide(true, true, false, Some(&leader));
+        let cfg = default_hyper();
+        let start = Instant::now();
+        gate.decide_at(true, true, false, Some(&leader), cfg, start);
         gate.sync_cancel(1);
-        assert_eq!(gate.decide(false, true, false, None), HyperResponse::Pass);
         assert_eq!(
-            gate.decide(true, false, false, Some(&leader)),
-            HyperResponse::Consume { open: None }
+            gate.decide_at(false, true, false, None, cfg, start),
+            HyperResponse::Pass
+        );
+        assert_eq!(
+            gate.decide_at(true, false, false, Some(&leader), cfg, start),
+            HyperResponse::Consume {
+                tap: HyperTap::None
+            }
         );
         // A release with no press, as after capture is recreated, opens nothing.
         let mut fresh = HyperGate::default();
         assert_eq!(
-            fresh.decide(true, false, false, Some(&leader)),
-            HyperResponse::Consume { open: None }
+            fresh.decide_at(true, false, false, Some(&leader), cfg, start),
+            HyperResponse::Consume {
+                tap: HyperTap::None
+            }
         );
     }
 
@@ -1232,6 +1438,8 @@ mod tests {
             },
             choose: Arc::new(|_, _, _| {}),
             notify: Arc::new(|| {}),
+            #[cfg(target_os = "macos")]
+            secure_input: Arc::new(|_| {}),
         };
         input.configure(&[caps("caps")]);
         let mut gate = HyperGate::default();
@@ -1241,13 +1449,16 @@ mod tests {
         );
         driver.hyper_event(&mut gate, true, false, false);
 
-        input.hyper(true);
+        input.set_hyper(Some(default_hyper()));
         driver.hyper_event(&mut gate, true, true, false);
         let (response, generation) = driver.hyper_event(&mut gate, true, false, false);
-        let HyperResponse::Consume { open } = response else {
-            panic!("the Hyper key is never passed on");
+        let HyperResponse::Consume {
+            tap: HyperTap::OpenLeader(path),
+        } = response
+        else {
+            panic!("the Hyper key should open its Caps Lock leader");
         };
-        driver.open(open, generation);
+        driver.open(Some(path), generation);
         assert_eq!(*lock(&activated), vec![vec!["caps".to_string()]]);
 
         // While the menu is open or a key is being recorded, a tap opens nothing.
@@ -1255,13 +1466,15 @@ mod tests {
         driver.hyper_event(&mut gate, true, true, false);
         assert_eq!(
             driver.hyper_event(&mut gate, true, false, false).0,
-            HyperResponse::Consume { open: None }
+            HyperResponse::Consume {
+                tap: HyperTap::None
+            }
         );
         input.menu(false);
 
         // Turning Hyper off mid-hold ends it; keys are ordinary at once.
         driver.hyper_event(&mut gate, true, true, false);
-        input.hyper(false);
+        input.set_hyper(None);
         assert_eq!(
             driver.hyper_event(&mut gate, false, true, false).0,
             HyperResponse::Pass

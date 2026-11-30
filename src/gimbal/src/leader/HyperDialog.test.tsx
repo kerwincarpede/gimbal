@@ -5,17 +5,31 @@ import { HostContext } from "../app/platform";
 import { ToastProvider } from "../app/toasts";
 import { mockCommands } from "../test/mockCommands";
 import HyperDialog from "./HyperDialog";
-import type { HyperStatus } from "./types";
+import type { HyperConfig, HyperStatus } from "./types";
 
-const off: HyperStatus = { supported: true, enabled: false, active: false, error: null };
+const off: HyperStatus = {
+  supported: true,
+  enabled: false,
+  key: "capsLock",
+  quickPress: "none",
+  includeShift: true,
+  secureInput: false,
+  active: false,
+  error: null,
+};
 
-function open(setHyper: (enabled: boolean) => HyperStatus, nativeInput = true) {
-  const requests: boolean[] = [];
+function open(
+  setHyper: (config: HyperConfig) => HyperStatus,
+  { initial = off, nativeInput = true }: { initial?: HyperStatus; nativeInput?: boolean } = {},
+) {
+  const requests: HyperConfig[] = [];
   mockCommands({
     leader_request: ({ request }) => {
       if (request.kind === "setHyper") {
-        requests.push(request.enabled);
-        return setHyper(request.enabled);
+        const { kind: _kind, ...config } = request;
+        void _kind;
+        requests.push(config);
+        return setHyper(config);
       }
       return null;
     },
@@ -25,7 +39,7 @@ function open(setHyper: (enabled: boolean) => HyperStatus, nativeInput = true) {
     <HostContext.Provider value={{ platform: "macos", wayland: false }}>
       <OpenSettingsContext.Provider value={vi.fn()}>
         <ToastProvider>
-          <HyperDialog hyper={off} nativeInput={nativeInput} onClose={onClose} />
+          <HyperDialog hyper={initial} nativeInput={nativeInput} onClose={onClose} />
         </ToastProvider>
       </OpenSettingsContext.Provider>
     </HostContext.Provider>,
@@ -34,25 +48,66 @@ function open(setHyper: (enabled: boolean) => HyperStatus, nativeInput = true) {
 }
 
 describe("HyperDialog", () => {
-  it("changes nothing when cancelled after moving the switch", () => {
+  it("changes nothing when cancelled after selecting a Hyper key", () => {
     const { requests, onClose } = open(() => off);
-    const toggle = screen.getByRole("switch", { name: "Caps Lock as Hyper on this Mac" });
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-checked", "true");
+    const keySelect = screen.getByLabelText("Hyper Key");
+    expect(keySelect).toHaveValue("disabled");
+    fireEvent.change(keySelect, { target: { value: "capsLock" } });
+    expect(keySelect).toHaveValue("capsLock");
+    expect(screen.getByLabelText("Quick Press")).toHaveValue("none");
+    expect(screen.getByRole("switch", { name: "Include Shift (⇧)" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: "Secure Input Compatibility" })).toHaveAttribute("aria-checked", "false");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onClose).toHaveBeenCalled();
     expect(requests).toEqual([]);
   });
 
-  it("applies the switch on Done and closes", async () => {
-    const { requests, onClose } = open((enabled) => ({ ...off, enabled, active: enabled }));
-    fireEvent.click(screen.getByRole("switch"));
+  it("applies key, Quick Press, Include Shift and Secure Input Compatibility on Done and closes", async () => {
+    const { requests, onClose } = open((config) => ({ ...off, ...config, active: config.enabled }));
+    fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "capsLock" } });
+    expect(screen.getByText(/trigger the left ⌃⌥⇧⌘ modifier keys/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Quick Press"), { target: { value: "escape" } });
+    fireEvent.click(screen.getByRole("switch", { name: "Include Shift (⇧)" }));
+    expect(screen.getByText(/trigger the left ⌃⌥⌘ modifier keys/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Secure Input Compatibility" }));
+    fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "rightOption" } });
+    expect(screen.getByText(/when Right Option \(⌥\) is pressed without any other keys/)).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(requests).toEqual([true]);
+    expect(requests).toEqual([
+      {
+        enabled: true,
+        key: "rightOption",
+        quickPress: "escape",
+        includeShift: false,
+        secureInput: true,
+      },
+    ]);
   });
 
-  it("does not call the backend on Done when the switch did not move", () => {
+  it("can disable an active Hyper key", async () => {
+    const active: HyperStatus = { ...off, enabled: true, active: true };
+    const { requests, onClose } = open((config) => ({ ...off, ...config, active: config.enabled }), { initial: active });
+    expect(screen.getByLabelText("Hyper Key")).toHaveValue("capsLock");
+    fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "disabled" } });
+    expect(screen.queryByLabelText("Quick Press")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(requests).toEqual([
+      {
+        enabled: false,
+        key: "capsLock",
+        quickPress: "none",
+        includeShift: true,
+        secureInput: false,
+      },
+    ]);
+  });
+
+  it("does not call the backend on Done when nothing changed", () => {
     const { requests, onClose } = open(() => off);
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(onClose).toHaveBeenCalled();
@@ -60,22 +115,21 @@ describe("HyperDialog", () => {
   });
 
   it("shows what setHyper returns at once, and stays open on a refused remap", async () => {
-    const refused = { ...off, enabled: true, error: "macOS refused to remap Caps Lock." };
+    const refused: HyperStatus = { ...off, enabled: true, error: "macOS did not apply the Hyper key remap." };
     const { onClose } = open(() => refused);
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "capsLock" } });
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("macOS refused to remap Caps Lock.");
-    // The page's status prop is unchanged, yet the switch reads on.
-    expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+    expect(await screen.findByRole("alert")).toHaveTextContent("macOS did not apply the Hyper key remap.");
+    expect(screen.getByLabelText("Hyper Key")).toHaveValue("capsLock");
     expect(onClose).not.toHaveBeenCalled();
     // The backend already saved the choice.
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("keeps the switch on with a permission note when capture is missing", async () => {
-    const { onClose } = open((enabled) => ({ ...off, enabled }), false);
-    fireEvent.click(screen.getByRole("switch"));
+  it("keeps the choice with a permission note when capture is missing", async () => {
+    const { onClose } = open((config) => ({ ...off, ...config, active: false }), { nativeInput: false });
+    fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "capsLock" } });
     expect(screen.getByRole("button", { name: "Allow Accessibility and Input Monitoring" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -85,7 +139,7 @@ describe("HyperDialog", () => {
     const { onClose } = open(() => {
       throw new Error("Could not save");
     });
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "capsLock" } });
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(await screen.findByText(/Could not save/)).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
