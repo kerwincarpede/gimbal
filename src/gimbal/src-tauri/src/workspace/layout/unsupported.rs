@@ -1,6 +1,6 @@
 use crate::runtime::action::AppId;
 
-use super::{Display, Rect, Window, WindowAccess};
+use super::{Display, Rect, RunningApp, Window, WindowAccess};
 
 const UNAVAILABLE: &str = "Native window placement is unavailable on this platform.";
 
@@ -17,6 +17,14 @@ impl Desktop {
 
     pub(in crate::workspace) fn displays(&self) -> Result<Vec<Display>, String> {
         Err(UNAVAILABLE.into())
+    }
+
+    pub(in crate::workspace) fn running_apps(&self) -> Vec<RunningApp> {
+        Vec::new()
+    }
+
+    pub(in crate::workspace) fn window_key(&self, _: &()) -> Option<String> {
+        None
     }
 }
 

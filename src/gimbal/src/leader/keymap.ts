@@ -1,0 +1,177 @@
+import { blankTarget, unavailableTargets, type Platform } from "../runtime/types";
+import { newActionId } from "./tree";
+import type { MenuItem } from "./types";
+
+/** The number and letter rows the keyboard map draws. */
+export const KB_ROWS = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"];
+
+/** Keys every menu keeps for closing, going back and hints. */
+export const RESERVED_ITEM_KEYS = ["?", "Escape", "Backspace"];
+
+/** What a key does, as the keyboard map colours it. */
+export type Kind = "app" | "folder" | "url" | "cmd" | "launch" | "rearrange" | "menu";
+
+export const KINDS: { kind: Kind; does: string; name: string }[] = [
+  { kind: "app", does: "Open app", name: "App" },
+  { kind: "folder", does: "Open folder", name: "Folder" },
+  { kind: "url", does: "Open website", name: "Website" },
+  { kind: "cmd", does: "Run command", name: "Command" },
+  { kind: "launch", does: "Launch workspace", name: "Workspace" },
+  { kind: "rearrange", does: "Rearrange windows", name: "Rearrange" },
+  { kind: "menu", does: "Open menu", name: "Menu" },
+];
+
+/** The icon each kind uses. */
+export const KIND_ICONS = { app: "app", folder: "folder", url: "url", cmd: "cmd", launch: "launch", rearrange: "rearrange", menu: "menu" } as const;
+
+/** What `item` does on `platform`. An action not set up here counts as its first set-up type, else an app. */
+export function kindOf(item: MenuItem, platform: Platform): Kind {
+  if (item.type === "submenu") return "menu";
+  if (item.type === "workspace") return item.mode === "restore" ? "rearrange" : "launch";
+  const here = item.action.targets[platform];
+  const target = here.type !== "unavailable" ? here : Object.values(item.action.targets).find((t) => t.type !== "unavailable");
+  switch (target?.type) {
+    case "folder":
+      return "folder";
+    case "url":
+      return "url";
+    case "command":
+      return "cmd";
+    default:
+      return "app";
+  }
+}
+
+/** The label a menu shows for `item`. */
+export function labelOf(item: MenuItem): string {
+  return item.type === "action" ? item.action.label : item.label;
+}
+
+/** A new item of `kind` on `key`, set up for this computer. */
+export function newItem(kind: Kind, key: string, platform: Platform, label?: string): MenuItem {
+  const name = label ?? KINDS.find((k) => k.kind === kind)?.does ?? "New item";
+  switch (kind) {
+    case "menu":
+      return { type: "submenu", key, label: label ?? "New menu", items: [] };
+    case "launch":
+    case "rearrange":
+      return { type: "workspace", key, label: name, profileId: "", mode: kind === "rearrange" ? "restore" : "activate" };
+    default: {
+      const type = kind === "cmd" ? "command" : kind;
+      return { type: "action", key, action: { id: newActionId(), label: name, targets: { ...unavailableTargets(), [platform]: blankTarget(type, platform) } } };
+    }
+  }
+}
+
+/** `item` changed to do `kind`, keeping its key and label. */
+export function convertItem(item: MenuItem, kind: Kind, platform: Platform): MenuItem {
+  if (kindOf(item, platform) === kind) return item;
+  const label = labelOf(item);
+  if (kind === "launch" || kind === "rearrange") {
+    if (item.type === "workspace") return { ...item, mode: kind === "rearrange" ? "restore" : "activate" };
+    return newItem(kind, item.key, platform, label);
+  }
+  if (kind === "menu") return { type: "submenu", key: item.key, label, items: [] };
+  const fresh = newItem(kind, item.key, platform, label);
+  if (item.type === "action" && fresh.type === "action") {
+    return { ...item, action: { ...item.action, targets: { ...item.action.targets, [platform]: fresh.action.targets[platform] } } };
+  }
+  return fresh;
+}
+
+/** The item at `path`, or undefined. */
+export function itemAt(items: MenuItem[], path: string[]): MenuItem | undefined {
+  let level = items;
+  let found: MenuItem | undefined;
+  for (const [index, key] of path.entries()) {
+    found = level.find((item) => item.key === key);
+    if (!found) return undefined;
+    if (index < path.length - 1) {
+      if (found.type !== "submenu") return undefined;
+      level = found.items;
+    }
+  }
+  return found;
+}
+
+/** Replaces the item at `path` (the first with its key at that level). */
+export function updateAt(items: MenuItem[], path: string[], next: MenuItem): MenuItem[] {
+  const [key, ...rest] = path;
+  const index = items.findIndex((item) => item.key === key);
+  if (index < 0) return items;
+  const copy = [...items];
+  const current = items[index];
+  copy[index] = rest.length ? (current.type === "submenu" ? { ...current, items: updateAt(current.items, rest, next) } : current) : next;
+  return copy;
+}
+
+/** Removes the item at `path`; returns the tree without it and the item. */
+export function removeAt(items: MenuItem[], path: string[]): [MenuItem[], MenuItem | undefined] {
+  const [key, ...rest] = path;
+  const index = items.findIndex((item) => item.key === key);
+  if (index < 0) return [items, undefined];
+  const current = items[index];
+  if (!rest.length) return [items.filter((_, i) => i !== index), current];
+  if (current.type !== "submenu") return [items, undefined];
+  const [inner, removed] = removeAt(current.items, rest);
+  const copy = [...items];
+  copy[index] = { ...current, items: inner };
+  return [copy, removed];
+}
+
+/** Inserts `item` into the menu at `menu`, at `index` (the end when omitted). */
+export function insertAt(items: MenuItem[], menu: string[], item: MenuItem, index?: number): MenuItem[] {
+  if (!menu.length) {
+    const copy = [...items];
+    copy.splice(index ?? copy.length, 0, item);
+    return copy;
+  }
+  const [key, ...rest] = menu;
+  return items.map((current) => (current.key === key && current.type === "submenu" ? { ...current, items: insertAt(current.items, rest, item, index) } : current));
+}
+
+/** The first free letter or digit in `level`, preferring the first letters of `label`. */
+export function freeKeyFor(level: MenuItem[], label = ""): string {
+  const used = new Set(level.map((item) => item.key));
+  return [...label.toLowerCase().replace(/[^a-z0-9]/g, ""), ..."abcdefghijklmnopqrstuvwxyz0123456789"].find((key) => !used.has(key)) ?? "";
+}
+
+/**
+ * Moves the item at `from` into the menu at `menu`, at `index`. A key the
+ * destination already uses is replaced by a free one. Returns the new tree
+ * and the moved item's new path, or null when the move is impossible, such
+ * as a menu into itself.
+ */
+export function moveTo(items: MenuItem[], from: string[], menu: string[], index: number): { items: MenuItem[]; path: string[] } | null {
+  if (menu.length >= from.length && from.every((key, i) => menu[i] === key)) return null;
+  const sameMenu = menu.length === from.length - 1 && menu.every((key, i) => from[i] === key);
+  const level = menu.length ? itemAt(items, menu) : undefined;
+  const siblings = menu.length ? (level?.type === "submenu" ? level.items : null) : items;
+  if (!siblings) return null;
+  const oldIndex = sameMenu ? siblings.findIndex((item) => item.key === from[from.length - 1]) : -1;
+  const [without, moved] = removeAt(items, from);
+  if (!moved) return null;
+  const target = menu.length ? (itemAt(without, menu) as Extract<MenuItem, { type: "submenu" }>).items : without;
+  const key = target.some((item) => item.key === moved.key) ? freeKeyFor(target, labelOf(moved)) : moved.key;
+  if (!key) return null;
+  const at = Math.max(0, Math.min(target.length, sameMenu && oldIndex < index ? index - 1 : index));
+  return { items: insertAt(without, menu, { ...moved, key }, at), path: [...menu, key] };
+}
+
+/** Keys used by more than one item in `level`. */
+export function duplicateKeys(level: MenuItem[]): Set<string> {
+  const seen = new Set<string>();
+  const twice = new Set<string>();
+  for (const item of level) {
+    if (seen.has(item.key)) twice.add(item.key);
+    seen.add(item.key);
+  }
+  return twice;
+}
+
+/** How a single-character key is engraved on the map: `A`, `1`, `⇧C`. */
+export function keyCap(key: string): string {
+  if (key.length !== 1) return key;
+  if (key.toUpperCase() === key && key.toLowerCase() !== key) return `⇧${key}`;
+  return key.toUpperCase();
+}

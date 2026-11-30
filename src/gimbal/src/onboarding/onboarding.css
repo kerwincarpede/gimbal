@@ -1,0 +1,33 @@
+/* First-run setup: a full-window flow with a step rail. */
+.sheet { position: absolute; inset: 0; z-index: 15; background: var(--chrome); display: flex; flex-direction: column; animation: sheetIn var(--d3) var(--ease); }
+@keyframes sheetIn { from { opacity: 0; transform: translateY(14px); } }
+.ob-rail { flex: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; padding: 16px 24px 0; }
+.ob-rail div { display: grid; gap: 6px; }
+.ob-rail span:not(.tick) { font-size: 11px; font-weight: 600; color: var(--ink-3); font-stretch: 82%; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ob-rail .tick.on i { transform: scaleX(1); }
+.ob-rail .on span:not(.tick) { color: var(--ink); }
+.ob-body { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 24px; }
+.ob-card { width: min(560px, 100%); display: grid; gap: 16px; justify-items: start; animation: viewIn var(--d3) var(--ease); }
+.ob-card h2 { margin: 0; font-size: 30px; font-weight: 600; letter-spacing: -0.03em; font-stretch: 82%; line-height: 1.1; }
+.ob-card p { margin: 0; color: var(--ink-2); font-size: 15px; max-width: 52ch; }
+.ob-card p.small, .ob-card p.msg { font-size: 13px; }
+.ob-card.center { justify-items: center; text-align: center; }
+.ob-card .trig-key { justify-self: center; display: grid; justify-items: center; gap: 12px; padding: 8px 4px; }
+.ob-card .trig-note { margin: 0; font-size: 12.5px; color: var(--ink-3); text-align: center; max-width: 30ch; }
+.ob-mark .mark { animation: markIn 900ms var(--snap); }
+.ob-mark .mark ellipse:first-of-type { transform-origin: 60px 60px; animation: steady 1.4s var(--ease) 300ms; }
+@keyframes markIn { 0% { transform: scale(0.7) rotate(-30deg); opacity: 0; } 60% { opacity: 1; } 100% { transform: none; } }
+@keyframes steady { 0% { transform: rotate(0); } 28% { transform: rotate(18deg); } 58% { transform: rotate(-6deg); } 82% { transform: rotate(2deg); } 100% { transform: rotate(0); } }
+.perm { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.perm b { display: block; }
+.perm small { color: var(--ink-2); font-size: 13px; }
+.sugg { display: flex; flex-wrap: wrap; gap: 8px; }
+.tmpl { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--surface); box-shadow: 0 1px 0 var(--key-edge); min-width: 150px; transition: transform var(--d1) var(--ease); }
+.tmpl:hover { transform: translateY(-1px); }
+.tmpl small { color: var(--ink-3); font-size: 12px; }
+.tmpl[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.ob-foot { flex: none; display: flex; gap: 8px; justify-content: flex-end; align-items: center; padding: 14px 24px; border-top: 1px solid var(--line); }
+.ob-foot .link-btn { margin-right: auto; }
+@media (max-width: 760px) {
+  .ob-rail span:not(.tick) { display: none; }
+}

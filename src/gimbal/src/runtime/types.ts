@@ -78,6 +78,18 @@ export interface BackgroundStatus {
   tray: boolean;
 }
 
+/** Mirrors `PermissionState` in src-tauri/src/runtime/permissions.rs. */
+export type PermissionState = "allowed" | "needed" | "notNeeded";
+
+/** Mirrors `Permissions` in src-tauri/src/runtime/permissions.rs. */
+export interface Permissions {
+  accessibility: PermissionState;
+  inputMonitoring: PermissionState;
+}
+
+/** A permission Settings can open the system pane for. */
+export type PermissionName = keyof Permissions;
+
 /** The app ID kinds each platform accepts, matching `AppId::fits` in Rust. */
 export const APP_ID_KINDS: Record<Platform, AppId["kind"][]> = {
   macos: ["bundleId"],
@@ -124,20 +136,30 @@ export function targetProblem(target: Target, platform: Platform): string | null
     case "app": {
       if (!APP_ID_KINDS[platform].includes(target.app.kind)) return "That kind of app ID does not work here.";
       const value = target.app.kind === "exe" ? target.app.path : target.app.id;
-      return value.trim() ? null : "Enter the app's ID.";
+      return value.trim() ? null : "Choose an app, or enter its ID.";
     }
     case "folder":
       return target.path.trim() ? null : "Choose a folder.";
     case "url":
-      return validUrl(target.url) ? null : "Enter a full URL, such as https://example.com.";
+      return validUrl(target.url) ? null : "Enter a full address, such as https://example.com";
     case "command": {
       const c = target.command;
       const empty = c.mode === "argv" ? !c.program.trim() : !c.script.trim();
       if (empty) return "Enter a command to run.";
-      if (c.timeoutMs < 1 || c.timeoutMs > 3600000) return "Set a timeout between 1 ms and 1 hour.";
+      if (c.timeoutMs < 1 || c.timeoutMs > 3600000) return "Stop the command within an hour.";
       if (c.maxOutputBytes < 0 || c.maxOutputBytes > 1048576) return "Keep at most 1 MiB of output.";
       if (c.env.some((v) => !v.name || v.name.includes("="))) return "Environment names cannot be empty or contain =.";
       return null;
     }
   }
+}
+
+/** A new shell command with Gimbal's default limits. */
+export function newShellCommand(script = ""): CommandSpec {
+  return { mode: "shell", script, cwd: null, env: [], timeoutMs: 60000, maxOutputBytes: 65536 };
+}
+
+/** Whether a website address is complete enough to add. */
+export function addressProblem(url: string): string | null {
+  return validUrl(url.trim()) ? null : "Enter a full address, such as https://example.com";
 }

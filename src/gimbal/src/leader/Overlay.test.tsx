@@ -1,206 +1,258 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
 import { emit } from "@tauri-apps/api/event";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { unavailableTargets } from "../runtime/types";
-import { mockCommands } from "../test/mockCommands";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { unavailableTargets, type Platform } from "../runtime/types";
+import { mockCommands, type CommandHandlers } from "../test/mockCommands";
+import { ACTIVATE_EVENT, ERROR_EVENT } from "./api";
 import Overlay from "./Overlay";
-import type { LeaderConfig } from "./types";
+import type { HelpMode, Leader, MenuItem } from "./types";
 
-const config: LeaderConfig = {
-  triggers: [{ key: "Control+Alt+Space", mode: "shortcut", path: [], holdMs: 300 }],
-  helpMode: "delayed",
-  helpDelayMs: 2000,
-  items: [
-    {
-      type: "submenu",
-      key: "o",
-      label: "Open",
-      items: [{ type: "action", key: "b", action: { id: "b", label: "Browser", targets: unavailableTargets() } }],
-    },
-  ],
+const slack: MenuItem = {
+  type: "action",
+  key: "s",
+  action: { id: "slack", label: "Slack", targets: { ...unavailableTargets(), macos: { type: "app", app: { kind: "bundleId", id: "com.tinyspeck.slackmacgap" } } } },
+};
+const tools: MenuItem = {
+  type: "submenu",
+  key: "m",
+  label: "Tools",
+  items: [{ type: "workspace", key: "t", label: "Desk", profileId: "desk", mode: "activate" }],
 };
 
-afterEach(() => vi.useRealTimers());
+function leaderWith(helpMode: HelpMode, changes: Partial<Leader> = {}): Leader {
+  return {
+    id: "main",
+    name: "Main",
+    trigger: { key: "MetaRight", mode: "tap", holdMs: 300 },
+    helpMode,
+    helpDelayMs: 2000,
+    items: [slack, tools],
+    ...changes,
+  };
+}
+
+function open(leader: Leader, props: { revision?: string; initialPath?: string[]; platform?: Platform } = {}, handlers: CommandHandlers = {}) {
+  const calls = mockCommands({ leader_request: () => null, ...handlers });
+  render(<Overlay leader={leader} platform={props.platform ?? "macos"} revision={props.revision} initialPath={props.initialPath} />);
+  const menu = screen.getByRole("dialog", { name: `${leader.name} leader menu` });
+  const press = (key: string) => fireEvent.keyDown(menu, { key });
+  const requests = () => calls.filter(({ cmd }) => cmd === "leader_request").map(({ payload }) => (payload as { request: unknown }).request);
+  return { menu, press, requests };
+}
+
+// Let the event listeners register before emitting to them.
+const settle = () => act(async () => {});
 
 describe("Overlay", () => {
-  it("shows the path at once and the options only after the pause", () => {
-    vi.useFakeTimers();
-    mockCommands({ leader_request: () => null, "plugin:event|listen": () => 1 });
-    render(<Overlay config={config} />);
-    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
-    fireEvent.keyDown(overlay, { key: "o" });
-    expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Leader › Open");
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("names its leader and trigger, and takes focus", () => {
+    const { menu } = open(leaderWith("delayed"));
+    expect(menu).toHaveFocus();
+    expect(within(screen.getByRole("navigation", { name: "Menu path" })).getByText("Main")).toBeInTheDocument();
+    expect(screen.getByText("Tap Right ⌘")).toBeInTheDocument();
+    expect(screen.getByText(/Press a key, or/)).toBeInTheDocument();
+  });
+
+  it("writes how each trigger mode is pressed", () => {
+    open(leaderWith("delayed", { trigger: { key: "Tab", mode: "hold", holdMs: 300 } }), { platform: "windows" });
+    expect(screen.getByText("Hold Tab")).toBeInTheDocument();
+  });
+
+  it("writes a shortcut as is, and nothing for no key", () => {
+    open(leaderWith("delayed", { name: "Code", trigger: { key: "Control+Space", mode: "shortcut", holdMs: 300 } }), { platform: "linux" });
+    expect(screen.getByText("Ctrl+Space")).toBeInTheDocument();
+    open(leaderWith("delayed", { name: "Bare", trigger: { key: "", mode: "tap", holdMs: 300 } }));
+    expect(within(screen.getByRole("dialog", { name: "Bare leader menu" })).queryByText(/^Tap/)).not.toBeInTheDocument();
+  });
+
+  it("shows hints after the leader's delay, restarted by each key", () => {
+    const { press } = open(leaderWith("delayed"));
     expect(screen.queryByRole("list", { name: "Options" })).not.toBeInTheDocument();
-    act(() => {
-      vi.advanceTimersByTime(1500);
-    });
-    fireEvent.keyDown(overlay, { key: "z" });
-    expect(screen.getByRole("status")).toHaveTextContent("Nothing on z");
-    act(() => {
-      vi.advanceTimersByTime(1500);
-    });
+    act(() => vi.advanceTimersByTime(1500));
+    press("m");
+    act(() => vi.advanceTimersByTime(1500));
     expect(screen.queryByRole("list", { name: "Options" })).not.toBeInTheDocument();
-    act(() => {
-      vi.advanceTimersByTime(600);
-    });
-    expect(screen.getByRole("list", { name: "Options" })).toHaveTextContent("Browser");
-    expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Leader › Open");
+    act(() => vi.advanceTimersByTime(500));
+    expect(screen.getByRole("list", { name: "Options" })).toHaveTextContent("Desk");
   });
 
-  it("sends only the keys pressed, and the backend runs the action", () => {
-    const calls = mockCommands({ leader_request: () => null, "plugin:event|listen": () => 1 });
-    render(<Overlay config={config} />);
-    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
-    fireEvent.keyDown(overlay, { key: "?" });
-    expect(screen.getByRole("list", { name: "Options" })).toHaveTextContent("Open");
-    fireEvent.keyDown(overlay, { key: "o" });
-    fireEvent.keyDown(overlay, { key: "b" });
-    expect(calls).toContainEqual(expect.objectContaining({ cmd: "leader_request", payload: { request: { kind: "run", keys: ["o", "b"] } } }));
+  it("shows hints at once with ? when delayed", () => {
+    const { press } = open(leaderWith("delayed"));
+    press("?");
+    expect(screen.getByRole("list", { name: "Options" })).toHaveTextContent("Slack");
   });
 
-  it("shows why an action could not run", async () => {
-    mockCommands({
-      leader_request: () => {
-        throw new Error("This command is not trusted yet.");
-      },
-      "plugin:event|listen": () => 1,
-    });
-    render(<Overlay config={config} />);
-    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
-    fireEvent.keyDown(overlay, { key: "o" });
-    fireEvent.keyDown(overlay, { key: "b" });
-    expect(await screen.findByRole("status")).toHaveTextContent("not trusted yet");
+  it("always shows hints when set to always", () => {
+    open(leaderWith("always"));
+    const options = screen.getByRole("list", { name: "Options" });
+    expect(within(options).getByRole("button", { name: /Slack/ })).toBeInTheDocument();
+    expect(within(options).getByRole("button", { name: /Tools/ })).toHaveTextContent("▸");
   });
 
-  it("shows a failure the backend reports after closing", async () => {
-    mockCommands({ leader_request: () => null });
-    render(<Overlay config={config} />);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      await emit("leader://error", "The action could not start: no such file");
-    });
-    expect(screen.getByRole("status")).toHaveTextContent("could not start");
-  });
-
-  it("takes keyboard focus when it opens and each time it is activated", async () => {
-    mockCommands({ leader_request: () => null });
-    render(<Overlay config={config} />);
-    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
-    expect(overlay).toHaveFocus();
-    act(() => overlay.blur());
-    expect(overlay).not.toHaveFocus();
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      await emit("leader://activate");
-    });
-    expect(overlay).toHaveFocus();
-    act(() => overlay.blur());
-    await act(async () => {
-      await emit("leader://error", "The action could not start: no app is set up to open it");
-    });
-    expect(overlay).toHaveFocus();
-  });
-
-  it("ignores Shift while ? is typed", () => {
-    mockCommands({ leader_request: () => null, "plugin:event|listen": () => 1 });
-    render(<Overlay config={config} />);
-    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
-    fireEvent.keyDown(overlay, { key: "Shift" });
-    expect(screen.queryByText(/Nothing on Shift/)).not.toBeInTheDocument();
-    fireEvent.keyDown(overlay, { key: "?", shiftKey: true });
-    expect(screen.getByRole("list", { name: "Options" })).toHaveTextContent("Open");
-    expect(screen.queryByText(/Nothing on/)).not.toBeInTheDocument();
-  });
-
-  it("goes up with Backspace and dismisses with Escape", () => {
-    const calls = mockCommands({ leader_request: () => null, "plugin:event|listen": () => 1 });
-    render(<Overlay config={{ ...config, helpMode: "never" }} />);
-    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
-    fireEvent.keyDown(overlay, { key: "o" });
-    fireEvent.keyDown(overlay, { key: "Backspace" });
-    expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent(/^Leader$/);
-    fireEvent.keyDown(overlay, { key: "?" });
+  it("never shows hints when set to never, even for ?", () => {
+    const { press } = open(leaderWith("never"));
+    press("?");
+    act(() => vi.advanceTimersByTime(5000));
     expect(screen.queryByRole("list", { name: "Options" })).not.toBeInTheDocument();
-    fireEvent.keyDown(overlay, { key: "Escape" });
-    expect(calls).toContainEqual(expect.objectContaining({ payload: { request: { kind: "dismiss" } } }));
+    expect(screen.getByText(/Press a key, or/)).toBeInTheDocument();
   });
 
-  it("opens directly at a submenu path and includes the activation revision when running", async () => {
-    const calls = mockCommands({ leader_request: () => null });
-    render(<Overlay config={config} revision="rev-7" />);
-    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      await emit("leader://activate", { config, revision: "rev-7", path: ["o"] });
-    });
-    expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Leader › Open");
-    fireEvent.keyDown(overlay, { key: "b" });
-    expect(calls).toContainEqual(
-      expect.objectContaining({
-        cmd: "leader_request",
-        payload: { request: { kind: "run", keys: ["o", "b"], revision: "rev-7" } },
-      }),
-    );
+  it("says when a menu is empty", () => {
+    open(leaderWith("always", { items: [] }));
+    expect(screen.getByText("Nothing in this menu yet.")).toBeInTheDocument();
   });
 
-  it("runs a workspace item by its keys alone and shows a refused or partial activation", async () => {
-    const workspaceConfig: LeaderConfig = {
-      ...config,
-      helpMode: "always",
-      items: [{ type: "workspace", key: "w", label: "Work profile", profileId: "work", mode: "activate" }],
-    };
-    let refuse = true;
-    const calls = mockCommands({
-      leader_request: () => {
-        if (refuse) throw new Error("A workspace profile is already activating.");
-        return { id: 2, profileName: "Work", state: "running", items: [] };
-      },
-    });
-    render(<Overlay config={workspaceConfig} />);
-    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
-    expect(screen.getByRole("list", { name: "Options" })).toHaveTextContent("Work profile");
-    fireEvent.keyDown(overlay, { key: "w" });
-    expect(await screen.findByRole("status")).toHaveTextContent("already activating");
-    refuse = false;
-    fireEvent.keyDown(overlay, { key: "w" });
-    const runs = calls.filter((call) => call.cmd === "leader_request");
-    // The page never names a profile; the backend resolves the stored item.
-    expect(runs.map((call) => call.payload)).toEqual([
-      { request: { kind: "run", keys: ["w"] } },
-      { request: { kind: "run", keys: ["w"] } },
-    ]);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      await emit("leader://error", "Work was not fully activated. 1 of 2 items failed.");
-    });
-    expect(screen.getByRole("status")).toHaveTextContent("not fully activated");
+  it("enters a menu and goes back up", () => {
+    const { press } = open(leaderWith("always"));
+    press("m");
+    const crumbs = screen.getByRole("navigation", { name: "Menu path" });
+    expect(crumbs).toHaveTextContent("Main › Tools");
+    expect(screen.getByRole("list", { name: "Options" })).toHaveTextContent("Desk");
+    press("Backspace");
+    expect(crumbs).not.toHaveTextContent("Tools");
   });
 
-  it("never runs or navigates from a reopened report until a trigger opens the menu again", async () => {
-    const reportConfig: LeaderConfig = {
-      ...config,
-      helpMode: "always",
-      items: [...config.items, { type: "workspace", key: "w", label: "Work profile", profileId: "work", mode: "activate" }],
-    };
-    const calls = mockCommands({ leader_request: () => null });
-    render(<Overlay config={reportConfig} />);
-    const overlay = screen.getByRole("dialog", { name: "Leader menu" });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      await emit("leader://error", "Work was not fully activated. It was cancelled.");
-    });
-    expect(screen.queryByRole("list", { name: "Options" })).not.toBeInTheDocument();
-    // Stray typing meant for another app neither runs nor enters a menu.
-    for (const key of ["w", "o", "b", "?"]) fireEvent.keyDown(overlay, { key });
-    const requests = () => calls.filter((call) => call.cmd === "leader_request").map((call) => call.payload);
+  it("opens on the path it was given", () => {
+    open(leaderWith("always"), { initialPath: ["m"] });
+    expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Main › Tools");
+  });
+
+  it("says when nothing is on a key, and keeps its place", () => {
+    const { press } = open(leaderWith("always"), { initialPath: ["m"] });
+    press("x");
+    expect(screen.getByRole("status")).toHaveTextContent("Nothing on x");
+    expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Tools");
+    press("Backspace");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("shakes on an unknown key where it can animate", () => {
+    const animate = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "animate", { value: animate, configurable: true, writable: true });
+    try {
+      const { press } = open(leaderWith("delayed"));
+      press("x");
+      expect(animate).toHaveBeenCalledOnce();
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    }
+  });
+
+  it("ignores a modifier on its own", () => {
+    const { press } = open(leaderWith("delayed"));
+    press("Shift");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("flashes the chosen row, then asks the backend to run it", async () => {
+    const { press, requests } = open(leaderWith("always"), { initialPath: ["m"] });
+    press("t");
+    expect(screen.getByRole("status")).toHaveTextContent("Opening Desk");
+    expect(screen.getByRole("button", { name: /Desk/ })).toHaveClass("fire");
+    press("Escape");
     expect(requests()).toEqual([]);
-    expect(screen.getByRole("status")).toHaveTextContent("It was cancelled.");
-    fireEvent.keyDown(overlay, { key: "Escape" });
-    expect(requests()).toEqual([{ request: { kind: "dismiss" } }]);
-    await act(async () => {
-      await emit("leader://activate");
+    await act(async () => vi.advanceTimersByTime(140));
+    expect(requests()).toEqual([{ kind: "run", leaderId: "main", keys: ["m", "t"] }]);
+    expect(screen.getByRole("navigation", { name: "Menu path" })).not.toHaveTextContent("Tools");
+  });
+
+  it("sends the revision it opened on", async () => {
+    const { requests } = open(leaderWith("always"), { revision: "rev-7" });
+    fireEvent.click(screen.getByRole("button", { name: /Slack/ }));
+    await act(async () => vi.advanceTimersByTime(140));
+    expect(requests()).toEqual([{ kind: "run", leaderId: "main", keys: ["s"], revision: "rev-7" }]);
+  });
+
+  it("runs at once when the user asked for less motion", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), media: query }));
+    try {
+      const animate = vi.fn();
+      Object.defineProperty(HTMLElement.prototype, "animate", { value: animate, configurable: true, writable: true });
+      const { press, requests } = open(leaderWith("delayed"));
+      press("x");
+      expect(animate).not.toHaveBeenCalled();
+      Reflect.deleteProperty(HTMLElement.prototype, "animate");
+      press("s");
+      await act(async () => {});
+      expect(requests()).toEqual([{ kind: "run", leaderId: "main", keys: ["s"] }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows why the backend refused to run", async () => {
+    const { press } = open(leaderWith("delayed"), {}, {
+      leader_request: () => {
+        throw "Trust this command before running it.";
+      },
     });
-    fireEvent.keyDown(overlay, { key: "w" });
-    expect(requests()).toContainEqual({ request: { kind: "run", keys: ["w"] } });
+    press("s");
+    await act(async () => vi.advanceTimersByTime(140));
+    expect(screen.getByRole("status")).toHaveTextContent("Trust this command before running it.");
+  });
+
+  it("dismisses with Escape, or Backspace at the top", async () => {
+    const { press, requests } = open(leaderWith("delayed"), { initialPath: ["m"] });
+    press("Escape");
+    expect(screen.getByRole("navigation", { name: "Menu path" })).not.toHaveTextContent("Tools");
+    press("Backspace");
+    await act(async () => {});
+    expect(requests()).toEqual([{ kind: "dismiss" }, { kind: "dismiss" }]);
+  });
+
+  it("ignores a failed dismiss", async () => {
+    const { press } = open(leaderWith("delayed"), {}, {
+      leader_request: () => {
+        throw "gone";
+      },
+    });
+    press("Escape");
+    await act(async () => {});
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("reopens read-only with the reason a run failed", async () => {
+    const { press, requests } = open(leaderWith("always"), { initialPath: ["m"] });
+    await settle();
+    await act(() => emit(ERROR_EVENT, "Slack could not open."));
+    expect(screen.getByRole("status")).toHaveTextContent("Slack could not open.");
+    expect(screen.queryByRole("list", { name: "Options" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Press a key, or/)).not.toBeInTheDocument();
+    press("t");
+    press("?");
+    await act(async () => vi.advanceTimersByTime(500));
+    expect(requests()).toEqual([]);
+    expect(screen.getByRole("status")).toHaveTextContent("Slack could not open.");
+    press("Backspace");
+    await act(async () => {});
+    expect(requests()).toEqual([{ kind: "dismiss" }]);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Options" })).toHaveTextContent("Slack");
+  });
+
+  it("leaves a read-only report with Escape", async () => {
+    const { press, requests } = open(leaderWith("delayed"));
+    await settle();
+    await act(() => emit(ERROR_EVENT, "No."));
+    press("Escape");
+    await act(async () => {});
+    expect(requests()).toEqual([{ kind: "dismiss" }]);
+  });
+
+  it("starts over at the path each activation names", async () => {
+    const { menu, press } = open(leaderWith("always"));
+    await settle();
+    press("x");
+    menu.blur();
+    await act(() => emit(ACTIVATE_EVENT, { path: ["m"] }));
+    expect(menu).toHaveFocus();
+    expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Tools");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    await act(() => emit(ACTIVATE_EVENT, null));
+    expect(screen.getByRole("navigation", { name: "Menu path" })).not.toHaveTextContent("Tools");
   });
 });

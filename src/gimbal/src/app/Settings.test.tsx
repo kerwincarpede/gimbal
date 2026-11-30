@@ -1,0 +1,412 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { LeadersContext, type Leaders } from "../leader/useLeaders";
+import type { LeaderConfig, LeaderStatus, PortalStatus } from "../leader/types";
+import type { RuntimeRequest } from "../runtime/api";
+import type { ConfigSnapshot, Permissions, Platform } from "../runtime/types";
+import { mockCommands, type CommandCall } from "../test/mockCommands";
+import type { SettingsSection } from "./openSettings";
+import { HostContext } from "./platform";
+import Settings from "./Settings";
+import { ToastProvider } from "./toasts";
+
+const SNAPSHOT: ConfigSnapshot = { folder: "/home/me/.config/gimbal", revision: "r1", document: { version: 1, namespaces: {} }, recoveredFrom: null };
+
+interface Backend {
+  permissions?: Permissions | (() => Permissions);
+  startAtLogin?: boolean;
+  setStartAtLogin?: (enabled: boolean) => boolean;
+  tray?: boolean;
+  quit?: () => null;
+  chooseFolder?: () => ConfigSnapshot | null;
+  importConfig?: () => ConfigSnapshot | null;
+  exported?: () => boolean;
+  revealFolder?: () => null;
+  load?: () => ConfigSnapshot;
+}
+
+function backend(options: Backend = {}): CommandCall[] {
+  return mockCommands({
+    app_info: () => ({ name: "Gimbal", version: "0.4.0" }),
+    runtime_request: ({ request }) => {
+      switch (request.kind) {
+        case "permissions": {
+          const p = options.permissions ?? { accessibility: "notNeeded", inputMonitoring: "notNeeded" };
+          return typeof p === "function" ? p() : p;
+        }
+        case "startAtLogin":
+          return options.startAtLogin ?? false;
+        case "setStartAtLogin":
+          return options.setStartAtLogin ? options.setStartAtLogin(request.enabled) : request.enabled;
+        case "background":
+          return { tray: options.tray ?? true };
+        case "quit":
+          return options.quit ? options.quit() : null;
+        case "openPermission":
+          return null;
+        case "load":
+          return options.load ? options.load() : SNAPSHOT;
+        case "chooseFolder":
+          return options.chooseFolder ? options.chooseFolder() : null;
+        case "import":
+          return options.importConfig ? options.importConfig() : null;
+        case "export":
+          return options.exported ? options.exported() : true;
+        case "revealFolder":
+          return options.revealFolder ? options.revealFolder() : null;
+        default:
+          throw new Error(`Unexpected ${request.kind}`);
+      }
+    },
+  });
+}
+
+function requests(calls: CommandCall[], kind: RuntimeRequest["kind"]): RuntimeRequest[] {
+  return calls
+    .map((call) => (call.payload as { request?: RuntimeRequest } | undefined)?.request)
+    .filter((request): request is RuntimeRequest => request?.kind === kind);
+}
+
+function leaders(saved: LeaderConfig | null, status: LeaderStatus | null = null, dirty = false): Leaders {
+  return {
+    config: saved,
+    saved,
+    status,
+    dirty,
+    saving: false,
+    changedOutside: false,
+    error: null,
+    recoveredFrom: null,
+    edit: () => {},
+    save: async () => true,
+    discard: () => {},
+    reload: () => {},
+  };
+}
+
+function statusWith(portal: PortalStatus): LeaderStatus {
+  return { error: null, suggestions: [], nativeInput: false, portal };
+}
+
+const SAVED: LeaderConfig = {
+  leaders: [
+    { id: "a", name: "Main", trigger: { key: "Control+Alt+Space", mode: "shortcut", holdMs: 300 }, helpMode: "delayed", helpDelayMs: 2000, items: [] },
+    { id: "b", name: "Spare", trigger: { key: "", mode: "shortcut", holdMs: 300 }, helpMode: "delayed", helpDelayMs: 2000, items: [] },
+  ],
+};
+
+interface Render {
+  section?: SettingsSection;
+  platform?: Platform;
+  wayland?: boolean;
+  value?: Leaders;
+  update?: string | null;
+}
+
+function Harness({ start, onClose, update }: { start: SettingsSection; onClose: () => void; update: string | null }) {
+  const [section, setSection] = useState(start);
+  return <Settings section={section} onSection={setSection} onClose={onClose} update={update} />;
+}
+
+function settings({ section = "general", platform = "linux", wayland = false, value = leaders(SAVED), update = null }: Render = {}) {
+  const onClose = vi.fn();
+  render(
+    <HostContext.Provider value={{ platform, wayland }}>
+      <LeadersContext.Provider value={value}>
+        <ToastProvider>
+          <Harness start={section} onClose={onClose} update={update} />
+        </ToastProvider>
+      </LeadersContext.Provider>
+    </HostContext.Provider>,
+  );
+  return { onClose };
+}
+
+function nav() {
+  return screen.getByRole("navigation", { name: "Settings sections" });
+}
+
+describe("Settings", () => {
+  it("opens on General with the version, moves between sections and closes", async () => {
+    backend();
+    const { onClose } = settings();
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    expect(await within(dialog).findByText("Gimbal 0.4.0")).toBeInTheDocument();
+    expect(within(nav()).getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("heading", { name: "General" })).toBeInTheDocument();
+    fireEvent.click(within(nav()).getByRole("button", { name: "Updates" }));
+    expect(screen.getByRole("heading", { name: "Updates" })).toBeInTheDocument();
+    expect(within(nav()).getByRole("button", { name: "Updates" })).toHaveAttribute("aria-current", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("shows just Gimbal when the version is unknown", () => {
+    mockCommands({
+      app_info: () => {
+        throw new Error("no info");
+      },
+      runtime_request: ({ request }) => {
+        if (request.kind === "permissions") throw new Error("no permissions");
+        if (request.kind === "startAtLogin") throw new Error("unknown");
+        if (request.kind === "background") throw new Error("unknown");
+        throw new Error(`Unexpected ${request.kind}`);
+      },
+    });
+    settings();
+    expect(screen.getByText("Gimbal", { selector: ".eyebrow" })).toBeInTheDocument();
+  });
+
+  describe("General", () => {
+    it("turns Start at login on and off through the backend", async () => {
+      const calls = backend({ startAtLogin: true });
+      settings({ platform: "windows" });
+      const toggle = screen.getByRole("switch", { name: "Start at login" });
+      await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+      expect(screen.getByText("Gimbal starts quietly in the notification area when you log in.")).toBeInTheDocument();
+      fireEvent.click(toggle);
+      await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+      expect(requests(calls, "setStartAtLogin")).toEqual([{ kind: "setStartAtLogin", enabled: false }]);
+    });
+
+    it("says why Start at login could not change", async () => {
+      backend({
+        setStartAtLogin: () => {
+          throw new Error("The login items list is locked");
+        },
+      });
+      settings();
+      fireEvent.click(screen.getByRole("switch", { name: "Start at login" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("The login items list is locked");
+      expect(screen.getByRole("switch", { name: "Start at login" })).toHaveAttribute("aria-checked", "false");
+    });
+
+    it("explains where Gimbal keeps running, with or without a tray", async () => {
+      backend({ tray: false });
+      settings({ platform: "macos" });
+      expect(await screen.findByText("Gimbal keeps running so your leaders keep working. Open Gimbal again to come back.")).toBeInTheDocument();
+    });
+
+    it("names the tray when there is one", async () => {
+      backend({ tray: true });
+      settings({ platform: "macos" });
+      expect(await screen.findByText("Gimbal keeps running in the menu bar so your leaders keep working.")).toBeInTheDocument();
+    });
+
+    it("quits, and says why when it cannot", async () => {
+      let fail = false;
+      const calls = backend({
+        quit: () => {
+          if (fail) throw new Error("Busy restoring windows");
+          return null;
+        },
+      });
+      settings();
+      fireEvent.click(screen.getByRole("button", { name: "Quit Gimbal" }));
+      await waitFor(() => expect(requests(calls, "quit")).toHaveLength(1));
+      fail = true;
+      fireEvent.click(screen.getByRole("button", { name: "Quit Gimbal" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Busy restoring windows");
+    });
+  });
+
+  describe("Permissions", () => {
+    it("on macOS shows what is needed, opens System Settings and rechecks", async () => {
+      let permissions: Permissions = { accessibility: "needed", inputMonitoring: "allowed" };
+      const calls = backend({ permissions: () => permissions });
+      settings({ platform: "macos", section: "permissions" });
+      expect(screen.getByText("What macOS needs to allow before Gimbal can do its job.")).toBeInTheDocument();
+      await waitFor(() => expect(within(nav()).getByRole("button", { name: "Permissions" }).querySelector(".pip")).toBeInTheDocument());
+      const accessibility = screen.getByText("Accessibility").closest(".set-row") as HTMLElement;
+      const input = screen.getByText("Input Monitoring").closest(".set-row") as HTMLElement;
+      expect(within(accessibility).getByText("Needed")).toBeInTheDocument();
+      expect(within(input).getByText("Allowed")).toBeInTheDocument();
+      expect(within(input).queryByRole("button")).not.toBeInTheDocument();
+
+      permissions = { accessibility: "allowed", inputMonitoring: "allowed" };
+      fireEvent.click(within(accessibility).getByRole("button", { name: "Open System Settings" }));
+      await waitFor(() => expect(within(accessibility).getByText("Allowed")).toBeInTheDocument());
+      expect(requests(calls, "openPermission")).toEqual([{ kind: "openPermission", which: "accessibility" }]);
+      expect(within(nav()).getByRole("button", { name: "Permissions" }).querySelector(".pip")).not.toBeInTheDocument();
+    });
+
+    it("rechecks when the window comes back into focus", async () => {
+      let permissions: Permissions = { accessibility: "allowed", inputMonitoring: "needed" };
+      backend({ permissions: () => permissions });
+      settings({ platform: "macos", section: "permissions" });
+      const input = screen.getByText("Input Monitoring").closest(".set-row") as HTMLElement;
+      await waitFor(() => expect(within(screen.getByText("Accessibility").closest(".set-row") as HTMLElement).getByText("Allowed")).toBeInTheDocument());
+      expect(within(input).getByText("Needed")).toBeInTheDocument();
+      permissions = { accessibility: "allowed", inputMonitoring: "allowed" };
+      fireEvent.focus(window);
+      await waitFor(() => expect(within(input).getByText("Allowed")).toBeInTheDocument());
+    });
+
+    it("says why System Settings could not open", async () => {
+      mockCommands({
+        app_info: () => ({ name: "Gimbal", version: "0.4.0" }),
+        runtime_request: ({ request }) => {
+          if (request.kind === "permissions") return { accessibility: "needed", inputMonitoring: "needed" };
+          if (request.kind === "openPermission") throw new Error("System Settings is not available");
+          throw new Error(`Unexpected ${request.kind}`);
+        },
+      });
+      settings({ platform: "macos", section: "permissions" });
+      const input = screen.getByText("Input Monitoring").closest(".set-row") as HTMLElement;
+      fireEvent.click(within(input).getByRole("button", { name: "Open System Settings" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("System Settings is not available");
+    });
+
+    it("on Windows has nothing to allow", () => {
+      backend();
+      settings({ platform: "windows", section: "permissions" });
+      expect(screen.getByText("Nothing to allow")).toBeInTheDocument();
+      expect(screen.getByText(/Windows doesn't ask for permissions/)).toBeInTheDocument();
+      expect(screen.getByText("Ready")).toBeInTheDocument();
+    });
+
+    it("on Linux X11 has nothing to allow", () => {
+      backend();
+      settings({ platform: "linux", section: "permissions" });
+      expect(screen.getByText("Nothing to allow")).toBeInTheDocument();
+      expect(screen.getByText("X11 doesn't ask for permissions. Tap, Hold and shortcuts all work here.")).toBeInTheDocument();
+    });
+
+    it.each([
+      [{ state: "bound" } as PortalStatus, "Wayland session. Your desktop registered Ctrl+Alt+Space for Gimbal. Change them in your desktop's keyboard settings.", "Approved"],
+      [{ state: "pending" } as PortalStatus, "Wayland session. Approve the shortcuts in your desktop's prompt.", null],
+      [{ state: "unavailable", reason: "No portal service." } as PortalStatus, "Wayland session. Your desktop could not register the shortcuts. No portal service.", "Not available"],
+      [{ state: "notUsed" } as PortalStatus, "Wayland session. Gimbal asks your desktop to register each leader's shortcut.", null],
+    ])("on Wayland explains the shortcuts portal when it is %o", (portal, text, pill) => {
+      backend();
+      settings({ platform: "linux", wayland: true, section: "permissions", value: leaders(SAVED, statusWith(portal)) });
+      expect(screen.getByText("Shortcuts portal")).toBeInTheDocument();
+      expect(screen.getByText(text)).toBeInTheDocument();
+      if (pill) expect(screen.getByText(pill)).toBeInTheDocument();
+      else expect(screen.queryByText(/Approved|Not available/)).not.toBeInTheDocument();
+      expect(screen.getByText("gimbal --leader")).toBeInTheDocument();
+    });
+
+    it("on Wayland says your leaders when none has a key", () => {
+      backend();
+      settings({ platform: "linux", wayland: true, section: "permissions", value: leaders({ leaders: [] }, statusWith({ state: "bound" })) });
+      expect(screen.getByText(/registered your leaders for Gimbal/)).toBeInTheDocument();
+    });
+
+    it("on Wayland copes before the status loads", () => {
+      backend();
+      settings({ platform: "linux", wayland: true, section: "permissions", value: leaders(null, null) });
+      expect(screen.getByText("Wayland session. Gimbal asks your desktop to register each leader's shortcut.")).toBeInTheDocument();
+    });
+  });
+
+  describe("Configuration", () => {
+    it("shows the folder and reveals it in the file manager", async () => {
+      const calls = backend();
+      settings({ platform: "macos", section: "configuration" });
+      expect(await screen.findByText("/home/me/.config/gimbal")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Show in Finder" }));
+      await waitFor(() => expect(requests(calls, "revealFolder")).toHaveLength(1));
+    });
+
+    it("changes the folder and says so", async () => {
+      const calls = backend({ chooseFolder: () => ({ ...SNAPSHOT, folder: "/home/me/Sync/gimbal", revision: "r2" }) });
+      settings({ section: "configuration" });
+      await screen.findByText("/home/me/.config/gimbal");
+      fireEvent.click(screen.getByRole("button", { name: "Change…" }));
+      expect(await screen.findByText("/home/me/Sync/gimbal")).toBeInTheDocument();
+      expect(screen.getByText("Configuration folder changed")).toBeInTheDocument();
+      expect(requests(calls, "chooseFolder")).toHaveLength(1);
+    });
+
+    it("keeps the folder when choosing is cancelled", async () => {
+      backend({ chooseFolder: () => null });
+      settings({ section: "configuration" });
+      await screen.findByText("/home/me/.config/gimbal");
+      fireEvent.click(screen.getByRole("button", { name: "Change…" }));
+      await waitFor(() => expect(screen.getByText("/home/me/.config/gimbal")).toBeInTheDocument());
+      expect(screen.queryByText("Configuration folder changed")).not.toBeInTheDocument();
+    });
+
+    it("imports based on the loaded revision, then on the imported one", async () => {
+      let revision = 1;
+      const calls = backend({
+        importConfig: () => {
+          revision += 1;
+          return { ...SNAPSHOT, revision: `r${revision}` };
+        },
+      });
+      settings({ section: "configuration" });
+      await screen.findByText("/home/me/.config/gimbal");
+      fireEvent.click(screen.getByRole("button", { name: "Import…" }));
+      expect(await screen.findByText("Configuration imported")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Import…" }));
+      await waitFor(() => expect(requests(calls, "import")).toHaveLength(2));
+      expect(requests(calls, "import")).toEqual([{ kind: "import", basedOn: "r1" }, { kind: "import", basedOn: "r2" }]);
+    });
+
+    it("exports, saying so only when a file was written", async () => {
+      let saved = false;
+      const calls = backend({ exported: () => saved });
+      settings({ section: "configuration" });
+      await screen.findByText("/home/me/.config/gimbal");
+      fireEvent.click(screen.getByRole("button", { name: "Export…" }));
+      await waitFor(() => expect(requests(calls, "export")).toHaveLength(1));
+      expect(screen.queryByText("Configuration exported")).not.toBeInTheDocument();
+      saved = true;
+      fireEvent.click(screen.getByRole("button", { name: "Export…" }));
+      expect(await screen.findByText("Configuration exported")).toBeInTheDocument();
+    });
+
+    it("says why a configuration request failed", async () => {
+      backend({
+        revealFolder: () => {
+          throw new Error("No file manager");
+        },
+      });
+      settings({ section: "configuration" });
+      await screen.findByText("/home/me/.config/gimbal");
+      fireEvent.click(screen.getByRole("button", { name: "Show in Files" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("No file manager");
+    });
+
+    it("says why the folder could not load", async () => {
+      backend({
+        load: () => {
+          throw new Error("Folder is gone");
+        },
+      });
+      settings({ section: "configuration" });
+      expect(await screen.findByRole("alert")).toHaveTextContent("Folder is gone");
+      expect(screen.getByText("…")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Import…" })).toBeDisabled();
+    });
+
+    it("blocks importing and changing the folder while Leader Cuts has unsaved changes", async () => {
+      backend();
+      settings({ section: "configuration", value: leaders(SAVED, null, true) });
+      await screen.findByText("/home/me/.config/gimbal");
+      expect(screen.getByRole("button", { name: "Change…" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Import…" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Export…" })).toBeEnabled();
+      expect(screen.getByText("Save or discard your Leader Cuts changes before importing or changing the folder.")).toBeInTheDocument();
+    });
+  });
+
+  describe("Updates", () => {
+    it("says Gimbal is up to date", async () => {
+      backend();
+      settings({ section: "updates" });
+      expect(await screen.findByText("Gimbal 0.4.0", { selector: "b" })).toBeInTheDocument();
+      expect(screen.getByText("Up to date")).toBeInTheDocument();
+    });
+
+    it("names the version the startup check found", () => {
+      backend();
+      settings({ section: "updates", update: "0.5.0" });
+      expect(screen.getByText("Gimbal 0.5.0 is ready")).toBeInTheDocument();
+      expect(screen.queryByText("Up to date")).not.toBeInTheDocument();
+    });
+  });
+});

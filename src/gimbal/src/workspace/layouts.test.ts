@@ -1,13 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { unavailableTargets } from "../runtime/types";
-import type { Profile, SavedLayout, WorkspaceDisplay } from "./api";
+import type { OpenWindow, OpenWindows, Profile, SavedLayout, WorkspaceDisplay } from "./api";
 import {
   appItemsForPlatform,
   buildDisplayPreview,
+  canvasDisplays,
+  captureItems,
   clampRect,
+  connectedSetup,
   displayLabel,
   layoutProblem,
   layoutTopologyLabel,
+  LAYOUT_PRESETS,
+  placeFromWindows,
+  presetOf,
   profileHasLayoutForPlatform,
   pruneLayoutsForRemovedItem,
   sameAppIdentity,
@@ -233,5 +239,277 @@ describe("layout helpers", () => {
       false,
     );
     expect(otherPlatformPreview[0]).toMatchObject({ id: "UUID-1", connected: true, primary: true });
+  });
+});
+
+const rect = { x: 0, y: 0, width: 50, height: 100 };
+
+describe("presets and rectangle fields", () => {
+  it("finds the preset a rectangle matches exactly", () => {
+    expect(presetOf({ x: 50, y: 0, width: 50, height: 100 })?.name).toBe("Right half");
+    expect(presetOf({ x: 50, y: 50, width: 50, height: 50 })?.name).toBe("Bottom-right quarter");
+    expect(presetOf({ x: 50, y: 0, width: 50, height: 99 })).toBeUndefined();
+    for (const preset of LAYOUT_PRESETS) expect(presetOf(preset.rect)).toBe(preset);
+  });
+
+  it("keeps an edited field inside the work area", () => {
+    expect(updateRectField({ x: 0, y: 0, width: 100, height: 100 }, "x", 150)).toEqual({ x: 99, y: 0, width: 1, height: 100 });
+    expect(updateRectField({ x: 0, y: 0, width: 100, height: 100 }, "y", -5)).toEqual({ x: 0, y: 0, width: 100, height: 100 });
+    expect(updateRectField({ x: 10, y: 10, width: 50, height: 50 }, "height", Number.NaN)).toEqual({ x: 10, y: 10, width: 50, height: 1 });
+    expect(updateRectField({ x: 10, y: 10, width: 50, height: 50 }, "x", 12.6)).toEqual({ x: 13, y: 10, width: 50, height: 50 });
+  });
+});
+
+describe("more layout validation", () => {
+  const placement = (overrides: Partial<SavedLayout["placements"][number]> = {}) => ({
+    id: "p1",
+    itemId: "editor",
+    title: "",
+    displayId: "DP-1",
+    rect,
+    ...overrides,
+  });
+  const withLayouts = (layouts: SavedLayout[]): Profile => ({ ...profileWithApp(), layouts });
+
+  it("accepts a valid Wayland command", () => {
+    expect(
+      layoutProblem({ ...profileWithApp(), waylandCommand: { mode: "shell", script: "swaymsg", cwd: null, env: [], timeoutMs: 1000, maxOutputBytes: 1024 } }),
+    ).toBeNull();
+  });
+
+  it("refuses blank and repeated displays in one setup", () => {
+    expect(layoutProblem(withLayouts([{ platform: "linux", displays: [""], placements: [] }]))).toContain("distinct set");
+    expect(layoutProblem(withLayouts([{ platform: "linux", displays: ["DP-1", "DP-1"], placements: [] }]))).toContain("distinct set");
+  });
+
+  it("allows the same displays on different platforms", () => {
+    expect(
+      layoutProblem(
+        withLayouts([
+          { platform: "linux", displays: ["DP-1"], placements: [] },
+          { platform: "windows", displays: ["DP-1"], placements: [] },
+        ]),
+      ),
+    ).toBeNull();
+  });
+
+  it("refuses repeated placement IDs and placements for missing items", () => {
+    expect(
+      layoutProblem(withLayouts([{ platform: "linux", displays: ["DP-1"], placements: [placement(), placement({ title: "Docs" })] }])),
+    ).toContain("unique ID");
+    expect(layoutProblem(withLayouts([{ platform: "linux", displays: ["DP-1"], placements: [placement({ itemId: "gone" })] }]))).toContain(
+      "profile application",
+    );
+  });
+
+  it("allows the same app twice with distinct titles, but not the same title", () => {
+    expect(
+      layoutProblem(
+        withLayouts([
+          { platform: "linux", displays: ["DP-1"], placements: [placement({ title: "Docs" }), placement({ id: "p2", title: "Notes" })] },
+        ]),
+      ),
+    ).toBeNull();
+    expect(
+      layoutProblem(
+        withLayouts([
+          { platform: "linux", displays: ["DP-1"], placements: [placement({ title: "Docs" }), placement({ id: "p2", title: " Docs " })] },
+        ]),
+      ),
+    ).toContain("distinct window titles");
+  });
+
+  it("refuses offsets outside 0–100% and sizes that are not finite", () => {
+    for (const bad of [
+      { x: 101, y: 0, width: 50, height: 50 },
+      { x: 0, y: -1, width: 50, height: 50 },
+      { x: 0, y: 0, width: 50, height: 0 },
+      { x: 0, y: 0, width: Number.POSITIVE_INFINITY, height: 50 },
+    ]) {
+      expect(layoutProblem(withLayouts([{ platform: "linux", displays: ["DP-1"], placements: [placement({ rect: bad })] }]))).toContain(
+        "1–100%",
+      );
+    }
+  });
+
+  it("knows when there is nothing to rearrange", () => {
+    const empty = { ...profileWithApp(), layouts: undefined };
+    expect(profileHasLayoutForPlatform(empty, "linux", true)).toBe(false);
+    expect(profileHasLayoutForPlatform(withLayouts([{ platform: "linux", displays: ["DP-1"], placements: [] }]), "linux", false)).toBe(false);
+  });
+
+  it("previews displays side by side when one has no size", () => {
+    const flat: WorkspaceDisplay = { id: "flat", name: "Flat", workArea: { x: 0, y: 0, width: 0, height: 0 }, primary: false };
+    const preview = buildDisplayPreview({ platform: "linux", displays: ["flat", "eDP-1"], placements: [] }, [flat, ...liveDisplays], true);
+    expect(preview.map(({ left, width, primary, connected }) => ({ left, width, primary, connected }))).toEqual([
+      { left: 0, width: 50, primary: false, connected: true },
+      { left: 50, width: 50, primary: true, connected: true },
+    ]);
+    expect(preview[0].workAreaText).toBe("0×0");
+    expect(buildDisplayPreview({ platform: "linux", displays: [], placements: [] }, liveDisplays, true)).toEqual([]);
+  });
+});
+
+describe("canvasDisplays", () => {
+  it("draws nothing for a setup without displays", () => {
+    expect(canvasDisplays({ displays: [] }, liveDisplays)).toEqual([]);
+  });
+
+  it("draws connected displays to scale and in position, centred on the canvas", () => {
+    const [laptop, desk] = canvasDisplays({ displays: ["eDP-1", "DP-1"] }, liveDisplays);
+    expect(laptop).toMatchObject({ id: "eDP-1", name: "Laptop", connected: true });
+    expect(laptop.left).toBeCloseTo(5);
+    expect(laptop.top).toBeCloseTo(12.971, 2);
+    expect(laptop.width).toBeCloseTo(32.4);
+    expect(laptop.height).toBeCloseTo(46.286, 2);
+    expect(desk.left).toBeCloseTo(37.4);
+    expect(desk.top).toBeCloseTo(laptop.top);
+    expect(desk.width).toBeCloseTo(57.6);
+    expect(desk.height).toBeCloseTo(74.057, 2);
+  });
+
+  it("draws displays side by side when any is not connected", () => {
+    const [laptop, missing] = canvasDisplays({ displays: ["eDP-1", "HDMI-1"], displayNames: { "HDMI-1": "Office" } }, liveDisplays);
+    expect(laptop).toMatchObject({ connected: true, name: "Laptop" });
+    expect(missing).toMatchObject({ connected: false, name: "Office" });
+    expect(missing.left).toBeGreaterThan(laptop.left + laptop.width);
+    expect(missing.top).toBe(laptop.top);
+    expect(missing.width).toBeCloseTo(laptop.width);
+  });
+
+  it("draws a display with no size side by side but still connected", () => {
+    const flat: WorkspaceDisplay = { id: "flat", name: "Flat", workArea: { x: 0, y: 0, width: 0, height: 100 }, primary: true };
+    const [only] = canvasDisplays({ displays: ["flat"] }, [flat]);
+    expect(only.connected).toBe(true);
+    expect(only.width).toBeGreaterThan(0);
+  });
+});
+
+describe("connectedSetup", () => {
+  it("makes an empty setup for the displays connected now", () => {
+    expect(connectedSetup("linux", liveDisplays)).toEqual({
+      platform: "linux",
+      displays: ["eDP-1", "DP-1"],
+      displayNames: { "eDP-1": "Laptop", "DP-1": "Desk Monitor" },
+      placements: [],
+    });
+  });
+});
+
+const editorId = { kind: "desktopId" as const, id: "org.example.Editor" };
+const openWindow = (id: string, overrides: Partial<OpenWindow> = {}): OpenWindow => ({
+  id,
+  app: editorId,
+  appName: "Editor",
+  title: `Window ${id}`,
+  displayId: "DP-1",
+  rect: { x: 10, y: 10, width: 40, height: 80 },
+  ...overrides,
+});
+
+describe("placeFromWindows", () => {
+  it("adds a setup for these displays and a placement for each app item with a window", () => {
+    const profile = { ...profileWithApp(), layouts: undefined };
+    const { layouts, placed } = placeFromWindows(profile, "linux", liveDisplays, [openWindow("w1", { rect: { x: -5, y: 0, width: 120, height: 50 } })]);
+    expect(placed).toBe(1);
+    expect(layouts).toHaveLength(1);
+    expect(layouts[0]).toMatchObject({ platform: "linux", displays: ["eDP-1", "DP-1"], displayNames: { "eDP-1": "Laptop", "DP-1": "Desk Monitor" } });
+    expect(layouts[0].placements).toEqual([
+      { id: expect.any(String), itemId: "editor", title: "", displayId: "DP-1", rect: { x: 0, y: 0, width: 100, height: 50 } },
+    ]);
+  });
+
+  it("moves existing placements in the matching setup, by title when they have one", () => {
+    const existing: SavedLayout = {
+      platform: "linux",
+      displays: ["DP-1", "eDP-1"],
+      displayNames: { old: "Old screen" },
+      placements: [
+        { id: "p1", itemId: "editor", title: "Notes", displayId: "eDP-1", rect },
+        { id: "p2", itemId: "editor", title: "Missing", displayId: "eDP-1", rect },
+        { id: "p3", itemId: "browser", title: "", displayId: "eDP-1", rect },
+        { id: "p4", itemId: "gone", title: "", displayId: "eDP-1", rect },
+      ],
+    };
+    const other: SavedLayout = { platform: "windows", displays: ["DP-1", "eDP-1"], placements: [] };
+    const profile = { ...profileWithApp(), layouts: [other, existing] };
+    const windows = [openWindow("w1", { title: "Docs" }), openWindow("w2", { title: "Notes", displayId: "eDP-1" })];
+    const { layouts, placed } = placeFromWindows(profile, "linux", liveDisplays, windows);
+    expect(placed).toBe(1);
+    expect(layouts[0]).toBe(other);
+    const result = layouts[1];
+    expect(result.displayNames).toEqual({ old: "Old screen", "eDP-1": "Laptop", "DP-1": "Desk Monitor" });
+    expect(result.placements[0]).toMatchObject({ id: "p1", displayId: "eDP-1", rect: { x: 10, y: 10, width: 40, height: 80 } });
+    expect(result.placements.slice(1)).toEqual(existing.placements.slice(1));
+  });
+
+  it("uses each window once", () => {
+    const existing: SavedLayout = {
+      platform: "linux",
+      displays: ["eDP-1", "DP-1"],
+      placements: [
+        { id: "p1", itemId: "editor", title: "", displayId: "eDP-1", rect },
+        { id: "p2", itemId: "editor", title: "", displayId: "eDP-1", rect },
+      ],
+    };
+    const { layouts, placed } = placeFromWindows({ ...profileWithApp(), layouts: [existing] }, "linux", liveDisplays, [openWindow("w1")]);
+    expect(placed).toBe(1);
+    expect(layouts[0].placements[0].displayId).toBe("DP-1");
+    expect(layouts[0].placements[1]).toEqual(existing.placements[1]);
+  });
+
+  it("adds nothing new when asked only to move", () => {
+    const { layouts, placed } = placeFromWindows(profileWithApp(), "linux", liveDisplays, [openWindow("w1")], false);
+    expect(placed).toBe(0);
+    expect(layouts[0].placements).toEqual([]);
+  });
+
+  it("skips app items whose app has no window open", () => {
+    const { placed } = placeFromWindows(profileWithApp(), "linux", liveDisplays, [openWindow("w1", { app: { kind: "desktopId", id: "other" } })]);
+    expect(placed).toBe(0);
+  });
+});
+
+describe("captureItems", () => {
+  const otherId = { kind: "desktopId" as const, id: "org.example.Chat" };
+  const open: OpenWindows = {
+    available: true,
+    reason: null,
+    displays: liveDisplays,
+    windows: [
+      openWindow("w1", { title: "Docs" }),
+      openWindow("w2", { title: "Notes", displayId: "eDP-1", app: { kind: "desktopId", id: "org.example.Editor.desktop" } }),
+      openWindow("w3", { app: otherId, appName: "Chat", title: "General", rect: { x: 90, y: 0, width: 30, height: 100 } }),
+      openWindow("w4", { app: otherId, appName: "Chat", title: "Not chosen" }),
+    ],
+  };
+
+  it("makes one item per app and a placement per chosen window", () => {
+    const { items, layouts } = captureItems(open, new Set(["w1", "w2", "w3"]), "linux");
+    expect(items.map(({ label }) => label)).toEqual(["Editor", "Chat"]);
+    expect(items[0].targets).toEqual({
+      windows: { type: "unavailable" },
+      macos: { type: "unavailable" },
+      linux: { type: "app", app: editorId },
+    });
+    expect(layouts).toHaveLength(1);
+    expect(layouts[0]).toMatchObject({ platform: "linux", displays: ["eDP-1", "DP-1"] });
+    expect(layouts[0].placements.map(({ itemId, title, displayId, rect: r }) => ({ itemId, title, displayId, rect: r }))).toEqual([
+      { itemId: items[0].id, title: "Docs", displayId: "DP-1", rect: { x: 10, y: 10, width: 40, height: 80 } },
+      { itemId: items[0].id, title: "Notes", displayId: "eDP-1", rect: { x: 10, y: 10, width: 40, height: 80 } },
+      { itemId: items[1].id, title: "", displayId: "DP-1", rect: { x: 70, y: 0, width: 30, height: 100 } },
+    ]);
+    expect(layoutProblem({ id: "new", name: "New", items, layouts })).toBeNull();
+  });
+
+  it("makes items but no setup when no displays are known", () => {
+    const { items, layouts } = captureItems({ ...open, displays: [] }, new Set(["w3"]), "windows");
+    expect(items).toHaveLength(1);
+    expect(items[0].targets.windows).toEqual({ type: "app", app: otherId });
+    expect(layouts).toEqual([]);
+  });
+
+  it("makes nothing when no window is chosen", () => {
+    expect(captureItems(open, new Set(), "linux")).toEqual({ items: [], layouts: [{ ...connectedSetup("linux", liveDisplays) }] });
   });
 });

@@ -1,181 +1,308 @@
-import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useRef, useState } from "react";
-import Settings from "../app/Settings";
-import { CONFIG_CHANGED_EVENT, runtime } from "../runtime/api";
-import type { ConfigSnapshot, Platform } from "../runtime/types";
-import { leader, TRIGGER_STATUS_EVENT } from "./api";
-import MenuEditor from "./MenuEditor";
-import { menuProblem } from "./navigation";
-import Setup from "./Setup";
-import { leaderConfigOf } from "./config";
-import type { LeaderConfig, LeaderStatus } from "./types";
-import { workspace, type Profile } from "../workspace/api";
-import { triggerProblem } from "./triggers";
+import { useEffect, useRef, useState } from "react";
+import { Icon } from "../app/icons";
+import { keyLabel } from "../app/keys";
+import { useHost } from "../app/platform";
+import { useToast } from "../app/toast";
+import { useWorkspaces } from "../workspace/useWorkspaces";
+import { IDEAS, ideaItems, ideaKeys, type IdeaName } from "./ideas";
+import { ItemSettings, LeaderSettings } from "./Inspector";
+import KeyboardMap from "./KeyboardMap";
+import { freeKeyFor, insertAt, itemAt, labelOf, moveTo, newItem, removeAt, updateAt, type Kind } from "./keymap";
+import MenuTree, { type Drop } from "./MenuTree";
+import { itemsAt } from "./navigation";
+import { conflicts, countItems, leaderSummary, triggerPhrase } from "./triggers";
+import { newLeader, type Leader, type MenuItem } from "./types";
+import { useLeaders } from "./useLeaders";
 import "./leader.css";
 
-/** The main window's leader setup, menu editor and settings. */
-export default function LeaderPage() {
-  const [snapshot, setSnapshot] = useState<ConfigSnapshot | null>(null);
-  const [config, setConfig] = useState<LeaderConfig | null>(null);
-  const [status, setStatus] = useState<LeaderStatus | null>(null);
-  const [dirty, setDirty] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [editorVersion, setEditorVersion] = useState(0);
-  const [changedOutside, setChangedOutside] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [profiles, setProfiles] = useState<Profile[] | null>(null);
-  const [hostPlatform, setHostPlatform] = useState<Platform | null>(null);
-  const revisionRef = useRef<string | null>(null);
+/** Where to open Leader Cuts: a leader, and optionally an item by its keys. */
+export interface LeaderFocus {
+  leaderId: string | null;
+  keys?: string[];
+}
 
-  // Workspace actions store only a profile ID; the names and the check for
-  // removed profiles come from the workspace feature's own reading.
-  const reloadProfiles = useCallback(() => {
-    workspace({ kind: "load" })
-      .then((next) => setProfiles(next.config.profiles))
-      .catch(() => setProfiles(null));
-  }, []);
+const ADD_KINDS: { kind: Kind; title: string; text: string; icon: "app" | "launch" | "menu" }[] = [
+  { kind: "app", title: "Action", text: "Opens an app, folder or website, or runs a command", icon: "app" },
+  { kind: "launch", title: "Workspace", text: "Launches a workspace or rearranges its windows", icon: "launch" },
+  { kind: "menu", title: "Menu", text: "Holds more items behind one key", icon: "menu" },
+];
+
+/** Leader Cuts: leaders and the keyboard map on top, the menu tree and the inspector below. */
+export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
+  const { platform, wayland } = useHost();
+  const { config, saved, status, edit, dirty } = useLeaders();
+  const { profiles } = useWorkspaces();
+  const toast = useToast();
+  const leaders = config?.leaders ?? [];
+  const [leaderId, setLeaderId] = useState<string | null>(focus?.leaderId ?? null);
+  const [selected, setSelected] = useState<string[] | "root">(focus?.keys ?? "root");
+  const [level, setLevel] = useState<string[]>(focus?.keys?.slice(0, -1) ?? []);
+  const [direction, setDirection] = useState(0);
+  const [adding, setAdding] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const addRoot = useRef<HTMLDivElement>(null);
+  const leader = leaders.find(({ id }) => id === leaderId) ?? leaders[0] ?? null;
+  const clashing = conflicts(leaders);
 
   useEffect(() => {
-    runtime({ kind: "platform" })
-      .then((next) => setHostPlatform(next ?? null))
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    reloadProfiles();
-    const stop = listen(CONFIG_CHANGED_EVENT, reloadProfiles);
-    window.addEventListener("focus", reloadProfiles);
-    return () => {
-      window.removeEventListener("focus", reloadProfiles);
-      void stop.then((unlisten) => unlisten()).catch(() => {});
+    if (!addOpen) return;
+    const close = (event: MouseEvent) => {
+      if (!addRoot.current?.contains(event.target as Node)) setAddOpen(false);
     };
-  }, [reloadProfiles]);
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [addOpen]);
 
-  const adopt = useCallback((next: ConfigSnapshot, defaultTrigger: LeaderStatus["defaultTrigger"]) => {
-    revisionRef.current = next.revision;
-    setSnapshot(next);
-    setConfig(leaderConfigOf(next, defaultTrigger));
-    setEditorVersion((version) => version + 1);
-    setDirty(false);
-    setChangedOutside(false);
-    setMessage(next.recoveredFrom ? `The configuration could not be read, so the last good copy was opened. ${next.recoveredFrom}` : null);
-  }, []);
-
-  const refreshStatus = useCallback(() => {
-    leader({ kind: "status" }).then(setStatus).catch(() => {});
-  }, []);
-
-  const reload = useCallback(() => {
-    Promise.all([runtime({ kind: "load" }), leader({ kind: "status" })])
-      .then(([loaded, current]) => {
-        setStatus(current);
-        adopt(loaded, current.defaultTrigger);
-      })
-      .catch((e: unknown) => setMessage(String(e)));
-  }, [adopt]);
-
+  // ⌫ goes up a level on the map, unless the user is typing or recording a key.
+  const depth = useRef(0);
   useEffect(() => {
-    reload();
-    const stop = listen(TRIGGER_STATUS_EVENT, refreshStatus);
-    window.addEventListener("focus", refreshStatus);
-    return () => {
-      window.removeEventListener("focus", refreshStatus);
-      void stop.then((unlisten) => unlisten()).catch(() => {});
+    depth.current = level.length;
+  }, [level]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (event.key !== "Backspace" || !depth.current || target?.closest("input, textarea, select, .kc.lg, .kc.xl")) return;
+      event.preventDefault();
+      setDirection(-1);
+      setAdding(null);
+      setLevel((current) => current.slice(0, -1));
+      setSelected((current) => (current === "root" || current.length <= 1 ? "root" : current.slice(0, -1)));
     };
-  }, [reload, refreshStatus]);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
-  // The backend's folder watch announces outside edits as they happen.
-  useEffect(() => {
-    const stop = listen<{ revision: string }>(CONFIG_CHANGED_EVENT, (event) => {
-      if (revisionRef.current && event.payload.revision !== revisionRef.current) setChangedOutside(true);
+  if (!config) return <p className="loading" role="status">Loading Leader Cuts…</p>;
+
+  const setLeader = (next: Leader) => edit({ leaders: leaders.map((l) => (l.id === next.id ? next : l)) });
+  const setItems = (items: MenuItem[]) => leader && setLeader({ ...leader, items });
+  const goTo = (path: string[]) => {
+    setDirection(path.length > level.length ? 1 : path.length < level.length ? -1 : 0);
+    setLevel(path);
+    setAdding(null);
+    setCollapsed((before) => {
+      const next = new Set(before);
+      path.forEach((_, i) => next.delete(JSON.stringify(path.slice(0, i + 1))));
+      return next;
     });
-    return () => {
-      void stop.then((unlisten) => unlisten()).catch(() => {});
-    };
-  }, []);
-
-  // A backstop for folders the watch cannot see: check when the window comes back.
-  useEffect(() => {
-    const check = () => {
-      if (!revisionRef.current) return;
-      runtime({ kind: "revision" })
-        .then((revision) => {
-          if (revisionRef.current && revision !== revisionRef.current) setChangedOutside(true);
-        })
-        .catch(() => {});
-    };
-    window.addEventListener("focus", check);
-    return () => window.removeEventListener("focus", check);
-  }, []);
-
-  if (!snapshot || !config) return <p className="loading">{message ?? "Loading…"}</p>;
-
-  const save = (next: LeaderConfig) => {
-    setSaving(true);
-    leader({ kind: "saveConfig", config: next, basedOn: snapshot.revision })
-      .then(({ revision }) => {
-        revisionRef.current = revision;
-        setSnapshot({ ...snapshot, revision, document: { ...snapshot.document, namespaces: { ...snapshot.document.namespaces, leader: next } } });
-        setDirty(false);
-        setChangedOutside(false);
-        setMessage("Saved.");
-      })
-      .catch((e: unknown) => {
-        setMessage(String(e));
-        if (String(e).includes("changed outside Gimbal")) setChangedOutside(true);
-      })
-      .finally(() => setSaving(false));
+    if (selected === "root" || selected.slice(0, -1).join(" ") !== path.join(" ")) setSelected(path.length ? path : "root");
+  };
+  const select = (path: string[] | "root") => {
+    setAdding(null);
+    setSelected(path);
+    if (path === "root") return;
+    const parent = path.slice(0, -1);
+    if (parent.join(" ") !== level.join(" ")) {
+      setDirection(parent.length > level.length ? 1 : -1);
+      setLevel(parent);
+    }
+  };
+  const chooseLeader = (id: string) => {
+    setLeaderId(id);
+    setSelected("root");
+    setLevel([]);
+    setAdding(null);
+    setDirection(1);
+  };
+  const addLeader = () => {
+    const created = newLeader(`Leader ${leaders.length + 1}`);
+    edit({ leaders: [...leaders, created] });
+    chooseLeader(created.id);
+    toast(`Added ${created.name}. Name it, record its key, then save.`, "info");
+  };
+  const addItem = (kind: Kind, key?: string) => {
+    if (!leader) return;
+    const menu = selected !== "root" && itemAt(leader.items, selected)?.type === "submenu" ? selected : level;
+    const siblings = itemsAt(leader.items, menu) ?? [];
+    const free = key ?? freeKeyFor(siblings);
+    if (!free) {
+      toast("This menu has no free key. Change a key or add a menu.", "warn");
+      return;
+    }
+    setItems(insertAt(leader.items, menu, newItem(kind, free, platform)));
+    setLevel(menu);
+    setSelected([...menu, free]);
+    setAdding(null);
+    setAddOpen(false);
+  };
+  const move = (from: string[], drop: Drop) => {
+    if (!leader) return;
+    const moved = moveTo(leader.items, from, drop.menu, drop.index);
+    if (!moved) return;
+    setItems(moved.items);
+    if (selected !== "root" && selected.join(" ") === from.join(" ")) select(moved.path);
+  };
+  const fill = (idea: IdeaName) => {
+    if (!leader) return;
+    const items = ideaItems(idea, profiles, platform, wayland);
+    const title = IDEAS.find(({ name }) => name === idea)?.title ?? leader.name;
+    const generic = /^(Untitled|Leader \d+)$/.test(leader.name);
+    setLeader({ ...leader, items, name: generic ? title : leader.name });
+    setSelected(items[0] ? [items[0].key] : "root");
+    setLevel([]);
+    setDirection(1);
+    toast(`${generic ? title : leader.name} filled with ${items.length} key${items.length === 1 ? "" : "s"}. Change any of them, then save.`);
   };
 
-  const edit = (next: LeaderConfig) => {
-    setConfig(next);
-    setDirty(true);
-  };
+  const selectedItem = leader && selected !== "root" ? itemAt(leader.items, selected) : undefined;
+  const levelItems = leader ? itemsAt(leader.items, level) ?? [] : [];
+  const savedLeader = saved?.leaders.find(({ id }) => id === leader?.id);
+  const target = selectedItem?.type === "submenu" ? selectedItem.label : level.length && leader ? labelOf(itemAt(leader.items, level) as MenuItem) : null;
 
   return (
-    <div className="leader-page">
-      <fieldset className="leader-editing" disabled={saving}>
-      {status && <Setup key={`setup-${editorVersion}`} status={status} config={config} onChange={edit} />}
-      <MenuEditor key={`menu-${editorVersion}`} config={config} profiles={profiles} hostPlatform={hostPlatform} onChange={edit} />
-      <label>
-        Show options
-        <select value={config.helpMode} onChange={(e) => edit({ ...config, helpMode: e.target.value as LeaderConfig["helpMode"] })}>
-          <option value="delayed">After a pause</option>
-          <option value="always">Always</option>
-          <option value="never">Never</option>
-        </select>
-      </label>
-      {config.helpMode === "delayed" && (
-        <label>
-          Pause (ms)
-          <input type="number" min={0} value={config.helpDelayMs} onChange={(e) => edit({ ...config, helpDelayMs: Number(e.target.value) })} />
-        </label>
-      )}
-      <div className="menu-row">
-        <button type="button" className="cta" disabled={!dirty || changedOutside || menuProblem(config.items, profiles ?? undefined) !== null || triggerProblem(config.triggers, config.items) !== null} onClick={() => save(config)}>
-          Save
-        </button>
+    <div className="lc">
+      <div className="lc-top">
+        <aside className="lc-left" aria-label="Leaders">
+          <div className="lp-head"><h1>Leader Cuts</h1></div>
+          <p className="lp-sub">Each leader is a key that opens its own menu.</p>
+          <ul className="leaders" aria-label="Leaders">
+            {leaders.map((other) => (
+              <li key={other.id}>
+                <button type="button" className={`ldr${other.id === leader?.id ? " sel" : ""}`} aria-current={other.id === leader?.id} onClick={() => chooseLeader(other.id)}>
+                  <kbd className={`kc sm${other.trigger.key ? "" : " empty"}`}>{other.trigger.key ? keyLabel(other.trigger.key, platform) : "—"}</kbd>
+                  <span className="ldr-txt">
+                    <b>{other.name || "Unnamed"}</b>
+                    <small>{other.trigger.key ? leaderSummary(other) : `No key yet · ${countItems(other.items) ? `${countItems(other.items)} items` : "empty"}`}</small>
+                  </span>
+                  {clashing.has(other.id) ? (
+                    <span className="wi-warn" title="Another leader uses the same key" aria-label="Another leader uses the same key"><Icon name="warn" /></span>
+                  ) : (
+                    <span className={`live${other.trigger.key ? "" : " off"}`} />
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div><button type="button" className="btn sm" onClick={addLeader}><Icon name="plus" />Add leader</button></div>
+        </aside>
+        <section className="lc-centre" aria-label="Keyboard map">
+          {leader ? (
+            <KeyboardMap
+              leader={leader}
+              leaders={leaders}
+              path={level}
+              selectedKey={selected !== "root" && selected.slice(0, -1).join(" ") === level.join(" ") ? selected[selected.length - 1] : null}
+              adding={adding}
+              direction={direction}
+              onPath={goTo}
+              onSelect={(key) => select([...level, key])}
+              onOpen={(key) => goTo([...level, key])}
+              onFree={setAdding}
+              onAdd={(key, kind) => addItem(kind, key)}
+              onLeader={chooseLeader}
+            />
+          ) : (
+            <div className="insp-ph">
+              <Icon name="key" />
+              <b>No leaders yet</b>
+              <span>A leader is a key, such as {platform === "macos" ? "Right ⌘" : "Ctrl+Alt+Space"}, that opens a menu of your own. Choose Add leader to make one.</span>
+            </div>
+          )}
+        </section>
       </div>
-      </fieldset>
-      {changedOutside && (
-        <p role="alert">
-          The configuration changed outside Gimbal.{" "}
-          <button type="button" onClick={reload}>
-            Reload
-          </button>
-        </p>
+      {leader && (
+        <div className="lc-bottom">
+          <section className="lc-tree" aria-label="Menu tree">
+            <div className="tree-head">
+              <p className="engrave">{leader.name} menu{leader.items.length > 0 && <span className="count">{countItems(leader.items)}</span>}</p>
+              <div className="add-menu" ref={addRoot}>
+                <button type="button" className="btn sm" aria-haspopup="menu" aria-expanded={addOpen} onClick={() => setAddOpen(!addOpen)}>
+                  <Icon name="plus" />
+                  Add{target ? ` to ${target}` : ""}
+                </button>
+                {addOpen && (
+                  <div className="add-pop" role="menu" onKeyDown={(e) => e.key === "Escape" && setAddOpen(false)}>
+                    {ADD_KINDS.map(({ kind, title, text, icon }) => (
+                      <button key={kind} type="button" role="menuitem" onClick={() => addItem(kind)}>
+                        <Icon name={icon} />
+                        <b>{title}</b>
+                        <small>{text}</small>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+            <MenuTree
+              leader={leader}
+              profiles={profiles}
+              selected={selected}
+              collapsed={collapsed}
+              onSelect={select}
+              onMove={move}
+              onToggle={(path) => setCollapsed((before) => {
+                const next = new Set(before);
+                const id = JSON.stringify(path);
+                if (!next.delete(id)) next.add(id);
+                return next;
+              })}
+            />
+            {!leader.items.length && (
+              <div className="ideas">
+                <div>
+                  <h2>What should {leader.trigger.key ? triggerPhrase(leader.trigger, platform) : leader.name} do?</h2>
+                  <p className="sub">This leader's menu is empty. Pick a starting point and change any key afterwards, or click a dashed key on the map to start from scratch.</p>
+                </div>
+                <div className="idea-grid">
+                  {IDEAS.map((idea) => (
+                    <button key={idea.name} type="button" className="idea" disabled={idea.name === "workspaces" && !profiles.length} onClick={() => fill(idea.name)}>
+                      <span className="ihd"><span className={`tyb ty-${idea.icon === "launch" ? "launch" : idea.icon === "folder" ? "folder" : "url"}`}><Icon name={idea.icon} /></span><b>{idea.title}</b></span>
+                      <small>{idea.name === "workspaces" && !profiles.length ? "Make a workspace first, then give each one a key here." : idea.text}</small>
+                      <span className="ikeys">{ideaKeys(idea.name, profiles, platform, wayland).map((key, i) => <kbd key={i} className="kc xs">{key}</kbd>)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+          <aside className="lc-insp" aria-label="Inspector">
+            {selected === "root" ? (
+              <LeaderSettings
+                key={leader.id}
+                leader={leader}
+                leaders={leaders}
+                status={status}
+                saved={!dirty && !!savedLeader}
+                onChange={setLeader}
+                onRemove={() => {
+                  edit({ leaders: leaders.filter(({ id }) => id !== leader.id) });
+                  setLeaderId(null);
+                  setSelected("root");
+                  setLevel([]);
+                  toast(`Removed ${leader.name}. Save to keep it removed.`, "info");
+                }}
+              />
+            ) : selectedItem ? (
+              <ItemSettings
+                key={`${leader.id}-${selected.join(" ")}`}
+                item={selectedItem}
+                path={selected}
+                leader={leader}
+                siblings={itemsAt(leader.items, selected.slice(0, -1)) ?? []}
+                profiles={profiles}
+                onChange={(next) => {
+                  setItems(updateAt(leader.items, selected, next));
+                  if (next.key !== selectedItem.key) setSelected([...selected.slice(0, -1), next.key]);
+                }}
+                onDelete={() => {
+                  setItems(removeAt(leader.items, selected)[0]);
+                  setSelected(level.length ? level : "root");
+                  toast(`Deleted ${labelOf(selectedItem)}. Save to keep it deleted.`, "info");
+                }}
+                onOpen={() => goTo(selected)}
+              />
+            ) : (
+              <div className="insp-ph">
+                <Icon name="key" />
+                <b>Pick a key</b>
+                <span>Choose a coloured key on the map or an item in the tree to change it. A dashed key adds something new.</span>
+                {levelItems.length === 0 && level.length > 0 && <span>This menu is empty.</span>}
+              </div>
+            )}
+          </aside>
+        </div>
       )}
-      {message && <p role="status">{message}</p>}
-      <fieldset className="leader-settings" disabled={saving}>
-        {dirty && <p className="hint">Save your edits before importing a configuration or changing its folder.</p>}
-        <Settings snapshot={snapshot} onReplaced={(replacement) => {
-          if (dirty) {
-            setChangedOutside(true);
-            return;
-          }
-          adopt(replacement, status?.defaultTrigger ?? null);
-        }} />
-      </fieldset>
     </div>
   );
 }

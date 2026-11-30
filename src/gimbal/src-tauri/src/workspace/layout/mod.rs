@@ -35,6 +35,15 @@ const POLL: Duration = Duration::from_millis(125);
 
 pub(super) const WAYLAND_GUIDANCE: &str = "Native window placement is unavailable on Wayland. Configure a trusted compositor command to arrange windows.";
 
+/// Why a capture of open windows is unavailable on Wayland.
+pub(super) const WAYLAND_CAPTURE: &str =
+    "Wayland doesn't let Gimbal see other apps' windows. Start blank instead.";
+
+/// How long a capture of open windows may spend listing apps' windows.
+const CAPTURE_TIME: Duration = Duration::from_secs(5);
+/// The most running apps a capture lists windows for.
+const MAX_CAPTURED_APPS: usize = 100;
+
 /// Mirrors `SavedLayout` in `src/workspace/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,6 +105,50 @@ pub(super) struct Displays {
     pub(super) unavailable: Option<String>,
 }
 
+/// A running app a capture lists windows for, with the ID that launches it
+/// and finds its windows again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RunningApp {
+    pub(super) app: AppId,
+    pub(super) name: String,
+}
+
+/// A window open now, as a placement would restore it.
+///
+/// Mirrors `OpenWindow` in `src/workspace/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct OpenWindow {
+    pub(super) id: String,
+    pub(super) app: AppId,
+    pub(super) app_name: String,
+    pub(super) title: String,
+    pub(super) display_id: String,
+    pub(super) rect: RelativeRect,
+}
+
+/// The windows open now, or why they cannot be read.
+///
+/// Mirrors `OpenWindows` in `src/workspace/api.ts`.
+#[derive(Debug, Serialize)]
+pub(super) struct OpenWindows {
+    pub(super) available: bool,
+    pub(super) reason: Option<String>,
+    pub(super) displays: Vec<Display>,
+    pub(super) windows: Vec<OpenWindow>,
+}
+
+impl OpenWindows {
+    fn unavailable(reason: impl Into<String>) -> Self {
+        Self {
+            available: false,
+            reason: Some(reason.into()),
+            displays: Vec::new(),
+            windows: Vec::new(),
+        }
+    }
+}
+
 /// Mirrors `LayoutOutcome` in `src/workspace/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
@@ -143,6 +196,121 @@ pub(super) fn inspect(app: &AppHandle) -> Displays {
         displays,
         wayland,
         unavailable,
+    }
+}
+
+/// Reads the windows of running apps, so a profile can start from what is
+/// open. Blocks for up to a few seconds; call it from a worker.
+pub(super) fn open_windows(app: &AppHandle) -> OpenWindows {
+    if wayland() {
+        return OpenWindows::unavailable(WAYLAND_CAPTURE);
+    }
+    let read = || {
+        let desktop = Desktop::open(app)?;
+        desktop.check_access()?;
+        let displays = desktop.displays()?;
+        let running = desktop.running_apps();
+        let windows = capture(
+            &desktop,
+            &displays,
+            running,
+            |handle| desktop.window_key(handle),
+            Instant::now() + CAPTURE_TIME,
+        );
+        Ok::<_, String>(OpenWindows {
+            available: true,
+            reason: None,
+            displays,
+            windows,
+        })
+    };
+    read().unwrap_or_else(OpenWindows::unavailable)
+}
+
+/// Lists each running app's windows through [`WindowAccess::windows`], the
+/// same lookup a restore uses, so every captured window is found again.
+/// `key` names a window uniquely and leaves out any that is not a normal,
+/// visible top-level window. Stops listing apps at `deadline`.
+pub(super) fn capture<D: WindowAccess>(
+    desktop: &D,
+    displays: &[Display],
+    mut running: Vec<RunningApp>,
+    key: impl Fn(&D::Handle) -> Option<String>,
+    deadline: Instant,
+) -> Vec<OpenWindow> {
+    running.sort_by(|left, right| {
+        left.name
+            .to_lowercase()
+            .cmp(&right.name.to_lowercase())
+            .then_with(|| left.name.cmp(&right.name))
+    });
+    let mut apps_seen = HashSet::new();
+    running.retain(|running| apps_seen.insert(apps::identity_key(&running.app)));
+    let mut windows_seen = HashSet::new();
+    // Keys can be built from handle addresses (macOS), so every counted
+    // handle stays alive until the capture ends and no address is reused.
+    let mut kept = Vec::new();
+    let mut found = Vec::new();
+    for running in running.iter().take(MAX_CAPTURED_APPS) {
+        if Instant::now() >= deadline {
+            break;
+        }
+        // An app that is busy or closing is left out rather than failing
+        // the whole capture.
+        let Ok(windows) = desktop.windows(&running.app) else {
+            continue;
+        };
+        for window in windows {
+            if window.frame.width <= 0 || window.frame.height <= 0 {
+                continue;
+            }
+            let Some(key) = key(&window.handle) else {
+                continue;
+            };
+            if !windows_seen.insert(key) {
+                continue;
+            }
+            kept.push(window.handle);
+            let Some((display, _)) = target_display(displays, "", window.frame) else {
+                continue;
+            };
+            found.push(OpenWindow {
+                id: format!("window-{}", found.len() + 1),
+                app: running.app.clone(),
+                app_name: running.name.clone(),
+                title: window.title,
+                display_id: display.id.clone(),
+                rect: relative_rect(display.work_area, window.frame),
+            });
+        }
+    }
+    found
+}
+
+/// `frame` in whole percent of `area`: sizes 1–100 and offsets 0–100, with
+/// the offset clamped so the window stays inside the area, as a restore
+/// would place it.
+pub(super) fn relative_rect(area: Rect, frame: Rect) -> RelativeRect {
+    let percent = |part: i64, whole: i32| -> i64 {
+        let whole = i64::from(whole.max(1));
+        // Round half away from zero, for negative offsets too.
+        let scaled = part * 100;
+        if scaled >= 0 {
+            (scaled + whole / 2) / whole
+        } else {
+            (scaled - whole / 2) / whole
+        }
+    };
+    let width = percent(i64::from(frame.width), area.width).clamp(1, 100);
+    let height = percent(i64::from(frame.height), area.height).clamp(1, 100);
+    let x = percent(i64::from(frame.x) - i64::from(area.x), area.width).clamp(0, 100 - width);
+    let y = percent(i64::from(frame.y) - i64::from(area.y), area.height).clamp(0, 100 - height);
+    // Each value is clamped to 0..=100 above.
+    RelativeRect {
+        x: x as u8,
+        y: y as u8,
+        width: width as u8,
+        height: height as u8,
     }
 }
 
@@ -635,6 +803,8 @@ mod tests {
                 placements: vec![placement("p1", "editor", "", "DP-1", rect(0, 0, 50, 100))],
             }],
             wayland_command: None,
+            color: None,
+            glyph: None,
         }
     }
 
@@ -1215,6 +1385,166 @@ mod tests {
                 message: "Activation was cancelled.".into()
             }]
         );
+    }
+
+    #[test]
+    fn relative_rects_round_trip_through_scaling_and_clamp_offscreen_windows() {
+        let area = Rect {
+            x: -1920,
+            y: 32,
+            width: 1920,
+            height: 1048,
+        };
+        let half = area.scaled(rect(50, 0, 50, 100));
+        assert_eq!(relative_rect(area, half), rect(50, 0, 50, 100));
+        let inset = area.scaled(rect(10, 20, 30, 40));
+        assert_eq!(relative_rect(area, inset), rect(10, 20, 30, 40));
+        // Partly off the work area: the size is kept and the offset clamped.
+        let overhang = Rect {
+            x: -200,
+            y: -100,
+            width: 960,
+            height: 2000,
+        };
+        assert_eq!(relative_rect(area, overhang), rect(50, 0, 50, 100));
+        let left = Rect {
+            x: -2500,
+            y: 32,
+            width: 10,
+            height: 10,
+        };
+        assert_eq!(relative_rect(area, left), rect(0, 0, 1, 1));
+        let degenerate = Rect {
+            width: 0,
+            height: 0,
+            ..area
+        };
+        assert_eq!(relative_rect(degenerate, half), rect(0, 0, 100, 100));
+    }
+
+    struct CaptureDesktop {
+        windows: BTreeMap<String, Result<Vec<Window<u32>>, String>>,
+        asked: RefCell<Vec<String>>,
+    }
+
+    impl WindowAccess for CaptureDesktop {
+        type Handle = u32;
+
+        fn windows(&self, app: &AppId) -> Result<Vec<Window<Self::Handle>>, String> {
+            let AppId::DesktopId { id } = app else {
+                return Err("wrong kind".into());
+            };
+            self.asked.borrow_mut().push(id.clone());
+            self.windows
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| Ok(Vec::new()))
+        }
+
+        fn place(&self, _: &Self::Handle, _: &AppId, _: Rect) -> Result<(), String> {
+            unreachable!("a capture never moves windows")
+        }
+    }
+
+    fn window(handle: u32, title: &str, x: i32, y: i32, width: i32, height: i32) -> Window<u32> {
+        Window {
+            handle,
+            title: title.into(),
+            frame: Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+        }
+    }
+
+    fn running(id: &str, name: &str) -> RunningApp {
+        RunningApp {
+            app: AppId::DesktopId { id: id.into() },
+            name: name.into(),
+        }
+    }
+
+    #[test]
+    fn captures_each_window_once_on_the_display_that_holds_it() {
+        let displays = vec![
+            display("DP-1", "Desk", 0, 0, 1000, 1000, true),
+            display("HDMI-1", "Side", 1000, 0, 1000, 1000, false),
+        ];
+        let desktop = CaptureDesktop {
+            windows: BTreeMap::from([
+                (
+                    "editor".to_string(),
+                    Ok(vec![
+                        window(1, "main.rs", 0, 0, 500, 1000),
+                        window(2, "Find", 100, 100, 200, 100),
+                        window(3, "Empty", 0, 0, 0, 0),
+                    ]),
+                ),
+                ("busy".to_string(), Err("busy".into())),
+                (
+                    "browser".to_string(),
+                    Ok(vec![
+                        window(4, "Docs", 1250, 0, 750, 500),
+                        // Also matched through another identity: listed once.
+                        window(1, "main.rs", 0, 0, 500, 1000),
+                    ]),
+                ),
+            ]),
+            asked: RefCell::new(Vec::new()),
+        };
+        let windows = capture(
+            &desktop,
+            &displays,
+            vec![
+                running("editor", "Editor"),
+                running("busy", "Busy"),
+                running("browser", "browser"),
+                running("editor.desktop", "Editor again"),
+            ],
+            // Window 2 is a dialog, not a normal window.
+            |handle| (*handle != 2).then(|| handle.to_string()),
+            Instant::now() + Duration::from_secs(5),
+        );
+        assert_eq!(*desktop.asked.borrow(), ["browser", "busy", "editor"]);
+        assert_eq!(
+            windows,
+            [
+                OpenWindow {
+                    id: "window-1".into(),
+                    app: AppId::DesktopId {
+                        id: "browser".into()
+                    },
+                    app_name: "browser".into(),
+                    title: "Docs".into(),
+                    display_id: "HDMI-1".into(),
+                    rect: rect(25, 0, 75, 50),
+                },
+                OpenWindow {
+                    id: "window-2".into(),
+                    app: AppId::DesktopId {
+                        id: "browser".into()
+                    },
+                    app_name: "browser".into(),
+                    title: "main.rs".into(),
+                    display_id: "DP-1".into(),
+                    rect: rect(0, 0, 50, 100),
+                },
+            ]
+        );
+        let late = capture(
+            &desktop,
+            &displays,
+            vec![running("editor", "Editor")],
+            |handle| Some(handle.to_string()),
+            Instant::now(),
+        );
+        assert!(late.is_empty());
+        let json = serde_json::to_value(&windows[0]).unwrap();
+        assert_eq!(json["appName"], "browser");
+        assert_eq!(json["displayId"], "HDMI-1");
+        assert_eq!(json["app"]["kind"], "desktopId");
     }
 
     #[test]

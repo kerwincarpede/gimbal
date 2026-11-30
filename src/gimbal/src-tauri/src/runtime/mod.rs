@@ -10,10 +10,11 @@
 pub mod action;
 pub mod config;
 pub mod executor;
+pub mod permissions;
 pub mod trust;
 pub mod watch;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use serde::Deserialize;
@@ -21,9 +22,10 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_dialog::DialogExt;
 
-use action::{Action, CommandSpec, Platform};
+use action::{Action, CommandSpec, Platform, Target};
 use config::{ConfigSnapshot, ConfigStore};
-use executor::{RunOutcome, SystemLauncher};
+use executor::{Launcher, RunOutcome, SystemLauncher};
+use permissions::Permission;
 use trust::TrustStore;
 
 /// Announced, with `{ revision }`, whenever the configuration is replaced
@@ -34,6 +36,7 @@ pub const CONFIG_CHANGED_EVENT: &str = "runtime://config-changed";
 /// The open configuration store, the trust store and the folder watch.
 pub struct RuntimeState {
     app_config: PathBuf,
+    app_data: PathBuf,
     inner: Mutex<(ConfigStore, TrustStore)>,
     watch: Mutex<Option<watch::ConfigWatch>>,
 }
@@ -70,7 +73,14 @@ impl RuntimeState {
             inner: Mutex::new((ConfigStore::new(folder), TrustStore::load(&app_data))),
             watch: Mutex::new(None),
             app_config,
+            app_data,
         }
+    }
+
+    /// The app's own data folder, for state that belongs to this computer
+    /// rather than to the configuration, such as trust and recent activity.
+    pub fn data_folder(&self) -> &Path {
+        &self.app_data
     }
 
     fn lock(&self) -> MutexGuard<'_, (ConfigStore, TrustStore)> {
@@ -158,6 +168,16 @@ pub enum RuntimeRequest {
     Quit,
     /// Whether the tray or menu-bar icon could be shown.
     Background,
+    /// Asks for a folder and returns its path, changing nothing.
+    PickFolder,
+    /// Opens the configuration folder in the system file manager.
+    RevealFolder,
+    /// Whether nothing was ever saved in the configuration folder.
+    FirstRun,
+    /// Whether macOS has granted the permissions Gimbal uses.
+    Permissions,
+    /// Asks the system for a permission and opens the pane that grants it.
+    OpenPermission { which: Permission },
 }
 
 fn to_value<T: serde::Serialize>(value: T) -> Result<Value, String> {
@@ -287,7 +307,44 @@ pub async fn handle<R: Runtime>(
             Ok(Value::Null)
         }
         RuntimeRequest::Background => to_value(crate::background::status(app).await),
+        RuntimeRequest::PickFolder => {
+            let dialog = app.dialog().clone();
+            let Some(picked) = blocking(move || dialog.file().blocking_pick_folder()).await? else {
+                return Ok(Value::Null);
+            };
+            let folder = picked.into_path().map_err(|e| e.to_string())?;
+            Ok(Value::String(folder.to_string_lossy().into_owned()))
+        }
+        RuntimeRequest::RevealFolder => {
+            let folder = state.store().folder().to_path_buf();
+            blocking(move || reveal(&folder, Platform::current(), &SystemLauncher)).await??;
+            Ok(Value::Null)
+        }
+        RuntimeRequest::FirstRun => {
+            let store = state.store();
+            Ok(Value::Bool(blocking(move || store.is_new()).await?))
+        }
+        RuntimeRequest::Permissions => to_value(blocking(permissions::current).await?),
+        RuntimeRequest::OpenPermission { which } => {
+            blocking(move || permissions::request(which)).await??;
+            Ok(Value::Null)
+        }
     }
+}
+
+/// Opens `folder` in the file manager, creating it first so a folder
+/// nothing was saved in yet can still be shown.
+fn reveal(folder: &Path, platform: Platform, launcher: &dyn Launcher) -> Result<(), String> {
+    std::fs::create_dir_all(folder)
+        .map_err(|e| format!("The configuration folder could not be created. {e}"))?;
+    let target = Target::Folder {
+        path: folder.to_string_lossy().into_owned(),
+    };
+    let (program, args) =
+        executor::opener(platform, &target).ok_or("The folder could not be opened here.")?;
+    launcher
+        .spawn_detached(&program, &args)
+        .map_err(|e| format!("The folder could not be opened. {e}"))
 }
 
 #[cfg(test)]
@@ -315,6 +372,54 @@ mod tests {
     }
 
     #[test]
+    fn new_requests_parse() {
+        for kind in ["pickFolder", "revealFolder", "firstRun", "permissions"] {
+            assert!(serde_json::from_value::<RuntimeRequest>(json!({ "kind": kind })).is_ok());
+        }
+        let request: RuntimeRequest =
+            serde_json::from_value(json!({ "kind": "openPermission", "which": "accessibility" }))
+                .unwrap();
+        assert!(matches!(
+            request,
+            RuntimeRequest::OpenPermission {
+                which: Permission::Accessibility
+            }
+        ));
+        assert!(
+            serde_json::from_value::<RuntimeRequest>(
+                json!({ "kind": "openPermission", "which": "camera" })
+            )
+            .is_err()
+        );
+    }
+
+    struct Recorder(Mutex<Vec<(String, Vec<String>)>>);
+
+    impl Launcher for Recorder {
+        fn spawn_detached(&self, program: &str, args: &[String]) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((program.to_owned(), args.to_vec()));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn revealing_hands_the_folder_to_the_file_manager() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("not yet saved");
+        let launcher = Recorder(Mutex::new(Vec::new()));
+        reveal(&folder, Platform::Linux, &launcher).unwrap();
+        assert!(folder.is_dir());
+        let path = folder.to_string_lossy().into_owned();
+        assert_eq!(
+            launcher.0.lock().unwrap().as_slice(),
+            [("xdg-open".to_string(), vec![path])]
+        );
+    }
+
+    #[test]
     fn unknown_requests_are_refused() {
         assert!(serde_json::from_value::<RuntimeRequest>(json!({ "kind": "runShell" })).is_err());
     }
@@ -325,6 +430,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let state = RuntimeState::open(config.path().into(), data.path().into());
         assert_eq!(state.store().folder(), config.path());
+        assert_eq!(state.data_folder(), data.path());
         let elsewhere = tempfile::tempdir().unwrap();
         state.relocate(elsewhere.path()).unwrap();
         let reopened = RuntimeState::open(config.path().into(), data.path().into());

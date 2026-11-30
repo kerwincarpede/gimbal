@@ -67,16 +67,16 @@ export function itemLabel(item: MenuItem): string {
   }
 }
 
-/** Whether `profile` has a layout restore could use on some platform, as `check_restore` in Rust accepts. */
+/** Whether `profile` has a layout Rearrange could use on some platform, as `check_restore` in Rust accepts. */
 export function restorable(profile: Profile): boolean {
   return (profile.layouts ?? []).some((layout) => layout.placements.length > 0) || !!profile.waylandCommand;
 }
 
 /**
  * Why `items` cannot be saved, or null. Mirrors `validate` in leader/model.rs.
- * With the saved workspace profiles, a workspace item whose profile was
- * removed, or that restores a profile with no layout anywhere, is refused
- * too, so it is fixed before it reaches the overlay.
+ * With the saved workspaces, an item whose workspace was removed, or that
+ * rearranges a workspace with no layout anywhere, is refused too, so it is
+ * fixed before it reaches the overlay.
  */
 export function menuProblem(items: MenuItem[], profiles?: readonly Profile[]): string | null {
   const seen = new Set<string>();
@@ -91,12 +91,12 @@ export function menuProblem(items: MenuItem[], profiles?: readonly Profile[]): s
       if (nested) return nested;
     } else if (item.type === "workspace") {
       if (!item.label.trim()) return "Give the action a label.";
-      if (!item.profileId.trim()) return `${item.label}: choose a workspace profile.`;
+      if (!item.profileId.trim()) return `${item.label}: choose a workspace.`;
       if (profiles) {
         const profile = profiles.find(({ id }) => id === item.profileId);
-        if (!profile) return `${item.label}: its workspace profile was removed. Choose another profile.`;
+        if (!profile) return `${item.label}: its workspace was removed. Choose another one.`;
         if (item.mode === "restore" && !restorable(profile)) {
-          return `${item.label}: ${profile.name} has no display layout to restore. Add one in the workspace section, or choose Activate.`;
+          return `${item.label}: ${profile.name} has no window layout to rearrange. Add one in Workspaces, or choose Launch.`;
         }
       }
     } else if (!item.action.label.trim()) {

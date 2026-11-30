@@ -1,0 +1,29 @@
+/* The leader overlay fills its own small window: an instrument readout. */
+.ov { position: relative; min-height: 100vh; display: flex; flex-direction: column; background: var(--ov-bg); border: 1px solid var(--line-2); overflow: hidden; outline: none; color: var(--ink); font-family: var(--ui); font-size: 14px; animation: ovIn 190ms var(--ease); }
+@keyframes ovIn { from { opacity: 0; transform: scale(0.965) translateY(-4px); } }
+.ov-head { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 12.5px; }
+.ov-led { width: 7px; height: 7px; border-radius: 50%; background: var(--signal); box-shadow: 0 0 8px var(--signal); flex: none; }
+.ov-crumbs { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-crumbs i { font-style: normal; color: var(--ink-3); padding: 0 2px; }
+.ov-crumbs b { font-weight: 500; }
+.ov-crumbs .ov-name { font-family: var(--ui); font-weight: 650; }
+.ov-trig { font-size: 10.5px; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.08em; white-space: nowrap; }
+.ov-list { list-style: none; margin: 0; padding: 6px; flex: 1; overflow: auto; }
+.ov-list li { animation: rowIn 200ms var(--ease) both; animation-delay: calc(var(--i) * 18ms); }
+@keyframes rowIn { from { opacity: 0; transform: translateY(-3px); } }
+.ov-list button { width: 100%; display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; text-align: left; font-size: 13.5px; transition: background var(--d1); }
+.ov-list button:hover { background: var(--sunk); }
+.ov-list button.fire { background: var(--signal-soft); }
+.ov-list button.fire .kc { transform: translateY(2px); box-shadow: 0 0 0 var(--key-edge); }
+.ov-type { font-family: var(--mono); font-size: 11px; color: var(--tc, var(--ink-3)); display: inline-flex; align-items: center; gap: 4px; }
+.ov-wait { margin: 0; padding: 12px 14px; font-size: 13px; color: var(--ink-3); flex: 1; }
+.ov-fb { margin: 0; padding: 8px 14px 0; font-family: var(--mono); font-size: 12px; color: var(--warn); white-space: pre-wrap; }
+.ov-foot { display: flex; gap: 16px; padding: 8px 14px; border-top: 1px solid var(--line); background: var(--sunk); font-size: 11.5px; color: var(--ink-3); align-items: center; flex-wrap: wrap; }
+.ov-foot span { display: inline-flex; gap: 6px; align-items: center; }
+.ty-app { --tc: var(--ty-app); }
+.ty-folder { --tc: var(--ty-folder); }
+.ty-url { --tc: var(--ty-url); }
+.ty-cmd { --tc: var(--ty-cmd); }
+.ty-launch { --tc: var(--ty-launch); }
+.ty-rearrange { --tc: var(--ty-rearrange); }
+.ty-menu { --tc: var(--ty-menu); }

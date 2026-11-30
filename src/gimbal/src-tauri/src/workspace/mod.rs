@@ -1,6 +1,7 @@
 //! Workspace profiles use the shared configuration and action runtime.
 
 mod activation;
+mod activity;
 mod apps;
 mod layout;
 mod profiles;
@@ -12,7 +13,11 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::runtime::{
-    RuntimeState, action::Platform, announce_change, config::ConfigStore, executor::SystemLauncher,
+    RuntimeState,
+    action::{AppId, Platform},
+    announce_change,
+    config::ConfigStore,
+    executor::SystemLauncher,
 };
 
 use activation::{
@@ -71,6 +76,15 @@ pub enum WorkspaceRequest {
         folder: String,
         based_on: String,
     },
+    /// Lists the apps installed on this computer, by the ID this platform
+    /// launches them with.
+    Apps,
+    /// Whether each app ID resolves to an installed app on this computer.
+    CheckApps { apps: Vec<AppId> },
+    /// Reads the windows open now, so a new profile can start from them.
+    OpenWindows,
+    /// The last runs of a profile, newest first.
+    Activity { profile_id: String },
 }
 
 /// Handles one workspace request, with configuration and desktop I/O on a blocking worker.
@@ -128,6 +142,38 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
             announce_change(&app, &snapshot.revision);
             Ok(json!(snapshot))
         }
+        WorkspaceRequest::Apps => Ok(json!(blocking(|| Ok(apps::installed())).await?)),
+        WorkspaceRequest::CheckApps { apps } => {
+            if apps.len() > apps::MAX_CHECKS {
+                return Err(format!(
+                    "Check at most {} apps at a time.",
+                    apps::MAX_CHECKS
+                ));
+            }
+            Ok(json!(blocking(move || Ok(apps::check(&apps))).await?))
+        }
+        WorkspaceRequest::OpenWindows => {
+            let handle = app.clone();
+            Ok(json!(
+                blocking(move || Ok(layout::open_windows(&handle))).await?
+            ))
+        }
+        WorkspaceRequest::Activity { profile_id } => {
+            check_profile_id(&profile_id)?;
+            let folder = app.state::<RuntimeState>().data_folder().to_path_buf();
+            Ok(json!(
+                blocking(move || Ok(activity::read(&folder, &profile_id))).await?
+            ))
+        }
+    }
+}
+
+/// Refuses a profile ID no saved profile could have.
+fn check_profile_id(profile_id: &str) -> Result<(), String> {
+    if profile_id.trim().is_empty() || profile_id.len() > activity::MAX_PROFILE_ID {
+        Err("Choose a saved workspace profile.".into())
+    } else {
+        Ok(())
     }
 }
 
@@ -154,9 +200,19 @@ fn announce(app: &AppHandle) {
     let _ = app.emit(ACTIVATION_EVENT, ());
 }
 
-fn finish(app: &AppHandle, finished: Box<dyn FnOnce(Option<String>) + Send>) {
+/// Ends a run: records it in the profile's activity, then tells the page
+/// and the caller. Runs on the run's worker, so the file write never blocks
+/// the main thread.
+fn finish(app: &AppHandle, profile_id: &str, finished: Box<dyn FnOnce(Option<String>) + Send>) {
+    let ended = ACTIVATIONS.current();
+    if let Some(entry) = ended.as_ref().and_then(|run| run.activity(activity::now())) {
+        let folder = app.state::<RuntimeState>().data_folder().to_path_buf();
+        if let Err(error) = activity::record(&folder, profile_id, entry) {
+            eprintln!("Gimbal could not record workspace activity: {error}");
+        }
+    }
     announce(app);
-    finished(ACTIVATIONS.current().and_then(|done| done.shortfall()));
+    finished(ended.and_then(|done| done.shortfall()));
 }
 
 /// Reserves an activation of `profile` and runs it on a worker: the one path
@@ -222,7 +278,7 @@ fn begin_activate(
                 )
             },
         );
-        finish(&app, hooks.finished);
+        finish(&app, &profile.id, hooks.finished);
     }));
     Ok(progress)
 }
@@ -287,7 +343,7 @@ async fn begin_restore(
                 )
             },
         );
-        finish(&app, hooks.finished);
+        finish(&app, &profile.id, hooks.finished);
     }));
     started
         .recv()
@@ -455,7 +511,30 @@ mod tests {
             items: Vec::new(),
             layouts: Vec::new(),
             wayland_command: None,
+            color: None,
+            glyph: None,
         }
+    }
+
+    #[test]
+    fn new_requests_parse_with_camel_case_fields() {
+        let request: WorkspaceRequest = serde_json::from_value(json!({
+            "kind": "checkApps",
+            "apps": [{ "kind": "desktopId", "id": "org.example.App" }],
+        }))
+        .unwrap();
+        assert!(matches!(request, WorkspaceRequest::CheckApps { apps } if apps.len() == 1));
+        let request: WorkspaceRequest =
+            serde_json::from_value(json!({ "kind": "activity", "profileId": "work" })).unwrap();
+        assert!(
+            matches!(request, WorkspaceRequest::Activity { profile_id } if profile_id == "work")
+        );
+        for kind in ["apps", "openWindows"] {
+            assert!(serde_json::from_value::<WorkspaceRequest>(json!({ "kind": kind })).is_ok());
+        }
+        assert!(check_profile_id("work").is_ok());
+        assert!(check_profile_id(" ").is_err());
+        assert!(check_profile_id(&"x".repeat(activity::MAX_PROFILE_ID + 1)).is_err());
     }
 
     #[test]

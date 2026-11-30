@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::runtime::{
     action::{Action, AppId, CommandSpec, Platform, PlatformTargets, Target},
@@ -12,6 +12,7 @@ use crate::runtime::{
 };
 
 use super::{
+    activity::{ActivityEntry, ActivityState},
     apps,
     layout::{
         Display, LayoutOutcome, Placement, PlacementResult, WAYLAND_GUIDANCE, WindowAccess,
@@ -21,7 +22,7 @@ use super::{
 };
 
 /// Mirrors `ActivationMode` in `src/workspace/api.ts`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum ActivationMode {
     Activate,
@@ -163,6 +164,60 @@ impl Activation {
                 sentences.join(" ")
             )
         })
+    }
+}
+
+impl Activation {
+    /// What the activity log keeps of this run, ended at `at`, or `None`
+    /// while it is still running.
+    pub(super) fn activity(&self, at: u64) -> Option<ActivityEntry> {
+        let state = match self.state {
+            ActivationState::Finished => ActivityState::Finished,
+            ActivationState::Cancelled => ActivityState::Cancelled,
+            ActivationState::Running | ActivationState::Cancelling => return None,
+        };
+        let done = self
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.result,
+                    ItemResult::HandedOff
+                        | ItemResult::Reused
+                        | ItemResult::AlreadyRequested
+                        | ItemResult::Completed
+                )
+            })
+            .count();
+        Some(ActivityEntry {
+            at,
+            mode: self.mode,
+            state,
+            total: self.items.len(),
+            done,
+            note: self.shortfall().or_else(|| self.reused()),
+        })
+    }
+
+    /// "Slack was already running.", for an activation that reused apps.
+    fn reused(&self) -> Option<String> {
+        if self.mode != ActivationMode::Activate {
+            return None;
+        }
+        let labels: Vec<&str> = self
+            .items
+            .iter()
+            .filter(|item| item.result == ItemResult::Reused)
+            .map(|item| item.label.trim())
+            .collect();
+        let names = match labels.as_slice() {
+            [] => return None,
+            [one] => return Some(format!("{one} was already running.")),
+            [first, second] => format!("{first} and {second}"),
+            [first, second, third] => format!("{first}, {second} and {third}"),
+            [first, second, rest @ ..] => format!("{first}, {second} and {} more", rest.len()),
+        };
+        Some(format!("{names} were already running."))
     }
 }
 
@@ -742,6 +797,8 @@ mod tests {
             name: "Work".into(),
             layouts: Vec::new(),
             wayland_command: None,
+            color: None,
+            glyph: None,
             items: vec![
                 action("Browser", app("org.example.Browser")),
                 action("Editor", app("org.example.Editor.desktop")),
@@ -884,6 +941,89 @@ mod tests {
              No windows were moved (1 placement skipped)."
         );
         assert!(!message.contains("unavailable on this platform"));
+    }
+
+    #[test]
+    fn ended_runs_are_summarised_for_the_activity_log() {
+        let activations = Activations::default();
+        let mut profile = profile();
+        profile.items = ["Slack", "Zoom", "Mail", "Docs", "Notes"]
+            .iter()
+            .map(|label| Action {
+                id: label.to_lowercase(),
+                label: (*label).into(),
+                targets: PlatformTargets::default(),
+            })
+            .collect();
+        let running = activations.start(&profile).unwrap();
+        assert_eq!(running.activity(1), None);
+        let mut results = vec![
+            ItemResult::Reused,
+            ItemResult::Reused,
+            ItemResult::HandedOff,
+            ItemResult::Completed,
+            ItemResult::AlreadyRequested,
+        ]
+        .into_iter();
+        activations.execute(profile.clone(), |_| results.next().unwrap());
+        let entry = activations.current().unwrap().activity(42).unwrap();
+        assert_eq!(entry.at, 42);
+        assert_eq!(entry.mode, ActivationMode::Activate);
+        assert_eq!(entry.state, ActivityState::Finished);
+        assert_eq!((entry.done, entry.total), (5, 5));
+        assert_eq!(
+            entry.note.as_deref(),
+            Some("Slack and Zoom were already running.")
+        );
+
+        // A shortfall wins over reused apps.
+        activations.start(&profile).unwrap();
+        let mut results = vec![
+            ItemResult::Reused,
+            ItemResult::Failed {
+                reason: "No such app.".into(),
+            },
+        ]
+        .into_iter();
+        activations.execute(profile.clone(), |_| {
+            results.next().unwrap_or(ItemResult::Reused)
+        });
+        let entry = activations.current().unwrap().activity(43).unwrap();
+        assert_eq!(entry.done, 4);
+        assert!(entry.note.unwrap().contains("1 of 5 items failed."));
+
+        let mut reused = activations.current().unwrap();
+        for item in &mut reused.items {
+            item.result = ItemResult::Reused;
+        }
+        assert_eq!(
+            reused.reused().as_deref(),
+            Some("Slack, Zoom and 3 more were already running.")
+        );
+        reused.items.truncate(3);
+        assert_eq!(
+            reused.reused().as_deref(),
+            Some("Slack, Zoom and Mail were already running.")
+        );
+        reused.items.truncate(1);
+        assert_eq!(
+            reused.reused().as_deref(),
+            Some("Slack was already running.")
+        );
+        reused.mode = ActivationMode::Restore;
+        assert_eq!(reused.reused(), None);
+
+        // A cancelled run records how far it got.
+        activations.start(&profile).unwrap();
+        let id = activations.current().unwrap().id;
+        activations.execute(profile, |_| {
+            activations.cancel(id);
+            ItemResult::Completed
+        });
+        let entry = activations.current().unwrap().activity(44).unwrap();
+        assert_eq!(entry.state, ActivityState::Cancelled);
+        assert_eq!((entry.done, entry.total), (1, 5));
+        assert!(entry.note.unwrap().contains("cancelled"));
     }
 
     #[test]

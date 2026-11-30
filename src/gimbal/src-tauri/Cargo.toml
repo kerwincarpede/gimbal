@@ -48,10 +48,10 @@ notify-debouncer-mini = "0.8"
 core-graphics = "0.25"
 # Accessibility window attributes and persistent display UUIDs.
 core-foundation = "0.10"
-# Bundle IDs of running applications.
+# Bundle IDs of running and installed applications.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphics", "NSRunningApplication", "NSScreen", "libc"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSDictionary", "NSValue"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphics", "NSRunningApplication", "NSScreen", "NSWorkspace", "libc"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSString", "NSArray", "NSDictionary", "NSURL", "NSValue"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # WH_KEYBOARD_LL and SendInput.
@@ -68,6 +68,10 @@ windows = { version = "0.62", features = [
   "Win32_Storage_Packaging_Appx",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_RemoteDesktop",
+  # The shell's Apps folder, which lists installed apps.
+  "Win32_System_Com",
+  "Win32_UI_Shell",
+  "Win32_Storage_EnhancedStorage",
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

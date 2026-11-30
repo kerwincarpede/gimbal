@@ -1,6 +1,10 @@
 //! X11 work areas and EWMH placement. Wayland never uses the XWayland root.
 
-use std::{env, thread, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    env, thread,
+    time::Duration,
+};
 
 use gio::glib::{KeyFile, KeyFileFlags};
 use tauri::AppHandle;
@@ -15,8 +19,9 @@ use x11rb::{
 };
 
 use crate::runtime::action::AppId;
+use crate::workspace::apps::linux::{entry_ids, launched_entry};
 
-use super::{Display, Rect, Window, WindowAccess};
+use super::{Display, Rect, RunningApp, Window, WindowAccess};
 
 x11rb::atom_manager! {
     Atoms: AtomCookies {
@@ -32,6 +37,7 @@ x11rb::atom_manager! {
         _NET_WM_WINDOW_TYPE_DIALOG,
         _NET_WM_STATE,
         _NET_WM_STATE_HIDDEN,
+        _NET_WM_STATE_SKIP_TASKBAR,
         _NET_WM_STATE_FULLSCREEN,
         _NET_WM_STATE_MAXIMIZED_HORZ,
         _NET_WM_STATE_MAXIMIZED_VERT,
@@ -230,6 +236,104 @@ impl Desktop {
         })
     }
 
+    /// The apps with a window on the current desktop, by the desktop
+    /// entries their windows name: the GTK application ID, the entry GLib
+    /// launched the process from, or a `StartupWMClass` or matching ID for
+    /// the window class. [`WindowAccess::windows`] then confirms each one.
+    pub(in crate::workspace) fn running_apps(&self) -> Vec<RunningApp> {
+        let Ok(clients) = self.values(self.root, self.atoms._NET_CLIENT_LIST, AtomEnum::WINDOW)
+        else {
+            return Vec::new();
+        };
+        let installed = entry_ids();
+        let names: BTreeMap<String, String> = gio::AppInfo::all()
+            .into_iter()
+            .filter_map(|info| {
+                use gio::prelude::AppInfoExt;
+                let id = info.id()?;
+                let id = id.strip_suffix(".desktop").unwrap_or(&id).to_owned();
+                Some((id, info.display_name().to_string()))
+            })
+            .collect();
+        let mut classes: Option<BTreeMap<String, Vec<String>>> = None;
+        let mut found = HashSet::new();
+        for window in clients {
+            let pid = self
+                .values(window, self.atoms._NET_WM_PID, AtomEnum::CARDINAL)
+                .ok()
+                .and_then(|pids| pids.first().copied());
+            if pid == Some(std::process::id()) {
+                continue;
+            }
+            let gtk_id = self.text(
+                window,
+                self.atoms._GTK_APPLICATION_ID,
+                self.atoms.UTF8_STRING,
+            );
+            let gtk_id = gtk_id.split(|byte| *byte == 0).next().unwrap_or_default();
+            if let Ok(id) = std::str::from_utf8(gtk_id)
+                && installed.contains(id)
+            {
+                found.insert(id.to_owned());
+            }
+            if let Some(id) = pid.and_then(launched_entry)
+                && installed.contains(&id)
+            {
+                found.insert(id);
+            }
+            let class = self.text(window, AtomEnum::WM_CLASS.into(), AtomEnum::STRING.into());
+            let mut parts = class.split(|byte| *byte == 0);
+            let instance = String::from_utf8_lossy(parts.next().unwrap_or_default()).into_owned();
+            let class = String::from_utf8_lossy(parts.next().unwrap_or_default()).into_owned();
+            if class.is_empty() {
+                continue;
+            }
+            let classes = classes.get_or_insert_with(|| startup_classes(&installed));
+            found.extend(classes.get(&class).into_iter().flatten().cloned());
+            found.extend(
+                installed
+                    .iter()
+                    .filter(|id| {
+                        id.eq_ignore_ascii_case(&class) || id.eq_ignore_ascii_case(&instance)
+                    })
+                    .cloned(),
+            );
+        }
+        found
+            .into_iter()
+            .map(|id| RunningApp {
+                name: names.get(&id).cloned().unwrap_or_else(|| id.clone()),
+                app: AppId::DesktopId { id },
+            })
+            .collect()
+    }
+
+    /// Names a window a capture lists: one that is not minimised, hidden from
+    /// the taskbar, a dialog or another window's transient.
+    pub(in crate::workspace) fn window_key(&self, (window, _): &(u32, String)) -> Option<String> {
+        let states = self
+            .values(*window, self.atoms._NET_WM_STATE, AtomEnum::ATOM)
+            .unwrap_or_default();
+        if states.contains(&self.atoms._NET_WM_STATE_HIDDEN)
+            || states.contains(&self.atoms._NET_WM_STATE_SKIP_TASKBAR)
+        {
+            return None;
+        }
+        let kinds = self
+            .values(*window, self.atoms._NET_WM_WINDOW_TYPE, AtomEnum::ATOM)
+            .unwrap_or_default();
+        if !kinds.is_empty() && !kinds.contains(&self.atoms._NET_WM_WINDOW_TYPE_NORMAL) {
+            return None;
+        }
+        let transient = self
+            .values(*window, AtomEnum::WM_TRANSIENT_FOR.into(), AtomEnum::WINDOW)
+            .unwrap_or_default();
+        if transient.iter().any(|owner| *owner != 0) {
+            return None;
+        }
+        Some(window.to_string())
+    }
+
     fn title(&self, window: u32) -> String {
         let name = self.text(window, self.atoms._NET_WM_NAME, self.atoms.UTF8_STRING);
         if name.is_empty() {
@@ -272,6 +376,17 @@ fn startup_class(id: &str) -> Option<String> {
         .ok()
         .map(|class| class.to_string())
         .filter(|class| !class.is_empty())
+}
+
+/// The installed entries by their `StartupWMClass`.
+fn startup_classes(installed: &HashSet<String>) -> BTreeMap<String, Vec<String>> {
+    let mut classes: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for id in installed {
+        if let Some(class) = startup_class(id) {
+            classes.entry(class).or_default().push(id.clone());
+        }
+    }
+    classes
 }
 
 impl WindowAccess for Desktop {

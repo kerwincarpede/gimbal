@@ -1,54 +1,49 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 import { runtime } from "../runtime/api";
-import { ACTIVATE_EVENT } from "./api";
+import type { Platform } from "../runtime/types";
+import { ACTIVATE_EVENT, leader as request } from "./api";
 import Overlay from "./Overlay";
-import { leaderConfigOf } from "./config";
-import { defaultLeaderConfig, type Activation, type LeaderConfig } from "./types";
+import { newLeader, type Activation, type Leader } from "./types";
 
 interface MenuSnapshot {
-  config: LeaderConfig;
+  leader: Leader;
   revision?: string;
   path: string[];
   activation: number;
 }
 
-/** The overlay window: reads the saved menus, then shows the overlay. */
+/** The overlay window: shows the leader the backend opened, or the first saved one. */
 export default function OverlayWindow() {
-  const [menu, setMenu] = useState<MenuSnapshot>(() => ({
-    config: defaultLeaderConfig(),
-    path: [],
-    activation: 0,
-  }));
+  const [platform, setPlatform] = useState<Platform>("macos");
+  const [menu, setMenu] = useState<MenuSnapshot>(() => ({ leader: newLeader("Leader"), path: [], activation: 0 }));
+
+  useEffect(() => {
+    runtime({ kind: "platform" }).then(setPlatform).catch(() => {});
+  }, []);
 
   useEffect(() => {
     let latest = 0;
     let activation = 0;
-    let hasActivationSnapshot = false;
+    let fromActivation = false;
     const refresh = () => {
-      if (hasActivationSnapshot) return;
-      const request = ++latest;
-      const activationAtRequest = activation;
-      runtime({ kind: "load" })
-        .then((snapshot) => {
-          if (request === latest) {
-            setMenu({ config: leaderConfigOf(snapshot), revision: snapshot.revision, path: [], activation: activationAtRequest });
-          }
+      if (fromActivation) return;
+      const asked = ++latest;
+      const at = activation;
+      request({ kind: "load" })
+        .then((loaded) => {
+          const first = loaded.config.leaders[0];
+          if (asked === latest && first) setMenu({ leader: first, revision: loaded.revision, path: [], activation: at });
         })
         .catch(() => {});
     };
     const stop = listen<Activation | null | undefined>(ACTIVATE_EVENT, (event) => {
       const payload = event.payload;
       activation += 1;
-      hasActivationSnapshot = !!payload && typeof payload === "object" && "config" in payload;
-      if (hasActivationSnapshot && payload) {
+      fromActivation = !!payload && typeof payload === "object" && "leader" in payload;
+      if (fromActivation && payload) {
         latest += 1;
-        setMenu({
-          config: { ...defaultLeaderConfig(), ...payload.config, triggers: payload.config.triggers ?? [] },
-          revision: payload.revision,
-          path: payload.path ?? [],
-          activation,
-        });
+        setMenu({ leader: payload.leader, revision: payload.revision, path: payload.path ?? [], activation });
       } else {
         refresh();
       }
@@ -61,5 +56,5 @@ export default function OverlayWindow() {
       void stop.then((unlisten) => unlisten()).catch(() => {});
     };
   }, []);
-  return <Overlay key={menu.activation} config={menu.config} revision={menu.revision} initialPath={menu.path} />;
+  return <Overlay key={menu.activation} leader={menu.leader} platform={platform} revision={menu.revision} initialPath={menu.path} />;
 }

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Icon } from "./icons";
 import type { AvailableUpdate } from "./updates";
 
 interface Props {
@@ -29,18 +30,24 @@ export default function UpdatePrompt({ update, onClose }: Props) {
   };
 
   return (
-    <section className="update-prompt" role="dialog" aria-labelledby="update-prompt-text">
-      <p id="update-prompt-text">Gimbal {update.version} is ready. Install and restart?</p>
+    <section className="update" role="dialog" aria-labelledby="update-prompt-text">
+      <div className="up-row">
+        <Icon name="update" />
+        <div>
+          <b id="update-prompt-text">Gimbal {update.version} is ready. Install and restart?</b>
+          <p>Gimbal restarts on the new version. Your leaders and workspaces stay as they are.</p>
+        </div>
+      </div>
       {failed && (
-        <p className="update-error" role="alert">
+        <p className="msg bad" role="alert">
           The update could not be installed. Try again later.
         </p>
       )}
-      <div className="update-actions">
-        <button type="button" onClick={onClose} disabled={installing}>
+      <div className="up-act">
+        <button type="button" className="btn ghost sm" onClick={onClose} disabled={installing}>
           Not now
         </button>
-        <button type="button" className="primary" onClick={install} disabled={installing}>
+        <button type="button" className="btn signal sm" onClick={install} disabled={installing}>
           {installing ? "Installing…" : "Install and restart"}
         </button>
       </div>

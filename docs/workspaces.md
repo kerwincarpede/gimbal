@@ -1,53 +1,77 @@
-# Workspace profiles
+# Workspaces
 
-Use a workspace profile to open the applications, folders and links you need for a project, run its startup commands and restore monitor-aware window layouts.
+A workspace opens the apps, folders, websites and commands you need for a project, runs its startup commands and puts each window where it belongs.
 
-1. In **Workspace profiles**, choose **New profile** and give it a name.
-2. Choose **Add item**, name the item, then use the platform tabs under **Targets** to configure where it opens. A single item can point to different targets on Windows, macOS and Linux. Select **Not available** on platforms where the item does not apply.
-3. Under **Window layouts**, capture your connected monitors with **Use connected displays** (or add a display setup manually) and choose **Add placement** to assign each application's window to a display and work-area-relative rectangle.
-4. Choose **Save profile**. Use **Edit** to change the profile later or **Delete** to remove it.
+**Workspaces** in the toolbar shows your workspaces on the left and the selected one's inspector on the right. A workspace row shows its plate, what it opens, the leader keys that launch it and a dot when something needs attention. A banner above the list says how many workspaces need attention. Hover a row and press the play button to launch it without opening it.
 
-Profiles use the configuration folder shown in **Settings**. They are included when you move the folder, import or export a configuration, or open the last good copy. If the folder or file changes while you edit a profile, Gimbal keeps the draft visible so you can copy any changes before reopening the latest version.
+## Making a workspace
 
-## Targets
+Choose **New**. The dialog asks **How do you want to start?**
 
-| Type | What to enter |
+- **From what's open now** lists the windows of the apps you have open, with the display each sits on. Tick what to keep. Gimbal adds each app and saves where its windows are for the displays you have now. Linux Wayland sessions and macOS without the **Accessibility** permission can't see other apps' windows, so the dialog says why and offers **Start blank**.
+- **Blank** goes straight to the steps.
+
+Then three steps, which you can jump between:
+
+1. **Name:** the name (another workspace can't share it), one of six colours and a mark.
+2. **What opens:** choose **App**, **Folder**, **Website** or **Command** to add things, then drag a handle, or press the arrow keys on it, to set the order.
+3. **Arrange windows** (optional): see [Arranging windows](#arranging-windows).
+
+The footer says what still blocks **Create workspace**, such as "Add something to open first." The new workspace is selected in the list and its inspector opens.
+
+## Maintaining a workspace
+
+The inspector is where you change a workspace. Changes save as you go, and the line under its name says so, or says what is wrong when a change can't be saved yet, such as a website without a full address.
+
+- **Rename:** click the name. Another workspace can't share it.
+- **Launch** opens everything; **Rearrange windows** appears when the workspace has a layout for this computer. The **…** menu has **Duplicate** and **Delete**, which asks you to confirm in place.
+- **What opens:** each row shows its name, what it opens and whether it is ready on this computer:
+  - **Ready**.
+  - **Not installed on this Mac** (or this PC, or this computer): the app ID doesn't resolve here. **Choose another app** swaps it in place; Gimbal skips it when you launch.
+  - **Not trusted yet**: a command you haven't trusted. Switch on **Trust this command** on the row.
+  - **Skipped here**: the item has nothing set up for this platform.
+- **Also on…** shows the item's name and its target on each platform. Items are set up for this computer only until you add the others.
+- **Windows:** a thumbnail of each display setup. **Update from what's open** saves where this workspace's windows are right now into the setup for your connected displays. **Adjust…** opens the arrange canvas. With no layout yet, **Capture from what's open** and **Arrange by hand…** start one.
+- **Leader Cuts:** the keys that launch or rearrange this workspace. **Add to Leader Cuts** picks a leader and menu, then a free key on a small keyboard; it suggests the first free letter of the name. The new key is unsaved until you choose **Save** in the save bar.
+- **Activity:** the last few launches and rearranges, such as "Today 09:12 · 4 of 4 opened". Activity is kept in Gimbal's app data folder on this computer, never in the configuration folder, and is never sent anywhere.
+
+## What each thing opens
+
+| Type | How you add it |
 | --- | --- |
-| **Application** | The bundle ID on macOS, the full executable path or App User Model ID on Windows, or the desktop entry ID on Linux. |
-| **Folder** | The path to a folder on that platform. |
-| **URL** | A full URL. Gimbal passes it to the system handler, including `raycast://` links and their arguments. |
-| **Command** | A program with arguments or a shell script, with an optional working folder and environment. Set a timeout and output limit. Review the command and choose **Trust this command** before running it. |
+| **App** | Search the apps installed on this computer, or choose **Enter an app ID by hand**: a bundle ID on macOS, an App ID or the path to an `.exe` on Windows, or a desktop entry ID on Linux. |
+| **Folder** | **Choose folder…** opens the system picker, or type the path. It opens in Finder, File Explorer or Files. |
+| **Website** | A full address, such as `https://example.com`. Gimbal hands it to your browser, or to the app that owns it, such as `raycast://` links with their arguments unchanged. |
+| **Command** | A shell script, with an optional folder to run it in. Under **Advanced**, how long it may run (up to an hour), how much output to keep (up to 1 MB) and its environment. |
 
-Gimbal flags profiles with invalid items or layouts. Use **Edit** to correct the problem or remove the profile. Other valid profiles remain available.
+Commands run only after you switch on **Trust this command**. Gimbal checks the exact command against the trust store in its app data folder just before it runs, so editing a command, or importing one, needs trust again.
 
-Imported settings cannot grant command trust. Gimbal checks the exact command against the local trust store just before it runs. A change to the command needs fresh trust.
+Workspaces live in the configuration folder shown in **Settings → Configuration**. They are included when you change the folder, import or export, or open the last good copy. A workspace that can't be read is marked in the list so you can fix or delete it; the others keep working.
 
-## Window layouts
+## Arranging windows
 
-Each profile can store one or more display setups per platform (for example, laptop-only and dual-monitor desk setups):
+Each workspace can store one display setup per set of displays, per platform, such as a laptop on its own and a laptop with a monitor.
 
-- **Display setups:** Gimbal identifies displays by stable platform IDs (macOS display UUID, Windows display device ID, or X11 RandR output name). When restoring, an exact match for the connected displays wins first; otherwise Gimbal chooses the uniquely closest saved setup and reports a tie instead of moving arbitrary windows.
-- **Window selectors:** Each placement targets one profile **Application** item and an optional exact **Window title**. Leave the title blank for single-window apps; if several windows match, Gimbal reports an ambiguous match and leaves every window untouched.
-- **Work-area-relative rectangles:** Placements store percentages (`0–100%` offset, `1–100%` size) relative to each display's usable work area (excluding docks, taskbars and menu bars) and clamp coordinates so windows stay inside the visible work area across DPI and scaling changes.
-- **Missing displays:** If a placement's saved display is disconnected, Gimbal falls back to the window's current display (or the primary display if it is off-screen) and reports **Fallback display**.
+- **Display setups:** the tabs above the canvas. **Use connected displays** adds a setup for the displays you have now. Gimbal identifies displays by stable IDs (the macOS display UUID, the Windows display device ID, or the X11 RandR output name). When you launch, an exact match for the connected displays wins; otherwise Gimbal chooses the closest saved setup and reports a tie instead of moving windows at random.
+- **The canvas** draws the setup's displays to scale and in position. Pick an app, then a preset: **Full**, **Left half**, **Right half**, **Left third**, **Centre third**, **Right third** and the four quarters. Click a display to move the window there.
+- **Exact position** holds the precise rectangle as percentages of the display's usable work area (offset `0–100%`, size `1–100%`), which keeps windows inside the visible area across scaling changes, and an optional exact **Window title**. Leave the title empty for apps with one window; if several windows match, Gimbal reports it and moves none of them.
+- **Missing displays:** if a window's saved display is disconnected, Gimbal places it on the window's current display (or the primary display) and reports **Fallback display**.
 
-## Activation and restoring layouts
+## Launching and rearranging
 
-- Choose **Activate** on a saved profile to open or reuse its items in order and restore the matching window layout. Only one workspace activation or restore can run at a time.
-- Choose **Restore layout** on a saved profile with layouts (or a Wayland compositor command) to reposition already-open windows without launching apps or re-running startup commands.
-- Gimbal leaves an identifiable running app open and reports **Already running**. For newly launched apps with placements, Gimbal waits up to 4 seconds for the matching window to appear before moving on.
-- **Handed to the system** means the launch request was accepted. It can be too early to tell whether the app or resource finished opening.
-- Items with no target on this platform and items or placements that fail are reported individually. Gimbal continues through the remaining items and never retries a command on its own.
-- A [leader workspace action](leader-keys.md#workspace-actions) activates a profile or restores its layout through the same path, so its progress, cancellation and results appear here too.
-- **Cancel activation** lets the current step finish, interrupts any remaining window wait, skips the items still waiting and leaves anything already opened running.
+- **Launch** opens or reuses each item in order and restores the matching layout. **Rearrange windows** moves windows that are already open into the layout and launches nothing. Only one launch or rearrange runs at a time.
+- Progress shows in the inspector, and as a thin bar on the list row: a tick rail fills item by item, and each item names its result: **Waiting**, **Opening…**, **✓ Opened**, **✓ Already running**, **↗ Handed to the system** (the request was accepted; it can be too early to tell whether it finished opening), **placed on** a display, **fallback display**, or **! Failed** with the reason.
+- For newly launched apps with a placement, Gimbal waits up to 4 seconds for the window to appear. Items and placements that fail are reported one by one; Gimbal carries on and never retries a command on its own.
+- **Cancel** lets the current step finish, skips the rest and leaves anything already open running.
+- A [leader key](leader-keys.md#workspace-keys) launches or rearranges a workspace through the same path, so its progress shows here too.
 
 ## Platform capabilities and permissions
 
 | Platform | How placement works | Limitations and permissions |
 | --- | --- | --- |
-| **Windows** | Per-monitor DPI-aware Win32 work areas (`EnumDisplayMonitors`) and non-activating `SetWindowPos` aligned to DWM visible frame bounds. | Minimised, maximised or elevated (UIPI-protected) windows cannot be moved and are reported individually. |
-| **macOS** | AppKit `NSScreen.visibleFrame` work areas and macOS Accessibility (`AXUIElement`) window placement. | Requires **System Settings → Privacy & Security → Accessibility** permission. Full-screen, minimised or non-resizable windows are reported individually. |
-| **Linux (X11)** | RandR output work areas intersected with `_NET_WORKAREA` and EWMH `_NET_MOVERESIZE_WINDOW` placement. | Needs a local X11 session and an EWMH-capable window manager. Full-screen, minimised or maximised windows are reported individually. |
-| **Linux (Wayland)** | Native arbitrary window placement is unavailable and Gimbal never queries XWayland as a fallback. | Gimbal reports Wayland limitations honestly. You can configure an optional **Wayland compositor command** (for example, `swaymsg` or `hyprctl`) and choose **Trust Wayland command**; Gimbal runs it after opening apps and reports that native positions cannot be verified. |
+| **Windows** | Per-monitor DPI-aware Win32 work areas (`EnumDisplayMonitors`) and non-activating `SetWindowPos` aligned to DWM visible frame bounds. | Minimised, maximised or elevated (administrator) windows can't be moved and are reported one by one. |
+| **macOS** | AppKit `NSScreen.visibleFrame` work areas and Accessibility (`AXUIElement`) placement. | Needs **Accessibility** in **System Settings → Privacy & Security**; **Settings → Permissions** opens it. Full-screen, minimised or non-resizable windows are reported one by one. |
+| **Linux (X11)** | RandR output work areas intersected with `_NET_WORKAREA`, and EWMH `_NET_MOVERESIZE_WINDOW` placement. | Needs a local X11 session and an EWMH window manager. Full-screen, minimised or maximised windows are reported one by one. |
+| **Linux (Wayland)** | Wayland doesn't let apps move other apps' windows, and Gimbal never falls back to XWayland. | The **Windows** section becomes a **Wayland compositor command** (for example `swaymsg` or `hyprctl`) with its own trust switch. Gimbal runs it after opening everything and reports that positions can't be checked. |
 
-Gimbal operates in the current desktop session only. It does not switch native virtual desktops or Spaces, integrate with AeroSpace or SketchyBar, or manage browser tab groups.
+Gimbal works in the current desktop session only. It does not switch virtual desktops or Spaces, integrate with AeroSpace or SketchyBar, or manage browser tab groups.

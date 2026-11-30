@@ -1,26 +1,30 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { RunOutcome } from "../runtime/types";
 import type { Activation as WorkspaceActivation } from "../workspace/api";
-import type { LeaderConfig, LeaderStatus, MenuItem } from "./types";
+import type { LeaderConfig, LeaderStatus, LoadedConfig, MenuItem } from "./types";
 
 /** Mirrors `LeaderRequest` in src-tauri/src/leader/mod.rs. */
 export type LeaderRequest =
   | { kind: "status" }
+  | { kind: "load" }
   | { kind: "validate"; items: MenuItem[] }
   | { kind: "saveConfig"; config: LeaderConfig; basedOn: string }
   | { kind: "recordTrigger"; enabled: boolean }
-  | { kind: "run"; keys: string[]; revision?: string }
+  | { kind: "run"; leaderId: string; keys: string[]; revision?: string }
+  | { kind: "open"; leaderId: string }
   | { kind: "dismiss" }
   | { kind: "activate" };
 
 /** What each leader request returns. */
 export interface LeaderResults {
   status: LeaderStatus;
+  load: LoadedConfig;
   validate: null;
   saveConfig: { revision: string };
   recordTrigger: null;
   /** A portable action's outcome, or a workspace item's reserved progress. */
   run: RunOutcome | WorkspaceActivation;
+  open: null;
   dismiss: null;
   activate: null;
 }

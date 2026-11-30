@@ -1,7 +1,7 @@
-//! Leader menus: a shortcut opens an overlay, and keys walk a menu tree to
-//! an action.
+//! Leader menus: each leader's trigger opens an overlay, and keys walk that
+//! leader's menu tree to an action.
 //!
-//! The menu tree lives in the `leader` configuration namespace. The overlay
+//! The leaders live in the `leader` configuration namespace. The overlay
 //! only sends the keys pressed; the backend finds the stored action itself,
 //! so the page can never run a command it made up. Requests arrive through
 //! the one `leader_request` command; add a [`LeaderRequest`] variant for a
@@ -24,7 +24,7 @@ use tauri_plugin_global_shortcut::Shortcut;
 use crate::runtime::action::Platform;
 use crate::runtime::executor::RunOutcome;
 use crate::runtime::{self, RuntimeState};
-use model::{LeaderConfig, LeaderTrigger, MenuItem};
+use model::{Leader, LeaderConfig, LeaderTrigger, MenuItem};
 
 /// The overlay window's label, which `capabilities/overlay.json` names.
 pub const OVERLAY: &str = "overlay";
@@ -34,22 +34,79 @@ pub const ACTIVATE_EVENT: &str = "leader://activate";
 pub const TRIGGER_STATUS_EVENT: &str = "leader://trigger-status";
 /// The event that shows an action's failure in the overlay.
 pub const ERROR_EVENT: &str = "leader://error";
-/// The argument that opens the root menu when Gimbal is launched again,
+/// The argument that opens the first leader when Gimbal is launched again,
 /// for a desktop shortcut where no global shortcut can be registered.
 pub const ACTIVATE_ARG: &str = "--leader";
 
-/// A consistent menu snapshot and its target, mirrored by `Activation` in
+/// The leader the overlay opens, the revision it was read at and the
+/// submenu path inside it, normally the root. Mirrored by `Activation` in
 /// `src/leader/types.ts`. The revision prevents stale key paths executing.
 #[derive(Debug, Clone, Serialize)]
 struct Activation {
-    config: LeaderConfig,
+    leader: Leader,
     revision: String,
     path: Vec<String>,
 }
 
+/// The configuration as read at one revision.
+#[derive(Debug, Clone)]
+struct Snapshot {
+    config: LeaderConfig,
+    revision: String,
+}
+
+impl Snapshot {
+    /// What the overlay shows for a binding's path: the first entry names
+    /// the leader and the rest a submenu inside it. Nothing for a leader or
+    /// submenu that is gone.
+    fn opening(&self, path: &[String]) -> Option<Activation> {
+        let (id, rest) = path.split_first()?;
+        let leader = self.config.leader(id)?;
+        model::menu_at(&leader.items, rest)?;
+        Some(Activation {
+            leader: leader.clone(),
+            revision: self.revision.clone(),
+            path: rest.to_vec(),
+        })
+    }
+
+    /// The path that opens the first leader's root, if there is a leader.
+    fn first(&self) -> Option<Vec<String>> {
+        Some(vec![self.config.leaders.first()?.id.clone()])
+    }
+
+    /// The item `keys` lead to in the named leader, refusing a stale
+    /// revision or a leader that is gone.
+    fn find_item(
+        &self,
+        leader_id: &str,
+        keys: &[String],
+        revision: Option<&str>,
+    ) -> Result<MenuItem, String> {
+        if revision.is_some_and(|revision| revision != self.revision) {
+            return Err("The leader menu changed. Reopen it before running an action.".into());
+        }
+        let leader = self
+            .config
+            .leader(leader_id)
+            .ok_or("That leader changed. Open it again.")?;
+        model::find_leaf(&leader.items, keys)
+            .cloned()
+            .ok_or_else(|| "That key does not lead to an action.".into())
+    }
+
+    /// The path that opens a saved leader for "Try it" in the editor.
+    fn try_path(&self, leader_id: &str) -> Result<Vec<String>, String> {
+        self.config
+            .leader(leader_id)
+            .map(|leader| vec![leader.id.clone()])
+            .ok_or_else(|| "Save this leader before trying it.".into())
+    }
+}
+
 #[derive(Default)]
 struct Bindings {
-    live: Option<Activation>,
+    live: Option<Snapshot>,
     registered: Vec<Shortcut>,
     targets: HashMap<u32, Vec<String>>,
     error: Option<String>,
@@ -93,28 +150,48 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Reads the `leader` namespace; an absent one is the default config.
+/// Reads the `leader` namespace, migrating one saved before several
+/// leaders with this platform's default trigger.
 pub fn read_config(namespace: Option<&Value>) -> Result<LeaderConfig, String> {
-    namespace.map_or_else(
-        || Ok(LeaderConfig::default()),
-        |v| serde_json::from_value(v.clone()).map_err(|e| e.to_string()),
-    )
+    LeaderConfig::from_namespace(namespace, model::default_trigger())
 }
 
-fn load_config<R: Runtime>(app: &AppHandle<R>) -> Result<Activation, String> {
+/// The configuration as the editor loads it: migrated exactly as the
+/// overlay and bindings read it, so the page never parses older shapes.
+///
+/// Mirrored by `LoadedConfig` in `src/leader/types.ts`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Loaded {
+    config: LeaderConfig,
+    revision: String,
+    /// Set when the file was unreadable and the last good copy was used.
+    recovered_from: Option<String>,
+}
+
+fn load_saved<R: Runtime>(app: &AppHandle<R>) -> Result<Loaded, String> {
     let snapshot = app
         .state::<RuntimeState>()
         .store()
         .load()
         .map_err(|e| e.to_string())?;
-    Ok(Activation {
+    Ok(Loaded {
         config: read_config(snapshot.document.namespaces.get("leader"))?,
         revision: snapshot.revision,
-        path: Vec::new(),
+        recovered_from: snapshot.recovered_from,
     })
 }
 
-/// Opens the root menu, including for desktop shortcuts and tray actions.
+fn load_config<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, String> {
+    let loaded = load_saved(app)?;
+    Ok(Snapshot {
+        config: loaded.config,
+        revision: loaded.revision,
+    })
+}
+
+/// Opens the first leader's root menu, for desktop shortcuts and tray
+/// actions. With no leaders it does nothing.
 pub fn activate<R: Runtime>(app: &AppHandle<R>) {
     let state = app.state::<LeaderState>();
     let bindings = lock(&state.bindings);
@@ -124,14 +201,14 @@ pub fn activate<R: Runtime>(app: &AppHandle<R>) {
     let live = bindings.live.clone();
     drop(bindings);
     if let Some(live) = live {
-        present_menu(app, live, &[]);
+        present_first(app, live);
     } else {
         // A desktop shortcut can be the first launch, before startup has
         // loaded the configuration on the blocking worker.
         let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             if let Ok(live) = load_config(&app) {
-                present_menu(&app, live, &[]);
+                present_first(&app, live);
             }
         });
     }
@@ -176,14 +253,20 @@ fn activate_shortcut<R: Runtime>(app: &AppHandle<R>, id: u32) {
     }
 }
 
-fn present_menu<R: Runtime>(app: &AppHandle<R>, mut live: Activation, path: &[String]) {
+fn present_first<R: Runtime>(app: &AppHandle<R>, live: Snapshot) {
+    if let Some(path) = live.first() {
+        present_menu(app, live, &path);
+    }
+}
+
+/// Opens the menu a binding's path names: a leader's ID, then any submenu.
+fn present_menu<R: Runtime>(app: &AppHandle<R>, live: Snapshot, path: &[String]) {
     if let Some(overlay) = app.get_webview_window(OVERLAY)
-        && model::menu_at(&live.config.items, path).is_some()
+        && let Some(activation) = live.opening(path)
     {
-        live.path = path.to_vec();
         *lock(&app.state::<LeaderState>().reported) = None;
         app.state::<LeaderState>().native.menu(true);
-        let _ = overlay.emit(ACTIVATE_EVENT, live);
+        let _ = overlay.emit(ACTIVATE_EVENT, activation);
         present(&overlay);
     }
 }
@@ -295,7 +378,7 @@ fn refresh_saved<R: Runtime>(app: &AppHandle<R>) {
                 }) {
                     return;
                 }
-                let validation = live.config.validate_triggers();
+                let validation = live.config.validate_bindings();
                 let triggers = if validation.is_ok() {
                     live.config.bindings()
                 } else {
@@ -396,7 +479,7 @@ fn replace_triggers<R: Runtime>(
 
 fn install_config<R: Runtime>(
     app: &AppHandle<R>,
-    live: Activation,
+    live: Snapshot,
     triggers: &[LeaderTrigger],
     error: Option<String>,
 ) {
@@ -417,11 +500,11 @@ fn install_config<R: Runtime>(
 }
 
 fn live_triggers(
-    live: Option<&Activation>,
+    live: Option<&Snapshot>,
     existing_error: Option<&str>,
 ) -> (Vec<LeaderTrigger>, Option<String>) {
     match live {
-        Some(live) => match live.config.validate_triggers() {
+        Some(live) => match live.config.validate_bindings() {
             Ok(()) => (live.config.bindings(), None),
             Err(error) => (Vec::new(), Some(error)),
         },
@@ -434,8 +517,7 @@ fn save_config<R: Runtime>(
     config: LeaderConfig,
     based_on: &str,
 ) -> Result<Value, String> {
-    model::validate(&config.items)?;
-    config.validate_triggers()?;
+    config.validate()?;
     let value = serde_json::to_value(&config).map_err(|e| e.to_string())?;
     let state = app.state::<LeaderState>();
     let _update = lock(&state.update);
@@ -478,14 +560,15 @@ fn save_config<R: Runtime>(
     };
     install_config(
         app,
-        Activation {
+        Snapshot {
             config,
             revision: revision.clone(),
-            path: Vec::new(),
         },
         &triggers,
         None,
     );
+    // The workspace page keeps its own copy of the file's revision.
+    runtime::announce_change(app, &revision);
     Ok(json!({ "revision": revision }))
 }
 
@@ -599,11 +682,13 @@ pub struct LeaderStatus {
 )]
 pub enum LeaderRequest {
     Status,
+    /// Reads every leader, migrated from an older file if need be.
+    Load,
     /// Checks a menu tree before it is saved.
     Validate {
         items: Vec<MenuItem>,
     },
-    /// Saves one namespace with shared conflict handling.
+    /// Saves every leader with shared conflict handling.
     SaveConfig {
         config: LeaderConfig,
         based_on: String,
@@ -612,15 +697,20 @@ pub enum LeaderRequest {
     RecordTrigger {
         enabled: bool,
     },
-    /// Runs the stored action the keys lead to.
+    /// Runs the stored action the keys lead to in one leader.
     Run {
+        leader_id: String,
         keys: Vec<String>,
         revision: Option<String>,
     },
     /// Closes the overlay.
     Dismiss,
-    /// Opens the overlay, as a desktop shortcut does.
+    /// Opens the overlay on the first leader, as a desktop shortcut does.
     Activate,
+    /// Opens the overlay on a saved leader's root, for "Try it" in the editor.
+    Open {
+        leader_id: String,
+    },
 }
 
 fn status<R: Runtime>(app: &AppHandle<R>) -> LeaderStatus {
@@ -707,6 +797,13 @@ async fn run_workspace(
 pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Value, String> {
     match request {
         LeaderRequest::Status => serde_json::to_value(status(&app)).map_err(|e| e.to_string()),
+        LeaderRequest::Load => {
+            let handle = app.clone();
+            let loaded = tauri::async_runtime::spawn_blocking(move || load_saved(&handle))
+                .await
+                .map_err(|e| e.to_string())??;
+            serde_json::to_value(loaded).map_err(|e| e.to_string())
+        }
         LeaderRequest::Validate { items } => model::validate(&items).map(|()| Value::Null),
         LeaderRequest::SaveConfig { config, based_on } => {
             let handle = app.clone();
@@ -721,21 +818,20 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
                 .map_err(|e| e.to_string())??;
             Ok(Value::Null)
         }
-        LeaderRequest::Run { keys, revision } => {
-            let handle = app.clone();
-            let live = tauri::async_runtime::spawn_blocking(move || load_config(&handle))
-                .await
-                .map_err(|e| e.to_string())??;
-            if revision.is_some_and(|revision| revision != live.revision) {
-                return Err("The leader menu changed. Reopen it before running an action.".into());
-            }
-            let config = live.config;
-            let action = match model::find_leaf(&config.items, &keys).cloned() {
-                Some(MenuItem::Action { action, .. }) => *action,
-                Some(MenuItem::Workspace {
+        LeaderRequest::Run {
+            leader_id,
+            keys,
+            revision,
+        } => {
+            let live = fresh(&app).await?;
+            let action = match live.find_item(&leader_id, &keys, revision.as_deref())? {
+                MenuItem::Action { action, .. } => *action,
+                MenuItem::Workspace {
                     profile_id, mode, ..
-                }) => return run_workspace(&app, &profile_id, mode).await,
-                _ => return Err("That key does not lead to an action.".into()),
+                } => return run_workspace(&app, &profile_id, mode).await,
+                MenuItem::Submenu { .. } => {
+                    return Err("That key does not lead to an action.".into());
+                }
             };
             // Refusals are shown while the overlay is still open.
             let trust = app.state::<RuntimeState>().trust();
@@ -763,20 +859,197 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
             activate(&app);
             Ok(Value::Null)
         }
+        LeaderRequest::Open { leader_id } => {
+            let live = fresh(&app).await?;
+            let path = live.try_path(&leader_id)?;
+            present_menu(&app, live, &path);
+            Ok(Value::Null)
+        }
     }
+}
+
+/// Reads the saved configuration off the async worker.
+async fn fresh(app: &AppHandle) -> Result<Snapshot, String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || load_config(&handle))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn leader(id: &str, key: &str, mode: model::TriggerMode, items: Vec<MenuItem>) -> Leader {
+        Leader {
+            id: id.into(),
+            name: id.to_uppercase(),
+            trigger: model::Trigger {
+                key: key.into(),
+                mode,
+                hold_ms: model::DEFAULT_HOLD_MS,
+            },
+            help_mode: model::HelpMode::Delayed,
+            help_delay_ms: 2000,
+            items,
+        }
+    }
+
+    fn workspace_item(key: &str, profile_id: &str) -> MenuItem {
+        MenuItem::Workspace {
+            key: key.into(),
+            label: "Work".into(),
+            profile_id: profile_id.into(),
+            mode: model::WorkspaceMode::Restore,
+        }
+    }
+
+    fn two_leaders() -> Snapshot {
+        Snapshot {
+            config: LeaderConfig {
+                leaders: vec![
+                    leader(
+                        "main",
+                        "Control+Alt+Space",
+                        model::TriggerMode::Shortcut,
+                        vec![MenuItem::Submenu {
+                            key: "p".into(),
+                            label: "Profiles".into(),
+                            items: vec![workspace_item("w", "work")],
+                        }],
+                    ),
+                    leader(
+                        "apps",
+                        "",
+                        model::TriggerMode::Tap,
+                        vec![workspace_item("h", "home")],
+                    ),
+                ],
+            },
+            revision: "rev-1".into(),
+        }
+    }
+
+    #[test]
+    fn a_binding_path_opens_its_leader_and_names_it_in_the_payload() {
+        let live = two_leaders();
+        let activation = live.opening(&["apps".into()]).unwrap();
+        assert_eq!(
+            serde_json::to_value(&activation).unwrap(),
+            json!({
+                "leader": {
+                    "id": "apps",
+                    "name": "APPS",
+                    "trigger": { "key": "", "mode": "tap", "holdMs": 300 },
+                    "helpMode": "delayed",
+                    "helpDelayMs": 2000,
+                    "items": [{
+                        "type": "workspace",
+                        "key": "h",
+                        "label": "Work",
+                        "profileId": "home",
+                        "mode": "restore",
+                    }],
+                },
+                "revision": "rev-1",
+                "path": [],
+            })
+        );
+        let nested = live.opening(&["main".into(), "p".into()]).unwrap();
+        assert_eq!(nested.leader.id, "main");
+        assert_eq!(nested.path, ["p"]);
+        assert!(live.opening(&[]).is_none());
+        assert!(live.opening(&["gone".into()]).is_none());
+        assert!(live.opening(&["main".into(), "x".into()]).is_none());
+    }
+
+    #[test]
+    fn a_load_returns_the_migrated_config_with_its_revision() {
+        let loaded = Loaded {
+            config: LeaderConfig::from_namespace(
+                Some(&json!({ "rootShortcut": "Control+Alt+Space" })),
+                None,
+            )
+            .unwrap(),
+            revision: "rev-1".into(),
+            recovered_from: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&loaded).unwrap(),
+            json!({
+                "config": { "leaders": [{
+                    "id": "leader-1",
+                    "name": "Main",
+                    "trigger": { "key": "Control+Alt+Space", "mode": "shortcut", "holdMs": 300 },
+                    "helpMode": "delayed",
+                    "helpDelayMs": 2000,
+                    "items": [],
+                }] },
+                "revision": "rev-1",
+                "recoveredFrom": null,
+            })
+        );
+    }
+
+    #[test]
+    fn activation_opens_the_first_leader_or_nothing() {
+        assert_eq!(two_leaders().first(), Some(vec!["main".to_string()]));
+        let empty = Snapshot {
+            config: LeaderConfig::default(),
+            revision: "rev".into(),
+        };
+        assert_eq!(empty.first(), None);
+    }
+
+    #[test]
+    fn runs_resolve_keys_inside_the_named_leader() {
+        let live = two_leaders();
+        let keys = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            live.find_item("main", &keys(&["p", "w"]), Some("rev-1")),
+            Ok(workspace_item("w", "work"))
+        );
+        assert_eq!(
+            live.find_item("apps", &keys(&["h"]), None),
+            Ok(workspace_item("h", "home"))
+        );
+        // Keys from one leader do not reach into another.
+        assert_eq!(
+            live.find_item("apps", &keys(&["p", "w"]), None)
+                .unwrap_err(),
+            "That key does not lead to an action."
+        );
+        assert_eq!(
+            live.find_item("main", &keys(&["p"]), None).unwrap_err(),
+            "That key does not lead to an action."
+        );
+        assert_eq!(
+            live.find_item("gone", &keys(&["h"]), None).unwrap_err(),
+            "That leader changed. Open it again."
+        );
+        assert!(
+            live.find_item("main", &keys(&["p", "w"]), Some("rev-0"))
+                .unwrap_err()
+                .contains("Reopen it")
+        );
+    }
+
+    #[test]
+    fn trying_a_leader_needs_it_saved() {
+        let live = two_leaders();
+        assert_eq!(live.try_path("apps"), Ok(vec!["apps".to_string()]));
+        assert_eq!(
+            live.try_path("draft").unwrap_err(),
+            "Save this leader before trying it."
+        );
+    }
+
     #[test]
     fn triggers_only_see_committed_activation_bindings() {
         let state = LeaderState::default();
-        let snapshot = |revision: &str| Activation {
+        let snapshot = |revision: &str| Snapshot {
             config: LeaderConfig::default(),
             revision: revision.to_string(),
-            path: Vec::new(),
         };
         lock(&state.bindings).live = Some(snapshot("old"));
         let current = || {
@@ -796,20 +1069,49 @@ mod tests {
     fn requests_parse_from_the_page() {
         let request: LeaderRequest = serde_json::from_value(json!({
             "kind": "run",
+            "leaderId": "leader-2",
             "keys": ["o", "b"],
             "revision": "rev-1"
         }))
         .unwrap();
         assert!(
-            matches!(request, LeaderRequest::Run { keys, revision } if keys == ["o", "b"] && revision.as_deref() == Some("rev-1"))
+            matches!(request, LeaderRequest::Run { leader_id, keys, revision } if leader_id == "leader-2" && keys == ["o", "b"] && revision.as_deref() == Some("rev-1"))
         );
+        let unrevised: LeaderRequest =
+            serde_json::from_value(json!({ "kind": "run", "leaderId": "a", "keys": [] })).unwrap();
+        assert!(matches!(
+            unrevised,
+            LeaderRequest::Run { revision: None, .. }
+        ));
+        // A run must name its leader.
+        assert!(
+            serde_json::from_value::<LeaderRequest>(json!({ "kind": "run", "keys": ["o"] }))
+                .is_err()
+        );
+        let open: LeaderRequest =
+            serde_json::from_value(json!({ "kind": "open", "leaderId": "leader-1" })).unwrap();
+        assert!(matches!(open, LeaderRequest::Open { leader_id } if leader_id == "leader-1"));
+        assert!(serde_json::from_value::<LeaderRequest>(json!({ "kind": "open" })).is_err());
         let save: LeaderRequest = serde_json::from_value(json!({
             "kind": "saveConfig",
-            "config": LeaderConfig::default(),
+            "config": { "leaders": [leader("a", "Tab", model::TriggerMode::Hold, vec![])] },
             "basedOn": "rev-1"
         }))
         .unwrap();
-        assert!(matches!(save, LeaderRequest::SaveConfig { based_on, .. } if based_on == "rev-1"));
+        assert!(
+            matches!(save, LeaderRequest::SaveConfig { config, based_on } if based_on == "rev-1" && config.leaders[0].id == "a")
+        );
+        assert!(matches!(
+            serde_json::from_value::<LeaderRequest>(json!({ "kind": "load" })),
+            Ok(LeaderRequest::Load)
+        ));
+        for kind in ["status", "dismiss", "activate"] {
+            assert!(serde_json::from_value::<LeaderRequest>(json!({ "kind": kind })).is_ok());
+        }
+        assert!(matches!(
+            serde_json::from_value::<LeaderRequest>(json!({ "kind": "validate", "items": [] })),
+            Ok(LeaderRequest::Validate { items }) if items.is_empty()
+        ));
         let record: LeaderRequest =
             serde_json::from_value(json!({ "kind": "recordTrigger", "enabled": true })).unwrap();
         assert!(matches!(
@@ -930,35 +1232,33 @@ mod tests {
             max_output_bytes: 5,
         };
         let config = LeaderConfig {
-            triggers: Some(vec![LeaderTrigger {
-                key: "Tab".into(),
-                mode: model::TriggerMode::Hold,
-                path: vec!["ops".into()],
-                hold_ms: 300,
-            }]),
-            items: vec![MenuItem::Submenu {
-                key: "ops".into(),
-                label: "Ops".into(),
-                items: vec![MenuItem::Action {
-                    key: "r".into(),
-                    action: Box::new(Action {
-                        id: "run-op".into(),
-                        label: "Run op".into(),
-                        targets: PlatformTargets {
-                            macos: Target::Command {
-                                command: command.clone(),
+            leaders: vec![leader(
+                "ops-leader",
+                "Tab",
+                model::TriggerMode::Hold,
+                vec![MenuItem::Submenu {
+                    key: "ops".into(),
+                    label: "Ops".into(),
+                    items: vec![MenuItem::Action {
+                        key: "r".into(),
+                        action: Box::new(Action {
+                            id: "run-op".into(),
+                            label: "Run op".into(),
+                            targets: PlatformTargets {
+                                macos: Target::Command {
+                                    command: command.clone(),
+                                },
+                                windows: Target::Command {
+                                    command: command.clone(),
+                                },
+                                linux: Target::Command {
+                                    command: command.clone(),
+                                },
                             },
-                            windows: Target::Command {
-                                command: command.clone(),
-                            },
-                            linux: Target::Command {
-                                command: command.clone(),
-                            },
-                        },
-                    }),
+                        }),
+                    }],
                 }],
-            }],
-            ..LeaderConfig::default()
+            )],
         };
 
         let saved_rev = store
@@ -988,7 +1288,8 @@ mod tests {
         assert_eq!(imported.revision, saved_rev);
         assert_ne!(imported.revision, initial_rev);
         let parsed = read_config(imported.document.namespaces.get("leader")).unwrap();
-        let action = model::find_action(&parsed.items, &["ops".into(), "r".into()]).unwrap();
+        let ops = parsed.leader("ops-leader").unwrap();
+        let action = model::find_action(&ops.items, &["ops".into(), "r".into()]).unwrap();
 
         let mut trust = TrustStore::load(trust_dir.path());
         assert_eq!(
@@ -1017,27 +1318,8 @@ mod tests {
     fn a_trigger_reaches_a_stored_workspace_item_after_export_and_import() {
         use crate::runtime::config::ConfigStore;
 
-        let config = LeaderConfig {
-            triggers: Some(vec![LeaderTrigger {
-                key: "Tab".into(),
-                mode: model::TriggerMode::Hold,
-                path: vec!["p".into()],
-                hold_ms: 300,
-            }]),
-            items: vec![MenuItem::Submenu {
-                key: "p".into(),
-                label: "Profiles".into(),
-                items: vec![MenuItem::Workspace {
-                    key: "w".into(),
-                    label: "Work".into(),
-                    profile_id: "work".into(),
-                    mode: model::WorkspaceMode::Restore,
-                }],
-            }],
-            ..LeaderConfig::default()
-        };
-        assert!(model::validate(&config.items).is_ok());
-        assert!(config.validate_triggers().is_ok());
+        let config = two_leaders().config;
+        assert!(config.validate().is_ok());
 
         let dir = tempfile::tempdir().unwrap();
         let store = ConfigStore::new(dir.path().to_path_buf());
@@ -1058,16 +1340,25 @@ mod tests {
         let parsed =
             read_config(imported.load().unwrap().document.namespaces.get("leader")).unwrap();
 
-        // The trigger's menu path plus one key reaches the item, which
-        // carries only the stored profile ID for the workspace feature.
-        let trigger = &parsed.bindings()[0];
-        let keys = [trigger.path.clone(), vec!["w".to_string()]].concat();
+        // The bound leader's trigger opens its root, where its keys reach
+        // the item, which carries only the stored profile ID.
+        assert_eq!(parsed, config);
+        let bindings = parsed.bindings();
+        assert_eq!(bindings.len(), 1);
+        let live = Snapshot {
+            config: parsed,
+            revision: "rev".into(),
+        };
+        let opened = live.opening(&bindings[0].path).unwrap();
+        assert_eq!(opened.leader.id, "main");
+        assert!(opened.path.is_empty());
+        let keys = ["p".to_string(), "w".to_string()];
         assert!(matches!(
-            model::find_leaf(&parsed.items, &keys),
+            model::find_leaf(&opened.leader.items, &keys),
             Some(MenuItem::Workspace { profile_id, mode: model::WorkspaceMode::Restore, .. })
                 if profile_id == "work"
         ));
-        assert!(model::find_action(&parsed.items, &keys).is_none());
+        assert!(model::find_action(&opened.leader.items, &keys).is_none());
     }
 
     #[test]
@@ -1116,46 +1407,41 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_namespace_is_the_default_config() {
-        assert_eq!(read_config(None).unwrap(), LeaderConfig::default());
+    fn a_missing_namespace_is_the_platform_default() {
+        let config = read_config(None).unwrap();
+        assert_eq!(config.leaders.len(), usize::from(cfg!(target_os = "macos")));
+        assert_eq!(
+            config.bindings(),
+            model::default_trigger()
+                .map(|trigger| LeaderTrigger {
+                    path: vec!["leader-1".into()],
+                    ..trigger
+                })
+                .into_iter()
+                .collect::<Vec<_>>()
+        );
         assert!(read_config(Some(&json!({ "items": 3 }))).is_err());
     }
 
     #[test]
     fn live_triggers_guards_invalid_configs_and_preserves_errors() {
-        let valid = Activation {
-            config: LeaderConfig {
-                triggers: Some(vec![LeaderTrigger {
-                    key: "Control+Alt+Space".into(),
-                    mode: model::TriggerMode::Shortcut,
-                    path: Vec::new(),
-                    hold_ms: model::DEFAULT_HOLD_MS,
-                }]),
-                ..LeaderConfig::default()
-            },
-            revision: "r1".into(),
-            path: Vec::new(),
-        };
+        let valid = two_leaders();
         let (triggers, error) = live_triggers(Some(&valid), Some("stale error"));
         assert_eq!(triggers.len(), 1);
         assert_eq!(error, None);
 
-        let invalid = Activation {
+        let invalid = Snapshot {
             config: LeaderConfig {
-                triggers: Some(vec![LeaderTrigger {
-                    key: "Tab".into(),
-                    mode: model::TriggerMode::Hold,
-                    path: vec!["missing".into()],
-                    hold_ms: 300,
-                }]),
-                ..LeaderConfig::default()
+                leaders: vec![
+                    leader("a", "Tab", model::TriggerMode::Hold, vec![]),
+                    leader("b", "Tab", model::TriggerMode::Tap, vec![]),
+                ],
             },
             revision: "r2".into(),
-            path: Vec::new(),
         };
         let (triggers, error) = live_triggers(Some(&invalid), None);
         assert!(triggers.is_empty());
-        assert!(error.unwrap().contains("could not be found"));
+        assert_eq!(error.as_deref(), Some("Two leaders use Tab."));
 
         let (triggers, error) = live_triggers(None, Some("failed to parse leader config"));
         assert!(triggers.is_empty());

@@ -1,55 +1,39 @@
-.target-editor {
-  display: grid;
-  gap: 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 0.75rem;
-}
-
-.target-editor label {
-  display: grid;
-  gap: 0.25rem;
-  font-size: 0.875rem;
-  color: var(--text-muted);
-}
-
-.target-editor label.check {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  color: var(--text);
-}
-
-.field-problem {
-  margin: 0;
-  color: var(--danger);
-  font-size: 0.875rem;
-}
-
-.hint {
-  margin: 0;
-  color: var(--text-faint);
-  font-size: 0.8125rem;
-}
-
-.seg {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  background: var(--seg-track);
-  border-radius: var(--radius);
-}
-
-.seg button {
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  padding: 0.25rem 0.75rem;
-  border-radius: calc(var(--radius) - 2px);
-}
-
-.seg button[aria-selected="true"] {
-  background: var(--seg-on);
-  box-shadow: var(--seg-on-shadow);
-  color: var(--text);
+/* The fields for an item's target, the add forms and the trust row. */
+.target-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.target-fields .wide, .item-plat .wide { grid-column: 1 / -1; }
+.target-fields .small, .small { font-size: 12.5px; margin: 0; }
+.row.nowrap { flex-wrap: nowrap; }
+.advanced { border-top: 1px dashed var(--line); padding-top: 8px; }
+.advanced .adder-grid { margin-top: 10px; }
+.adder { border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); padding: 14px; display: grid; gap: 12px; animation: popIn var(--d2) var(--ease); }
+.adder-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.adder-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.search { position: relative; }
+.search .i { position: absolute; left: 10px; top: 10px; color: var(--ink-3); }
+.search input { padding-left: 32px; }
+.app-grid { list-style: none; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 6px; max-height: 196px; overflow: auto; padding: 2px; }
+.app-grid .faint { margin: 6px; grid-column: 1 / -1; }
+.app-grid li { min-width: 0; }
+.app-pick { width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; border: 1px solid transparent; background: transparent; text-align: left; font-size: 13px; min-width: 0; }
+.app-pick span:not(.tile) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-pick:hover { background: var(--sunk); border-color: var(--line); }
+.app-pick:disabled { opacity: 0.5; cursor: default; background: transparent; }
+.app-pick small { margin-left: auto; font-size: 11px; color: var(--ink-3); }
+.trust { display: flex; align-items: center; gap: 10px; padding: 8px 10px 10px 72px; border-top: 1px dashed var(--line); font-size: 12.5px; color: var(--ink-2); }
+.trust.plain { padding: 10px 0 0; }
+.trust .i { color: var(--warn); }
+.trust.on .i { color: var(--ok); }
+.trust p { margin: 0; flex: 1; min-width: 0; }
+.trust b { color: var(--ink); }
+.types { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.type { display: grid; gap: 4px; justify-items: start; align-content: start; text-align: left; padding: 12px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); box-shadow: 0 2px 0 var(--key-edge); transition: transform var(--d1) var(--ease), box-shadow var(--d1), border-color var(--d1); }
+.type:hover { transform: translateY(-1px); }
+.type:active, .type[aria-pressed="true"] { transform: translateY(2px); box-shadow: 0 0 0 var(--key-edge); border-color: var(--ink); }
+.type .i { width: 20px; height: 20px; margin-bottom: 6px; }
+.type b { font-size: 14px; }
+.type small { font-size: 12px; color: var(--ink-3); line-height: 1.35; }
+@media (max-width: 760px) {
+  .target-fields, .adder-grid { grid-template-columns: 1fr; }
+  .types { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .trust { padding-left: 10px; }
 }

@@ -1,105 +1,120 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
 import { emit } from "@tauri-apps/api/event";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { unavailableTargets } from "../runtime/types";
-import { mockCommands } from "../test/mockCommands";
+import type { Platform } from "../runtime/types";
+import { mockCommands, type CommandHandlers } from "../test/mockCommands";
+import { ACTIVATE_EVENT } from "./api";
 import OverlayWindow from "./OverlayWindow";
-import { newActionId, replaceAt } from "./tree";
+import type { Leader, LoadedConfig } from "./types";
 
-const saved = (label: string) => ({
-  folder: "/c",
-  revision: label,
-  recoveredFrom: null,
-  document: {
-    version: 1,
-    namespaces: {
-      leader: {
-        helpMode: "always",
-        items: [{ type: "action", key: "t", action: { id: "t", label, targets: unavailableTargets() } }],
-      },
+function leader(id: string, name: string, changes: Partial<Leader> = {}): Leader {
+  return {
+    id,
+    name,
+    trigger: { key: "MetaRight", mode: "tap", holdMs: 300 },
+    helpMode: "always",
+    helpDelayMs: 2000,
+    items: [{ type: "submenu", key: "m", label: "Tools", items: [{ type: "workspace", key: "t", label: "Desk", profileId: "desk", mode: "activate" }] }],
+    ...changes,
+  };
+}
+
+const loaded = (leaders: Leader[], revision = "rev-1"): LoadedConfig => ({ config: { leaders }, revision, recoveredFrom: null });
+
+function start(load: () => LoadedConfig, platform: () => Platform = () => "macos", handlers: CommandHandlers = {}) {
+  const calls = mockCommands({
+    runtime_request: ({ request }) => {
+      if (request.kind !== "platform") throw new Error(`Unexpected ${request.kind}`);
+      return platform();
     },
-  },
-});
+    leader_request: ({ request }) => {
+      if (request.kind === "load") return load();
+      return null;
+    },
+    ...handlers,
+  });
+  render(<OverlayWindow />);
+  const leaderRequests = () => calls.filter(({ cmd }) => cmd === "leader_request").map(({ payload }) => (payload as { request: unknown }).request);
+  return { leaderRequests };
+}
 
 describe("OverlayWindow", () => {
-  it("loads the saved menus into the overlay", async () => {
-    mockCommands({
-      runtime_request: () => ({
-        folder: "/c",
-        revision: "r",
-        recoveredFrom: null,
-        document: {
-          version: 1,
-          namespaces: {
-            leader: {
-              helpMode: "always",
-              items: [{ type: "action", key: "t", action: { id: "t", label: "Terminal", targets: unavailableTargets() } }],
-            },
-          },
-        },
-      }),
-    });
-    render(<OverlayWindow />);
-    expect(await screen.findByText("Terminal")).toBeInTheDocument();
+  it("opens on the first saved leader, on this platform", async () => {
+    const { leaderRequests } = start(() => loaded([leader("main", "Main"), leader("code", "Code")]), () => "windows");
+    expect(await screen.findByRole("dialog", { name: "Main leader menu" })).toBeInTheDocument();
+    expect(await screen.findByText("Tap Right Win")).toBeInTheDocument();
+    expect(leaderRequests()).toEqual([{ kind: "load" }]);
   });
 
-  it("reloads the menus on every activation, without waiting for window focus", async () => {
-    let label = "Terminal";
-    mockCommands({ runtime_request: () => saved(label) });
-    render(<OverlayWindow />);
-    expect(await screen.findByText("Terminal")).toBeInTheDocument();
-    label = "Browser";
-    await act(async () => {
-      await emit("leader://activate");
+  it("keeps its placeholder when nothing is saved or the backend fails", async () => {
+    start(() => loaded([]), () => {
+      throw new Error("no platform");
     });
-    expect(await screen.findByText("Browser")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Leader leader menu" })).toBeInTheDocument());
+    await act(async () => {});
+    expect(screen.getByRole("dialog", { name: "Leader leader menu" })).toBeInTheDocument();
   });
 
-  it("keeps the targeted submenu snapshot when an older load finishes", async () => {
-    let finishLoad: (snapshot: ReturnType<typeof saved>) => void = () => {};
-    const oldLoad = new Promise<ReturnType<typeof saved>>((resolve) => { finishLoad = resolve; });
-    const calls = mockCommands({
-      runtime_request: () => oldLoad,
-      leader_request: () => null,
+  it("ignores a failed load", async () => {
+    start(() => {
+      throw new Error("unreadable");
     });
-    render(<OverlayWindow />);
-    await act(async () => {
-      await emit("leader://activate", {
-        revision: "rev-2",
-        path: ["w"],
-        config: {
-          helpMode: "always",
-          helpDelayMs: 2000,
-          items: [
-            {
-              type: "submenu",
-              key: "w",
-              label: "Work",
-              items: [{ type: "action", key: "d", action: { id: "d", label: "Docs", targets: unavailableTargets() } }],
-            },
-          ],
-        },
-      });
-    });
+    await act(async () => {});
+    expect(screen.getByRole("dialog", { name: "Leader leader menu" })).toBeInTheDocument();
+  });
+
+  it("follows the leader and path each activation names, and runs with its revision", async () => {
+    const { leaderRequests } = start(() => loaded([leader("main", "Main")]));
+    await screen.findByRole("dialog", { name: "Main leader menu" });
+    await act(() => emit(ACTIVATE_EVENT, { leader: leader("code", "Code"), revision: "rev-9", path: ["m"] }));
+    expect(screen.getByRole("dialog", { name: "Code leader menu" })).toHaveFocus();
+    expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Code › Tools");
+
+    // Focus after an activation keeps the leader it named.
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
-      finishLoad(saved("Terminal"));
     });
-    expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Leader › Work");
-    expect(screen.getByRole("list", { name: "Options" })).toHaveTextContent("Docs");
-    expect(screen.queryByText("Terminal")).not.toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Leader menu" }), { key: "d" });
-    expect(calls).toContainEqual({
-      cmd: "leader_request",
-      payload: { request: { kind: "run", keys: ["w", "d"], revision: "rev-2" } },
-    });
-  });
-});
+    expect(screen.getByRole("dialog", { name: "Code leader menu" })).toBeInTheDocument();
+    expect(leaderRequests()).toEqual([{ kind: "load" }]);
 
-describe("menu tree helpers", () => {
-  it("makes distinct IDs and leaves other branches alone", () => {
-    expect(newActionId()).not.toEqual(newActionId());
-    const tree = [{ type: "submenu" as const, key: "a", label: "A", items: [] }];
-    expect(replaceAt(tree, ["b"], [])).toEqual(tree);
+    fireEvent.click(screen.getByRole("button", { name: /Desk/ }));
+    await waitFor(() => expect(leaderRequests()).toContainEqual({ kind: "run", leaderId: "code", keys: ["m", "t"], revision: "rev-9" }));
+  });
+
+  it("opens an activation at the root when it names no path", async () => {
+    start(() => loaded([leader("main", "Main")]));
+    await screen.findByRole("dialog", { name: "Main leader menu" });
+    const partial = { leader: leader("code", "Code"), revision: "rev-2" };
+    await act(() => emit(ACTIVATE_EVENT, partial));
+    expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent(/^Code$/);
+  });
+
+  it("reloads the first leader on an activation without one, and on focus", async () => {
+    let revision = 1;
+    const { leaderRequests } = start(() => loaded([leader("main", `Main ${revision}`)], `rev-${revision}`));
+    await screen.findByRole("dialog", { name: "Main 1 leader menu" });
+    revision = 2;
+    await act(() => emit(ACTIVATE_EVENT, null));
+    expect(await screen.findByRole("dialog", { name: "Main 2 leader menu" })).toBeInTheDocument();
+    revision = 3;
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(await screen.findByRole("dialog", { name: "Main 3 leader menu" })).toBeInTheDocument();
+    expect(leaderRequests()).toEqual([{ kind: "load" }, { kind: "load" }, { kind: "load" }]);
+  });
+
+  it("drops a load that a newer activation overtook", async () => {
+    let finish: (value: LoadedConfig) => void = () => {};
+    start(() => loaded([leader("main", "Main")]), undefined, {
+      leader_request: ({ request }) => {
+        if (request.kind !== "load") return null;
+        return new Promise<LoadedConfig>((resolve) => (finish = resolve));
+      },
+    });
+    await act(async () => {});
+    await act(() => emit(ACTIVATE_EVENT, { leader: leader("code", "Code"), revision: "rev-9", path: [] }));
+    await act(async () => finish(loaded([leader("main", "Main")])));
+    expect(screen.getByRole("dialog", { name: "Code leader menu" })).toBeInTheDocument();
   });
 });

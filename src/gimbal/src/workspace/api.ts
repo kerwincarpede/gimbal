@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Action, CommandSpec, Platform } from "../runtime/types";
+import type { Action, AppId, CommandSpec, Platform } from "../runtime/types";
 
 /** Mirrors `RelativeRect` in src-tauri/src/workspace/layout/mod.rs. */
 export interface RelativeRect {
@@ -50,6 +50,9 @@ export interface Displays {
   unavailable: string | null;
 }
 
+/** Mirrors the glyph names `Profile` accepts in src-tauri/src/workspace/profiles.rs. */
+export type GlyphShape = "ring" | "square" | "tri" | "diamond" | "bars" | "cross";
+
 /** Mirrors `Profile` in src-tauri/src/workspace/profiles.rs. */
 export interface Profile {
   id: string;
@@ -57,6 +60,44 @@ export interface Profile {
   items: Action[];
   layouts?: SavedLayout[];
   waylandCommand?: CommandSpec | null;
+  /** The plate colour, 1–6. */
+  color?: number | null;
+  glyph?: GlyphShape | null;
+}
+
+/** Mirrors `InstalledApp` in src-tauri/src/workspace/apps/mod.rs. */
+export interface InstalledApp {
+  name: string;
+  app: AppId;
+}
+
+/** Mirrors `OpenWindow` in src-tauri/src/workspace/layout/mod.rs. */
+export interface OpenWindow {
+  id: string;
+  app: AppId;
+  appName: string;
+  title: string;
+  displayId: string;
+  rect: RelativeRect;
+}
+
+/** Mirrors `OpenWindows` in src-tauri/src/workspace/layout/mod.rs. */
+export interface OpenWindows {
+  available: boolean;
+  reason: string | null;
+  displays: WorkspaceDisplay[];
+  windows: OpenWindow[];
+}
+
+/** Mirrors `ActivityEntry` in src-tauri/src/workspace/activity.rs. */
+export interface ActivityEntry {
+  /** Unix milliseconds. */
+  at: number;
+  mode: ActivationMode;
+  state: "finished" | "cancelled";
+  total: number;
+  done: number;
+  note: string | null;
 }
 
 /** Mirrors `WorkspaceConfig` in src-tauri/src/workspace/profiles.rs. */
@@ -124,7 +165,11 @@ export type WorkspaceRequest =
   | { kind: "restore"; profileId: string; folder: string; basedOn: string }
   | { kind: "activation" }
   | { kind: "cancel"; id: number }
-  | { kind: "save"; config: WorkspaceConfig; folder: string; basedOn: string };
+  | { kind: "save"; config: WorkspaceConfig; folder: string; basedOn: string }
+  | { kind: "apps" }
+  | { kind: "checkApps"; apps: AppId[] }
+  | { kind: "openWindows" }
+  | { kind: "activity"; profileId: string };
 
 /** What each workspace request returns. */
 export interface WorkspaceResults {
@@ -136,6 +181,10 @@ export interface WorkspaceResults {
   activation: Activation | null;
   cancel: Activation | null;
   save: WorkspaceSnapshot;
+  apps: InstalledApp[];
+  checkApps: boolean[];
+  openWindows: OpenWindows;
+  activity: ActivityEntry[];
 }
 
 /** Announced when an activation or layout restore starts or ends, from `ACTIVATION_EVENT` in Rust. */
