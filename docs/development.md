@@ -44,13 +44,13 @@ The window opens on first-run setup while the configuration folder has no `gimba
 
 ### Fake updates
 
-To see the update prompt without a newer release, set `GIMBAL_FAKE_UPDATE` in a debug build. `1` offers version 99.0.0; any other value is the version offered:
+To see the **Updates** dialog without a newer release, set `GIMBAL_FAKE_UPDATE` in a debug build. `1` offers version 99.0.0 with a sample of what it brings; any other value is the version offered:
 
 ```sh
 GIMBAL_FAKE_UPDATE=1 npm run tauri dev
 ```
 
-Choosing **Install and restart** on a fake update only closes the prompt. Release builds ignore the variable.
+Choosing **Install and restart** on a fake update pretends to download for about four seconds, so the progress bar can be seen, then closes the dialog. It downloads nothing and does not restart. Release builds ignore the variable.
 
 To build an installer for your platform:
 
@@ -258,9 +258,9 @@ Installed copies update themselves with Tauri's [updater plugin](https://v2.taur
 - **Stable** reads the latest release's manifest, `https://github.com/kerwincarpede/gimbal/releases/latest/download/latest.json`, the same address as `plugins.updater.endpoints` in `tauri.conf.json`.
 - **Edge** lists releases from `https://api.github.com/repos/kerwincarpede/gimbal/releases`, picks the highest published `vX.Y.Z` tag that has a `latest.json` (drafts and unfinished releases are skipped, and releases can finish out of order), and reads `https://github.com/kerwincarpede/gimbal/releases/download/v<version>/latest.json`. The request is unauthenticated, so GitHub's limit of 60 an hour per address applies.
 
-The updater only offers a version newer than the running one, so moving from Edge back to Stable keeps the Edge version until Stable passes it. Switching channel forgets the pending update, and a check that started before the switch keeps nothing. `install_update` downloads and installs the package for the platform and installer type.
+The updater only offers a version newer than the running one, so moving from Edge back to Stable keeps the Edge version until Stable passes it. Switching channel forgets the pending update, and a check that started before the switch keeps nothing. `check_update` returns the update's version, its date and the `changes` its `latest.json` lists for each version since the running one (falling back to its notes). `install_update` downloads and installs the package for the platform and installer type, reporting the download's progress over a Tauri `Channel` at most every 100 ms.
 
-The page (`src/gimbal/src/app/useUpdates.ts`) checks at startup, every six hours and on **Check now**, and shows the version and channel next to the name in the toolbar. When there is a newer version, Gimbal shows **Gimbal \<version\> is ready. Install and restart?** with **Install and restart** and **Not now**. Install and restart then restarts Gimbal with `relaunch()` from the process plugin. Not now closes the prompt; later automatic checks don't ask about that version again until the next launch, but **Check now** and **Install…** in Settings do. A failed check shows its reason in **Settings → Updates** and no prompt, which includes the 404 before the first Stable release.
+The page (`src/gimbal/src/app/useUpdates.ts`) checks at startup, every six hours and on **Check now**, and shows the version and channel next to the name in the toolbar. A check never opens anything by itself. When there is a newer version, the version button becomes an **Update available** chip, which opens the **Updates** dialog (`src/gimbal/src/app/UpdateDialog.tsx`) with what the update brings, **Later** and **Install and restart**. While it installs, the dialog and the chip show the download's progress; then Gimbal restarts with `relaunch()` from the process plugin. **Later** only closes the dialog: the chip stays until the update is installed. **Check now** and **Install…** in **Settings → Updates** open the same dialog, which also says when Gimbal is up to date and why a check or an install failed, including the 404 before the first Stable release.
 
 A release builds the update packages because CI turns on `bundle.createUpdaterArtifacts` when it stamps the version: the `.app.tar.gz` on macOS, and the installers themselves elsewhere, each with a `.sig`. The publish job writes `latest.json` from those signatures ([`.github/scripts/updater_manifest.py`](../.github/scripts/updater_manifest.py)) and refuses to publish a release that is missing macOS, Linux or Windows.
 

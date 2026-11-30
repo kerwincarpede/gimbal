@@ -7,6 +7,8 @@ import { useToast } from "../app/toast";
 import { useWorkspaces } from "../workspace/useWorkspaces";
 import { IDEAS, ideaItems, ideaKeys, type IdeaName } from "./ideas";
 import { ItemSettings, LeaderSummary } from "./Inspector";
+import { useBand } from "./band";
+import BandSplit from "./BandSplit";
 import PanelRow from "./PanelRow";
 import HyperDialog from "./HyperDialog";
 import KeyboardMap from "./KeyboardMap";
@@ -40,6 +42,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const { profiles } = useWorkspaces();
   const toast = useToast();
   const [autosave, setAutosave] = useAutosave();
+  const [band, setBand] = useBand();
   const leaders = config?.leaders ?? [];
   const [leaderId, setLeaderId] = useState<string | null>(focus?.leaderId ?? null);
   const [selected, setSelected] = useState<string[] | "root">(focus?.keys ?? "root");
@@ -185,7 +188,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const target = selectedItem?.type === "submenu" ? selectedItem.label : level.length && leader ? labelOf(itemAt(leader.items, level) as MenuItem) : null;
 
   return (
-    <div className="lc">
+    <div className="lc" style={{ "--band": band } as CSSProperties}>
       <PanelRow panel="leaders" first={
         <aside className="lc-left" aria-label="Leaders">
           <div className="lp-head"><h1>Leader Cuts</h1></div>
@@ -248,6 +251,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
           )}
         </section>
       } />
+      {leader && <BandSplit band={band} onBand={setBand} />}
       {leader && (
         <PanelRow panel="inspector" first={
           <section className="lc-tree" aria-label="Menu tree">

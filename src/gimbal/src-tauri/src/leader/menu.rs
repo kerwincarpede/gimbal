@@ -298,10 +298,22 @@ pub fn window_size(space: Space, outer: (f64, f64), current: f64, target: f64) -
     }
 }
 
-/// The style's window size on the target screen, in `space`'s pixels, no
-/// larger than `screen` so the whole menu stays on it.
-pub fn style_size(space: Space, style: Style, target: f64, screen: Area) -> (f64, f64) {
-    let (width, height) = window_size(space, style.size(), 1.0, target);
+/// The style's window size in logical points at the text size's `zoom`:
+/// the page inside is zoomed by the same amount, so the window grows with it.
+pub fn overlay_size(style: Style, zoom: f64) -> (f64, f64) {
+    let (width, height) = style.size();
+    let zoom = if zoom.is_finite() && zoom > 0.0 {
+        zoom
+    } else {
+        1.0
+    };
+    (width * zoom, height * zoom)
+}
+
+/// The style's window size at `zoom` on the target screen, in `space`'s
+/// pixels, no larger than `screen` so the whole menu stays on it.
+pub fn style_size(space: Space, style: Style, zoom: f64, target: f64, screen: Area) -> (f64, f64) {
+    let (width, height) = window_size(space, overlay_size(style, zoom), 1.0, target);
     (
         width.min(screen.width).round(),
         height.min(screen.height).round(),
@@ -419,6 +431,12 @@ pub fn set<R: Runtime>(app: &AppHandle<R>, next: MenuSettings) -> Result<MenuSet
     Ok(next)
 }
 
+/// Rounds the glass again for a new text size.
+pub fn reglaze<R: Runtime>(app: &AppHandle<R>) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || glaze(&handle));
+}
+
 /// Puts native frosted glass behind the overlay's transparent page, rounded
 /// to the stored style's corner (a circle for the ring): macOS vibrancy, and Windows acrylic clipped to a
 /// rounded window region. Other desktops show the page's own translucent
@@ -429,6 +447,8 @@ fn glaze<R: Runtime>(app: &AppHandle<R>) {
     };
     let stored = settings(app);
     let roundness = stored.style.corner(stored.roundness);
+    // The page's corners grow with the text size, so the glass's do too.
+    let zoom = crate::appearance::zoom(app);
     #[cfg(target_os = "macos")]
     {
         use window_vibrancy::{
@@ -439,16 +459,16 @@ fn glaze<R: Runtime>(app: &AppHandle<R>) {
             &overlay,
             NSVisualEffectMaterial::HudWindow,
             Some(NSVisualEffectState::Active),
-            Some(f64::from(roundness)),
+            Some(f64::from(roundness) * zoom),
         );
     }
     #[cfg(target_os = "windows")]
     {
         let _ = window_vibrancy::apply_acrylic(&overlay, Some((18, 18, 18, 0)));
-        clip(&overlay, roundness);
+        clip(&overlay, roundness, zoom);
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let _ = (overlay, roundness);
+    let _ = (overlay, roundness, zoom);
 }
 
 /// The diameter of a window region's rounded corners, in physical pixels.
@@ -460,7 +480,7 @@ pub fn corner_diameter(roundness: u8, scale: f64) -> i32 {
 /// is rounded too. Reapplied when the roundness changes and at each showing,
 /// since the window's scale follows the screen it opens on.
 #[cfg(target_os = "windows")]
-fn clip<R: Runtime>(overlay: &WebviewWindow<R>, roundness: u8) {
+fn clip<R: Runtime>(overlay: &WebviewWindow<R>, roundness: u8, zoom: f64) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
     let (Ok(handle), Ok(size), Ok(scale)) =
@@ -469,7 +489,7 @@ fn clip<R: Runtime>(overlay: &WebviewWindow<R>, roundness: u8) {
         return;
     };
     let hwnd = HWND(handle.0);
-    let diameter = corner_diameter(roundness, scale);
+    let diameter = corner_diameter(roundness, scale * zoom);
     let width = i32::try_from(size.width).unwrap_or(i32::MAX);
     let height = i32::try_from(size.height).unwrap_or(i32::MAX);
     // SAFETY: the handle is the live overlay window's; on success the
@@ -486,7 +506,8 @@ fn clip<R: Runtime>(overlay: &WebviewWindow<R>, roundness: u8) {
 /// before it is shown. Wayland sessions leave placement to the compositor.
 pub fn place<R: Runtime>(app: &AppHandle<R>, overlay: &WebviewWindow<R>) {
     let settings = settings(app);
-    let (width, height) = settings.style.size();
+    let zoom = crate::appearance::zoom(app);
+    let (width, height) = overlay_size(settings.style, zoom);
     if wayland() {
         let _ = overlay.set_size(LogicalSize::new(width, height));
         let _ = overlay.center();
@@ -531,7 +552,7 @@ pub fn place<R: Runtime>(app: &AppHandle<R>, overlay: &WebviewWindow<R>) {
         return;
     };
     let (screen, margin_scale) = layout.screens[index];
-    let size = style_size(space, settings.style, margin_scale, screen);
+    let size = style_size(space, settings.style, zoom, margin_scale, screen);
     // Set in logical points: Windows keeps a window's logical size when it
     // moves onto a screen with another scale.
     let points = match space {
@@ -551,7 +572,7 @@ pub fn place<R: Runtime>(app: &AppHandle<R>, overlay: &WebviewWindow<R>) {
         Space::Logical => overlay.set_position(LogicalPosition::new(x, y)),
     };
     #[cfg(target_os = "windows")]
-    clip(overlay, settings.style.corner(settings.roundness));
+    clip(overlay, settings.style.corner(settings.roundness), zoom);
 }
 
 #[cfg(test)]
@@ -698,15 +719,40 @@ mod tests {
 
     #[test]
     fn each_style_has_its_own_window_size() {
-        let at = |style| style_size(Space::Logical, style, 2.0, SCREEN);
+        let at = |style| style_size(Space::Logical, style, 1.0, 2.0, SCREEN);
         assert_eq!(at(Style::GlassList), (520.0, 360.0));
         assert_eq!(at(Style::KeyGrid), (626.0, 346.0));
         assert_eq!(at(Style::Dock), (760.0, 84.0));
         assert_eq!(at(Style::Ring), (340.0, 340.0));
         // Windows sizes in the target screen's physical pixels.
         assert_eq!(
-            style_size(Space::Physical, Style::Ring, 1.5, SCREEN),
+            style_size(Space::Physical, Style::Ring, 1.0, 1.5, SCREEN),
             (510.0, 510.0)
+        );
+    }
+
+    #[test]
+    fn the_text_size_grows_the_window_before_it_is_fitted_to_the_screen() {
+        assert_eq!(overlay_size(Style::Ring, 2.0), (680.0, 680.0));
+        assert_eq!(overlay_size(Style::Dock, 0.0), Style::Dock.size());
+        assert_eq!(
+            style_size(Space::Logical, Style::GlassList, 1.1, 2.0, SCREEN),
+            (572.0, 396.0)
+        );
+        assert_eq!(
+            style_size(Space::Physical, Style::Ring, 1.3, 1.5, SCREEN),
+            (663.0, 663.0)
+        );
+        let narrow = Area {
+            x: 0.0,
+            y: 0.0,
+            width: 900.0,
+            height: 300.0,
+        };
+        // 760 x 1.3 is wider than the screen, so the screen wins.
+        assert_eq!(
+            style_size(Space::Logical, Style::Dock, 1.3, 1.0, narrow),
+            (900.0, 109.0)
         );
     }
 
@@ -718,26 +764,26 @@ mod tests {
             width: 600.0,
             height: 300.0,
         };
-        let size = style_size(Space::Logical, Style::Dock, 1.0, narrow);
+        let size = style_size(Space::Logical, Style::Dock, 1.0, 1.0, narrow);
         assert_eq!(size, (600.0, 84.0));
         assert_eq!(
             position(Place::BottomRight, narrow, size, None, 1.0),
             (0.0, 192.0)
         );
         assert_eq!(
-            style_size(Space::Logical, Style::KeyGrid, 1.0, narrow),
+            style_size(Space::Logical, Style::KeyGrid, 1.0, 1.0, narrow),
             (600.0, 300.0)
         );
     }
 
     #[test]
     fn a_style_s_window_keeps_to_its_spot() {
-        let dock = style_size(Space::Logical, Style::Dock, 1.0, SCREEN);
+        let dock = style_size(Space::Logical, Style::Dock, 1.0, 1.0, SCREEN);
         assert_eq!(
             position(Place::Bottom, SCREEN, dock, None, 1.0),
             (580.0, 972.0)
         );
-        let ring = style_size(Space::Logical, Style::Ring, 1.0, SCREEN);
+        let ring = style_size(Space::Logical, Style::Ring, 1.0, 1.0, SCREEN);
         assert_eq!(
             position(Place::Pointer, SCREEN, ring, Some((10.0, 10.0)), 1.0),
             (0.0, 0.0)

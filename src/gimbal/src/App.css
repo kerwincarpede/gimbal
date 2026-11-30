@@ -472,7 +472,8 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .tb-ver:hover { color: var(--ink); background: var(--fill); }
 .tb-ver .chan { padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 550; background: var(--fill); color: var(--ink-2); border: 1px solid var(--line); }
 .tb-ver .chan.edge { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-edge); }
-.tb-ver .pip { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 2px; }
+.tb-update { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px 0 8px; border: 1px solid var(--accent-edge); border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; transition: filter var(--d1); }
+.tb-update:hover { filter: brightness(1.06); }
 .tb-right { justify-self: end; display: flex; align-items: center; gap: 8px; min-width: 0; }
 .tb-status { display: inline-flex; align-items: center; gap: 2px; height: 28px; padding: 0 3px 0 4px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--ink-2); font-size: 12.5px; min-width: 0; overflow: hidden; }
 .tb-lead { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 5px; border: 0; border-radius: 11px; background: transparent; transition: background var(--d1); }
@@ -521,11 +522,25 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .toast i.warn { background: var(--warn); }
 .toast i.info { background: var(--ink-3); }
 @keyframes toastIn { from { opacity: 0; transform: translateY(8px); } }
-.update { position: absolute; right: 16px; bottom: 16px; z-index: 45; width: min(380px, calc(100% - 32px)); background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--pop); padding: 14px; display: grid; gap: 12px; animation: toast-in 200ms var(--ease); }
-.up-row { display: flex; gap: 12px; align-items: center; }
-.up-row b { font-size: 14px; }
-.up-row p { margin: 2px 0 0; color: var(--ink-2); font-size: 12.5px; }
-.up-act { display: flex; justify-content: flex-end; gap: 8px; }
+/* Anchored near the top, so changing state never moves its title. */
+.dlg.upd { align-self: start; margin-top: min(12vh, 120px); width: min(480px, 100%); height: auto; max-height: calc(100% - min(12vh, 120px)); }
+.upd-body { padding-top: 0; gap: 14px; }
+.upd-head { display: flex; gap: 12px; align-items: center; }
+.upd-head .spin { width: 18px; height: 18px; margin: 0 4px; color: var(--ink-3); }
+.upd-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 9px; background: var(--fill); color: var(--ink-2); }
+.upd-title { margin: 0; font-size: 15px; font-weight: 600; }
+.upd-lead { margin: 2px 0 0; color: var(--ink-2); font-size: 13px; }
+.upd-none { margin: 0; color: var(--ink-2); font-size: 13px; }
+.upd-changes { display: grid; gap: 12px; max-height: 280px; overflow: auto; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.upd-changes h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; font-size: 12.5px; font-weight: 550; color: var(--ink-2); }
+.upd-changes h3 b { color: var(--ink); font-weight: 600; }
+.upd-changes ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
+.upd-progress { position: relative; height: 8px; border-radius: 4px; background: var(--sunk); overflow: hidden; box-shadow: inset 0 1px 1px var(--key-shade); }
+.upd-progress i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--accent); transition: width var(--d2) var(--ease); }
+.upd-progress i.unknown { animation: upd-slide 1.2s var(--ease) infinite alternate; }
+@keyframes upd-slide { from { left: 0; } to { left: 65%; } }
+.upd-meta { display: flex; justify-content: space-between; margin: -6px 0 0; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.upd-note { margin-right: auto; color: var(--ink-3); font-size: 12px; }
 
 @media (max-width: 760px) {
   .toolbar { grid-template-columns: 1fr auto; padding: 8px 12px 10px; }

@@ -1,6 +1,7 @@
 use serde::Serialize;
 use tauri::Manager;
 
+pub mod appearance;
 pub mod background;
 pub mod leader;
 pub mod runtime;
@@ -63,6 +64,7 @@ pub fn run() {
                 paths.app_config_dir()?,
                 paths.app_data_dir()?,
             ));
+            appearance::start(app.handle());
             runtime::start_watch(app.handle());
             background::start(app.handle());
             leader::start(app.handle());
@@ -73,6 +75,9 @@ pub fn run() {
         .on_window_event(background::on_window_event)
         .invoke_handler(tauri::generate_handler![
             app_info,
+            appearance::text_scale,
+            appearance::set_text_scale,
+            appearance::step_text_scale,
             update::fake_update,
             update::check_update,
             update::install_update,

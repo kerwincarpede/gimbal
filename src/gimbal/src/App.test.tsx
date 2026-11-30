@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import type { UpdateInfo } from "./app/updates";
 import App from "./App";
 import type { LeaderRequest } from "./leader/api";
 import type { Leader, LeaderConfig } from "./leader/types";
@@ -25,15 +26,24 @@ interface Backend {
   firstRun?: boolean;
   update?: string | null;
   leaders?: LeaderConfig;
+  textScale?: number;
+}
+
+function offer(version: string): UpdateInfo {
+  return { current: "0.4.0", version, date: "2026-11-12T09:00:00Z", changes: [{ version, items: ["Choose a text size"] }] };
 }
 
 /** A whole backend: an empty set of workspaces and the given leaders. */
-function backend({ platform = "linux", firstRun = false, update = null, leaders = { leaders: [MAIN, DEV] } }: Backend = {}): CommandCall[] {
+function backend({ platform = "linux", firstRun = false, update = null, leaders = { leaders: [MAIN, DEV] }, textScale = 110 }: Backend = {}): CommandCall[] {
   let revision = 1;
+  let scale = textScale;
   return mockCommands({
     app_info: () => ({ name: "Gimbal", version: "0.4.0" }),
+    text_scale: () => scale,
+    set_text_scale: (args) => (scale = args.scale),
+    step_text_scale: ({ step }) => (scale = step === "reset" ? 110 : Math.max(85, Math.min(130, scale + (step === "bigger" ? 5 : -5)))),
     fake_update: () => null,
-    check_update: () => update,
+    check_update: () => (update ? offer(update) : null),
     update_channel: () => "stable",
     set_update_channel: () => null,
     runtime_request: ({ request }) => {
@@ -201,16 +211,64 @@ describe("App", () => {
     expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("offers the update the startup check found, and Not now closes the prompt", async () => {
+  it("never opens anything for an update a check found, but offers it in the toolbar", async () => {
     backend({ update: "0.5.0" });
     render(<App />);
-    const prompt = await screen.findByRole("dialog", { name: "Gimbal 0.5.0 is ready. Install and restart?" });
-    fireEvent.click(within(prompt).getByRole("button", { name: "Not now" }));
-    expect(screen.queryByRole("dialog", { name: /Install and restart/ })).not.toBeInTheDocument();
+    const chip = await screen.findByRole("button", { name: "Update available: Gimbal 0.5.0" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    fireEvent.click(chip);
+    const dialog = screen.getByRole("dialog", { name: "Updates" });
+    expect(within(dialog).getByText("Gimbal 0.5.0 is available")).toBeInTheDocument();
+    expect(within(dialog).getByRole("region", { name: "Changes in 0.5.0" })).toHaveTextContent("Choose a text size");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Later" }));
+    expect(screen.queryByRole("dialog", { name: "Updates" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Update available: Gimbal 0.5.0" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Updates" }));
-    expect(screen.getByText("Gimbal 0.5.0 is ready")).toBeInTheDocument();
+    expect(screen.getByText("Gimbal 0.5.0 is available")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Install…" }));
+    expect(screen.getByRole("dialog", { name: "Updates" })).toBeInTheDocument();
+  });
+
+  it("opens the Updates dialog for Check now in Settings", async () => {
+    backend({ update: null });
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Updates" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+    const dialog = screen.getByRole("dialog", { name: "Updates" });
+    expect(await within(dialog).findByText("Gimbal is up to date")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "OK" }));
+    expect(screen.queryByRole("dialog", { name: "Updates" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+  });
+
+  it("changes the text size with Ctrl +, - and 0, and Settings follows", async () => {
+    const calls = backend({ platform: "linux" });
+    render(<App />);
+    await ready("Ctrl ,");
+    fireEvent.keyDown(window, { key: "=", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "=", metaKey: true });
+    fireEvent.keyDown(window, { key: "-", ctrlKey: true, altKey: true });
+    await waitFor(() => expect(calls.filter((call) => call.cmd === "step_text_scale")).toHaveLength(1));
+    fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+    await waitFor(() => expect(screen.getByRole("slider", { name: "Text size" })).toHaveValue("115"));
+    fireEvent.keyDown(window, { key: "-", ctrlKey: true });
+    await waitFor(() => expect(screen.getByRole("slider", { name: "Text size" })).toHaveValue("110"));
+    fireEvent.keyDown(window, { key: "0", ctrlKey: true });
+    // A field recording a key press keeps it: the window does not resize.
+    const field = document.createElement("input");
+    document.body.append(field);
+    field.addEventListener("keydown", (event) => event.preventDefault());
+    fireEvent.keyDown(field, { key: "-", ctrlKey: true });
+    field.remove();
+    expect(calls.filter((call) => call.cmd === "step_text_scale").map((call) => call.payload)).toEqual([
+      { step: "bigger" },
+      { step: "smaller" },
+      { step: "reset" },
+    ]);
   });
 
   it("offers nothing when Gimbal is up to date", async () => {
@@ -219,7 +277,8 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Updates" }));
     expect(await screen.findByText("Up to date")).toBeInTheDocument();
-    expect(screen.queryByRole("dialog", { name: /Install and restart/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Updates" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Update available/ })).not.toBeInTheDocument();
   });
 
   it("shows the version and channel in the toolbar, which opens Updates", async () => {

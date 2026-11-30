@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Icon } from "./icons";
 
 interface Props {
@@ -23,6 +23,8 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select
  */
 export default function Dialog({ title, eyebrow, onClose, children, footer, className = "", below, top }: Props) {
   const panel = useRef<HTMLDivElement>(null);
+  // Each dialog's own, since one can open over another.
+  const titleId = useId();
   const close = useRef(onClose);
   useEffect(() => {
     close.current = onClose;
@@ -58,11 +60,11 @@ export default function Dialog({ title, eyebrow, onClose, children, footer, clas
   return (
     <div className={`dlg-layer${top ? " top" : ""}`} onKeyDown={onKeyDown}>
       <div className="dlg-scrim" data-testid="scrim" onClick={() => close.current()} />
-      <div ref={panel} className={`dlg ${className}`.trim()} role="dialog" aria-modal="true" aria-labelledby="dlg-title" tabIndex={-1}>
+      <div ref={panel} className={`dlg ${className}`.trim()} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
         <header className="dlg-head">
           <div>
             {eyebrow && <p className="eyebrow">{eyebrow}</p>}
-            <h2 id="dlg-title">{title}</h2>
+            <h2 id={titleId}>{title}</h2>
           </div>
           <button type="button" className="icon-btn" aria-label="Close" onClick={() => close.current()}>
             <Icon name="x" />

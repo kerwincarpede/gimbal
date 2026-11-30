@@ -5,6 +5,7 @@ import { keyLabel, settingsShortcut } from "./keys";
 import { useHost } from "./platform";
 import { useLeaders } from "../leader/useLeaders";
 import { conflicts, triggerPhrase } from "../leader/triggers";
+import { progressPercent } from "./updates";
 import { channelName, type Updates } from "./useUpdates";
 
 export type View = "workspaces" | "leaders";
@@ -14,9 +15,28 @@ interface Props {
   onView: (view: View) => void;
   onLeader: (leaderId: string) => void;
   onSettings: () => void;
-  updates: Pick<Updates, "version" | "channel" | "available">;
+  updates: Pick<Updates, "version" | "channel" | "available" | "installing" | "openDialog">;
   /** Opens Settings › Updates. */
   onUpdates: () => void;
+}
+
+/** The update on offer, in place of the version: Update available, or how far it has installed. */
+function UpdateChip({ updates }: { updates: Props["updates"] }) {
+  const { available, installing } = updates;
+  if (!available) return null;
+  const percent = installing ? progressPercent(installing) : null;
+  return (
+    <button
+      type="button"
+      className="tb-update"
+      title="Updates"
+      aria-label={installing ? `Installing Gimbal ${available.info.version}` : `Update available: Gimbal ${available.info.version}`}
+      onClick={updates.openDialog}
+    >
+      <Icon name="update" />
+      <span>{installing ? (percent === null ? "Installing…" : `Installing ${Math.round(percent)}%`) : "Update available"}</span>
+    </button>
+  );
 }
 
 /** The mark with the version and channel, the two places, each leader's live key, and Settings. */
@@ -31,18 +51,21 @@ export default function Toolbar({ view, onView, onLeader, onSettings, updates, o
       <div className="tb-left">
         <GimbalMark size={22} />
         <span>Gimbal</span>
-        {updates.version && updates.channel && (
-          <button
-            type="button"
-            className="tb-ver"
-            title="Updates"
-            aria-label={`Gimbal ${updates.version}, ${channelName(updates.channel)} channel${updates.available ? `, ${updates.available.version} is ready` : ""}`}
-            onClick={onUpdates}
-          >
-            <span className="mono">{updates.version}</span>
-            <span className={`chan ${updates.channel}`}>{channelName(updates.channel)}</span>
-            {updates.available && <span className="pip" />}
-          </button>
+        {updates.available ? (
+          <UpdateChip updates={updates} />
+        ) : (
+          updates.version && updates.channel && (
+            <button
+              type="button"
+              className="tb-ver"
+              title="Updates"
+              aria-label={`Gimbal ${updates.version}, ${channelName(updates.channel)} channel`}
+              onClick={onUpdates}
+            >
+              <span className="mono">{updates.version}</span>
+              <span className={`chan ${updates.channel}`}>{channelName(updates.channel)}</span>
+            </button>
+          )
         )}
       </div>
       <Segmented<View>
