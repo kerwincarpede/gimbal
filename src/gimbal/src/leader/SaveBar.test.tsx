@@ -1,9 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it } from "vitest";
 import { ToastProvider } from "../app/toasts";
 import { mockCommands } from "../test/mockCommands";
 import type { LeaderRequest } from "./api";
 import SaveBar from "./SaveBar";
+import SaveStatus from "./SaveStatus";
 import type { Leader, LeaderStatus, LoadedConfig } from "./types";
 import { LeadersContext, useLeaderStore, useLeaders } from "./useLeaders";
 
@@ -34,6 +35,7 @@ function Window() {
     <ToastProvider>
       <LeadersContext.Provider value={store}>
         <Rename />
+        <SaveStatus />
         <SaveBar />
       </LeadersContext.Provider>
     </ToastProvider>
@@ -65,7 +67,11 @@ async function rename(name: string) {
   fireEvent.change(input, { target: { value: name } });
 }
 
-describe("SaveBar", () => {
+const AUTOSAVE = "gimbal.leaderCuts.autosave";
+
+describe("SaveBar with autosave off", () => {
+  beforeEach(() => localStorage.setItem(AUTOSAVE, "off"));
+
   it("stays hidden until an edit, then saves it against the loaded revision", async () => {
     const { requests } = start(() => ({ revision: "rev-2" }));
     await screen.findByDisplayValue("Main");
@@ -129,5 +135,87 @@ describe("SaveBar", () => {
     expect(await screen.findByDisplayValue("Outside")).toBeInTheDocument();
     await waitFor(() => expect(bar()).not.toBeInTheDocument());
     expect(requests().filter(({ kind }) => kind === "load")).toHaveLength(2);
+  });
+});
+
+describe("SaveBar with autosave on", () => {
+  beforeEach(() => localStorage.removeItem(AUTOSAVE));
+
+  const saves = (requests: () => LeaderRequest[]) => requests().filter(({ kind }) => kind === "saveConfig");
+  const pause = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+
+  it("saves once, 600 ms after the last edit, without showing the bar", async () => {
+    const { requests } = start(() => ({ revision: "rev-2" }));
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    await rename("Co");
+    fireEvent.change(screen.getByLabelText("Leader name"), { target: { value: "Code" } });
+    expect(screen.getByText("Saving…")).toBeInTheDocument();
+    expect(bar()).not.toBeInTheDocument();
+    await pause(300);
+    expect(saves(requests)).toHaveLength(0);
+
+    await waitFor(() => expect(saves(requests)).toHaveLength(1), { timeout: 2000 });
+    expect(saves(requests)[0]).toEqual({ kind: "saveConfig", config: { leaders: [leader("Code")] }, basedOn: "rev-1" });
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    expect(screen.queryByText("Leader Cuts saved")).not.toBeInTheDocument();
+    expect(bar()).not.toBeInTheDocument();
+  });
+
+  it("waits while a problem blocks saving and says why", async () => {
+    const { requests } = start(() => ({ revision: "rev-2" }));
+    await rename("");
+    expect(screen.getByRole("status")).toHaveTextContent("Not saved: Name each leader.");
+    await pause(900);
+    expect(saves(requests)).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText("Leader name"), { target: { value: "Code" } });
+    await waitFor(() => expect(saves(requests)).toHaveLength(1), { timeout: 2000 });
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+  });
+
+  it("stops after a failed save until the next edit", async () => {
+    let fail = true;
+    const { requests } = start(() => {
+      if (fail) throw new Error("The disk is full.");
+      return { revision: "rev-2" };
+    });
+    await rename("Code");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Not saved: The disk is full."), { timeout: 2000 });
+    await pause(900);
+    expect(saves(requests)).toHaveLength(1);
+
+    fail = false;
+    fireEvent.change(screen.getByLabelText("Leader name"), { target: { value: "Coder" } });
+    await waitFor(() => expect(saves(requests)).toHaveLength(2), { timeout: 2000 });
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+  });
+
+  it("offers Reload by the status after the file changed outside Gimbal", async () => {
+    const { requests } = start(() => {
+      throw new Error("The configuration changed outside Gimbal.");
+    }, [loaded("Main", "rev-1"), loaded("Outside", "rev-5")]);
+    await rename("Code");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Not saved: The configuration changed outside Gimbal."), { timeout: 2000 });
+    await pause(900);
+    expect(saves(requests)).toHaveLength(1);
+
+    fireEvent.click(within(screen.getByRole("status")).getByRole("button", { name: "Reload" }));
+    expect(await screen.findByDisplayValue("Outside")).toBeInTheDocument();
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+  });
+
+  it("keeps typing done while a save runs, then saves it too", async () => {
+    let finish: (value: { revision: string }) => void = () => {};
+    const { requests } = start(() => new Promise((resolve) => (finish = resolve)));
+    await rename("Code");
+    await waitFor(() => expect(saves(requests)).toHaveLength(1), { timeout: 2000 });
+    fireEvent.change(screen.getByLabelText("Leader name"), { target: { value: "Coder" } });
+    await act(async () => finish({ revision: "rev-2" }));
+    expect(screen.getByLabelText("Leader name")).toHaveValue("Coder");
+
+    await waitFor(() => expect(saves(requests)).toHaveLength(2), { timeout: 2000 });
+    expect(saves(requests)[1]).toEqual({ kind: "saveConfig", config: { leaders: [leader("Coder")] }, basedOn: "rev-2" });
+    await act(async () => finish({ revision: "rev-3" }));
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
   });
 });

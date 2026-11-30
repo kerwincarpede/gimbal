@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HostContext, type Host } from "../app/platform";
 import { ToastProvider } from "../app/toasts";
 import { unavailableTargets } from "../runtime/types";
@@ -121,6 +121,8 @@ const expectLeader = (name: string) => {
   expect(within(inspector()).getByText(name, { selector: ".trig-note b" })).toBeInTheDocument();
 };
 
+beforeEach(() => localStorage.removeItem("gimbal.leaderCuts.autosave"));
+
 describe("LeaderPage", () => {
   it("waits for the leaders to load", () => {
     show({ config: null });
@@ -136,7 +138,7 @@ describe("LeaderPage", () => {
     expect(within(dialog()).getByLabelText("Leader name")).toHaveValue("Leader 1");
     expect(within(dialog()).getByLabelText("Leader name")).toHaveFocus();
     fireEvent.click(within(dialog()).getByRole("button", { name: "Add leader" }));
-    expect(await screen.findByText("Added Leader 1. Save to keep it.")).toBeInTheDocument();
+    expect(await screen.findByText("Added Leader 1.")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expectLeader("Leader 1");
     expect(screen.getByRole("heading", { name: "What should Leader 1 do?" })).toBeInTheDocument();
@@ -146,7 +148,7 @@ describe("LeaderPage", () => {
     expect(workspaces).toHaveTextContent("Make a workspace first, then give each one a key here.");
 
     fireEvent.click(screen.getByRole("button", { name: /^Links/ }));
-    expect(await screen.findByText("Links filled with 3 keys. Change any of them, then save.")).toBeInTheDocument();
+    expect(await screen.findByText("Links filled with 3 keys. Change any of them.")).toBeInTheDocument();
     expect(latest()[0]).toMatchObject({ name: "Links", items: [{ key: "g" }, { key: "c" }, { key: "m" }] });
     expect(within(inspector()).getByRole("button", { name: "Key g. Click, then press a new key." })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: /What should/ })).not.toBeInTheDocument();
@@ -173,7 +175,7 @@ describe("LeaderPage", () => {
 
     // A named leader keeps its name.
     fireEvent.click(screen.getByRole("button", { name: /^Projects/ }));
-    expect(await screen.findByText("Code filled with 1 key. Change any of them, then save.")).toBeInTheDocument();
+    expect(await screen.findByText("Code filled with 1 key. Change any of them.")).toBeInTheDocument();
     expect(latest()[1]).toMatchObject({ name: "Code", items: [{ type: "submenu", key: "p", label: "My project" }] });
     // The first item is selected.
     expect(within(inspector()).getByRole("button", { name: /^Key p/ })).toBeInTheDocument();
@@ -186,7 +188,7 @@ describe("LeaderPage", () => {
   it("fills a workspaces idea from the saved workspaces", async () => {
     const { latest } = show({ config: { leaders: [{ ...main, name: "Leader 2", items: [] }] } });
     fireEvent.click(screen.getByRole("button", { name: /^Workspaces/ }));
-    expect(await screen.findByText("Workspaces filled with 1 key. Change any of them, then save.")).toBeInTheDocument();
+    expect(await screen.findByText("Workspaces filled with 1 key. Change any of them.")).toBeInTheDocument();
     expect(latest()[0]).toMatchObject({ name: "Workspaces", items: [{ type: "workspace", key: "d", profileId: "desk" }] });
   });
 
@@ -353,7 +355,7 @@ describe("LeaderPage", () => {
 
     fireEvent.click(within(inspector()).getByRole("button", { name: "Delete" }));
     fireEvent.click(within(inspector()).getByRole("button", { name: "Delete" }));
-    expect(await screen.findByText("Deleted Chat. Save to keep it deleted.")).toBeInTheDocument();
+    expect(await screen.findByText("Deleted Chat.")).toBeInTheDocument();
     expect(latest()[0].items.map((item) => item.key)).toEqual(["m", "d"]);
     expectLeader("Main");
 
@@ -384,7 +386,7 @@ describe("LeaderPage", () => {
     fireEvent.click(within(screen.getByRole("list", { name: "Leaders" })).getByRole("button", { name: "Edit Apps" }));
     fireEvent.click(within(dialog()).getByRole("button", { name: "Remove leader" }));
     fireEvent.click(within(dialog()).getByRole("button", { name: "Remove" }));
-    expect(await screen.findByText("Removed Apps. Save to keep it removed.")).toBeInTheDocument();
+    expect(await screen.findByText("Removed Apps.")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(latest().map((leader) => leader.id)).toEqual(["code"]);
     expectLeader("Code");
@@ -509,7 +511,7 @@ describe("LeaderPage", () => {
     fireEvent.click(within(dialog()).getByRole("radio", { name: "Tap" }));
     fireEvent.click(within(within(dialog()).getByRole("group", { name: "Or choose a key" })).getByRole("button", { name: "Tab" }));
     fireEvent.click(within(dialog()).getByRole("button", { name: "Add leader" }));
-    expect(await screen.findByText("Added Leader 3. Save to keep it.")).toBeInTheDocument();
+    expect(await screen.findByText("Added Leader 3.")).toBeInTheDocument();
     expect(latest()[2]).toMatchObject({ name: "Leader 3", trigger: { key: "Tab", mode: "tap" } });
   });
 });
@@ -579,4 +581,34 @@ it("opens with the default width and an open Details column when storage fails",
   expect(screen.getByRole("button", { name: "Show details" })).toBeInTheDocument();
   read.mockRestore();
   write.mockRestore();
+});
+
+it("saves changes automatically until the switch is turned off, and remembers it", async () => {
+  show();
+  const autosave = screen.getByRole("switch", { name: "Save changes automatically" });
+  expect(autosave).toHaveAttribute("aria-checked", "true");
+  expect(screen.getByText("Saved")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Add leader" }));
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Add leader" }));
+  expect(await screen.findByText("Added Leader 3.")).toBeInTheDocument();
+  expect(screen.getByText("Saving…")).toBeInTheDocument();
+
+  fireEvent.click(autosave);
+  expect(autosave).toHaveAttribute("aria-checked", "false");
+  expect(localStorage.getItem("gimbal.leaderCuts.autosave")).toBe("off");
+  expect(screen.queryByText("Saving…")).not.toBeInTheDocument();
+  fireEvent.click(rowOf("Leader 3"));
+  fireEvent.click(within(inspector()).getByRole("button", { name: "Edit leader" }));
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Remove leader" }));
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Remove" }));
+  expect(await screen.findByText("Removed Leader 3. Save to keep it removed.")).toBeInTheDocument();
+  cleanup();
+
+  show();
+  expect(screen.getByRole("switch", { name: "Save changes automatically" })).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(screen.getByRole("button", { name: "Add leader" }));
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Add leader" }));
+  expect(await screen.findByText("Added Leader 3. Save to keep it.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("switch", { name: "Save changes automatically" }));
+  expect(localStorage.getItem("gimbal.leaderCuts.autosave")).toBe("on");
 });

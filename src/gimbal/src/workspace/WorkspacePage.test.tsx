@@ -603,6 +603,7 @@ describe("WorkspacePage", () => {
   });
 
   it("shows the Leader Cuts keys and adds one at a free key", async () => {
+    localStorage.setItem("gimbal.leaderCuts.autosave", "off");
     backend();
     const { onShowLeader } = renderPage();
     const cuts = await screen.findByRole("region", { name: "Leader Cuts" });
@@ -620,5 +621,6 @@ describe("WorkspacePage", () => {
     expect(await screen.findByRole("region", { name: "Unsaved changes" })).toHaveTextContent("Unsaved changes to Leader Cuts");
     expect(within(toasts()).getByText("⌃Space then l launches Client work. Save Leader Cuts to keep it.")).toBeInTheDocument();
     expect(within(cuts).getAllByText("launches it")).toHaveLength(2);
+    localStorage.removeItem("gimbal.leaderCuts.autosave");
   });
 });

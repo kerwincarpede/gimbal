@@ -6,7 +6,7 @@ Everything is set up in **Leader Cuts** in the toolbar. The toolbar's **Leaders*
 
 ## The Leader Cuts page
 
-- **Leaders**, top left: one card per leader with its key, name, how it opens and how many items it has, such as "Tap · 14 items" or "Hold 0.3 s · empty". Click a card to switch to that leader; its **Edit** control opens the leader's settings. **Add leader** adds one.
+- **Leaders**, top left: one card per leader with its key, name, how it opens and how many items it has, such as "Tap · 14 items" or "Hold 0.3 s · empty". Click a card to switch to that leader; its **Edit** control opens the leader's settings. **Add leader** adds one. **Save changes automatically**, under the leaders, is on at first; see [Saving](#saving).
   Drag either vertical divider to resize its panel. With a divider focused, use the arrow keys to resize it. Double-click to restore its default width.
 - **Keyboard map**, top right: the current menu level on your keyboard, with its keys where they sit on your desk, engraved as your platform labels them. The keyboard button in the map's header picks the keyboard, and Gimbal remembers it on this computer:
   - On macOS: **MacBook keyboard**, with a short function row ending in Touch ID and half-height arrows; **Magic Keyboard**, with the function row, `F13`–`F15`, the navigation keys and arrows; or **Magic Keyboard with Numeric Keypad**, which adds the numpad, with `clear` `=` `/` `*` across the top and `F16`–`F19` above it.
@@ -23,11 +23,13 @@ The tree, the map and the details column always show the same selection.
 
 ### Saving
 
-Leader Cuts changes stay unsaved until you save them. A save bar slides up with **Discard** and **Save**, and says what blocks saving, such as two leaders on one key or a menu item without a label. If the configuration changes outside Gimbal while you have changes, saving is blocked and the bar offers **Reload**.
+Leader Cuts saves each change on its own, 0.6 s after your last edit, including keys added from **Workspaces**. Beside the map's title it says **Saving…**, then **Saved**. When something blocks saving, such as two leaders on one key or a menu item without a label, it says **Not saved** and why, and waits until you fix it. If a save fails, it tries again after your next change. If the configuration changes outside Gimbal while you have changes, saving stops and the status offers **Reload**.
+
+To save by hand instead, turn off **Save changes automatically** under the leaders. Gimbal remembers the choice on this computer. With it off, changes stay unsaved until you save them: a save bar slides up with **Discard** and **Save**, and says what blocks saving. If the configuration changes outside Gimbal while you have changes, saving is blocked and the bar offers **Reload**.
 
 ## A leader's settings
 
-A leader's settings open in a dialogue from **Add leader**, a row's **Edit** control, **Edit leader** in the inspector, or **How it opens** in the tree. **Add leader** or **Done** puts your changes into Leader Cuts' unsaved changes, and **Save** keeps them. **Cancel**, `Esc`, the close button or a click outside the dialogue changes nothing.
+A leader's settings open in a dialogue from **Add leader**, a row's **Edit** control, **Edit leader** in the inspector, or **How it opens** in the tree. **Add leader** or **Done** puts your changes into Leader Cuts, which saves them on its own, or keeps them for **Save** when **Save changes automatically** is off. **Cancel**, `Esc`, the close button or a click outside the dialogue changes nothing.
 
 - **Leader name**. A leader needs one before you can add it.
 - **The key:** click the large keycap (or **Change key**) and press the key you want; `Esc` stops recording without changing it or closing the dialogue. While recording, `Tab` is recorded like any other key; otherwise it moves between controls as usual. Recording pauses every leader until you finish, and closing the dialogue ends it.
@@ -47,7 +49,7 @@ Gimbal refuses two leaders on the same key (including different spellings of the
 A new or empty leader asks **What should it do?** with cards that fill a starter menu in one click:
 
 - **Workspaces:** one key per workspace that launches it, such as `c` for Client work, and `Shift` with the same key (`C`) to rearrange the workspaces that have a layout. A leader still called "Leader 2" is renamed after the card.
-- **Projects:** a menu for one project with keys to open its folder, open it in an editor and start its dev server. Fill in the folder, the app and the command, then save.
+- **Projects:** a menu for one project with keys to open its folder, open it in an editor and start its dev server. Fill in the folder, the app and the command.
 - **Links:** a few web bookmarks, and a `raycast://` link on macOS.
 
 ## Menu items

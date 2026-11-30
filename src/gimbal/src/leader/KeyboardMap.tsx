@@ -6,6 +6,7 @@ import GimbalMark from "../app/GimbalMark";
 import type { Platform } from "../runtime/types";
 import { KINDS, KIND_ICONS, duplicateKeys, kindOf, labelOf, type Kind } from "./keymap";
 import KeyboardPicker from "./KeyboardPicker";
+import SaveStatus from "./SaveStatus";
 import { keyboardBoard, triggerCode, type Slot } from "./layout";
 import { isNamedKey, keyCap, keySpoken, keyText } from "./menuKeys";
 import { breadcrumbs, itemsAt } from "./navigation";
@@ -59,7 +60,7 @@ function sized(slot: Slot | undefined, cap: string): string {
   return `${slot.w > 1.5 ? " wide" : ""}${slot.h < 1 ? " short" : ""}${tight(cap, slot.w)}`;
 }
 
-/** The keyboard map for the current menu level, with its menu path as crumbs, a filter tag for each kind and a keyboard picker. */
+/** The keyboard map for the current menu level, with its menu path as crumbs and the autosave status, a filter tag for each kind and a keyboard picker. */
 
 export default function KeyboardMap({ leader, leaders, path, selectedKey, adding, direction, onPath, onSelect, onOpen, onFree, onAdd, onLeader, hyper = false }: Props) {
   const { platform } = useHost();
@@ -206,6 +207,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
               </span>
             ))}
           </nav>
+          <SaveStatus />
         </div>
         <div className="map-tools">
           <div className="kind-tags" role="group" aria-label="Show only">

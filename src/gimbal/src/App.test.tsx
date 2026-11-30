@@ -129,6 +129,7 @@ describe("App", () => {
   });
 
   it("marks the window while Leader Cuts has unsaved changes", async () => {
+    localStorage.setItem("gimbal.leaderCuts.autosave", "off");
     backend();
     const { container } = render(<App />);
     fireEvent.click(within(sections()).getByRole("button", { name: "Leader Cuts" }));
@@ -136,6 +137,7 @@ describe("App", () => {
     fireEvent.click(within(screen.getByRole("dialog", { name: "Add leader" })).getByRole("button", { name: "Add leader" }));
     expect(container.querySelector(".app")).toHaveClass("dirty");
     expect(screen.getByRole("region", { name: "Unsaved changes" })).toHaveAttribute("aria-hidden", "false");
+    localStorage.removeItem("gimbal.leaderCuts.autosave");
   });
 
   it("opens Settings from the gear and closes it", async () => {

@@ -1,36 +1,45 @@
-import { useHost } from "../app/platform";
+import { useEffect } from "react";
 import { useToast } from "../app/toast";
-import { useWorkspaces } from "../workspace/useWorkspaces";
-import { leadersProblem } from "./triggers";
+import { AUTOSAVE_DELAY_MS, useAutosave, useSaveBlock } from "./useAutosave";
 import { useLeaders } from "./useLeaders";
 
 /**
- * Leader Cuts edits stay explicit-save. The bar slides up while there are
- * edits, says what blocks saving, and offers Reload after an outside edit.
+ * Saves Leader Cuts. With Save changes automatically on, each change saves
+ * {@link AUTOSAVE_DELAY_MS} after the last edit, waiting while something
+ * blocks it, and the status by the map title says how it went. With it off,
+ * the bar slides up while there are edits, says what blocks saving, and
+ * offers Reload after an outside edit.
  */
 export default function SaveBar() {
-  const { platform } = useHost();
-  const { profiles } = useWorkspaces();
   const { config, dirty, saving, changedOutside, error, save, discard, reload } = useLeaders();
+  const [autosave] = useAutosave();
+  const { problem, reason } = useSaveBlock();
   const toast = useToast();
-  const problem = config ? leadersProblem(config.leaders, platform, profiles) : null;
-  const why = changedOutside
-    ? "The configuration changed outside Gimbal. Reload to get the latest, then make your changes again."
-    : error ?? problem ?? "Your Leader Cuts changes are not saved yet.";
+  const blocked = !!reason;
+
+  useEffect(() => {
+    if (!autosave || !dirty || saving || blocked) return;
+    const timer = setTimeout(() => void save(), AUTOSAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+    // `config` restarts the wait on every edit.
+  }, [autosave, dirty, saving, blocked, config, save]);
+
+  const show = dirty && !autosave;
+  const why = reason ?? "Your Leader Cuts changes are not saved yet.";
   return (
-    <div className={`savebar${dirty ? " show" : ""}`} aria-hidden={!dirty} role="region" aria-label="Unsaved changes">
-      <span className={`live${problem || changedOutside || error ? " warn" : ""}`} />
+    <div className={`savebar${show ? " show" : ""}`} aria-hidden={!show} role="region" aria-label="Unsaved changes">
+      <span className={`live${blocked ? " warn" : ""}`} />
       <p>Unsaved changes to Leader Cuts</p>
-      <small title={why} role={dirty && (problem || changedOutside || error) ? "alert" : undefined}>{why}</small>
+      <small title={why} role={show && blocked ? "alert" : undefined}>{why}</small>
       {changedOutside ? (
-        <button type="button" className="btn signal sm" tabIndex={dirty ? 0 : -1} onClick={reload}>Reload</button>
+        <button type="button" className="btn signal sm" tabIndex={show ? 0 : -1} onClick={reload}>Reload</button>
       ) : (
         <>
-          <button type="button" className="btn ghost sm" tabIndex={dirty ? 0 : -1} disabled={saving} onClick={discard}>Discard</button>
+          <button type="button" className="btn ghost sm" tabIndex={show ? 0 : -1} disabled={saving} onClick={discard}>Discard</button>
           <button
             type="button"
             className="btn signal sm"
-            tabIndex={dirty ? 0 : -1}
+            tabIndex={show ? 0 : -1}
             disabled={saving || !!problem}
             onClick={() => void save().then((ok) => ok && toast("Leader Cuts saved"))}
           >

@@ -7,6 +7,7 @@ import { useToast } from "../app/toast";
 import { itemsAt } from "../leader/navigation";
 import { replaceAt } from "../leader/tree";
 import { menusOf, suggestKey, workspacePaths } from "../leader/triggers";
+import { useAutosave } from "../leader/useAutosave";
 import { useLeaders } from "../leader/useLeaders";
 import { useWorkspaces } from "./useWorkspaces";
 import type { LeaderFocus } from "../leader/LeaderPage";
@@ -171,6 +172,7 @@ interface CutsProps {
 export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
   const { platform, wayland } = useHost();
   const { config, edit } = useLeaders();
+  const [autosave] = useAutosave();
   const toast = useToast();
   const [giving, setGiving] = useState(false);
   const [leaderId, setLeaderId] = useState<string | null>(null);
@@ -190,7 +192,7 @@ export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
     const item = { type: "workspace" as const, key, label: `${mode === "restore" ? "Rearrange" : "Launch"} ${profile.name}`, profileId: profile.id, mode };
     edit({ leaders: leaders.map((l) => (l.id === leader.id ? { ...l, items: replaceAt(l.items, path, [...level, item]) } : l)) });
     setGiving(false);
-    toast(`${keyLabel(leader.trigger.key, platform)} then ${[...path, key].map((k) => keyText(k, platform)).join(" ")} ${mode === "restore" ? "rearranges" : "launches"} ${profile.name}. Save Leader Cuts to keep it.`, "info");
+    toast(`${keyLabel(leader.trigger.key, platform)} then ${[...path, key].map((k) => keyText(k, platform)).join(" ")} ${mode === "restore" ? "rearranges" : "launches"} ${profile.name}.${autosave ? "" : " Save Leader Cuts to keep it."}`, "info");
   };
 
   return (

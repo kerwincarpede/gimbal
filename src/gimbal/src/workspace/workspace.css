@@ -35,7 +35,7 @@
 .lp-foot .i { width: 12px; height: 12px; vertical-align: -1px; }
 
 .insp-pane { overflow: auto; padding: 22px 28px 110px; }
-.app.dirty .insp-pane, .app.dirty .list-pane { padding-bottom: 120px; }
+.app.dirty:has(.savebar.show) .insp-pane, .app.dirty:has(.savebar.show) .list-pane { padding-bottom: 120px; }
 .wi { max-width: 740px; margin: 0 auto; display: grid; gap: 14px; }
 .wi.arrive { animation: arrive 900ms var(--ease); }
 @keyframes arrive { 0% { opacity: 0; transform: translateY(10px); } 35% { opacity: 1; transform: none; } }

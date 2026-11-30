@@ -33,8 +33,8 @@ export interface Leaders {
 }
 
 /**
- * The leaders and their menus. Edits stay a draft until Save, as the save
- * bar shows; an edit made outside Gimbal blocks saving until Reload.
+ * The leaders and their menus. Edits stay a draft until saved, by autosave
+ * or the save bar; an edit made outside Gimbal blocks saving until Reload.
  */
 export function useLeaderStore(): Leaders {
   const [saved, setSaved] = useState<LeaderConfig | null>(null);
@@ -126,7 +126,8 @@ export function useLeaderStore(): Leaders {
       const result = await leader({ kind: "saveConfig", config: target, basedOn: revision.current });
       revision.current = result.revision;
       setSaved(target);
-      setConfig(target);
+      // Keep edits made while the save ran, as autosave does while you type.
+      setConfig((current) => (current === config ? target : current));
       setError(null);
       setChangedOutside(false);
       return true;

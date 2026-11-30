@@ -31,7 +31,7 @@ The inspector is where you change a workspace. Changes save as you go, and the l
   - **Skipped here**: the item has nothing set up for this platform.
 - **Also on…** shows the item's name and its target on each platform. Items are set up for this computer only until you add the others.
 - **Windows:** a thumbnail of each display setup. **Update from what's open** saves where this workspace's windows are right now into the setup for your connected displays. **Adjust…** opens the arrange canvas. With no layout yet, **Capture from what's open** and **Arrange by hand…** start one.
-- **Leader Cuts:** the keys that launch or rearrange this workspace. **Add to Leader Cuts** picks a leader and menu, then a free key on a small keyboard; it suggests the first free letter of the name. The new key is unsaved until you choose **Save** in the save bar.
+- **Leader Cuts:** the keys that launch or rearrange this workspace. **Add to Leader Cuts** picks a leader and menu, then a free key on a small keyboard; it suggests the first free letter of the name. Leader Cuts saves the new key on its own, or, with [**Save changes automatically**](leader-keys.md#saving) off, when you choose **Save** in the save bar.
 - **Activity:** the last few launches and rearranges, such as "Today 09:12 · 4 of 4 opened". Activity is kept in Gimbal's app data folder on this computer, never in the configuration folder, and is never sent anywhere.
 
 ## What each thing opens
