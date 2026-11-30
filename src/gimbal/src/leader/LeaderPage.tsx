@@ -43,6 +43,9 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const toast = useToast();
   const [autosave, setAutosave] = useAutosave();
   const [band, setBand] = useBand();
+  // The map's band as shown: what the user set, no taller than the map can fill.
+  const [cap, setCap] = useState<number | null>(null);
+  const shown = cap === null ? band : Math.min(band, cap);
   const leaders = config?.leaders ?? [];
   const [leaderId, setLeaderId] = useState<string | null>(focus?.leaderId ?? null);
   const [selected, setSelected] = useState<string[] | "root">(focus?.keys ?? "root");
@@ -188,7 +191,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const target = selectedItem?.type === "submenu" ? selectedItem.label : level.length && leader ? labelOf(itemAt(leader.items, level) as MenuItem) : null;
 
   return (
-    <div className="lc" style={{ "--band": band } as CSSProperties}>
+    <div className="lc" style={{ "--band": shown } as CSSProperties}>
       <PanelRow panel="leaders" first={
         <aside className="lc-left" aria-label="Leaders">
           <div className="lp-head"><h1>Leader Cuts</h1></div>
@@ -251,7 +254,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
           )}
         </section>
       } />
-      {leader && <BandSplit band={band} onBand={setBand} />}
+      {leader && <BandSplit band={shown} onBand={setBand} onCap={setCap} />}
       {leader && (
         <PanelRow panel="inspector" first={
           <section className="lc-tree" aria-label="Menu tree">

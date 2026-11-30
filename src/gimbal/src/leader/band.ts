@@ -25,17 +25,6 @@ export function useBand(): [number, (next: number) => void] {
 export const MAP_CHROME = 215;
 
 /**
- * Whether the keys are smaller than the band's height allows, so the band
- * has room to spare: the map's width, or the largest key size, holds them.
- * `key` is a key's size, `room` the band's height and `chrome` what it holds
- * besides the keys, in pixels.
- */
-export function hasSlack(key: number, room: number, rows: number, chrome = MAP_CHROME): boolean {
-  if (!(key > 0 && room > 0 && rows > 0)) return false;
-  return key < (room - chrome) / (rows + 0.75) - 1;
-}
-
-/**
  * What the map's column holds besides the keys, from its measured height,
  * so the keys can be sized to leave room for all of it.
  */
@@ -44,13 +33,16 @@ export function measuredChrome(column: number, key: number, rows: number): numbe
 }
 
 /**
- * The band, no taller than its content needs: once the keys are as large as
- * the map's width allows, a taller band would only add empty room, and the
- * splitter would move without anything on the page moving. `natural` and
- * `page` are heights in pixels; without them the band is kept as it is.
+ * The largest band the map can fill, as a share of a page `page` pixels
+ * tall: past it, the map's width already holds the keys at `key` pixels,
+ * so more height would only add empty room. Null without a page.
  */
-export function fitBand(band: number, natural: number, page: number): number {
-  if (!(natural > 0 && page > 0)) return band;
-  const most = Math.ceil((natural / page) * 100) / 100;
-  return band > most ? clampBand(most) : band;
+export function bandCap(key: number, rows: number, chrome: number, page: number): number | null {
+  if (!(key > 0 && rows > 0 && page > 0)) return null;
+  return clampBand(Math.ceil(((chrome + key * (rows + 0.75)) / page) * 100) / 100);
+}
+
+/** The key size the map's width allows: `width` pixels for `cols` keys, between 38px and 76px. */
+export function widthKey(width: number, cols: number): number {
+  return Math.min(76, Math.max(38, (width - 38) / cols));
 }
