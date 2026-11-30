@@ -551,12 +551,16 @@ it("folds the Details column to a rail and remembers it", () => {
   expect(screen.queryByRole("complementary", { name: "Inspector" })).toBeNull();
   expect(screen.queryByRole("separator", { name: "Resize inspector" })).toBeNull();
   expect(localStorage.getItem("gimbal.leaderCuts.inspectorFolded")).toBe("true");
+  expect(screen.getByRole("button", { name: "Show details" })).toHaveFocus();
   cleanup();
 
   show();
   const rail = screen.getByRole("button", { name: "Show details" });
   expect(rail).toHaveAttribute("aria-expanded", "false");
+  // Opening Leader Cuts with the column folded leaves focus where it was.
+  expect(rail).not.toHaveFocus();
   fireEvent.click(rail);
+  expect(screen.getByRole("button", { name: "Hide details" })).toHaveFocus();
   expect(screen.getByRole("complementary", { name: "Inspector" })).toBeInTheDocument();
   expect(screen.getByRole("separator", { name: "Resize inspector" })).toBeInTheDocument();
   expect(localStorage.getItem("gimbal.leaderCuts.inspectorFolded")).toBe("false");

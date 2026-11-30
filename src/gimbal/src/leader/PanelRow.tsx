@@ -38,6 +38,19 @@ export default function PanelRow({ panel, first, second }: {
     return Number.isFinite(stored) && stored >= min && stored <= max ? stored : initial;
   });
   const [folded, setFolded] = useState(() => !!fold && remembered(foldKey) === "true");
+  // Folding swaps the Hide button for the rail and back, so focus follows the
+  // control that takes its place, but only after the user has folded.
+  const toggled = useRef(false);
+  const foldButton = useRef<HTMLButtonElement>(null);
+  const rail = useRef<HTMLButtonElement>(null);
+  const toggle = (next: boolean) => {
+    toggled.current = true;
+    setFolded(next);
+  };
+  useEffect(() => {
+    if (!toggled.current) return;
+    (folded ? rail : foldButton).current?.focus();
+  }, [folded]);
   const container = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; width: number; id: number } | null>(null);
   const [room, setRoom] = useState(window.innerWidth);
@@ -60,7 +73,7 @@ export default function PanelRow({ panel, first, second }: {
     return (
       <div className={`${row} folded`} ref={container}>
         {first}
-        <button type="button" className="lc-rail" aria-expanded={false} aria-label={`Show ${fold.toLowerCase()}`} title={`Show ${fold.toLowerCase()}`} onClick={() => setFolded(false)}>
+        <button ref={rail} type="button" className="lc-rail" aria-expanded={false} aria-label={`Show ${fold.toLowerCase()}`} title={`Show ${fold.toLowerCase()}`} onClick={() => toggle(false)}>
           <Icon name="back" />
           <span>{fold}</span>
         </button>
@@ -102,7 +115,7 @@ export default function PanelRow({ panel, first, second }: {
         <div className="lc-col">
           <div className="lc-col-head">
             <span>{fold}</span>
-            <button type="button" className="icon-btn lc-fold" aria-expanded={true} aria-label={`Hide ${fold.toLowerCase()}`} title={`Hide ${fold.toLowerCase()}`} onClick={() => setFolded(true)}>
+            <button ref={foldButton} type="button" className="icon-btn lc-fold" aria-expanded={true} aria-label={`Hide ${fold.toLowerCase()}`} title={`Hide ${fold.toLowerCase()}`} onClick={() => toggle(true)}>
               <Icon name="chev" />
             </button>
           </div>

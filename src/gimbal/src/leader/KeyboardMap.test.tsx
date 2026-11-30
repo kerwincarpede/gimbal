@@ -209,7 +209,7 @@ describe("KeyboardMap", () => {
     expect(caps).toHaveClass("na");
     expect(within(keys).getByRole("button", { name: "Fn, not used in menus" })).toHaveTextContent("fn");
     expect(within(keys).getByRole("button", { name: "G, free" })).toHaveClass("free");
-    expect(screen.getByLabelText("Colours")).toHaveTextContent("Kept");
+    expect(screen.getByText(/Striped keys are kept for every menu/)).toBeInTheDocument();
   });
 
   it("writes each platform's legends", () => {
