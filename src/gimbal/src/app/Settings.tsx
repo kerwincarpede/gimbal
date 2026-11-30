@@ -263,7 +263,7 @@ function Configuration() {
         <div className="set-row">
           <div>
             <b>Import and export</b>
-            <p>Importing never trusts commands. You review and trust each one yourself.</p>
+            <p>Importing replaces your whole configuration, including its commands.</p>
           </div>
           <div className="row">
             <button type="button" className="btn sm" disabled={dirty || !revision} onClick={() => revision && runtime({ kind: "import", basedOn: revision }).then((next) => replaced(next, "Configuration imported")).catch(fail)}>

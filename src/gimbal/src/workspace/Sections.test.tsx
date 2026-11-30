@@ -137,8 +137,7 @@ describe("WindowsSection", () => {
     expect(onAdjust).toHaveBeenCalled();
   });
 
-  it("uses a compositor command on Wayland", async () => {
-    mockCommands({ runtime_request: () => true });
+  it("uses a compositor command on Wayland", () => {
     const wayland: Host = { platform: "linux", wayland: true };
     const onAdjust = vi.fn();
     const { unmount } = render(wrap(<WindowsSection profile={{ ...work, waylandCommand: null }} displays={null} onAdjust={onAdjust} />, { host: wayland }));
@@ -150,7 +149,7 @@ describe("WindowsSection", () => {
 
     render(wrap(<WindowsSection profile={{ ...work, waylandCommand: newShellCommand("niri msg action focus") }} displays={null} onAdjust={onAdjust} />, { host: wayland }));
     expect(screen.getByText("niri msg action focus")).toBeInTheDocument();
-    expect(await screen.findByRole("switch", { name: "Trust this command" })).toBeChecked();
+    expect(screen.queryByRole("switch", { name: "Trust this command" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Change command…" }));
     expect(onAdjust).toHaveBeenCalledTimes(2);
   });

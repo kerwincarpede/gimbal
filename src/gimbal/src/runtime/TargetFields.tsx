@@ -1,7 +1,6 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { Icon } from "../app/icons";
 import { fileManager, hereName } from "../app/platform";
-import { Switch } from "../app/controls";
 import { APP_ID_HELP, initials, manualAppId, tileTone, useInstalledApps } from "../workspace/apps";
 import { sameAppIdentity } from "../workspace/layouts";
 import { appIdText } from "../workspace/profile";
@@ -24,43 +23,6 @@ export function AppTile({ name, size = 28 }: { name: string; size?: number }) {
     <span className={`tile t${tileTone(name)}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.44) }} aria-hidden="true">
       {initials(name)}
     </span>
-  );
-}
-
-/** "Not trusted yet" or "Trusted", with the switch that changes it. */
-export function TrustRow({ command, onTrusted, plain }: { command: CommandSpec; onTrusted?: (trusted: boolean) => void; plain?: boolean }) {
-  const [trusted, setTrusted] = useState(false);
-  useEffect(() => {
-    let current = true;
-    runtime({ kind: "isTrusted", command })
-      .then((next) => {
-        if (!current) return;
-        setTrusted(next);
-        onTrusted?.(next);
-      })
-      .catch(() => current && setTrusted(false));
-    return () => {
-      current = false;
-    };
-    // The callback is a notification only; the command decides when to ask.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [command]);
-  const toggle = (next: boolean) => {
-    runtime({ kind: "setTrust", command, trusted: next })
-      .then((now) => {
-        setTrusted(now);
-        onTrusted?.(now);
-      })
-      .catch(() => setTrusted(false));
-  };
-  return (
-    <div className={`trust${trusted ? " on" : ""}${plain ? " plain" : ""}`}>
-      <Icon name="shield" />
-      <p>
-        {trusted ? <><b>Trusted.</b> Gimbal runs this exactly as written. Editing it turns trust off.</> : <><b>Not trusted yet.</b> Gimbal only runs commands you trust. Editing a command turns trust off again.</>}
-      </p>
-      <Switch label="Trust this command" checked={trusted} onChange={toggle} />
-    </div>
   );
 }
 
@@ -249,7 +211,7 @@ export function TargetFields({ target, platform, here, onChange, typeChoice = tr
   );
 }
 
-/** The script, its folder and trust, with the limits under an advanced disclosure. */
+/** The script and its folder, with the limits under an advanced disclosure. */
 export function CommandFields({ command, onChange }: { command: CommandSpec; onChange: (command: CommandSpec) => void }) {
   const ids = useId();
   const envText = command.env.map((v) => `${v.name}=${v.value}`).join("\n");
@@ -300,7 +262,6 @@ export function CommandFields({ command, onChange }: { command: CommandSpec; onC
           {command.mode === "argv" && <p className="faint small wide">This command runs a program with its arguments, without a shell.</p>}
         </div>
       </details>
-      <div className="wide"><TrustRow command={command} plain /></div>
     </>
   );
 }

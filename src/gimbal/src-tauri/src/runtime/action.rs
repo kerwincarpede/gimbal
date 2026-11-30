@@ -90,9 +90,6 @@ pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 
 /// A shell or argv command with its working folder, environment and bounds.
 ///
-/// Trust is not part of the command: it is recorded separately by the
-/// [`super::trust`] store, so an imported file cannot claim it.
-///
 /// Mirrored by `CommandSpec` in `src/runtime/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -266,13 +263,6 @@ impl CommandSpec {
         }
         Ok(())
     }
-
-    /// A stable fingerprint of everything that decides what the command does,
-    /// so trust given to one command never carries over to an edited one.
-    pub fn fingerprint(&self) -> String {
-        let canonical = serde_json::to_string(self).unwrap_or_default();
-        format!("{:016x}", fnv1a(canonical.as_bytes()))
-    }
 }
 
 /// FNV-1a: stable across Rust versions, unlike `DefaultHasher`.
@@ -369,15 +359,6 @@ mod tests {
         });
         assert!(env.validate(Platform::Linux).is_err());
         assert!(command("ls").validate(Platform::Linux).is_ok());
-    }
-
-    #[test]
-    fn editing_a_command_changes_its_fingerprint() {
-        assert_eq!(command("ls").fingerprint(), command("ls").fingerprint());
-        assert_ne!(command("ls").fingerprint(), command("rm").fingerprint());
-        let mut cwd = command("ls");
-        cwd.cwd = Some("/tmp".into());
-        assert_ne!(cwd.fingerprint(), command("ls").fingerprint());
     }
 
     #[test]

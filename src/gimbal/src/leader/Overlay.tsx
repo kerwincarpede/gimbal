@@ -79,7 +79,7 @@ export default function Overlay({ leader, platform, revision, initialPath }: Pro
     setFeedback(`Opening ${label}`);
     const send = () => {
       reset();
-      // A refusal (untrusted, unavailable) comes back while the overlay is still open.
+      // A refusal (such as an unavailable action) comes back while the overlay is still open.
       request(revision ? { kind: "run", leaderId: leader.id, keys, revision } : { kind: "run", leaderId: leader.id, keys })
         .catch((error: unknown) => setFeedback(String(error)));
     };

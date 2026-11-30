@@ -125,7 +125,6 @@ function backend(options: Options = {}) {
       throw new Error(`Unexpected ${request.kind}`);
     },
     runtime_request: ({ request }) => {
-      if (request.kind === "isTrusted") return false;
       if (request.kind === "pickFolder") return "/Users/me/Projects";
       throw new Error(`Unexpected ${request.kind}`);
     },

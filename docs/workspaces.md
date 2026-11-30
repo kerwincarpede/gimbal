@@ -28,7 +28,6 @@ The inspector is where you change a workspace. Changes save as you go, and the l
 - **What opens:** each row shows its name, what it opens and whether it is ready on this computer:
   - **Ready**.
   - **Not installed on this Mac** (or this PC, or this computer): the app ID doesn't resolve here. **Choose another app** swaps it in place; Gimbal skips it when you launch.
-  - **Not trusted yet**: a command you haven't trusted. Switch on **Trust this command** on the row.
   - **Skipped here**: the item has nothing set up for this platform.
 - **Also on…** shows the item's name and its target on each platform. Items are set up for this computer only until you add the others.
 - **Windows:** a thumbnail of each display setup. **Update from what's open** saves where this workspace's windows are right now into the setup for your connected displays. **Adjust…** opens the arrange canvas. With no layout yet, **Capture from what's open** and **Arrange by hand…** start one.
@@ -44,7 +43,7 @@ The inspector is where you change a workspace. Changes save as you go, and the l
 | **Website** | A full address, such as `https://example.com`. Gimbal hands it to your browser, or to the app that owns it, such as `raycast://` links with their arguments unchanged. |
 | **Command** | A shell script, with an optional folder to run it in. Under **Advanced**, how long it may run (up to an hour), how much output to keep (up to 1 MB) and its environment. |
 
-Commands run only after you switch on **Trust this command**. Gimbal checks the exact command against the trust store in its app data folder just before it runs, so editing a command, or importing one, needs trust again.
+Commands run exactly as written whenever you launch the workspace or press their key. Importing a configuration never runs anything by itself.
 
 Workspaces live in the configuration folder shown in **Settings → Configuration**. They are included when you change the folder, import or export, or open the last good copy. A workspace that can't be read is marked in the list so you can fix or delete it; the others keep working.
 
@@ -72,6 +71,6 @@ Each workspace can store one display setup per set of displays, per platform, su
 | **Windows** | Per-monitor DPI-aware Win32 work areas (`EnumDisplayMonitors`) and non-activating `SetWindowPos` aligned to DWM visible frame bounds. | Minimised, maximised or elevated (administrator) windows can't be moved and are reported one by one. |
 | **macOS** | AppKit `NSScreen.visibleFrame` work areas and Accessibility (`AXUIElement`) placement. | Needs **Accessibility** in **System Settings → Privacy & Security**; **Settings → Permissions** opens it. Full-screen, minimised or non-resizable windows are reported one by one. |
 | **Linux (X11)** | RandR output work areas intersected with `_NET_WORKAREA`, and EWMH `_NET_MOVERESIZE_WINDOW` placement. | Needs a local X11 session and an EWMH window manager. Full-screen, minimised or maximised windows are reported one by one. |
-| **Linux (Wayland)** | Wayland doesn't let apps move other apps' windows, and Gimbal never falls back to XWayland. | The **Windows** section becomes a **Wayland compositor command** (for example `swaymsg` or `hyprctl`) with its own trust switch. Gimbal runs it after opening everything and reports that positions can't be checked. |
+| **Linux (Wayland)** | Wayland doesn't let apps move other apps' windows, and Gimbal never falls back to XWayland. | The **Windows** section becomes a **Wayland compositor command** (for example `swaymsg` or `hyprctl`). Gimbal runs it after opening everything and reports that positions can't be checked. |
 
 Gimbal works in the current desktop session only. It does not switch virtual desktops or Spaces, integrate with AeroSpace or SketchyBar, or manage browser tab groups.

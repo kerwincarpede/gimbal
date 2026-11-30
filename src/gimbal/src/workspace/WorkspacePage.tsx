@@ -37,13 +37,12 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
   const [creating, setCreating] = useState<Start | null>(initialStart);
   const [adjusting, setAdjusting] = useState(false);
   const [displays, setDisplays] = useState<Displays | null>(null);
-  const [trustVersion, setTrustVersion] = useState(0);
   const [open, setOpen] = useState<OpenWindows | null>(null);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const [hiddenRun, setHiddenRun] = useState<number | null>(null);
   const allItems = useMemo(() => profiles.flatMap((profile) => profile.items), [profiles]);
-  const checks = useHealthChecks(allItems, platform, trustVersion);
-  const health = useCallback((item: Profile["items"][number]) => healthOf(item, platform, checks.installed, checks.trusted), [platform, checks]);
+  const checks = useHealthChecks(allItems, platform);
+  const health = useCallback((item: Profile["items"][number]) => healthOf(item, platform, checks.installed), [platform, checks]);
 
   useEffect(() => {
     const read = () => workspace({ kind: "displays" }).then(setDisplays).catch(() => {});
@@ -223,7 +222,6 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
                 toast(`Deleted ${current.name}`, "info");
               }}
               onAdjust={() => setAdjusting(true)}
-              onTrust={() => setTrustVersion((n) => n + 1)}
               onShowLeader={onShowLeader}
             />
             {activation.error && <p className="msg bad" role="alert">{activation.error}</p>}

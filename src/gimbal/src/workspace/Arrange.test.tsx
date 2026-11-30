@@ -235,7 +235,7 @@ describe("Arrange", () => {
 
     fireEvent.change(screen.getByLabelText("Command"), { target: { value: "  " } });
     expect(lastProfile(onChange).waylandCommand).toBeNull();
-    expect(calls[0].payload).toEqual({ request: { kind: "isTrusted", command: newShellCommand() } });
+    expect(calls).toEqual([]);
   });
 
   it("keeps a Wayland command in program and arguments form", async () => {

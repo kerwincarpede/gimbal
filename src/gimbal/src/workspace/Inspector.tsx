@@ -37,7 +37,6 @@ interface Props {
   onDuplicate: () => void;
   onDelete: () => void;
   onAdjust: () => void;
-  onTrust: () => void;
   onShowLeader: (focus: LeaderFocus) => void;
 }
 
@@ -201,7 +200,6 @@ export default function Inspector(props: Props) {
         <Items
           items={profile.items}
           health={props.health}
-          onTrust={props.onTrust}
           onChange={(items, options) => props.onChange({ ...profile, items }, options)}
           onRemove={(item) => {
             props.onChange({ ...profile, items: profile.items.filter(({ id }) => id !== item.id), layouts: pruneLayoutsForRemovedItem(profile.layouts ?? [], item.id) });

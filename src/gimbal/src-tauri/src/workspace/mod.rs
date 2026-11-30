@@ -226,8 +226,8 @@ fn begin_activate(
     let progress = ACTIVATIONS.start(&profile)?;
     announce(&app);
     (hooks.started)();
-    // Keep the job alive if the page reloads, and check the folder and
-    // command trust before handing off each item or placement.
+    // Keep the job alive if the page reloads, and check the folder before
+    // handing off each item or placement.
     drop(tauri::async_runtime::spawn_blocking(move || {
         let platform = Platform::current();
         let wayland = layout::wayland();
@@ -248,14 +248,12 @@ fn begin_activate(
             &profile.items,
             |item| {
                 let state = app.state::<RuntimeState>();
-                let trust = state.trust();
                 if let Err(reason) = ensure_folder(&state.store(), &folder) {
                     return (ItemResult::Failed { reason }, Vec::new());
                 }
                 let result = execute_action(
                     item,
                     platform,
-                    &trust,
                     &SystemLauncher,
                     apps::is_running,
                     || ensure_folder(&state.store(), &folder),
@@ -267,13 +265,11 @@ fn begin_activate(
             },
             |cancelled, collected| {
                 let state = app.state::<RuntimeState>();
-                let trust = state.trust();
                 finalize_layout(
                     &plan,
                     collected,
                     cancelled,
                     ActivationMode::Activate,
-                    &trust,
                     || ensure_folder(&state.store(), &folder),
                 )
             },
@@ -332,15 +328,9 @@ async fn begin_restore(
             },
             |cancelled, collected| {
                 let state = app.state::<RuntimeState>();
-                let trust = state.trust();
-                finalize_layout(
-                    &plan,
-                    collected,
-                    cancelled,
-                    ActivationMode::Restore,
-                    &trust,
-                    || ensure_folder(&state.store(), &folder),
-                )
+                finalize_layout(&plan, collected, cancelled, ActivationMode::Restore, || {
+                    ensure_folder(&state.store(), &folder)
+                })
             },
         );
         finish(&app, &profile.id, hooks.finished);

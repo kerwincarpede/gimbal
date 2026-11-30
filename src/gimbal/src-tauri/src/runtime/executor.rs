@@ -1,8 +1,7 @@
 //! Runs an action's target for this platform, off the main thread.
 //!
 //! Every run starts from an action the backend loaded from the stored
-//! configuration, never from a command string the page sends. Commands run
-//! only when the trust store holds their current fingerprint.
+//! configuration, never from a command string the page sends.
 
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -13,7 +12,6 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use super::action::{Action, AppId, CommandMode, CommandSpec, Platform, Target};
-use super::trust::TrustStore;
 
 /// How a run ended.
 ///
@@ -38,7 +36,6 @@ pub enum RunOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunError {
     Unavailable(Platform),
-    Untrusted,
     Invalid(String),
     Failed(String),
 }
@@ -47,10 +44,6 @@ impl std::fmt::Display for RunError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unavailable(p) => write!(f, "This action has no target on {p:?}."),
-            Self::Untrusted => write!(
-                f,
-                "This command is not trusted yet. Open it in Gimbal and choose Trust this command."
-            ),
             Self::Invalid(e) => write!(f, "{e}"),
             Self::Failed(e) => write!(f, "The action could not start: {e}"),
         }
@@ -192,7 +185,6 @@ pub fn opener(platform: Platform, target: &Target) -> Option<(String, Vec<String
 pub fn run(
     action: &Action,
     platform: Platform,
-    trust: &TrustStore,
     launcher: &dyn Launcher,
 ) -> Result<RunOutcome, RunError> {
     let target = action.targets.for_platform(platform);
@@ -201,12 +193,7 @@ pub fn run(
         .map_err(|e| RunError::Invalid(e.to_string()))?;
     match target {
         Target::Unavailable => Err(RunError::Unavailable(platform)),
-        Target::Command { command } => {
-            if !trust.is_trusted(command) {
-                return Err(RunError::Untrusted);
-            }
-            run_command(command, platform)
-        }
+        Target::Command { command } => run_command(command, platform),
         other => {
             let (program, args) = opener(platform, other)
                 .ok_or_else(|| RunError::Invalid("That target does not work here.".into()))?;
@@ -240,7 +227,7 @@ fn read_bounded(
     receive
 }
 
-/// Runs a trusted command with its bounds.
+/// Runs a command with its bounds.
 pub fn run_command(spec: &CommandSpec, platform: Platform) -> Result<RunOutcome, RunError> {
     let mut command = match &spec.mode {
         CommandMode::Argv { program, args } => {
@@ -390,14 +377,13 @@ fn kill_tree(child: &mut std::process::Child) {
 
 /// Checks an action can run here before anything is hidden or started, so
 /// the overlay can still show why it cannot.
-pub fn preflight(action: &Action, platform: Platform, trust: &TrustStore) -> Result<(), RunError> {
+pub fn preflight(action: &Action, platform: Platform) -> Result<(), RunError> {
     let target = action.targets.for_platform(platform);
     target
         .validate(platform)
         .map_err(|e| RunError::Invalid(e.to_string()))?;
     match target {
         Target::Unavailable => Err(RunError::Unavailable(platform)),
-        Target::Command { command } if !trust.is_trusted(command) => Err(RunError::Untrusted),
         _ => Ok(()),
     }
 }
@@ -448,7 +434,6 @@ mod tests {
         let outcome = run(
             &action(Target::Url { url: url.into() }),
             Platform::Linux,
-            &TrustStore::default(),
             &launcher,
         );
         assert_eq!(outcome, Ok(RunOutcome::HandedOff));
@@ -465,27 +450,9 @@ mod tests {
         let result = run(
             &action(Target::Unavailable),
             Platform::Linux,
-            &TrustStore::default(),
             &FakeLauncher::default(),
         );
         assert_eq!(result, Err(RunError::Unavailable(Platform::Linux)));
-    }
-
-    #[test]
-    fn untrusted_commands_never_run() {
-        let marker = tempfile::tempdir().unwrap();
-        let file = marker.path().join("ran");
-        let script = format!("touch '{}'", file.display());
-        let result = run(
-            &action(Target::Command {
-                command: shell(&script),
-            }),
-            Platform::Linux,
-            &TrustStore::default(),
-            &FakeLauncher::default(),
-        );
-        assert_eq!(result, Err(RunError::Untrusted));
-        assert!(!file.exists());
     }
 
     #[test]
@@ -518,9 +485,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn trusted_commands_run_with_bounds_cwd_and_env() {
+    fn commands_run_with_bounds_cwd_and_env() {
         let dir = tempfile::tempdir().unwrap();
-        let mut trust = TrustStore::default();
         let mut spec = shell("printf \"$GIMBAL_TEST-$(basename \"$PWD\")\"");
         spec.cwd = Some(dir.path().display().to_string());
         spec.env.push(crate::runtime::action::EnvVar {
@@ -528,11 +494,9 @@ mod tests {
             value: "hello".into(),
         });
         spec.max_output_bytes = 5;
-        trust.set(&spec, true).unwrap();
         let outcome = run(
             &action(Target::Command { command: spec }),
             Platform::Linux,
-            &trust,
             &FakeLauncher::default(),
         )
         .unwrap();
@@ -591,11 +555,7 @@ mod tests {
     #[test]
     fn preflight_refuses_what_cannot_run() {
         assert_eq!(
-            preflight(
-                &action(Target::Unavailable),
-                Platform::Linux,
-                &TrustStore::default()
-            ),
+            preflight(&action(Target::Unavailable), Platform::Linux),
             Err(RunError::Unavailable(Platform::Linux))
         );
         assert_eq!(
@@ -603,18 +563,16 @@ mod tests {
                 &action(Target::Command {
                     command: shell("ls")
                 }),
-                Platform::Linux,
-                &TrustStore::default()
+                Platform::Linux
             ),
-            Err(RunError::Untrusted)
+            Ok(())
         );
         assert_eq!(
             preflight(
                 &action(Target::Url {
                     url: "https://example.com".into()
                 }),
-                Platform::Linux,
-                &TrustStore::default()
+                Platform::Linux
             ),
             Ok(())
         );

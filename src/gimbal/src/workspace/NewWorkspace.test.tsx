@@ -36,7 +36,6 @@ function backend(open: () => OpenWindows = () => windowsOpen) {
       throw new Error(`Unexpected ${request.kind}`);
     },
     runtime_request: ({ request }) => {
-      if (request.kind === "isTrusted") return true;
       throw new Error(`Unexpected ${request.kind}`);
     },
   });

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HostContext, type Host } from "../app/platform";
@@ -29,12 +29,11 @@ interface HarnessProps {
   host?: Host;
   onChange?: (items: Action[], options?: { quiet?: boolean }) => void;
   onRemove?: (item: Action) => void;
-  onTrust?: () => void;
   empty?: string;
 }
 
 /** Holds the items the way the inspector does, so edits show up. */
-function Harness({ initial, health = () => ready, host = { platform: "macos", wayland: false }, onChange, onRemove = () => {}, onTrust, empty }: HarnessProps) {
+function Harness({ initial, health = () => ready, host = { platform: "macos", wayland: false }, onChange, onRemove = () => {}, empty }: HarnessProps) {
   const [items, setItems] = useState(initial);
   return (
     <HostContext.Provider value={host}>
@@ -42,7 +41,6 @@ function Harness({ initial, health = () => ready, host = { platform: "macos", wa
         items={items}
         health={health}
         empty={empty}
-        onTrust={onTrust}
         onRemove={onRemove}
         onChange={(next, options) => {
           setItems(next);
@@ -243,37 +241,13 @@ describe("Items", () => {
     expect(screen.getByRole("button", { name: "Also on other computers for Code" })).toHaveTextContent("Also on…");
   });
 
-  it("shows a command's trust and reports when it becomes trusted", async () => {
+  it("shows a command as ready to run, with nothing to trust", () => {
     const command = newShellCommand("make dev");
-    const calls = mockCommands({
-      runtime_request: ({ request }) => {
-        if (request.kind === "isTrusted") return false;
-        if (request.kind === "setTrust") return request.trusted;
-        throw new Error(`unexpected ${request.kind}`);
-      },
-    });
-    const onTrust = vi.fn();
-    render(
-      <Harness
-        initial={[action("dev", "Dev server", { macos: { type: "command", command: { ...command, cwd: "~/app" } } })]}
-        health={() => ({ kind: "untrusted", text: "Not trusted yet" })}
-        onTrust={onTrust}
-      />,
-    );
+    const calls = mockCommands({});
+    render(<Harness initial={[action("dev", "Dev server", { macos: { type: "command", command: { ...command, cwd: "~/app" } } })]} />);
     expect(screen.getByText("make dev · in ~/app")).toBeInTheDocument();
-    expect(screen.getAllByText("Not trusted yet")).toHaveLength(1);
-    await act(async () => {});
-    expect(onTrust).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByRole("switch", { name: "Trust this command" }));
-    expect(await screen.findByText("Trusted.")).toBeInTheDocument();
-    expect(onTrust).toHaveBeenCalledTimes(2);
-    expect(calls.map(({ payload }) => payload)).toContainEqual({ request: { kind: "setTrust", command: { ...command, cwd: "~/app" }, trusted: true } });
-  });
-
-  it("does not need a trust callback", async () => {
-    mockCommands({ runtime_request: () => true });
-    render(<Harness initial={[action("dev", "Dev", { macos: { type: "command", command: newShellCommand("make") } })]} />);
-    expect(await screen.findByText("Trusted.")).toBeInTheDocument();
+    expect(screen.getByText("Ready")).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Trust this command" })).not.toBeInTheDocument();
+    expect(calls).toEqual([]);
   });
 });

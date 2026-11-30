@@ -20,7 +20,6 @@ function backend(picked: () => string | null = () => "/Users/me/Code/gimbal") {
   return mockCommands({
     workspace_request: () => [{ name: "Slack", app: SLACK }, { name: "Figma", app: { kind: "bundleId", id: "com.figma.Desktop" } }],
     runtime_request: ({ request }) => {
-      if (request.kind === "isTrusted") return false;
       if (request.kind === "pickFolder") return picked();
       throw new Error(`Unexpected ${request.kind}`);
     },
@@ -45,7 +44,7 @@ describe("AddMenu", () => {
       "AppChoose from your apps",
       "FolderOpens in Finder",
       "WebsiteAny address, including raycast:// links",
-      "CommandRuns a script you trust",
+      "CommandRuns a script or program",
     ]);
     fireEvent.click(screen.getByRole("menuitem", { name: /Website/ }));
     expect(onChoose).toHaveBeenCalledWith("url");
@@ -209,12 +208,11 @@ describe("Adder", () => {
   });
 
   it("adds a shell command named after its first line", async () => {
-    const calls = backend();
+    backend();
     const onAdd = vi.fn<(action: Action) => void>();
     render(<Adder kind="command" taken={[]} onAdd={onAdd} onClose={() => {}} />, { wrapper: host("linux") });
     expect(screen.getByText("Add a command")).toBeInTheDocument();
-    expect(await screen.findByText("Not trusted yet.")).toBeInTheDocument();
-    expect(calls.map((call) => call.payload)).toContainEqual({ request: expect.objectContaining({ kind: "isTrusted" }) });
+    expect(screen.queryByRole("switch", { name: "Trust this command" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Add command" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Enter a command to run.");

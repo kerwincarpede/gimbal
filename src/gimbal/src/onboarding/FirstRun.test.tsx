@@ -69,7 +69,6 @@ function backend(options: Options = {}) {
         permissions = { ...permissions, [request.which]: "allowed" };
         return null;
       }
-      if (request.kind === "isTrusted") return true;
       if (request.kind === "revision") return "r1";
       throw new Error(`Unexpected ${request.kind}`);
     },

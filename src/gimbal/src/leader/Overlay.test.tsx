@@ -211,12 +211,12 @@ describe("Overlay", () => {
   it("shows why the backend refused to run", async () => {
     const { press } = open(leaderWith("delayed"), {}, {
       leader_request: () => {
-        throw "Trust this command before running it.";
+        throw "This action has no target on Linux.";
       },
     });
     press("s");
     await act(async () => vi.advanceTimersByTime(140));
-    expect(screen.getByRole("status")).toHaveTextContent("Trust this command before running it.");
+    expect(screen.getByRole("status")).toHaveTextContent("This action has no target on Linux.");
   });
 
   it("dismisses with Escape, or Backspace at the top", async () => {

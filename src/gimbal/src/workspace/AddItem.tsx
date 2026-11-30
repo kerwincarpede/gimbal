@@ -3,7 +3,7 @@ import { Icon } from "../app/icons";
 import { fileManager, useHost } from "../app/platform";
 import { addKinds, type AddKind } from "./profile";
 import { runtime } from "../runtime/api";
-import { AppPicker, TrustRow } from "../runtime/TargetFields";
+import { AppPicker } from "../runtime/TargetFields";
 import { addressProblem, newShellCommand, unavailableTargets, type Action, type AppId, type Target } from "../runtime/types";
 
 /** An Add button with the App · Folder · Website · Command menu. */
@@ -168,7 +168,6 @@ export function Adder({ kind, taken, onAdd, onClose }: AdderProps) {
           <input id={`${ids}-name`} type="text" value={name} placeholder="Start services" autoComplete="off" onChange={(e) => setName(e.target.value)} />
         </div>
       </div>
-      <TrustRow command={command} plain />
       <div className="row">
         <button type="button" className="btn ink" onClick={submit}>Add command</button>
         {problem && <p className="msg bad" role="alert">{problem}</p>}

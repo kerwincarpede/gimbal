@@ -1,7 +1,7 @@
 //! The last few runs of each profile, so the workspace page can show how a
 //! profile went recently, whether it was started there or from a leader.
 //!
-//! Kept in the app's own data folder beside the trust file, never in the
+//! Kept in the app's own data folder, never in the
 //! configuration folder (which may be synced or shared), and never sent
 //! anywhere.
 

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { BackgroundStatus, CommandSpec, ConfigSnapshot, PermissionName, Permissions, Platform } from "./types";
+import type { BackgroundStatus, ConfigSnapshot, PermissionName, Permissions, Platform } from "./types";
 
 /**
  * Mirrors `RuntimeRequest` in src-tauri/src/runtime/mod.rs. Add a variant on
@@ -14,8 +14,6 @@ export type RuntimeRequest =
   | { kind: "chooseFolder" }
   | { kind: "import"; basedOn: string }
   | { kind: "export" }
-  | { kind: "isTrusted"; command: CommandSpec }
-  | { kind: "setTrust"; command: CommandSpec; trusted: boolean }
   | { kind: "startAtLogin" }
   | { kind: "setStartAtLogin"; enabled: boolean }
   | { kind: "quit" }
@@ -35,8 +33,6 @@ export interface RuntimeResults {
   chooseFolder: ConfigSnapshot | null;
   import: ConfigSnapshot | null;
   export: boolean;
-  isTrusted: boolean;
-  setTrust: boolean;
   startAtLogin: boolean;
   setStartAtLogin: boolean;
   quit: null;
