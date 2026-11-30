@@ -262,6 +262,15 @@ pub fn run_command(spec: &CommandSpec, platform: Platform) -> Result<RunOutcome,
     if let Some(cwd) = spec.cwd.as_deref().filter(|c| !c.is_empty()) {
         command.current_dir(cwd);
     }
+    // Before the command's own variables, so a PATH set there still wins.
+    #[cfg(unix)]
+    command.env(
+        "PATH",
+        command_search_path(
+            std::env::var_os("PATH").as_deref(),
+            std::env::var_os("HOME").as_deref(),
+        ),
+    );
     for var in &spec.env {
         command.env(&var.name, &var.value);
     }
@@ -307,6 +316,53 @@ pub fn run_command(spec: &CommandSpec, platform: Platform) -> Result<RunOutcome,
         stderr: String::from_utf8_lossy(&err).into_owned(),
         truncated: out_cut || err_cut,
     })
+}
+
+/// Folders package managers install command-line tools into, `~` for the
+/// home folder.
+#[cfg(unix)]
+const TOOL_FOLDERS: &[&str] = &[
+    "/opt/homebrew/bin",
+    "/opt/homebrew/sbin",
+    "/usr/local/bin",
+    "/usr/local/sbin",
+    "/opt/local/bin",
+    "/home/linuxbrew/.linuxbrew/bin",
+    "~/.local/bin",
+    "~/.cargo/bin",
+    "~/.nix-profile/bin",
+    "/nix/var/nix/profiles/default/bin",
+    "/run/current-system/sw/bin",
+    "/snap/bin",
+];
+
+/// The search path a command runs with.
+///
+/// An app opened from the Dock, Finder or a desktop launcher inherits a
+/// short system PATH (on macOS, `/usr/bin:/bin:/usr/sbin:/sbin`) that leaves
+/// out where Homebrew and other package managers put tools, so a program
+/// that runs in a terminal would not be found. Those folders are added after
+/// the inherited ones, which keep their order and still win.
+#[cfg(unix)]
+pub fn command_search_path(
+    inherited: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> std::ffi::OsString {
+    use std::path::PathBuf;
+    let mut folders: Vec<PathBuf> = inherited
+        .map(|p| std::env::split_paths(p).collect())
+        .unwrap_or_default();
+    for folder in TOOL_FOLDERS {
+        let path = match (folder.strip_prefix("~/"), home) {
+            (Some(rest), Some(home)) if !home.is_empty() => PathBuf::from(home).join(rest),
+            (Some(_), _) => continue,
+            (None, _) => PathBuf::from(folder),
+        };
+        if !folders.contains(&path) {
+            folders.push(path);
+        }
+    }
+    std::env::join_paths(folders).unwrap_or_else(|_| inherited.unwrap_or_default().to_owned())
 }
 
 /// Stops a timed-out command and everything it started.
@@ -573,5 +629,48 @@ mod tests {
             run_command(&spec, Platform::Linux),
             Ok(RunOutcome::TimedOut)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tool_folders_follow_the_inherited_path() {
+        use std::ffi::OsStr;
+        let path = command_search_path(
+            Some(OsStr::new("/usr/bin:/bin:/usr/local/bin")),
+            Some(OsStr::new("/home/me")),
+        );
+        let folders: Vec<_> = std::env::split_paths(&path).collect();
+        assert_eq!(folders[0], std::path::Path::new("/usr/bin"));
+        assert_eq!(folders[2], std::path::Path::new("/usr/local/bin"));
+        assert_eq!(folders[3], std::path::Path::new("/opt/homebrew/bin"));
+        assert!(folders.contains(&"/home/me/.local/bin".into()));
+        let count = |f: &str| {
+            folders
+                .iter()
+                .filter(|p| *p == std::path::Path::new(f))
+                .count()
+        };
+        assert_eq!(count("/usr/local/bin"), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn home_folders_are_left_out_without_a_home() {
+        let path = command_search_path(None, None);
+        assert!(!path.to_string_lossy().contains('~'));
+        assert!(path.to_string_lossy().contains("/opt/homebrew/bin"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commands_find_tools_outside_the_system_path() {
+        let spec = CommandSpec {
+            max_output_bytes: 4096,
+            ..shell("echo \"$PATH\"")
+        };
+        let Ok(RunOutcome::Exited { stdout, .. }) = run_command(&spec, Platform::Linux) else {
+            panic!("the command did not run");
+        };
+        assert!(stdout.contains("/opt/homebrew/bin"), "{stdout}");
     }
 }
