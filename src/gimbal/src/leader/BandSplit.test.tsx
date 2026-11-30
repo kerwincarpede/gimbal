@@ -1,7 +1,7 @@
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import type { CSSProperties } from "react";
-import { beforeEach, describe, expect, it } from "vitest";
-import { BAND, clampBand, useBand } from "./band";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { BAND, MAP_CHROME, clampBand, fitBand, hasSlack, measuredChrome, useBand } from "./band";
 import BandSplit from "./BandSplit";
 
 /** A page with the splitter and the band it moves. */
@@ -85,5 +85,99 @@ describe("BandSplit", () => {
     expect(clampBand(0.1)).toBe(BAND.min);
     expect(clampBand(0.456)).toBe(0.46);
     expect(clampBand(Number.NaN)).toBe(BAND.initial);
+  });
+
+  it("does not select text while dragging", () => {
+    const { element, splitter } = page(1000);
+    splitter.setPointerCapture = () => {};
+    const down = fireEvent.pointerDown(splitter, { isPrimary: true, button: 0, clientY: 650, pointerId: 1 });
+    expect(down).toBe(false);
+    expect(element).toHaveClass("dragging");
+    fireEvent.lostPointerCapture(splitter, { pointerId: 1 });
+    expect(element).not.toHaveClass("dragging");
+  });
+});
+
+/** A rectangle `top` pixels down and `height` tall. */
+function rect(top: number, height: number) {
+  return () => ({ top, height, bottom: top + height, width: 800, left: 0, right: 800, x: 0, y: top, toJSON: () => ({}) });
+}
+
+/**
+ * Leader Cuts' bands with sizes as a browser would lay them out: a page of
+ * `page` pixels, the top band `band` of it, keys `key` pixels on a board of
+ * 6 rows, and a map column whose content ends `mapHeight` pixels down.
+ */
+function Bands({ start, onBand }: { start: number; onBand: (next: number) => void }) {
+  return (
+    <div className="lc" data-testid="page" style={{ "--band": start } as CSSProperties}>
+      <div className="lc-top" data-testid="top">
+        <aside className="lc-left"><p data-testid="left-end">Leaders</p></aside>
+        <section className="lc-centre">
+          <div className="kbmap" style={{ "--rows": 6 } as CSSProperties}>
+            <div className="kbfull" data-testid="board" />
+          </div>
+          <p data-testid="map-end">Hint</p>
+        </section>
+      </div>
+      <BandSplit band={start} onBand={onBand} />
+    </div>
+  );
+}
+
+function bands({ page: pageHeight, band, key, mapEnd, leftEnd = 100 }: { page: number; band: number; key: number; mapEnd: number; leftEnd?: number }) {
+  const proto = HTMLElement.prototype.getBoundingClientRect;
+  const sizes: Record<string, () => DOMRect> = {
+    page: rect(0, pageHeight) as () => DOMRect,
+    top: rect(0, band * pageHeight) as () => DOMRect,
+    board: rect(60, key * 6) as () => DOMRect,
+    "map-end": rect(mapEnd - 20, 20) as () => DOMRect,
+    "left-end": rect(leftEnd - 20, 20) as () => DOMRect,
+  };
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    const size = sizes[this.dataset.testid ?? ""];
+    return size ? size() : proto.call(this);
+  };
+  const onBand = vi.fn();
+  try {
+    render(<Bands start={band} onBand={onBand} />);
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = proto;
+  }
+  return { onBand, page: screen.getByTestId("page") };
+}
+
+describe("fitting the band to the page", () => {
+  it("shrinks a band whose keys the map's width holds to what it shows", () => {
+    // 650px of band, but 50px keys end the map 520px down.
+    const { onBand } = bands({ page: 1000, band: 0.65, key: 50, mapEnd: 520 });
+    expect(onBand).toHaveBeenCalledWith(0.52);
+  });
+
+  it("leaves a band its keys fill alone", () => {
+    // (650 - 215) / 6.75 is about 64px: the keys fill the band's height.
+    const { onBand, page: element } = bands({ page: 1000, band: 0.65, key: 64, mapEnd: 640 });
+    expect(onBand).not.toHaveBeenCalled();
+    expect(element.style.getPropertyValue("--map-chrome")).toBe("");
+  });
+
+  it("leaves more room around the keys when the map is taller than the band", () => {
+    // At 30% the keys are 300 - 215 / 6.75, about 12.6px, but the map ends 360px down.
+    const { onBand, page: element } = bands({ page: 1000, band: 0.3, key: 14, mapEnd: 360 });
+    expect(onBand).not.toHaveBeenCalled();
+    expect(element.style.getPropertyValue("--map-chrome")).toBe(`${measuredChrome(360, 14, 6)}px`);
+  });
+
+  it("works out the band, its slack and the room around the keys", () => {
+    expect(fitBand(0.65, 520, 1000)).toBe(0.52);
+    expect(fitBand(0.5, 520, 1000)).toBe(0.5);
+    expect(fitBand(0.65, 100, 1000)).toBe(BAND.min);
+    expect(fitBand(0.65, 0, 1000)).toBe(0.65);
+    expect(hasSlack(50, 650, 6)).toBe(true);
+    expect(hasSlack(64, 650, 6)).toBe(false);
+    expect(hasSlack(0, 650, 6)).toBe(false);
+    expect(hasSlack(50, 650, 6, 400)).toBe(false);
+    expect(MAP_CHROME).toBe(215);
+    expect(measuredChrome(360, 14, 6)).toBe(266);
   });
 });
