@@ -473,3 +473,23 @@ describe("Settings", () => {
     });
   });
 });
+
+describe("Settings › Leader menu", () => {
+  it("is a section of its own", async () => {
+    mockCommands({
+      app_info: () => ({ name: "Gimbal", version: "0.4.0" }),
+      runtime_request: ({ request }) => {
+        if (request.kind === "permissions") return { accessibility: "notNeeded", inputMonitoring: "notNeeded" };
+        throw new Error(`Unexpected ${request.kind}`);
+      },
+      leader_request: ({ request }) => {
+        if (request.kind === "menuSettings") return { place: "bottom", screen: "main", seeThrough: 30, roundness: 16, motion: "calm" };
+        throw new Error(`Unexpected ${request.kind}`);
+      },
+    });
+    settings({ section: "leaderMenu" });
+    expect(within(nav()).getByRole("button", { name: "Leader menu" })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("heading", { name: "Leader menu" })).toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: "Bottom" })).toHaveAttribute("aria-checked", "true");
+  });
+});

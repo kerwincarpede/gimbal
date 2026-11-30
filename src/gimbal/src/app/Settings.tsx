@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { runtime } from "../runtime/api";
 import type { BackgroundStatus, PermissionName, Permissions } from "../runtime/types";
+import MenuSettingsSection from "../leader/MenuSettingsSection";
 import { useLeaders } from "../leader/useLeaders";
 import { appInfo } from "./api";
 import { Segmented, Switch } from "./controls";
@@ -14,9 +15,9 @@ import type { UpdateChannel } from "./updates";
 import { channelName, type Updates } from "./useUpdates";
 import "./settings.css";
 
-
 const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "general", label: "General", icon: "gear" },
+  { id: "leaderMenu", label: "Leader menu", icon: "menu" },
   { id: "permissions", label: "Permissions", icon: "lock" },
   { id: "configuration", label: "Configuration", icon: "config" },
   { id: "updates", label: "Updates", icon: "update" },
@@ -30,7 +31,7 @@ interface Props {
   updates: Updates;
 }
 
-/** Settings, in a dialog: General, Permissions, Configuration and Updates. */
+/** Settings, in a dialog: General, Leader menu, Permissions, Configuration and Updates. */
 export default function Settings({ section, onSection, onClose, updates }: Props) {
   const [version, setVersion] = useState<string | null>(null);
   const [permissions, setPermissions] = useState<Permissions | null>(null);
@@ -59,6 +60,7 @@ export default function Settings({ section, onSection, onClose, updates }: Props
         </nav>
         <div className="set-body enter" key={section}>
           {section === "general" && <General />}
+          {section === "leaderMenu" && <MenuSettingsSection />}
           {section === "permissions" && <PermissionsSection permissions={permissions} onChange={setPermissions} />}
           {section === "configuration" && <Configuration />}
           {section === "updates" && <UpdatesSection updates={updates} />}

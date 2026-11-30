@@ -32,9 +32,12 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "resizable": false,
+        "transparent": true,
+        "shadow": false,
         "focus": false
       }
     ],
+    "macOSPrivateApi": true,
     "security": {
       "csp": null
     }

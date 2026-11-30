@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 
 /** The sections of the Settings dialog. */
-export type SettingsSection = "general" | "permissions" | "configuration" | "updates";
+export type SettingsSection = "general" | "leaderMenu" | "permissions" | "configuration" | "updates";
 
 export const OpenSettingsContext = createContext<(section?: SettingsSection) => void>(() => {});
 

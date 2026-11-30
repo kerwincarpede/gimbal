@@ -2,11 +2,11 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type CSSProperties } from "react";
 import { Icon } from "../app/icons";
 import { keyLabel } from "../app/keys";
-import { reducedMotion } from "../app/motion";
 import type { Platform } from "../runtime/types";
 import { ACTIVATE_EVENT, ERROR_EVENT, leader as request } from "./api";
 import { KIND_ICONS, kindOf, labelOf } from "./keymap";
 import { menuKeyOf, keyText } from "./menuKeys";
+import { DEFAULT_MENU_SETTINGS, effectiveMotion, type MenuSettings } from "./menuSettings";
 import { breadcrumbs, isModifierKey, itemsAt, step } from "./navigation";
 import type { Activation, Leader } from "./types";
 import "./overlay.css";
@@ -16,17 +16,20 @@ interface Props {
   platform: Platform;
   revision?: string;
   initialPath?: string[];
+  /** How the menu looks on this computer. */
+  settings?: MenuSettings;
 }
 
 /** How long a chosen row flashes before the backend runs it and closes the menu. */
 const FLASH_MS = 140;
 
 /**
- * The leader overlay: an instrument readout naming its leader. Hints follow
- * the leader's own setting. Keys only navigate here; running an action is
- * the backend's job.
+ * The leader overlay: a rounded glass panel naming its leader, as see-through,
+ * round and lively as this computer's settings say. Hints follow the leader's
+ * own setting. Keys only navigate here; running an action is the backend's job.
  */
-export default function Overlay({ leader, platform, revision, initialPath }: Props) {
+export default function Overlay({ leader, platform, revision, initialPath, settings = DEFAULT_MENU_SETTINGS }: Props) {
+  const motion = effectiveMotion(settings.motion);
   const [path, setPath] = useState<string[]>(() => initialPath ?? []);
   const [helpShown, setHelpShown] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -83,7 +86,7 @@ export default function Overlay({ leader, platform, revision, initialPath }: Pro
       request(revision ? { kind: "run", leaderId: leader.id, keys, revision } : { kind: "run", leaderId: leader.id, keys })
         .catch((error: unknown) => setFeedback(String(error)));
     };
-    if (reducedMotion()) send();
+    if (motion !== "lively") send();
     else setTimeout(send, FLASH_MS);
   };
 
@@ -110,7 +113,7 @@ export default function Overlay({ leader, platform, revision, initialPath }: Pro
       case "unknown":
         setFeedback(`Nothing on ${keyText(next.key, platform)}`);
         // A gentle shake; you keep your place.
-        if (!reducedMotion() && typeof root.current?.animate === "function") {
+        if (motion === "lively" && typeof root.current?.animate === "function") {
           root.current.animate(
             [{ transform: "none" }, { transform: "translateX(-5px)" }, { transform: "translateX(4px)" }, { transform: "translateX(-2px)" }, { transform: "none" }],
             { duration: 280, easing: "cubic-bezier(.3,.7,.1,1)" },
@@ -145,7 +148,9 @@ export default function Overlay({ leader, platform, revision, initialPath }: Pro
   return (
     <div
       ref={root}
-      className="ov"
+      className={`ov glass m-${motion}`}
+      style={{ "--ov-radius": `${settings.roundness}px`, "--ov-alpha": `${(100 - settings.seeThrough) / 100}` } as CSSProperties}
+      data-motion={motion}
       role="dialog"
       aria-label={`${leader.name} leader menu`}
       tabIndex={-1}
