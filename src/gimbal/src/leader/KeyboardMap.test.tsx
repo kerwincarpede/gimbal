@@ -313,12 +313,16 @@ describe("KeyboardMap's keyboard picker", () => {
   beforeEach(() => localStorage.clear());
 
   const cols = () => screen.getByRole("group", { name: "Keys in this menu" }).style.getPropertyValue("--cols");
+  const rows = () => screen.getByRole("group", { name: "Keys in this menu" }).style.getPropertyValue("--rows");
 
   it("shows the full-size keyboard until another is picked, and remembers the pick", () => {
     show();
     const chip = screen.getByRole("button", { name: "Keyboard: Magic Keyboard with Numeric Keypad" });
     expect(chip).toHaveAttribute("aria-expanded", "false");
+    // The button keeps a short name so the map's header stays on one row; the menu has the full one.
+    expect(chip).toHaveTextContent(/^Magic Keyboard \+ Keypad$/);
     expect(cols()).toBe("22.5");
+    expect(rows()).toBe("6.5");
     fireEvent.click(chip);
     const menu = screen.getByRole("menu", { name: "Keyboard" });
     expect(menu).toHaveTextContent("Keyboards for macOS");
@@ -329,11 +333,14 @@ describe("KeyboardMap's keyboard picker", () => {
       "Magic Keyboard with Numeric KeypadF1 to F19, navigation keys and keypad",
     ]);
     expect(options[2]).toHaveAttribute("aria-checked", "true");
+    expect(options[2].querySelector(".kb-tick")).toBeInTheDocument();
     expect(options[2]).toHaveFocus();
     fireEvent.click(options[0]);
     expect(screen.queryByRole("menu", { name: "Keyboard" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Keyboard: MacBook keyboard" })).toHaveFocus();
     expect(cols()).toBe("15");
+    expect(rows()).toBe("5.95");
+    expect(screen.getByRole("button", { name: "Keyboard: MacBook keyboard" })).toHaveTextContent(/^MacBook keyboard$/);
     expect(localStorage.getItem("gimbal.leaderCuts.keyboard")).toBe("macbook");
     const keys = screen.getByRole("group", { name: "Keys in this menu" });
     expect(within(keys).getByRole("button", { name: /^Touch ID,/ })).toBeDisabled();

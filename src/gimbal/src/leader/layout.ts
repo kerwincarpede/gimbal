@@ -32,6 +32,8 @@ export type Keyboard = "macbook" | "magic" | "magic-numpad" | "laptop" | "tenkey
 export interface KeyboardChoice {
   id: Keyboard;
   name: string;
+  /** A shorter name for the picker's button, when the full one would crowd the map's header. */
+  short?: string;
   about: string;
 }
 
@@ -40,7 +42,7 @@ export const KEYBOARDS: Record<Platform, KeyboardChoice[]> = {
   macos: [
     { id: "macbook", name: "MacBook keyboard", about: "Built in, with Touch ID" },
     { id: "magic", name: "Magic Keyboard", about: "Function row, arrows and navigation keys" },
-    { id: "magic-numpad", name: "Magic Keyboard with Numeric Keypad", about: "F1 to F19, navigation keys and keypad" },
+    { id: "magic-numpad", name: "Magic Keyboard with Numeric Keypad", short: "Magic Keyboard + Keypad", about: "F1 to F19, navigation keys and keypad" },
   ],
   windows: [
     { id: "laptop", name: "Laptop", about: "Function row and arrows" },

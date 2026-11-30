@@ -86,6 +86,7 @@ describe("keyboardBoard", () => {
     expect(KEYBOARDS.macos.map(({ name }) => name)).toEqual(["MacBook keyboard", "Magic Keyboard", "Magic Keyboard with Numeric Keypad"]);
     expect(KEYBOARDS.windows.map(({ name }) => name)).toEqual(["Laptop", "Tenkeyless", "Full size"]);
     expect(KEYBOARDS.linux.map(({ id }) => id)).toEqual(["laptop", "tenkeyless", "full"]);
+    expect(KEYBOARDS.macos.map(({ short }) => short)).toEqual([undefined, undefined, "Magic Keyboard + Keypad"]);
     expect(defaultKeyboard("macos")).toBe("magic-numpad");
     expect(defaultKeyboard("linux")).toBe("full");
     expect(keyboardFor("macos", "magic")).toBe("magic");

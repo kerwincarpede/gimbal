@@ -52,6 +52,7 @@
 .map-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 /* The keyboard picker: a chip naming the map's keyboard, with a menu of the keyboards this platform offers. */
 .kb-pick { position: relative; }
+.kb-pick .chip-t { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .kb-pick .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: none; color: var(--ink-2); font-size: 12.5px; font-weight: 450; white-space: nowrap; transition: background var(--d1), color var(--d1); }
 .kb-pick .chip:hover, .kb-pick .chip[aria-expanded="true"] { color: var(--ink); background: var(--fill); }
 .kb-pick .chip .chev { width: 11px; height: 11px; opacity: 0.7; transform: rotate(90deg); transition: transform var(--d1) var(--ease); }
@@ -61,8 +62,8 @@
 .pop .opt { height: auto; gap: 12px; padding: 8px 10px; white-space: normal; }
 .opt b { display: block; font-size: 13px; font-weight: 550; }
 .pop .opt small { display: block; margin: 0; padding: 0; font-size: 12px; color: var(--ink-3); }
-.opt .tick { margin-left: auto; flex: none; color: var(--accent); opacity: 0; }
-.opt[aria-checked="true"] .tick { opacity: 1; }
+.opt .kb-tick { margin-left: auto; flex: none; width: 16px; height: 16px; stroke-width: 2; color: var(--accent); opacity: 0; }
+.opt[aria-checked="true"] .kb-tick { opacity: 1; }
 .kind-tag { display: inline-flex; align-items: center; padding: 2px 7px; border: 0; border-radius: 5px; font-size: 12px; font-weight: 450; color: var(--tc); background: color-mix(in oklab, var(--tc) 13%, transparent); transition: background var(--d1) var(--ease), color var(--d1) var(--ease), transform var(--d1) var(--ease); }
 .kind-tag:hover { background: color-mix(in oklab, var(--tc) 22%, transparent); }
 .kind-tag:active { transform: scale(0.96); }
@@ -75,7 +76,12 @@
 .ty-rearrange { --tc: var(--ty-rearrange); }
 .ty-menu { --tc: var(--ty-menu); }
 .kbwrap { container-type: inline-size; position: relative; }
-.kbmap { --p: min(76px, max(38px, calc((100cqw - 38px) / var(--cols)))); overflow-x: auto; overscroll-behavior-x: contain; min-width: 0; --gap: max(3px, calc(var(--p) * 0.1)); --u: calc(var(--p) - var(--gap)); display: grid; gap: 7px; padding: 24px 18px 18px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); transition: border-color var(--d2) var(--ease); }
+/*
+ * Keys fit the room the map has: its width, and the height the top band
+ * allows (--map-room) less the header, padding, leaders strip and hint
+ * around the keys. They stop at 76px, and below 38px the board scrolls.
+ */
+.kbmap { --fit-w: calc((100cqw - 38px) / var(--cols)); --fit-h: calc((var(--map-room, 100000px) - 215px) / (var(--rows) + 0.75)); --p: min(76px, max(38px, min(var(--fit-w), var(--fit-h)))); overflow-x: auto; overscroll-behavior-x: contain; min-width: 0; --gap: max(3px, calc(var(--p) * 0.1)); --u: calc(var(--p) - var(--gap)); display: grid; gap: 7px; padding: 24px 18px 18px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); transition: border-color var(--d2) var(--ease); }
 .kbmap.inmenu { border-color: var(--accent-edge); }
 .kbmap.enter { animation: mapIn var(--d3) var(--ease); }
 @keyframes mapIn { from { opacity: 0; transform: translateX(var(--from, 14px)); } }
@@ -208,8 +214,10 @@ li.dragging > .node { background: var(--surface); box-shadow: var(--pop); }
 .lc-resizer::after { content: ""; position: relative; width: 10px; height: 48px; border-radius: 999px; background: var(--chrome); border: 1px solid var(--line-2); box-shadow: 0 1px 3px var(--key-shade); transition: height var(--d1) var(--ease), border-color var(--d1) var(--ease); }
 .lc-resizer:is(:hover, :active, :focus-visible)::after { height: 60px; border-color: var(--accent); }
 @media (min-width: 761px) {
-  .lc-top { max-height: 65%; overflow-y: auto; }
-  .lc-top:only-child { max-height: 100%; }
+  /* The page is a size container so the map can size its keys to the top band's height. */
+  .lc { container-type: size; }
+  .lc-top { --map-room: 65cqh; max-height: 65%; overflow-y: auto; }
+  .lc-top:only-child { --map-room: 100cqh; max-height: 100%; }
 }
 /* Narrow windows stack: leaders, map, tree, inspector. */
 @media (max-width: 760px) {

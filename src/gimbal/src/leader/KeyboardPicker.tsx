@@ -44,7 +44,7 @@ export default function KeyboardPicker({ platform, keyboard, onChange }: { platf
     <div className="kb-pick" ref={wrap}>
       <button ref={chip} type="button" className="chip" aria-haspopup="menu" aria-expanded={open} aria-label={`Keyboard: ${current.name}`} onClick={() => setOpen(!open)}>
         <Icon name="key" />
-        <span className="chip-t">{current.name}</span>
+        <span className="chip-t">{current.short ?? current.name}</span>
         <Icon name="chev" className="chev" />
       </button>
       {open && (
@@ -66,7 +66,7 @@ export default function KeyboardPicker({ platform, keyboard, onChange }: { platf
                 <b>{name}</b>
                 <small>{about}</small>
               </span>
-              <Icon name="check" className="tick" />
+              <Icon name="check" className="kb-tick" />
             </button>
           ))}
         </div>
