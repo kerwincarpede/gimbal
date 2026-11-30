@@ -11,6 +11,7 @@ pub mod hyper;
 pub mod input;
 pub mod menu;
 pub mod model;
+pub mod panel;
 pub mod portal;
 pub mod shortcut;
 
@@ -318,8 +319,12 @@ fn present<R: Runtime>(overlay: &WebviewWindow<R>) {
     #[cfg(not(target_os = "linux"))]
     {
         menu::place(&app, overlay);
+        // Showing a panel makes it key without activating Gimbal; focusing
+        // a window activates the app.
         let _ = overlay.show();
-        let _ = overlay.set_focus();
+        if !panel::is_panel() {
+            let _ = overlay.set_focus();
+        }
     }
 }
 
@@ -347,9 +352,9 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>) {
         let _ = overlay.hide();
     }
     #[cfg(target_os = "macos")]
-    {
+    if !panel::is_panel() {
         // Hiding the app hands focus back to the previous one, unless the
-        // main window is in use.
+        // main window is in use. A panel never took focus from it.
         let main_visible = app
             .get_webview_window("main")
             .and_then(|w| w.is_visible().ok())
@@ -362,6 +367,9 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>) {
 
 /// Watches the saved trigger configuration and starts native capture.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(overlay) = app.get_webview_window(OVERLAY) {
+        panel::convert(&overlay);
+    }
     refresh_saved(app);
     let handle = app.clone();
     app.listen(runtime::CONFIG_CHANGED_EVENT, move |_| {

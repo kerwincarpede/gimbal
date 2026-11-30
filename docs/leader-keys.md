@@ -73,6 +73,8 @@ When you choose a workspace key, the overlay closes before anything launches, so
 
 When a leader fires, the overlay opens at once. Its header names the leader and the path, such as `Main › Apps`, with the key that opened it.
 
+On macOS the overlay takes your keys without making Gimbal the active app, as Spotlight does, so the app you were in keeps focus throughout. A window manager that follows focus, such as AeroSpace, stays on the workspace an action switched to.
+
 The overlay is a rounded panel of frosted glass: macOS and Windows blur what's behind it, and Linux shows it see-through without the blur. It comes in four styles, each with its own entrance when motion is Lively:
 
 - **Glass list** (at first): a row for each key, with its keycap, label and type. The panel springs open and its rows slide in.
