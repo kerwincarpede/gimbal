@@ -107,8 +107,11 @@ mod macos {
         // SAFETY: `swappable` checked that the panel class has exactly
         // NSWindow's fields and that this object is a window at least that
         // large. Fields a subclass added past them (Tao's window state) stay
-        // in place and are read by offset, as before.
-        unsafe { AnyObject::set_class(object, LeaderPanel::class()) };
+        // in place and are read by offset, as before. The runtime is called
+        // directly: objc2's `set_class` asserts equal sizes, and Tao's
+        // window is larger than the panel by exactly those fields.
+        let object: *const AnyObject = object;
+        unsafe { objc2::ffi::object_setClass(object.cast_mut(), LeaderPanel::class()) };
         // NSPanel applies the non-activating style when it is set on a panel,
         // so set it only now the window is one.
         window.setStyleMask(window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
