@@ -206,7 +206,8 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
         onToggle={(enabled) => hyper?.onChange(enabled)}
         error={hyper?.error}
         trigger={trigger}
-        nativeError={native ? null : nativeWhy}
+        // A Tap or Hold leader already says why capture is off; don't repeat it.
+        nativeError={native || trigger.mode !== "shortcut" ? null : nativeWhy}
         onUse={() => {
           setMessage(null);
           onChange({ ...leader, trigger: { ...trigger, key: CAPS_LOCK, mode: "tap" } });

@@ -91,7 +91,11 @@
 .kk.na { cursor: default; background: transparent; border-style: dotted; box-shadow: none; opacity: 0.55; }
 .kk.na .kk-l { color: var(--ink-3); font-weight: 500; }
 .kk:disabled { cursor: default; }
-.kk.rsv:active, .kk.na:active { transform: none; }
+.kk.rsv:active, .kk.na:active, .kk.trig:active { transform: none; }
+/* A key menus can't use that opens a leader, or Caps Lock as Hyper: readable, not faded. */
+.kk.trig { cursor: default; }
+.kk.trig .kk-l { color: var(--ink); font-weight: 600; white-space: nowrap; }
+.kk-ld.hyper { background: var(--ink); color: var(--surface); border-color: var(--ink); }
 /* A key that opens a leader: an amber ring and a tag naming the leader, over whatever the key holds. */
 .kk.leadk { border-color: var(--signal-2); border-style: solid; outline: 2px solid var(--signal); outline-offset: 1px; opacity: 1; }
 .kk.oleadk { border-color: var(--ink-3); border-style: solid; outline: 1.5px dashed var(--ink-3); outline-offset: 1px; opacity: 1; }

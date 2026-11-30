@@ -13,7 +13,7 @@ const off: HyperStatus = { supported: true, enabled: false, active: false, error
 const status = (hyper: HyperStatus, nativeInput = true): LeaderStatus => ({ error: null, suggestions: [], nativeInput, portal: { state: "notUsed" }, hyper });
 const allowed: Permissions = { accessibility: "allowed", inputMonitoring: "allowed" };
 
-function open(leaderStatus: LeaderStatus, setHyper: (enabled: boolean) => HyperStatus) {
+function open(leaderStatus: LeaderStatus, setHyper: (enabled: boolean) => HyperStatus, leader: Leader = main) {
   const requests: boolean[] = [];
   mockCommands({
     runtime_request: () => allowed,
@@ -31,7 +31,7 @@ function open(leaderStatus: LeaderStatus, setHyper: (enabled: boolean) => HyperS
     <HostContext.Provider value={{ platform: "macos", wayland: false }}>
       <OpenSettingsContext.Provider value={vi.fn()}>
         <ToastProvider>
-          <LeaderDialog mode="edit" leader={main} leaders={[main]} status={leaderStatus} savedLeader={main} onConfirm={onConfirm} onRemove={vi.fn()} onClose={onClose} />
+          <LeaderDialog mode="edit" leader={leader} leaders={[leader]} status={leaderStatus} savedLeader={leader} onConfirm={onConfirm} onRemove={vi.fn()} onClose={onClose} />
         </ToastProvider>
       </OpenSettingsContext.Provider>
     </HostContext.Provider>,
@@ -81,11 +81,18 @@ describe("LeaderDialog and Caps Lock as Hyper", () => {
   });
 
   it("keeps the switch on with a permission note when capture is missing", async () => {
-    const { onConfirm } = open(status(off, false), (enabled) => ({ ...off, enabled }));
+    const shortcut: Leader = { ...main, trigger: { key: "Control+Alt+Space", mode: "shortcut", holdMs: 300 } };
+    const { onConfirm } = open(status(off, false), (enabled) => ({ ...off, enabled }), shortcut);
     fireEvent.click(screen.getByRole("switch"));
     expect(screen.getByRole("button", { name: "Allow Accessibility and Input Monitoring" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(onConfirm).toHaveBeenCalled());
+  });
+
+  it("says once why capture is off for a Tap leader", () => {
+    open(status(off, false), () => off);
+    fireEvent.click(screen.getByRole("switch"));
+    expect(screen.queryByText(/Caps Lock stays as it is until Gimbal can watch keys/)).not.toBeInTheDocument();
   });
 
   it("reports a failed apply and stays open", async () => {

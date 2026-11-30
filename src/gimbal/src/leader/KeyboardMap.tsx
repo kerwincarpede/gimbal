@@ -26,6 +26,8 @@ interface Props {
   onFree: (key: string | null) => void;
   onAdd: (key: string, kind: Kind) => void;
   onLeader: (leaderId: string) => void;
+  /** Caps Lock as Hyper is on for this computer, so the Caps Lock key is Hyper too. */
+  hyper?: boolean;
 }
 
 /** A leader whose trigger ends on a key of the map. */
@@ -50,7 +52,7 @@ function tight(cap: string, width = 1): string {
   return width < 1.5 && [...cap].length > 4 ? " tight" : "";
 }
 
-export default function KeyboardMap({ leader, leaders, path, selectedKey, adding, direction, onPath, onSelect, onOpen, onFree, onAdd, onLeader }: Props) {
+export default function KeyboardMap({ leader, leaders, path, selectedKey, adding, direction, onPath, onSelect, onOpen, onFree, onAdd, onLeader, hyper = false }: Props) {
   const { platform } = useHost();
   const level = itemsAt(leader.items, path) ?? [];
   const dup = duplicateKeys(level);
@@ -107,12 +109,13 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
     };
   }, [adding, onFree]);
 
-  const leaderBadges = (found: Mark[] | undefined) =>
-    found?.length ? (
+  const leaderBadges = (found: Mark[] | undefined, isHyper = false) =>
+    found?.length || isHyper ? (
       <span className="kk-lds" aria-hidden="true">
-        {found.map(({ leader: other, me, text }) => (
+        {(found ?? []).map(({ leader: other, me, text }) => (
           <span key={other.id} className={`kk-ld${me ? " me" : ""}`}>{text}</span>
         ))}
+        {isHyper && <span className="kk-ld hyper">Hyper ✦</span>}
       </span>
     ) : null;
   const leaderWords = (found: Mark[] | undefined) =>
@@ -153,19 +156,23 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
   const fixed = (slot: Slot) => {
     const found = marks.get(slot.code);
     const why = slot.reserved ? `kept in every menu: ${slot.reserved}` : "not used in menus";
+    // A leader's own key, or Caps Lock as Hyper, is not faded like other keys menus can't use.
+    const isHyper = hyper && slot.code === "CapsLock";
+    const trigger = !slot.reserved && (!!found?.length || isHyper);
+    const cap = trigger && slot.code === "CapsLock" ? keyName(slot.code, platform) : slot.cap;
     return (
       <button
         key={slot.code}
         type="button"
         disabled
-        className={`kk ${slot.reserved ? "rsv" : "na"}${markClass(found)}${slot.w > 1.5 ? " wide" : ""}${tight(slot.cap, slot.w)}`}
+        className={`kk ${slot.reserved ? "rsv" : trigger ? "trig" : "na"}${markClass(found)}${slot.w > 1.5 ? " wide" : ""}${tight(cap, slot.w)}`}
         style={place(slot)}
-        aria-label={`${slot.name}, ${why}${leaderWords(found)}`}
-        title={slot.reserved ? `${slot.reserved}: kept in every menu` : "Menus can't use this key"}
+        aria-label={`${slot.name}, ${why}${isHyper ? ", Hyper: hold it with a key for ⌃⌥⇧⌘" : ""}${leaderWords(found)}`}
+        title={isHyper ? "Hyper: hold it with another key" : slot.reserved ? `${slot.reserved}: kept in every menu` : "Menus can't use this key"}
       >
-        <span className="kk-l">{slot.cap}</span>
+        <span className="kk-l">{cap}</span>
         {slot.reserved && <span className="kk-n">{slot.reserved}</span>}
-        {leaderBadges(found)}
+        {leaderBadges(found, isHyper)}
       </button>
     );
   };
