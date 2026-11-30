@@ -2,11 +2,12 @@ name: CI
 
 # Ordinary PRs link native apps without bundling. Packaging inputs exercise
 # the real installers. Use Run workflow with package enabled to force packaging;
-# release.yml always packages.
+# release.yml always packages, and docs.yml handles docs site changes.
 on:
   pull_request:
     paths:
       - '**'
+      - '!src/gimbal-docs/**'
       - '!docs/**'
       - '!**/*.md'
       # Native resources include licenses and other shipped Markdown.

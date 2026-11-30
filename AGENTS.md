@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Gimbal is a Tauri 2 desktop app for managing workspaces and profiles on Windows, macOS and Linux: a Rust backend in `src/gimbal/src-tauri/` and a React + TypeScript frontend in `src/gimbal/src/`. The root is an npm workspace with the one lockfile.
+Gimbal is a Tauri 2 desktop app for managing workspaces and profiles on Windows, macOS and Linux: a Rust backend in `src/gimbal/src-tauri/`, a React + TypeScript frontend in `src/gimbal/src/`, and a Starlight docs site in `src/gimbal-docs/`, served at https://kerwincarpede.github.io/gimbal/ with the one-line installer `install.sh`. The root is an npm workspace with the one lockfile.
 
 ## Rules that are never broken
 
@@ -29,6 +29,8 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ## CI
 
 `.github/workflows/ci.yml` runs Checks on Linux, the Rust tests on Windows and macOS, and builds the app on four runners. Ordinary PRs link the app without installers; PRs that change packaging inputs (`src-tauri/` outside `src/` and `tests/`, `.github/scripts/`, the workflows, package files) build and upload installers. Force packaging with `gh workflow run ci.yml --ref <branch> -f package=true`. See [docs/development.md](docs/development.md#ci).
+
+`.github/workflows/docs.yml` builds the docs site on PRs and deploys it to GitHub Pages from `main`; `install.yml` smoke-tests `install.sh` on macOS and three Linux distributions. `ci.yml` and `release.yml` skip changes that touch only `src/gimbal-docs/`. See [docs/development.md](docs/development.md#docs-site).
 
 ## Releases
 

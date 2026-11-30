@@ -42,7 +42,7 @@ def bump(version, kind, message=""):
 
 
 # Kept in step with release.yml's paths-ignore.
-DOCS_PREFIXES = ("docs/",)
+DOCS_PREFIXES = ("docs/", "src/gimbal-docs/")
 
 
 def code_change(paths):
