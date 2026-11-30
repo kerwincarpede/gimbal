@@ -283,7 +283,7 @@ describe("LeaderSettings", () => {
         <LeaderSettings leader={odd} leaders={[odd, code]} status={status} saved onChange={() => {}} onRemove={() => {}} />
       </HostContext.Provider>,
     );
-    expect(screen.getByText("Tap and Hold work with Tab, Space, F1 to F12 and Right ⌘. Choose Shortcut for other keys.")).toBeInTheDocument();
+    expect(screen.getByText("Tap and Hold work with Tab, Space, F1 to F12, Right ⌘ and Caps Lock. Choose Shortcut for other keys.")).toBeInTheDocument();
   });
 
   it("asks for Input Monitoring on macOS and opens Settings at Permissions", async () => {
@@ -362,6 +362,18 @@ describe("LeaderSettings", () => {
       </HostContext.Provider>,
     );
     expect(within(screen.getByRole("group", { name: "Or choose a key" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Tab", "Space", "F12"]);
+  });
+
+  it("offers Caps Lock for Tap once Caps Lock as Hyper is on", () => {
+    backend();
+    const hyper = { supported: true, enabled: true, active: true, error: null };
+    const { onChange } = showLeader({ status: { ...status, hyper } });
+    const quick = screen.getByRole("group", { name: "Or choose a key" });
+    fireEvent.click(within(quick).getByRole("button", { name: "⇪ Caps Lock" }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...main, trigger: { ...main.trigger, key: "CapsLock" } });
+    expect(screen.getByRole("switch", { name: "Caps Lock as Hyper on this Mac" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Open this leader with Caps Lock" }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...main, trigger: { ...main.trigger, key: "CapsLock", mode: "tap" } });
   });
 
   it("offers no native keys where Tap and Hold can't work, such as Wayland", () => {

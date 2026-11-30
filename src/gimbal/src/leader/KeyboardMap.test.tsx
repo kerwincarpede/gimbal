@@ -228,7 +228,7 @@ describe("KeyboardMap", () => {
   it("marks a leader on a key menus can't use", () => {
     show();
     const meta = within(screen.getByRole("group", { name: "Keys in this menu" })).getByRole("button", { name: "Right Command, not used in menus, this leader's key: Tap Right ⌘" });
-    expect(meta).toHaveClass("na", "leadk");
+    expect(meta).toHaveClass("trig", "leadk");
   });
 
   it("closes the add menu on a click elsewhere, and moves it to another free key", () => {
@@ -264,5 +264,28 @@ describe("KeyboardMap", () => {
     fireEvent.pointerDown(document.body);
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(onFree).not.toHaveBeenCalled();
+  });
+
+  it("fades Caps Lock unless it opens a leader, and marks it as Hyper when Hyper is on", () => {
+    const capsKey = () => document.querySelector<HTMLElement>('.kk[aria-label^="Caps Lock"]')!;
+    const { rerender, ...handlers } = show();
+    expect(capsKey()).toHaveClass("na");
+    expect(within(capsKey()).queryByText("Hyper ✦")).not.toBeInTheDocument();
+
+    const caps: Leader = { ...main, trigger: { key: "CapsLock", mode: "tap", holdMs: 300 } };
+    const props = { leaders: [caps, other], path: [], selectedKey: null, adding: null, direction: 0, ...handlers };
+    rerender(<KeyboardMap leader={caps} {...props} />);
+    expect(capsKey()).toHaveClass("trig", "leadk");
+    expect(capsKey()).not.toHaveClass("na");
+    expect(within(capsKey()).getByText("⇪ Caps Lock")).toBeInTheDocument();
+    expect(within(capsKey()).getByText("Leader")).toBeInTheDocument();
+    expect(within(capsKey()).queryByText("Hyper ✦")).not.toBeInTheDocument();
+
+    rerender(<KeyboardMap leader={caps} {...props} hyper />);
+    expect(within(capsKey()).getByText("Hyper ✦")).toBeInTheDocument();
+    expect(within(capsKey()).getByText("Leader")).toBeInTheDocument();
+    expect(capsKey()).toHaveAccessibleName(/Hyper/);
+    // Other modifiers stay faded.
+    expect(document.querySelector('.kk[aria-label^="Left Shift"], .kk[aria-label^="Shift"]')).toHaveClass("na");
   });
 });

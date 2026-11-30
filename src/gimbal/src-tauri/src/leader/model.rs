@@ -119,6 +119,7 @@ fn default_hold_duration() -> u64 {
 pub fn native_code(key: &str) -> Option<Code> {
     let code = match key {
         "MetaRight" => Code::MetaRight,
+        super::hyper::CAPS_LOCK => Code::CapsLock,
         key => super::shortcut::parse(key).ok()?.key,
     };
     match code {
@@ -137,6 +138,7 @@ pub fn native_code(key: &str) -> Option<Code> {
         | Code::F11
         | Code::F12
         | Code::MetaRight
+        | Code::CapsLock
             if !key.contains('+') =>
         {
             Some(code)
@@ -286,6 +288,11 @@ impl LeaderConfig {
             };
             if matches!(key, Code::Escape | Code::Backspace) || trigger.key.ends_with("+?") {
                 return Err(format!("{} is reserved for menu navigation.", trigger.key));
+            }
+            if key == Code::CapsLock && trigger.mode != TriggerMode::Tap {
+                return Err(
+                    "Caps Lock opens a leader with Tap. Hold it with a key for Hyper.".into(),
+                );
             }
             if !seen.insert((key as u32, modifiers)) {
                 return Err(format!("Two leaders use {}.", trigger.key));
@@ -1039,6 +1046,37 @@ mod tests {
         );
         assert!(LeaderConfig::from_namespace(Some(&json!({ "leaders": 3 })), None).is_err());
         assert!(LeaderConfig::from_namespace(Some(&json!({ "items": 3 })), None).is_err());
+    }
+
+    #[test]
+    fn caps_lock_and_hyper_leaders_are_kept_and_checked_everywhere() {
+        // An imported Caps Lock leader stays valid on any desktop, inactive
+        // until this computer turns Caps Lock as Hyper on.
+        let caps = config(vec![leader("a", "CapsLock", TriggerMode::Tap, 300)]);
+        assert!(caps.validate_bindings().is_ok());
+        assert_eq!(native_code("CapsLock"), Some(Code::CapsLock));
+        assert!(
+            config(vec![leader("a", "CapsLock", TriggerMode::Hold, 300)])
+                .validate_bindings()
+                .unwrap_err()
+                .contains("Tap")
+        );
+        // Hyper clashes with its four-modifier spelling.
+        let clash = config(vec![
+            leader("a", "Hyper+KeyK", TriggerMode::Shortcut, 300),
+            leader(
+                "b",
+                "Control+Alt+Shift+Super+KeyK",
+                TriggerMode::Shortcut,
+                300,
+            ),
+        ]);
+        assert!(
+            clash
+                .validate_bindings()
+                .unwrap_err()
+                .contains("Two leaders")
+        );
     }
 
     #[test]

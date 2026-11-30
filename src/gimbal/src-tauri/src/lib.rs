@@ -88,8 +88,10 @@ pub fn run() {
             if let tauri::RunEvent::Reopen { .. } = event {
                 background::reopen(app);
             }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (app, event);
+            // Give Caps Lock back before Gimbal goes.
+            if let tauri::RunEvent::Exit = event {
+                leader::hyper::restore(app);
+            }
         });
 }
 

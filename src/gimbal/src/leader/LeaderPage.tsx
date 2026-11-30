@@ -221,6 +221,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
               onFree={setAdding}
               onAdd={(key, kind) => addItem(kind, key)}
               onLeader={chooseLeader}
+              hyper={!!status?.hyper?.enabled}
             />
           ) : (
             <div className="insp-ph">

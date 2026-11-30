@@ -55,6 +55,8 @@ struct Rules {
     cancelled: u64,
     paused: bool,
     menu_open: bool,
+    /// Caps Lock is remapped and acts as Hyper.
+    hyper: bool,
 }
 
 /// Native capabilities and bindings shared with the hook thread.
@@ -144,6 +146,16 @@ impl NativeInput {
         }
     }
 
+    /// Starts or stops treating the remapped Caps Lock as Hyper. Either way
+    /// any Hyper gesture in progress is cancelled.
+    pub(super) fn hyper(&self, on: bool) {
+        let mut rules = lock(&self.rules);
+        if rules.hyper != on {
+            rules.hyper = on;
+            rules.cancelled += 1;
+        }
+    }
+
     pub(super) fn menu(&self, open: bool) {
         let mut rules = lock(&self.rules);
         rules.menu_open = open;
@@ -184,6 +196,32 @@ impl Driver {
             event.code.and_then(|code| rules.bindings.get(&code))
         };
         (gate.decide(event, binding, Instant::now()), rules.cancelled)
+    }
+
+    /// One physical edge seen by the Hyper gate before the leader gate.
+    /// `hyper_key` marks the key Caps Lock is remapped to.
+    #[cfg(any(test, target_os = "macos"))]
+    fn hyper_event(
+        &self,
+        gate: &mut HyperGate,
+        hyper_key: bool,
+        down: bool,
+        repeat: bool,
+    ) -> (HyperResponse, u64) {
+        let rules = lock(&self.input.rules);
+        gate.sync_cancel(rules.cancelled);
+        if !rules.hyper {
+            return (HyperResponse::Pass, rules.cancelled);
+        }
+        let binding = if rules.paused || rules.menu_open {
+            None
+        } else {
+            rules.bindings.get(&Code::CapsLock)
+        };
+        (
+            gate.decide(hyper_key, down, repeat, binding),
+            rules.cancelled,
+        )
     }
 
     fn expire(&self, gate: &mut InputGate) -> (Option<Vec<String>>, u64) {
@@ -403,6 +441,78 @@ impl InputGate {
                 // The press never left the hook. Swallow its eventual release
                 // too, instead of injecting an unmatched release on cancel.
                 self.swallowed.insert(pending.key);
+            }
+        }
+    }
+}
+
+/// What the Hyper gate does with one edge.
+#[derive(Debug, PartialEq, Eq)]
+#[cfg(any(test, target_os = "macos"))]
+enum HyperResponse {
+    /// Not Hyper's: the leader gate decides.
+    Pass,
+    /// The Hyper key itself, which never reaches an app. A solo tap also
+    /// opens the leader bound to Caps Lock, if there is one.
+    Consume { open: Option<Vec<String>> },
+    /// Another key while Hyper is held: add all four modifiers to it.
+    Chord,
+}
+
+/// Tells a solo Caps Lock tap from a chord. Modifiers are added to each
+/// chorded key event rather than pressed separately, so there is nothing
+/// held to release when a gesture is cancelled or capture is lost.
+#[derive(Default)]
+#[cfg(any(test, target_os = "macos"))]
+struct HyperGate {
+    held: bool,
+    chorded: bool,
+    /// A cancelled hold whose release must open nothing.
+    stale: bool,
+    cancelled: u64,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl HyperGate {
+    fn decide(
+        &mut self,
+        hyper_key: bool,
+        down: bool,
+        repeat: bool,
+        binding: Option<&LeaderTrigger>,
+    ) -> HyperResponse {
+        if !hyper_key {
+            if self.held {
+                self.chorded = true;
+                return HyperResponse::Chord;
+            }
+            return HyperResponse::Pass;
+        }
+        if down {
+            if !repeat && !self.held {
+                self.held = true;
+                self.chorded = false;
+                self.stale = false;
+            }
+            return HyperResponse::Consume { open: None };
+        }
+        let solo = self.held && !self.chorded && !self.stale;
+        self.held = false;
+        self.chorded = false;
+        self.stale = false;
+        HyperResponse::Consume {
+            open: binding.filter(|_| solo).map(|trigger| trigger.path.clone()),
+        }
+    }
+
+    /// A cancellation (menu opened, recording, rebinding, Hyper turned off)
+    /// ends any hold: later keys get no modifiers and the release opens nothing.
+    fn sync_cancel(&mut self, version: u64) {
+        if self.cancelled != version {
+            self.cancelled = version;
+            if self.held {
+                self.held = false;
+                self.stale = true;
             }
         }
     }
@@ -858,6 +968,112 @@ mod tests {
         assert_eq!(
             gate.decide(key(0, false), Some(&tap), at).open,
             Some(tap.path)
+        );
+    }
+
+    fn caps(path: &str) -> LeaderTrigger {
+        LeaderTrigger {
+            key: "CapsLock".into(),
+            mode: TriggerMode::Tap,
+            path: vec![path.into()],
+            hold_ms: 300,
+        }
+    }
+
+    #[test]
+    fn a_solo_caps_lock_tap_opens_its_leader_and_a_chord_does_not() {
+        let mut gate = HyperGate::default();
+        let leader = caps("caps");
+        let open = |path: Option<&str>| HyperResponse::Consume {
+            open: path.map(|p| vec![p.to_string()]),
+        };
+        assert_eq!(gate.decide(true, true, false, Some(&leader)), open(None));
+        assert_eq!(gate.decide(true, true, true, Some(&leader)), open(None));
+        assert_eq!(
+            gate.decide(true, false, false, Some(&leader)),
+            open(Some("caps"))
+        );
+
+        // Held with K: K gets all four modifiers, and the release opens nothing.
+        assert_eq!(gate.decide(true, true, false, Some(&leader)), open(None));
+        assert_eq!(gate.decide(false, true, false, None), HyperResponse::Chord);
+        assert_eq!(gate.decide(false, false, false, None), HyperResponse::Chord);
+        assert_eq!(gate.decide(true, false, false, Some(&leader)), open(None));
+
+        // Released before K is: K's release is ordinary again.
+        gate.decide(true, true, false, Some(&leader));
+        assert_eq!(gate.decide(false, true, false, None), HyperResponse::Chord);
+        assert_eq!(gate.decide(true, false, false, Some(&leader)), open(None));
+        assert_eq!(gate.decide(false, false, false, None), HyperResponse::Pass);
+
+        // Without a Caps Lock leader a tap is just swallowed.
+        gate.decide(true, true, false, None);
+        assert_eq!(gate.decide(true, false, false, None), open(None));
+    }
+
+    #[test]
+    fn cancelling_a_hyper_hold_drops_modifiers_and_opens_nothing() {
+        let mut gate = HyperGate::default();
+        let leader = caps("caps");
+        gate.decide(true, true, false, Some(&leader));
+        gate.sync_cancel(1);
+        assert_eq!(gate.decide(false, true, false, None), HyperResponse::Pass);
+        assert_eq!(
+            gate.decide(true, false, false, Some(&leader)),
+            HyperResponse::Consume { open: None }
+        );
+        // A release with no press, as after capture is recreated, opens nothing.
+        let mut fresh = HyperGate::default();
+        assert_eq!(
+            fresh.decide(true, false, false, Some(&leader)),
+            HyperResponse::Consume { open: None }
+        );
+    }
+
+    #[test]
+    fn hyper_only_runs_while_the_remap_is_on() {
+        let input = NativeInput::default();
+        let activated = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+        let driver = Driver {
+            input: input.clone(),
+            activate: {
+                let activated = activated.clone();
+                Arc::new(move |path, _| lock(&activated).push(path))
+            },
+            notify: Arc::new(|| {}),
+        };
+        input.configure(&[caps("caps")]);
+        let mut gate = HyperGate::default();
+        assert_eq!(
+            driver.hyper_event(&mut gate, true, true, false).0,
+            HyperResponse::Pass
+        );
+        driver.hyper_event(&mut gate, true, false, false);
+
+        input.hyper(true);
+        driver.hyper_event(&mut gate, true, true, false);
+        let (response, generation) = driver.hyper_event(&mut gate, true, false, false);
+        let HyperResponse::Consume { open } = response else {
+            panic!("the Hyper key is never passed on");
+        };
+        driver.open(open, generation);
+        assert_eq!(*lock(&activated), vec![vec!["caps".to_string()]]);
+
+        // While the menu is open or a key is being recorded, a tap opens nothing.
+        input.menu(true);
+        driver.hyper_event(&mut gate, true, true, false);
+        assert_eq!(
+            driver.hyper_event(&mut gate, true, false, false).0,
+            HyperResponse::Consume { open: None }
+        );
+        input.menu(false);
+
+        // Turning Hyper off mid-hold ends it; keys are ordinary at once.
+        driver.hyper_event(&mut gate, true, true, false);
+        input.hyper(false);
+        assert_eq!(
+            driver.hyper_event(&mut gate, false, true, false).0,
+            HyperResponse::Pass
         );
     }
 }

@@ -7,6 +7,7 @@
 //! the one `leader_request` command; add a [`LeaderRequest`] variant for a
 //! new operation instead of a new command.
 
+pub mod hyper;
 pub mod input;
 pub mod model;
 pub mod portal;
@@ -118,6 +119,8 @@ struct Bindings {
 #[derive(Default)]
 pub struct LeaderState {
     native: input::NativeInput,
+    /// Caps Lock as Hyper on this computer.
+    hyper: Mutex<hyper::HyperState>,
     bindings: Mutex<Bindings>,
     /// Serialises save, import/watch refresh and recording without holding the
     /// binding lock while the shortcut plugin calls into the main thread.
@@ -364,6 +367,15 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
         refresh_saved(&handle)
     });
     input::start(app);
+    // Capture changes can turn the remap on or off; `sync` only emits
+    // again when it changes something, so this settles.
+    let handle = app.clone();
+    app.listen(TRIGGER_STATUS_EVENT, move |_| {
+        let app = handle.clone();
+        tauri::async_runtime::spawn_blocking(move || hyper::sync(&app));
+    });
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || hyper::start(&handle));
 }
 
 fn refresh_saved<R: Runtime>(app: &AppHandle<R>) {
@@ -669,6 +681,7 @@ pub struct LeaderStatus {
     pub native_input: bool,
     pub native_error: Option<String>,
     pub portal: portal::PortalStatus,
+    pub hyper: hyper::HyperStatus,
 }
 
 /// One request to the leader feature.
@@ -695,6 +708,10 @@ pub enum LeaderRequest {
     },
     /// Suspends global captures while the editor records a key.
     RecordTrigger {
+        enabled: bool,
+    },
+    /// Turns Caps Lock as Hyper on or off on this computer.
+    SetHyper {
         enabled: bool,
     },
     /// Runs the stored action the keys lead to in one leader.
@@ -726,6 +743,7 @@ fn status<R: Runtime>(app: &AppHandle<R>) -> LeaderStatus {
         native_input: native.available,
         native_error: native.error,
         portal: portal::status(),
+        hyper: hyper::status(app),
     }
 }
 
@@ -810,6 +828,14 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
             tauri::async_runtime::spawn_blocking(move || save_config(&handle, config, &based_on))
                 .await
                 .map_err(|e| e.to_string())?
+        }
+        LeaderRequest::SetHyper { enabled } => {
+            let handle = app.clone();
+            let status =
+                tauri::async_runtime::spawn_blocking(move || hyper::set_enabled(&handle, enabled))
+                    .await
+                    .map_err(|e| e.to_string())??;
+            serde_json::to_value(status).map_err(|e| e.to_string())
         }
         LeaderRequest::RecordTrigger { enabled } => {
             let handle = app.clone();
