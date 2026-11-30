@@ -167,6 +167,8 @@ describe("SaveBar with autosave on", () => {
     const { requests } = start(() => ({ revision: "rev-2" }));
     await rename("");
     expect(saveState()).toHaveTextContent("Not saved: Name each leader.");
+    // The status says why, so the bar stays down.
+    expect(bar()).not.toBeInTheDocument();
     await pause(900);
     expect(saves(requests)).toHaveLength(0);
 
@@ -183,6 +185,7 @@ describe("SaveBar with autosave on", () => {
     });
     await rename("Code");
     await waitFor(() => expect(saveState()).toHaveTextContent("The disk is full."), { timeout: 2000 });
+    expect(bar()).not.toBeInTheDocument();
     await pause(900);
     expect(saves(requests)).toHaveLength(1);
 
@@ -200,6 +203,7 @@ describe("SaveBar with autosave on", () => {
     await waitFor(() => expect(saveState()).toHaveTextContent("Not saved: The configuration changed outside Gimbal."), { timeout: 2000 });
     await pause(900);
     expect(saves(requests)).toHaveLength(1);
+    expect(bar()).not.toBeInTheDocument();
 
     fireEvent.click(within(saveState()).getByRole("button", { name: "Reload" }));
     expect(await screen.findByDisplayValue("Outside")).toBeInTheDocument();
