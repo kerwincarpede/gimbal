@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { HostContext, type Host } from "../app/platform";
@@ -533,13 +533,46 @@ it("resizes the panels independently and remembers their widths", () => {
   const right = screen.getByRole("separator", { name: "Resize inspector" });
   fireEvent.keyDown(left, { key: "ArrowRight" });
   fireEvent.keyDown(right, { key: "ArrowLeft" });
-  expect(left).toHaveAttribute("aria-valuenow", "284");
+  expect(left).toHaveAttribute("aria-valuenow", "316");
   expect(right).toHaveAttribute("aria-valuenow", "476");
   expect(localStorage.getItem("gimbal.leaderCuts.inspectorWidth")).toBe("476");
   fireEvent.keyDown(left, { key: "Home" });
   expect(left).toHaveAttribute("aria-valuenow", "190");
   fireEvent.doubleClick(left);
   fireEvent.doubleClick(right);
-  expect(left).toHaveAttribute("aria-valuenow", "268");
+  expect(left).toHaveAttribute("aria-valuenow", "300");
   expect(right).toHaveAttribute("aria-valuenow", "460");
+});
+
+it("folds the Details column to a rail and remembers it", () => {
+  localStorage.clear();
+  show();
+  fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
+  expect(screen.queryByRole("complementary", { name: "Inspector" })).toBeNull();
+  expect(screen.queryByRole("separator", { name: "Resize inspector" })).toBeNull();
+  expect(localStorage.getItem("gimbal.leaderCuts.inspectorFolded")).toBe("true");
+  cleanup();
+
+  show();
+  const rail = screen.getByRole("button", { name: "Show details" });
+  expect(rail).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(rail);
+  expect(screen.getByRole("complementary", { name: "Inspector" })).toBeInTheDocument();
+  expect(screen.getByRole("separator", { name: "Resize inspector" })).toBeInTheDocument();
+  expect(localStorage.getItem("gimbal.leaderCuts.inspectorFolded")).toBe("false");
+});
+
+it("opens with the default width and an open Details column when storage fails", () => {
+  const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  show();
+  expect(screen.getByRole("separator", { name: "Resize inspector" })).toHaveAttribute("aria-valuenow", "460");
+  fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
+  expect(screen.getByRole("button", { name: "Show details" })).toBeInTheDocument();
+  read.mockRestore();
+  write.mockRestore();
 });

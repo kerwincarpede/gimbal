@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Icon } from "../app/icons";
 import { keyLabel, keyName } from "../app/keys";
 import { useHost } from "../app/platform";
@@ -46,7 +46,7 @@ function chordModifiers(trigger: Leader["trigger"], platform: Platform): string 
   return (label.endsWith(name) ? label.slice(0, -name.length) : "").replace(/\+$/, "");
 }
 
-/** The keyboard map for the current menu level, with the colour legend and breadcrumbs. */
+/** The keyboard map for the current menu level, with its menu path as crumbs and a filter tag for each kind. */
 /** A legend too long for a narrow keycap, such as the numpad's `Enter` or `clear`, is set smaller to fit inside it. */
 function tight(cap: string, width = 1): string {
   return width < 1.5 && [...cap].length > 4 ? " tight" : "";
@@ -69,6 +69,8 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
     const text = `${mods ? `${mods} ` : ""}${me ? "Leader" : other.name}`;
     marks.set(code, [...(marks.get(code) ?? []), { leader: other, me, text }]);
   }
+  // A kind tag picked above the map dims the keys that do something else.
+  const [only, setOnly] = useState<Kind | null>(null);
   const popover = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   let index = 0;
@@ -135,7 +137,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
       <button
         key={slot?.code ?? `other-${ch}`}
         type="button"
-        className={`kk ${item ? `typed ty-${kind}` : "free"}${selected ? " sel" : ""}${item && dup.has(ch) ? " dup" : ""}${markClass(found)}${slot && slot.w > 1.5 ? " wide" : ""}${tight(cap, slot?.w)}`}
+        className={`kk ${item ? `typed ty-${kind}` : "free"}${only && kind !== only ? " dim" : ""}${selected ? " sel" : ""}${item && dup.has(ch) ? " dup" : ""}${markClass(found)}${slot && slot.w > 1.5 ? " wide" : ""}${tight(cap, slot?.w)}`}
         style={{ "--i": i, ...(slot ? place(slot) : {}) } as CSSProperties}
         aria-label={`${slot?.name ?? keySpoken(ch, platform)}, ${name}${leaderWords(found)}`}
         aria-pressed={selected || undefined}
@@ -187,21 +189,23 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
               <span key={i} className="crumb-wrap">
                 {i > 0 && <span className="sep">›</span>}
                 <button type="button" className="crumb" aria-current={i === crumbs.length - 1 ? "location" : undefined} onClick={() => onPath(path.slice(0, i))}>
-                  {i === 0 && <GimbalMark size={13} />}
+                  {i === 0 && <GimbalMark size={12} />}
                   {crumb}
                 </button>
               </span>
             ))}
           </nav>
         </div>
-        <div className="legend" aria-label="Colours">
-          {KINDS.map(({ kind, name }) => <span key={kind} className={`ty-${kind}`}><i />{name}</span>)}
-          <span className="lg-lead"><i />Leader</span>
-          <span className="lg-rsv"><i />Kept</span>
+        <div className="kind-tags" role="group" aria-label="Show only">
+          {KINDS.map(({ kind, name }) => (
+            <button key={kind} type="button" className={`kind-tag ty-${kind}`} aria-pressed={only === kind} onClick={() => setOnly(only === kind ? null : kind)}>
+              {name}
+            </button>
+          ))}
         </div>
       </div>
       <div className="kbwrap" ref={wrap}>
-        <div key={path.join(" ")} className={`kbmap${direction ? " enter" : ""}`} lang="en" style={{ "--cols": LAYOUT_SIZE.width, "--from": `${direction * 14}px` } as CSSProperties} role="group" aria-label="Keys in this menu">
+        <div key={path.join(" ")} className={`kbmap${direction ? " enter" : ""}${path.length ? " inmenu" : ""}`} lang="en" style={{ "--cols": LAYOUT_SIZE.width, "--from": `${direction * 14}px` } as CSSProperties} role="group" aria-label="Keys in this menu">
           <div className="kbfull" style={{ "--rows": LAYOUT_SIZE.height } as CSSProperties}>
             {slots.map((slot) => (slot.key ? key(slot.key, level.find((item) => item.key === slot.key), slot) : fixed(slot)))}
           </div>
@@ -240,7 +244,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
         )}
       </div>
       <p className="kbhint">
-        Click a key to edit it, or a dashed key to add one. Double-click a menu to open it. Striped keys are kept for every menu, and a tagged key opens a leader.
+        Click a key to edit it, or a dashed key to add one. A kind's tag shows only its keys. Double-click a menu to open it. Striped keys are kept for every menu, and a tagged key opens a leader.
         {path.length > 0 && <> <kbd className="kc xs">⌫</kbd> or a breadcrumb goes up.</>}
       </p>
     </>
