@@ -208,10 +208,14 @@ impl Driver {
         };
         let chords = binding.and_then(|binding| rules.chords.get(&binding.path));
         let response = gate.decide_with(event, binding, chords, Instant::now());
+        let generation = rules.cancelled;
+        // The choice reads the rules again, so it starts only once they are
+        // unlocked.
+        drop(rules);
         if let Some((path, key)) = gate.chosen.take() {
-            (self.choose)(path, key, rules.cancelled);
+            (self.choose)(path, key, generation);
         }
-        (response, rules.cancelled)
+        (response, generation)
     }
 
     /// One physical edge seen by the Hyper gate before the leader gate.
@@ -274,7 +278,9 @@ pub fn start(app: &AppHandle) {
                 on_activate.run_on_main_thread(move || activate_native(&app, &path, generation));
         }),
         choose: Arc::new(move |path, key, generation| {
-            choose_native(&on_choose, path, key, generation)
+            let app = on_choose.clone();
+            let _ =
+                on_choose.run_on_main_thread(move || choose_native(&app, path, key, generation));
         }),
         notify: Arc::new(move || {
             let _ = on_change.emit(TRIGGER_STATUS_EVENT, ());
@@ -941,6 +947,37 @@ mod tests {
         assert_eq!(
             gate.decide(key(0, false), Some(&tap), at).open,
             Some(tap.path)
+        );
+    }
+
+    #[test]
+    fn a_held_choice_reaches_the_driver_after_the_rules_are_unlocked() {
+        let input = NativeInput::default();
+        let chosen = Arc::new(Mutex::new(Vec::new()));
+        let driver = Driver {
+            input: input.clone(),
+            activate: Arc::new(|_, _| {}),
+            choose: {
+                let input = input.clone();
+                let chosen = chosen.clone();
+                // A choice reads the rules again, as the real one does.
+                Arc::new(move |path, key, generation| {
+                    let unlocked = input.rules.try_lock().is_ok();
+                    lock(&chosen).push((path, key, generation, unlocked));
+                })
+            },
+            notify: Arc::new(|| {}),
+        };
+        input.configure(&[trigger(TriggerMode::Tap)]);
+        input.set_chords([(vec!["a".to_owned()], ["1".to_owned()].into())].into());
+        let generation = lock(&input.rules).cancelled;
+        let mut gate = InputGate::default();
+        driver.event(&mut gate, key(0, true));
+        let (response, _) = driver.event(&mut gate, typing(18, true, '1'));
+        assert_eq!(response.decision, Decision::Consume);
+        assert_eq!(
+            *lock(&chosen),
+            [(vec!["a".to_owned()], "1".to_owned(), generation, true)]
         );
     }
 

@@ -318,7 +318,10 @@ async fn run_item(app: &AppHandle, item: MenuItem) -> Result<Value, String> {
         }
     };
     runtime::executor::preflight(&action, Platform::current()).map_err(|e| e.to_string())?;
-    dismiss(app);
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || dismiss_and_wait(&handle))
+        .await
+        .map_err(|e| e.to_string())?;
     match runtime::run_stored(action).await {
         Ok(outcome) => {
             if let Some(error) = command_failure(&outcome) {
@@ -448,6 +451,29 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>) {
             let _ = app.hide();
         }
     }
+}
+
+/// The longest an action waits for the closing menu to go.
+const CLOSE_LIMIT: Duration = Duration::from_millis(500);
+/// Time after the menu has gone for keyboard focus to return to the window
+/// under it, and for a window manager that follows focus, such as
+/// AeroSpace, to see that, before the action moves focus itself.
+const CLOSE_SETTLE: Duration = Duration::from_millis(50);
+
+/// Closes the menu and waits until it has gone. Hiding is asynchronous;
+/// an action started while the menu still has the keyboard (switching a
+/// window manager's workspace, bringing an app forward) is undone when
+/// the keyboard returns from it. Blocks, so call it off the async workers.
+fn dismiss_and_wait<R: Runtime>(app: &AppHandle<R>) {
+    dismiss(app);
+    if let Some(overlay) = app.get_webview_window(OVERLAY) {
+        wait_for(
+            || !overlay.is_visible().unwrap_or(false),
+            CLOSE_LIMIT,
+            Duration::from_millis(5),
+        );
+    }
+    std::thread::sleep(CLOSE_SETTLE);
 }
 
 /// Watches the saved trigger configuration and starts native capture.
