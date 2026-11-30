@@ -5,8 +5,9 @@ import { useHost } from "../app/platform";
 import { useToast } from "../app/toast";
 import { useWorkspaces } from "../workspace/useWorkspaces";
 import { IDEAS, ideaItems, ideaKeys, type IdeaName } from "./ideas";
-import { ItemSettings, LeaderSettings } from "./Inspector";
+import { ItemSettings, LeaderSummary } from "./Inspector";
 import KeyboardMap from "./KeyboardMap";
+import LeaderDialog from "./LeaderDialog";
 import { freeKeyFor, insertAt, itemAt, labelOf, moveTo, newItem, removeAt, updateAt, type Kind } from "./keymap";
 import MenuTree, { type Drop } from "./MenuTree";
 import { itemsAt } from "./navigation";
@@ -30,7 +31,7 @@ const ADD_KINDS: { kind: Kind; title: string; text: string; icon: "app" | "launc
 /** Leader Cuts: leaders and the keyboard map on top, the menu tree and the inspector below. */
 export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const { platform, wayland } = useHost();
-  const { config, saved, status, edit, dirty } = useLeaders();
+  const { config, saved, status, edit } = useLeaders();
   const { profiles } = useWorkspaces();
   const toast = useToast();
   const leaders = config?.leaders ?? [];
@@ -41,6 +42,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const [adding, setAdding] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [dialog, setDialog] = useState<{ mode: "add" | "edit"; leader: Leader; focus: "name" | "key" } | null>(null);
   const addRoot = useRef<HTMLDivElement>(null);
   const leader = leaders.find(({ id }) => id === leaderId) ?? leaders[0] ?? null;
   const clashing = conflicts(leaders);
@@ -62,7 +64,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (event.key !== "Backspace" || !depth.current || target?.closest("input, textarea, select, .kc.lg, .kc.xl")) return;
+      if (event.key !== "Backspace" || !depth.current || target?.closest("input, textarea, select, .kc.lg, .kc.xl, .dlg")) return;
       event.preventDefault();
       setDirection(-1);
       setAdding(null);
@@ -105,11 +107,27 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
     setAdding(null);
     setDirection(1);
   };
-  const addLeader = () => {
-    const created = newLeader(`Leader ${leaders.length + 1}`);
-    edit({ leaders: [...leaders, created] });
-    chooseLeader(created.id);
-    toast(`Added ${created.name}. Name it, record its key, then save.`, "info");
+  const addLeader = () => setDialog({ mode: "add", leader: newLeader(`Leader ${leaders.length + 1}`), focus: "name" });
+  const editLeader = (which: Leader, focus: "name" | "key" = "name") => setDialog({ mode: "edit", leader: which, focus });
+  const confirmLeader = (next: Leader) => {
+    if (dialog?.mode === "add") {
+      edit({ leaders: [...leaders, next] });
+      chooseLeader(next.id);
+      toast(`Added ${next.name}. Save to keep it.`, "info");
+    } else if (JSON.stringify(next) !== JSON.stringify(leaders.find(({ id }) => id === next.id))) {
+      setLeader(next);
+    }
+    setDialog(null);
+  };
+  const removeLeader = (which: Leader) => {
+    edit({ leaders: leaders.filter(({ id }) => id !== which.id) });
+    setDialog(null);
+    if (which.id === leader?.id) {
+      setLeaderId(null);
+      setSelected("root");
+      setLevel([]);
+    }
+    toast(`Removed ${which.name}. Save to keep it removed.`, "info");
   };
   const addItem = (kind: Kind, key?: string) => {
     if (!leader) return;
@@ -147,7 +165,8 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
 
   const selectedItem = leader && selected !== "root" ? itemAt(leader.items, selected) : undefined;
   const levelItems = leader ? itemsAt(leader.items, level) ?? [] : [];
-  const savedLeader = saved?.leaders.find(({ id }) => id === leader?.id);
+  const savedOf = (id: string | undefined) => saved?.leaders.find((other) => other.id === id) ?? null;
+  const savedLeader = savedOf(leader?.id);
   const target = selectedItem?.type === "submenu" ? selectedItem.label : level.length && leader ? labelOf(itemAt(leader.items, level) as MenuItem) : null;
 
   return (
@@ -158,7 +177,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
           <p className="lp-sub">Each leader is a key that opens its own menu.</p>
           <ul className="leaders" aria-label="Leaders">
             {leaders.map((other) => (
-              <li key={other.id}>
+              <li key={other.id} className="ldr-row">
                 <button type="button" className={`ldr${other.id === leader?.id ? " sel" : ""}`} aria-current={other.id === leader?.id} onClick={() => chooseLeader(other.id)}>
                   <kbd className={`kc sm${other.trigger.key ? "" : " empty"}`}>{other.trigger.key ? keyLabel(other.trigger.key, platform) : "—"}</kbd>
                   <span className="ldr-txt">
@@ -170,6 +189,9 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
                   ) : (
                     <span className={`live${other.trigger.key ? "" : " off"}`} />
                   )}
+                </button>
+                <button type="button" className="icon-btn ldr-edit" aria-label={`Edit ${other.name || "unnamed leader"}`} title="Edit leader" onClick={() => editLeader(other)}>
+                  <Icon name="edit" />
                 </button>
               </li>
             ))}
@@ -229,7 +251,10 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
               profiles={profiles}
               selected={selected}
               collapsed={collapsed}
-              onSelect={select}
+              onSelect={(path) => {
+                select(path);
+                if (path === "root") editLeader(leader, "key");
+              }}
               onMove={move}
               onToggle={(path) => setCollapsed((before) => {
                 const next = new Set(before);
@@ -258,21 +283,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
           </section>
           <aside className="lc-insp" aria-label="Inspector">
             {selected === "root" ? (
-              <LeaderSettings
-                key={leader.id}
-                leader={leader}
-                leaders={leaders}
-                status={status}
-                saved={!dirty && !!savedLeader}
-                onChange={setLeader}
-                onRemove={() => {
-                  edit({ leaders: leaders.filter(({ id }) => id !== leader.id) });
-                  setLeaderId(null);
-                  setSelected("root");
-                  setLevel([]);
-                  toast(`Removed ${leader.name}. Save to keep it removed.`, "info");
-                }}
-              />
+              <LeaderSummary leader={leader} saved={JSON.stringify(leader) === JSON.stringify(savedLeader)} onEdit={() => editLeader(leader)} />
             ) : selectedItem ? (
               <ItemSettings
                 key={`${leader.id}-${selected.join(" ")}`}
@@ -302,6 +313,20 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
             )}
           </aside>
         </div>
+      )}
+      {dialog && (
+        <LeaderDialog
+          key={`${dialog.mode}-${dialog.leader.id}`}
+          mode={dialog.mode}
+          leader={dialog.leader}
+          leaders={leaders}
+          status={status}
+          savedLeader={dialog.mode === "edit" ? savedOf(dialog.leader.id) : null}
+          focus={dialog.focus}
+          onConfirm={confirmLeader}
+          onRemove={() => removeLeader(dialog.leader)}
+          onClose={() => setDialog(null)}
+        />
       )}
     </div>
   );

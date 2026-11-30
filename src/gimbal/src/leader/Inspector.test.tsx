@@ -6,7 +6,7 @@ import { ToastProvider } from "../app/toasts";
 import { unavailableTargets, type Permissions } from "../runtime/types";
 import { mockCommands, type CommandHandlers } from "../test/mockCommands";
 import type { Profile } from "../workspace/api";
-import { ItemSettings, LeaderSettings } from "./Inspector";
+import { ItemSettings, LeaderSettings, LeaderSummary } from "./Inspector";
 import type { Leader, LeaderStatus, MenuItem } from "./types";
 
 const main: Leader = {
@@ -311,11 +311,119 @@ describe("LeaderSettings", () => {
     expect(screen.getByText(/Your desktop could not register the shortcuts/)).toBeInTheDocument();
   });
 
+  it("records Tab while listening and leaves it to move focus otherwise", async () => {
+    backend();
+    const outside = vi.fn();
+    document.addEventListener("keydown", outside);
+    try {
+      const { onChange } = showLeader({ leader: { ...main, trigger: { ...main.trigger, mode: "hold" } } }, { platform: "linux", wayland: false });
+      // Not listening: Tab is ordinary navigation and reaches the page.
+      const tab = fireEvent.keyDown(bigKey(), { code: "Tab", key: "Tab" });
+      expect(tab).toBe(true);
+      expect(outside).toHaveBeenCalledOnce();
+      expect(onChange).not.toHaveBeenCalled();
+
+      // Listening: Tab is the leader key, and neither moves focus nor reaches the page.
+      const key = await listen();
+      expect(fireEvent.keyDown(key, { code: "Tab", key: "Tab" })).toBe(false);
+      expect(outside).toHaveBeenCalledOnce();
+      expect(onChange).toHaveBeenCalledWith({ ...main, trigger: { ...main.trigger, mode: "hold", key: "Tab" } });
+      // Esc while listening stops recording without closing what holds it.
+      fireEvent.keyDown(await listen(), { code: "Escape", key: "Escape" });
+      expect(outside).toHaveBeenCalledOnce();
+    } finally {
+      document.removeEventListener("keydown", outside);
+    }
+  });
+
+  it("offers Tab and the other native keys in one click for Tap and Hold", () => {
+    backend();
+    const { onChange, rerender } = showLeader();
+    const quick = screen.getByRole("group", { name: "Or choose a key" });
+    expect(within(quick).getAllByRole("button").map((button) => button.textContent)).toEqual(["Tab", "Space", "F12", "Right ⌘"]);
+    expect(within(quick).getByRole("button", { name: "Right ⌘" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(within(quick).getByRole("button", { name: "Tab" }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...main, trigger: { ...main.trigger, key: "Tab" } });
+
+    // A shortcut records a combination instead.
+    rerender(
+      <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+        <LeaderSettings leader={code} leaders={[main, code]} status={status} saved onChange={onChange} />
+      </HostContext.Provider>,
+    );
+    expect(screen.queryByRole("group", { name: "Or choose a key" })).not.toBeInTheDocument();
+    // A leader being added has nothing to remove yet.
+    expect(screen.queryByRole("button", { name: "Remove leader" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Your only leader can't be removed.")).not.toBeInTheDocument();
+
+    rerender(
+      <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+        <LeaderSettings leader={main} leaders={[main, code]} status={status} saved onChange={onChange} />
+      </HostContext.Provider>,
+    );
+    expect(within(screen.getByRole("group", { name: "Or choose a key" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Tab", "Space", "F12"]);
+  });
+
+  it("offers no native keys where Tap and Hold can't work, such as Wayland", () => {
+    backend();
+    showLeader({ status: { ...status, nativeInput: false } }, { platform: "linux", wayland: true });
+    expect(screen.queryByRole("group", { name: "Or choose a key" })).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Shortcut" })).toBeEnabled();
+  });
+
+  it("focuses the control the dialogue asks for", () => {
+    backend();
+    const { rerender } = showLeader({ autoFocus: "key" });
+    expect(bigKey()).toHaveAttribute("data-autofocus", "true");
+    expect(screen.getByLabelText("Leader name")).not.toHaveAttribute("data-autofocus");
+    rerender(
+      <HostContext.Provider value={{ platform: "macos", wayland: false }}>
+        <LeaderSettings leader={main} leaders={[main, code]} status={status} saved autoFocus="name" onChange={() => {}} />
+      </HostContext.Provider>,
+    );
+    expect(screen.getByLabelText("Leader name")).toHaveAttribute("data-autofocus", "true");
+  });
+
   it("warns that Windows run as administrator may ignore keys", () => {
     backend();
     showLeader({ status: null }, { platform: "windows", wayland: false });
     expect(screen.getByText("Windows running as administrator may ignore keys Gimbal passes back.")).toBeInTheDocument();
     expect(screen.getByText(/Tap and Hold aren't available on this desktop\. Choose Shortcut/)).toBeInTheDocument();
+  });
+});
+
+describe("LeaderSummary", () => {
+  function showSummary(leader: Leader, saved = true) {
+    const onEdit = vi.fn();
+    render(
+      <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+        <ToastProvider>
+          <LeaderSummary leader={leader} saved={saved} onEdit={onEdit} />
+        </ToastProvider>
+      </HostContext.Provider>,
+    );
+    return onEdit;
+  }
+
+  it("says how the leader opens and edits it in the dialogue", async () => {
+    const calls = backend();
+    const onEdit = showSummary({ ...main, trigger: { key: "Tab", mode: "hold", holdMs: 300 } });
+    expect(screen.getByText("Main")).toBeInTheDocument();
+    expect(screen.getByText("Hold Tab for 0.3 s")).toBeInTheDocument();
+    expect(screen.getByText("After 2.0 s")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Edit leader" }));
+    expect(onEdit).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Try it" }));
+    await waitFor(() => expect(calls).toContainEqual({ cmd: "leader_request", payload: { request: { kind: "open", leaderId: "main" } } }));
+  });
+
+  it("can't try a leader with edits or without a key", () => {
+    backend();
+    showSummary({ ...code, trigger: { ...code.trigger, key: "" }, helpMode: "never" }, false);
+    expect(screen.getByText("No key yet")).toBeInTheDocument();
+    expect(screen.getByText("Never")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try it" })).toBeDisabled();
+    expect(screen.getByText("Save Leader Cuts to try your changes.")).toBeInTheDocument();
   });
 });
 

@@ -6,13 +6,13 @@ Everything is set up in **Leader Cuts** in the toolbar. The toolbar's **Leaders*
 
 ## The Leader Cuts page
 
-- **Leaders**, top left: one row per leader with its key, name, how it opens and how many items it has, such as "Tap · 14 items" or "Hold 0.3 s · empty". **Add leader** adds one.
+- **Leaders**, top left: one row per leader with its key, name, how it opens and how many items it has, such as "Tap · 14 items" or "Hold 0.3 s · empty". Click a row to switch to that leader; its **Edit** control opens the leader's settings. **Add leader** adds one.
 - **Keyboard map**, top right: the current menu level on a full-size keyboard, with the function row, the typing keys, the navigation keys and arrows, and the numpad where they sit on your desk, engraved as your platform labels them. On macOS the numpad follows Apple's full-size keyboard, with `clear` `=` `/` `*` across the top and `F13`–`F19` above the navigation keys and numpad. In a narrow window the board scrolls sideways instead of shrinking its keys. Keys that do something are filled in their type's colour (the legend names them) with their label; free keys are dashed. `esc` (Close) and `⌫` (Back) are striped because every menu keeps them, as it keeps `?` (Hints, shifted `/`); keys menus can't use, such as modifiers and `Caps Lock`, are dotted and faded. Shifted keys, such as `!`, have no place of their own and are listed under **Other keys**.
   - A key that opens a leader gets a ring and a tag: **Leader** in amber for this leader, the other leader's name in grey, with the shortcut's modifiers, such as `⌃⌥ Code`. A menu item on the same key stays visible and selectable. The row under the map lists every leader's key; click another leader to switch to it.
   - Click a filled key to select it. Click a dashed key to choose what it does and add it there. Clicking anywhere else, or `Esc`, closes that choice without adding anything; clicking another dashed key opens its choice instead.
   - Double-click a menu key, or choose **Open menu**, to go into it; `⌫` or a breadcrumb goes back up.
-- **Menu tree**, bottom left: the whole menu with full labels. The first row, **How it opens**, selects the leader's own settings. Drag a handle to reorder an item, or drop it on a menu to move it inside; the arrow keys on a handle move it up and down. A key used twice in one menu turns both keycaps red and says so beside them.
-- **Inspector**, bottom right: the selected leader or item.
+- **Menu tree**, bottom left: the whole menu with full labels. The first row, **How it opens**, opens the leader's settings. Drag a handle to reorder an item, or drop it on a menu to move it inside; the arrow keys on a handle move it up and down. A key used twice in one menu turns both keycaps red and says so beside them.
+- **Inspector**, bottom right: the selected item, or a summary of the leader with **Edit leader** and **Try it**.
 
 The tree, the map and the inspector always show the same selection.
 
@@ -22,15 +22,16 @@ Leader Cuts changes stay unsaved until you save them. A save bar slides up with 
 
 ## A leader's settings
 
-Select **How it opens** in the tree:
+A leader's settings open in a dialogue from **Add leader**, a row's **Edit** control, **Edit leader** in the inspector, or **How it opens** in the tree. **Add leader** or **Done** puts your changes into Leader Cuts' unsaved changes, and **Save** keeps them. **Cancel**, `Esc`, the close button or a click outside the dialogue changes nothing.
 
-- **Leader name**.
-- **The key:** click the large keycap (or **Change key**) and press the key you want; `Esc` stops recording without changing it. Recording pauses every leader until you finish.
+- **Leader name**. A leader needs one before you can add it.
+- **The key:** click the large keycap (or **Change key**) and press the key you want; `Esc` stops recording without changing it or closing the dialogue. While recording, `Tab` is recorded like any other key; otherwise it moves between controls as usual. Recording pauses every leader until you finish, and closing the dialogue ends it.
+- **Or choose a key:** for Tap and Hold, `Tab`, `Space`, `F12` and, on macOS, `Right ⌘` in one click.
 - **How it opens:**
   - **Tap:** press and release the key on its own. Used with other keys, it types as normal. Works with `Tab`, `Space`, `F1`–`F12`, and `Right ⌘` on macOS.
   - **Hold:** hold the key to open the menu. A short press still types it. **Hold for** sets how long, from 0.1 s to 1 s (0.3 s at first).
   - **Shortcut:** a key combination, such as `Ctrl+Alt+Space`. Works on every desktop, including Wayland.
-- **Try it** opens the overlay for this leader, once it is saved.
+- **Try it** opens the overlay for this leader, once it is saved as you see it.
 - **Key hints in this menu:** **After a pause** (with **Show after**, 0.5 s to 5 s, 2 s at first), **Always** or **Never**.
 - **Remove leader** asks you to confirm. Your only leader can't be removed.
 
