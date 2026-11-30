@@ -501,6 +501,7 @@ pub const MENU_KEY_NAMES: &[&str] = &[
     "NumpadMultiply",
     "NumpadDivide",
     "NumpadEnter",
+    "NumpadEqual",
 ];
 
 /// Why `key` cannot pick a menu item: it must be one printable character
@@ -638,6 +639,7 @@ mod tests {
         assert!(validate(&[action("5"), action("Numpad5"), action("/"), action("!")]).is_ok());
         assert!(validate(&[action("1"), action("!"), action("a"), action("A")]).is_ok());
         assert!(validate(&[action("Numpad5"), action("Numpad5")]).is_err());
+        assert!(validate(&[action("="), action("NumpadEqual"), action("F19")]).is_ok());
         assert!(validate(&[action("F5"), action("F5")]).is_err());
     }
 

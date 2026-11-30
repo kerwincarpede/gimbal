@@ -18,6 +18,9 @@ describe("menuKeyOf", () => {
     expect(menuKeyOf({ key: "Enter", code: "NumpadEnter" })).toBe("NumpadEnter");
     expect(menuKeyOf({ key: "+", code: "NumpadAdd" })).toBe("NumpadAdd");
     expect(menuKeyOf({ key: "Enter", code: "Enter" })).toBe("Enter");
+    // The Mac numpad's = is not the = beside the top-row 0.
+    expect(menuKeyOf({ key: "=", code: "NumpadEqual" })).toBe("NumpadEqual");
+    expect(menuKeyOf({ key: "=", code: "Equal" })).toBe("=");
   });
 
   it("names function, editing, navigation and whitespace keys", () => {
@@ -88,6 +91,8 @@ describe("key legends", () => {
     expect(keySpoken("PageUp")).toBe("Page Up");
     expect(keySpoken("Numpad7")).toBe("Numpad 7");
     expect(keySpoken("NumpadDecimal")).toBe("Numpad .");
+    expect(keySpoken("NumpadEqual")).toBe("Numpad =");
+    expect(keyText("NumpadEqual", "macos")).toBe("Num =");
     expect(keySpoken("Delete", "macos")).toBe("Forward Delete");
     expect(keySpoken("Delete", "windows")).toBe("Delete");
     expect(keySpoken("F5")).toBe("F5");

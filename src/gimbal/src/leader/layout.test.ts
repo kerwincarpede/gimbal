@@ -32,6 +32,9 @@ describe("keyboardLayout", () => {
     expect(find("Numpad5")).toMatchObject({ key: "Numpad5", cap: "5", zone: "numpad" });
     expect(find("Digit5")).toMatchObject({ key: "5", zone: "typing" });
     expect(find("Slash")?.key).toBe("/");
+    expect(find("NumpadAdd")).toMatchObject({ x: 21.5, y: 2.5, h: 2 });
+    expect(find("NumpadEqual")).toBeUndefined();
+    expect(find("F16")).toBeUndefined();
   });
 
   it("follows the Mac's bottom row and extra keys", () => {
@@ -40,7 +43,17 @@ describe("keyboardLayout", () => {
     expect(find("AltLeft")!.x).toBeLessThan(find("MetaLeft")!.x);
     expect(find("F13")?.key).toBe("F13");
     expect(find("Insert")).toBeUndefined();
-    expect(find("NumLock")?.cap).toBe("Clear");
+    expect(find("NumLock")?.cap).toBe("clear");
+    const at = (code: string) => [find(code)?.x, find(code)?.y, find(code)?.h];
+    expect(at("NumpadEqual")).toEqual([19.5, 1.5, 1]);
+    expect(at("NumpadDivide")).toEqual([20.5, 1.5, 1]);
+    expect(at("NumpadMultiply")).toEqual([21.5, 1.5, 1]);
+    expect(at("NumpadSubtract")).toEqual([21.5, 2.5, 1]);
+    expect(at("NumpadAdd")).toEqual([21.5, 3.5, 1]);
+    expect(at("NumpadEnter")).toEqual([21.5, 4.5, 2]);
+    expect(find("NumpadEqual")?.key).toBe("NumpadEqual");
+    expect([16, 17, 18, 19].map((n) => at(`F${n}`))).toEqual([[18.5, 0, 1], [19.5, 0, 1], [20.5, 0, 1], [21.5, 0, 1]]);
+    expect(find("F16")?.key).toBe("F16");
     expect(find("Delete")?.cap).toBe("⌦");
   });
 });

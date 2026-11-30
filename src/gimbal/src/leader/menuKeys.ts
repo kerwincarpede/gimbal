@@ -12,6 +12,7 @@ export const NUMPAD_KEYS = [
   "NumpadMultiply",
   "NumpadDivide",
   "NumpadEnter",
+  "NumpadEqual",
 ];
 
 /**
@@ -79,6 +80,7 @@ const NUMPAD_SIGNS: Record<string, string> = {
   NumpadMultiply: "×",
   NumpadDivide: "÷",
   NumpadEnter: "Enter",
+  NumpadEqual: "=",
 };
 
 const MAC_LEGENDS: Record<string, string> = {
@@ -134,6 +136,7 @@ const SPOKEN: Record<string, string> = {
   NumpadMultiply: "Numpad ×",
   NumpadDivide: "Numpad ÷",
   NumpadEnter: "Numpad Enter",
+  NumpadEqual: "Numpad =",
 };
 
 /** A key's name for screen readers: `A`, `⇧C`, `F5`, `Page Up`, `Numpad 5`, `Forward Delete` on a Mac. */

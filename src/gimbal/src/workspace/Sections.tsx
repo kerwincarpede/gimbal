@@ -11,6 +11,7 @@ import { useLeaders } from "../leader/useLeaders";
 import { useWorkspaces } from "./useWorkspaces";
 import type { LeaderFocus } from "../leader/LeaderPage";
 import { RESERVED_ITEM_KEYS } from "../leader/keymap";
+import { keyText } from "../leader/menuKeys";
 import { TrustRow } from "../runtime/TargetFields";
 import { activityText, when } from "./activity";
 import { workspace, type ActivityEntry, type Displays, type Profile } from "./api";
@@ -221,7 +222,7 @@ export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
             <div className="lc-path" key={`${found.leader.id}-${found.keys.join("")}`}>
               <kbd className="kc sm">{keyLabel(found.leader.trigger.key, platform)}</kbd>
               <span className="faint">then</span>
-              {found.keys.map((key, i) => <kbd key={i} className="kc sm">{key}</kbd>)}
+              {found.keys.map((key, i) => <kbd key={i} className="kc sm">{keyText(key, platform)}</kbd>)}
               <span>{found.mode === "restore" ? "rearranges its windows" : "launches it"}</span>
               <button type="button" className="link-btn" onClick={() => onShowLeader({ leaderId: found.leader.id, keys: found.keys })}>Show</button>
             </div>

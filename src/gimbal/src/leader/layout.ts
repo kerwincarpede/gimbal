@@ -132,23 +132,47 @@ export function keyboardLayout(platform: Platform): Slot[] {
   );
 }
 
+/**
+ * The numpad. A PC's has Num Lock / * - across the top and a two-high +;
+ * a full-size Apple keyboard's has clear = / * across the top, − beside
+ * 7 8 9, a one-high + beside 4 5 6, and F16–F19 above it.
+ */
 function numpad(platform: Platform): Slot[] {
   const num = (code: string, x: number, cap: string, w = 1, h = 1): Spec => [code, code, x, w, cap, undefined, h];
   const digits = (y: number, from: number): Slot[] =>
     row(y, "numpad", platform, [0, 1, 2].map((i) => num(`Numpad${from + i}`, 18.5 + i, String(from + i))));
+  const bottom = [
+    ...digits(3.5, 4),
+    ...digits(4.5, 1),
+    ...row(5.5, "numpad", platform, [num("Numpad0", 18.5, "0", 2), num("NumpadDecimal", 20.5, ".")]),
+  ];
+  if (platform === "macos") {
+    return [
+      ...row(0, "numpad", platform, [16, 17, 18, 19].map((n, i): Spec => [`F${n}`, `F${n}`, 18.5 + i])),
+      ...row(1.5, "numpad", platform, [
+        ["NumLock", null, 18.5, 1, "clear", "Clear"],
+        num("NumpadEqual", 19.5, "="),
+        num("NumpadDivide", 20.5, "/"),
+        num("NumpadMultiply", 21.5, "*"),
+      ]),
+      ...digits(2.5, 7),
+      ...row(2.5, "numpad", platform, [num("NumpadSubtract", 21.5, "−")]),
+      ...row(3.5, "numpad", platform, [num("NumpadAdd", 21.5, "+")]),
+      ...row(4.5, "numpad", platform, [num("NumpadEnter", 21.5, "↩", 1, 2)]),
+      ...bottom,
+    ];
+  }
   return [
     ...row(1.5, "numpad", platform, [
-      ["NumLock", null, 18.5, 1, platform === "macos" ? "Clear" : "Num", platform === "macos" ? "Clear" : "Num Lock"],
+      ["NumLock", null, 18.5, 1, "Num", "Num Lock"],
       num("NumpadDivide", 19.5, "÷"),
       num("NumpadMultiply", 20.5, "×"),
       num("NumpadSubtract", 21.5, "−"),
     ]),
     ...digits(2.5, 7),
     ...row(2.5, "numpad", platform, [num("NumpadAdd", 21.5, "+", 1, 2)]),
-    ...digits(3.5, 4),
-    ...digits(4.5, 1),
-    ...row(4.5, "numpad", platform, [num("NumpadEnter", 21.5, platform === "macos" ? "↩" : "Enter", 1, 2)]),
-    ...row(5.5, "numpad", platform, [num("Numpad0", 18.5, "0", 2), num("NumpadDecimal", 20.5, ".")]),
+    ...row(4.5, "numpad", platform, [num("NumpadEnter", 21.5, "Enter", 1, 2)]),
+    ...bottom,
   ];
 }
 

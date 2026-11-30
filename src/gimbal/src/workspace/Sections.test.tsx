@@ -166,6 +166,16 @@ describe("LeaderCutsSection", () => {
     expect(onShowLeader).toHaveBeenCalledWith({ leaderId: "main", keys: ["w", "r"] });
   });
 
+  it("prints named and numpad keys as the leader's keyboard does", () => {
+    const numpad = leader("num", "Num", "F5", [
+      { type: "submenu", key: "PageUp", label: "Up", items: [{ type: "workspace", key: "Numpad5", label: "Launch Client work", profileId: "work", mode: "activate" }] },
+    ]);
+    render(wrap(<LeaderCutsSection profile={work} onShowLeader={() => {}} />, { value: leaders({ leaders: [numpad] }), host: { platform: "windows", wayland: false } }));
+    expect(screen.getByText("PgUp")).toBeInTheDocument();
+    expect(screen.getByText("Num 5")).toBeInTheDocument();
+    expect(screen.queryByText("Numpad5")).not.toBeInTheDocument();
+  });
+
   it("adds a rearrange key in a submenu of another leader", () => {
     const edit = vi.fn();
     render(wrap(<LeaderCutsSection profile={work} onShowLeader={() => {}} />, { value: leaders({ leaders: [main, second] }, edit) }));
