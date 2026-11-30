@@ -295,7 +295,9 @@ fn choose_native(app: &AppHandle, path: Vec<String>, key: String, generation: u6
         Ok(item) => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(error) = run_item(&app, item).await {
+                // The menu never opened, so there is nothing to close, and
+                // closing would end the hold before the next key.
+                if let Err(error) = run_item(&app, item, false).await {
                     show_error(&app, &error);
                 }
             });
@@ -304,24 +306,27 @@ fn choose_native(app: &AppHandle, path: Vec<String>, key: String, generation: u6
     }
 }
 
-/// Runs an action or workspace item. A refusal comes back before anything
-/// runs, while an open overlay still shows; a failure after that is shown
-/// in the overlay as well as returned.
-async fn run_item(app: &AppHandle, item: MenuItem) -> Result<Value, String> {
+/// Runs an action or workspace item, first closing the menu when
+/// `close_menu` says it is open. A refusal comes back before anything runs,
+/// while an open overlay still shows; a failure after that is shown in the
+/// overlay as well as returned.
+async fn run_item(app: &AppHandle, item: MenuItem, close_menu: bool) -> Result<Value, String> {
     let action = match item {
         MenuItem::Action { action, .. } => *action,
         MenuItem::Workspace {
             profile_id, mode, ..
-        } => return run_workspace(app, &profile_id, mode).await,
+        } => return run_workspace(app, &profile_id, mode, close_menu).await,
         MenuItem::Submenu { .. } => {
             return Err("That key does not lead to an action.".into());
         }
     };
     runtime::executor::preflight(&action, Platform::current()).map_err(|e| e.to_string())?;
-    let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || dismiss_and_wait(&handle))
-        .await
-        .map_err(|e| e.to_string())?;
+    if close_menu {
+        let handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || dismiss_and_wait(&handle))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
     match runtime::run_stored(action).await {
         Ok(outcome) => {
             if let Some(error) = command_failure(&outcome) {
@@ -926,6 +931,7 @@ async fn run_workspace(
     app: &AppHandle,
     profile_id: &str,
     mode: model::WorkspaceMode,
+    close_menu: bool,
 ) -> Result<Value, String> {
     let overlay = app.clone();
     let report = app.clone();
@@ -933,7 +939,11 @@ async fn run_workspace(
         app,
         profile_id,
         mode == model::WorkspaceMode::Restore,
-        move || dismiss(&overlay),
+        move || {
+            if close_menu {
+                dismiss(&overlay);
+            }
+        },
         move |shortfall| {
             if let Some(message) = shortfall {
                 show_error(&report, &message);
@@ -994,7 +1004,7 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
         } => {
             let live = fresh(&app).await?;
             let item = live.find_item(&leader_id, &keys, revision.as_deref())?;
-            run_item(&app, item).await
+            run_item(&app, item, true).await
         }
         LeaderRequest::Dismiss => {
             dismiss(&app);
