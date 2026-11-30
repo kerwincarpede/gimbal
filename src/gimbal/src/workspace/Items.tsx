@@ -2,10 +2,10 @@ import { useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "
 import { Grip, Icon, type IconName } from "../app/icons";
 import { useFlip } from "../app/motion";
 import { hereName, useHost } from "../app/platform";
-import { AppPicker, AppTile, TargetFields } from "../runtime/TargetFields";
-import { PLATFORMS, PLATFORM_NAMES, type Action, type Target } from "../runtime/types";
+import { AppPicker, AppTile, OtherComputers, TargetFields } from "../runtime/TargetFields";
+import { PLATFORM_NAMES, type Action, type Target } from "../runtime/types";
 import type { Health } from "./health";
-import { moveItem, platformsOf, targetSummary } from "./profile";
+import { moveItem, targetSummary } from "./profile";
 
 const TYPE_ICONS: Record<Exclude<Target["type"], "unavailable" | "app">, IconName> = { folder: "folder", url: "url", command: "cmd" };
 
@@ -113,8 +113,6 @@ function ItemRow({ item, health, open, dragging, onToggle, onKey, onPointerDown,
   const [choosing, setChoosing] = useState(false);
   const target = item.targets[platform];
   const summary = target.type === "unavailable" ? `Not set up on ${PLATFORM_NAMES[platform]}` : targetSummary(target);
-  const others = PLATFORMS.filter((p) => p !== platform);
-  const also = platformsOf(item).filter((p) => p !== platform);
   const healthIcon: IconName | null = health.kind === "ok" ? "check" : health.kind === "missing" ? "warn" : null;
   return (
     <li className={`item${dragging ? " dragging" : ""}`} data-k={item.id}>
@@ -140,8 +138,8 @@ function ItemRow({ item, health, open, dragging, onToggle, onKey, onPointerDown,
           {healthIcon && <Icon name={healthIcon} />}
           {health.kind === "off" ? "Skipped here" : health.text}
         </span>
-        <button type="button" className="link-btn" aria-expanded={open} aria-label={`${open ? "Hide" : "Also on"} other computers for ${item.label}`} onClick={onToggle}>
-          {open ? "Hide" : also.length ? `Also on ${also.map((p) => PLATFORM_NAMES[p]).join(", ")}` : "Also on…"}
+        <button type="button" className="link-btn" aria-expanded={open} aria-label={`${open ? "Done editing" : "Edit"} ${item.label}`} onClick={onToggle}>
+          {open ? "Done" : "Edit"}
         </button>
         <button type="button" className="icon-btn rm" aria-label={`Remove ${item.label}`} onClick={onRemove}>
           <Icon name="x" />
@@ -176,16 +174,20 @@ function ItemRow({ item, health, open, dragging, onToggle, onKey, onPointerDown,
             <label htmlFor={`${ids}-name`}>Name</label>
             <input id={`${ids}-name`} type="text" value={item.label} autoComplete="off" onChange={(e) => onChange({ ...item, label: e.target.value })} />
           </div>
-          {[platform, ...others].map((p) => (
-            <div key={p} className="wide plat-block">
-              <TargetFields
-                target={item.targets[p]}
-                platform={p}
-                here={p === platform}
-                onChange={(next) => onChange({ ...item, targets: { ...item.targets, [p]: next } })}
-              />
-            </div>
-          ))}
+          <div className="wide plat-block">
+            <TargetFields
+              target={target}
+              platform={platform}
+              here
+              onChange={(next) => onChange({ ...item, targets: { ...item.targets, [platform]: next } })}
+            />
+          </div>
+          <OtherComputers
+            className="wide"
+            targets={item.targets}
+            platform={platform}
+            onChange={(p, next) => onChange({ ...item, targets: { ...item.targets, [p]: next } })}
+          />
         </div>
       )}
     </li>

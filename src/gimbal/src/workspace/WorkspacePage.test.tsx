@@ -510,7 +510,7 @@ describe("WorkspacePage", () => {
     expect(lastSaved(calls)[0].layouts?.[0].placements).toEqual([]);
     expect(within(toasts()).getByText("Removed Figma")).toBeInTheDocument();
 
-    fireEvent.click(within(section).getByRole("button", { name: "Also on other computers for Slack" }));
+    fireEvent.click(within(section).getByRole("button", { name: "Edit Slack" }));
     fireEvent.change(within(section).getByLabelText("Name"), { target: { value: "Slack chat" } });
     expect(within(inspector()).getByText("saving…")).toBeInTheDocument();
     await waitFor(() => expect(lastSaved(calls)[0].items[0].label).toBe("Slack chat"), { timeout: 2000 });
@@ -521,7 +521,7 @@ describe("WorkspacePage", () => {
     const calls = backend();
     renderPage();
     const section = await screen.findByRole("region", { name: "What opens" });
-    fireEvent.click(within(section).getByRole("button", { name: "Also on other computers for Slack" }));
+    fireEvent.click(within(section).getByRole("button", { name: "Edit Slack" }));
     fireEvent.change(within(section).getByLabelText("Name"), { target: { value: "" } });
     expect(await within(inspector()).findByText("not saved yet: Give each thing a name.", undefined, { timeout: 2000 })).toBeInTheDocument();
     expect(requests(calls, "save")).toHaveLength(0);

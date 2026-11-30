@@ -7,6 +7,7 @@ import { appIdText } from "../workspace/profile";
 import { runtime } from "./api";
 import {
   APP_ID_KINDS,
+  PLATFORMS,
   PLATFORM_NAMES,
   blankTarget,
   targetProblem,
@@ -207,6 +208,43 @@ export function TargetFields({ target, platform, here, onChange, typeChoice = tr
       {target.type === "command" && <CommandFields command={target.command} onChange={(command) => onChange({ type: "command", command })} />}
       {problem && <p className="msg bad wide">{problem}</p>}
       {here && target.type === "folder" && <p className="faint small wide">It opens in {fileManager(platform)}.</p>}
+    </div>
+  );
+}
+
+interface OtherProps {
+  targets: Record<Platform, Target>;
+  /** This computer's platform, which the section leaves out. */
+  platform: Platform;
+  onChange: (platform: Platform, target: Target) => void;
+  className?: string;
+}
+
+/**
+ * The targets for the other platforms, collapsed until asked for. A copy of Gimbal runs on one
+ * platform; these only matter when the configuration is synced or imported onto another.
+ */
+export function OtherComputers({ targets, platform, onChange, className }: OtherProps) {
+  const [open, setOpen] = useState(false);
+  const others = PLATFORMS.filter((p) => p !== platform);
+  const set = others.filter((p) => targets[p].type !== "unavailable");
+  const names = (list: Platform[], joiner: string) =>
+    list.length > 1 ? `${list.slice(0, -1).map((p) => PLATFORM_NAMES[p]).join(", ")} ${joiner} ${PLATFORM_NAMES[list[list.length - 1]]}` : PLATFORM_NAMES[list[0]];
+  return (
+    <div className={`other-computers${className ? ` ${className}` : ""}`}>
+      <button type="button" className="link-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? "Hide other computers" : set.length ? `Other computers: set up on ${names(set, "and")}` : "Other computers…"}
+      </button>
+      {open && (
+        <>
+          <p className="faint small">Only needed when you sync or import this configuration onto a computer running {names(others, "or")}.</p>
+          {others.map((p) => (
+            <div key={p} className="plat-block">
+              <TargetFields target={targets[p]} platform={p} here={false} onChange={(target) => onChange(p, target)} />
+            </div>
+          ))}
+        </>
+      )}
     </div>
   );
 }

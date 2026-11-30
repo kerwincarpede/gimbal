@@ -58,7 +58,7 @@ Select an item to edit it:
 
 - **Key:** click the keycap, then press a letter, number or symbol, a function key (`F1`–`F24`), `Tab`, `Space`, `Enter`, an arrow, `Insert`, `Delete`, `Home`, `End`, `Page Up`, `Page Down` or a numpad key. A numpad digit is a different key from the same digit above the letters, and a shifted key such as `!` is different from its unshifted one.
 - **Label.**
-- **Does:** **Open app**, **Open folder**, **Open website**, **Run command**, **Launch workspace**, **Rearrange windows** or **Open menu**, with the matching fields. These are the same pickers as [workspaces](workspaces.md#what-each-thing-opens), for this computer first; **Also on…** sets the same key up on the other platforms.
+- **Does:** **Open app**, **Open folder**, **Open website**, **Run command**, **Launch workspace**, **Rearrange windows** or **Open menu**, with the matching fields. These are the same pickers as [workspaces](workspaces.md#what-each-thing-opens), for this computer; **Other computers…**, collapsed until you open it, sets the same key up on the other platforms for a configuration you sync or import onto them.
 - The item's full key path, such as `Right ⌘` `a` `t`, and **Delete**.
 
 Each action has its own target per platform, so one key can open an app on macOS and a website on Windows. A key with nothing set up here does nothing on this computer.
