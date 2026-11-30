@@ -17,6 +17,7 @@ export type LeaderRequest =
   | { kind: "run"; leaderId: string; keys: string[]; revision?: string }
   | { kind: "open"; leaderId: string }
   | { kind: "dismiss" }
+  | { kind: "reveal" }
   | { kind: "activate" };
 
 /** What each leader request returns. */
@@ -34,6 +35,7 @@ export interface LeaderResults {
   run: RunOutcome | WorkspaceActivation;
   open: null;
   dismiss: null;
+  reveal: null;
   activate: null;
 }
 

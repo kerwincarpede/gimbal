@@ -1325,6 +1325,7 @@ dependencies = [
  "ashpd",
  "core-foundation 0.10.1",
  "core-graphics",
+ "foreign-types",
  "futures-util",
  "gio",
  "notify-debouncer-mini",

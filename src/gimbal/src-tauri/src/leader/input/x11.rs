@@ -502,6 +502,7 @@ fn run(driver: &Driver) -> Result<()> {
                     repeat: false,
                     injected: event.response_type & 0x80 != 0,
                     modified,
+                    text: None,
                 },
             );
             match response.decision {
@@ -1162,6 +1163,7 @@ mod tests {
                 repeat: false,
                 injected: false,
                 modified,
+                text: None,
             },
             Some(&tap_space),
             Instant::now(),
@@ -1226,6 +1228,7 @@ mod tests {
                 repeat: false,
                 injected: false,
                 modified: false,
+                text: None,
             },
             Some(&hold_space),
             now,
@@ -1252,6 +1255,7 @@ mod tests {
                 repeat: false,
                 injected: false,
                 modified: false,
+                text: None,
             },
             None,
             now + Duration::from_millis(50),

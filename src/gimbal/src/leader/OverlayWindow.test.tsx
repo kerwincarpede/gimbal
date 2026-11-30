@@ -35,9 +35,10 @@ function start(load: () => LoadedConfig, platform: () => Platform = () => "macos
     ...handlers,
   });
   render(<OverlayWindow />);
-  // Reading the menu settings happens once on every start; the tests below follow the menu.
+  // Reading the menu settings happens once on every start, and revealing the
+  // menu is the overlay's own concern; the tests below follow the menu.
   const allRequests = () => calls.filter(({ cmd }) => cmd === "leader_request").map(({ payload }) => (payload as { request: { kind: string } }).request);
-  const leaderRequests = () => allRequests().filter((request) => request.kind !== "menuSettings");
+  const leaderRequests = () => allRequests().filter((request) => request.kind !== "menuSettings" && request.kind !== "reveal");
   return { leaderRequests, allRequests };
 }
 

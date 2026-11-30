@@ -11,10 +11,11 @@ pub mod hyper;
 pub mod input;
 pub mod menu;
 pub mod model;
+pub mod panel;
 pub mod portal;
 pub mod shortcut;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -70,6 +71,20 @@ impl Snapshot {
             revision: self.revision.clone(),
             path: rest.to_vec(),
         })
+    }
+
+    /// The menu keys each trigger's menu offers, by the path it opens, so
+    /// they can be pressed while the trigger is held.
+    fn chords(&self, triggers: &[LeaderTrigger]) -> HashMap<Vec<String>, HashSet<String>> {
+        triggers
+            .iter()
+            .filter_map(|trigger| {
+                let (id, rest) = trigger.path.split_first()?;
+                let items = model::menu_at(&self.config.leader(id)?.items, rest)?;
+                let keys = items.iter().map(|item| item.key().to_owned()).collect();
+                Some((trigger.path.clone(), keys))
+            })
+            .collect()
     }
 
     /// The path that opens the first leader's root, if there is a leader.
@@ -249,6 +264,83 @@ fn activate_native<R: Runtime>(app: &AppHandle<R>, path: &[String], generation: 
     }
 }
 
+/// A menu key pressed while a native trigger was held: picks `key` in the
+/// menu at `path` as if typed into it, without showing the menu first. A
+/// submenu opens there; an action or workspace runs, reporting a problem in
+/// the overlay.
+fn choose_native(app: &AppHandle, path: Vec<String>, key: String, generation: u64) {
+    let state = app.state::<LeaderState>();
+    let live = state.with_committed_bindings(|bindings| {
+        bindings
+            .live
+            .as_ref()
+            .filter(|_| state.native.is_current(generation))
+            .cloned()
+    });
+    let Some(live) = live else {
+        return;
+    };
+    let Some((leader_id, rest)) = path.split_first() else {
+        return;
+    };
+    let mut keys = rest.to_vec();
+    keys.push(key);
+    match live.find_item(leader_id, &keys, None) {
+        Ok(MenuItem::Submenu { .. }) => {
+            let mut opening = path.clone();
+            opening.extend(keys.into_iter().skip(rest.len()));
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || present_menu(&handle, live, &opening));
+        }
+        Ok(item) => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                // The menu never opened, so there is nothing to close, and
+                // closing would end the hold before the next key.
+                if let Err(error) = run_item(&app, item, false).await {
+                    show_error(&app, &error);
+                }
+            });
+        }
+        Err(_) => {}
+    }
+}
+
+/// Runs an action or workspace item, first closing the menu when
+/// `close_menu` says it is open. A refusal comes back before anything runs,
+/// while an open overlay still shows; a failure after that is shown in the
+/// overlay as well as returned.
+async fn run_item(app: &AppHandle, item: MenuItem, close_menu: bool) -> Result<Value, String> {
+    let action = match item {
+        MenuItem::Action { action, .. } => *action,
+        MenuItem::Workspace {
+            profile_id, mode, ..
+        } => return run_workspace(app, &profile_id, mode, close_menu).await,
+        MenuItem::Submenu { .. } => {
+            return Err("That key does not lead to an action.".into());
+        }
+    };
+    runtime::executor::preflight(&action, Platform::current()).map_err(|e| e.to_string())?;
+    if close_menu {
+        let handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || dismiss_and_wait(&handle))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    match runtime::run_stored(action).await {
+        Ok(outcome) => {
+            if let Some(error) = command_failure(&outcome) {
+                show_error(app, &error);
+            }
+            Ok(json!(outcome))
+        }
+        Err(error) => {
+            show_error(app, &error);
+            Err(error)
+        }
+    }
+}
+
 fn activate_shortcut<R: Runtime>(app: &AppHandle<R>, id: u32) {
     let state = app.state::<LeaderState>();
     let activation = state.with_committed_bindings(|bindings| {
@@ -273,6 +365,8 @@ fn present_menu<R: Runtime>(app: &AppHandle<R>, live: Snapshot, path: &[String])
         *lock(&app.state::<LeaderState>().reported) = None;
         app.state::<LeaderState>().native.menu(true);
         let _ = overlay.emit(ACTIVATE_EVENT, activation);
+        // Out of sight until the overlay asks to be seen.
+        panel::reveal(&overlay, false);
         present(&overlay);
     }
 }
@@ -318,8 +412,12 @@ fn present<R: Runtime>(overlay: &WebviewWindow<R>) {
     #[cfg(not(target_os = "linux"))]
     {
         menu::place(&app, overlay);
+        // Showing a panel makes it key without activating Gimbal; focusing
+        // a window activates the app.
         let _ = overlay.show();
-        let _ = overlay.set_focus();
+        if !panel::is_panel() {
+            let _ = overlay.set_focus();
+        }
     }
 }
 
@@ -347,9 +445,9 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>) {
         let _ = overlay.hide();
     }
     #[cfg(target_os = "macos")]
-    {
+    if !panel::is_panel() {
         // Hiding the app hands focus back to the previous one, unless the
-        // main window is in use.
+        // main window is in use. A panel never took focus from it.
         let main_visible = app
             .get_webview_window("main")
             .and_then(|w| w.is_visible().ok())
@@ -360,8 +458,34 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// The longest an action waits for the closing menu to go.
+const CLOSE_LIMIT: Duration = Duration::from_millis(500);
+/// Time after the menu has gone for keyboard focus to return to the window
+/// under it, and for a window manager that follows focus, such as
+/// AeroSpace, to see that, before the action moves focus itself.
+const CLOSE_SETTLE: Duration = Duration::from_millis(50);
+
+/// Closes the menu and waits until it has gone. Hiding is asynchronous;
+/// an action started while the menu still has the keyboard (switching a
+/// window manager's workspace, bringing an app forward) is undone when
+/// the keyboard returns from it. Blocks, so call it off the async workers.
+fn dismiss_and_wait<R: Runtime>(app: &AppHandle<R>) {
+    dismiss(app);
+    if let Some(overlay) = app.get_webview_window(OVERLAY) {
+        wait_for(
+            || !overlay.is_visible().unwrap_or(false),
+            CLOSE_LIMIT,
+            Duration::from_millis(5),
+        );
+    }
+    std::thread::sleep(CLOSE_SETTLE);
+}
+
 /// Watches the saved trigger configuration and starts native capture.
-pub fn start<R: Runtime>(app: &AppHandle<R>) {
+pub fn start(app: &AppHandle) {
+    if let Some(overlay) = app.get_webview_window(OVERLAY) {
+        panel::convert(&overlay);
+    }
     refresh_saved(app);
     let handle = app.clone();
     app.listen(runtime::CONFIG_CHANGED_EVENT, move |_| {
@@ -504,6 +628,7 @@ fn install_config<R: Runtime>(
         .into_iter()
         .map(|(key, trigger)| (key.id(), trigger.path.clone()))
         .collect();
+    state.native.set_chords(live.chords(triggers));
     {
         let mut bindings = lock(&state.bindings);
         bindings.live = Some(live);
@@ -653,6 +778,7 @@ fn show_error<R: Runtime>(app: &AppHandle<R>, message: &str) {
         );
         *lock(&app.state::<LeaderState>().reported) = Some(Instant::now());
         let _ = overlay.emit(ERROR_EVENT, &message);
+        panel::reveal(&overlay, true);
         present(&overlay);
         std::thread::sleep(REPORT_GRACE);
         let still_reporting = lock(&app.state::<LeaderState>().reported).is_some();
@@ -731,6 +857,9 @@ pub enum LeaderRequest {
     },
     /// Closes the overlay.
     Dismiss,
+    /// Brings the open overlay into sight: its hints are due, or a key
+    /// needs an answer. Until then a menu takes keys out of sight.
+    Reveal,
     /// Opens the overlay on the first leader, as a desktop shortcut does.
     Activate,
     /// Opens the overlay on a saved leader's root, for "Try it" in the editor.
@@ -802,6 +931,7 @@ async fn run_workspace(
     app: &AppHandle,
     profile_id: &str,
     mode: model::WorkspaceMode,
+    close_menu: bool,
 ) -> Result<Value, String> {
     let overlay = app.clone();
     let report = app.clone();
@@ -809,7 +939,11 @@ async fn run_workspace(
         app,
         profile_id,
         mode == model::WorkspaceMode::Restore,
-        move || dismiss(&overlay),
+        move || {
+            if close_menu {
+                dismiss(&overlay);
+            }
+        },
         move |shortfall| {
             if let Some(message) = shortfall {
                 show_error(&report, &message);
@@ -869,34 +1003,17 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
             revision,
         } => {
             let live = fresh(&app).await?;
-            let action = match live.find_item(&leader_id, &keys, revision.as_deref())? {
-                MenuItem::Action { action, .. } => *action,
-                MenuItem::Workspace {
-                    profile_id, mode, ..
-                } => return run_workspace(&app, &profile_id, mode).await,
-                MenuItem::Submenu { .. } => {
-                    return Err("That key does not lead to an action.".into());
-                }
-            };
-            // Refusals are shown while the overlay is still open.
-            runtime::executor::preflight(&action, Platform::current())
-                .map_err(|e| e.to_string())?;
-            dismiss(&app);
-            match runtime::run_stored(action).await {
-                Ok(outcome) => {
-                    if let Some(error) = command_failure(&outcome) {
-                        show_error(&app, &error);
-                    }
-                    Ok(json!(outcome))
-                }
-                Err(error) => {
-                    show_error(&app, &error);
-                    Err(error)
-                }
-            }
+            let item = live.find_item(&leader_id, &keys, revision.as_deref())?;
+            run_item(&app, item, true).await
         }
         LeaderRequest::Dismiss => {
             dismiss(&app);
+            Ok(Value::Null)
+        }
+        LeaderRequest::Reveal => {
+            if let Some(overlay) = app.get_webview_window(OVERLAY) {
+                panel::reveal(&overlay, true);
+            }
             Ok(Value::Null)
         }
         LeaderRequest::Activate => {
@@ -1157,7 +1274,7 @@ mod tests {
         assert!(
             matches!(settings, LeaderRequest::SetMenuSettings { settings } if settings.place == menu::Place::TopRight && settings.motion == menu::Motion::Calm)
         );
-        for kind in ["status", "dismiss", "activate", "menuSettings"] {
+        for kind in ["status", "dismiss", "reveal", "activate", "menuSettings"] {
             assert!(serde_json::from_value::<LeaderRequest>(json!({ "kind": kind })).is_ok());
         }
         assert!(matches!(

@@ -35,7 +35,7 @@ A leader's settings open in a dialogue from **Add leader**, a row's **Edit** con
 - **The key:** click the large keycap (or **Change key**) and press the key you want; `Esc` stops recording without changing it or closing the dialogue. While recording, `Tab` is recorded like any other key; otherwise it moves between controls as usual. Recording pauses every leader until you finish, and closing the dialogue ends it.
 - **Or choose a key:** for Tap and Hold, `Tab`, `Space`, `F12` and, on macOS, `Right ⌘` in one click, plus `⇪ Caps Lock` for Tap once **Caps Lock as Hyper** is on.
 - **How it opens:**
-  - **Tap:** press and release the key on its own. Used with other keys, it types as normal. Works with `Tab`, `Space`, `F1`–`F12`, and `Right ⌘` on macOS.
+  - **Tap:** press and release the key on its own. Used with other keys, it types as normal. Works with `Tab`, `Space`, `F1`–`F12`, and `Right ⌘` on macOS. On macOS you can also hold it and press a key from its menu, such as `Right ⌘` + `1`: that chooses the item straight away, and more of the menu's keys choose again while you hold it. A key the menu doesn't have, such as `Right ⌘` + `C`, works as usual.
   - **Hold:** hold the key to open the menu. A short press still types it. **Hold for** sets how long, from 0.1 s to 1 s (0.3 s at first).
   - **Shortcut:** a key combination, such as `Ctrl+Alt+Space`. Works on every desktop, including Wayland. With **Caps Lock as Hyper** on, hold `Caps Lock` and press a key to record a Hyper shortcut, written `✦K`.
 - **Try it** opens the overlay for this leader, once it is saved as you see it.
@@ -72,6 +72,10 @@ When you choose a workspace key, the overlay closes before anything launches, so
 ## The overlay
 
 When a leader fires, the overlay opens at once. Its header names the leader and the path, such as `Main › Apps`, with the key that opened it.
+
+On macOS the overlay takes your keys without making Gimbal the active app, as Spotlight does, so the app you were in keeps focus throughout. A window manager that follows focus, such as AeroSpace, stays on the workspace an action switched to.
+
+On macOS the overlay is also a reminder rather than a step: it takes your keys out of sight and comes into view only when its hints are due (after the pause set in **Key hints in this menu**, at once for **Always**), when you press `?`, or when a key needs an answer, such as "Nothing on x" or a failed run. If you know the keys, tap the leader and type them, and nothing shows. With **Never**, the overlay shows only for those answers.
 
 The overlay is a rounded panel of frosted glass: macOS and Windows blur what's behind it, and Linux shows it see-through without the blur. It comes in four styles, each with its own entrance when motion is Lively:
 
