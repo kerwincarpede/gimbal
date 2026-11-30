@@ -28,11 +28,11 @@
 .row.spread { justify-content: space-between; }
 
 .leaders { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.ldr { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 8px 10px 10px; border: 0; border-radius: 12px; background: transparent; text-align: left; }
+.ldr { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 8px 10px 10px; border: 0; border-radius: 12px; background: transparent; text-align: left; }
 .ldr-row { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); transition: border-color var(--d2) var(--ease), box-shadow var(--d2) var(--ease); animation: tile-in var(--d3) var(--ease) backwards; animation-delay: calc(var(--i, 0) * 40ms); }
 .ldr-row:hover { border-color: var(--line-2); }
 .ldr-row.on { border-color: var(--accent-edge); box-shadow: 0 0 0 1px var(--accent-edge), 0 8px 24px -16px var(--accent); }
-.ldr .kc { min-width: 66px; height: 34px; font-size: 13px; border-radius: 8px; }
+.ldr .kc { min-width: 54px; height: 34px; font-size: 13px; border-radius: 8px; }
 .ldr-txt { display: grid; min-width: 0; }
 .ldr-txt b { font-size: 14.5px; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ldr-txt small { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -81,7 +81,8 @@
 .kk.lead .kk-l, .kk.olead .kk-l { position: static; font-size: calc(var(--u) * 0.24); }
 .kk.lead .kk-n, .kk.olead .kk-n { position: static; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .kk-l { position: absolute; top: calc(var(--u) * 0.1); left: calc(var(--u) * 0.13); font: 600 max(11px, calc(var(--u) * 0.26)) / 1 var(--mono); color: var(--ink); }
-.kk-n { position: absolute; left: calc(var(--u) * 0.09); right: calc(var(--u) * 0.06); bottom: calc(var(--u) * 0.08); font-size: max(9px, calc(var(--u) * 0.158)); font-weight: 600; line-height: 1.08; overflow: hidden; color: var(--ink); text-align: left; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; hyphens: auto; overflow-wrap: break-word; font-stretch: 78%; letter-spacing: -0.01em; }
+/* One line with an ellipsis, so a long label never climbs into the key's legend; the full label is the key's tooltip. */
+.kk-n { position: absolute; left: calc(var(--u) * 0.09); right: calc(var(--u) * 0.06); bottom: calc(var(--u) * 0.08); font-size: max(9px, calc(var(--u) * 0.158)); font-weight: 600; line-height: 1.08; overflow: hidden; color: var(--ink); text-align: left; display: block; white-space: nowrap; text-overflow: ellipsis; font-stretch: 78%; letter-spacing: -0.01em; }
 .kk.tight .kk-l { right: calc(var(--u) * 0.06); font-size: max(9px, calc(var(--u) * 0.2)); letter-spacing: -0.03em; white-space: nowrap; overflow: hidden; }
 .kk.wide .kk-n { -webkit-line-clamp: 1; white-space: nowrap; text-overflow: ellipsis; display: block; }
 .kbrow.spec .kk { height: calc(var(--u) * 0.74); }
@@ -211,7 +212,7 @@ li.dragging > .node { background: var(--surface); box-shadow: var(--pop); }
 
 /* A leader's row with its Edit control, and the leader dialogue. */
 .ldr-row { position: relative; }
-.ldr-row .ldr { padding-right: 44px; }
+.ldr-row .ldr { padding-right: 40px; }
 .ldr-edit { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); color: var(--ink-3); }
 .ldr-row:hover .ldr-edit, .ldr-edit:focus-visible { color: var(--ink); }
 .ldr-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 13px; }
