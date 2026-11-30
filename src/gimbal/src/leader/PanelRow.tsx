@@ -1,24 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "../app/icons";
+import { remember, remembered } from "./storage";
 
 const panels = {
   leaders: { initial: 300, min: 190, max: 560, direction: 1, row: "lc-top", fold: null },
   inspector: { initial: 460, min: 280, max: 800, direction: -1, row: "lc-bottom", fold: "Details" },
 };
-
-/** Reads a remembered value, or null when storage is unavailable or empty. */
-function remembered(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-/** Remembers a value when storage is available. */
-function remember(key: string, value: string) {
-  try { localStorage.setItem(key, value); } catch { /* Storage is optional. */ }
-}
 
 /**
  * Two panels side by side with a resizer between them. The inspector's row

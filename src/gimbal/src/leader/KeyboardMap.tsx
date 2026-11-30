@@ -5,11 +5,13 @@ import { useHost } from "../app/platform";
 import GimbalMark from "../app/GimbalMark";
 import type { Platform } from "../runtime/types";
 import { KINDS, KIND_ICONS, duplicateKeys, kindOf, labelOf, type Kind } from "./keymap";
-import { LAYOUT_SIZE, keyboardLayout, triggerCode, type Slot } from "./layout";
+import KeyboardPicker from "./KeyboardPicker";
+import { keyboardBoard, triggerCode, type Slot } from "./layout";
 import { isNamedKey, keyCap, keySpoken, keyText } from "./menuKeys";
 import { breadcrumbs, itemsAt } from "./navigation";
 import { triggerPhrase } from "./triggers";
 import type { Leader, MenuItem } from "./types";
+import { useKeyboard } from "./useKeyboard";
 
 interface Props {
   leader: Leader;
@@ -46,18 +48,27 @@ function chordModifiers(trigger: Leader["trigger"], platform: Platform): string 
   return (label.endsWith(name) ? label.slice(0, -name.length) : "").replace(/\+$/, "");
 }
 
-/** The keyboard map for the current menu level, with its menu path as crumbs and a filter tag for each kind. */
 /** A legend too long for a narrow keycap, such as the numpad's `Enter` or `clear`, is set smaller to fit inside it. */
 function tight(cap: string, width = 1): string {
-  return width < 1.5 && [...cap].length > 4 ? " tight" : "";
+  return width <= 1.5 && [...cap].length > 4 ? " tight" : "";
 }
+
+/** A slot's size classes: wide keys, and short ones such as a laptop's function row and arrows, which show only their legend. */
+function sized(slot: Slot | undefined, cap: string): string {
+  if (!slot) return tight(cap);
+  return `${slot.w > 1.5 ? " wide" : ""}${slot.h < 1 ? " short" : ""}${tight(cap, slot.w)}`;
+}
+
+/** The keyboard map for the current menu level, with its menu path as crumbs, a filter tag for each kind and a keyboard picker. */
 
 export default function KeyboardMap({ leader, leaders, path, selectedKey, adding, direction, onPath, onSelect, onOpen, onFree, onAdd, onLeader, hyper = false }: Props) {
   const { platform } = useHost();
   const level = itemsAt(leader.items, path) ?? [];
   const dup = duplicateKeys(level);
   const crumbs = [leader.name, ...breadcrumbs(leader.items, path)];
-  const slots = keyboardLayout(platform);
+  const [keyboard, setKeyboard] = useKeyboard(platform);
+  const board = keyboardBoard(platform, keyboard);
+  const slots = board.slots;
   const onMap = new Set(slots.map((slot) => slot.key).filter(Boolean));
   const others = level.filter((item) => !onMap.has(item.key));
   const marks = new Map<string, Mark[]>();
@@ -137,7 +148,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
       <button
         key={slot?.code ?? `other-${ch}`}
         type="button"
-        className={`kk ${item ? `typed ty-${kind}` : "free"}${only && kind !== only ? " dim" : ""}${selected ? " sel" : ""}${item && dup.has(ch) ? " dup" : ""}${markClass(found)}${slot && slot.w > 1.5 ? " wide" : ""}${tight(cap, slot?.w)}`}
+        className={`kk ${item ? `typed ty-${kind}` : "free"}${only && kind !== only ? " dim" : ""}${selected ? " sel" : ""}${item && dup.has(ch) ? " dup" : ""}${markClass(found)}${sized(slot, cap)}`}
         style={{ "--i": i, ...(slot ? place(slot) : {}) } as CSSProperties}
         aria-label={`${slot?.name ?? keySpoken(ch, platform)}, ${name}${leaderWords(found)}`}
         aria-pressed={selected || undefined}
@@ -167,7 +178,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
         key={slot.code}
         type="button"
         disabled
-        className={`kk ${slot.reserved ? "rsv" : trigger ? "trig" : "na"}${markClass(found)}${slot.w > 1.5 ? " wide" : ""}${tight(cap, slot.w)}`}
+        className={`kk ${slot.reserved ? "rsv" : trigger ? "trig" : "na"}${markClass(found)}${sized(slot, cap)}`}
         style={place(slot)}
         aria-label={`${slot.name}, ${why}${isHyper ? ", Hyper: hold it with a key for ⌃⌥⇧⌘" : ""}${leaderWords(found)}`}
         title={isHyper ? "Hyper: hold it with another key" : slot.reserved ? `${slot.reserved}: kept in every menu` : "Menus can't use this key"}
@@ -196,17 +207,20 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
             ))}
           </nav>
         </div>
-        <div className="kind-tags" role="group" aria-label="Show only">
-          {KINDS.map(({ kind, name }) => (
-            <button key={kind} type="button" className={`kind-tag ty-${kind}`} aria-pressed={only === kind} onClick={() => setOnly(only === kind ? null : kind)}>
-              {name}
-            </button>
-          ))}
+        <div className="map-tools">
+          <div className="kind-tags" role="group" aria-label="Show only">
+            {KINDS.map(({ kind, name }) => (
+              <button key={kind} type="button" className={`kind-tag ty-${kind}`} aria-pressed={only === kind} onClick={() => setOnly(only === kind ? null : kind)}>
+                {name}
+              </button>
+            ))}
+          </div>
+          <KeyboardPicker platform={platform} keyboard={keyboard} onChange={setKeyboard} />
         </div>
       </div>
       <div className="kbwrap" ref={wrap}>
-        <div key={path.join(" ")} className={`kbmap${direction ? " enter" : ""}${path.length ? " inmenu" : ""}`} lang="en" style={{ "--cols": LAYOUT_SIZE.width, "--from": `${direction * 14}px` } as CSSProperties} role="group" aria-label="Keys in this menu">
-          <div className="kbfull" style={{ "--rows": LAYOUT_SIZE.height } as CSSProperties}>
+        <div key={path.join(" ")} className={`kbmap${direction ? " enter" : ""}${path.length ? " inmenu" : ""}`} lang="en" style={{ "--cols": board.width, "--from": `${direction * 14}px` } as CSSProperties} role="group" aria-label="Keys in this menu">
+          <div className="kbfull" style={{ "--rows": board.height } as CSSProperties}>
             {slots.map((slot) => (slot.key ? key(slot.key, level.find((item) => item.key === slot.key), slot) : fixed(slot)))}
           </div>
           {others.length > 0 && (

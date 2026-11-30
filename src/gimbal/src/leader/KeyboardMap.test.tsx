@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HostContext } from "../app/platform";
 import { unavailableTargets } from "../runtime/types";
 import KeyboardMap from "./KeyboardMap";
@@ -306,5 +306,88 @@ describe("KeyboardMap", () => {
     expect(capsKey()).toHaveAccessibleName(/Hyper/);
     // Other modifiers stay faded.
     expect(document.querySelector('.kk[aria-label^="Left Shift"], .kk[aria-label^="Shift"]')).toHaveClass("na");
+  });
+});
+
+describe("KeyboardMap's keyboard picker", () => {
+  beforeEach(() => localStorage.clear());
+
+  const cols = () => screen.getByRole("group", { name: "Keys in this menu" }).style.getPropertyValue("--cols");
+
+  it("shows the full-size keyboard until another is picked, and remembers the pick", () => {
+    show();
+    const chip = screen.getByRole("button", { name: "Keyboard: Magic Keyboard with Numeric Keypad" });
+    expect(chip).toHaveAttribute("aria-expanded", "false");
+    expect(cols()).toBe("22.5");
+    fireEvent.click(chip);
+    const menu = screen.getByRole("menu", { name: "Keyboard" });
+    expect(menu).toHaveTextContent("Keyboards for macOS");
+    const options = within(menu).getAllByRole("menuitemradio");
+    expect(options.map((option) => option.textContent)).toEqual([
+      "MacBook keyboardBuilt in, with Touch ID",
+      "Magic KeyboardFunction row, arrows and navigation keys",
+      "Magic Keyboard with Numeric KeypadF1 to F19, navigation keys and keypad",
+    ]);
+    expect(options[2]).toHaveAttribute("aria-checked", "true");
+    expect(options[2]).toHaveFocus();
+    fireEvent.click(options[0]);
+    expect(screen.queryByRole("menu", { name: "Keyboard" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Keyboard: MacBook keyboard" })).toHaveFocus();
+    expect(cols()).toBe("15");
+    expect(localStorage.getItem("gimbal.leaderCuts.keyboard")).toBe("macbook");
+    const keys = screen.getByRole("group", { name: "Keys in this menu" });
+    expect(within(keys).getByRole("button", { name: /^Touch ID,/ })).toBeDisabled();
+    expect(within(keys).getByRole("button", { name: "Up Arrow, free" })).toHaveClass("short");
+    expect(within(keys).queryByRole("button", { name: /^Numpad 5,/ })).not.toBeInTheDocument();
+  });
+
+  it("reads the remembered keyboard, and lists a key the keyboard lacks under Other keys", () => {
+    localStorage.setItem("gimbal.leaderCuts.keyboard", "magic");
+    show({ leader: { ...main, items: [named("Numpad5", "Numpad five")] } });
+    expect(screen.getByRole("button", { name: "Keyboard: Magic Keyboard" })).toBeInTheDocument();
+    expect(cols()).toBe("18.25");
+    expect(screen.getByText("Other keys")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Numpad 5, Workspace, Numpad five" })).toBeInTheDocument();
+  });
+
+  it("falls back to full size for a keyboard another platform offers", () => {
+    localStorage.setItem("gimbal.leaderCuts.keyboard", "macbook");
+    render(
+      <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+        <KeyboardMap leader={main} leaders={[main]} path={[]} selectedKey={null} adding={null} direction={0} onPath={vi.fn()} onSelect={vi.fn()} onOpen={vi.fn()} onFree={vi.fn()} onAdd={vi.fn()} onLeader={vi.fn()} />
+      </HostContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Keyboard: Full size" }));
+    const menu = screen.getByRole("menu", { name: "Keyboard" });
+    expect(menu).toHaveTextContent("Keyboards for Linux");
+    expect(within(menu).getAllByRole("menuitemradio").map((option) => option.querySelector("b")?.textContent)).toEqual(["Laptop", "Tenkeyless", "Full size"]);
+    fireEvent.click(within(menu).getByRole("menuitemradio", { name: /^Laptop/ }));
+    const keys = screen.getByRole("group", { name: "Keys in this menu" });
+    expect(cols()).toBe("15");
+    expect(within(keys).getByRole("button", { name: "Insert, free" })).toBeInTheDocument();
+    expect(within(keys).queryByRole("button", { name: "Home, free" })).not.toBeInTheDocument();
+  });
+
+  it("moves through the keyboards with the arrow keys and closes on Escape or a click elsewhere", () => {
+    show();
+    const chip = screen.getByRole("button", { name: /^Keyboard:/ });
+    fireEvent.click(chip);
+    const menu = screen.getByRole("menu", { name: "Keyboard" });
+    const options = within(menu).getAllByRole("menuitemradio");
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(options[0]).toHaveFocus();
+    fireEvent.keyDown(menu, { key: "ArrowUp" });
+    expect(options[2]).toHaveFocus();
+    fireEvent.keyDown(menu, { key: "Enter" });
+    expect(menu).toBeInTheDocument();
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Keyboard" })).not.toBeInTheDocument();
+    expect(chip).toHaveFocus();
+    fireEvent.click(chip);
+    fireEvent.pointerDown(within(screen.getByRole("menu", { name: "Keyboard" })).getAllByRole("menuitemradio")[0]);
+    expect(screen.getByRole("menu", { name: "Keyboard" })).toBeInTheDocument();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("menu", { name: "Keyboard" })).not.toBeInTheDocument();
+    expect(localStorage.getItem("gimbal.leaderCuts.keyboard")).toBeNull();
   });
 });
