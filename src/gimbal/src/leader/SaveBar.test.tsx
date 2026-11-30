@@ -167,6 +167,9 @@ describe("SaveBar with autosave on", () => {
     const { requests } = start(() => ({ revision: "rev-2" }));
     await rename("");
     expect(saveState()).toHaveTextContent("Not saved: Name each leader.");
+    // A long reason truncates; the full text stays in the tooltip and the live region.
+    expect(within(saveState()).getByText("Not saved: Name each leader.")).toHaveClass("save-why");
+    expect(within(saveState()).getByText("Not saved: Name each leader.")).toHaveAttribute("title", "Not saved: Name each leader.");
     // The status says why, so the bar stays down.
     expect(bar()).not.toBeInTheDocument();
     await pause(900);

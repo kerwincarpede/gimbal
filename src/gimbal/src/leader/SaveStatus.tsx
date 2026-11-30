@@ -16,13 +16,11 @@ export default function SaveStatus() {
       {blocker ? (
         <>
           <Icon name="warn" />
-          <span className="save-why" title={blocker}>Not saved: {blocker}</span>
+          <span className="save-why" title={`Not saved: ${blocker}`}>Not saved: {blocker}</span>
           {changedOutside && <button type="button" className="link-btn" onClick={reload}>Reload</button>}
         </>
-      ) : saving || dirty ? (
-        "Saving…"
       ) : (
-        "Saved"
+        <span className="save-why">{saving || dirty ? "Saving…" : "Saved"}</span>
       )}
     </span>
   );
