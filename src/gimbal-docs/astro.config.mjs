@@ -18,7 +18,7 @@ export default defineConfig({
 			editLink: {
 				baseUrl: 'https://github.com/kerwincarpede/gimbal/edit/main/src/gimbal-docs/',
 			},
-			sidebar: [{ label: 'Get started', items: [{ autogenerate: { directory: 'get-started' } }] }],
+			sidebar: ['install'],
 		}),
 	],
 });

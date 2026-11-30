@@ -15,7 +15,7 @@ Gimbal operates in your current desktop session and does not switch native virtu
 
 ## Install
 
-See the [Install page](https://kerwincarpede.github.io/gimbal/get-started/install/) for every way to install Gimbal. On macOS (Apple silicon only) and Linux, one command installs the latest release and opens it, with no Gatekeeper prompt on macOS:
+See the [Install page](https://kerwincarpede.github.io/gimbal/install/) for every way to install Gimbal. On macOS (Apple silicon only) and Linux, one command installs the latest release and opens it, with no Gatekeeper prompt on macOS:
 
 ```sh
 curl -fsSL https://kerwincarpede.github.io/gimbal/install.sh | sh

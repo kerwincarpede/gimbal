@@ -164,7 +164,7 @@ gh workflow run ci.yml --ref my-branch -f package=true
 
 ## Docs site
 
-The site in `src/gimbal-docs/` is built with [Starlight](https://starlight.astro.build/) and served from GitHub Pages at <https://kerwincarpede.github.io/gimbal/>, so every link inside it starts with the `/gimbal` base. It has a splash home page (`src/content/docs/index.mdx`) and the Install page (`src/content/docs/get-started/install.mdx`). It is a workspace of the root `package.json`, so its dependencies are in the one lockfile. To preview it, from the repository root:
+The site in `src/gimbal-docs/` is built with [Starlight](https://starlight.astro.build/) and served from GitHub Pages at <https://kerwincarpede.github.io/gimbal/>, so every link inside it starts with the `/gimbal` base. It has a splash home page (`src/content/docs/index.mdx`) and the Install page (`src/content/docs/install.mdx`, served at `/gimbal/install/`). It is a workspace of the root `package.json`, so its dependencies are in the one lockfile. To preview it, from the repository root:
 
 ```sh
 npm ci

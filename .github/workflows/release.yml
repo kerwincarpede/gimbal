@@ -121,7 +121,7 @@ jobs:
 
           **macOS:** open the `.dmg`, drag Gimbal to Applications and open it. When macOS says it cannot verify the app, choose **Done**, then go to **System Settings → Privacy & Security** and click **Open Anyway**. Alternatively run `xattr -dr com.apple.quarantine /Applications/Gimbal.app` once.
 
-          Every way to install, step by step: https://kerwincarpede.github.io/gimbal/get-started/install/
+          Every way to install, step by step: https://kerwincarpede.github.io/gimbal/install/
           BODY
           )
 
