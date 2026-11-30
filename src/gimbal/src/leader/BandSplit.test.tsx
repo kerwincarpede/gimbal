@@ -44,11 +44,15 @@ describe("BandSplit", () => {
   });
 
   it("follows a drag down the page and resets on a double-click", () => {
-    const { splitter } = page(1000);
+    const { element, splitter } = page(1000);
     splitter.setPointerCapture = () => {};
     fireEvent.pointerDown(splitter, { isPrimary: true, button: 0, clientY: 650, pointerId: 1 });
     fireEvent.pointerMove(splitter, { clientY: 750, pointerId: 1 });
     expect(splitter).toHaveAttribute("aria-valuenow", "75");
+    // A drag is not held to whole percents: the band ends under the pointer.
+    fireEvent.pointerMove(splitter, { clientY: 733, pointerId: 1 });
+    expect(element.style.getPropertyValue("--band")).toBe("0.733");
+    expect(localStorage.getItem("gimbal.leaderCuts.mapHeight")).toBe("0.733");
     fireEvent.pointerMove(splitter, { clientY: 990, pointerId: 1 });
     expect(splitter).toHaveAttribute("aria-valuenow", "85");
     fireEvent.lostPointerCapture(splitter, { pointerId: 1 });
@@ -83,7 +87,7 @@ describe("BandSplit", () => {
     const { result } = renderHook(() => useBand());
     expect(result.current[0]).toBe(BAND.initial);
     expect(clampBand(0.1)).toBe(BAND.min);
-    expect(clampBand(0.456)).toBe(0.46);
+    expect(clampBand(0.4567)).toBe(0.457);
     expect(clampBand(Number.NaN)).toBe(BAND.initial);
   });
 
@@ -93,6 +97,10 @@ describe("BandSplit", () => {
     const down = fireEvent.pointerDown(splitter, { isPrimary: true, button: 0, clientY: 650, pointerId: 1 });
     expect(down).toBe(false);
     expect(element).toHaveClass("dragging");
+    // Holding back the selection must not stop the splitter taking focus, so the arrow keys work after a click.
+    expect(splitter).toHaveFocus();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "ArrowDown" });
+    expect(splitter).toHaveAttribute("aria-valuenow", "67");
     fireEvent.lostPointerCapture(splitter, { pointerId: 1 });
     expect(element).not.toHaveClass("dragging");
   });

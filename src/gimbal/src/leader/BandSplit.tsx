@@ -62,8 +62,10 @@ export default function BandSplit({ band, onBand }: {
         if (!event.isPrimary || event.button !== 0) return;
         const height = event.currentTarget.parentElement?.getBoundingClientRect().height ?? 0;
         if (height <= 0) return;
-        // No text selection while dragging.
+        // No text selection while dragging. That also stops the click
+        // focusing the splitter, so focus it here for the arrow keys.
         event.preventDefault();
+        event.currentTarget.focus();
         event.currentTarget.setPointerCapture(event.pointerId);
         event.currentTarget.parentElement?.classList.add("dragging");
         drag.current = { y: event.clientY, band, height, id: event.pointerId };

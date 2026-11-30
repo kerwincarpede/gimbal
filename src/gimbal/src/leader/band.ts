@@ -5,10 +5,13 @@ import { remember, remembered } from "./storage";
 export const BAND = { initial: 0.65, min: 0.3, max: 0.85 };
 const STORAGE_KEY = "gimbal.leaderCuts.mapHeight";
 
-/** `value` kept between the band's limits, to a hundredth. */
+/**
+ * `value` kept between the band's limits, to a thousandth: fine enough that
+ * a dragged splitter stays under the pointer.
+ */
 export function clampBand(value: number): number {
   if (!Number.isFinite(value)) return BAND.initial;
-  return Math.round(Math.max(BAND.min, Math.min(BAND.max, value)) * 100) / 100;
+  return Math.round(Math.max(BAND.min, Math.min(BAND.max, value)) * 1000) / 1000;
 }
 
 /** The keymap band's share of the page, remembered on this computer. */

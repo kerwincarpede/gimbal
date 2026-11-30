@@ -88,11 +88,11 @@
 /*
  * Keys fit the room the map has: its width, and the height the top band
  * allows (--map-room) less the header, padding, leaders strip and hint
- * around the keys. They stop at 76px. A short band shrinks them as far as
- * it needs, so the whole map stays in view; a narrow one stops at 38px and
- * the board scrolls sideways.
+ * around the keys. They stop at 76px. A short band shrinks them down to
+ * 24px, keeping the whole map in view; below that the map's column scrolls.
+ * A narrow band stops them at 38px and the board scrolls sideways.
  */
-.kbmap { --fit-w: calc((100cqw - 38px) / var(--cols)); --fit-h: calc((var(--map-room, 100000px) - var(--map-chrome)) / (var(--rows) + 0.75)); --p: max(14px, min(76px, var(--fit-h), max(38px, var(--fit-w)))); overflow-x: auto; overscroll-behavior-x: contain; min-width: 0; --gap: max(3px, calc(var(--p) * 0.1)); --u: calc(var(--p) - var(--gap)); display: grid; gap: 7px; padding: 24px 18px 18px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); transition: border-color var(--d2) var(--ease); }
+.kbmap { --fit-w: calc((100cqw - 38px) / var(--cols)); --fit-h: calc((var(--map-room, 100000px) - var(--map-chrome)) / (var(--rows) + 0.75)); --p: max(24px, min(76px, var(--fit-h), max(38px, var(--fit-w)))); overflow-x: auto; overscroll-behavior-x: contain; min-width: 0; --gap: max(3px, calc(var(--p) * 0.1)); --u: calc(var(--p) - var(--gap)); display: grid; gap: 7px; padding: 24px 18px 18px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); transition: border-color var(--d2) var(--ease); }
 .kbmap.inmenu { border-color: var(--accent-edge); }
 .kbmap.enter { animation: mapIn var(--d3) var(--ease); }
 @keyframes mapIn { from { opacity: 0; transform: translateX(var(--from, 14px)); } }
@@ -234,7 +234,9 @@ li.dragging > .node { background: var(--surface); box-shadow: var(--pop); }
   /* The page is a size container so the map can size its keys to the top band's height. */
   .lc { container-type: size; }
   /* --band is the keymap band's share of the page, set by the splitter below it. */
-  .lc-top { --map-room: calc(var(--band, 0.65) * 100cqh); height: calc(var(--band, 0.65) * 100%); overflow-y: auto; }
+  .lc-top { --map-room: calc(var(--band, 0.65) * 100cqh); height: calc(var(--band, 0.65) * 100%); overflow-y: auto; grid-template-rows: minmax(0, 1fr); }
+  /* Each column scrolls by itself: keys at their smallest leave the rest of the map a scroll away, above the splitter. */
+  .lc-top > .lc-left, .lc-top > .lc-centre { overflow-y: auto; overscroll-behavior-y: contain; }
   .lc-top:only-child { --map-room: 100cqh; height: auto; max-height: 100%; }
 }
 /* Narrow windows stack: leaders, map, tree, inspector. */
