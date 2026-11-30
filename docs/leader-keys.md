@@ -7,8 +7,9 @@ Everything is set up in **Leader Cuts** in the toolbar. The toolbar's **Leaders*
 ## The Leader Cuts page
 
 - **Leaders**, top left: one row per leader with its key, name, how it opens and how many items it has, such as "Tap · 14 items" or "Hold 0.3 s · empty". **Add leader** adds one.
-- **Keyboard map**, top right: the current menu level on a keyboard. Keys that do something are filled in their type's colour (the legend names them) with their label; free keys are dashed. The bottom row holds the keys every menu keeps, `esc` (Close), `⌫` (Back) and `?` (Hints), then every leader's own key; click another leader's key to switch to it.
-  - Click a filled key to select it. Click a dashed key to choose what it does and add it there.
+- **Keyboard map**, top right: the current menu level on a full-size keyboard, with the function row, the typing keys, the navigation keys and arrows, and the numpad where they sit on your desk, engraved as your platform labels them. Keys that do something are filled in their type's colour (the legend names them) with their label; free keys are dashed. `esc` (Close) and `⌫` (Back) are striped because every menu keeps them, as it keeps `?` (Hints, shifted `/`); keys menus can't use, such as modifiers and `Caps Lock`, are dotted and faded. Shifted keys, such as `!`, have no place of their own and are listed under **Other keys**.
+  - A key that opens a leader gets a ring and a tag: **Leader** in amber for this leader, the other leader's name in grey, with the shortcut's modifiers, such as `⌃⌥ Code`. A menu item on the same key stays visible and selectable. The row under the map lists every leader's key; click another leader to switch to it.
+  - Click a filled key to select it. Click a dashed key to choose what it does and add it there. Clicking anywhere else, or `Esc`, closes that choice without adding anything; clicking another dashed key opens its choice instead.
   - Double-click a menu key, or choose **Open menu**, to go into it; `⌫` or a breadcrumb goes back up.
 - **Menu tree**, bottom left: the whole menu with full labels. The first row, **How it opens**, selects the leader's own settings. Drag a handle to reorder an item, or drop it on a menu to move it inside; the arrow keys on a handle move it up and down. A key used twice in one menu turns both keycaps red and says so beside them.
 - **Inspector**, bottom right: the selected leader or item.
@@ -47,7 +48,7 @@ A new or empty leader asks **What should it do?** with cards that fill a starter
 
 Select an item to edit it:
 
-- **Key:** click the keycap, then press a letter, number or symbol.
+- **Key:** click the keycap, then press a letter, number or symbol, a function key (`F1`–`F24`), `Tab`, `Space`, `Enter`, an arrow, `Insert`, `Delete`, `Home`, `End`, `Page Up`, `Page Down` or a numpad key. A numpad digit is a different key from the same digit above the letters, and a shifted key such as `!` is different from its unshifted one.
 - **Label.**
 - **Does:** **Open app**, **Open folder**, **Open website**, **Run command**, **Launch workspace**, **Rearrange windows** or **Open menu**, with the matching fields. These are the same pickers and trust controls as [workspaces](workspaces.md#what-each-thing-opens), for this computer first; **Also on…** sets the same key up on the other platforms.
 - The item's full key path, such as `Right ⌘` `a` `t`, and **Delete**.

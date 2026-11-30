@@ -2,11 +2,7 @@ import { blankTarget, unavailableTargets, type Platform } from "../runtime/types
 import { newActionId } from "./tree";
 import type { MenuItem } from "./types";
 
-/** The number and letter rows the keyboard map draws. */
-export const KB_ROWS = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"];
-
-/** Keys every menu keeps for closing, going back and hints. */
-export const RESERVED_ITEM_KEYS = ["?", "Escape", "Backspace"];
+export { RESERVED_ITEM_KEYS, keyCap } from "./menuKeys";
 
 /** What a key does, as the keyboard map colours it. */
 export type Kind = "app" | "folder" | "url" | "cmd" | "launch" | "rearrange" | "menu";
@@ -167,11 +163,4 @@ export function duplicateKeys(level: MenuItem[]): Set<string> {
     seen.add(item.key);
   }
   return twice;
-}
-
-/** How a single-character key is engraved on the map: `A`, `1`, `⇧C`. */
-export function keyCap(key: string): string {
-  if (key.length !== 1) return key;
-  if (key.toUpperCase() === key && key.toLowerCase() !== key) return `⇧${key}`;
-  return key.toUpperCase();
 }

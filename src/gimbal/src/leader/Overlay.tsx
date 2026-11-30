@@ -6,6 +6,7 @@ import { reducedMotion } from "../app/motion";
 import type { Platform } from "../runtime/types";
 import { ACTIVATE_EVENT, ERROR_EVENT, leader as request } from "./api";
 import { KIND_ICONS, kindOf, labelOf } from "./keymap";
+import { menuKeyOf, keyText } from "./menuKeys";
 import { breadcrumbs, isModifierKey, itemsAt, step } from "./navigation";
 import type { Activation, Leader } from "./types";
 import "./overlay.css";
@@ -107,7 +108,7 @@ export default function Overlay({ leader, platform, revision, initialPath }: Pro
         setHelpShown(true);
         break;
       case "unknown":
-        setFeedback(`Nothing on ${next.key}`);
+        setFeedback(`Nothing on ${keyText(next.key, platform)}`);
         // A gentle shake; you keep your place.
         if (!reducedMotion() && typeof root.current?.animate === "function") {
           root.current.animate(
@@ -128,9 +129,10 @@ export default function Overlay({ leader, platform, revision, initialPath }: Pro
 
   const onKey = (event: KeyboardEvent) => {
     event.preventDefault();
-    // Shift on its own is not a choice; the `?` it produces is.
-    if (isModifierKey(event.key)) return;
-    press(event.key);
+    // Shift on its own is not a choice; the `?` it produces is. A numpad
+    // digit is its own key, apart from the digit above the letters.
+    const key = isModifierKey(event.key) ? null : menuKeyOf(event);
+    if (key) press(key);
   };
 
   const showing = !reporting && (leader.helpMode === "always" || (leader.helpMode !== "never" && helpShown));
@@ -169,7 +171,7 @@ export default function Overlay({ leader, platform, revision, initialPath }: Pro
             return (
               <li key={`${item.key}-${index}`} style={{ "--i": index } as CSSProperties}>
                 <button type="button" tabIndex={-1} className={firing === item.key ? "fire" : undefined} onClick={() => press(item.key)}>
-                  <kbd className="kc sm">{item.key}</kbd>
+                  <kbd className="kc sm">{keyText(item.key, platform)}</kbd>
                   <span>{labelOf(item)}</span>
                   <span className={`ov-type ty-${kind}`}>
                     <Icon name={KIND_ICONS[kind]} />

@@ -6,6 +6,7 @@ import GimbalMark from "../app/GimbalMark";
 import type { Profile } from "../workspace/api";
 import { targetSummary } from "../workspace/profile";
 import { KIND_ICONS, duplicateKeys, kindOf, labelOf } from "./keymap";
+import { keyText } from "./menuKeys";
 import { countItems, triggerPhrase } from "./triggers";
 import type { Leader, MenuItem } from "./types";
 
@@ -103,7 +104,7 @@ export default function MenuTree({ leader, profiles, selected, collapsed, onSele
                 >
                   <Grip />
                 </button>
-                <kbd className={`kc sm${dup.has(item.key) ? " bad" : ""}`} title={dup.has(item.key) ? "Another item in this menu uses this key" : undefined}>{item.key || "?"}</kbd>
+                <kbd className={`kc sm${dup.has(item.key) ? " bad" : ""}`} title={dup.has(item.key) ? "Another item in this menu uses this key" : undefined}>{item.key ? keyText(item.key, platform) : "?"}</kbd>
                 <span className={`node-ic ty-${kind}`}><Icon name={KIND_ICONS[kind]} /></span>
                 <button type="button" className="node-label" aria-current={isSelected || undefined} onClick={(e) => {
                   e.stopPropagation();

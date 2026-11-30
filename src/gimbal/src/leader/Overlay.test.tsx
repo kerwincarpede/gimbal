@@ -148,6 +148,30 @@ describe("Overlay", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
+  it("runs items on named keys, telling numpad digits from the top row", async () => {
+    const named = (key: string, label: string): MenuItem => ({ ...slack, key, action: { ...slack.action, id: key, label } } as MenuItem);
+    const items = [named("F5", "Refresh"), named("Numpad5", "Numpad five"), named("5", "Five"), named("Tab", "Switch"), named("Space", "Spacer"), named("/", "Search")];
+    const { menu, requests } = open(leaderWith("always", { items }), { platform: "windows" });
+    expect(screen.getByRole("button", { name: /Refresh/ })).toHaveTextContent("F5");
+    expect(screen.getByRole("button", { name: /Numpad five/ })).toHaveTextContent("Num 5");
+    const fire = async (key: string, code: string) => {
+      fireEvent.keyDown(menu, { key, code });
+      await act(async () => vi.advanceTimersByTime(140));
+    };
+    await fire("F5", "F5");
+    await fire("5", "Numpad5");
+    await fire("5", "Digit5");
+    await fire("Tab", "Tab");
+    await fire(" ", "Space");
+    await fire("/", "Slash");
+    expect(requests().map((request) => (request as { keys: string[] }).keys)).toEqual([["F5"], ["Numpad5"], ["5"], ["Tab"], ["Space"], ["/"]]);
+    // Shifted / is still the hints key, and an unbound numpad key says which key it was.
+    fireEvent.keyDown(menu, { key: "?", code: "Slash" });
+    fireEvent.keyDown(menu, { key: "7", code: "Numpad7" });
+    expect(screen.getByRole("status")).toHaveTextContent("Nothing on Num 7");
+    expect(requests()).toHaveLength(6);
+  });
+
   it("flashes the chosen row, then asks the backend to run it", async () => {
     const { press, requests } = open(leaderWith("always"), { initialPath: ["m"] });
     press("t");

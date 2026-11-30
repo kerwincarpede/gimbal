@@ -353,17 +353,41 @@ describe("ItemSettings", () => {
     fireEvent.keyDown(key, { key: "z" });
     expect(onChange).not.toHaveBeenCalled();
     fireEvent.click(key);
-    const listening = screen.getByRole("button", { name: "Listening. Press a letter, number or symbol. Esc to stop." });
-    expect(screen.getByText("Press a letter, number or symbol. Esc to stop.")).toBeInTheDocument();
+    const listening = screen.getByRole("button", { name: "Listening. Press the key you want. Esc to stop." });
+    expect(screen.getByText("Press the key you want. Esc to stop.")).toBeInTheDocument();
     fireEvent.keyDown(listening, { key: "Shift" });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     fireEvent.keyDown(listening, { key: "?" });
-    expect(screen.getByRole("alert")).toHaveTextContent("Use a letter, number or symbol. Esc, ⌫ and ? are kept for every menu.");
-    fireEvent.keyDown(listening, { key: "ArrowUp" });
+    expect(screen.getByRole("alert")).toHaveTextContent("Use a letter, number, symbol, F key, arrow or numpad key. Esc, ⌫ and ? are kept for every menu.");
+    fireEvent.keyDown(listening, { key: "Backspace" });
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    fireEvent.keyDown(listening, { key: "Dead" });
     expect(screen.getByRole("alert")).toBeInTheDocument();
     fireEvent.keyDown(listening, { key: "z" });
     expect(onChange).toHaveBeenCalledWith({ ...slack, key: "z" });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("records named keys, and a numpad digit apart from the top row", () => {
+    const { onChange } = showItem();
+    const record = (event: { key: string; code?: string }) => {
+      fireEvent.click(screen.getByRole("button", { name: /^Key a/ }));
+      fireEvent.keyDown(screen.getByRole("button", { name: /^Listening/ }), event);
+    };
+    record({ key: "F5", code: "F5" });
+    record({ key: "Tab", code: "Tab" });
+    record({ key: " ", code: "Space" });
+    record({ key: "ArrowUp", code: "ArrowUp" });
+    record({ key: "5", code: "Numpad5" });
+    record({ key: "5", code: "Digit5" });
+    record({ key: "!", code: "Digit1" });
+    expect(onChange.mock.calls.map(([item]) => (item as MenuItem).key)).toEqual(["F5", "Tab", "Space", "ArrowUp", "Numpad5", "5", "!"]);
+  });
+
+  it("names a named key for screen readers and prints it short", () => {
+    showItem({ item: { ...slack, key: "PageUp" } }, { platform: "macos", wayland: false });
+    expect(screen.getByRole("button", { name: "Key Page Up. Click, then press a new key." })).toHaveTextContent("⇞");
+    expect(screen.getByLabelText("Key path")).toHaveTextContent("a");
   });
 
   it("stops recording on Esc and on blur", () => {

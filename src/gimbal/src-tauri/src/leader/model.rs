@@ -442,17 +442,88 @@ fn default_help_delay() -> u64 {
 /// Keys the overlay keeps for itself: help, cancel and up.
 pub const RESERVED_KEYS: &[&str] = &["?", "Escape", "Backspace"];
 
-/// Checks every menu: keys are single, unreserved and unique among
-/// siblings, and every action is valid.
+/// Named keys a menu item can use besides one printable character:
+/// function, editing, navigation, whitespace and numpad keys. A numpad key
+/// keeps its physical name, so `Numpad5` and `5` are different keys.
+///
+/// Mirrored by `MENU_KEY_NAMES` in `src/leader/menuKeys.ts`.
+pub const MENU_KEY_NAMES: &[&str] = &[
+    "F1",
+    "F2",
+    "F3",
+    "F4",
+    "F5",
+    "F6",
+    "F7",
+    "F8",
+    "F9",
+    "F10",
+    "F11",
+    "F12",
+    "F13",
+    "F14",
+    "F15",
+    "F16",
+    "F17",
+    "F18",
+    "F19",
+    "F20",
+    "F21",
+    "F22",
+    "F23",
+    "F24",
+    "Insert",
+    "Delete",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "Tab",
+    "Space",
+    "Enter",
+    "Numpad0",
+    "Numpad1",
+    "Numpad2",
+    "Numpad3",
+    "Numpad4",
+    "Numpad5",
+    "Numpad6",
+    "Numpad7",
+    "Numpad8",
+    "Numpad9",
+    "NumpadDecimal",
+    "NumpadAdd",
+    "NumpadSubtract",
+    "NumpadMultiply",
+    "NumpadDivide",
+    "NumpadEnter",
+];
+
+/// Why `key` cannot pick a menu item: it must be one printable character
+/// or a named key, and not one the overlay keeps for itself.
+fn menu_key_problem(key: &str) -> Option<String> {
+    if RESERVED_KEYS.contains(&key) {
+        return Some(format!("{key} is kept for help, cancel and going up."));
+    }
+    if MENU_KEY_NAMES.contains(&key) {
+        return None;
+    }
+    (key.chars().count() != 1 || key.trim().is_empty())
+        .then(|| format!("\"{key}\" is not a single key."))
+}
+
+/// Checks every menu: keys are single or named, unreserved and unique
+/// among siblings, and every action is valid.
 pub fn validate(items: &[MenuItem]) -> Result<(), String> {
     let mut seen = BTreeSet::new();
     for item in items {
         let key = item.key();
-        if key.chars().count() != 1 || key.trim().is_empty() {
-            return Err(format!("\"{key}\" is not a single key."));
-        }
-        if RESERVED_KEYS.contains(&key) {
-            return Err(format!("{key} is kept for help, cancel and going up."));
+        if let Some(problem) = menu_key_problem(key) {
+            return Err(problem);
         }
         if !seen.insert(key.to_string()) {
             return Err(format!("Two items in one menu use {key}."));
@@ -539,6 +610,60 @@ mod tests {
         assert!(validate(&[action("?")]).is_err());
         assert!(validate(&[action("ab")]).is_err());
         assert!(validate(&[action("a"), action("b")]).is_ok());
+    }
+
+    #[test]
+    fn named_and_numpad_keys_are_menu_keys() {
+        let keys = [
+            "F5",
+            "F12",
+            "Tab",
+            "Space",
+            "Enter",
+            "Insert",
+            "Delete",
+            "Home",
+            "End",
+            "PageUp",
+            "PageDown",
+            "ArrowUp",
+            "ArrowLeft",
+            "Numpad5",
+            "NumpadAdd",
+            "NumpadEnter",
+        ];
+        assert!(validate(&keys.map(action)).is_ok());
+        // A numpad digit is not the digit above the letters, and shifted
+        // punctuation is its own key, apart from its unshifted twin.
+        assert!(validate(&[action("5"), action("Numpad5"), action("/"), action("!")]).is_ok());
+        assert!(validate(&[action("1"), action("!"), action("a"), action("A")]).is_ok());
+        assert!(validate(&[action("Numpad5"), action("Numpad5")]).is_err());
+        assert!(validate(&[action("F5"), action("F5")]).is_err());
+    }
+
+    #[test]
+    fn reserved_and_unknown_named_keys_are_refused() {
+        for key in ["Escape", "Backspace", "?"] {
+            assert_eq!(
+                validate(&[action(key)]).unwrap_err(),
+                format!("{key} is kept for help, cancel and going up.")
+            );
+        }
+        for key in ["CapsLock", "Shift", "F25", "Numpad", " ", "", "tab"] {
+            assert!(
+                validate(&[action(key)]).is_err(),
+                "{key:?} should be refused"
+            );
+        }
+        let nested = MenuItem::Submenu {
+            key: "o".into(),
+            label: "Open".into(),
+            items: vec![action("F5"), action("F5")],
+        };
+        assert_eq!(
+            validate(&[nested]).unwrap_err(),
+            "Two items in one menu use F5."
+        );
     }
 
     #[test]

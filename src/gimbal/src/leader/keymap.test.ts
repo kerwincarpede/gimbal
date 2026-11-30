@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { unavailableTargets, type PlatformTargets } from "../runtime/types";
 import {
-  KB_ROWS,
   KINDS,
   KIND_ICONS,
   RESERVED_ITEM_KEYS,
@@ -43,8 +42,7 @@ const tree: MenuItem[] = [
 const keys = (items: MenuItem[]) => items.map((item) => item.key);
 
 describe("keyboard map constants", () => {
-  it("draws the number and letter rows and keeps the navigation keys", () => {
-    expect(KB_ROWS.join("")).toHaveLength(36);
+  it("keeps the navigation keys", () => {
     expect(RESERVED_ITEM_KEYS).toEqual(["?", "Escape", "Backspace"]);
     expect(KINDS.map((kind) => kind.kind)).toEqual(Object.keys(KIND_ICONS));
   });
@@ -261,6 +259,6 @@ describe("keyCap", () => {
     expect(keyCap("1")).toBe("1");
     expect(keyCap("C")).toBe("⇧C");
     expect(keyCap(";")).toBe(";");
-    expect(keyCap("Escape")).toBe("Escape");
+    expect(keyCap("Escape", "windows")).toBe("Esc");
   });
 });
