@@ -771,6 +771,65 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_hold_tab_leader_passes_short_taps_and_opens_when_held() {
+        // The leader as the editor saves it after recording Hold Tab.
+        let saved: super::super::model::LeaderConfig = serde_json::from_value(serde_json::json!({
+            "leaders": [{
+                "id": "tab",
+                "name": "Workspaces",
+                "trigger": { "key": "Tab", "mode": "hold", "holdMs": 300 },
+                "helpMode": "delayed",
+                "helpDelayMs": 2000,
+                "items": []
+            }]
+        }))
+        .unwrap();
+        saved.validate_bindings().unwrap();
+
+        // Recording pauses capture; saving applies the bindings and ends it.
+        let input = NativeInput::default();
+        input.pause(true);
+        input.configure(&saved.bindings());
+        input.pause(false);
+        let binding = lock(&input.rules).bindings.get(&Code::Tab).cloned();
+        assert_eq!(
+            binding.as_ref().map(|trigger| trigger.path.clone()),
+            Some(vec!["tab".to_string()])
+        );
+        let binding = binding.as_ref();
+
+        // A short Tab still reaches the app in front, to move focus there.
+        let mut gate = InputGate::default();
+        let start = Instant::now();
+        assert_eq!(
+            gate.decide(key(0, true), binding, start).decision,
+            Decision::Defer
+        );
+        assert_eq!(
+            gate.decide(key(0, false), binding, start + Duration::from_millis(120))
+                .decision,
+            Decision::Replay
+        );
+
+        // Holding it opens the saved leader once and keeps its release.
+        let held = start + Duration::from_millis(500);
+        assert_eq!(
+            gate.decide(key(0, true), binding, held).decision,
+            Decision::Defer
+        );
+        assert!(gate.expire(held + Duration::from_millis(299)).is_none());
+        assert_eq!(
+            gate.expire(held + Duration::from_millis(300)),
+            Some(vec!["tab".to_string()])
+        );
+        assert_eq!(
+            gate.decide(key(0, false), binding, held + Duration::from_millis(400))
+                .decision,
+            Decision::Consume
+        );
+    }
+
+    #[test]
     fn reconcile_down_prunes_stale_keys_without_breaking_held_rollover() {
         let mut gate = InputGate::default();
         let at = Instant::now();

@@ -43,10 +43,12 @@ interface Options {
   focus?: LeaderFocus | null;
   profiles?: Profile[];
   host?: Host;
+  /** The configuration a reload from disk brings in, as after an outside edit. */
+  outside?: LeaderConfig;
 }
 
 /** Leader Cuts with a draft held in state, as the real store holds it. */
-function show({ config = { leaders: [main, code] }, focus = null, profiles = [deskProfile], host = { platform: "linux", wayland: false } }: Options = {}) {
+function show({ config = { leaders: [main, code] }, focus = null, profiles = [deskProfile], host = { platform: "linux", wayland: false }, outside }: Options = {}) {
   const calls = mockCommands({
     leader_request: () => null,
     runtime_request: ({ request }) => {
@@ -58,12 +60,13 @@ function show({ config = { leaders: [main, code] }, focus = null, profiles = [de
   const workspaces: Workspaces = { snapshot: null, profiles, error: null, save: { state: "saved" }, change: () => {}, reload: async () => null };
 
   function Harness() {
+    const [base, setBase] = useState(config);
     const [draft, setDraft] = useState(config);
     const leaders: Leaders = {
       config: draft,
-      saved: config,
+      saved: base,
       status,
-      dirty: !!draft && draft !== config,
+      dirty: !!draft && draft !== base,
       saving: false,
       changedOutside: false,
       error: null,
@@ -73,7 +76,7 @@ function show({ config = { leaders: [main, code] }, focus = null, profiles = [de
         edits(next);
       },
       save: async () => true,
-      discard: () => setDraft(config),
+      discard: () => setDraft(base),
       reload: () => {},
     };
     return (
@@ -82,6 +85,14 @@ function show({ config = { leaders: [main, code] }, focus = null, profiles = [de
           <LeadersContext.Provider value={leaders}>
             <ToastProvider>
               <LeaderPage focus={focus} />
+              {outside && (
+                <button type="button" onClick={() => {
+                  setBase(outside);
+                  setDraft(outside);
+                }}>
+                  Reload from disk
+                </button>
+              )}
             </ToastProvider>
           </LeadersContext.Provider>
         </WorkspacesContext.Provider>
@@ -100,6 +111,14 @@ const tree = () => screen.getByRole("region", { name: "Menu tree" });
 const inspector = () => screen.getByRole("complementary", { name: "Inspector" });
 const crumbs = () => screen.getByRole("navigation", { name: "Menu path" });
 const here = () => within(crumbs()).getByRole("button", { current: "location" });
+const dialog = () => screen.getByRole("dialog");
+/** A leader's row, apart from its Edit control. */
+const rowOf = (name: string) => within(screen.getByRole("list", { name: "Leaders" })).getByRole("button", { name: new RegExp(`^(?!Edit ).*${name}`) });
+/** The inspector shows this leader's summary. */
+const expectLeader = (name: string) => {
+  expect(within(inspector()).getByRole("button", { name: "Edit leader" })).toBeInTheDocument();
+  expect(within(inspector()).getByText(name, { selector: ".trig-note b" })).toBeInTheDocument();
+};
 
 describe("LeaderPage", () => {
   it("waits for the leaders to load", () => {
@@ -113,8 +132,12 @@ describe("LeaderPage", () => {
     expect(screen.getByText(/such as Ctrl\+Alt\+Space, that opens a menu/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Add leader" }));
-    expect(await screen.findByText("Added Leader 1. Name it, record its key, then save.")).toBeInTheDocument();
-    expect(within(inspector()).getByLabelText("Leader name")).toHaveValue("Leader 1");
+    expect(within(dialog()).getByLabelText("Leader name")).toHaveValue("Leader 1");
+    expect(within(dialog()).getByLabelText("Leader name")).toHaveFocus();
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Add leader" }));
+    expect(await screen.findByText("Added Leader 1. Save to keep it.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expectLeader("Leader 1");
     expect(screen.getByRole("heading", { name: "What should Leader 1 do?" })).toBeInTheDocument();
 
     const workspaces = screen.getByRole("button", { name: /^Workspaces/ });
@@ -135,17 +158,16 @@ describe("LeaderPage", () => {
 
   it("lists the leaders, selects one and fills a named leader without renaming it", async () => {
     const { latest } = show();
-    const list = screen.getByRole("list", { name: "Leaders" });
-    const mainRow = within(list).getByRole("button", { name: /Main/ });
+    const mainRow = rowOf("Main");
     expect(mainRow).toHaveAttribute("aria-current", "true");
     expect(mainRow).toHaveTextContent("Shortcut · 5 items");
-    const codeRow = within(list).getByRole("button", { name: /Code/ });
+    const codeRow = rowOf("Code");
     expect(codeRow).toHaveTextContent("No key yet · empty");
     expect(codeRow).toHaveTextContent("—");
 
     fireEvent.click(codeRow);
     expect(codeRow).toHaveAttribute("aria-current", "true");
-    expect(within(inspector()).getByLabelText("Leader name")).toHaveValue("Code");
+    expectLeader("Code");
     expect(screen.getByText("Code menu")).toBeInTheDocument();
 
     // A named leader keeps its name.
@@ -157,7 +179,7 @@ describe("LeaderPage", () => {
 
     // The other leader's key on the map switches back.
     fireEvent.click(within(map()).getByRole("button", { name: /^Main leader/ }));
-    expect(within(inspector()).getByLabelText("Leader name")).toHaveValue("Main");
+    expectLeader("Main");
   });
 
   it("fills a workspaces idea from the saved workspaces", async () => {
@@ -202,7 +224,7 @@ describe("LeaderPage", () => {
 
     fireEvent.keyDown(document.body, { key: "Backspace" });
     expect(here()).toHaveTextContent("Main");
-    expect(within(inspector()).getByLabelText("Leader name")).toHaveValue("Main");
+    expectLeader("Main");
     // At the top ⌫ does nothing.
     fireEvent.keyDown(document.body, { key: "Backspace" });
     expect(here()).toHaveTextContent("Main");
@@ -213,7 +235,7 @@ describe("LeaderPage", () => {
     expect(screen.getByRole("button", { name: "Add to Tools" })).toBeInTheDocument();
     fireEvent.click(within(crumbs()).getByRole("button", { name: "Main" }));
     expect(here()).toHaveTextContent("Main");
-    expect(within(inspector()).getByLabelText("Leader name")).toHaveValue("Main");
+    expectLeader("Main");
   });
 
   it("opens a menu from the item inspector", () => {
@@ -274,7 +296,11 @@ describe("LeaderPage", () => {
     expect(within(inspector()).getByLabelText("Label")).toHaveValue("Slack");
 
     fireEvent.click(within(tree()).getByRole("button", { name: "How it opens" }));
-    expect(within(inspector()).getByLabelText("Leader name")).toHaveValue("Main");
+    expectLeader("Main");
+    // How it opens edits the leader in its dialogue, on its key.
+    expect(within(dialog()).getByRole("button", { name: /Main leader key/ })).toHaveFocus();
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("adds items from the Add menu at the top and inside a menu", () => {
@@ -328,7 +354,7 @@ describe("LeaderPage", () => {
     fireEvent.click(within(inspector()).getByRole("button", { name: "Delete" }));
     expect(await screen.findByText("Deleted Chat. Save to keep it deleted.")).toBeInTheDocument();
     expect(latest()[0].items.map((item) => item.key)).toEqual(["m", "d"]);
-    expect(within(inspector()).getByLabelText("Leader name")).toHaveValue("Main");
+    expectLeader("Main");
 
     // Deleting inside a menu selects the menu.
     fireEvent.click(within(tree()).getByRole("button", { name: "Terminal" }));
@@ -338,20 +364,151 @@ describe("LeaderPage", () => {
     expect(within(inspector()).getByLabelText("Label")).toHaveValue("Tools");
   });
 
-  it("renames a leader, lets you try it only while saved, and removes it", async () => {
+  it("renames a leader in its dialogue, lets you try it only while saved, and removes it", async () => {
     const { calls, latest } = show();
     fireEvent.click(within(inspector()).getByRole("button", { name: "Try it" }));
     await waitFor(() => expect(calls).toContainEqual({ cmd: "leader_request", payload: { request: { kind: "open", leaderId: "main" } } }));
 
-    fireEvent.change(within(inspector()).getByLabelText("Leader name"), { target: { value: "Apps" } });
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Edit leader" }));
+    expect(within(dialog()).getByRole("button", { name: "Try it" })).toBeEnabled();
+    fireEvent.change(within(dialog()).getByLabelText("Leader name"), { target: { value: "Apps" } });
+    // Nothing reaches the page until you confirm.
+    expect(latest()).toEqual([]);
+    expect(within(dialog()).getByRole("button", { name: "Try it" })).toBeDisabled();
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Done" }));
     expect(latest()[0].name).toBe("Apps");
-    expect(within(screen.getByRole("list", { name: "Leaders" })).getByRole("button", { name: /Apps/ })).toBeInTheDocument();
+    expect(rowOf("Apps")).toBeInTheDocument();
     expect(within(inspector()).getByRole("button", { name: "Try it" })).toBeDisabled();
 
-    fireEvent.click(within(inspector()).getByRole("button", { name: "Remove leader" }));
-    fireEvent.click(within(inspector()).getByRole("button", { name: "Remove" }));
+    fireEvent.click(within(screen.getByRole("list", { name: "Leaders" })).getByRole("button", { name: "Edit Apps" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Remove leader" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Remove" }));
     expect(await screen.findByText("Removed Apps. Save to keep it removed.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(latest().map((leader) => leader.id)).toEqual(["code"]);
-    expect(within(inspector()).getByLabelText("Leader name")).toHaveValue("Code");
+    expectLeader("Code");
+  });
+
+  it("edits another leader from its row without switching, and needs a name to confirm", () => {
+    const { latest } = show();
+    fireEvent.click(within(screen.getByRole("list", { name: "Leaders" })).getByRole("button", { name: "Edit Code" }));
+    expect(within(dialog()).getByLabelText("Leader name")).toHaveValue("Code");
+    fireEvent.change(within(dialog()).getByLabelText("Leader name"), { target: { value: " " } });
+    expect(within(dialog()).getByText("Name this leader.")).toBeInTheDocument();
+    expect(within(dialog()).getByRole("button", { name: "Done" })).toBeDisabled();
+    fireEvent.change(within(dialog()).getByLabelText("Leader name"), { target: { value: "Editor" } });
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Done" }));
+    expect(latest().map((leader) => leader.name)).toEqual(["Main", "Editor"]);
+    expectLeader("Main");
+  });
+
+  it("cancels the dialogue without changing anything and gives focus back", () => {
+    const { edits } = show();
+    const editCode = within(screen.getByRole("list", { name: "Leaders" })).getByRole("button", { name: "Edit Code" });
+    editCode.focus();
+    fireEvent.click(editCode);
+    fireEvent.change(within(dialog()).getByLabelText("Leader name"), { target: { value: "Changed" } });
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(editCode).toHaveFocus();
+
+    // Esc and the close button cancel too, and so does Cancel on a new leader.
+    fireEvent.click(editCode);
+    fireEvent.keyDown(within(dialog()).getByLabelText("Leader name"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add leader" }));
+    expect(within(dialog()).queryByRole("button", { name: "Remove leader" })).not.toBeInTheDocument();
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(edits).not.toHaveBeenCalled();
+    expect(screen.getAllByRole("button", { name: /^Edit (Main|Code)$/ })).toHaveLength(2);
+  });
+
+  it("records Hold Tab in the dialogue, keeps focus on the key and ends recording on cancel", async () => {
+    const { calls, latest } = show();
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Edit leader" }));
+    fireEvent.click(within(dialog()).getByRole("radio", { name: "Hold" }));
+    const key = within(dialog()).getByRole("button", { name: /Main leader key/ });
+
+    // Outside recording, Tab is ordinary navigation and records nothing.
+    fireEvent.keyDown(key, { code: "Tab", key: "Tab" });
+    expect(within(dialog()).getByRole("button", { name: /Main leader key: Hold Ctrl\+Alt\+Space/ })).toBeInTheDocument();
+
+    fireEvent.click(key);
+    const listening = await within(dialog()).findByRole("button", { name: /^Listening/ });
+    expect(listening).toHaveFocus();
+    // While recording, Tab is the key: it neither moves focus nor leaves the dialogue.
+    fireEvent.keyDown(listening, { code: "Tab", key: "Tab" });
+    expect(within(dialog()).getByRole("button", { name: "Main leader key: Hold Tab. Click, then press a key." })).toHaveFocus();
+    expect(within(dialog()).getByRole("button", { name: "Tab" })).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(calls).toContainEqual({ cmd: "leader_request", payload: { request: { kind: "recordTrigger", enabled: false } } }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Done" }));
+    expect(latest()[0].trigger).toEqual({ key: "Tab", mode: "hold", holdMs: 300 });
+    expect(rowOf("Main")).toHaveTextContent("Hold 0.3 s");
+    expect(within(inspector()).getByText("Hold Tab for 0.3 s")).toBeInTheDocument();
+
+    // Esc stops a recording without closing the dialogue; closing it while listening ends recording.
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Edit leader" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: /Main leader key/ }));
+    fireEvent.keyDown(await within(dialog()).findByRole("button", { name: /^Listening/ }), { code: "Escape", key: "Escape" });
+    expect(dialog()).toBeInTheDocument();
+    const before = calls.filter(({ payload }) => JSON.stringify(payload).includes('"enabled":false')).length;
+    fireEvent.click(within(dialog()).getByRole("button", { name: /Main leader key/ }));
+    await within(dialog()).findByRole("button", { name: /^Listening/ });
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(calls.filter(({ payload }) => JSON.stringify(payload).includes('"enabled":false')).length).toBeGreaterThan(before));
+    expect(latest()[0].trigger.key).toBe("Tab");
+  });
+
+  it("keeps a reload from disk when the dialogue confirms over it", () => {
+    const added: MenuItem = { ...term, key: "z" };
+    const { latest } = show({ outside: { leaders: [{ ...main, items: [...main.items, added] }, code] } });
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Edit leader" }));
+    fireEvent.change(within(dialog()).getByLabelText("Leader name"), { target: { value: "Apps" } });
+    // Another app adds an item to Main while the dialogue is open.
+    fireEvent.click(screen.getByRole("button", { name: "Reload from disk" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Done" }));
+    expect(latest()[0]).toMatchObject({ name: "Apps", trigger: main.trigger });
+    expect(latest()[0].items.map((item) => item.key)).toEqual(["a", "m", "d", "z"]);
+  });
+
+  it("says so when the leader being edited was removed outside Gimbal", async () => {
+    const { edits } = show({ outside: { leaders: [code] } });
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Edit leader" }));
+    fireEvent.change(within(dialog()).getByLabelText("Leader name"), { target: { value: "Apps" } });
+    fireEvent.click(screen.getByRole("button", { name: "Reload from disk" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Done" }));
+    expect(await screen.findByText("Main was removed outside Gimbal, so your changes to it weren't kept.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(edits).not.toHaveBeenCalled();
+  });
+
+  it("draws no empty divider in the dialogue", () => {
+    show();
+    for (const open of ["Edit leader", "Add leader"]) {
+      fireEvent.click(screen.getAllByRole("button", { name: open })[0]);
+      expect(within(dialog()).queryByRole("separator")).not.toBeInTheDocument();
+      expect(within(dialog()).getByText("Key hints in this menu")).toBeInTheDocument();
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    }
+  });
+
+  it("keeps ⌫ in the dialogue from walking the map", () => {
+    show({ focus: { leaderId: "main", keys: ["m", "t"] } });
+    expect(here()).toHaveTextContent("Tools");
+    fireEvent.click(within(screen.getByRole("list", { name: "Leaders" })).getByRole("button", { name: "Edit Main" }));
+    fireEvent.keyDown(within(dialog()).getByRole("button", { name: "Cancel" }), { key: "Backspace" });
+    expect(here()).toHaveTextContent("Tools");
+  });
+
+  it("chooses Tab directly for a new Tap leader", async () => {
+    const { latest } = show();
+    fireEvent.click(screen.getByRole("button", { name: "Add leader" }));
+    expect(within(dialog()).queryByRole("group", { name: "Or choose a key" })).not.toBeInTheDocument();
+    fireEvent.click(within(dialog()).getByRole("radio", { name: "Tap" }));
+    fireEvent.click(within(within(dialog()).getByRole("group", { name: "Or choose a key" })).getByRole("button", { name: "Tab" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Add leader" }));
+    expect(await screen.findByText("Added Leader 3. Save to keep it.")).toBeInTheDocument();
+    expect(latest()[2]).toMatchObject({ name: "Leader 3", trigger: { key: "Tab", mode: "tap" } });
   });
 });

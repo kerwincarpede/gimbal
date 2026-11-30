@@ -122,8 +122,8 @@ describe("App", () => {
     expect(within(group).getByRole("button", { name: "Main leader, Ctrl+Alt+Space" })).toHaveTextContent("Ctrl+Alt+Space");
     fireEvent.click(within(group).getByRole("button", { name: "Dev leader, F5" }));
     const list = await screen.findByRole("list", { name: "Leaders" });
-    expect(within(list).getByRole("button", { name: /Dev/ })).toHaveAttribute("aria-current", "true");
-    expect(within(list).getByRole("button", { name: /Main/ })).toHaveAttribute("aria-current", "false");
+    expect(within(list).getByRole("button", { name: /^(?!Edit ).*Dev/ })).toHaveAttribute("aria-current", "true");
+    expect(within(list).getByRole("button", { name: /^(?!Edit ).*Main/ })).toHaveAttribute("aria-current", "false");
   });
 
   it("marks the window while Leader Cuts has unsaved changes", async () => {
@@ -131,6 +131,7 @@ describe("App", () => {
     const { container } = render(<App />);
     fireEvent.click(within(sections()).getByRole("button", { name: "Leader Cuts" }));
     fireEvent.click(await screen.findByRole("button", { name: "Add leader" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Add leader" })).getByRole("button", { name: "Add leader" }));
     expect(container.querySelector(".app")).toHaveClass("dirty");
     expect(screen.getByRole("region", { name: "Unsaved changes" })).toHaveAttribute("aria-hidden", "false");
   });

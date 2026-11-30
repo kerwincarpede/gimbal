@@ -29,6 +29,11 @@ export function recordedKey(event: KeyboardEvent, mode: TriggerMode): string | n
   return [...modifiers.filter(Boolean), event.code].join("+");
 }
 
+/** The keys Tap and Hold offer in one click, without recording. */
+export function quickKeys(platform: Platform): string[] {
+  return ["Tab", "Space", "F12", ...(platform === "macos" ? ["MetaRight"] : [])];
+}
+
 /** "Tap Right ⌘", "Hold Tab", "⌃⌥Space": how a trigger is pressed. */
 export function triggerPhrase(trigger: Trigger, platform: Platform): string {
   if (!trigger.key) return "No key yet";

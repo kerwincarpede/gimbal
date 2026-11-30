@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Fader, Segmented } from "../app/controls";
+import { seconds } from "../app/format";
 import { Icon } from "../app/icons";
 import { keyLabel } from "../app/keys";
 import { useOpenSettings } from "../app/openSettings";
@@ -13,7 +14,7 @@ import { leader as request } from "./api";
 import { KINDS, convertItem, kindOf, labelOf, type Kind } from "./keymap";
 import { isNamedKey, isReservedKey, keySpoken, keyText, menuKeyOf } from "./menuKeys";
 import { isModifierKey, restorable } from "./navigation";
-import { HINT_RANGE, HOLD_RANGE, MODE_HELP, conflicts, recordedKey, triggerPhrase, triggerProblem } from "./triggers";
+import { HINT_RANGE, HOLD_RANGE, MODE_HELP, conflicts, quickKeys, recordedKey, triggerPhrase, triggerProblem } from "./triggers";
 import type { HelpMode, Leader, LeaderStatus, MenuItem, TriggerMode } from "./types";
 
 interface LeaderProps {
@@ -23,11 +24,14 @@ interface LeaderProps {
   /** The leader is saved as shown, so Try it opens what you see. */
   saved: boolean;
   onChange: (leader: Leader) => void;
-  onRemove: () => void;
+  /** Removes the leader. Without it, as for a leader being added, there is no Remove. */
+  onRemove?: () => void;
+  /** The control the leader dialogue focuses when it opens. */
+  autoFocus?: "name" | "key";
 }
 
-/** The selected leader: its name, its key, how it opens and its hints. */
-export function LeaderSettings({ leader, leaders, status, saved, onChange, onRemove }: LeaderProps) {
+/** A leader's settings, as the leader dialogue shows them: its name, its key, how it opens and its hints. */
+export function LeaderSettings({ leader, leaders, status, saved, onChange, onRemove, autoFocus }: LeaderProps) {
   const { platform, wayland } = useHost();
   const openSettings = useOpenSettings();
   const toast = useToast();
@@ -66,8 +70,12 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
   };
 
   const record = (event: KeyboardEvent) => {
-    if (!listening || event.repeat) return;
+    if (!listening) return;
+    // While recording, every key is the leader's, Tab and Esc included: keep
+    // them from moving focus or closing the dialogue around the keycap.
     event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
     if (event.code === "Escape") {
       setListening(false);
       return;
@@ -104,13 +112,14 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
     <>
       <div className="field">
         <label htmlFor={`${ids}-name`}>Leader name</label>
-        <input id={`${ids}-name`} type="text" value={leader.name} maxLength={30} autoComplete="off" aria-invalid={!leader.name.trim()} onChange={(e) => onChange({ ...leader, name: e.target.value })} />
+        <input id={`${ids}-name`} type="text" data-autofocus={autoFocus === "name" || undefined} value={leader.name} maxLength={30} autoComplete="off" aria-invalid={!leader.name.trim()} onChange={(e) => onChange({ ...leader, name: e.target.value })} />
         {!leader.name.trim() && <p className="msg bad">Name this leader.</p>}
       </div>
       <div className="trig-key">
         <button
           ref={cap}
           type="button"
+          data-autofocus={autoFocus === "key" || undefined}
           className={`kc xl${listening ? " listening" : ""}${clash || problem ? " bad" : ""}${trigger.key ? "" : " empty"}`}
           aria-label={listening ? "Listening. Press the key you want. Esc to stop." : `${leader.name} leader key: ${triggerPhrase(trigger, platform)}. Click, then press a key.`}
           onClick={() => !listening && start()}
@@ -139,6 +148,21 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
         />
       </div>
       <p className="mode-help">{MODE_HELP[trigger.mode]}</p>
+      {trigger.mode !== "shortcut" && native && (
+        <div className="field">
+          <span className="label">Or choose a key</span>
+          <div className="row tight quick-keys" role="group" aria-label="Or choose a key">
+            {quickKeys(platform).map((key) => (
+              <button key={key} type="button" className="btn sm" aria-pressed={trigger.key === key} onClick={() => {
+                setMessage(null);
+                onChange({ ...leader, trigger: { ...trigger, key } });
+              }}>
+                {keyLabel(key, platform)}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {trigger.mode === "hold" && (
         <div className="field">
           <span className="label">Hold for</span>
@@ -168,8 +192,7 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
         <div className="chip-note"><Icon name="info" /><span>Windows running as administrator may ignore keys Gimbal passes back.</span></div>
       )}
       {status?.error && <div className="chip-note warn" role="alert"><Icon name="warn" /><span>{status.error}</span></div>}
-      <hr />
-      <div className="field">
+      <div className="field hints-field">
         <span className="label">Key hints in this menu</span>
         <Segmented<HelpMode>
           label="Key hints in this menu"
@@ -190,7 +213,7 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
           <Fader label="Show after" min={HINT_RANGE.min} max={HINT_RANGE.max} step={HINT_RANGE.step} tick={500} major={1000} value={Math.min(HINT_RANGE.max, Math.max(HINT_RANGE.min, leader.helpDelayMs))} onChange={(helpDelayMs) => onChange({ ...leader, helpDelayMs })} />
         </div>
       )}
-      <div className="insp-foot">
+      {onRemove && <div className="insp-foot">
         {leaders.length < 2 ? (
           <span className="faint small">Your only leader can't be removed.</span>
         ) : removing ? (
@@ -202,7 +225,42 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
         ) : (
           <button type="button" className="btn sm ghost danger" onClick={() => setRemoving(true)}><Icon name="trash" />Remove leader</button>
         )}
+      </div>}
+    </>
+  );
+}
+
+interface SummaryProps {
+  leader: Leader;
+  /** The leader is saved as shown, so Try it opens what you see. */
+  saved: boolean;
+  onEdit: () => void;
+}
+
+/** The selected leader in the inspector: how it opens, with Edit and Try it. Its settings live in the leader dialogue. */
+export function LeaderSummary({ leader, saved, onEdit }: SummaryProps) {
+  const { platform } = useHost();
+  const toast = useToast();
+  const hints = leader.helpMode === "always" ? "Always" : leader.helpMode === "never" ? "Never" : `After ${seconds(leader.helpDelayMs)}`;
+  return (
+    <>
+      <div className="trig-key">
+        <kbd className={`kc xl${leader.trigger.key ? "" : " empty"}`} aria-hidden="true">{leader.trigger.key ? keyLabel(leader.trigger.key, platform) : "—"}</kbd>
+        <p className="trig-note"><b>{leader.name || "Unnamed"}</b></p>
       </div>
+      <dl className="ldr-facts">
+        <dt>How it opens</dt>
+        <dd>{triggerPhrase(leader.trigger, platform)}{leader.trigger.mode === "hold" && leader.trigger.key ? ` for ${seconds(leader.trigger.holdMs)}` : ""}</dd>
+        <dt>Key hints</dt>
+        <dd>{hints}</dd>
+      </dl>
+      <div className="row">
+        <button type="button" className="btn" onClick={onEdit}><Icon name="edit" />Edit leader</button>
+        <button type="button" className="btn ink" disabled={!saved || !leader.trigger.key} title={saved ? undefined : "Save Leader Cuts to try this leader."} onClick={() => request({ kind: "open", leaderId: leader.id }).catch((e: unknown) => toast(String(e), "warn"))}>
+          Try it
+        </button>
+      </div>
+      {!saved && <p className="msg">Save Leader Cuts to try your changes.</p>}
     </>
   );
 }
