@@ -20,7 +20,14 @@
 .lc-rail span { writing-mode: vertical-rl; font-size: 12.5px; font-weight: 500; }
 .lc-insp { flex: 1; min-height: 0; overflow: auto; padding: 12px 20px 28px; display: flex; flex-direction: column; gap: 14px; min-width: 0; transition: padding-bottom var(--d3) var(--ease); }
 .lc-insp > * { flex: none; }
-.app.dirty .lc-tree, .app.dirty .lc-insp { padding-bottom: 92px; }
+.app.dirty:has(.savebar.show) .lc-tree, .app.dirty:has(.savebar.show) .lc-insp { padding-bottom: 92px; }
+.autosave { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink-2); cursor: pointer; }
+/* Autosave's status, under its switch and lined up with its label (32px switch + 8px gap): the whole reason wraps rather than truncating. */
+.save-state { display: flex; align-items: flex-start; gap: 6px; min-width: 0; margin-top: -4px; padding-left: 40px; font-size: 12px; line-height: 1.45; color: var(--ink-3); text-wrap: pretty; animation: pop-in 160ms var(--ease); }
+.save-state.warn { color: var(--warn); }
+.save-state svg { flex: none; width: 13px; height: 13px; margin-top: 2px; }
+.save-why { min-width: 0; overflow-wrap: anywhere; }
+.save-state .link-btn { font-size: 12px; }
 .lc-insp .trig-key { align-self: center; }
 .lc-insp .kc.xl { min-width: 150px; height: 96px; font-size: 23px; }
 .small { font-size: 12.5px; margin: 0; }

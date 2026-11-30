@@ -24,7 +24,7 @@ const same = (a: Leader, b: Leader | null) => !!b && JSON.stringify(a) === JSON.
 
 /**
  * Adding or editing one leader. Changes stay in the dialogue until you
- * confirm them; then they join the page's draft, which Save keeps.
+ * confirm them; then they join the page's draft, which autosave or Save keeps.
  */
 export default function LeaderDialog({ mode, leader, leaders, status, savedLeader, focus = "name", onConfirm, onRemove, onClose }: Props) {
   const [draft, setDraft] = useState(leader);

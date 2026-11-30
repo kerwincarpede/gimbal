@@ -122,6 +122,7 @@ function backend(options: Options = {}) {
     leader_request: ({ request }) => {
       if (request.kind === "load") return { config: { leaders: options.leaders ?? [mainLeader] }, revision: "lr1", recoveredFrom: null };
       if (request.kind === "status") return { error: null, suggestions: [], nativeInput: true, portal: { state: "notUsed" } };
+      if (request.kind === "saveConfig") return { revision: "lr2" };
       throw new Error(`Unexpected ${request.kind}`);
     },
     runtime_request: ({ request }) => {
@@ -603,6 +604,7 @@ describe("WorkspacePage", () => {
   });
 
   it("shows the Leader Cuts keys and adds one at a free key", async () => {
+    localStorage.setItem("gimbal.leaderCuts.autosave", "off");
     backend();
     const { onShowLeader } = renderPage();
     const cuts = await screen.findByRole("region", { name: "Leader Cuts" });
@@ -620,5 +622,39 @@ describe("WorkspacePage", () => {
     expect(await screen.findByRole("region", { name: "Unsaved changes" })).toHaveTextContent("Unsaved changes to Leader Cuts");
     expect(within(toasts()).getByText("⌃Space then l launches Client work. Save Leader Cuts to keep it.")).toBeInTheDocument();
     expect(within(cuts).getAllByText("launches it")).toHaveLength(2);
+    localStorage.removeItem("gimbal.leaderCuts.autosave");
+  });
+
+  it("saves a key added with autosave on, without the save bar", async () => {
+    localStorage.removeItem("gimbal.leaderCuts.autosave");
+    const calls = backend();
+    renderPage();
+    const cuts = await screen.findByRole("region", { name: "Leader Cuts" });
+    await within(cuts).findByText("launches it");
+    fireEvent.click(within(cuts).getByRole("button", { name: "Add to Leader Cuts" }));
+    fireEvent.click(within(cuts).getByRole("button", { name: "Use l" }));
+
+    expect(within(toasts()).getByText("⌃Space then l launches Client work.")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument();
+    const leaderSaves = () => calls.filter(({ cmd, payload }) => cmd === "leader_request" && (payload as { request: { kind: string } }).request.kind === "saveConfig");
+    await waitFor(() => expect(leaderSaves()).toHaveLength(1), { timeout: 2000 });
+    expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument();
+  });
+
+  it("shows what blocks autosave in the save bar", async () => {
+    localStorage.removeItem("gimbal.leaderCuts.autosave");
+    const stale: Leader = { ...mainLeader, items: [...mainLeader.items, { type: "workspace", key: "g", label: "Launch Gone", profileId: "gone", mode: "activate" }] };
+    const calls = backend({ leaders: [stale] });
+    renderPage();
+    const cuts = await screen.findByRole("region", { name: "Leader Cuts" });
+    await within(cuts).findByText("launches it");
+    fireEvent.click(within(cuts).getByRole("button", { name: "Add to Leader Cuts" }));
+    fireEvent.click(within(cuts).getByRole("button", { name: "Use l" }));
+
+    const bar = await screen.findByRole("region", { name: "Unsaved changes" });
+    expect(within(bar).getByRole("alert")).toHaveTextContent("Launch Gone");
+    expect(within(bar).getByRole("button", { name: "Save" })).toBeDisabled();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 900)));
+    expect(calls.some(({ cmd, payload }) => cmd === "leader_request" && (payload as { request: { kind: string } }).request.kind === "saveConfig")).toBe(false);
   });
 });

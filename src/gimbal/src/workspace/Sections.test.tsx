@@ -178,7 +178,7 @@ describe("LeaderCutsSection", () => {
     fireEvent.change(screen.getByLabelText("Menu"), { target: { value: JSON.stringify(["PageUp"]) } });
     expect(screen.getByText("Then press F5, PgUp and the key.")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: /^Use / })[0]);
-    expect(screen.getByText(/^F5 then PgUp \S+ launches Client work\. Save Leader Cuts to keep it\.$/)).toBeInTheDocument();
+    expect(screen.getByText(/^F5 then PgUp \S+ launches Client work\.$/)).toBeInTheDocument();
   });
 
   it("adds a rearrange key in a submenu of another leader", () => {
@@ -198,7 +198,7 @@ describe("LeaderCutsSection", () => {
     const next = edit.mock.lastCall?.[0] as LeaderConfig;
     const windows = next.leaders[0].items[1];
     expect(windows.type === "submenu" && windows.items[1]).toEqual({ type: "workspace", key: "x", label: "Rearrange Client work", profileId: "work", mode: "restore" });
-    expect(screen.getByText("⌃Space then w x rearranges Client work. Save Leader Cuts to keep it.")).toBeInTheDocument();
+    expect(screen.getByText("⌃Space then w x rearranges Client work.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Add to Leader Cuts" }));
     fireEvent.click(screen.getByRole("radio", { name: "Second · F5" }));

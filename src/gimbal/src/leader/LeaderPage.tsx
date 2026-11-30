@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Switch } from "../app/controls";
 import { Icon } from "../app/icons";
 import { keyLabel } from "../app/keys";
 import { useHost } from "../app/platform";
@@ -15,6 +16,8 @@ import MenuTree, { type Drop } from "./MenuTree";
 import { itemsAt } from "./navigation";
 import { conflicts, countItems, leaderSummary, triggerPhrase } from "./triggers";
 import { newLeader, type Leader, type MenuItem } from "./types";
+import SaveStatus from "./SaveStatus";
+import { useAutosave } from "./useAutosave";
 import { useLeaders } from "./useLeaders";
 import "./leader.css";
 
@@ -36,6 +39,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const { config, saved, status, edit } = useLeaders();
   const { profiles } = useWorkspaces();
   const toast = useToast();
+  const [autosave, setAutosave] = useAutosave();
   const leaders = config?.leaders ?? [];
   const [leaderId, setLeaderId] = useState<string | null>(focus?.leaderId ?? null);
   const [selected, setSelected] = useState<string[] | "root">(focus?.keys ?? "root");
@@ -116,7 +120,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
     if (dialog?.mode === "add") {
       edit({ leaders: [...leaders, next] });
       chooseLeader(next.id);
-      toast(`Added ${next.name}. Save to keep it.`, "info");
+      toast(autosave ? `Added ${next.name}.` : `Added ${next.name}. Save to keep it.`, "info");
     } else {
       // Only the dialogue's own fields: the menu may have changed underneath
       // it, such as by a reload after an outside edit.
@@ -138,7 +142,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
       setSelected("root");
       setLevel([]);
     }
-    toast(`Removed ${which.name}. Save to keep it removed.`, "info");
+    toast(autosave ? `Removed ${which.name}.` : `Removed ${which.name}. Save to keep it removed.`, "info");
   };
   const addItem = (kind: Kind, key?: string) => {
     if (!leader) return;
@@ -171,7 +175,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
     setSelected(items[0] ? [items[0].key] : "root");
     setLevel([]);
     setDirection(1);
-    toast(`${generic ? title : leader.name} filled with ${items.length} key${items.length === 1 ? "" : "s"}. Change any of them, then save.`);
+    toast(`${generic ? title : leader.name} filled with ${items.length} key${items.length === 1 ? "" : "s"}. Change any of them${autosave ? "" : ", then save"}.`);
   };
 
   const selectedItem = leader && selected !== "root" ? itemAt(leader.items, selected) : undefined;
@@ -211,6 +215,11 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
           {platform === "macos" && status?.hyper?.supported && (
             <div><button type="button" className="btn sm" onClick={() => setHyperOpen(true)}>Configure Hyper key</button></div>
           )}
+          <label className="autosave">
+            <Switch label="Save changes automatically" checked={autosave} onChange={setAutosave} />
+            <span aria-hidden="true">Save changes automatically</span>
+          </label>
+          <SaveStatus />
         </aside>
       } second={
         <section className="lc-centre" aria-label="Keyboard map">
@@ -316,7 +325,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
                 onDelete={() => {
                   setItems(removeAt(leader.items, selected)[0]);
                   setSelected(level.length ? level : "root");
-                  toast(`Deleted ${labelOf(selectedItem)}. Save to keep it deleted.`, "info");
+                  toast(autosave ? `Deleted ${labelOf(selectedItem)}.` : `Deleted ${labelOf(selectedItem)}. Save to keep it deleted.`, "info");
                 }}
                 onOpen={() => goTo(selected)}
               />
