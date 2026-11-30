@@ -36,6 +36,7 @@ describe("Settings › Leader menu", () => {
     section();
     const place = await screen.findByRole("radiogroup", { name: "Where the menu opens" });
     expect(within(place).getAllByRole("radio")).toHaveLength(10);
+    expect(within(screen.getByRole("radiogroup", { name: "Style" })).getByRole("radio", { name: "Glass list" })).toHaveAttribute("aria-checked", "true");
     expect(within(place).getByRole("radio", { name: "Centre" })).toHaveAttribute("aria-checked", "true");
     expect(within(screen.getByRole("radiogroup", { name: "Screen" })).getByRole("radio", { name: "Pointer's screen" })).toHaveAttribute("aria-checked", "true");
     expect(within(screen.getByRole("radiogroup", { name: "Motion" })).getByRole("radio", { name: "Lively" })).toHaveAttribute("aria-checked", "true");
@@ -57,9 +58,31 @@ describe("Settings › Leader menu", () => {
     fireEvent.change(screen.getByRole("slider", { name: "Roundness" }), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("radio", { name: "Off" }));
     // Changes made while a save is out wait for it, and only the newest is sent.
-    await waitFor(() => expect(saves()[saves().length - 1]).toEqual({ place: "pointer", screen: "main", seeThrough: 55, roundness: 4, motion: "off" }));
+    await waitFor(() => expect(saves()[saves().length - 1]).toEqual({ style: "glassList", place: "pointer", screen: "main", seeThrough: 55, roundness: 4, motion: "off" }));
     expect(screen.getByText("55%")).toBeInTheDocument();
     expect(screen.getByText("The menu appears at once.")).toBeInTheDocument();
+  });
+
+  it("picks one of four styles", async () => {
+    const { saves } = section();
+    const styles = await screen.findByRole("radiogroup", { name: "Style" });
+    expect(within(styles).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Glass list", "Key grid", "Dock", "Ring"]);
+    expect(screen.getByText("A row for each key, with its label and type.")).toBeInTheDocument();
+    fireEvent.click(within(styles).getByRole("radio", { name: "Ring" }));
+    await waitFor(() => expect(saves()).toEqual([{ ...DEFAULT_MENU_SETTINGS, style: "ring" }]));
+    expect(within(styles).getByRole("radio", { name: "Ring" })).toHaveAttribute("aria-checked", "true");
+    expect(within(styles).getByRole("radio", { name: "Glass list" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText("Keys around a hub, spinning open from the centre.")).toBeInTheDocument();
+    fireEvent.click(within(styles).getByRole("radio", { name: "Key grid" }));
+    fireEvent.click(within(styles).getByRole("radio", { name: "Dock" }));
+    await waitFor(() => expect(saves()[saves().length - 1].style).toBe("dock"));
+    expect(within(styles).getByRole("radio", { name: "Dock" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("keeps the style picker on Wayland", async () => {
+    section({ wayland: true, saved: { ...DEFAULT_MENU_SETTINGS, style: "keyGrid" } });
+    const styles = await screen.findByRole("radiogroup", { name: "Style" });
+    expect(within(styles).getByRole("radio", { name: "Key grid" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("hides place and screen on Wayland, with a note", async () => {

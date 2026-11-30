@@ -1,13 +1,12 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type CSSProperties } from "react";
-import { Icon } from "../app/icons";
 import { keyLabel } from "../app/keys";
 import type { Platform } from "../runtime/types";
 import { ACTIVATE_EVENT, ERROR_EVENT, leader as request } from "./api";
-import { KIND_ICONS, kindOf, labelOf } from "./keymap";
 import { menuKeyOf, keyText } from "./menuKeys";
 import { DEFAULT_MENU_SETTINGS, effectiveMotion, type MenuSettings } from "./menuSettings";
 import { breadcrumbs, isModifierKey, itemsAt, step } from "./navigation";
+import MenuBody, { type MenuView } from "./OverlayStyles";
 import type { Activation, Leader } from "./types";
 import "./overlay.css";
 
@@ -24,8 +23,9 @@ interface Props {
 const FLASH_MS = 140;
 
 /**
- * The leader overlay: a rounded glass panel naming its leader, as see-through,
- * round and lively as this computer's settings say. Hints follow the leader's
+ * The leader overlay: a glass panel naming its leader in this computer's
+ * style (Glass list, Key grid, Dock or Ring), as see-through, round and
+ * lively as its settings say. Hints follow the leader's
  * own setting. Keys only navigate here; running an action is the backend's job.
  */
 export default function Overlay({ leader, platform, revision, initialPath, settings = DEFAULT_MENU_SETTINGS }: Props) {
@@ -145,57 +145,22 @@ export default function Overlay({ leader, platform, revision, initialPath, setti
     ? `${leader.trigger.mode === "tap" ? "Tap " : leader.trigger.mode === "hold" ? "Hold " : ""}${keyLabel(leader.trigger.key, platform)}`
     : "";
 
+  const view: MenuView = { items, crumbs, trigger, feedback, showing, reporting, firing, platform, press };
+  const style = settings.style;
+
   return (
     <div
       ref={root}
-      className={`ov glass m-${motion}`}
+      className={`ov glass s-${style} m-${motion}`}
       style={{ "--ov-radius": `${settings.roundness}px`, "--ov-alpha": `${(100 - settings.seeThrough) / 100}` } as CSSProperties}
       data-motion={motion}
+      data-style={style}
       role="dialog"
       aria-label={`${leader.name} leader menu`}
       tabIndex={-1}
       onKeyDown={onKey}
     >
-      <div className="ov-head">
-        <span className="ov-led" aria-hidden="true" />
-        <nav aria-label="Menu path" className="ov-crumbs">
-          {crumbs.map((crumb, i) => (
-            <span key={i}>
-              {i > 0 && <i> › </i>}
-              {i === 0 ? <b className="ov-name">{crumb}</b> : <b>{crumb}</b>}
-            </span>
-          ))}
-        </nav>
-        {trigger && <span className="ov-trig">{trigger}</span>}
-      </div>
-      {feedback && <p role="status" className="ov-fb">{feedback}</p>}
-      {showing ? (
-        <ul className="ov-list" aria-label="Options">
-          {items.map((item, index) => {
-            const kind = kindOf(item, platform);
-            return (
-              <li key={`${item.key}-${index}`} style={{ "--i": index } as CSSProperties}>
-                <button type="button" tabIndex={-1} className={firing === item.key ? "fire" : undefined} onClick={() => press(item.key)}>
-                  <kbd className="kc sm">{keyText(item.key, platform)}</kbd>
-                  <span>{labelOf(item)}</span>
-                  <span className={`ov-type ty-${kind}`}>
-                    <Icon name={KIND_ICONS[kind]} />
-                    {item.type === "submenu" && "▸"}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-          {!items.length && <li className="ov-wait">Nothing in this menu yet.</li>}
-        </ul>
-      ) : (
-        !reporting && <p className="ov-wait">Press a key, or <kbd className="kc xs">?</kbd> for options.</p>
-      )}
-      <div className="ov-foot">
-        <span><kbd className="kc xs">?</kbd> options</span>
-        <span><kbd className="kc xs">⌫</kbd> back</span>
-        <span><kbd className="kc xs">esc</kbd> close</span>
-      </div>
+      <MenuBody style={style} view={view} />
     </div>
   );
 }

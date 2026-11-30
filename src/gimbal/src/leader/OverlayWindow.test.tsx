@@ -122,7 +122,7 @@ describe("OverlayWindow", () => {
   });
 
   it("dresses the menu in this computer's settings and follows changes", async () => {
-    const saved: MenuSettings = { place: "topRight", screen: "main", seeThrough: 50, roundness: 8, motion: "off" };
+    const saved: MenuSettings = { style: "dock", place: "topRight", screen: "main", seeThrough: 50, roundness: 8, motion: "off" };
     const { allRequests } = start(() => loaded([leader("main", "Main")]), () => "macos", {
       leader_request: ({ request }) => (request.kind === "load" ? loaded([leader("main", "Main")]) : request.kind === "menuSettings" ? saved : null),
     });
@@ -131,10 +131,12 @@ describe("OverlayWindow", () => {
     await waitFor(() => expect(menu.style.getPropertyValue("--ov-radius")).toBe("8px"));
     expect(menu.style.getPropertyValue("--ov-alpha")).toBe("0.5");
     expect(menu).toHaveAttribute("data-motion", "off");
+    expect(menu).toHaveAttribute("data-style", "dock");
     expect(allRequests()).toContainEqual({ kind: "menuSettings" });
-    await act(() => emit(MENU_SETTINGS_EVENT, { ...saved, roundness: 24, motion: "calm" }));
+    await act(() => emit(MENU_SETTINGS_EVENT, { ...saved, style: "ring", roundness: 24, motion: "calm" }));
     await waitFor(() => expect(screen.getByRole("dialog", { name: "Main leader menu" }).style.getPropertyValue("--ov-radius")).toBe("24px"));
     expect(screen.getByRole("dialog", { name: "Main leader menu" })).toHaveAttribute("data-motion", "calm");
+    expect(screen.getByRole("dialog", { name: "Main leader menu" })).toHaveAttribute("data-style", "ring");
   });
 
   it("keeps the default look when the settings cannot be read", async () => {
@@ -147,5 +149,6 @@ describe("OverlayWindow", () => {
     const menu = await screen.findByRole("dialog", { name: "Main leader menu" });
     expect(menu.style.getPropertyValue("--ov-radius")).toBe("16px");
     expect(menu).toHaveAttribute("data-motion", "lively");
+    expect(menu).toHaveAttribute("data-style", "glassList");
   });
 });

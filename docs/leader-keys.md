@@ -73,7 +73,14 @@ When you choose a workspace key, the overlay closes before anything launches, so
 
 When a leader fires, the overlay opens at once. Its header names the leader and the path, such as `Main › Apps`, with the key that opened it.
 
-The overlay is a rounded panel of frosted glass: macOS and Windows blur what's behind it, and Linux shows it see-through without the blur.
+The overlay is a rounded panel of frosted glass: macOS and Windows blur what's behind it, and Linux shows it see-through without the blur. It comes in four styles, each with its own entrance when motion is Lively:
+
+- **Glass list** (at first): a row for each key, with its keycap, label and type. The panel springs open and its rows slide in.
+- **Key grid:** keycaps where they sit on the keyboard, over faint outlines of the letter and number keys, rippling in from the middle. Keys with no place there, such as `F5`, a numpad key or `A` beside `a`, line up below the keyboard, in an area that scrolls when there are many. A message, such as "Nothing on x", shows beside the path.
+- **Dock:** a strip of labelled keycaps beside the menu's path that rises into place, its keys cascading in from the left. A long menu scrolls sideways.
+- **Ring:** keys around a hub that names the menu, clockwise from the top. The keys get smaller as a menu grows, and past 12 they become bare keycaps in an outer and an inner ring (point at one to see its label). The ring spins open and its keys fly out from the centre.
+
+Each style has its own window size. The menu shrinks to fit a screen smaller than it, and always opens on the screen.
 
 - Press a key for a menu to go into it, or for an action to run it: the row flashes and the overlay closes.
 - `?` shows the options; `Backspace` goes up a level, or closes the overlay at the top; `Escape` closes it and gives focus back to the app you were in.
@@ -85,13 +92,14 @@ The overlay is a rounded panel of frosted glass: macOS and Windows blur what's b
 
 These settings stay on this computer, in the app data folder, so an imported or synced configuration never moves the menu.
 
+- **Style:** **Glass list** (at first), **Key grid**, **Dock** or **Ring**.
 - **Where it opens:** one of nine spots on the screen, or **At the pointer**, which centres the menu on the pointer and keeps it on that screen. The centre at first.
 - **Screen:** **Pointer's screen** (at first) or **Main screen**. When the chosen screen can't be found, the menu opens on the other one.
 - **See-through:** how much shows through the glass, from 0% to 80% (30% at first).
 - **Roundness:** the corner radius, from 0 to 28 px (16 px at first).
-- **Motion:** **Lively** springs the menu open, slides its rows in and shakes on an unknown key; **Calm** only fades it in; **Off** shows it at once. When your system asks for less motion, Lively moves as Calm. Only Lively waits for the chosen row's flash before running it.
+- **Motion:** **Lively** plays the style's entrance and shakes the menu on an unknown key; **Calm** only fades the menu and its keys in; **Off** shows it at once. When your system asks for less motion, Lively moves as Calm. Only Lively waits for the chosen row's flash before running it.
 
-On Wayland, the desktop decides where windows open, so **Where it opens** and **Screen** are hidden.
+On Wayland, the desktop decides where windows open, so **Where it opens** and **Screen** are hidden; the style still sets the menu's size.
 
 ## Platform capabilities
 
