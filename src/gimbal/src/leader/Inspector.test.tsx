@@ -532,7 +532,8 @@ describe("ItemSettings", () => {
     fireEvent.change(screen.getByLabelText("Address on Linux (this computer)"), { target: { value: "https://chat.example" } });
     expect(onChange).toHaveBeenLastCalledWith({ ...slack, action: { ...slack.action, targets: { ...slack.action.targets, linux: { type: "url", url: "https://chat.example" } } } });
 
-    fireEvent.click(screen.getByRole("button", { name: "Also on…" }));
+    expect(screen.queryByLabelText("macOS")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Other computers…" }));
     const macos = screen.getByLabelText("macOS");
     fireEvent.change(macos, { target: { value: "url" } });
     expect(onChange).toHaveBeenLastCalledWith({ ...slack, action: { ...slack.action, targets: { ...slack.action.targets, macos: { type: "url", url: "" } } } });

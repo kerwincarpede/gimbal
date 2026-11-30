@@ -13,7 +13,6 @@ import {
   itemType,
   metaLine,
   moveItem,
-  platformsOf,
   plural,
   profileProblem,
   targetSummary,
@@ -67,8 +66,6 @@ describe("items", () => {
   it("knows what an item opens on each platform", () => {
     expect(itemType(figma, "macos")).toBe("app");
     expect(itemType(figma, "linux")).toBeNull();
-    expect(platformsOf(figma)).toEqual(["macos", "windows"]);
-    expect(platformsOf(docs)).toEqual(["linux"]);
   });
 
   it("gives an app ID's text", () => {

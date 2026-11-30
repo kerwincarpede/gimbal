@@ -62,11 +62,6 @@ export function targetSummary(target: Target): string {
   }
 }
 
-/** The platforms an item is set up on. */
-export function platformsOf(item: Action): Platform[] {
-  return PLATFORMS.filter((platform) => item.targets[platform].type !== "unavailable");
-}
-
 /** "4 things · 2 display setups", the line under a workspace's name. */
 export function metaLine(profile: Profile, platform: Platform, wayland: boolean): string {
   const setups = (profile.layouts ?? []).filter((layout) => layout.platform === platform).length;

@@ -7,8 +7,8 @@ import { useOpenSettings } from "../app/openSettings";
 import { useHost } from "../app/platform";
 import { useToast } from "../app/toast";
 import { runtime } from "../runtime/api";
-import { TargetFields } from "../runtime/TargetFields";
-import { PLATFORMS, type Permissions } from "../runtime/types";
+import { OtherComputers, TargetFields } from "../runtime/TargetFields";
+import type { Permissions } from "../runtime/types";
 import type { Profile } from "../workspace/api";
 import { leader as request } from "./api";
 import { KINDS, convertItem, kindOf, labelOf, type Kind } from "./keymap";
@@ -288,7 +288,6 @@ export function ItemSettings({ item, path, leader, siblings, profiles, onChange,
   const [listening, setListening] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [also, setAlso] = useState(false);
   const kind = kindOf(item, platform);
   const duplicate = siblings.filter((sibling) => sibling.key === item.key).length > 1;
 
@@ -336,14 +335,7 @@ export function ItemSettings({ item, path, leader, siblings, profiles, onChange,
       {item.type === "action" && (
         <>
           <TargetFields target={item.action.targets[platform]} platform={platform} here typeChoice={false} onChange={(target) => onChange({ ...item, action: { ...item.action, targets: { ...item.action.targets, [platform]: target } } })} />
-          <div>
-            <button type="button" className="link-btn" aria-expanded={also} onClick={() => setAlso(!also)}>{also ? "Hide other computers" : "Also on…"}</button>
-          </div>
-          {also && PLATFORMS.filter((p) => p !== platform).map((p) => (
-            <div key={p} className="plat-block">
-              <TargetFields target={item.action.targets[p]} platform={p} here={false} onChange={(target) => onChange({ ...item, action: { ...item.action, targets: { ...item.action.targets, [p]: target } } })} />
-            </div>
-          ))}
+          <OtherComputers targets={item.action.targets} platform={platform} onChange={(p, target) => onChange({ ...item, action: { ...item.action, targets: { ...item.action.targets, [p]: target } } })} />
         </>
       )}
       {item.type === "workspace" && (
