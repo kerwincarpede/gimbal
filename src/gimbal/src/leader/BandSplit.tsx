@@ -1,50 +1,45 @@
 import { useLayoutEffect, useRef } from "react";
-import { BAND, bandCap, MAP_CHROME, measuredChrome, widthKey } from "./band";
+import { BAND, measuredChrome, widthKey } from "./band";
 
 /**
- * The splitter between the keymap band and the menu tree below it. Dragging
- * or the arrow keys give the keymap more or less of the page; its keys shrink
- * to fit. A double-click puts it back.
+ * The splitter between the keymap band and the menu tree below it. The band
+ * is exactly the share of the page the user sets here, by dragging or with
+ * the arrow keys; the keys shrink to fit it, and any room the map does not
+ * need stays empty below it. A double-click puts it back.
  */
-export default function BandSplit({ band, onBand, onCap }: {
-  /** The band as shown: what the user set, no taller than the map can fill. */
+export default function BandSplit({ band, onBand }: {
+  /** The band's share of the page, as the user set it. */
   band: number;
   /** Saves the band the user chose. */
   onBand: (next: number) => void;
-  /** The largest band the map can fill, or null for no limit. Never saved. */
-  onCap: (cap: number | null) => void;
 }) {
   const drag = useRef<{ y: number; band: number; height: number; id: number } | null>(null);
   const self = useRef<HTMLDivElement>(null);
   const percent = Math.round(band * 100);
-  // Works out how tall the map can usefully be, so every drag and key press
-  // moves something: once the map's width holds the keys, extra height is empty.
+  // Keeps the whole map in view when its height is what limits the keys:
+  // measures what the map's column holds besides the keys, so the keys leave
+  // exactly room for it. This sizes the keys only; the band stays as set.
   useLayoutEffect(() => {
     const split = self.current;
     const top = split?.previousElementSibling;
-    const page = split?.parentElement;
     const map = top?.querySelector<HTMLElement>(".kbmap");
     const board = map?.querySelector<HTMLElement>(".kbfull");
     const centre = map?.closest<HTMLElement>(".lc-centre");
-    // The stacked layout has no splitter, and nothing to fit.
-    if (!split || !top || !page || !map || !board || !centre || getComputedStyle(split).display === "none") {
-      onCap(null);
-      return;
-    }
+    const page = split?.parentElement;
+    // The stacked layout has no splitter, and no band height to fit.
+    if (!split || !top || !page || !map || !board || !centre || getComputedStyle(split).display === "none") return;
     const rows = Number(map.style.getPropertyValue("--rows"));
     const cols = Number(map.style.getPropertyValue("--cols"));
     const key = board.getBoundingClientRect().height / rows;
     const widest = widthKey(map.parentElement?.getBoundingClientRect().width ?? 0, cols);
-    const chrome = parseFloat(page.style.getPropertyValue("--map-chrome")) || MAP_CHROME;
     const room = top.getBoundingClientRect().height;
     const last = centre.lastElementChild;
     const padding = parseFloat(getComputedStyle(centre).paddingBottom) || 0;
-    const mapHeight = last ? last.getBoundingClientRect().bottom + padding - top.getBoundingClientRect().top : 0;
-    if (key > 0 && room > 0 && key < widest - 1 && mapHeight > room + 1) {
-      // The band holds the keys but not all around them: leave more room for the rest.
-      page.style.setProperty("--map-chrome", `${measuredChrome(mapHeight, key, rows)}px`);
+    const column = last ? last.getBoundingClientRect().bottom + padding - top.getBoundingClientRect().top : 0;
+    // Only while the band's height, not the map's width, sets the keys, and the map misses the band's bottom.
+    if (key > 0 && room > 0 && column > 0 && key < widest - 1 && Math.abs(column - room) > 1) {
+      page.style.setProperty("--map-chrome", `${measuredChrome(column, key, rows)}px`);
     }
-    onCap(bandCap(widest, rows, chrome, page.getBoundingClientRect().height));
   });
   const stop = () => {
     drag.current = null;

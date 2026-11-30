@@ -1,7 +1,7 @@
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import { useState, type CSSProperties } from "react";
+import { type CSSProperties } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { BAND, MAP_CHROME, bandCap, clampBand, measuredChrome, useBand, widthKey } from "./band";
+import { BAND, clampBand, measuredChrome, useBand, widthKey } from "./band";
 import BandSplit from "./BandSplit";
 
 /** A page with the splitter and the band it moves. */
@@ -9,7 +9,7 @@ function Page() {
   const [band, setBand] = useBand();
   return (
     <div data-testid="page" style={{ "--band": band } as CSSProperties}>
-      <BandSplit band={band} onBand={setBand} onCap={() => {}} />
+      <BandSplit band={band} onBand={setBand} />
     </div>
   );
 }
@@ -103,14 +103,13 @@ function rect(top: number, height: number, width = 800): DOMRect {
   return { top, height, bottom: top + height, width, left: 0, right: width, x: 0, y: top, toJSON: () => ({}) };
 }
 
-/** Leader Cuts' bands as LeaderPage lays them out: the stored band, shown no taller than the map can fill. */
+/** Leader Cuts' bands as LeaderPage lays them out: the Leaders column and the map side by side in the band the user set. */
 function Bands() {
   const [band, setBand] = useBand();
-  const [cap, setCap] = useState<number | null>(null);
-  const shown = cap === null ? band : Math.min(band, cap);
   return (
-    <div className="lc" data-testid="page" style={{ "--band": shown } as CSSProperties}>
+    <div className="lc" data-testid="page" style={{ "--band": band } as CSSProperties}>
       <div className="lc-top" data-testid="top">
+        <aside className="lc-left" data-testid="left">Leaders</aside>
         <section className="lc-centre">
           <div className="kbwrap" data-testid="wrap">
             <div className="kbmap" style={{ "--rows": 6, "--cols": 15 } as CSSProperties}>
@@ -120,7 +119,7 @@ function Bands() {
           <p data-testid="map-end">Hint</p>
         </section>
       </div>
-      <BandSplit band={shown} onBand={setBand} onCap={setCap} />
+      <BandSplit band={band} onBand={setBand} />
     </div>
   );
 }
@@ -128,14 +127,15 @@ function Bands() {
 const realRect = HTMLElement.prototype.getBoundingClientRect;
 
 /**
- * Lays the bands out on a page 1000px tall: the map `width` wide (15 keys,
- * so 788px gives 50px keys), keys `key` pixels, and the map column ending
- * `mapEnd` pixels down.
+ * Lays the bands out on a page 1000px tall with a band 650px tall: the map
+ * `width` wide (15 keys, so 788px allows 50px keys), keys `key` pixels, the
+ * map column ending `mapEnd` pixels down, and the Leaders column 900px tall.
  */
 function bands({ width, key, mapEnd }: { width: number; key: number; mapEnd: number }) {
   const sizes: Record<string, DOMRect> = {
     page: rect(0, 1000),
     top: rect(0, 650),
+    left: rect(0, 900, 300),
     wrap: rect(40, 400, width),
     board: rect(60, key * 6),
     "map-end": rect(mapEnd - 20, 20),
@@ -147,47 +147,61 @@ function bands({ width, key, mapEnd }: { width: number; key: number; mapEnd: num
   return { page: screen.getByTestId("page"), splitter: screen.getByLabelText("Resize keyboard map") };
 }
 
-describe("fitting the band to the map", () => {
+describe("sizing the keys to the band", () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => {
     HTMLElement.prototype.getBoundingClientRect = realRect;
     document.head.querySelector("style[data-test]")?.remove();
   });
 
-  it("shows a band no taller than the map can fill, without changing the one the user set", () => {
+  it("keeps the band the user set when the map's width holds the keys and a tall Leaders column fills it", () => {
     localStorage.setItem("gimbal.leaderCuts.mapHeight", "0.8");
-    // 50px keys: 215 + 50 x 6.75 is 553px, so the band shows at 56%.
+    // 50px keys are as wide as 788px allows, and the map ends at 553px: the rest of the band stays empty.
     const { page: element, splitter } = bands({ width: 788, key: 50, mapEnd: 553 });
-    expect(element.style.getPropertyValue("--band")).toBe("0.56");
-    expect(splitter).toHaveAttribute("aria-valuenow", "56");
-    expect(localStorage.getItem("gimbal.leaderCuts.mapHeight")).toBe("0.8");
-    // A key press starts from what shows, and saves what it gives.
-    fireEvent.keyDown(splitter, { key: "ArrowUp" });
-    expect(localStorage.getItem("gimbal.leaderCuts.mapHeight")).toBe("0.54");
-    expect(element.style.getPropertyValue("--band")).toBe("0.54");
-  });
-
-  it("does not fit a stacked layout, which has no splitter", () => {
-    const style = document.createElement("style");
-    style.dataset.test = "";
-    style.textContent = ".lc-split { display: none; }";
-    document.head.append(style);
-    localStorage.setItem("gimbal.leaderCuts.mapHeight", "0.8");
-    const { page: element } = bands({ width: 788, key: 50, mapEnd: 553 });
     expect(element.style.getPropertyValue("--band")).toBe("0.8");
-    expect(localStorage.getItem("gimbal.leaderCuts.mapHeight")).toBe("0.8");
+    expect(splitter).toHaveAttribute("aria-valuenow", "80");
+    expect(element.style.getPropertyValue("--map-chrome")).toBe("");
+    fireEvent.keyDown(splitter, { key: "End" });
+    expect(element.style.getPropertyValue("--band")).toBe("0.85");
+    expect(localStorage.getItem("gimbal.leaderCuts.mapHeight")).toBe("0.85");
+    // A drag follows the cursor from the band as set.
+    splitter.setPointerCapture = () => {};
+    fireEvent.pointerDown(splitter, { isPrimary: true, button: 0, clientY: 850, pointerId: 1 });
+    fireEvent.pointerMove(splitter, { clientY: 700, pointerId: 1 });
+    expect(splitter).toHaveAttribute("aria-valuenow", "70");
+    expect(localStorage.getItem("gimbal.leaderCuts.mapHeight")).toBe("0.7");
   });
 
   it("leaves more room around the keys when the map is taller than the band", () => {
     // 20px keys are well under what the width allows, yet the map ends below the 650px band.
     const { page: element } = bands({ width: 788, key: 20, mapEnd: 700 });
     expect(element.style.getPropertyValue("--map-chrome")).toBe(`${measuredChrome(700, 20, 6)}px`);
+    expect(element.style.getPropertyValue("--band")).toBe("0.65");
   });
 
-  it("works out the cap, the widest keys and the room around them", () => {
-    expect(bandCap(50, 6, MAP_CHROME, 1000)).toBe(0.56);
-    expect(bandCap(10, 6, 0, 1000)).toBe(BAND.min);
-    expect(bandCap(0, 6, MAP_CHROME, 1000)).toBeNull();
+  it("gives the keys back room the map does not use when its height limits them", () => {
+    const { page: element } = bands({ width: 788, key: 20, mapEnd: 300 });
+    expect(element.style.getPropertyValue("--map-chrome")).toBe(`${measuredChrome(300, 20, 6)}px`);
+  });
+
+  it("leaves the keys alone when the map ends at the band's bottom", () => {
+    const { page: element } = bands({ width: 788, key: 20, mapEnd: 650 });
+    expect(element.style.getPropertyValue("--map-chrome")).toBe("");
+  });
+
+  it("does not size the keys in a stacked layout, which has no splitter", () => {
+    const style = document.createElement("style");
+    style.dataset.test = "";
+    style.textContent = ".lc-split { display: none; }";
+    document.head.append(style);
+    localStorage.setItem("gimbal.leaderCuts.mapHeight", "0.8");
+    const { page: element } = bands({ width: 788, key: 20, mapEnd: 700 });
+    expect(element.style.getPropertyValue("--map-chrome")).toBe("");
+    expect(element.style.getPropertyValue("--band")).toBe("0.8");
+    expect(localStorage.getItem("gimbal.leaderCuts.mapHeight")).toBe("0.8");
+  });
+
+  it("works out the widest keys and the room around them", () => {
     expect(widthKey(788, 15)).toBe(50);
     expect(widthKey(200, 15)).toBe(38);
     expect(widthKey(5000, 15)).toBe(76);

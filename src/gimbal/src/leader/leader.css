@@ -83,7 +83,7 @@
 .ty-rearrange { --tc: var(--ty-rearrange); }
 .ty-menu { --tc: var(--ty-menu); }
 .kbwrap { container-type: inline-size; position: relative; }
-/* What the band holds besides the keys. Mirrors MAP_CHROME in band.ts. */
+/* What the map's column holds besides the keys, until BandSplit measures it. */
 .lc { --map-chrome: 215px; }
 /*
  * Keys fit the room the map has: its width, and the height the top band
