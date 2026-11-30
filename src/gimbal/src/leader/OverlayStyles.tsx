@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 import { Icon } from "../app/icons";
 import type { Platform } from "../runtime/types";
 import { KIND_ICONS, kindOf, labelOf } from "./keymap";
-import { GRID_GHOSTS, GRID_PITCH, gridRows, gridSpots, ringSpot } from "./menuLayout";
+import { GRID_GHOSTS, GRID_PITCH, gridSpots, ringLayout } from "./menuLayout";
 import { keyText } from "./menuKeys";
 import type { MenuStyle } from "./menuSettings";
 import type { MenuItem } from "./types";
@@ -115,35 +115,45 @@ function GlassList({ view }: { view: MenuView }) {
 function KeyGrid({ view }: { view: MenuView }) {
   const spots = gridSpots(view.items.map((item) => item.key));
   const at = (column: number, row: number) => ({ left: column * GRID_PITCH, top: row * GRID_PITCH });
+  const key = (item: MenuItem, index: number, style?: CSSProperties) => {
+    const { kind, cap, label, fire } = itemParts(item, view);
+    return (
+      <li key={`${item.key}-${index}`} className={`ty-${kind}`} style={{ ...style, "--i": spots[index].wave } as CSSProperties}>
+        <button type="button" tabIndex={-1} className={fire ? "ov-gk fire" : "ov-gk"} aria-label={`${cap}, ${label}`} title={label} onClick={() => view.press(item.key)}>
+          <b>{cap}</b>
+          {item.type === "submenu" && <i>▸</i>}
+          <span>{label}</span>
+        </button>
+      </li>
+    );
+  };
+  const placed = view.items.map((item, index) => ({ item, index })).filter(({ index }) => !spots[index].extra);
+  const spare = view.items.map((item, index) => ({ item, index })).filter(({ index }) => spots[index].extra);
   return (
     <>
       <div className="ov-head">
         <Led />
         <Crumbs crumbs={view.crumbs} />
-        {view.trigger && <span className="ov-trig">{view.trigger}</span>}
+        {/* Feedback shares the header line, so it never pushes the keys down. */}
+        {view.feedback ? <Feedback text={view.feedback} /> : view.trigger && <span className="ov-trig">{view.trigger}</span>}
         <kbd className="kc xs">esc</kbd>
       </div>
-      <Feedback text={view.feedback} />
-      <Wait view={view} />
-      <div className="ov-garea" style={{ height: gridRows(spots) * GRID_PITCH - (GRID_PITCH - 50) }}>
+      <div className="ov-garea">
         {GRID_GHOSTS.map((ghost) => (
           <span key={ghost.key} className="ov-ghost" style={at(ghost.column, ghost.row)} aria-hidden="true">{ghost.key.toUpperCase()}</span>
         ))}
         {view.showing && (
           <ul className="ov-grid" aria-label="Options">
-            {view.items.map((item, index) => {
-              const { kind, cap, label, fire } = itemParts(item, view);
-              const spot = spots[index];
-              return (
-                <li key={`${item.key}-${index}`} className={`ty-${kind}`} style={{ ...at(spot.column, spot.row), "--i": spot.wave } as CSSProperties}>
-                  <button type="button" tabIndex={-1} className={fire ? "ov-gk fire" : "ov-gk"} aria-label={`${cap}, ${label}`} onClick={() => view.press(item.key)}>
-                    <b>{cap}</b>
-                    {item.type === "submenu" && <i>▸</i>}
-                    <span>{label}</span>
-                  </button>
-                </li>
-              );
-            })}
+            {placed.map(({ item, index }) => key(item, index, at(spots[index].column, spots[index].row)))}
+          </ul>
+        )}
+      </div>
+      <div className="ov-gmore">
+        <Wait view={view} />
+        {view.showing && !view.items.length && <p className="ov-wait">Nothing in this menu yet.</p>}
+        {view.showing && spare.length > 0 && (
+          <ul className="ov-gextra" aria-label="More options">
+            {spare.map(({ item, index }) => key(item, index))}
           </ul>
         )}
       </div>
@@ -185,6 +195,7 @@ function Dock({ view }: { view: MenuView }) {
 /** Keys around a hub, spinning open from the centre. */
 function Ring({ view }: { view: MenuView }) {
   const count = view.items.length;
+  const { tier, spots } = ringLayout(count);
   return (
     <>
       <div className="ov-hub">
@@ -196,17 +207,17 @@ function Ring({ view }: { view: MenuView }) {
         )}
       </div>
       {view.showing && (
-        <ul className="ov-ring" aria-label="Options">
+        <ul className={`ov-ring t-${tier}`} aria-label="Options">
           {view.items.map((item, index) => {
             const { kind, cap, label, fire } = itemParts(item, view);
-            const { x, y } = ringSpot(index, count);
+            const { x, y } = spots[index];
             return (
               <li
                 key={`${item.key}-${index}`}
                 className={`ty-${kind}`}
                 style={{ left: `calc(50% + ${x}px)`, top: `calc(50% + ${y}px)`, "--i": index, "--ix": `${-x}px`, "--iy": `${-y}px` } as CSSProperties}
               >
-                <button type="button" tabIndex={-1} className={fire ? "ov-rk fire" : "ov-rk"} aria-label={`${cap}, ${label}`} onClick={() => view.press(item.key)}>
+                <button type="button" tabIndex={-1} className={fire ? "ov-rk fire" : "ov-rk"} aria-label={`${cap}, ${label}`} title={label} onClick={() => view.press(item.key)}>
                   <kbd className="kc">{cap}</kbd>
                   <span>{label}{item.type === "submenu" && " ▸"}</span>
                 </button>

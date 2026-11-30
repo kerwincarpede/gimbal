@@ -339,9 +339,9 @@ describe("Overlay", () => {
       expect(s.style.left).toBe("98px");
       expect(s.style.top).toBe("112px");
       expect(s.style.getPropertyValue("--i")).toBe("4");
-      // A key with no place on the keyboard goes in the row below.
-      const f5 = within(options).getByRole("button", { name: "F5, Restore" }).closest("li") as HTMLElement;
-      expect([f5.style.left, f5.style.top]).toEqual(["0px", "224px"]);
+      // A key with no place on the keyboard goes in the area below.
+      expect(within(screen.getByRole("list", { name: "More options" })).getByRole("button", { name: "F5, Restore" })).toBeInTheDocument();
+      expect(within(options).queryByRole("button", { name: "F5, Restore" })).not.toBeInTheDocument();
       expect(within(options).getByRole("button", { name: "m, Tools" })).toHaveTextContent("▸");
       // The keyboard's other keys show as outlines.
       expect(menu.querySelectorAll(".ov-ghost")).toHaveLength(36);
@@ -349,6 +349,33 @@ describe("Overlay", () => {
       expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Tools");
       press("Escape");
       expect(requests()).toContainEqual({ kind: "dismiss" });
+    });
+
+    it("keeps many keys with no place on the keyboard reachable in a scrolling area", () => {
+      const fkeys: MenuItem[] = Array.from({ length: 24 }, (_, i) => ({ type: "workspace", key: `F${i + 1}`, label: `Desk ${i + 1}`, profileId: "desk", mode: "activate" }));
+      const { menu, press } = open(leaderWith("always", { items: [slack, ...fkeys] }), { settings: styled("keyGrid") });
+      const more = screen.getByRole("list", { name: "More options" });
+      expect(within(more).getAllByRole("button")).toHaveLength(24);
+      expect(more.parentElement).toHaveClass("ov-gmore");
+      fireEvent.click(within(more).getByRole("button", { name: "F24, Desk 24" }));
+      expect(within(more).getByRole("button", { name: "F24, Desk 24" })).toHaveClass("fire");
+      // Feedback sits in the header, beside the path.
+      press("x");
+      expect(within(menu.querySelector(".ov-head") as HTMLElement).getByRole("status")).toHaveTextContent("Opening Desk 24");
+    });
+
+    it("says an empty Key grid menu has nothing in it", () => {
+      open(leaderWith("always", { items: [] }), { settings: styled("keyGrid") });
+      expect(screen.getByText("Nothing in this menu yet.")).toBeInTheDocument();
+    });
+
+    it("shrinks Ring keys into two rings for a long menu", () => {
+      const letters: MenuItem[] = [..."abcdefghijklmnopqrstuvwxyz"].map((key) => ({ type: "workspace", key, label: `Desk ${key}`, profileId: key, mode: "activate" }));
+      open(leaderWith("always", { items: letters }), { settings: styled("ring") });
+      const options = screen.getByRole("list", { name: "Options" });
+      expect(options).toHaveClass("t-small");
+      expect(within(options).getAllByRole("button")).toHaveLength(26);
+      expect(within(options).getByRole("button", { name: "z, Desk z" })).toHaveAttribute("title", "Desk z");
     });
 
     it("waits for a key in Key grid until hints show", () => {

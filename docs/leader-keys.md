@@ -76,9 +76,9 @@ When a leader fires, the overlay opens at once. Its header names the leader and 
 The overlay is a rounded panel of frosted glass: macOS and Windows blur what's behind it, and Linux shows it see-through without the blur. It comes in four styles, each with its own entrance when motion is Lively:
 
 - **Glass list** (at first): a row for each key, with its keycap, label and type. The panel springs open and its rows slide in.
-- **Key grid:** keycaps where they sit on the keyboard, over faint outlines of the letter and number keys, rippling in from the middle. Keys with no place there, such as `F5`, a numpad key or `A` beside `a`, line up in the rows below.
+- **Key grid:** keycaps where they sit on the keyboard, over faint outlines of the letter and number keys, rippling in from the middle. Keys with no place there, such as `F5`, a numpad key or `A` beside `a`, line up below the keyboard, in an area that scrolls when there are many. A message, such as "Nothing on x", shows beside the path.
 - **Dock:** a strip of labelled keycaps beside the menu's path that rises into place, its keys cascading in from the left. A long menu scrolls sideways.
-- **Ring:** keys around a hub that names the menu, clockwise from the top. The ring spins open and its keys fly out from the centre.
+- **Ring:** keys around a hub that names the menu, clockwise from the top. The keys get smaller as a menu grows, and past 12 they become bare keycaps in an outer and an inner ring (point at one to see its label). The ring spins open and its keys fly out from the centre.
 
 Each style has its own window size. The menu shrinks to fit a screen smaller than it, and always opens on the screen.
 
