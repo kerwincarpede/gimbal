@@ -2,7 +2,7 @@ import { useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "
 import { Grip, Icon, type IconName } from "../app/icons";
 import { useFlip } from "../app/motion";
 import { hereName, useHost } from "../app/platform";
-import { AppPicker, AppTile, TargetFields, TrustRow } from "../runtime/TargetFields";
+import { AppPicker, AppTile, TargetFields } from "../runtime/TargetFields";
 import { PLATFORMS, PLATFORM_NAMES, type Action, type Target } from "../runtime/types";
 import type { Health } from "./health";
 import { moveItem, platformsOf, targetSummary } from "./profile";
@@ -14,12 +14,11 @@ interface Props {
   health: (item: Action) => Health;
   onChange: (items: Action[], options?: { quiet?: boolean }) => void;
   onRemove: (item: Action) => void;
-  onTrust?: () => void;
   empty?: string;
 }
 
 /** The things a workspace opens, in launch order, reordered by drag or the arrow keys. */
-export default function Items({ items, health, onChange, onRemove, onTrust, empty }: Props) {
+export default function Items({ items, health, onChange, onRemove, empty }: Props) {
   const list = useRef<HTMLUListElement>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [drag, setDrag] = useState<{ id: string; order: Action[] } | null>(null);
@@ -86,7 +85,6 @@ export default function Items({ items, health, onChange, onRemove, onTrust, empt
             onPointerUp={endDrag}
             onChange={replace}
             onRemove={() => onRemove(item)}
-            onTrust={onTrust}
           />
         ))}
       </ul>
@@ -107,10 +105,9 @@ interface RowProps {
   onPointerUp: () => void;
   onChange: (item: Action, quiet?: boolean) => void;
   onRemove: () => void;
-  onTrust?: () => void;
 }
 
-function ItemRow({ item, health, open, dragging, onToggle, onKey, onPointerDown, onPointerMove, onPointerUp, onChange, onRemove, onTrust }: RowProps) {
+function ItemRow({ item, health, open, dragging, onToggle, onKey, onPointerDown, onPointerMove, onPointerUp, onChange, onRemove }: RowProps) {
   const { platform } = useHost();
   const ids = useId();
   const [choosing, setChoosing] = useState(false);
@@ -118,7 +115,7 @@ function ItemRow({ item, health, open, dragging, onToggle, onKey, onPointerDown,
   const summary = target.type === "unavailable" ? `Not set up on ${PLATFORM_NAMES[platform]}` : targetSummary(target);
   const others = PLATFORMS.filter((p) => p !== platform);
   const also = platformsOf(item).filter((p) => p !== platform);
-  const healthIcon: IconName | null = health.kind === "ok" ? "check" : health.kind === "missing" ? "warn" : health.kind === "untrusted" ? "shield" : null;
+  const healthIcon: IconName | null = health.kind === "ok" ? "check" : health.kind === "missing" ? "warn" : null;
   return (
     <li className={`item${dragging ? " dragging" : ""}`} data-k={item.id}>
       <div className="item-row">
@@ -150,7 +147,6 @@ function ItemRow({ item, health, open, dragging, onToggle, onKey, onPointerDown,
           <Icon name="x" />
         </button>
       </div>
-      {target.type === "command" && <TrustRow command={target.command} onTrusted={() => onTrust?.()} />}
       {health.kind === "missing" && target.type === "app" && !choosing && (
         <div className="fixrow">
           <Icon name="warn" />

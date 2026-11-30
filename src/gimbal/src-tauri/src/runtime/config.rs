@@ -6,8 +6,6 @@
 //! of the file it was based on, so an edit made outside Gimbal is reported as
 //! a conflict instead of being overwritten. Moving the folder, importing and
 //! exporting always cover every namespace.
-//!
-//! Command trust is never stored here: see [`super::trust`].
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -314,8 +312,7 @@ impl ConfigStore {
         write_atomic(path, &bytes)
     }
 
-    /// Replaces every namespace with the file at `path`. Nothing is run, and
-    /// commands stay untrusted because trust is not part of the file.
+    /// Replaces every namespace with the file at `path`. Nothing is run.
     pub fn import(&self, path: &Path, based_on: &str) -> Result<String, ConfigError> {
         let bytes = fs::read(path).map_err(io)?;
         let document = parse(&bytes)?;

@@ -286,7 +286,7 @@ export default function NewWorkspace({ profiles, displays, start = "start", onCr
             <Items
               items={profile.items}
               empty="Nothing here yet. Choose App, Folder, Website or Command above to add the first thing."
-              health={(item) => healthOf(item, platform, checks.installed, checks.trusted)}
+              health={(item) => healthOf(item, platform, checks.installed)}
               onChange={(items) => setProfile({ ...profile, items })}
               onRemove={(item) => setProfile({ ...profile, items: profile.items.filter(({ id }) => id !== item.id), layouts: pruneLayoutsForRemovedItem(profile.layouts ?? [], item.id) })}
             />

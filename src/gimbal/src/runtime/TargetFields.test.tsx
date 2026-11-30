@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockCommands, type CommandHandlers } from "../test/mockCommands";
 import { forgetInstalledApps } from "../workspace/apps";
 import type { InstalledApp } from "../workspace/api";
-import { AppPicker, AppTile, CommandFields, TargetFields, TrustRow } from "./TargetFields";
+import { AppPicker, AppTile, CommandFields, TargetFields } from "./TargetFields";
 import { blankTarget, newShellCommand, type CommandSpec, type Platform, type Target } from "./types";
 
 const APPS: InstalledApp[] = [
@@ -13,9 +13,8 @@ const APPS: InstalledApp[] = [
   { name: "Visual Studio Code", app: { kind: "bundleId", id: "com.microsoft.VSCode" } },
 ];
 
-/** A backend with these installed apps that trusts nothing until asked. */
+/** A backend with these installed apps. */
 function backend(extra: CommandHandlers = {}, apps: InstalledApp[] | Error = APPS) {
-  let trusted = false;
   return mockCommands({
     workspace_request: ({ request }) => {
       if (request.kind !== "apps") throw new Error(`Unexpected ${request.kind}`);
@@ -23,11 +22,6 @@ function backend(extra: CommandHandlers = {}, apps: InstalledApp[] | Error = APP
       return apps;
     },
     runtime_request: ({ request }) => {
-      if (request.kind === "isTrusted") return trusted;
-      if (request.kind === "setTrust") {
-        trusted = request.trusted;
-        return trusted;
-      }
       if (request.kind === "pickFolder") return "/Users/me/Projects";
       throw new Error(`Unexpected ${request.kind}`);
     },
@@ -130,69 +124,6 @@ describe("AppPicker", () => {
     fireEvent.click(toggle);
     expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
     await screen.findByText("Gimbal couldn't list the apps here. Enter an app ID by hand.");
-  });
-});
-
-describe("TrustRow", () => {
-  it("reads whether the command is trusted and toggles it", async () => {
-    const calls = backend();
-    const onTrusted = vi.fn();
-    const command = newShellCommand("make dev");
-    render(<TrustRow command={command} onTrusted={onTrusted} />);
-    const sw = screen.getByRole("switch", { name: "Trust this command" });
-    await waitFor(() => expect(onTrusted).toHaveBeenCalledWith(false));
-    expect(screen.getByText("Not trusted yet.")).toBeInTheDocument();
-    expect(requests(calls, "isTrusted")).toEqual([{ kind: "isTrusted", command }]);
-
-    fireEvent.click(sw);
-    expect(await screen.findByText("Trusted.")).toBeInTheDocument();
-    expect(sw).toHaveAttribute("aria-checked", "true");
-    expect(onTrusted).toHaveBeenLastCalledWith(true);
-    expect(requests(calls, "setTrust")).toEqual([{ kind: "setTrust", command, trusted: true }]);
-
-    fireEvent.click(sw);
-    expect(await screen.findByText("Not trusted yet.")).toBeInTheDocument();
-    expect(requests(calls, "setTrust")).toHaveLength(2);
-  });
-
-  it("shows a trusted command as trusted, without a callback", async () => {
-    mockCommands({ runtime_request: () => true });
-    const { container } = render(<TrustRow command={newShellCommand("ls")} plain />);
-    expect(await screen.findByText("Trusted.")).toBeInTheDocument();
-    expect(container.querySelector(".trust")).toHaveClass("on", "plain");
-  });
-
-  it("falls back to not trusted when the backend fails", async () => {
-    let fail = false;
-    mockCommands({
-      runtime_request: ({ request }) => {
-        if (request.kind === "isTrusted") {
-          if (fail) throw new Error("broken");
-          return true;
-        }
-        throw new Error("cannot trust");
-      },
-    });
-    const { rerender } = render(<TrustRow command={newShellCommand("ls")} />);
-    expect(await screen.findByText("Trusted.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("switch", { name: "Trust this command" }));
-    expect(await screen.findByText("Not trusted yet.")).toBeInTheDocument();
-
-    rerender(<TrustRow command={newShellCommand("pwd")} />);
-    fail = true;
-    rerender(<TrustRow command={newShellCommand("whoami")} />);
-    await act(async () => {});
-    expect(screen.getByText("Not trusted yet.")).toBeInTheDocument();
-  });
-
-  it("ignores an answer that arrives after it is gone", async () => {
-    let answer: (trusted: boolean) => void = () => {};
-    mockCommands({ runtime_request: () => new Promise<boolean>((resolve) => (answer = resolve)) });
-    const onTrusted = vi.fn();
-    const { unmount } = render(<TrustRow command={newShellCommand("ls")} onTrusted={onTrusted} />);
-    unmount();
-    await act(async () => answer(true));
-    expect(onTrusted).not.toHaveBeenCalled();
   });
 });
 
@@ -327,7 +258,7 @@ describe("TargetFields", () => {
     render(<Editable start={{ type: "command", command: newShellCommand("") }} onChange={onChange} />);
     fireEvent.change(screen.getByLabelText("Command"), { target: { value: "npm start" } });
     expect(onChange).toHaveBeenLastCalledWith({ type: "command", command: newShellCommand("npm start") });
-    await screen.findByText("Not trusted yet.");
+    expect(screen.queryByRole("switch", { name: "Trust this command" })).not.toBeInTheDocument();
   });
 });
 
@@ -379,7 +310,6 @@ describe("CommandFields", () => {
     expect(onChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ env: [{ name: "A", value: "1" }, { name: "TOKEN", value: "a=b" }, { name: "FLAG", value: "" }] }),
     );
-    await screen.findByText("Not trusted yet.");
   });
 
   it("edits a program and its arguments", async () => {
@@ -396,6 +326,5 @@ describe("CommandFields", () => {
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ args: ["run", "dev"] }));
     fireEvent.change(args, { target: { value: "" } });
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ args: [] }));
-    await screen.findByText("Not trusted yet.");
   });
 });

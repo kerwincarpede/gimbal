@@ -206,7 +206,7 @@
   .insp-pane { overflow: visible; padding: 16px 12px 110px; }
   .item-row { grid-template-columns: 24px 28px minmax(0, 1fr) 28px; }
   .item-row .link-btn, .item-row .hc { display: none; }
-  .item-plat, .trust, .fixrow { padding-left: 10px; }
+  .item-plat, .fixrow { padding-left: 10px; }
   .item-plat { grid-template-columns: 1fr; }
   .arr-ctl, .starts, .cap-grid { grid-template-columns: 1fr; }
   .exact { grid-template-columns: repeat(2, minmax(0, 1fr)); }

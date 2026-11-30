@@ -1,5 +1,5 @@
-//! Shared runtime services: portable actions, the configuration store, the
-//! command-trust store and the executor. Leader menus and workspace profiles
+//! Shared runtime services: portable actions, the configuration store and
+//! the executor. Leader menus and workspace profiles
 //! both build on these; their contracts change only together with their
 //! TypeScript mirrors in `src/runtime/`.
 //!
@@ -11,7 +11,6 @@ pub mod action;
 pub mod config;
 pub mod executor;
 pub mod permissions;
-pub mod trust;
 pub mod watch;
 
 use std::path::{Path, PathBuf};
@@ -22,22 +21,24 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_dialog::DialogExt;
 
-use action::{Action, CommandSpec, Platform, Target};
+use action::{Action, Platform, Target};
 use config::{ConfigSnapshot, ConfigStore};
 use executor::{Launcher, RunOutcome, SystemLauncher};
 use permissions::Permission;
-use trust::TrustStore;
 
 /// Announced, with `{ revision }`, whenever the configuration is replaced
 /// by an import, a new folder or an edit made outside Gimbal. The page and
 /// leader-owned Rust listen for it.
 pub const CONFIG_CHANGED_EVENT: &str = "runtime://config-changed";
 
-/// The open configuration store, the trust store and the folder watch.
+/// The trusted-command list earlier versions kept in the app data folder.
+const RETIRED_TRUST_FILE: &str = "trusted-commands.json";
+
+/// The open configuration store and the folder watch.
 pub struct RuntimeState {
     app_config: PathBuf,
     app_data: PathBuf,
-    inner: Mutex<(ConfigStore, TrustStore)>,
+    inner: Mutex<ConfigStore>,
     watch: Mutex<Option<watch::ConfigWatch>>,
 }
 
@@ -65,12 +66,14 @@ pub fn start_watch<R: Runtime>(app: &AppHandle<R>) {
 }
 
 impl RuntimeState {
-    /// Opens the stores: the configuration in the folder the user chose (the
-    /// app's config folder by default), trust in the app's data folder.
+    /// Opens the configuration in the folder the user chose (the app's
+    /// config folder by default).
     pub fn open(app_config: PathBuf, app_data: PathBuf) -> Self {
         let folder = config::read_location(&app_config, &app_config);
+        // Commands no longer need trusting; drop the list earlier versions kept.
+        let _ = std::fs::remove_file(app_data.join(RETIRED_TRUST_FILE));
         Self {
-            inner: Mutex::new((ConfigStore::new(folder), TrustStore::load(&app_data))),
+            inner: Mutex::new(ConfigStore::new(folder)),
             watch: Mutex::new(None),
             app_config,
             app_data,
@@ -78,49 +81,33 @@ impl RuntimeState {
     }
 
     /// The app's own data folder, for state that belongs to this computer
-    /// rather than to the configuration, such as trust and recent activity.
+    /// rather than to the configuration, such as recent activity.
     pub fn data_folder(&self) -> &Path {
         &self.app_data
     }
 
-    fn lock(&self) -> MutexGuard<'_, (ConfigStore, TrustStore)> {
+    fn lock(&self) -> MutexGuard<'_, ConfigStore> {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// A copy of the configuration store, for reading off the lock.
     pub fn store(&self) -> ConfigStore {
-        self.lock().0.clone()
-    }
-
-    /// A copy of the trust store, as the executor checks it.
-    pub fn trust(&self) -> TrustStore {
-        self.lock().1.clone()
+        self.lock().clone()
     }
 
     fn relocate(&self, to: &std::path::Path) -> Result<ConfigSnapshot, String> {
         let mut inner = self.lock();
-        let moved = inner.0.relocate(to).map_err(|e| e.to_string())?;
+        let moved = inner.relocate(to).map_err(|e| e.to_string())?;
         config::write_location(&self.app_config, to).map_err(|e| e.to_string())?;
-        inner.0 = moved;
-        inner.0.load().map_err(|e| e.to_string())
-    }
-
-    fn set_trust(&self, command: &CommandSpec, trusted: bool) -> Result<(), String> {
-        self.lock()
-            .1
-            .set(command, trusted)
-            .map_err(|e| e.to_string())
+        *inner = moved;
+        inner.load().map_err(|e| e.to_string())
     }
 }
 
 /// Runs a stored action on this platform, on a worker thread.
-pub async fn run_stored<R: Runtime>(
-    app: &AppHandle<R>,
-    action: Action,
-) -> Result<RunOutcome, String> {
-    let trust = app.state::<RuntimeState>().trust();
+pub async fn run_stored(action: Action) -> Result<RunOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        executor::run(&action, Platform::current(), &trust, &SystemLauncher)
+        executor::run(&action, Platform::current(), &SystemLauncher)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -155,11 +142,6 @@ pub enum RuntimeRequest {
     Import { based_on: String },
     /// Asks where to save, and writes every namespace there.
     Export,
-    /// Whether the command, exactly as given, is trusted.
-    IsTrusted { command: CommandSpec },
-    /// Trusts or stops trusting a command. Only the page's own editor sends
-    /// this, after the user chooses to.
-    SetTrust { command: CommandSpec, trusted: bool },
     /// Whether Gimbal starts at login.
     StartAtLogin,
     /// Turns starting at login on or off.
@@ -287,16 +269,6 @@ pub async fn handle<R: Runtime>(
                 .await?
                 .map_err(|e| e.to_string())?;
             Ok(Value::Bool(true))
-        }
-        RuntimeRequest::IsTrusted { command } => {
-            Ok(Value::Bool(state.trust().is_trusted(&command)))
-        }
-        RuntimeRequest::SetTrust { command, trusted } => {
-            command
-                .validate(Platform::current())
-                .map_err(|e| e.to_string())?;
-            state.set_trust(&command, trusted)?;
-            Ok(Value::Bool(trusted))
         }
         RuntimeRequest::StartAtLogin => to_value(crate::background::start_at_login(app)?),
         RuntimeRequest::SetStartAtLogin { enabled } => {
@@ -428,7 +400,10 @@ mod tests {
     fn the_stores_open_in_the_chosen_folder() {
         let config = tempfile::tempdir().unwrap();
         let data = tempfile::tempdir().unwrap();
+        let retired = data.path().join(RETIRED_TRUST_FILE);
+        std::fs::write(&retired, "[]").unwrap();
         let state = RuntimeState::open(config.path().into(), data.path().into());
+        assert!(!retired.exists());
         assert_eq!(state.store().folder(), config.path());
         assert_eq!(state.data_folder(), data.path());
         let elsewhere = tempfile::tempdir().unwrap();

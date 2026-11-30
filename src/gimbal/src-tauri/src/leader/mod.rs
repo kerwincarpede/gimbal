@@ -860,11 +860,10 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
                 }
             };
             // Refusals are shown while the overlay is still open.
-            let trust = app.state::<RuntimeState>().trust();
-            runtime::executor::preflight(&action, Platform::current(), &trust)
+            runtime::executor::preflight(&action, Platform::current())
                 .map_err(|e| e.to_string())?;
             dismiss(&app);
-            match runtime::run_stored(&app, action).await {
+            match runtime::run_stored(action).await {
                 Ok(outcome) => {
                     if let Some(error) = command_failure(&outcome) {
                         show_error(&app, &error);
@@ -1203,11 +1202,10 @@ mod tests {
     }
 
     #[test]
-    fn imported_commands_require_trust_and_editing_conflicts_are_refused() {
+    fn imported_commands_run_and_editing_conflicts_are_refused() {
         use crate::runtime::action::{Action, CommandMode, CommandSpec, PlatformTargets, Target};
         use crate::runtime::config::{ConfigError, ConfigStore};
-        use crate::runtime::executor::{self, Launcher, RunError};
-        use crate::runtime::trust::TrustStore;
+        use crate::runtime::executor::{self, Launcher};
 
         struct NoopLauncher;
         impl Launcher for NoopLauncher {
@@ -1232,17 +1230,11 @@ mod tests {
             },
         };
         assert_eq!(
-            executor::run(
-                &raycast,
-                Platform::current(),
-                &TrustStore::default(),
-                &NoopLauncher
-            ),
+            executor::run(&raycast, Platform::current(), &NoopLauncher),
             Ok(RunOutcome::HandedOff)
         );
 
         let dir = tempfile::tempdir().unwrap();
-        let trust_dir = tempfile::tempdir().unwrap();
         let export_dir = tempfile::tempdir().unwrap();
         let export_file = export_dir.path().join("export.json");
 
@@ -1304,7 +1296,7 @@ mod tests {
             Err(ConfigError::Conflict { .. })
         ));
 
-        // Export and re-import into a fresh config store; imported commands start untrusted.
+        // Export and re-import into a fresh config store; imported commands can run.
         store.export(&export_file).unwrap();
         let target_dir = tempfile::tempdir().unwrap();
         let imported_store = ConfigStore::new(target_dir.path().to_path_buf());
@@ -1317,27 +1309,17 @@ mod tests {
         let ops = parsed.leader("ops-leader").unwrap();
         let action = model::find_action(&ops.items, &["ops".into(), "r".into()]).unwrap();
 
-        let mut trust = TrustStore::load(trust_dir.path());
-        assert_eq!(
-            executor::preflight(action, Platform::current(), &trust),
-            Err(RunError::Untrusted)
-        );
-        trust.set(&command, true).unwrap();
-        assert!(executor::preflight(action, Platform::current(), &trust).is_ok());
+        assert_eq!(action.targets.linux, Target::Command { command });
+        assert!(executor::preflight(action, Platform::current()).is_ok());
 
         #[cfg(unix)]
         {
-            let outcome = executor::run(action, Platform::Linux, &trust, &NoopLauncher).unwrap();
+            let outcome = executor::run(action, Platform::Linux, &NoopLauncher).unwrap();
             let summary = command_failure(&outcome).unwrap();
             assert!(summary.contains("exited with code 4"));
             assert!(summary.contains("12345"));
             assert!(summary.contains("(Output shortened.)"));
         }
-
-        // Editing the command withdraws trust automatically.
-        let mut edited = command;
-        edited.timeout_ms = 2000;
-        assert!(!trust.is_trusted(&edited));
     }
 
     #[test]

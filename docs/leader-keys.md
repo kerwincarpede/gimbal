@@ -1,6 +1,6 @@
 # Leader keys
 
-A leader is one key plus a menu of its own. Press the leader anywhere, then single keys walk its menu to open an app, folder or website, run a trusted command, or launch a workspace. You can have as many leaders as you like, for example tapping `Right ⌘` for apps and links and holding `Tab` for workspaces.
+A leader is one key plus a menu of its own. Press the leader anywhere, then single keys walk its menu to open an app, folder or website, run a command, or launch a workspace. You can have as many leaders as you like, for example tapping `Right ⌘` for apps and links and holding `Tab` for workspaces.
 
 Everything is set up in **Leader Cuts** in the toolbar. The toolbar's **Leaders** status shows each leader's key with a live dot, which turns amber when the leader needs attention; click a key to open that leader.
 
@@ -52,7 +52,7 @@ Select an item to edit it:
 
 - **Key:** click the keycap, then press a letter, number or symbol, a function key (`F1`–`F24`), `Tab`, `Space`, `Enter`, an arrow, `Insert`, `Delete`, `Home`, `End`, `Page Up`, `Page Down` or a numpad key. A numpad digit is a different key from the same digit above the letters, and a shifted key such as `!` is different from its unshifted one.
 - **Label.**
-- **Does:** **Open app**, **Open folder**, **Open website**, **Run command**, **Launch workspace**, **Rearrange windows** or **Open menu**, with the matching fields. These are the same pickers and trust controls as [workspaces](workspaces.md#what-each-thing-opens), for this computer first; **Also on…** sets the same key up on the other platforms.
+- **Does:** **Open app**, **Open folder**, **Open website**, **Run command**, **Launch workspace**, **Rearrange windows** or **Open menu**, with the matching fields. These are the same pickers as [workspaces](workspaces.md#what-each-thing-opens), for this computer first; **Also on…** sets the same key up on the other platforms.
 - The item's full key path, such as `Right ⌘` `a` `t`, and **Delete**.
 
 Each action has its own target per platform, so one key can open an app on macOS and a website on Windows. A key with nothing set up here does nothing on this computer.
@@ -71,7 +71,7 @@ When a leader fires, the overlay opens at once. Its header names the leader and 
 - `?` shows the options; `Backspace` goes up a level, or closes the overlay at the top; `Escape` closes it and gives focus back to the app you were in.
 - An unknown key shakes the overlay gently and says "Nothing on x"; you keep your place.
 - Key hints follow the leader's own setting: **After a pause** shows the options once you stop typing for the set time, and each key restarts the wait.
-- A refusal, such as an untrusted command, shows while the overlay is still open. A failure that comes back after it closed, such as a workspace that only partly opened, reopens it with the reason. That report only shows the result: keys never run anything from it, `Escape` closes it, and it closes by itself if you move to another window.
+- A refusal, such as an action with nothing set up for this platform, shows while the overlay is still open. A failure that comes back after it closed, such as a workspace that only partly opened, reopens it with the reason. That report only shows the result: keys never run anything from it, `Escape` closes it, and it closes by itself if you move to another window.
 
 ## Platform capabilities
 
@@ -117,9 +117,9 @@ A **Caps Lock** leader imported onto Windows or Linux is kept, and does nothing 
 
 A configuration saved before Leader Cuts had one menu and several triggers. Gimbal reads it as several leaders: each trigger becomes a leader with the same key. A trigger that opened the whole menu keeps the whole menu and is called **Main**; a trigger that opened a submenu gets a copy of that submenu, named after it. When no trigger opened the whole menu, it is kept too, as a first leader called **Main** with no key yet. Every leader keeps the old hint setting. Nothing changes on disk until you save.
 
-## Configuration safety and command trust
+## Configuration safety
 
 - **Atomic saves and recovery:** saves are atomic, and Gimbal keeps the last clean file as `gimbal.last-good.json` and opens it if `gimbal.json` can't be read.
 - **Outside edits:** Gimbal watches the configuration folder and checks the file when you save and when the window comes back to the front.
 - **Folder, import and export:** **Settings → Configuration** has **Change…**, **Show in Finder** (or File Explorer, or Files), **Import…** and **Export…**. Save or discard Leader Cuts changes before importing or changing the folder.
-- **Command trust:** commands never run until you switch on **Trust this command**. Trust lives in Gimbal's app data folder, outside the configuration folder, so importing never trusts or runs a command, and editing a command needs trust again.
+- **Commands:** a command runs exactly as written when you press its key. Importing a configuration never runs anything by itself.

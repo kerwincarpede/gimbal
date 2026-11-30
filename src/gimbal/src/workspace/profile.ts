@@ -153,6 +153,6 @@ export function addKinds(manager: string): { kind: AddKind; label: string; text:
     { kind: "app", label: "App", text: "Choose from your apps", icon: "app" },
     { kind: "folder", label: "Folder", text: `Opens in ${manager}`, icon: "folder" },
     { kind: "url", label: "Website", text: "Any address, including raycast:// links", icon: "url" },
-    { kind: "command", label: "Command", text: "Runs a script you trust", icon: "cmd" },
+    { kind: "command", label: "Command", text: "Runs a script or program", icon: "cmd" },
   ];
 }

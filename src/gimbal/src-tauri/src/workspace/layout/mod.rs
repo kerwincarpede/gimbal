@@ -33,7 +33,7 @@ pub(super) use unsupported::Desktop;
 pub(super) const WINDOW_WAIT: Duration = Duration::from_secs(4);
 const POLL: Duration = Duration::from_millis(125);
 
-pub(super) const WAYLAND_GUIDANCE: &str = "Native window placement is unavailable on Wayland. Configure a trusted compositor command to arrange windows.";
+pub(super) const WAYLAND_GUIDANCE: &str = "Native window placement is unavailable on Wayland. Configure a compositor command to arrange windows.";
 
 /// Why a capture of open windows is unavailable on Wayland.
 pub(super) const WAYLAND_CAPTURE: &str =

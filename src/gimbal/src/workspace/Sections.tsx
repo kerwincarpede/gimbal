@@ -12,7 +12,6 @@ import { useWorkspaces } from "./useWorkspaces";
 import type { LeaderFocus } from "../leader/LeaderPage";
 import { RESERVED_ITEM_KEYS } from "../leader/keymap";
 import { keyText } from "../leader/menuKeys";
-import { TrustRow } from "../runtime/TargetFields";
 import { activityText, when } from "./activity";
 import { workspace, type ActivityEntry, type Displays, type Profile } from "./api";
 import { Canvas } from "./Arrange";
@@ -82,10 +81,7 @@ export function WindowsSection({ profile, displays, onAdjust }: WindowsProps) {
           </div>
         </div>
         {profile.waylandCommand ? (
-          <>
-            <code className="path">{targetSummary({ type: "command", command: profile.waylandCommand })}</code>
-            <TrustRow command={profile.waylandCommand} plain />
-          </>
+          <code className="path">{targetSummary({ type: "command", command: profile.waylandCommand })}</code>
         ) : (
           <p className="faint small">No compositor command yet.</p>
         )}

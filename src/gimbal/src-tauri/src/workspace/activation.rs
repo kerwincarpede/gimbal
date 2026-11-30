@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use crate::runtime::{
     action::{Action, AppId, CommandSpec, Platform, PlatformTargets, Target},
     executor::{Launcher, RunOutcome, SystemLauncher, run},
-    trust::TrustStore,
 };
 
 use super::{
@@ -391,7 +390,6 @@ impl Activations {
 pub(super) fn execute_action(
     action: &Action,
     platform: Platform,
-    trust: &TrustStore,
     launcher: &dyn Launcher,
     is_running: impl FnOnce(&AppId) -> bool,
     before_launch: impl FnOnce() -> Result<(), String>,
@@ -418,7 +416,7 @@ pub(super) fn execute_action(
     if let Err(reason) = before_launch() {
         return ItemResult::Failed { reason };
     }
-    match run(action, platform, trust, launcher) {
+    match run(action, platform, launcher) {
         Ok(RunOutcome::HandedOff) => {
             if let Target::App { app } = target {
                 requested_apps.push(app.clone());
@@ -450,7 +448,6 @@ pub(super) fn execute_action(
 
 pub(super) fn run_wayland_command(
     command: &CommandSpec,
-    trust: &TrustStore,
     before_launch: impl FnOnce() -> Result<(), String>,
 ) -> LayoutOutcome {
     if let Err(message) = before_launch() {
@@ -466,7 +463,7 @@ pub(super) fn run_wayland_command(
             ..PlatformTargets::default()
         },
     };
-    match run(&action, Platform::Linux, trust, &SystemLauncher) {
+    match run(&action, Platform::Linux, &SystemLauncher) {
         Ok(RunOutcome::Exited { code: Some(0), .. }) => LayoutOutcome::Partial {
             message: "Ran the configured Wayland compositor command. Wayland does not report native window positions back to Gimbal.".into(),
         },
@@ -562,10 +559,7 @@ pub(super) fn check_restore(
     if has_platform_layout || has_wayland_command {
         Ok(())
     } else if wayland {
-        Err(
-            "Configure a display layout or trusted Wayland compositor command before restoring."
-                .into(),
-        )
+        Err("Configure a display layout or Wayland compositor command before restoring.".into())
     } else {
         Err("Add a display layout for this platform before restoring.".into())
     }
@@ -682,7 +676,6 @@ pub(super) fn finalize_layout<D>(
     collected: &[PlacementResult],
     cancelled: bool,
     mode: ActivationMode,
-    trust: &TrustStore,
     before_launch: impl FnOnce() -> Result<(), String>,
 ) -> Option<LayoutOutcome> {
     match plan {
@@ -699,7 +692,7 @@ pub(super) fn finalize_layout<D>(
                     message: "Skipped the Wayland compositor command after cancellation.".into(),
                 })
             } else {
-                Some(run_wayland_command(command, trust, before_launch))
+                Some(run_wayland_command(command, before_launch))
             }
         }
         LayoutPlan::Wayland {
@@ -817,7 +810,6 @@ mod tests {
             execute_action(
                 item,
                 Platform::Linux,
-                &TrustStore::default(),
                 &launcher,
                 |id| matches!(id, AppId::DesktopId { id } if id == "org.example.Browser" || editor_running),
                 || Ok(()),
@@ -1039,7 +1031,6 @@ mod tests {
         let result = execute_action(
             &action("Editor", app("org.example.Editor")),
             Platform::Linux,
-            &TrustStore::default(),
             &launcher,
             |_| {
                 active_folder.set("other");
@@ -1090,11 +1081,10 @@ mod tests {
     }
 
     #[test]
-    fn trusted_commands_run_once_through_failure_and_cancellation() {
+    fn commands_run_once_through_failure_and_cancellation() {
         let temp = tempfile::tempdir().unwrap();
         let platform = Platform::current();
-        let mut trust = TrustStore::load(temp.path());
-        let mut trusted_item = |label: &str, log: &str, code: u32| {
+        let command_item = |label: &str, log: &str, code: u32| {
             let exit = if platform == Platform::Windows {
                 format!(" & exit /b {code}")
             } else {
@@ -1109,7 +1099,6 @@ mod tests {
                 timeout_ms: 5000,
                 max_output_bytes: 1024,
             };
-            trust.set(&command, true).unwrap();
             let mut item = action(label, Target::Unavailable);
             let target = Target::Command { command };
             match platform {
@@ -1121,9 +1110,9 @@ mod tests {
         };
         let profile = Profile {
             items: vec![
-                trusted_item("Fail", "failed.log", 7),
-                trusted_item("Complete", "complete.log", 0),
-                trusted_item("Skip", "skipped.log", 0),
+                command_item("Fail", "failed.log", 7),
+                command_item("Complete", "complete.log", 0),
+                command_item("Skip", "skipped.log", 0),
             ],
             ..profile()
         };
@@ -1133,7 +1122,6 @@ mod tests {
             let outcome = execute_action(
                 item,
                 platform,
-                &trust,
                 &FakeLauncher::default(),
                 |_| false,
                 || Ok(()),
@@ -1172,11 +1160,12 @@ mod tests {
                     },
                 ),
                 action(
-                    "Imported",
+                    "Missing program",
                     Target::Command {
                         command: CommandSpec {
-                            mode: CommandMode::Shell {
-                                script: "echo imported".into(),
+                            mode: CommandMode::Argv {
+                                program: "gimbal-test-no-such-program".into(),
+                                args: vec![],
                             },
                             env: vec![],
                             cwd: None,
@@ -1203,7 +1192,6 @@ mod tests {
             execute_action(
                 item,
                 Platform::Linux,
-                &TrustStore::default(),
                 &launcher,
                 |_| false,
                 || Ok(()),
@@ -1216,7 +1204,7 @@ mod tests {
             matches!(&progress.items[0].result, ItemResult::Failed { reason } if reason.contains("folder"))
         );
         assert!(
-            matches!(&progress.items[1].result, ItemResult::Failed { reason } if reason.contains("Trust this command"))
+            matches!(&progress.items[1].result, ItemResult::Failed { reason } if reason.contains("could not start"))
         );
         assert_eq!(progress.items[2].result, ItemResult::HandedOff);
         assert_eq!(attempts.get(), 3);
@@ -1282,14 +1270,9 @@ mod tests {
             &items,
             |item| restore_existing_item(&plan, item, Platform::Linux, || Ok(())),
             |cancelled, collected| {
-                finalize_layout(
-                    &plan,
-                    collected,
-                    cancelled,
-                    ActivationMode::Restore,
-                    &TrustStore::default(),
-                    || Ok(()),
-                )
+                finalize_layout(&plan, collected, cancelled, ActivationMode::Restore, || {
+                    Ok(())
+                })
             },
         );
         let done = activations.current().unwrap();
@@ -1317,14 +1300,7 @@ mod tests {
         assert!(denied_placements.is_empty());
         assert_eq!(restore_items(&laid_out, Platform::Linux, &denied).len(), 1);
         assert_eq!(
-            finalize_layout(
-                &denied,
-                &[],
-                false,
-                ActivationMode::Activate,
-                &TrustStore::default(),
-                || Ok(()),
-            ),
+            finalize_layout(&denied, &[], false, ActivationMode::Activate, || Ok(()),),
             Some(LayoutOutcome::Unavailable {
                 message: "Permission denied.".into()
             })
@@ -1352,7 +1328,6 @@ mod tests {
                 &[],
                 false,
                 ActivationMode::Restore,
-                &TrustStore::default(),
                 || Ok(()),
             ),
             Some(LayoutOutcome::Unavailable { message }) if message.contains("no window placements")
@@ -1368,7 +1343,6 @@ mod tests {
                 &[],
                 false,
                 ActivationMode::Activate,
-                &TrustStore::default(),
                 || Ok(()),
             ),
             Some(LayoutOutcome::Unavailable { message }) if message.contains("without placing windows")
@@ -1446,14 +1420,9 @@ mod tests {
             &items,
             |item| restore_existing_item(&plan, item, Platform::Linux, || Ok(())),
             |cancelled, collected| {
-                finalize_layout(
-                    &plan,
-                    collected,
-                    cancelled,
-                    ActivationMode::Restore,
-                    &TrustStore::default(),
-                    || Ok(()),
-                )
+                finalize_layout(&plan, collected, cancelled, ActivationMode::Restore, || {
+                    Ok(())
+                })
             },
         );
         let done = activations.current().unwrap();
@@ -1615,17 +1584,10 @@ mod tests {
             has_linux_layouts: true,
         };
         let launched = Cell::new(false);
-        let outcome = finalize_layout(
-            &plan,
-            &[],
-            true,
-            ActivationMode::Activate,
-            &TrustStore::default(),
-            || {
-                launched.set(true);
-                Ok(())
-            },
-        );
+        let outcome = finalize_layout(&plan, &[], true, ActivationMode::Activate, || {
+            launched.set(true);
+            Ok(())
+        });
         assert_eq!(
             outcome,
             Some(LayoutOutcome::Unavailable {
@@ -1637,9 +1599,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn wayland_command_requires_trust_and_reports_partial_or_failure() {
-        let temp = tempfile::tempdir().unwrap();
-        let mut trust = TrustStore::load(temp.path());
+    fn wayland_command_reports_partial_or_failure() {
         let ok_cmd = CommandSpec {
             mode: CommandMode::Shell {
                 script: "echo arranged".into(),
@@ -1650,12 +1610,7 @@ mod tests {
             max_output_bytes: 1024,
         };
         assert!(matches!(
-            run_wayland_command(&ok_cmd, &trust, || Ok(())),
-            LayoutOutcome::Failed { message } if message.contains("not trusted")
-        ));
-        trust.set(&ok_cmd, true).unwrap();
-        assert!(matches!(
-            run_wayland_command(&ok_cmd, &trust, || Ok(())),
+            run_wayland_command(&ok_cmd, || Ok(())),
             LayoutOutcome::Partial { message } if message.contains("Wayland compositor command")
         ));
 
@@ -1665,14 +1620,13 @@ mod tests {
             },
             ..ok_cmd.clone()
         };
-        trust.set(&fail_cmd, true).unwrap();
         assert!(matches!(
-            run_wayland_command(&fail_cmd, &trust, || Ok(())),
+            run_wayland_command(&fail_cmd, || Ok(())),
             LayoutOutcome::Failed { message } if message.contains("code 2") && message.contains("nope")
         ));
 
         assert!(matches!(
-            run_wayland_command(&ok_cmd, &trust, || Err("Folder switched.".into())),
+            run_wayland_command(&ok_cmd, || Err("Folder switched.".into())),
             LayoutOutcome::Failed { message } if message == "Folder switched."
         ));
     }

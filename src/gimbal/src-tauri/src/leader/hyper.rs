@@ -6,7 +6,7 @@
 //! key it adds Control, Option, Shift and Command to that key. Turning it off,
 //! losing native capture or quitting restores ordinary Caps Lock.
 //!
-//! The choice lives in the app data folder, beside trusted commands, so an
+//! The choice lives in the app data folder, not the configuration, so an
 //! imported or synced configuration never turns it on. A leader bound to
 //! `CapsLock` stays valid everywhere and is simply inactive where this is
 //! unsupported or off.
