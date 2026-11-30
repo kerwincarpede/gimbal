@@ -8,7 +8,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Runtime, WebviewWindow};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, Runtime, WebviewWindow,
+};
 
 use super::{LeaderState, lock};
 use crate::runtime::config::write_atomic;
@@ -126,7 +128,7 @@ pub struct MenuState {
     folder: Option<PathBuf>,
 }
 
-/// A screen's usable area, or a window, in physical pixels.
+/// A screen's usable area, in the pixels of the space it is measured in.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Area {
     pub x: f64,
@@ -147,6 +149,85 @@ pub fn pick_screen<T>(choice: Screen, pointer: Option<T>, main: Option<T>) -> Op
     match choice {
         Screen::Pointer => pointer.or(main),
         Screen::Main => main.or(pointer),
+    }
+}
+
+/// The coordinates one desktop places windows in. Windows reports the pointer,
+/// screens and window positions in one consistent physical space. macOS and
+/// X11 do not: the pointer is in logical points times the main screen's
+/// scale, while each screen's area is in its own scale, so they are compared
+/// in logical points instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Space {
+    Physical,
+    Logical,
+}
+
+/// The space this desktop is placed in.
+pub const fn space() -> Space {
+    if cfg!(target_os = "windows") {
+        Space::Physical
+    } else {
+        Space::Logical
+    }
+}
+
+/// A screen as tauri reports it: its work area in its own physical pixels,
+/// its scale, and whether it is the main screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Display {
+    pub area: Area,
+    pub scale: f64,
+    pub main: bool,
+}
+
+/// The pointer and the screens in one space, ready for [`position`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layout {
+    pub pointer: Option<(f64, f64)>,
+    /// Each screen's area and the scale its margin uses in this space.
+    pub screens: Vec<(Area, f64)>,
+    pub main: Option<usize>,
+    pub under_pointer: Option<usize>,
+}
+
+/// Brings the pointer (as `cursor_position` reports it) and the screens
+/// into `space`, and finds the main screen and the pointer's screen.
+pub fn layout(space: Space, pointer: Option<(f64, f64)>, displays: &[Display]) -> Layout {
+    let main = displays.iter().position(|display| display.main);
+    let main_scale = main.map_or(1.0, |index| displays[index].scale);
+    let (pointer, screens): (_, Vec<(Area, f64)>) = match space {
+        Space::Physical => (
+            pointer,
+            displays
+                .iter()
+                .map(|display| (display.area, display.scale))
+                .collect(),
+        ),
+        Space::Logical => (
+            pointer.map(|(x, y)| (x / main_scale, y / main_scale)),
+            displays
+                .iter()
+                .map(|display| {
+                    let scale = display.scale;
+                    let area = Area {
+                        x: display.area.x / scale,
+                        y: display.area.y / scale,
+                        width: display.area.width / scale,
+                        height: display.area.height / scale,
+                    };
+                    (area, 1.0)
+                })
+                .collect(),
+        ),
+    };
+    let under_pointer =
+        pointer.and_then(|(x, y)| screens.iter().position(|(area, _)| area.contains(x, y)));
+    Layout {
+        pointer,
+        screens,
+        main,
+        under_pointer,
     }
 }
 
@@ -225,7 +306,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
         menu.folder = folder;
     }
     let handle = app.clone();
-    let _ = app.run_on_main_thread(move || glaze(&handle, settings.roundness));
+    let _ = app.run_on_main_thread(move || glaze(&handle));
 }
 
 /// This computer's settings.
@@ -234,32 +315,34 @@ pub fn settings<R: Runtime>(app: &AppHandle<R>) -> MenuSettings {
 }
 
 /// Saves new settings and tells the overlay.
+/// Saves happen in order under the lock, and each one announces itself
+/// before the next can start, so the overlay always ends on what is stored.
 pub fn set<R: Runtime>(app: &AppHandle<R>, next: MenuSettings) -> Result<MenuSettings, String> {
     let next = next.clamped();
-    let previous = {
-        let state = app.state::<LeaderState>();
-        let mut menu = lock(&state.menu);
-        if let Some(folder) = &menu.folder {
-            next.save(folder)?;
-        }
-        std::mem::replace(&mut menu.settings, next)
-    };
+    let state = app.state::<LeaderState>();
+    let mut menu = lock(&state.menu);
+    if let Some(folder) = &menu.folder {
+        next.save(folder)?;
+    }
+    let previous = std::mem::replace(&mut menu.settings, next);
     if previous.roundness != next.roundness {
+        // Reads the stored roundness when it runs, so the last save wins.
         let handle = app.clone();
-        let _ = app.run_on_main_thread(move || glaze(&handle, next.roundness));
+        let _ = app.run_on_main_thread(move || glaze(&handle));
     }
     let _ = app.emit(SETTINGS_EVENT, next);
     Ok(next)
 }
 
-/// Puts native frosted glass behind the overlay's transparent page: macOS
-/// vibrancy and Windows acrylic. Other desktops show the page's own
-/// translucent background.
-#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-fn glaze<R: Runtime>(app: &AppHandle<R>, roundness: u8) {
+/// Puts native frosted glass behind the overlay's transparent page, rounded
+/// to the stored roundness: macOS vibrancy, and Windows acrylic clipped to a
+/// rounded window region. Other desktops show the page's own translucent
+/// background.
+fn glaze<R: Runtime>(app: &AppHandle<R>) {
     let Some(overlay) = app.get_webview_window(super::OVERLAY) else {
         return;
     };
+    let roundness = settings(app).roundness;
     #[cfg(target_os = "macos")]
     {
         use window_vibrancy::{
@@ -276,8 +359,41 @@ fn glaze<R: Runtime>(app: &AppHandle<R>, roundness: u8) {
     #[cfg(target_os = "windows")]
     {
         let _ = window_vibrancy::apply_acrylic(&overlay, Some((18, 18, 18, 0)));
+        clip(&overlay, roundness);
     }
-    let _ = overlay;
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = (overlay, roundness);
+}
+
+/// The diameter of a window region's rounded corners, in physical pixels.
+pub fn corner_diameter(roundness: u8, scale: f64) -> i32 {
+    (f64::from(roundness) * 2.0 * scale).round() as i32
+}
+
+/// Clips the overlay to its rounded corners, so the acrylic behind the page
+/// is rounded too. Reapplied when the roundness changes and at each showing,
+/// since the window's scale follows the screen it opens on.
+#[cfg(target_os = "windows")]
+fn clip<R: Runtime>(overlay: &WebviewWindow<R>, roundness: u8) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+    let (Ok(handle), Ok(size), Ok(scale)) =
+        (overlay.hwnd(), overlay.outer_size(), overlay.scale_factor())
+    else {
+        return;
+    };
+    let hwnd = HWND(handle.0);
+    let diameter = corner_diameter(roundness, scale);
+    let width = i32::try_from(size.width).unwrap_or(i32::MAX);
+    let height = i32::try_from(size.height).unwrap_or(i32::MAX);
+    // SAFETY: the handle is the live overlay window's; on success the
+    // system owns the region, so it is not freed here.
+    unsafe {
+        let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
+        if !region.0.is_null() {
+            let _ = SetWindowRgn(hwnd, Some(region), true);
+        }
+    }
 }
 
 /// Moves the overlay to where the settings say, before it is shown. Wayland
@@ -288,39 +404,52 @@ pub fn place<R: Runtime>(app: &AppHandle<R>, overlay: &WebviewWindow<R>) {
         return;
     }
     let settings = settings(app);
+    let main = app.primary_monitor().ok().flatten();
+    let displays: Vec<Display> = app
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|monitor| {
+            let work = monitor.work_area();
+            Display {
+                area: Area {
+                    x: f64::from(work.position.x),
+                    y: f64::from(work.position.y),
+                    width: f64::from(work.size.width),
+                    height: f64::from(work.size.height),
+                },
+                scale: monitor.scale_factor(),
+                main: main.as_ref().is_some_and(|main| {
+                    main.position() == monitor.position() && main.size() == monitor.size()
+                }),
+            }
+        })
+        .collect();
+    let space = space();
     let pointer = app.cursor_position().ok().map(|p| (p.x, p.y));
-    let pointer_monitor = pointer.and_then(|(x, y)| app.monitor_from_point(x, y).ok().flatten());
-    let main_monitor = app.primary_monitor().ok().flatten();
-    let area = |monitor: &tauri::Monitor| {
-        let work = monitor.work_area();
-        (
-            Area {
-                x: f64::from(work.position.x),
-                y: f64::from(work.position.y),
-                width: f64::from(work.size.width),
-                height: f64::from(work.size.height),
-            },
-            monitor.scale_factor(),
-        )
-    };
-    let pointer_area = pointer_monitor.as_ref().map(area);
-    let main_area = main_monitor.as_ref().map(area);
-    let Some((screen, scale)) = pick_screen(settings.screen, pointer_area, main_area) else {
+    let layout = layout(space, pointer, &displays);
+    let chosen = pick_screen(settings.screen, layout.under_pointer, layout.main)
+        .or((!layout.screens.is_empty()).then_some(0));
+    let (Some(index), Ok(size), Ok(scale)) = (chosen, overlay.outer_size(), overlay.scale_factor())
+    else {
         let _ = overlay.center();
         return;
     };
-    let Ok(size) = overlay.outer_size() else {
-        let _ = overlay.center();
-        return;
+    let (screen, margin_scale) = layout.screens[index];
+    let size = match space {
+        Space::Physical => (f64::from(size.width), f64::from(size.height)),
+        Space::Logical => (
+            f64::from(size.width) / scale,
+            f64::from(size.height) / scale,
+        ),
     };
-    let (x, y) = position(
-        settings.place,
-        screen,
-        (f64::from(size.width), f64::from(size.height)),
-        pointer,
-        scale,
-    );
-    let _ = overlay.set_position(PhysicalPosition::new(x as i32, y as i32));
+    let (x, y) = position(settings.place, screen, size, layout.pointer, margin_scale);
+    let _ = match space {
+        Space::Physical => overlay.set_position(PhysicalPosition::new(x as i32, y as i32)),
+        Space::Logical => overlay.set_position(LogicalPosition::new(x, y)),
+    };
+    #[cfg(target_os = "windows")]
+    clip(overlay, settings.roundness);
 }
 
 #[cfg(test)]
@@ -468,5 +597,82 @@ mod tests {
         assert_eq!(pick_screen(Screen::Pointer, None, main), main);
         assert_eq!(pick_screen(Screen::Main, side, None), side);
         assert_eq!(pick_screen::<Area>(Screen::Main, None, None), None);
+    }
+
+    fn display(x: f64, y: f64, width: f64, height: f64, scale: f64, main: bool) -> Display {
+        Display {
+            area: Area {
+                x,
+                y,
+                width,
+                height,
+            },
+            scale,
+            main,
+        }
+    }
+
+    #[test]
+    fn mixed_scale_screens_are_compared_in_logical_points() {
+        // A 2x laptop (1512x982 points) as the main screen and a 1x screen to
+        // its right. tao reports each work area in its own scale and the
+        // pointer in points times the main screen's scale.
+        let displays = [
+            display(0.0, 0.0, 3024.0, 1964.0, 2.0, true),
+            display(1512.0, 0.0, 1920.0, 1080.0, 1.0, false),
+        ];
+        let on_laptop = layout(Space::Logical, Some((2000.0, 1000.0)), &displays);
+        assert_eq!(on_laptop.pointer, Some((1000.0, 500.0)));
+        assert_eq!(on_laptop.under_pointer, Some(0));
+        assert_eq!(on_laptop.main, Some(0));
+        assert_eq!(
+            on_laptop.screens[0].0,
+            Area {
+                x: 0.0,
+                y: 0.0,
+                width: 1512.0,
+                height: 982.0
+            }
+        );
+        let on_external = layout(Space::Logical, Some((4000.0, 400.0)), &displays);
+        assert_eq!(on_external.under_pointer, Some(1));
+        // At the pointer, on the external screen, in points.
+        let (area, scale) = on_external.screens[1];
+        assert_eq!(
+            position(Place::Pointer, area, MENU, on_external.pointer, scale),
+            (1740.0, 20.0)
+        );
+        // The main screen's top right, in points.
+        let (area, scale) = on_laptop.screens[0];
+        assert_eq!(
+            position(Place::TopRight, area, MENU, None, scale),
+            (968.0, 24.0)
+        );
+    }
+
+    #[test]
+    fn windows_screens_stay_in_physical_pixels() {
+        let displays = [
+            display(0.0, 0.0, 3840.0, 2100.0, 1.5, true),
+            display(3840.0, 0.0, 1920.0, 1040.0, 1.0, false),
+        ];
+        let placed = layout(Space::Physical, Some((4000.0, 500.0)), &displays);
+        assert_eq!(placed.pointer, Some((4000.0, 500.0)));
+        assert_eq!(placed.under_pointer, Some(1));
+        assert_eq!(placed.screens[0].1, 1.5);
+        assert_eq!(
+            position(Place::TopLeft, placed.screens[0].0, MENU, None, 1.5),
+            (36.0, 36.0)
+        );
+        let lost = layout(Space::Physical, Some((-50.0, -50.0)), &displays);
+        assert_eq!(lost.under_pointer, None);
+        assert_eq!(layout(Space::Logical, None, &[]).main, None);
+    }
+
+    #[test]
+    fn corners_scale_with_the_screen() {
+        assert_eq!(corner_diameter(16, 1.0), 32);
+        assert_eq!(corner_diameter(16, 1.5), 48);
+        assert_eq!(corner_diameter(0, 2.0), 0);
     }
 }

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { HostContext } from "../app/platform";
 import { mockCommands } from "../test/mockCommands";
@@ -84,5 +84,37 @@ describe("Settings › Leader menu", () => {
     section({ refuse: true });
     fireEvent.click(await screen.findByRole("radio", { name: "Calm" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the menu settings.");
+  });
+
+  it("keeps the latest change when saves come back out of order", async () => {
+    const replies: ((settings: MenuSettings) => void)[] = [];
+    mockCommands({
+      leader_request: ({ request }) => {
+        if (request.kind === "menuSettings") return DEFAULT_MENU_SETTINGS;
+        if (request.kind === "setMenuSettings") {
+          const settings = request.settings;
+          return new Promise<MenuSettings>((resolve) => replies.push(() => resolve(settings)));
+        }
+        throw new Error(`Unexpected ${request.kind}`);
+      },
+    });
+    render(<HostContext.Provider value={{ platform: "macos", wayland: false }}><MenuSettingsSection /></HostContext.Provider>);
+    const slider = await screen.findByRole("slider", { name: "See-through" });
+    fireEvent.change(slider, { target: { value: "55" } });
+    fireEvent.change(slider, { target: { value: "60" } });
+    await waitFor(() => expect(replies).toHaveLength(2));
+    await act(async () => replies[1](DEFAULT_MENU_SETTINGS));
+    await act(async () => replies[0](DEFAULT_MENU_SETTINGS));
+    expect(slider).toHaveValue("60");
+    expect(screen.getByText("60%")).toBeInTheDocument();
+  });
+
+  it("shows the saved value again when a save fails", async () => {
+    section({ saved: { ...DEFAULT_MENU_SETTINGS, roundness: 12 }, refuse: true });
+    const slider = await screen.findByRole("slider", { name: "Roundness" });
+    fireEvent.change(slider, { target: { value: "20" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the menu settings.");
+    expect(slider).toHaveValue("12");
+    expect(screen.getByText("12 px")).toBeInTheDocument();
   });
 });

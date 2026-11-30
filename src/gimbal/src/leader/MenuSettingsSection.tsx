@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Segmented } from "../app/controls";
 import { reducedMotion } from "../app/motion";
 import { useHost } from "../app/platform";
@@ -17,17 +17,43 @@ export default function MenuSettingsSection() {
   const { wayland } = useHost();
   const [settings, setSettings] = useState<MenuSettings | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  // Dragging a slider sends a save per step. Only the latest request's
+  // reply may move the controls; `saved` is the newest stored value, which
+  // a failed save returns them to.
+  const sent = useRef(0);
+  const stored = useRef<{ seq: number; settings: MenuSettings } | null>(null);
+  const failed = useRef(0);
 
   useEffect(() => {
-    request({ kind: "menuSettings" }).then(setSettings).catch((e: unknown) => setMessage(String(e)));
+    request({ kind: "menuSettings" })
+      .then((loaded) => {
+        if (stored.current) return;
+        stored.current = { seq: 0, settings: loaded };
+        setSettings(loaded);
+      })
+      .catch((e: unknown) => setMessage(String(e)));
   }, []);
 
   const change = (patch: Partial<MenuSettings>) => {
     if (!settings) return;
     const next = { ...settings, ...patch };
+    const seq = ++sent.current;
+    if (!stored.current) stored.current = { seq: 0, settings };
     setSettings(next);
     setMessage(null);
-    request({ kind: "setMenuSettings", settings: next }).then(setSettings).catch((e: unknown) => setMessage(String(e)));
+    request({ kind: "setMenuSettings", settings: next })
+      .then((saved) => {
+        const newest = !stored.current || seq > stored.current.seq;
+        if (newest) stored.current = { seq, settings: saved };
+        // The latest reply, or a newer stored value after the latest failed.
+        if (seq === sent.current || (newest && failed.current === sent.current)) setSettings(saved);
+      })
+      .catch((e: unknown) => {
+        if (seq !== sent.current) return;
+        failed.current = seq;
+        if (stored.current) setSettings(stored.current.settings);
+        setMessage(String(e));
+      });
   };
 
   const motion = MOTIONS.find((option) => option.value === settings?.motion) ?? MOTIONS[0];
