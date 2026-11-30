@@ -63,8 +63,27 @@ describe("KeyboardMap", () => {
     // A shifted key has no place of its own on the map, so it is listed apart.
     expect(screen.getByText("Other keys")).toBeInTheDocument();
     expect(within(keys).getByRole("button", { name: "!, Workspace, Shout" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Colours")).toHaveTextContent("Rearrange");
+    expect(within(screen.getByRole("group", { name: "Show only" })).getByRole("button", { name: "Rearrange" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByText(/or a breadcrumb goes up/)).not.toBeInTheDocument();
+  });
+
+  it("fades the keys of other kinds while a kind's tag is on", () => {
+    show();
+    const tags = screen.getByRole("group", { name: "Show only" });
+    const app = screen.getByRole("button", { name: "A, App, Slack" });
+    const folder = screen.getByRole("button", { name: "F, Folder, Notes" });
+    fireEvent.click(within(tags).getByRole("button", { name: "App" }));
+    expect(within(tags).getByRole("button", { name: "App" })).toHaveAttribute("aria-pressed", "true");
+    expect(app).not.toHaveClass("dim");
+    expect(folder).toHaveClass("dim");
+    expect(screen.getByRole("button", { name: "B, free" })).toHaveClass("dim");
+    fireEvent.click(within(tags).getByRole("button", { name: "Folder" }));
+    expect(app).toHaveClass("dim");
+    expect(folder).not.toHaveClass("dim");
+    fireEvent.click(within(tags).getByRole("button", { name: "Folder" }));
+    expect(within(tags).getByRole("button", { name: "Folder" })).toHaveAttribute("aria-pressed", "false");
+    expect(app).not.toHaveClass("dim");
+    expect(folder).not.toHaveClass("dim");
   });
 
   it("selects a set key, opens a menu on double-click and picks a free key", () => {
@@ -190,7 +209,7 @@ describe("KeyboardMap", () => {
     expect(caps).toHaveClass("na");
     expect(within(keys).getByRole("button", { name: "Fn, not used in menus" })).toHaveTextContent("fn");
     expect(within(keys).getByRole("button", { name: "G, free" })).toHaveClass("free");
-    expect(screen.getByLabelText("Colours")).toHaveTextContent("Kept");
+    expect(screen.getByText(/Striped keys are kept for every menu/)).toBeInTheDocument();
   });
 
   it("writes each platform's legends", () => {

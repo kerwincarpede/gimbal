@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Icon } from "../app/icons";
 import { keyLabel } from "../app/keys";
 import { useHost } from "../app/platform";
@@ -187,8 +187,8 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
           <div className="lp-head"><h1>Leader Cuts</h1></div>
           <p className="lp-sub">Each leader is a key that opens its own menu.</p>
           <ul className="leaders" aria-label="Leaders">
-            {leaders.map((other) => (
-              <li key={other.id} className="ldr-row">
+            {leaders.map((other, i) => (
+              <li key={other.id} className={`ldr-row${other.id === leader?.id ? " on" : ""}`} style={{ "--i": i } as CSSProperties}>
                 <button type="button" className={`ldr${other.id === leader?.id ? " sel" : ""}`} aria-current={other.id === leader?.id} onClick={() => chooseLeader(other.id)}>
                   <kbd className={`kc sm${other.trigger.key ? "" : " empty"}`}>{other.trigger.key ? keyLabel(other.trigger.key, platform) : "—"}</kbd>
                   <span className="ldr-txt">
