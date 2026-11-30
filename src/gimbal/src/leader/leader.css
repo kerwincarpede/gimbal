@@ -1,16 +1,16 @@
 /* Leader Cuts: two bands. Leaders and the keyboard map on top, the menu tree and the inspector below. */
 .lc { display: flex; flex-direction: column; height: 100%; }
-.lc-top { flex: none; display: grid; grid-template-columns: 268px minmax(0, 1fr); border-bottom: 1px solid var(--line); }
-.lc-left { border-right: 1px solid var(--line); padding: 16px 12px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.lc-top { flex: none; display: grid; grid-template-columns: var(--panel-width) 9px minmax(0, 1fr); border-bottom: 1px solid var(--line); }
+.lc-left { padding: 16px 12px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .lc-left .lp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 6px; }
 .lc-left h1 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.025em; font-stretch: 86%; line-height: 1.1; }
 .lc-left .lp-sub { margin: -4px 6px 0; font-size: 12.5px; color: var(--ink-3); }
 .lc-centre { padding: 14px 20px 12px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .lc-centre > * { flex: none; }
-.lc-bottom { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; }
+.lc-bottom { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 9px var(--panel-width); }
 .lc-tree { overflow: auto; padding: 14px 16px 24px; min-width: 0; display: flex; flex-direction: column; gap: 10px; transition: padding-bottom var(--d3) var(--ease); }
 .lc-tree > * { flex: none; }
-.lc-insp { border-left: 1px solid var(--line); overflow: auto; padding: 16px 16px 24px; background: var(--surface-2); display: flex; flex-direction: column; gap: 14px; min-width: 0; transition: padding-bottom var(--d3) var(--ease); }
+.lc-insp { overflow: auto; padding: 16px 16px 24px; background: var(--surface-2); display: flex; flex-direction: column; gap: 14px; min-width: 0; transition: padding-bottom var(--d3) var(--ease); }
 .lc-insp > * { flex: none; }
 .app.dirty .lc-tree, .app.dirty .lc-insp { padding-bottom: 92px; }
 .lc-insp .trig-key { align-self: center; }
@@ -50,7 +50,7 @@
 .ty-rearrange { --tc: var(--ty-rearrange); }
 .ty-menu { --tc: var(--ty-menu); }
 .kbwrap { container-type: inline-size; position: relative; }
-.kbmap { --p: max(38px, min(50px, calc((100cqw - 30px) / 22.5))); overflow-x: auto; overscroll-behavior-x: contain; min-width: 0; --gap: max(3px, calc(var(--p) * 0.1)); --u: calc(var(--p) - var(--gap)); display: grid; gap: 7px; padding: 14px; border-radius: 16px; background: var(--sunk); border: 1px solid var(--line); box-shadow: inset 0 1px 3px var(--key-shade); }
+.kbmap { --p: max(38px, calc((100cqw - 30px) / var(--cols))); overflow-x: auto; overscroll-behavior-x: contain; min-width: 0; --gap: max(3px, calc(var(--p) * 0.1)); --u: calc(var(--p) - var(--gap)); display: grid; gap: 7px; padding: 14px; border-radius: 16px; background: var(--sunk); border: 1px solid var(--line); box-shadow: inset 0 1px 3px var(--key-shade); }
 .kbmap.enter { animation: mapIn var(--d3) var(--ease); }
 @keyframes mapIn { from { opacity: 0; transform: translateX(var(--from, 14px)); } }
 .kbrow { display: flex; gap: 6px; flex-wrap: nowrap; }
@@ -169,13 +169,17 @@ li.dragging > .node { background: var(--surface); box-shadow: var(--pop); }
 .idea small { color: var(--ink-2); font-size: 12.5px; line-height: 1.4; }
 .ikeys { display: flex; gap: 4px; flex-wrap: wrap; font-size: 11.5px; color: var(--ink-3); align-items: center; }
 
-@media (max-width: 1100px) {
-  .lc-top { grid-template-columns: 232px minmax(0, 1fr); }
-  .lc-bottom { grid-template-columns: minmax(0, 1fr) 300px; }
+.lc-resizer { display: grid; place-items: center; cursor: col-resize; touch-action: none; user-select: none; background: linear-gradient(to right, transparent 4px, var(--line) 4px 5px, transparent 5px); }
+.lc-resizer::after { content: ""; width: 4px; height: 36px; border-radius: 4px; background: var(--line-2); }
+.lc-resizer:is(:hover, :active, :focus-visible)::after { background: var(--ink-2); }
+@media (min-width: 761px) {
+  .lc-top { max-height: 65%; overflow-y: auto; }
+  .lc-top:only-child { max-height: 100%; }
 }
 /* Narrow windows stack: leaders, map, tree, inspector. */
 @media (max-width: 760px) {
   .lc { height: auto; }
+  .lc-resizer { display: none; }
   .lc-top, .lc-bottom { grid-template-columns: 1fr; }
   .lc-left { border-right: 0; border-bottom: 1px solid var(--line); }
   .lc-centre { padding: 14px 12px; }
@@ -192,7 +196,7 @@ li.dragging > .node { background: var(--surface); box-shadow: var(--pop); }
 .ldr-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 13px; }
 .ldr-facts dt { color: var(--ink-3); }
 .ldr-facts dd { margin: 0; color: var(--ink); }
-.dlg.ldr-dlg { width: min(460px, 100%); height: auto; max-height: 100%; }
+.dlg.ldr-dlg { width: min(640px, 100%); height: auto; max-height: 100%; }
 .ldr-dlg-body { gap: 14px; }
 /* A rule above the hints, drawn by the field itself: a bare <hr> collapsed to a dot in the dialogue's flex column. */
 .hints-field { padding-top: 14px; border-top: 1px solid var(--line); }

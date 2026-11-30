@@ -371,9 +371,7 @@ describe("LeaderSettings", () => {
     const quick = screen.getByRole("group", { name: "Or choose a key" });
     fireEvent.click(within(quick).getByRole("button", { name: "⇪ Caps Lock" }));
     expect(onChange).toHaveBeenLastCalledWith({ ...main, trigger: { ...main.trigger, key: "CapsLock" } });
-    expect(screen.getByRole("switch", { name: "Caps Lock as Hyper on this Mac" })).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Open this leader with Caps Lock" }));
-    expect(onChange).toHaveBeenLastCalledWith({ ...main, trigger: { ...main.trigger, key: "CapsLock", mode: "tap" } });
+    expect(screen.queryByRole("switch", { name: /Caps Lock/ })).not.toBeInTheDocument();
   });
 
   it("offers no native keys where Tap and Hold can't work, such as Wayland", () => {

@@ -6,6 +6,8 @@ import { useToast } from "../app/toast";
 import { useWorkspaces } from "../workspace/useWorkspaces";
 import { IDEAS, ideaItems, ideaKeys, type IdeaName } from "./ideas";
 import { ItemSettings, LeaderSummary } from "./Inspector";
+import PanelRow from "./PanelRow";
+import HyperDialog from "./HyperDialog";
 import KeyboardMap from "./KeyboardMap";
 import LeaderDialog from "./LeaderDialog";
 import { freeKeyFor, insertAt, itemAt, labelOf, moveTo, newItem, removeAt, updateAt, type Kind } from "./keymap";
@@ -43,6 +45,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const [addOpen, setAddOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [dialog, setDialog] = useState<{ mode: "add" | "edit"; leader: Leader; focus: "name" | "key" } | null>(null);
+  const [hyperOpen, setHyperOpen] = useState(false);
   const addRoot = useRef<HTMLDivElement>(null);
   const leader = leaders.find(({ id }) => id === leaderId) ?? leaders[0] ?? null;
   const clashing = conflicts(leaders);
@@ -179,7 +182,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
 
   return (
     <div className="lc">
-      <div className="lc-top">
+      <PanelRow panel="leaders" first={
         <aside className="lc-left" aria-label="Leaders">
           <div className="lp-head"><h1>Leader Cuts</h1></div>
           <p className="lp-sub">Each leader is a key that opens its own menu.</p>
@@ -205,7 +208,11 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
             ))}
           </ul>
           <div><button type="button" className="btn sm" onClick={addLeader}><Icon name="plus" />Add leader</button></div>
+          {platform === "macos" && status?.hyper?.supported && (
+            <div><button type="button" className="btn sm" onClick={() => setHyperOpen(true)}>Configure Hyper key</button></div>
+          )}
         </aside>
+      } second={
         <section className="lc-centre" aria-label="Keyboard map">
           {leader ? (
             <KeyboardMap
@@ -231,9 +238,9 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
             </div>
           )}
         </section>
-      </div>
+      } />
       {leader && (
-        <div className="lc-bottom">
+        <PanelRow panel="inspector" first={
           <section className="lc-tree" aria-label="Menu tree">
             <div className="tree-head">
               <p className="engrave">{leader.name} menu{leader.items.length > 0 && <span className="count">{countItems(leader.items)}</span>}</p>
@@ -290,6 +297,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
               </div>
             )}
           </section>
+        } second={
           <aside className="lc-insp" aria-label="Inspector">
             {selected === "root" ? (
               <LeaderSummary leader={leader} saved={JSON.stringify(leader) === JSON.stringify(savedLeader)} onEdit={() => editLeader(leader)} />
@@ -321,8 +329,9 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
               </div>
             )}
           </aside>
-        </div>
+        } />
       )}
+      {hyperOpen && status?.hyper && <HyperDialog hyper={status.hyper} nativeInput={status.nativeInput} onClose={() => setHyperOpen(false)} />}
       {dialog && (
         <LeaderDialog
           key={`${dialog.mode}-${dialog.leader.id}`}
