@@ -201,8 +201,8 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
         </div>
       </div>
       <div className="kbwrap" ref={wrap}>
-        <div key={path.join(" ")} className={`kbmap${direction ? " enter" : ""}`} lang="en" style={{ "--from": `${direction * 14}px` } as CSSProperties} role="group" aria-label="Keys in this menu">
-          <div className="kbfull" style={{ "--cols": LAYOUT_SIZE.width, "--rows": LAYOUT_SIZE.height } as CSSProperties}>
+        <div key={path.join(" ")} className={`kbmap${direction ? " enter" : ""}`} lang="en" style={{ "--cols": LAYOUT_SIZE.width, "--from": `${direction * 14}px` } as CSSProperties} role="group" aria-label="Keys in this menu">
+          <div className="kbfull" style={{ "--rows": LAYOUT_SIZE.height } as CSSProperties}>
             {slots.map((slot) => (slot.key ? key(slot.key, level.find((item) => item.key === slot.key), slot) : fixed(slot)))}
           </div>
           {others.length > 0 && (

@@ -43,12 +43,13 @@ interface Options {
   focus?: LeaderFocus | null;
   profiles?: Profile[];
   host?: Host;
+  leaderStatus?: LeaderStatus;
   /** The configuration a reload from disk brings in, as after an outside edit. */
   outside?: LeaderConfig;
 }
 
 /** Leader Cuts with a draft held in state, as the real store holds it. */
-function show({ config = { leaders: [main, code] }, focus = null, profiles = [deskProfile], host = { platform: "linux", wayland: false }, outside }: Options = {}) {
+function show({ config = { leaders: [main, code] }, focus = null, profiles = [deskProfile], host = { platform: "linux", wayland: false }, leaderStatus = status, outside }: Options = {}) {
   const calls = mockCommands({
     leader_request: () => null,
     runtime_request: ({ request }) => {
@@ -65,7 +66,7 @@ function show({ config = { leaders: [main, code] }, focus = null, profiles = [de
     const leaders: Leaders = {
       config: draft,
       saved: base,
-      status,
+      status: leaderStatus,
       dirty: !!draft && draft !== base,
       saving: false,
       changedOutside: false,
@@ -511,4 +512,34 @@ describe("LeaderPage", () => {
     expect(await screen.findByText("Added Leader 3. Save to keep it.")).toBeInTheDocument();
     expect(latest()[2]).toMatchObject({ name: "Leader 3", trigger: { key: "Tab", mode: "tap" } });
   });
+});
+
+it("opens Hyper settings independently of adding a leader", () => {
+  show({ host: { platform: "macos", wayland: false }, config: { leaders: [] }, leaderStatus: {
+    ...status, hyper: { supported: true, enabled: false, active: false, error: null },
+  } });
+  fireEvent.click(screen.getByRole("button", { name: "Configure Hyper key" }));
+  const hyper = screen.getByRole("dialog", { name: "Configure Hyper key" });
+  expect(within(hyper).getByRole("switch")).toBeInTheDocument();
+  fireEvent.click(within(hyper).getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add leader" }));
+  expect(within(screen.getByRole("dialog", { name: "Add leader" })).queryByRole("switch", { name: /Hyper/ })).toBeNull();
+});
+
+it("resizes the panels independently and remembers their widths", () => {
+  localStorage.clear();
+  show();
+  const left = screen.getByRole("separator", { name: "Resize leaders" });
+  const right = screen.getByRole("separator", { name: "Resize inspector" });
+  fireEvent.keyDown(left, { key: "ArrowRight" });
+  fireEvent.keyDown(right, { key: "ArrowLeft" });
+  expect(left).toHaveAttribute("aria-valuenow", "284");
+  expect(right).toHaveAttribute("aria-valuenow", "476");
+  expect(localStorage.getItem("gimbal.leaderCuts.inspectorWidth")).toBe("476");
+  fireEvent.keyDown(left, { key: "Home" });
+  expect(left).toHaveAttribute("aria-valuenow", "190");
+  fireEvent.doubleClick(left);
+  fireEvent.doubleClick(right);
+  expect(left).toHaveAttribute("aria-valuenow", "268");
+  expect(right).toHaveAttribute("aria-valuenow", "460");
 });

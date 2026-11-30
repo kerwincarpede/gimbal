@@ -13,10 +13,9 @@ import type { Profile } from "../workspace/api";
 import { leader as request } from "./api";
 import { KINDS, convertItem, kindOf, labelOf, type Kind } from "./keymap";
 import { isNamedKey, isReservedKey, keySpoken, keyText, menuKeyOf } from "./menuKeys";
-import HyperSetting from "./HyperSetting";
 import { isModifierKey, restorable } from "./navigation";
 import { CAPS_LOCK, HINT_RANGE, HOLD_RANGE, MODE_HELP, conflicts, quickKeys, recordedKey, triggerPhrase, triggerProblem } from "./triggers";
-import type { HelpMode, HyperStatus, Leader, LeaderStatus, MenuItem, TriggerMode } from "./types";
+import type { HelpMode, Leader, LeaderStatus, MenuItem, TriggerMode } from "./types";
 
 interface LeaderProps {
   leader: Leader;
@@ -29,17 +28,10 @@ interface LeaderProps {
   onRemove?: () => void;
   /** The control the leader dialogue focuses when it opens. */
   autoFocus?: "name" | "key";
-  /**
-   * Caps Lock as Hyper as the dialogue holds it until it is confirmed, and
-   * what the backend last reported. Without it the switch shows the status.
-   */
-  hyper?: { status: HyperStatus | undefined; enabled: boolean; error: string | null; onChange: (enabled: boolean) => void };
 }
 
 /** A leader's settings, as the leader dialogue shows them: its name, its key, how it opens and its hints. */
-export function LeaderSettings({ leader, leaders, status, saved, onChange, onRemove, autoFocus, hyper }: LeaderProps) {
-  const hyperStatus = hyper ? hyper.status : status?.hyper;
-  const hyperOn = hyper ? hyper.enabled : !!hyperStatus?.enabled;
+export function LeaderSettings({ leader, leaders, status, saved, onChange, onRemove, autoFocus }: LeaderProps) {
   const { platform, wayland } = useHost();
   const openSettings = useOpenSettings();
   const toast = useToast();
@@ -160,7 +152,7 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
         <div className="field">
           <span className="label">Or choose a key</span>
           <div className="row tight quick-keys" role="group" aria-label="Or choose a key">
-            {quickKeys(platform, hyperOn && !!hyperStatus?.supported && trigger.mode === "tap").map((key) => (
+            {quickKeys(platform, !!status?.hyper?.enabled && status.hyper.supported && trigger.mode === "tap").map((key) => (
               <button key={key} type="button" className="btn sm" aria-pressed={trigger.key === key} onClick={() => {
                 setMessage(null);
                 onChange({ ...leader, trigger: { ...trigger, key } });
@@ -199,20 +191,11 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
       {platform === "windows" && trigger.mode !== "shortcut" && (
         <div className="chip-note"><Icon name="info" /><span>Windows running as administrator may ignore keys Gimbal passes back.</span></div>
       )}
-      <HyperSetting
-        platform={platform}
-        hyper={hyperStatus}
-        enabled={hyperOn}
-        onToggle={(enabled) => hyper?.onChange(enabled)}
-        error={hyper?.error}
-        trigger={trigger}
-        // A Tap or Hold leader already says why capture is off; don't repeat it.
-        nativeError={native || trigger.mode !== "shortcut" ? null : nativeWhy}
-        onUse={() => {
-          setMessage(null);
-          onChange({ ...leader, trigger: { ...trigger, key: CAPS_LOCK, mode: "tap" } });
-        }}
-      />
+      {trigger.key === CAPS_LOCK && !(platform === "macos" && status?.hyper?.enabled) && (
+        <div className="chip-note"><Icon name="info" /><span>{platform === "macos" && status?.hyper?.supported
+          ? "Choose Configure Hyper key in Leader Cuts to open this leader with Caps Lock."
+          : "Caps Lock leaders open only on a Mac with Caps Lock as Hyper turned on. This leader is kept but does nothing here."}</span></div>
+      )}
       {status?.error && <div className="chip-note warn" role="alert"><Icon name="warn" /><span>{status.error}</span></div>}
       <div className="field hints-field">
         <span className="label">Key hints in this menu</span>

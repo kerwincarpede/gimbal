@@ -7,6 +7,7 @@ Everything is set up in **Leader Cuts** in the toolbar. The toolbar's **Leaders*
 ## The Leader Cuts page
 
 - **Leaders**, top left: one row per leader with its key, name, how it opens and how many items it has, such as "Tap · 14 items" or "Hold 0.3 s · empty". Click a row to switch to that leader; its **Edit** control opens the leader's settings. **Add leader** adds one.
+  Drag either vertical divider to resize its panel. With a divider focused, use the arrow keys to resize it. Double-click to restore its default width.
 - **Keyboard map**, top right: the current menu level on a full-size keyboard, with the function row, the typing keys, the navigation keys and arrows, and the numpad where they sit on your desk, engraved as your platform labels them. On macOS the numpad follows Apple's full-size keyboard, with `clear` `=` `/` `*` across the top and `F13`–`F19` above the navigation keys and numpad. In a narrow window the board scrolls sideways instead of shrinking its keys. Keys that do something are filled in their type's colour (the legend names them) with their label; free keys are dashed. `esc` (Close) and `⌫` (Back) are striped because every menu keeps them, as it keeps `?` (Hints, shifted `/`); keys menus can't use, such as modifiers and `Caps Lock`, are dotted and faded, unless a leader opens with one (such as `Right ⌘` or `⇪ Caps Lock`). With Caps Lock as Hyper on, the `Caps Lock` key is also tagged **Hyper ✦**. Shifted keys, such as `!`, have no place of their own and are listed under **Other keys**.
   - A key that opens a leader gets a ring and a tag: **Leader** in amber for this leader, the other leader's name in grey, with the shortcut's modifiers, such as `⌃⌥ Code`. A menu item on the same key stays visible and selectable. The row under the map lists every leader's key; click another leader to switch to it.
   - Click a filled key to select it. Click a dashed key to choose what it does and add it there. Clicking anywhere else, or `Esc`, closes that choice without adding anything; clicking another dashed key opens its choice instead.
@@ -31,7 +32,6 @@ A leader's settings open in a dialogue from **Add leader**, a row's **Edit** con
   - **Tap:** press and release the key on its own. Used with other keys, it types as normal. Works with `Tab`, `Space`, `F1`–`F12`, and `Right ⌘` on macOS.
   - **Hold:** hold the key to open the menu. A short press still types it. **Hold for** sets how long, from 0.1 s to 1 s (0.3 s at first).
   - **Shortcut:** a key combination, such as `Ctrl+Alt+Space`. Works on every desktop, including Wayland. With **Caps Lock as Hyper** on, hold `Caps Lock` and press a key to record a Hyper shortcut, written `✦K`.
-- **Caps Lock as Hyper on this Mac** (macOS only); see [Caps Lock as Hyper](#caps-lock-as-hyper).
 - **Try it** opens the overlay for this leader, once it is saved as you see it.
 - **Key hints in this menu:** **After a pause** (with **Show after**, 0.5 s to 5 s, 2 s at first), **Always** or **Never**.
 - **Remove leader** asks you to confirm. Your only leader can't be removed.
@@ -90,11 +90,11 @@ On X11, the core keyboard stream marks events sent with SendEvent but can't iden
 
 ### Caps Lock as Hyper
 
-On macOS Gimbal can take over `Caps Lock`, as Raycast's Hyper Key does. It is off until you turn on **Caps Lock as Hyper on this Mac** in a leader's settings and choose **Done** (or **Add leader**); **Cancel** leaves it as it was. It takes effect straight away, without **Save**. The choice belongs to this Mac: it is kept in Gimbal's app data folder, not in the configuration, so importing or syncing a configuration never turns it on.
+On macOS Gimbal can take over `Caps Lock`, as Raycast's Hyper Key does. It is off until you turn on **Caps Lock as Hyper on this Mac** under **Leader Cuts → Configure Hyper key** and choose **Done**; **Cancel** leaves it as it was. It takes effect straight away, without **Save**. The choice belongs to this Mac: it is kept in Gimbal's app data folder, not in the configuration, so importing or syncing a configuration never turns it on.
 
 While it is on and Gimbal is running:
 
-- Tap `Caps Lock` on its own to open the leader set to **Tap** `⇪ Caps Lock` (choose it under **Or choose a key**, or **Open this leader with Caps Lock**).
+- Tap `Caps Lock` on its own to open the leader set to **Tap** `⇪ Caps Lock` (choose it under **Or choose a key**).
 - Hold `Caps Lock` and press another key to press that key with `⌃⌥⇧⌘` (Hyper) in any app. Releasing `Caps Lock` after a chord opens nothing.
 - A leader's shortcut can be a Hyper shortcut, such as `✦K`. Gimbal treats `Hyper+K` and `Control+Alt+Shift+Super+K` as the same shortcut when it checks for clashes.
 - `Caps Lock` no longer turns capitals on.
