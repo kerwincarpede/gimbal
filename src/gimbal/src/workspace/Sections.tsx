@@ -194,7 +194,7 @@ export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
     const item = { type: "workspace" as const, key, label: `${mode === "restore" ? "Rearrange" : "Launch"} ${profile.name}`, profileId: profile.id, mode };
     edit({ leaders: leaders.map((l) => (l.id === leader.id ? { ...l, items: replaceAt(l.items, path, [...level, item]) } : l)) });
     setGiving(false);
-    toast(`${keyLabel(leader.trigger.key, platform)} then ${[...path, key].join(" ")} ${mode === "restore" ? "rearranges" : "launches"} ${profile.name}. Save Leader Cuts to keep it.`, "info");
+    toast(`${keyLabel(leader.trigger.key, platform)} then ${[...path, key].map((k) => keyText(k, platform)).join(" ")} ${mode === "restore" ? "rearranges" : "launches"} ${profile.name}. Save Leader Cuts to keep it.`, "info");
   };
 
   return (
@@ -285,7 +285,7 @@ export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
             </div>
           </div>
           <div className="row spread">
-            <span className="faint small">Then press {keyLabel(leader.trigger.key, platform)}{path.length ? `, ${path.join(", ")}` : ""} and the key.</span>
+            <span className="faint small">Then press {keyLabel(leader.trigger.key, platform)}{path.length ? `, ${path.map((k) => keyText(k, platform)).join(", ")}` : ""} and the key.</span>
             <button type="button" className="btn sm ghost" onClick={() => setGiving(false)}>Cancel</button>
           </div>
         </div>

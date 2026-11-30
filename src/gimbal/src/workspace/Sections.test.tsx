@@ -174,6 +174,12 @@ describe("LeaderCutsSection", () => {
     expect(screen.getByText("PgUp")).toBeInTheDocument();
     expect(screen.getByText("Num 5")).toBeInTheDocument();
     expect(screen.queryByText("Numpad5")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add to Leader Cuts" }));
+    fireEvent.change(screen.getByLabelText("Menu"), { target: { value: JSON.stringify(["PageUp"]) } });
+    expect(screen.getByText("Then press F5, PgUp and the key.")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Use / })[0]);
+    expect(screen.getByText(/^F5 then PgUp \S+ launches Client work\. Save Leader Cuts to keep it\.$/)).toBeInTheDocument();
   });
 
   it("adds a rearrange key in a submenu of another leader", () => {
