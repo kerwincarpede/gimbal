@@ -231,6 +231,18 @@ pub fn layout(space: Space, pointer: Option<(f64, f64)>, displays: &[Display]) -
     }
 }
 
+/// The overlay's size on the target screen, from its outer size at its
+/// current scale. In logical points it never changes. In physical pixels it
+/// follows the target screen's scale, since Windows resizes the window to
+/// keep its logical size once it moves onto a screen with another scale.
+pub fn window_size(space: Space, outer: (f64, f64), current: f64, target: f64) -> (f64, f64) {
+    let (width, height) = (outer.0 / current, outer.1 / current);
+    match space {
+        Space::Logical => (width, height),
+        Space::Physical => (width * target, height * target),
+    }
+}
+
 /// The window's top-left corner for `place` on `screen`, kept inside it.
 /// `scale` turns the logical margin into physical pixels.
 pub fn position(
@@ -436,13 +448,12 @@ pub fn place<R: Runtime>(app: &AppHandle<R>, overlay: &WebviewWindow<R>) {
         return;
     };
     let (screen, margin_scale) = layout.screens[index];
-    let size = match space {
-        Space::Physical => (f64::from(size.width), f64::from(size.height)),
-        Space::Logical => (
-            f64::from(size.width) / scale,
-            f64::from(size.height) / scale,
-        ),
-    };
+    let size = window_size(
+        space,
+        (f64::from(size.width), f64::from(size.height)),
+        scale,
+        margin_scale,
+    );
     let (x, y) = position(settings.place, screen, size, layout.pointer, margin_scale);
     let _ = match space {
         Space::Physical => overlay.set_position(PhysicalPosition::new(x as i32, y as i32)),
@@ -667,6 +678,32 @@ mod tests {
         let lost = layout(Space::Physical, Some((-50.0, -50.0)), &displays);
         assert_eq!(lost.under_pointer, None);
         assert_eq!(layout(Space::Logical, None, &[]).main, None);
+    }
+
+    #[test]
+    fn a_windows_menu_is_sized_for_the_screen_it_moves_to() {
+        // Last shown on a 100% screen; next on a 200% screen to its right.
+        let displays = [
+            display(0.0, 0.0, 1920.0, 1040.0, 1.0, true),
+            display(1920.0, 0.0, 3840.0, 2080.0, 2.0, false),
+        ];
+        let placed = layout(Space::Physical, Some((3000.0, 500.0)), &displays);
+        assert_eq!(placed.under_pointer, Some(1));
+        let (area, scale) = placed.screens[1];
+        let size = window_size(Space::Physical, MENU, 1.0, scale);
+        assert_eq!(size, (1040.0, 720.0));
+        // Bottom right keeps the whole 1040x720 window on the screen.
+        assert_eq!(
+            position(Place::BottomRight, area, size, None, scale),
+            (1920.0 + 3840.0 - 1040.0 - 48.0, 2080.0 - 720.0 - 48.0)
+        );
+        // Coming back to the 100% screen halves it again.
+        assert_eq!(
+            window_size(Space::Physical, (1040.0, 720.0), 2.0, 1.0),
+            MENU
+        );
+        // In logical points the size never changes.
+        assert_eq!(window_size(Space::Logical, (1040.0, 720.0), 2.0, 1.0), MENU);
     }
 
     #[test]

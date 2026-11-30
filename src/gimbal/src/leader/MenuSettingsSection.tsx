@@ -17,43 +17,52 @@ export default function MenuSettingsSection() {
   const { wayland } = useHost();
   const [settings, setSettings] = useState<MenuSettings | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  // Dragging a slider sends a save per step. Only the latest request's
-  // reply may move the controls; `saved` is the newest stored value, which
-  // a failed save returns them to.
-  const sent = useRef(0);
-  const stored = useRef<{ seq: number; settings: MenuSettings } | null>(null);
-  const failed = useRef(0);
+  // Dragging a slider changes the settings at every step. One save is in
+  // flight at a time and only the newest change waits behind it, so the
+  // backend stores them in the order they were made. `stored` is what the
+  // backend last stored, which a failed save puts back.
+  const stored = useRef<MenuSettings | null>(null);
+  const saving = useRef(false);
+  const waiting = useRef<MenuSettings | null>(null);
 
   useEffect(() => {
     request({ kind: "menuSettings" })
       .then((loaded) => {
         if (stored.current) return;
-        stored.current = { seq: 0, settings: loaded };
+        stored.current = loaded;
         setSettings(loaded);
       })
       .catch((e: unknown) => setMessage(String(e)));
   }, []);
 
+  const save = (next: MenuSettings) => {
+    saving.current = true;
+    request({ kind: "setMenuSettings", settings: next })
+      .then((saved) => {
+        stored.current = saved;
+        if (!waiting.current) setSettings(saved);
+      })
+      .catch((e: unknown) => {
+        if (waiting.current) return;
+        if (stored.current) setSettings(stored.current);
+        setMessage(String(e));
+      })
+      .finally(() => {
+        saving.current = false;
+        const pending = waiting.current;
+        waiting.current = null;
+        if (pending) save(pending);
+      });
+  };
+
   const change = (patch: Partial<MenuSettings>) => {
     if (!settings) return;
     const next = { ...settings, ...patch };
-    const seq = ++sent.current;
-    if (!stored.current) stored.current = { seq: 0, settings };
+    if (!stored.current) stored.current = settings;
     setSettings(next);
     setMessage(null);
-    request({ kind: "setMenuSettings", settings: next })
-      .then((saved) => {
-        const newest = !stored.current || seq > stored.current.seq;
-        if (newest) stored.current = { seq, settings: saved };
-        // The latest reply, or a newer stored value after the latest failed.
-        if (seq === sent.current || (newest && failed.current === sent.current)) setSettings(saved);
-      })
-      .catch((e: unknown) => {
-        if (seq !== sent.current) return;
-        failed.current = seq;
-        if (stored.current) setSettings(stored.current.settings);
-        setMessage(String(e));
-      });
+    if (saving.current) waiting.current = next;
+    else save(next);
   };
 
   const motion = MOTIONS.find((option) => option.value === settings?.motion) ?? MOTIONS[0];

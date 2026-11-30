@@ -56,8 +56,8 @@ describe("Settings › Leader menu", () => {
     fireEvent.change(screen.getByRole("slider", { name: "See-through" }), { target: { value: "55" } });
     fireEvent.change(screen.getByRole("slider", { name: "Roundness" }), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("radio", { name: "Off" }));
-    await waitFor(() => expect(saves()).toHaveLength(6));
-    expect(saves()[5]).toEqual({ place: "pointer", screen: "main", seeThrough: 55, roundness: 4, motion: "off" });
+    // Changes made while a save is out wait for it, and only the newest is sent.
+    await waitFor(() => expect(saves()[saves().length - 1]).toEqual({ place: "pointer", screen: "main", seeThrough: 55, roundness: 4, motion: "off" }));
     expect(screen.getByText("55%")).toBeInTheDocument();
     expect(screen.getByText("The menu appears at once.")).toBeInTheDocument();
   });
@@ -86,13 +86,15 @@ describe("Settings › Leader menu", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the menu settings.");
   });
 
-  it("keeps the latest change when saves come back out of order", async () => {
-    const replies: ((settings: MenuSettings) => void)[] = [];
+  it("sends one save at a time, then only the newest change", async () => {
+    const replies: (() => void)[] = [];
+    const sent: MenuSettings[] = [];
     mockCommands({
       leader_request: ({ request }) => {
         if (request.kind === "menuSettings") return DEFAULT_MENU_SETTINGS;
         if (request.kind === "setMenuSettings") {
           const settings = request.settings;
+          sent.push(settings);
           return new Promise<MenuSettings>((resolve) => replies.push(() => resolve(settings)));
         }
         throw new Error(`Unexpected ${request.kind}`);
@@ -102,11 +104,19 @@ describe("Settings › Leader menu", () => {
     const slider = await screen.findByRole("slider", { name: "See-through" });
     fireEvent.change(slider, { target: { value: "55" } });
     fireEvent.change(slider, { target: { value: "60" } });
-    await waitFor(() => expect(replies).toHaveLength(2));
-    await act(async () => replies[1](DEFAULT_MENU_SETTINGS));
-    await act(async () => replies[0](DEFAULT_MENU_SETTINGS));
-    expect(slider).toHaveValue("60");
-    expect(screen.getByText("60%")).toBeInTheDocument();
+    fireEvent.change(slider, { target: { value: "65" } });
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await act(async () => {});
+    // Nothing more goes out until the first save is answered.
+    expect(sent.map((settings) => settings.seeThrough)).toEqual([55]);
+    expect(slider).toHaveValue("65");
+    await act(async () => replies[0]());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].seeThrough).toBe(65);
+    expect(slider).toHaveValue("65");
+    await act(async () => replies[1]());
+    expect(sent).toHaveLength(2);
+    expect(screen.getByText("65%")).toBeInTheDocument();
   });
 
   it("shows the saved value again when a save fails", async () => {
