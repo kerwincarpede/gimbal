@@ -45,6 +45,11 @@ function chordModifiers(trigger: Leader["trigger"], platform: Platform): string 
 }
 
 /** The keyboard map for the current menu level, with the colour legend and breadcrumbs. */
+/** A legend too long for a narrow keycap, such as the numpad's `Enter` or `clear`, is set smaller to fit inside it. */
+function tight(cap: string, width = 1): string {
+  return width < 1.5 && [...cap].length > 4 ? " tight" : "";
+}
+
 export default function KeyboardMap({ leader, leaders, path, selectedKey, adding, direction, onPath, onSelect, onOpen, onFree, onAdd, onLeader }: Props) {
   const { platform } = useHost();
   const level = itemsAt(leader.items, path) ?? [];
@@ -127,7 +132,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
       <button
         key={slot?.code ?? `other-${ch}`}
         type="button"
-        className={`kk ${item ? `typed ty-${kind}` : "free"}${selected ? " sel" : ""}${item && dup.has(ch) ? " dup" : ""}${markClass(found)}${slot && slot.w > 1.5 ? " wide" : ""}`}
+        className={`kk ${item ? `typed ty-${kind}` : "free"}${selected ? " sel" : ""}${item && dup.has(ch) ? " dup" : ""}${markClass(found)}${slot && slot.w > 1.5 ? " wide" : ""}${tight(cap, slot?.w)}`}
         style={{ "--i": i, ...(slot ? place(slot) : {}) } as CSSProperties}
         aria-label={`${slot?.name ?? keySpoken(ch, platform)}, ${name}${leaderWords(found)}`}
         aria-pressed={selected || undefined}
@@ -153,7 +158,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
         key={slot.code}
         type="button"
         disabled
-        className={`kk ${slot.reserved ? "rsv" : "na"}${markClass(found)}${slot.w > 1.5 ? " wide" : ""}`}
+        className={`kk ${slot.reserved ? "rsv" : "na"}${markClass(found)}${slot.w > 1.5 ? " wide" : ""}${tight(slot.cap, slot.w)}`}
         style={place(slot)}
         aria-label={`${slot.name}, ${why}${leaderWords(found)}`}
         title={slot.reserved ? `${slot.reserved}: kept in every menu` : "Menus can't use this key"}

@@ -8,13 +8,13 @@ import { useHost } from "../app/platform";
 import { useToast } from "../app/toast";
 import { runtime } from "../runtime/api";
 import { TargetFields } from "../runtime/TargetFields";
-import { PLATFORMS, type Permissions, type Platform } from "../runtime/types";
+import { PLATFORMS, type Permissions } from "../runtime/types";
 import type { Profile } from "../workspace/api";
 import { leader as request } from "./api";
 import { KINDS, convertItem, kindOf, labelOf, type Kind } from "./keymap";
 import { isNamedKey, isReservedKey, keySpoken, keyText, menuKeyOf } from "./menuKeys";
 import { isModifierKey, restorable } from "./navigation";
-import { HINT_RANGE, HOLD_RANGE, MODE_HELP, conflicts, recordedKey, triggerPhrase, triggerProblem } from "./triggers";
+import { HINT_RANGE, HOLD_RANGE, MODE_HELP, conflicts, quickKeys, recordedKey, triggerPhrase, triggerProblem } from "./triggers";
 import type { HelpMode, Leader, LeaderStatus, MenuItem, TriggerMode } from "./types";
 
 interface LeaderProps {
@@ -28,11 +28,6 @@ interface LeaderProps {
   onRemove?: () => void;
   /** The control the leader dialogue focuses when it opens. */
   autoFocus?: "name" | "key";
-}
-
-/** The keys Tap and Hold offer in one click, without recording. */
-export function quickKeys(platform: Platform): string[] {
-  return ["Tab", "Space", "F12", ...(platform === "macos" ? ["MetaRight"] : [])];
 }
 
 /** A leader's settings, as the leader dialogue shows them: its name, its key, how it opens and its hints. */

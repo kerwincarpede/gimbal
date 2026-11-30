@@ -114,8 +114,16 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
       edit({ leaders: [...leaders, next] });
       chooseLeader(next.id);
       toast(`Added ${next.name}. Save to keep it.`, "info");
-    } else if (JSON.stringify(next) !== JSON.stringify(leaders.find(({ id }) => id === next.id))) {
-      setLeader(next);
+    } else {
+      // Only the dialogue's own fields: the menu may have changed underneath
+      // it, such as by a reload after an outside edit.
+      const current = leaders.find(({ id }) => id === next.id);
+      if (!current) {
+        toast(`${dialog?.leader.name || "This leader"} was removed outside Gimbal, so your changes to it weren't kept.`, "warn");
+      } else {
+        const merged = { ...current, name: next.name, trigger: next.trigger, helpMode: next.helpMode, helpDelayMs: next.helpDelayMs };
+        if (JSON.stringify(merged) !== JSON.stringify(current)) setLeader(merged);
+      }
     }
     setDialog(null);
   };

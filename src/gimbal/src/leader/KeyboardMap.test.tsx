@@ -161,8 +161,23 @@ describe("KeyboardMap", () => {
       expect(within(keys).getByRole("button", { name })).toBeEnabled();
     }
     expect(within(keys).getByRole("button", { name: "Page Up, free" })).toHaveTextContent("⇞");
+    // A long legend on a narrow key, such as the Mac numpad's clear, is set smaller to stay inside it.
+    expect(within(keys).getByRole("button", { name: /^Clear,/ })).toHaveClass("tight");
+    expect(within(keys).getByRole("button", { name: "Enter, free" })).not.toHaveClass("tight");
+    expect(within(keys).getByRole("button", { name: "F12, free" })).not.toHaveClass("tight");
     expect(within(keys).queryByRole("button", { name: /^\?,/ })).not.toBeInTheDocument();
     expect(screen.queryByText("Other keys")).not.toBeInTheDocument();
+  });
+
+  it("fits the numpad's Enter legend inside its keycap on Windows and Linux", () => {
+    render(
+      <HostContext.Provider value={{ platform: "windows", wayland: false }}>
+        <KeyboardMap leader={main} leaders={[main]} path={[]} selectedKey={null} adding="NumpadEnter" direction={0} onPath={vi.fn()} onSelect={vi.fn()} onOpen={vi.fn()} onFree={vi.fn()} onAdd={vi.fn()} onLeader={vi.fn()} />
+      </HostContext.Provider>,
+    );
+    const keys = screen.getByRole("group", { name: "Keys in this menu" });
+    expect(within(keys).getByRole("button", { name: "Numpad Enter, free" })).toHaveClass("tight");
+    expect(screen.getByText("What should", { exact: false })).toHaveTextContent("What should Num Enter do?");
   });
 
   it("marks reserved and unavailable keys apart from free ones", () => {

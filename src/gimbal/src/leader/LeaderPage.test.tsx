@@ -43,10 +43,12 @@ interface Options {
   focus?: LeaderFocus | null;
   profiles?: Profile[];
   host?: Host;
+  /** The configuration a reload from disk brings in, as after an outside edit. */
+  outside?: LeaderConfig;
 }
 
 /** Leader Cuts with a draft held in state, as the real store holds it. */
-function show({ config = { leaders: [main, code] }, focus = null, profiles = [deskProfile], host = { platform: "linux", wayland: false } }: Options = {}) {
+function show({ config = { leaders: [main, code] }, focus = null, profiles = [deskProfile], host = { platform: "linux", wayland: false }, outside }: Options = {}) {
   const calls = mockCommands({
     leader_request: () => null,
     runtime_request: ({ request }) => {
@@ -58,12 +60,13 @@ function show({ config = { leaders: [main, code] }, focus = null, profiles = [de
   const workspaces: Workspaces = { snapshot: null, profiles, error: null, save: { state: "saved" }, change: () => {}, reload: async () => null };
 
   function Harness() {
+    const [base, setBase] = useState(config);
     const [draft, setDraft] = useState(config);
     const leaders: Leaders = {
       config: draft,
-      saved: config,
+      saved: base,
       status,
-      dirty: !!draft && draft !== config,
+      dirty: !!draft && draft !== base,
       saving: false,
       changedOutside: false,
       error: null,
@@ -73,7 +76,7 @@ function show({ config = { leaders: [main, code] }, focus = null, profiles = [de
         edits(next);
       },
       save: async () => true,
-      discard: () => setDraft(config),
+      discard: () => setDraft(base),
       reload: () => {},
     };
     return (
@@ -82,6 +85,14 @@ function show({ config = { leaders: [main, code] }, focus = null, profiles = [de
           <LeadersContext.Provider value={leaders}>
             <ToastProvider>
               <LeaderPage focus={focus} />
+              {outside && (
+                <button type="button" onClick={() => {
+                  setBase(outside);
+                  setDraft(outside);
+                }}>
+                  Reload from disk
+                </button>
+              )}
             </ToastProvider>
           </LeadersContext.Provider>
         </WorkspacesContext.Provider>
@@ -447,6 +458,29 @@ describe("LeaderPage", () => {
     fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(calls.filter(({ payload }) => JSON.stringify(payload).includes('"enabled":false')).length).toBeGreaterThan(before));
     expect(latest()[0].trigger.key).toBe("Tab");
+  });
+
+  it("keeps a reload from disk when the dialogue confirms over it", () => {
+    const added: MenuItem = { ...term, key: "z" };
+    const { latest } = show({ outside: { leaders: [{ ...main, items: [...main.items, added] }, code] } });
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Edit leader" }));
+    fireEvent.change(within(dialog()).getByLabelText("Leader name"), { target: { value: "Apps" } });
+    // Another app adds an item to Main while the dialogue is open.
+    fireEvent.click(screen.getByRole("button", { name: "Reload from disk" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Done" }));
+    expect(latest()[0]).toMatchObject({ name: "Apps", trigger: main.trigger });
+    expect(latest()[0].items.map((item) => item.key)).toEqual(["a", "m", "d", "z"]);
+  });
+
+  it("says so when the leader being edited was removed outside Gimbal", async () => {
+    const { edits } = show({ outside: { leaders: [code] } });
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Edit leader" }));
+    fireEvent.change(within(dialog()).getByLabelText("Leader name"), { target: { value: "Apps" } });
+    fireEvent.click(screen.getByRole("button", { name: "Reload from disk" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Done" }));
+    expect(await screen.findByText("Main was removed outside Gimbal, so your changes to it weren't kept.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(edits).not.toHaveBeenCalled();
   });
 
   it("keeps ⌫ in the dialogue from walking the map", () => {
