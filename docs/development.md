@@ -196,7 +196,9 @@ Versions come from published `v*` tags and from drafts that reserve versions for
 
 The first release, made while main has no `v*` tag or draft, takes the version in `src/gimbal/src-tauri/tauri.conf.json` (0.1.0), however many commits came before it. CI stamps the reserved version into `tauri.conf.json` before building, so no version field is bumped by hand.
 
-A failed run leaves a hidden draft that keeps its version. Retrying that commit with `auto` replaces the draft and keeps the version; other commits never take it. Each release is named by its version, for example `0.2.1` for the tag `v0.2.1`, and its notes open with a one-line **Edge build** paragraph.
+A failed run leaves a hidden draft that keeps its version. Retrying that commit with `auto` replaces the draft and keeps the version; other commits never take it. Once a later version is published, drafts for lower versions that are more than a day old are deleted; retrying such a commit reserves its version again. The notes of each release open with a one-line **Edge build** paragraph.
+
+Release titles say which channel a release is on; tags and installers keep the plain version. An Edge release is titled with its version and how many Edge releases it is since the current Stable one, for example `0.15.9-rc-3` for the tag `v0.15.9`; a draft still building is titled `0.15.9 (building)`. Lower versions still building count, so overlapping releases get different numbers. [`.github/scripts/release_titles.py`](../.github/scripts/release_titles.py) picks the title and finds the abandoned drafts. Promotion renames the release to its plain version, `0.15.9`.
 
 Before publishing, the workflow cleans up GitHub's generated **What's Changed** list: it removes Conventional Commits prefixes and skips `ci`, `docs`, `chore`, `build`, `refactor`, `style` and `test` entries. Releases are immutable once published, so every asset, `latest.json` included, is attached first.
 
@@ -209,7 +211,7 @@ gh workflow run promote.yml                  # the newest Edge release
 gh workflow run promote.yml -f version=0.2.1 # a chosen one
 ```
 
-It runs in the `stable` environment, which only `main` may deploy to, and waits there until the owner approves it. [`.github/scripts/promote.py`](../.github/scripts/promote.py) picks the newest `v*` pre-release when no version is given, and refuses a draft or any version not newer than the current Stable release. [`.github/scripts/check_manifest.py`](../.github/scripts/check_manifest.py) checks that the release's `latest.json` has the right version and a signed HTTPS package for every platform. The workflow then drops the **Edge build** line from the notes and marks the release as the latest and no longer a pre-release.
+It runs in the `stable` environment, which only `main` may deploy to, and waits there until the owner approves it. [`.github/scripts/promote.py`](../.github/scripts/promote.py) picks the newest `v*` pre-release when no version is given, and refuses a draft or any version not newer than the current Stable release. [`.github/scripts/check_manifest.py`](../.github/scripts/check_manifest.py) checks that the release's `latest.json` has the right version and a signed HTTPS package for every platform. The workflow then drops the **Edge build** line from the notes, renames the release to its plain version, and marks the release as the latest and no longer a pre-release.
 
 ### Updates
 
