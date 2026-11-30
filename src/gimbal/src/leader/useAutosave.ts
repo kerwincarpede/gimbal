@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useHost } from "../app/platform";
 import { useWorkspaces } from "../workspace/useWorkspaces";
 import { remember, remembered } from "./storage";
@@ -33,6 +33,33 @@ function subscribe(listener: () => void) {
 /** Whether Leader Cuts saves each change on its own, remembered on this computer. On until someone turns it off. */
 export function useAutosave(): [boolean, (on: boolean) => void] {
   return [useSyncExternalStore(subscribe, autosaveOn), setAutosave];
+}
+
+// How many save statuses are on screen; while one shows, it says what blocks autosave instead of the save bar.
+let statuses = 0;
+const statusListeners = new Set<() => void>();
+
+function subscribeStatus(listener: () => void) {
+  statusListeners.add(listener);
+  return () => statusListeners.delete(listener);
+}
+
+function countStatus(change: number) {
+  statuses += change;
+  for (const listener of statusListeners) listener();
+}
+
+/** Marks the autosave status as on screen while the calling component is mounted. */
+export function useShowsStatus() {
+  useEffect(() => {
+    countStatus(1);
+    return () => countStatus(-1);
+  }, []);
+}
+
+/** Whether an autosave status is on screen, such as by Leader Cuts' map title. */
+export function useStatusShown(): boolean {
+  return useSyncExternalStore(subscribeStatus, () => statuses > 0);
 }
 
 /** What stops Leader Cuts' changes from being saved, if anything. */

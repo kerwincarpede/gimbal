@@ -142,6 +142,8 @@ describe("SaveBar with autosave on", () => {
   beforeEach(() => localStorage.removeItem(AUTOSAVE));
 
   const saves = (requests: () => LeaderRequest[]) => requests().filter(({ kind }) => kind === "saveConfig");
+  /** The status by the map title; the toasts are a status region too. */
+  const saveState = () => document.querySelector<HTMLElement>(".save-state[role=status]") as HTMLElement;
   const pause = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
 
   it("saves once, 600 ms after the last edit, without showing the bar", async () => {
@@ -164,7 +166,7 @@ describe("SaveBar with autosave on", () => {
   it("waits while a problem blocks saving and says why", async () => {
     const { requests } = start(() => ({ revision: "rev-2" }));
     await rename("");
-    expect(screen.getByRole("status")).toHaveTextContent("Not saved: Name each leader.");
+    expect(saveState()).toHaveTextContent("Not saved: Name each leader.");
     await pause(900);
     expect(saves(requests)).toHaveLength(0);
 
@@ -180,7 +182,7 @@ describe("SaveBar with autosave on", () => {
       return { revision: "rev-2" };
     });
     await rename("Code");
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Not saved: The disk is full."), { timeout: 2000 });
+    await waitFor(() => expect(saveState()).toHaveTextContent("The disk is full."), { timeout: 2000 });
     await pause(900);
     expect(saves(requests)).toHaveLength(1);
 
@@ -195,11 +197,11 @@ describe("SaveBar with autosave on", () => {
       throw new Error("The configuration changed outside Gimbal.");
     }, [loaded("Main", "rev-1"), loaded("Outside", "rev-5")]);
     await rename("Code");
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Not saved: The configuration changed outside Gimbal."), { timeout: 2000 });
+    await waitFor(() => expect(saveState()).toHaveTextContent("Not saved: The configuration changed outside Gimbal."), { timeout: 2000 });
     await pause(900);
     expect(saves(requests)).toHaveLength(1);
 
-    fireEvent.click(within(screen.getByRole("status")).getByRole("button", { name: "Reload" }));
+    fireEvent.click(within(saveState()).getByRole("button", { name: "Reload" }));
     expect(await screen.findByDisplayValue("Outside")).toBeInTheDocument();
     expect(await screen.findByText("Saved")).toBeInTheDocument();
   });

@@ -1,19 +1,21 @@
 import { useEffect } from "react";
 import { useToast } from "../app/toast";
-import { AUTOSAVE_DELAY_MS, useAutosave, useSaveBlock } from "./useAutosave";
+import { AUTOSAVE_DELAY_MS, useAutosave, useSaveBlock, useStatusShown } from "./useAutosave";
 import { useLeaders } from "./useLeaders";
 
 /**
  * Saves Leader Cuts. With Save changes automatically on, each change saves
  * {@link AUTOSAVE_DELAY_MS} after the last edit, waiting while something
  * blocks it, and the status by the map title says how it went. With it off,
- * the bar slides up while there are edits, says what blocks saving, and
- * offers Reload after an outside edit.
+ * or when autosave is blocked and no status is on screen (such as after
+ * adding a key from Workspaces), the bar slides up while there are edits,
+ * says what blocks saving, and offers Reload after an outside edit.
  */
 export default function SaveBar() {
-  const { config, dirty, saving, changedOutside, error, save, discard, reload } = useLeaders();
+  const { config, dirty, saving, changedOutside, save, discard, reload } = useLeaders();
   const [autosave] = useAutosave();
   const { problem, reason } = useSaveBlock();
+  const statusShown = useStatusShown();
   const toast = useToast();
   const blocked = !!reason;
 
@@ -24,7 +26,7 @@ export default function SaveBar() {
     // `config` restarts the wait on every edit.
   }, [autosave, dirty, saving, blocked, config, save]);
 
-  const show = dirty && !autosave;
+  const show = dirty && (!autosave || (blocked && !statusShown));
   const why = reason ?? "Your Leader Cuts changes are not saved yet.";
   return (
     <div className={`savebar${show ? " show" : ""}`} aria-hidden={!show} role="region" aria-label="Unsaved changes">
