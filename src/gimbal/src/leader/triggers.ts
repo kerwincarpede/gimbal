@@ -1,12 +1,15 @@
 import type { KeyboardEvent } from "react";
-import { keyLabel } from "../app/keys";
+import { HYPER_PARTS, keyLabel } from "../app/keys";
 import { seconds } from "../app/format";
 import type { Platform } from "../runtime/types";
 import type { Profile } from "../workspace/api";
 import { menuProblem } from "./navigation";
 import { DEFAULT_HOLD_MS, type Leader, type MenuItem, type Trigger, type TriggerMode } from "./types";
 
-export const NATIVE_KEYS = /^(Tab|Space|MetaRight|F([1-9]|1[0-2]))$/;
+export const NATIVE_KEYS = /^(Tab|Space|MetaRight|CapsLock|F([1-9]|1[0-2]))$/;
+
+/** The trigger key a leader uses to open on a Caps Lock tap. Mirrors `CAPS_LOCK` in leader/hyper.rs. */
+export const CAPS_LOCK = "CapsLock";
 const MODIFIERS = /^(Shift|Control|Alt|Meta)(Left|Right)$/;
 
 /** The hold slider's range and the fader for hints, in milliseconds. */
@@ -26,12 +29,14 @@ export function recordedKey(event: KeyboardEvent, mode: TriggerMode): string | n
     event.shiftKey && "Shift",
     event.metaKey && "Super",
   ];
+  // Caps Lock as Hyper sends all four: keep the short spelling.
+  if (modifiers.every(Boolean)) return `Hyper+${event.code}`;
   return [...modifiers.filter(Boolean), event.code].join("+");
 }
 
 /** The keys Tap and Hold offer in one click, without recording. */
-export function quickKeys(platform: Platform): string[] {
-  return ["Tab", "Space", "F12", ...(platform === "macos" ? ["MetaRight"] : [])];
+export function quickKeys(platform: Platform, hyper = false): string[] {
+  return ["Tab", "Space", "F12", ...(platform === "macos" ? ["MetaRight"] : []), ...(hyper ? [CAPS_LOCK] : [])];
 }
 
 /** "Tap Right ⌘", "Hold Tab", "⌃⌥Space": how a trigger is pressed. */
@@ -75,7 +80,7 @@ function identity(key: string): string {
     .replace(/\bKey([A-Z])\b|\bDigit([0-9])\b/g, "$1$2")
     .toLowerCase()
     .split("+")
-    .map((part) => aliases[part] ?? part)
+    .flatMap((part) => (part === "hyper" ? HYPER_PARTS.map((mod) => mod.toLowerCase()) : [aliases[part] ?? part]))
     .sort()
     .join("+");
 }
@@ -99,7 +104,10 @@ export function triggerProblem(trigger: Trigger, platform: Platform): string | n
     return `${keyLabel(trigger.key, platform)} is kept for closing and going back in menus.`;
   }
   if (trigger.mode !== "shortcut" && !NATIVE_KEYS.test(trigger.key)) {
-    return "Tap and Hold work with Tab, Space, F1 to F12 and Right ⌘. Choose Shortcut for other keys.";
+    return "Tap and Hold work with Tab, Space, F1 to F12, Right ⌘ and Caps Lock. Choose Shortcut for other keys.";
+  }
+  if (trigger.key === CAPS_LOCK && trigger.mode !== "tap") {
+    return "Caps Lock opens a leader with Tap. Held with another key, it is Hyper.";
   }
   if (trigger.mode === "hold" && (!Number.isInteger(trigger.holdMs) || trigger.holdMs < 1 || trigger.holdMs > 5000)) {
     return "Set how long to hold between 0.1 s and 1 s.";

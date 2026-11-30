@@ -31,13 +31,27 @@ describe("keyName", () => {
   });
 });
 
+describe("Hyper and Caps Lock", () => {
+  it("writes four modifiers as Hyper on a Mac and spells Hyper out elsewhere", () => {
+    expect(keyLabel("Hyper+KeyK", "macos")).toBe("✦K");
+    expect(keyLabel("Control+Alt+Shift+Meta+KeyK", "macos")).toBe("✦K");
+    expect(keyLabel("Hyper+KeyA", "linux")).toBe("Ctrl+Alt+Shift+Super+A");
+    expect(keyLabel("Hyper+KeyA", "windows")).toBe("Ctrl+Alt+Shift+Win+A");
+  });
+
+  it("names Caps Lock", () => {
+    expect(keyName("CapsLock", "macos")).toBe("⇪ Caps Lock");
+    expect(keyName("CapsLock", "windows")).toBe("Caps Lock");
+  });
+});
+
 describe("keyLabel", () => {
   it("says there is no key when none was recorded", () => {
     expect(keyLabel("", "macos")).toBe("No key");
   });
 
   it("writes modifiers as symbols with no separator on macOS", () => {
-    expect(keyLabel("Control+Alt+Shift+Meta+KeyK", "macos")).toBe("⌃⌥⇧⌘K");
+    expect(keyLabel("Control+Alt+Meta+KeyK", "macos")).toBe("⌃⌥⌘K");
     expect(keyLabel("Cmd+Option+Space", "macos")).toBe("⌘⌥Space");
   });
 
@@ -48,7 +62,7 @@ describe("keyLabel", () => {
   });
 
   it("keeps an unknown modifier and names a lone key", () => {
-    expect(keyLabel("Hyper+KeyA", "linux")).toBe("Hyper+A");
+    expect(keyLabel("Banana+KeyA", "linux")).toBe("Banana+A");
     expect(keyLabel("MetaRight", "macos")).toBe("Right ⌘");
     expect(keyLabel("+", "linux")).toBe("");
   });

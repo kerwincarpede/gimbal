@@ -57,6 +57,17 @@ export interface Activation {
 /** Mirrors `PortalStatus` in src-tauri/src/leader/portal.rs. */
 export type PortalStatus = { state: "notUsed" } | { state: "pending" } | { state: "bound" } | { state: "unavailable"; reason: string };
 
+/** Caps Lock as Hyper on this computer. Mirrors `HyperStatus` in src-tauri/src/leader/hyper.rs. */
+export interface HyperStatus {
+  /** Only macOS can remap Caps Lock. */
+  supported: boolean;
+  /** Turned on for this computer. */
+  enabled: boolean;
+  /** Caps Lock is remapped and works as Hyper right now. */
+  active: boolean;
+  error: string | null;
+}
+
 /** Mirrors `LeaderStatus` in src-tauri/src/leader/mod.rs. */
 export interface LeaderStatus {
   defaultTrigger?: { key: string; mode: TriggerMode; holdMs: number } | null;
@@ -65,6 +76,8 @@ export interface LeaderStatus {
   nativeInput: boolean;
   nativeError?: string | null;
   portal: PortalStatus;
+  /** Missing from older backends and test doubles: treated as unsupported. */
+  hyper?: HyperStatus;
 }
 
 let counter = 0;

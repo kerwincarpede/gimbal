@@ -26,11 +26,12 @@ A leader's settings open in a dialogue from **Add leader**, a row's **Edit** con
 
 - **Leader name**. A leader needs one before you can add it.
 - **The key:** click the large keycap (or **Change key**) and press the key you want; `Esc` stops recording without changing it or closing the dialogue. While recording, `Tab` is recorded like any other key; otherwise it moves between controls as usual. Recording pauses every leader until you finish, and closing the dialogue ends it.
-- **Or choose a key:** for Tap and Hold, `Tab`, `Space`, `F12` and, on macOS, `Right ⌘` in one click.
+- **Or choose a key:** for Tap and Hold, `Tab`, `Space`, `F12` and, on macOS, `Right ⌘` in one click, plus `⇪ Caps Lock` for Tap once **Caps Lock as Hyper** is on.
 - **How it opens:**
   - **Tap:** press and release the key on its own. Used with other keys, it types as normal. Works with `Tab`, `Space`, `F1`–`F12`, and `Right ⌘` on macOS.
   - **Hold:** hold the key to open the menu. A short press still types it. **Hold for** sets how long, from 0.1 s to 1 s (0.3 s at first).
-  - **Shortcut:** a key combination, such as `Ctrl+Alt+Space`. Works on every desktop, including Wayland.
+  - **Shortcut:** a key combination, such as `Ctrl+Alt+Space`. Works on every desktop, including Wayland. With **Caps Lock as Hyper** on, hold `Caps Lock` and press a key to record a Hyper shortcut, written `✦K`.
+- **Caps Lock as Hyper on this Mac** (macOS only); see [Caps Lock as Hyper](#caps-lock-as-hyper).
 - **Try it** opens the overlay for this leader, once it is saved as you see it.
 - **Key hints in this menu:** **After a pause** (with **Show after**, 0.5 s to 5 s, 2 s at first), **Always** or **Never**.
 - **Remove leader** asks you to confirm. Your only leader can't be removed.
@@ -76,7 +77,7 @@ When a leader fires, the overlay opens at once. Its header names the leader and 
 
 | Platform | Tap and Hold | When they aren't available |
 | --- | --- | --- |
-| macOS | `Right ⌘`, `Tab`, `Space` and `F1`–`F12`, through a Quartz event tap. Allow Gimbal in **Accessibility** and **Input Monitoring**; **Settings → Permissions** opens them. | Choose **Shortcut**. |
+| macOS | `Right ⌘`, `Tab`, `Space`, `F1`–`F12` and, with [Caps Lock as Hyper](#caps-lock-as-hyper), a tap of `Caps Lock`, through a Quartz event tap. Allow Gimbal in **Accessibility** and **Input Monitoring**; **Settings → Permissions** opens them. | Choose **Shortcut**. |
 | Windows | `Tab`, `Space` and `F1`–`F12`, through a low-level keyboard hook. Administrator windows may ignore keys Gimbal passes back. | Choose **Shortcut**. |
 | Linux (X11) | `Tab`, `Space` and `F1`–`F12`, through passive root-window grabs (needs the XTest extension and XKB detectable auto-repeat). | If another desktop binding already claims the key, Gimbal reports the conflict; pick another key or choose **Shortcut**. |
 | Linux (Wayland) | Not available: Wayland doesn't let apps watch for a tapped or held key, so **Tap** and **Hold** are disabled. | Shortcuts are registered through the desktop's GlobalShortcuts portal; approve them in your desktop's prompt and manage them in its keyboard settings. Without a portal, add a desktop shortcut that runs `gimbal --leader` to open your first leader. |
@@ -86,6 +87,25 @@ On macOS a new configuration starts with one leader, **Main**, on a tap of `Righ
 A **Tap** or **Hold** leader imported onto a desktop that can't capture it is kept as it is, and its settings say to choose **Shortcut** there.
 
 On X11, the core keyboard stream marks events sent with SendEvent but can't identify outside XTest events as synthetic, so desktop automation that uses XTest can activate a leader.
+
+### Caps Lock as Hyper
+
+On macOS Gimbal can take over `Caps Lock`, as Raycast's Hyper Key does. It is off until you turn on **Caps Lock as Hyper on this Mac** in a leader's settings. The choice belongs to this Mac: it is kept in Gimbal's app data folder, not in the configuration, so importing or syncing a configuration never turns it on.
+
+While it is on and Gimbal is running:
+
+- Tap `Caps Lock` on its own to open the leader set to **Tap** `⇪ Caps Lock` (choose it under **Or choose a key**, or **Open this leader with Caps Lock**).
+- Hold `Caps Lock` and press another key to press that key with `⌃⌥⇧⌘` (Hyper) in any app. Releasing `Caps Lock` after a chord opens nothing.
+- A leader's shortcut can be a Hyper shortcut, such as `✦K`. Gimbal treats `Hyper+K` and `Control+Alt+Shift+Super+K` as the same shortcut when it checks for clashes.
+- `Caps Lock` no longer turns capitals on.
+
+How it works: Gimbal remaps `Caps Lock` to `F18` with macOS's `hidutil`, then its event tap turns `F18` into Hyper. Keys other apps send are never treated as Hyper. The remap needs **Accessibility** and **Input Monitoring**; until Gimbal has both, `Caps Lock` stays as it is and the setting says so.
+
+If Raycast's Hyper Key is on, turn it off in Raycast's settings first. Gimbal doesn't change Raycast's settings.
+
+To undo it, turn **Caps Lock as Hyper on this Mac** off, or quit Gimbal: `Caps Lock` toggles capitals again straight away. If Gimbal stops without quitting, it gives `Caps Lock` back the next time it starts, and restarting the Mac always clears the remap. Turning it on replaces any other `hidutil` key remapping, and turning it off clears them.
+
+A **Caps Lock** leader imported onto Windows or Linux is kept, and does nothing there.
 
 ### Hold behaviour and safety
 

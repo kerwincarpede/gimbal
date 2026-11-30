@@ -10,12 +10,22 @@ use core_graphics::event::{
 };
 use tauri_plugin_global_shortcut::Code;
 
-use super::{Decision, Driver, InputGate, KeyEvent};
+use super::{Decision, Driver, HyperGate, HyperResponse, InputGate, KeyEvent};
 
 const REPLAY_TAG: i64 = 0x4749_4d42;
 const LEFT_COMMAND_FLAG: u64 = 0x08;
 const RIGHT_COMMAND_FLAG: u64 = 0x10;
 const HID_SYSTEM_STATE: i32 = 1;
+/// The key `hidutil` remaps Caps Lock to while Caps Lock is Hyper.
+const HYPER_KEY: u16 = KeyCode::F18;
+
+/// Control, Option, Shift and Command: what Hyper adds to a chorded key.
+fn hyper_flags() -> CGEventFlags {
+    CGEventFlags::CGEventFlagControl
+        | CGEventFlags::CGEventFlagAlternate
+        | CGEventFlags::CGEventFlagShift
+        | CGEventFlags::CGEventFlagCommand
+}
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -107,6 +117,9 @@ fn replay(proxy: CGEventTapProxy, event: &CGEvent) {
 fn run(driver: &Driver) {
     // Both closures run on this thread. No Quartz event crosses threads.
     let gate = RefCell::new(InputGate::default());
+    // A new tap starts with no Hyper hold, so a hold lost with the old tap
+    // ends here: its release opens nothing and no modifiers linger.
+    let hyper = RefCell::new(HyperGate::default());
     let deferred = RefCell::new(None::<CGEvent>);
     let disabled = Cell::new(false);
     let _ = CGEventTap::with_enabled(
@@ -143,6 +156,21 @@ fn run(driver: &Driver) {
                 return CallbackResult::Keep;
             }
             let repeat = event.get_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT) != 0;
+            // Synthetic and replayed input returned above, so only physical
+            // keys can start or extend a Hyper chord.
+            if !matches!(event_type, CGEventType::FlagsChanged) {
+                let (hyper_response, generation) =
+                    driver.hyper_event(&mut hyper.borrow_mut(), key == HYPER_KEY, down, repeat);
+                match hyper_response {
+                    HyperResponse::Pass => {}
+                    HyperResponse::Consume { open } => {
+                        driver.open(open, generation);
+                        return CallbackResult::Drop;
+                    }
+                    HyperResponse::Chord => event.set_flags(flags | hyper_flags()),
+                }
+            }
+            let flags = event.get_flags();
             if down && !repeat {
                 let current = u32::from(key);
                 gate.borrow_mut()
@@ -209,5 +237,8 @@ mod tests {
         assert!(modified(KeyCode::RIGHT_COMMAND, right_cmd | left_cmd));
         assert!(modified(KeyCode::TAB, CGEventFlags::CGEventFlagShift));
         assert!(!modified(KeyCode::TAB, CGEventFlags::empty()));
+        // A chorded key carries every Hyper modifier, so it never opens a leader.
+        assert!(modified(KeyCode::TAB, hyper_flags()));
+        assert_eq!(code(HYPER_KEY), None);
     }
 }

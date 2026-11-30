@@ -20,9 +20,26 @@ pub fn suggestions() -> Vec<&'static str> {
 }
 
 /// Parses a shortcut as the editor records it, such as `Control+Alt+Space`.
+/// `Hyper` stands for all four modifiers, as Caps Lock sends them on macOS,
+/// so `Hyper+KeyK` and `Control+Alt+Shift+Super+KeyK` are the same shortcut.
 pub fn parse(text: &str) -> Result<Shortcut, String> {
-    text.parse::<Shortcut>()
+    expand_hyper(text)
+        .parse::<Shortcut>()
         .map_err(|_| format!("\"{text}\" is not a shortcut Gimbal can register."))
+}
+
+/// Spells `Hyper` out as Control, Alt, Shift and Super.
+pub fn expand_hyper(text: &str) -> String {
+    text.split('+')
+        .map(|part| {
+            if part.eq_ignore_ascii_case("hyper") {
+                "Control+Alt+Shift+Super"
+            } else {
+                part
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("+")
 }
 
 pub(super) fn bindings(
@@ -94,6 +111,19 @@ mod tests {
         assert_eq!(
             parse("Control+Alt+KeyK").unwrap().id(),
             parse("Option+Ctrl+K").unwrap().id()
+        );
+    }
+
+    #[test]
+    fn hyper_is_all_four_modifiers() {
+        assert_eq!(expand_hyper("Hyper+KeyK"), "Control+Alt+Shift+Super+KeyK");
+        assert_eq!(
+            parse("Hyper+KeyK").unwrap().id(),
+            parse("Control+Alt+Shift+Super+KeyK").unwrap().id()
+        );
+        assert_ne!(
+            parse("Hyper+KeyK").unwrap().id(),
+            parse("Control+Alt+Shift+KeyK").unwrap().id()
         );
     }
 
