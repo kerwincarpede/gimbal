@@ -237,6 +237,7 @@ fn begin_activate(
             let displays = desktop.displays()?;
             Ok((desktop, displays))
         });
+        let _placement = crate::manager::reserve_recipe();
         let mut requested_apps = Vec::new();
         let check = || {
             if ACTIVATIONS.cancelling() {
@@ -309,6 +310,7 @@ async fn begin_restore(
         if !ready {
             return;
         }
+        let _placement = crate::manager::reserve_recipe();
         announce(&app);
         (hooks.started)();
         let check = || {
@@ -452,6 +454,22 @@ async fn blocking<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|error| error.to_string())?
+}
+
+#[cfg(unix)]
+pub(crate) fn manager_observation(app: &AppHandle) -> crate::manager::Observation {
+    let info = layout::inspect(app);
+    #[cfg(target_os = "macos")]
+    let (focused, conflict) = layout::manager_apps();
+    #[cfg(not(target_os = "macos"))]
+    let (focused, conflict) = (None, None);
+    crate::manager::Observation {
+        supported: cfg!(target_os = "macos"),
+        permission: info.unavailable.is_none(),
+        focused,
+        conflict,
+        displays: serde_json::to_value(info.displays).unwrap_or_default(),
+    }
 }
 
 #[cfg(test)]

@@ -19,7 +19,7 @@ mod windows;
 mod x11;
 
 #[cfg(target_os = "macos")]
-pub(super) use macos::Desktop;
+pub(super) use macos::{Desktop, manager_apps};
 #[cfg(target_os = "windows")]
 pub(super) use windows::Desktop;
 #[cfg(target_os = "linux")]

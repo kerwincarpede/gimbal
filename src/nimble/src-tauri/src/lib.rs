@@ -4,6 +4,7 @@ use tauri::Manager;
 pub mod appearance;
 pub mod background;
 pub mod leader;
+pub mod manager;
 pub mod runtime;
 mod update;
 pub mod workspace;
@@ -66,6 +67,7 @@ pub fn run() {
             ));
             appearance::start(app.handle());
             runtime::start_watch(app.handle());
+            manager::start(app.handle().clone());
             background::start(app.handle());
             leader::start(app.handle());
             let args: Vec<String> = std::env::args().collect();

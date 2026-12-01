@@ -425,6 +425,35 @@ impl WindowAccess for Desktop {
     }
 }
 
+/// Read the frontmost bundle and the competing managers for this login.
+pub(in crate::workspace) fn manager_apps() -> (Option<String>, Option<String>) {
+    autoreleasepool(|_| {
+        let workspace = NSWorkspace::sharedWorkspace();
+        let focused = workspace
+            .frontmostApplication()
+            .and_then(|app| app.bundleIdentifier())
+            .map(|id| id.to_string());
+        let aerospace = workspace.runningApplications().iter().any(|app| {
+            app.bundleIdentifier()
+                .is_some_and(|id| id.to_string() == "bobko.aerospace")
+        });
+        let conflict = if aerospace {
+            Some("AeroSpace".into())
+        } else {
+            let uid = unsafe { libc::geteuid() }.to_string();
+            match std::process::Command::new("/usr/bin/pgrep")
+                .args(["-u", &uid, "-x", "yabai"])
+                .output()
+            {
+                Ok(result) if result.status.success() => Some("yabai".into()),
+                Ok(result) if result.status.code() == Some(1) => None,
+                _ => Some("Cannot determine whether yabai is running".into()),
+            }
+        };
+        (focused, conflict)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

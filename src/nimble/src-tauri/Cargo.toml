@@ -97,6 +97,9 @@ futures-util = "0.3"
 # Desktop-entry metadata and local session-bus ownership.
 gio = "0.22"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tempfile = "3"
 
