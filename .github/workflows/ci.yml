@@ -290,8 +290,30 @@ jobs:
         working-directory: src/nimble
         run: npm run tauri -- build --no-bundle ${{ runner.os == 'macOS' && '--target aarch64-apple-darwin' || '' }}
 
+      # Bundling downloads its tools (WiX and NSIS, the GStreamer plugin,
+      # linuxdeploy) from GitHub releases, which now and then answer with a
+      # bad file ("hash mismatch of downloaded file", "failed to run
+      # linuxdeploy"). Bundling fails before anything is uploaded, so the
+      # second attempt rebuilds from the compiled app and tries the
+      # downloads again.
       - name: Build installers
+        id: build-installers
         if: needs.build-route.outputs.package == 'true'
+        continue-on-error: true
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || steps.macos-signing.outputs.identity || '-' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: src/nimble
+          releaseId: ${{ inputs.release_id }}
+          includeUpdaterJson: false
+          args: ${{ runner.os == 'macOS' && '--target aarch64-apple-darwin' || '' }}
+
+      - name: Build installers (second attempt)
+        if: steps.build-installers.outcome == 'failure'
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ github.token }}
