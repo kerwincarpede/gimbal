@@ -47,9 +47,13 @@ function defaultLabel(kind: Kind): string {
   return kind === "menu" ? "New menu" : KINDS.find((k) => k.kind === kind)!.does;
 }
 
-/** Missing ownership is a legacy item. Consult the old default only in edit handlers. */
-export function followsTarget(item: MenuItem, platform: Platform): boolean {
-  return item.autoLabel ?? (labelOf(item) === defaultLabel(kindOf(item, platform)));
+/** Every default label an older version could have left on an item of any kind. */
+const GENERIC_LABELS = new Set([...KINDS.map((k) => k.does), defaultLabel("menu")]);
+
+/** Whether an edit may rename `item`. A blank label follows; missing ownership is a legacy item, which follows only with a generic default. Consult it only in edit handlers. */
+export function followsTarget(item: MenuItem): boolean {
+  const label = labelOf(item);
+  return !label.trim() || (item.autoLabel ?? GENERIC_LABELS.has(label));
 }
 
 export function namedItem(item: MenuItem, label: string, autoLabel: boolean): MenuItem {
@@ -80,7 +84,7 @@ export function newItem(kind: Kind, key: string, platform: Platform, label?: str
 /** Change kind without dropping an explicit name or another computer's target. */
 export function convertItem(item: MenuItem, kind: Kind, platform: Platform, workspaceName?: string): MenuItem {
   if (kindOf(item, platform) === kind) return item;
-  const auto = followsTarget(item, platform);
+  const auto = followsTarget(item);
   if (item.type === "workspace" && (kind === "launch" || kind === "rearrange")) {
     const mode = kind === "rearrange" ? "restore" : "activate";
     return { ...item, mode, autoLabel: auto, label: auto ? workspaceLabel(mode, workspaceName) : item.label };

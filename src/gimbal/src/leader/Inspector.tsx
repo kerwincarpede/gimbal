@@ -335,7 +335,7 @@ export function ItemSettings({ item, path, leader, siblings, profiles, onChange,
       {message && <p className="msg bad" role="alert">{message}</p>}
       <div className="field">
         <label htmlFor={`${ids}-label`}>Label</label>
-        <input id={`${ids}-label`} type="text" value={labelOf(item)} autoComplete="off" aria-invalid={!labelOf(item).trim()} onChange={(e) => onChange(namedItem(item, e.target.value, false))} />
+        <input id={`${ids}-label`} type="text" value={labelOf(item)} autoComplete="off" aria-invalid={!labelOf(item).trim()} onChange={(e) => onChange(namedItem(item, e.target.value, !e.target.value.trim()))} />
       </div>
       <div className="field">
         <label htmlFor={`${ids}-does`}>Does</label>
@@ -348,7 +348,7 @@ export function ItemSettings({ item, path, leader, siblings, profiles, onChange,
           <TargetFields target={item.action.targets[platform]} platform={platform} here typeChoice={false} onChange={(target, pickedName) => {
             const next = { ...item, action: { ...item.action, targets: { ...item.action.targets, [platform]: target } } };
             const known = target.type === "app" ? apps?.find((entry) => sameAppIdentity(entry.app, target.app))?.name : undefined;
-            onChange(followsTarget(item, platform) ? namedItem(next, targetLabel(target, pickedName ?? known), true) : { ...next, autoLabel: false });
+            onChange(followsTarget(item) ? namedItem(next, targetLabel(target, pickedName ?? known), true) : { ...next, autoLabel: false });
           }} />
           <OtherComputers targets={item.action.targets} platform={platform} onChange={(p, target) => onChange({ ...item, action: { ...item.action, targets: { ...item.action.targets, [p]: target } } })} />
         </>
@@ -358,7 +358,7 @@ export function ItemSettings({ item, path, leader, siblings, profiles, onChange,
           <label htmlFor={`${ids}-ws`}>Workspace</label>
           <select id={`${ids}-ws`} value={profiles.some(({ id }) => id === item.profileId) ? item.profileId : ""} onChange={(e) => {
             const profile = profiles.find(({ id }) => id === e.target.value);
-            const autoLabel = followsTarget(item, platform);
+            const autoLabel = followsTarget(item);
             onChange({ ...item, profileId: e.target.value, autoLabel, label: autoLabel ? workspaceLabel(item.mode, profile?.name) : item.label });
           }}>
             <option value="">{item.profileId ? "Missing workspace" : "Choose a workspace…"}</option>

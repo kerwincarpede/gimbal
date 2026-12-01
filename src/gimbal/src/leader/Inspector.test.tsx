@@ -483,6 +483,8 @@ describe("ItemSettings", () => {
   it.each([
     [undefined, "Open website", "next.example", true],
     [undefined, "My site", "My site", false],
+    [undefined, "Open app", "next.example", true],
+    [undefined, "New menu", "next.example", true],
     [false, "Open website", "Open website", false],
     [true, "prior.example", "next.example", true],
   ] as const)("preserves ownership %s of %s across reload until a local edit", (autoLabel, label, expected, follows) => {
@@ -616,6 +618,27 @@ describe("ItemSettings", () => {
     );
     fireEvent.change(screen.getByLabelText("Does"), { target: { value: "rearrange" } });
     expect(onChange).toHaveBeenLastCalledWith({ ...custom, mode: "restore" });
+  });
+
+  it("hands a cleared label back to automatic naming", () => {
+    const { onChange, rerender } = showItem({ item: { ...slack, autoLabel: false } });
+    fireEvent.change(screen.getByLabelText("Label"), { target: { value: " " } });
+    const cleared = onChange.mock.lastCall?.[0] as MenuItem;
+    expect(cleared).toMatchObject({ autoLabel: true, action: { label: " " } });
+    const show = (item: MenuItem) =>
+      rerender(
+        <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+          <ItemSettings item={item} path={["a"]} leader={owner} siblings={owner.items} profiles={profiles} onChange={onChange} onDelete={() => {}} onOpen={() => {}} />
+        </HostContext.Provider>,
+      );
+    show(cleared);
+    fireEvent.change(screen.getByLabelText("Address on Linux (this computer)"), { target: { value: "https://chat.example/x" } });
+    expect(onChange.mock.lastCall?.[0]).toMatchObject({ autoLabel: true, action: { label: "chat.example" } });
+
+    // A blank label saved as the user's own still follows the next pick.
+    show({ ...desk, autoLabel: false, label: "" });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "write" } });
+    expect(onChange).toHaveBeenLastCalledWith({ ...desk, autoLabel: true, profileId: "write", label: "Launch Writing" });
   });
 
   it("chooses a workspace and names the item after it", () => {
