@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import FileText from "../app/FileText";
 import Dialog from "../app/Dialog";
 import NimbleLogo from "../app/NimbleLogo";
@@ -69,9 +69,13 @@ export default function FirstRun({ existing, onDone }: Props) {
     return () => window.removeEventListener("focus", check);
   }, []);
 
+  // Move focus before paint so the button can receive keys as soon as it shows Listening.
+  useLayoutEffect(() => {
+    if (listening) cap.current?.focus();
+  }, [listening]);
+
   useEffect(() => {
     if (!listening) return;
-    cap.current?.focus();
     return () => void request({ kind: "recordTrigger", enabled: false }).catch(() => {});
   }, [listening]);
 
