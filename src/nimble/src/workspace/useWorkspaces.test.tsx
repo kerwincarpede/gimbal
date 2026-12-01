@@ -172,6 +172,25 @@ describe("useWorkspaceStore", () => {
     expect(result.current.snapshot?.revision).toBe("rev-4");
   });
 
+  it("ends a save refused over a broken file once a reload finds it readable again", async () => {
+    let current: WorkspaceSnapshot = { ...snapshot([profile("desk", "Desk")], "rev-1"), recoveredFrom: "workspaces.toml has a mistake." };
+    const { result } = await loadedStore({
+      load: () => current,
+      save: () => {
+        throw new Error("workspaces.toml has a mistake. Nimble saves nothing to it until then.");
+      },
+    });
+    act(() => result.current.change(rename("Mine")));
+    await waitFor(() => expect(result.current.save.state).toBe("failed"));
+    // A reload that still finds it broken keeps the refusal.
+    await act(() => emit(CONFIG_CHANGED_EVENT, { revision: "rev-1b" }));
+    expect(result.current.save.state).toBe("failed");
+    current = snapshot([profile("desk", "Desk")], "rev-2");
+    await act(() => emit(CONFIG_CHANGED_EVENT, { revision: "rev-2" }));
+    await waitFor(() => expect(result.current.save).toEqual({ state: "saved" }));
+    expect(result.current.snapshot?.recoveredFrom).toBeNull();
+  });
+
   it("keeps the edit on screen when a save fails and the file cannot be read", async () => {
     let loads = 0;
     const { result } = await loadedStore({

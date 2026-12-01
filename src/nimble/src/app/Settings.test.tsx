@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { LeadersContext, type Leaders } from "../leader/useLeaders";
+import { WorkspacesContext, type SaveState } from "../workspace/useWorkspaces";
 import type { LeaderConfig, LeaderStatus, PortalStatus } from "../leader/types";
 import { CONFIG_CHANGED_EVENT, type RuntimeRequest } from "../runtime/api";
 import type { ConfigSnapshot, Permissions, Platform } from "../runtime/types";
@@ -118,6 +119,7 @@ interface Render {
   value?: Leaders;
   updates?: Partial<Updates>;
   textSize?: Partial<TextSize>;
+  workspaceSave?: SaveState;
 }
 
 function textSizeValue(overrides: Partial<TextSize> = {}): TextSize {
@@ -148,16 +150,18 @@ function Harness({ start, onClose, updates, textSize }: { start: SettingsSection
   return <Settings section={section} onSection={setSection} onClose={onClose} updates={updates} textSize={textSize} />;
 }
 
-function settings({ section = "general", platform = "linux", wayland = false, value = leaders(SAVED), updates: overrides, textSize: sizeOverrides }: Render = {}) {
+function settings({ section = "general", platform = "linux", wayland = false, value = leaders(SAVED), updates: overrides, textSize: sizeOverrides, workspaceSave = { state: "saved" } }: Render = {}) {
   const updates = updatesValue(overrides);
   const textSize = textSizeValue(sizeOverrides);
   const onClose = vi.fn();
   render(
     <HostContext.Provider value={{ platform, wayland }}>
       <LeadersContext.Provider value={value}>
-        <ToastProvider>
-          <Harness start={section} onClose={onClose} updates={updates} textSize={textSize} />
-        </ToastProvider>
+        <WorkspacesContext.Provider value={{ snapshot: null, profiles: [], error: null, save: workspaceSave, change: () => {}, reload: async () => null }}>
+          <ToastProvider>
+            <Harness start={section} onClose={onClose} updates={updates} textSize={textSize} />
+          </ToastProvider>
+        </WorkspacesContext.Provider>
       </LeadersContext.Provider>
     </HostContext.Provider>,
   );
@@ -389,6 +393,18 @@ describe("Settings", () => {
       expect(await screen.findByText("Computer renamed")).toBeInTheDocument();
       expect(requests(calls, "renameComputer")).toEqual([{ kind: "renameComputer", name: "Work laptop " }]);
       expect(input).toHaveValue("Work laptop");
+    });
+
+    it("keeps the files and imports usable while a workspace save is refused, but not while one is pending", async () => {
+      backend();
+      settings({ section: "configuration", workspaceSave: { state: "failed", message: "workspaces.toml has a mistake." } });
+      expect(await screen.findByRole("button", { name: "Edit workspaces.toml as code" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Open workspaces.toml in editor" })).toBeEnabled();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Import…" })).toBeEnabled());
+      cleanup();
+      backend();
+      settings({ section: "configuration", workspaceSave: { state: "saving" } });
+      expect(await screen.findByRole("button", { name: "Edit workspaces.toml as code" })).toBeDisabled();
     });
 
     it("imports on the revision after a change, such as an Edit as code save", async () => {

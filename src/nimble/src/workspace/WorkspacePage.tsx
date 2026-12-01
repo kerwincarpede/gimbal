@@ -16,7 +16,7 @@ import Plate from "./Plate";
 import { duplicateProfile, metaLine, plural } from "./profile";
 import { settledCount } from "./run";
 import { useActivation } from "./useActivation";
-import { useWorkspaces } from "./useWorkspaces";
+import { useWorkspaces, workspacesSettled } from "./useWorkspaces";
 import CodeEditor from "../runtime/CodeEditor";
 import FileText from "../app/FileText";
 import "./workspace.css";
@@ -149,7 +149,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
         <div className="lp-head">
           <h1>Workspaces</h1>
           <div className="row">
-            <button type="button" className="btn sm" disabled={save.state !== "saved"} title={save.state !== "saved" ? "Wait for your changes to save first" : undefined} onClick={() => setAsCode(true)}>Edit as code</button>
+            <button type="button" className="btn sm" disabled={!workspacesSettled(save)} title={!workspacesSettled(save) ? "Wait for your changes to save first" : undefined} onClick={() => setAsCode(true)}>Edit as code</button>
             <button type="button" className="btn signal sm" onClick={() => setCreating("start")}><Icon name="plus" />New</button>
           </div>
         </div>

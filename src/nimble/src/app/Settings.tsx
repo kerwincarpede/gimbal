@@ -4,7 +4,7 @@ import { CONFIG_CHANGED_EVENT, runtime } from "../runtime/api";
 import type { BackgroundStatus, ConfigFile, PermissionName, Permissions } from "../runtime/types";
 import MenuSettingsSection from "../leader/MenuSettingsSection";
 import { useLeaders } from "../leader/useLeaders";
-import { useWorkspaces } from "../workspace/useWorkspaces";
+import { useWorkspaces, workspacesSettled } from "../workspace/useWorkspaces";
 import { appInfo } from "./api";
 import { Segmented, Switch } from "./controls";
 import Dialog from "./Dialog";
@@ -391,7 +391,7 @@ function Configuration() {
   const { dirty: leadersDirty } = useLeaders();
   const { save: workspaceSave } = useWorkspaces();
   // Drafts must settle before a file is replaced or edited as code.
-  const dirty = leadersDirty || workspaceSave.state !== "saved";
+  const dirty = leadersDirty || !workspacesSettled(workspaceSave);
   const toast = useToast();
   const [folder, setFolder] = useState<string | null>(null);
   const [revision, setRevision] = useState<string | null>(null);

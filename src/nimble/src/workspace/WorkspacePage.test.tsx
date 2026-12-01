@@ -80,6 +80,8 @@ interface Options {
   activity?: () => ActivityEntry[];
   load?: (count: number) => WorkspaceSnapshot;
   snapshot?: Partial<WorkspaceSnapshot>;
+  /** Refuses every save with this message, as for a broken workspaces.toml. */
+  refuse?: string;
 }
 
 /** A stateful backend: saves become the next load, each with a new revision. */
@@ -95,6 +97,7 @@ function backend(options: Options = {}) {
           loads += 1;
           return options.load ? options.load(loads) : snapshot();
         case "save":
+          if (options.refuse) throw new Error(options.refuse);
           revision += 1;
           config = request.config;
           return snapshot();
@@ -289,6 +292,19 @@ describe("WorkspacePage", () => {
     expect(row("Client work")).toHaveTextContent("Needs fixing");
     expect(within(inspector()).getByRole("alert")).toHaveTextContent("Client work could not be read.");
     expect(screen.getByRole("button", { name: "Launch Client work" })).toBeDisabled();
+  });
+
+  it("keeps Edit as code open when a save is refused because workspaces.toml is broken", async () => {
+    const calls = backend({
+      snapshot: { recoveredFrom: "workspaces.toml has a mistake on line 3, column 1." },
+      refuse: "workspaces.toml has a mistake on line 3, column 1. Fix it in your editor or with Edit as code; Nimble saves nothing to it until then.",
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Client work. Rename" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Workspace name" }), { target: { value: "Client projects" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Workspace name" }), { key: "Enter" });
+    await waitFor(() => expect(requests(calls, "save")).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Edit as code" })).toBeEnabled());
   });
 
   it("renames in place and refuses a name another workspace has", async () => {

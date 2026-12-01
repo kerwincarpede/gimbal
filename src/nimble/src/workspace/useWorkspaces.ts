@@ -36,6 +36,10 @@ export function useWorkspaceStore(): Workspaces {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [save, setSave] = useState<SaveState>({ state: "saved" });
+  const failed = useRef(false);
+  useEffect(() => {
+    failed.current = save.state === "failed";
+  }, [save]);
   const latest = useRef<WorkspaceSnapshot | null>(null);
   const shown = useRef<Profile[]>([]);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -58,10 +62,16 @@ export function useWorkspaceStore(): Workspaces {
       // Edits not saved yet stay on screen. When only another part of the
       // file changed (a Leader Cuts save), they carry on against its revision.
       const clean = shown.current === latest.current?.config.profiles;
-      if (!busy.current && !timer.current && (clean || !latest.current)) adopt(next);
-      else if (latest.current && next.folder === latest.current.folder && JSON.stringify(next.config.profiles) === JSON.stringify(latest.current.config.profiles)) {
+      // A file readable again ends a refused save: with nothing left to
+      // save it is simply saved, and edits still on screen try again.
+      const readable = !next.recoveredFrom;
+      if (!busy.current && !timer.current && (clean || !latest.current)) {
+        adopt(next);
+        if (readable) setSave((current) => (current.state === "failed" ? { state: "saved" } : current));
+      } else if (latest.current && next.folder === latest.current.folder && JSON.stringify(next.config.profiles) === JSON.stringify(latest.current.config.profiles)) {
         latest.current = { ...next, config: latest.current.config };
         setSnapshot(latest.current);
+        if (readable && failed.current) flushAgain.current();
       }
       return next;
     } catch (reason) {
@@ -163,6 +173,15 @@ export const WorkspacesContext = createContext<Workspaces>({
   change: () => {},
   reload: async () => null,
 });
+
+/**
+ * Whether workspace edits have settled, so the file may be edited as code or
+ * replaced. A refused save counts as settled: nothing can save until the
+ * file is fixed, and Edit as code is how to fix it.
+ */
+export function workspacesSettled(save: SaveState): boolean {
+  return save.state === "saved" || save.state === "failed";
+}
 
 /** The window's workspace profiles, shared by every page. */
 export function useWorkspaces(): Workspaces {
