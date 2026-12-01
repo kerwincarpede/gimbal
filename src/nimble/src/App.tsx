@@ -16,6 +16,7 @@ import { setupDismissed } from "./onboarding/dismissed";
 import FirstRun from "./onboarding/FirstRun";
 import { runtime } from "./runtime/api";
 import { workspace } from "./workspace/api";
+import { useLanded } from "./workspace/useLanded";
 import { WorkspacesContext, useWorkspaceStore } from "./workspace/useWorkspaces";
 import WorkspacePage from "./workspace/WorkspacePage";
 
@@ -23,6 +24,7 @@ import WorkspacePage from "./workspace/WorkspacePage";
 function App() {
   const [host, setHost] = useState<Host>({ platform: "macos", wayland: false });
   const workspaces = useWorkspaceStore();
+  const landed = useLanded();
   const leaders = useLeaderStore();
   const [view, setView] = useState<View>("workspaces");
   const [from, setFrom] = useState(0);
@@ -84,7 +86,7 @@ function App() {
           <OpenSettingsContext.Provider value={openSettings}>
           <div className={`app${leaders.dirty ? " dirty" : ""}`}>
             <ToastProvider>
-              <Toolbar view={view} onView={go} onLeader={(leaderId) => showLeader({ leaderId })} onSettings={() => openSettings()} updates={updates} onUpdates={() => openSettings("updates")} />
+              <Toolbar view={view} onView={go} onLeader={(leaderId) => showLeader({ leaderId })} onSettings={() => openSettings()} updates={updates} onUpdates={() => openSettings("updates")} landed={landed} />
               <main className="content">
                 <div key={view} className="view enter" style={{ "--from": `${from}px` } as CSSProperties}>
                   {view === "workspaces" ? <WorkspacePage onShowLeader={showLeader} /> : <LeaderPage key={focusCount} focus={focus} />}

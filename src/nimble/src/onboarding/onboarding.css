@@ -23,10 +23,6 @@
 .ob-card.center { justify-items: center; text-align: center; }
 .ob-card .trig-key { justify-self: center; display: grid; justify-items: center; gap: 12px; padding: 8px 4px; }
 .ob-card .trig-note { margin: 0; font-size: 12.5px; color: var(--ink-3); text-align: center; max-width: 30ch; }
-.ob-mark .mark { animation: markIn 900ms var(--snap); }
-.ob-mark .mark ellipse:first-of-type { transform-origin: 60px 60px; animation: steady 1.4s var(--ease) 300ms; }
-@keyframes markIn { 0% { transform: scale(0.7) rotate(-30deg); opacity: 0; } 60% { opacity: 1; } 100% { transform: none; } }
-@keyframes steady { 0% { transform: rotate(0); } 28% { transform: rotate(18deg); } 58% { transform: rotate(-6deg); } 82% { transform: rotate(2deg); } 100% { transform: rotate(0); } }
 .perm { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .perm b { display: block; }
 .perm small { color: var(--ink-2); font-size: 13px; }

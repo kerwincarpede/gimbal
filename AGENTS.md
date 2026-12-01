@@ -44,6 +44,7 @@ Load only what the task touches.
 | --- | --- |
 | Changing Rust in `src-tauri/` | [docs/standards/rust.md](docs/standards/rust.md) |
 | Changing the frontend in `src/nimble/src/` | [docs/standards/frontend.md](docs/standards/frontend.md) |
+| Designing UI, motion, the mark or the app icon | [docs/standards/design.md](docs/standards/design.md) |
 | Writing UI text, docs or a PR title | [docs/standards/writing.md](docs/standards/writing.md) |
 | Branching, committing or opening a PR | [docs/standards/pull-requests.md](docs/standards/pull-requests.md) |
 | Setting up or running the app | [docs/development.md](docs/development.md) |

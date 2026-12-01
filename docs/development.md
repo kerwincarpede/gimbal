@@ -10,10 +10,10 @@ Nimble is built with Rust and [Tauri 2](https://tauri.app/), with a React + Type
 | `src/nimble/` | The Tauri project |
 | `src/nimble/src/` | Frontend: React + TypeScript + Vite. `app/` holds what the window shares, such as the typed commands in `api.ts` |
 | `src/nimble/src-tauri/` | Backend: Rust |
-| `src/nimble/src-tauri/icons/` | App icons, generated from `icons/source/app-icon.svg` (see the README there) |
+| `src/nimble/src-tauri/icons/` | App icons, generated from the SVGs in `icons/source/` (see the README there) |
 | `src/nimble-docs/` | The docs site: [Starlight](https://starlight.astro.build/), published at <https://kerwincarpede.github.io/nimble/>, with the one-line installer in `public/install.sh` |
 | `AGENTS.md` | The rules every change follows, and which standard to read for which task |
-| `docs/standards/` | The Rust, frontend, writing and PR standards |
+| `docs/standards/` | The Rust, frontend, design, writing and PR standards |
 
 ## Prerequisites
 

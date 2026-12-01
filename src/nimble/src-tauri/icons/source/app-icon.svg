@@ -1,24 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <title>Nimble</title>
   <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1b3a4b"/>
-      <stop offset="1" stop-color="#0e1b24"/>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#6c80f5"/>
+      <stop offset="1" stop-color="#3b4fcb"/>
     </linearGradient>
   </defs>
-  <!-- The tile -->
+  <!-- The tile, in the accent -->
   <rect x="24" y="24" width="976" height="976" rx="216" fill="url(#tile)"/>
-  <!-- Outer ring, fixed -->
-  <circle cx="512" cy="512" r="360" fill="none" stroke="#e8f1f2" stroke-width="52"/>
-  <!-- Middle ring, turning about the vertical axis -->
-  <ellipse cx="512" cy="512" rx="150" ry="284" fill="none" stroke="#5cc8d7" stroke-width="44"/>
-  <!-- Inner ring, turning about the horizontal axis -->
-  <ellipse cx="512" cy="512" rx="208" ry="88" fill="none" stroke="#f2b84b" stroke-width="40"/>
-  <!-- Pivots where each ring is held by the one around it -->
-  <circle cx="512" cy="152" r="34" fill="#e8f1f2"/>
-  <circle cx="512" cy="872" r="34" fill="#e8f1f2"/>
-  <circle cx="304" cy="512" r="26" fill="#5cc8d7"/>
-  <circle cx="720" cy="512" r="26" fill="#5cc8d7"/>
-  <!-- The centre, held steady -->
-  <circle cx="512" cy="512" r="46" fill="#f2b84b"/>
+  <!-- The mark, drawn on a 120 grid as in src/app/NimbleMark.tsx -->
+  <g transform="translate(162 168) scale(5.8333)">
+  <!-- Its slot, dashed: where it is about to land -->
+    <rect x="65.5" y="17.5" width="39" height="37" rx="10" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="2.4" stroke-dasharray="5.5 4.5"/>
+    <!-- The main window -->
+    <rect x="14" y="16" width="42" height="88" rx="11" fill="#ffffff"/>
+    <circle cx="24" cy="26" r="2.6" fill="#3f55d2" fill-opacity="0.55"/>
+    <circle cx="32" cy="26" r="2.6" fill="#3f55d2" fill-opacity="0.55"/>
+    <!-- A second window, settled -->
+    <rect x="64" y="64" width="42" height="40" rx="11" fill="#ffffff" fill-opacity="0.5"/>
+    <!-- The stray tile, tilted just above its slot -->
+    <rect x="64" y="16" width="42" height="40" rx="11" fill="#f6b032" transform="translate(6 -7) rotate(-13 85 36)"/>
+  </g>
 </svg>

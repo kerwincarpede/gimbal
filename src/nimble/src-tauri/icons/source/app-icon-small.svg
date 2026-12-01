@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Nimble</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#6c80f5"/>
+      <stop offset="1" stop-color="#3b4fcb"/>
+    </linearGradient>
+  </defs>
+  <!-- The tile, in the accent -->
+  <rect x="24" y="24" width="976" height="976" rx="216" fill="url(#tile)"/>
+  <!-- The mark, drawn on a 120 grid as in src/app/NimbleMark.tsx -->
+  <g transform="translate(162 168) scale(5.8333)">
+    <!-- The main window -->
+    <rect x="14" y="16" width="42" height="88" rx="11" fill="#ffffff"/>
+    <!-- A second window, settled -->
+    <rect x="64" y="64" width="42" height="40" rx="11" fill="#ffffff" fill-opacity="0.5"/>
+    <!-- The stray tile, tilted just above its slot -->
+    <rect x="64" y="16" width="42" height="40" rx="11" fill="#f6b032" transform="translate(6 -7) rotate(-13 85 36)"/>
+  </g>
+</svg>

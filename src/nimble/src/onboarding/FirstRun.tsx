@@ -174,7 +174,7 @@ export default function FirstRun({ onDone }: Props) {
     case "welcome":
       body = (
         <div className="ob-card center">
-          <div className="ob-mark"><NimbleMark size={120} /></div>
+          <div className="ob-mark"><NimbleMark size={120} enter /></div>
           {title("Welcome to Nimble")}
           <p>Nimble opens the apps, folders and websites for each project, puts their windows where they belong, and gives you keys to reach all of it.</p>
           <p className="faint small">Setup takes about a minute. Every step is optional: skip it now and set things up whenever you like.</p>
@@ -266,7 +266,7 @@ export default function FirstRun({ onDone }: Props) {
     default:
       body = (
         <div className="ob-card center">
-          <div className="ob-mark"><NimbleMark size={96} /></div>
+          <div className="ob-mark"><NimbleMark size={96} enter /></div>
           {title("You're set")}
           <p>{chosen.key ? `${chosen.mode === "shortcut" ? `Press ${phrase}` : phrase} anywhere to open your menu.` : "Add a key in Leader Cuts to open your menu from anywhere."}</p>
           {message && <p className="msg bad" role="alert">{message}</p>}

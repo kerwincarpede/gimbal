@@ -16,6 +16,7 @@ These apply to `src/nimble/src/`: React, TypeScript (strict) and Vite.
 
 ## Styling
 
+- Follow [design.md](design.md) for what each colour, shape and motion is for.
 - Colours come from the tokens in `App.css` (`--bg`, `--text`, `--accent` and so on). Those tokens are redefined for dark mode. Never hard-code a colour that has a token, and check new UI in both light and dark.
 - A feature's stylesheet builds on the shared tokens. It does not redefine them.
 - Under `prefers-reduced-motion`, use `transition: none`.
