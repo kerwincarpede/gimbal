@@ -584,6 +584,40 @@ describe("ItemSettings", () => {
     expect(onChange).toHaveBeenLastCalledWith({ type: "submenu", key: "a", autoLabel: false, label: "Slack", items: [] });
   });
 
+  it("renames an auto-labelled workspace item when Does switches between launch and rearrange", () => {
+    const launchWrite: MenuItem = { type: "workspace", key: "w", autoLabel: true, label: "Launch Writing", profileId: "write", mode: "activate" };
+    const rearrangeWrite: MenuItem = { ...launchWrite, mode: "restore", label: "Rearrange Writing" };
+    const { onChange, rerender } = showItem({ item: launchWrite, path: ["w"] });
+    fireEvent.change(screen.getByLabelText("Does"), { target: { value: "rearrange" } });
+    expect(onChange).toHaveBeenLastCalledWith(rearrangeWrite);
+
+    rerender(
+      <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+        <ItemSettings item={rearrangeWrite} path={["w"]} leader={owner} siblings={owner.items} profiles={profiles} onChange={onChange} onDelete={() => {}} onOpen={() => {}} />
+      </HostContext.Provider>,
+    );
+    fireEvent.change(screen.getByLabelText("Does"), { target: { value: "launch" } });
+    expect(onChange).toHaveBeenLastCalledWith(launchWrite);
+
+    const unassigned: MenuItem = { ...desk, autoLabel: true };
+    rerender(
+      <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+        <ItemSettings item={unassigned} path={["d"]} leader={owner} siblings={owner.items} profiles={profiles} onChange={onChange} onDelete={() => {}} onOpen={() => {}} />
+      </HostContext.Provider>,
+    );
+    fireEvent.change(screen.getByLabelText("Does"), { target: { value: "rearrange" } });
+    expect(onChange).toHaveBeenLastCalledWith({ ...unassigned, mode: "restore", label: "Rearrange windows" });
+
+    const custom: MenuItem = { ...launchWrite, autoLabel: false, label: "Focus" };
+    rerender(
+      <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+        <ItemSettings item={custom} path={["w"]} leader={owner} siblings={owner.items} profiles={profiles} onChange={onChange} onDelete={() => {}} onOpen={() => {}} />
+      </HostContext.Provider>,
+    );
+    fireEvent.change(screen.getByLabelText("Does"), { target: { value: "rearrange" } });
+    expect(onChange).toHaveBeenLastCalledWith({ ...custom, mode: "restore" });
+  });
+
   it("chooses a workspace and names the item after it", () => {
     const { onChange, rerender } = showItem({ item: desk, path: ["d"] });
     const select = screen.getByLabelText("Workspace");

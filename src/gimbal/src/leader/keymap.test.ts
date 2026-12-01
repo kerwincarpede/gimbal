@@ -112,8 +112,30 @@ describe("convertItem", () => {
   });
 
   it("switches a workspace item between launch and rearrange", () => {
-    expect(convertItem(workspace("w"), "rearrange", "macos")).toEqual({ ...workspace("w", "restore"), autoLabel: false });
-    expect(convertItem(workspace("w", "restore"), "launch", "macos")).toEqual({ ...workspace("w"), autoLabel: false });
+    expect(convertItem(workspace("w"), "rearrange", "macos", "Work")).toEqual({ ...workspace("w", "restore"), autoLabel: false });
+    expect(convertItem(workspace("w", "restore"), "launch", "macos", "Work")).toEqual({ ...workspace("w"), autoLabel: false });
+
+    const autoLaunch: MenuItem = { type: "workspace", key: "w", autoLabel: true, label: "Launch Work", profileId: "work", mode: "activate" };
+    const autoRearrange: MenuItem = { type: "workspace", key: "w", autoLabel: true, label: "Rearrange Work", profileId: "work", mode: "restore" };
+    expect(convertItem(autoLaunch, "rearrange", "macos", "Work")).toEqual(autoRearrange);
+    expect(convertItem(autoRearrange, "launch", "macos", "Work")).toEqual(autoLaunch);
+
+    expect(convertItem(newItem("launch", "l", "macos"), "rearrange", "macos")).toEqual({
+      type: "workspace",
+      key: "l",
+      autoLabel: true,
+      label: "Rearrange windows",
+      profileId: "",
+      mode: "restore",
+    });
+    expect(convertItem(newItem("rearrange", "r", "macos"), "launch", "macos")).toEqual({
+      type: "workspace",
+      key: "r",
+      autoLabel: true,
+      label: "Launch workspace",
+      profileId: "",
+      mode: "activate",
+    });
   });
 
   it("turns an action into a workspace item or a menu, keeping key and label", () => {

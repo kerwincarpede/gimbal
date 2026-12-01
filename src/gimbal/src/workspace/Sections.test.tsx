@@ -197,7 +197,7 @@ describe("LeaderCutsSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use x" }));
     const next = edit.mock.lastCall?.[0] as LeaderConfig;
     const windows = next.leaders[0].items[1];
-    expect(windows.type === "submenu" && windows.items[1]).toEqual({ type: "workspace", key: "x", label: "Rearrange Client work", profileId: "work", mode: "restore" });
+    expect(windows.type === "submenu" && windows.items[1]).toEqual({ type: "workspace", key: "x", autoLabel: true, label: "Rearrange Client work", profileId: "work", mode: "restore" });
     expect(screen.getByText("⌃Space then w x rearranges Client work.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Add to Leader Cuts" }));
@@ -206,7 +206,7 @@ describe("LeaderCutsSection", () => {
     expect(screen.getByText("Pick a free key · c is suggested")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Use c" }));
     const added = edit.mock.lastCall?.[0] as LeaderConfig;
-    expect(added.leaders[1].items).toEqual([{ type: "workspace", key: "c", label: "Launch Client work", profileId: "work", mode: "activate" }]);
+    expect(added.leaders[1].items).toEqual([{ type: "workspace", key: "c", autoLabel: true, label: "Launch Client work", profileId: "work", mode: "activate" }]);
   });
 
   it("cancels, and sends you to Leader Cuts when there are no leaders", () => {

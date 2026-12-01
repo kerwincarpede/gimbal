@@ -189,7 +189,7 @@ export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
 
   const give = (key: string) => {
     if (!config || !leader) return;
-    const item = { type: "workspace" as const, key, label: `${mode === "restore" ? "Rearrange" : "Launch"} ${profile.name}`, profileId: profile.id, mode };
+    const item = { type: "workspace" as const, key, autoLabel: true, label: `${mode === "restore" ? "Rearrange" : "Launch"} ${profile.name}`, profileId: profile.id, mode };
     edit({ leaders: leaders.map((l) => (l.id === leader.id ? { ...l, items: replaceAt(l.items, path, [...level, item]) } : l)) });
     setGiving(false);
     toast(`${keyLabel(leader.trigger.key, platform)} then ${[...path, key].map((k) => keyText(k, platform)).join(" ")} ${mode === "restore" ? "rearranges" : "launches"} ${profile.name}.${autosave ? "" : " Save Leader Cuts to keep it."}`, "info");
