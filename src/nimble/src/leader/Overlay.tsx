@@ -134,7 +134,7 @@ export default function Overlay({ leader, platform, revision, initialPath, setti
     event.preventDefault();
     // Shift on its own is not a choice; the `?` it produces is. A numpad
     // digit is its own key, apart from the digit above the letters.
-    const key = isModifierKey(event.key) ? null : menuKeyOf(event);
+    const key = isModifierKey(event.key) ? null : menuKeyOf(event, platform);
     if (key) press(key);
   };
 

@@ -292,7 +292,7 @@ export function ItemSettings({ item, path, leader, siblings, profiles, onChange,
       setListening(false);
       return;
     }
-    const key = menuKeyOf(event);
+    const key = menuKeyOf(event, platform);
     if (!key || isReservedKey(key)) {
       setMessage("Use a letter, number, symbol, F key, arrow or numpad key. Esc, ⌫ and ? are kept for every menu.");
       return;

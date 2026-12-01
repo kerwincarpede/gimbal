@@ -709,6 +709,20 @@ describe("LeaderPage", () => {
   });
 });
 
+it.each([
+  { key: "capsLock", quickPress: "escape" },
+  { key: "rightControl", quickPress: "none" },
+] as const)("shows a saved Caps Lock Tap leader as inactive with Hyper on $key and Quick Press $quickPress", (config) => {
+  const caps: Leader = { ...main, trigger: { key: "CapsLock", mode: "tap", holdMs: 300 } };
+  show({ config: { leaders: [caps] }, leaderStatus: {
+    ...status, hyper: { supported: true, enabled: true, active: true, error: null, ...config },
+  } });
+  const row = rowOf("Main");
+  const reason = "To tap Caps Lock for a leader, choose Caps Lock as the Hyper Key and set Quick Press to Does Nothing.";
+  expect(row).toHaveTextContent(reason);
+  expect(within(row).getByTitle(reason)).toHaveClass("off");
+});
+
 it.each(["windows", "linux"] as const)("shows Hyper configuration on %s when the native backend supports it", (platform) => {
   show({ host: { platform, wayland: false }, leaderStatus: {
     ...status, hyper: { supported: true, enabled: false, active: false, error: null },

@@ -4,9 +4,9 @@ import { seconds } from "../app/format";
 import type { Platform } from "../runtime/types";
 import type { Profile } from "../workspace/api";
 import { menuProblem } from "./navigation";
-import { capsLockTapAvailable, hyperConfigFromStatus, hyperTakesKey } from "./hyperOptions";
+import { capsLockTapAvailable, hyperAttentionReason, hyperConfigFromStatus, hyperTakesKey } from "./hyperOptions";
 import { hyperShortcutKey } from "./hyperShortcuts";
-import { DEFAULT_HOLD_MS, type HyperStatus, type Leader, type MenuItem, type Trigger, type TriggerMode } from "./types";
+import { DEFAULT_HOLD_MS, type HyperStatus, type Leader, type LeaderStatus, type MenuItem, type Trigger, type TriggerMode } from "./types";
 
 /** The trigger key a leader uses to open on a Caps Lock tap. Mirrors `CAPS_LOCK` in leader/hyper.rs. */
 export const CAPS_LOCK = "CapsLock";
@@ -157,6 +157,13 @@ export function triggerProblem(trigger: Trigger, platform: Platform, wayland = f
     return `${keyLabel(trigger.key, platform)} cannot be captured for Tap or Hold on this desktop. ${nativeKeyHelp(platform)}`;
   }
   return null;
+}
+
+/** Why a saved Caps Lock Tap leader cannot open on this computer, if known. */
+export function capsLockTapStatusProblem(trigger: Trigger, platform: Platform, wayland: boolean, status: LeaderStatus | null): string | null {
+  if (trigger.key !== CAPS_LOCK || trigger.mode !== "tap" || !status) return null;
+  return triggerProblem(trigger, platform, wayland, status.hyper)
+    ?? (status.hyper ? hyperAttentionReason(status.hyper, status.nativeInput, platform) : null);
 }
 
 // Leader settings can be shared across computers with different capture support.

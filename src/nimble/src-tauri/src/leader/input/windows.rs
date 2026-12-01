@@ -159,32 +159,45 @@ fn typed_char(buffer: &[u16], count: i32) -> Option<char> {
     }
 }
 
-fn typed(event: KBDLLHOOKSTRUCT) -> Option<char> {
+fn menu_key_state(
+    vk: u32,
+    mut is_down: impl FnMut(VIRTUAL_KEY) -> bool,
+    mut is_toggled: impl FnMut(VIRTUAL_KEY) -> bool,
+) -> Option<[u8; 256]> {
     let mut state = [0_u8; 256];
+    for key in [
+        VK_SHIFT,
+        VK_LSHIFT,
+        VK_RSHIFT,
+        VK_CONTROL,
+        VK_LCONTROL,
+        VK_RCONTROL,
+        VK_MENU,
+        VK_LMENU,
+        VK_RMENU,
+    ] {
+        if is_down(key) {
+            state[usize::from(key.0)] = 0x80;
+        }
+    }
+    // Keep the keypad's state. Caps Lock must not change a menu letter.
+    for key in [VK_NUMLOCK, VK_SCROLL] {
+        state[usize::from(key.0)] = u8::from(is_toggled(key));
+    }
+    *state.get_mut(usize::try_from(vk).ok()?)? |= 0x80;
+    Some(state)
+}
+
+fn typed(event: KBDLLHOOKSTRUCT) -> Option<char> {
     let mut buffer = [0_u16; 8];
-    // SAFETY: The virtual keys index the 256-byte keyboard state. The
-    // foreground window's thread supplies the layout, and bit 2 asks
-    // ToUnicodeEx to leave the keyboard's dead-key state alone.
+    // SAFETY: The virtual-key constants are valid. The foreground window's
+    // thread supplies the layout, and bit 2 keeps the dead-key state intact.
     let count = unsafe {
-        for key in [
-            VK_SHIFT,
-            VK_LSHIFT,
-            VK_RSHIFT,
-            VK_CONTROL,
-            VK_LCONTROL,
-            VK_RCONTROL,
-            VK_MENU,
-            VK_LMENU,
-            VK_RMENU,
-        ] {
-            if GetAsyncKeyState(i32::from(key.0)) < 0 {
-                state[usize::from(key.0)] = 0x80;
-            }
-        }
-        for key in [VK_CAPITAL, VK_NUMLOCK, VK_SCROLL] {
-            state[usize::from(key.0)] = (GetKeyState(i32::from(key.0)) & 1) as u8;
-        }
-        state[usize::try_from(event.vkCode).ok()?] |= 0x80;
+        let state = menu_key_state(
+            event.vkCode,
+            |key| GetAsyncKeyState(i32::from(key.0)) < 0,
+            |key| GetKeyState(i32::from(key.0)) & 1 != 0,
+        )?;
         let thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
         let layout = GetKeyboardLayout(thread);
         ToUnicodeEx(
@@ -825,6 +838,23 @@ mod tests {
         assert_eq!(code(0x5c), Some(Code::MetaRight));
         assert_eq!(code(0xa5), Some(Code::AltRight));
         assert_eq!(code(0xa3), Some(Code::ControlRight));
+    }
+
+    #[test]
+    fn menu_translation_ignores_caps_lock_and_keeps_shift_and_num_lock() {
+        let letter = VIRTUAL_KEY(0x41);
+        let state = menu_key_state(
+            u32::from(letter.0),
+            |key| matches!(key, VK_SHIFT | VK_LSHIFT),
+            |key| matches!(key, VK_CAPITAL | VK_NUMLOCK),
+        )
+        .unwrap();
+
+        for key in [letter, VK_SHIFT, VK_LSHIFT] {
+            assert_eq!(state[usize::from(key.0)], 0x80);
+        }
+        assert_eq!(state[usize::from(VK_CAPITAL.0)], 0);
+        assert_eq!(state[usize::from(VK_NUMLOCK.0)], 1);
     }
 
     #[test]

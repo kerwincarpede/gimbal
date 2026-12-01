@@ -202,7 +202,8 @@ fn keysym(map: &KeySymMap, types: &[KeyType], state: u16) -> Option<u32> {
         };
     }
     let key_type = types.get(usize::from(*map.kt_index.get(group)?))?;
-    let mods = state & u16::from(key_type.mods_mask);
+    // Menu letters use the layout's Shift level regardless of Caps Lock.
+    let mods = state & !u16::from(ModMask::LOCK) & u16::from(key_type.mods_mask);
     let level = key_type
         .map
         .iter()
@@ -735,13 +736,9 @@ impl Keyboard {
             if let Some(edge) = first {
                 buffered.record(edge);
             }
-            // Mask the physical Hyper modifier during replay. Caps Lock's
-            // lock state is restored separately, leaving its physical held
-            // state alone so its release will still reach the grab.
-            let modifier_source = self
-                .modifier_masks
-                .get(&capture.source)
-                .is_some_and(|mask| *mask & !u16::from(self.lock_mask) != 0);
+            // Restore the source's up state under the grab before replay.
+            // Clearing the lock alone leaves a held Caps Lock in the base modifiers.
+            let modifier_source = self.modifier_masks.contains_key(&capture.source);
             if modifier_source || first.is_none() {
                 let reset = Edge {
                     key: capture.source,
@@ -760,8 +757,14 @@ impl Keyboard {
                 }
             }
             if first.is_some() && capture.gate.held {
-                // Use an asynchronous active grab to restore the hidden
-                // modifier down without spending the next synchronous event.
+                let state = conn.xkb_get_state(u16::from(ID::USE_CORE_KBD))?.reply()?;
+                capture.locks = XkbLockState {
+                    mods: u16::from(state.locked_mods) as u8,
+                    group: u8::from(state.locked_group),
+                };
+                // Restore the hidden down edge under an asynchronous grab
+                // so the real release will still arrive. Undo any lock
+                // toggle caused by that synthetic press.
                 if modifier_source {
                     self.take_keyboard(CURRENT_TIME)?;
                     let reset = Edge {
@@ -771,12 +774,8 @@ impl Keyboard {
                     queue
                         .resets
                         .push((self.fake(reset.key, reset.down)?, reset));
+                    self.restore_xkb_state(capture.locks)?;
                 }
-                let state = conn.xkb_get_state(u16::from(ID::USE_CORE_KBD))?.reply()?;
-                capture.locks = XkbLockState {
-                    mods: u16::from(state.locked_mods) as u8,
-                    group: u8::from(state.locked_group),
-                };
                 self.arm_hyper(CURRENT_TIME)?;
             } else {
                 capture.gate.reconcile_held(false);
@@ -1359,6 +1358,9 @@ mod tests {
             while let Some(event) = receiver.poll_for_event().unwrap() {
                 match event {
                     Event::KeyPress(e) if e.response_type & 0x80 == 0 => {
+                        if e.detail == letter_a {
+                            assert_eq!(keyboard.typed(e, tab), Some('a'));
+                        }
                         received.push((e.detail, true, e.state.contains(KeyButMask::LOCK)));
                     }
                     Event::KeyRelease(e) if e.response_type & 0x80 == 0 => {
@@ -1852,20 +1854,26 @@ mod tests {
             syms: vec![0x66, 0x46, 0x06c6, 0x06e6],
         };
         let types = [KeyType {
-            mods_mask: ModMask::SHIFT,
-            map: vec![KTMapEntry {
-                active: true,
-                mods_mask: ModMask::SHIFT,
-                level: 1,
-                ..Default::default()
-            }],
+            mods_mask: ModMask::SHIFT | ModMask::LOCK,
+            map: [ModMask::SHIFT, ModMask::LOCK]
+                .into_iter()
+                .map(|mods_mask| KTMapEntry {
+                    active: true,
+                    mods_mask,
+                    level: 1,
+                    ..Default::default()
+                })
+                .collect(),
             ..Default::default()
         }];
         let typed = |state| keysym(&symbols, &types, state).and_then(keysym_char);
-        assert_eq!(typed(0), Some('f'));
-        assert_eq!(typed(u16::from(ModMask::SHIFT)), Some('F'));
-        assert_eq!(typed(1 << 13), Some('ф'));
-        assert_eq!(typed((1 << 13) | u16::from(ModMask::SHIFT)), Some('Ф'));
+        for lock in [0, u16::from(ModMask::LOCK)] {
+            let shift = u16::from(ModMask::SHIFT);
+            assert_eq!(typed(lock), Some('f'));
+            assert_eq!(typed(lock | shift), Some('F'));
+            assert_eq!(typed((1 << 13) | lock), Some('ф'));
+            assert_eq!(typed((1 << 13) | lock | shift), Some('Ф'));
+        }
         assert_eq!(typed(2 << 13), Some('f'));
         assert_eq!(keysym_char(0xffbe), None);
         assert_eq!(keysym_char(0x0101_f600), Some('😀'));
@@ -1954,21 +1962,39 @@ mod tests {
         let letter = keyboard.key_for_symbol(0x6b).unwrap();
         let escape = keyboard.key_for_symbol(0xff1b).unwrap();
         let mods = keyboard.hyper_modifiers(true).unwrap();
+        let lock_bit = u16::from(ModMask::LOCK);
+        let xkb_locks = || {
+            let state = keyboard
+                .connection
+                .xkb_get_state(u16::from(ID::USE_CORE_KBD))
+                .unwrap()
+                .reply()
+                .unwrap();
+            u16::from(state.locked_mods)
+        };
         keyboard.grab_hyper(caps).unwrap();
-        let collect = || {
+        let collect = |expected_lock| {
             receiver.get_input_focus().unwrap().reply().unwrap();
             let mut edges = Vec::new();
             while let Some(event) = receiver.poll_for_event().unwrap() {
+                if let Event::KeyPress(key) | Event::KeyRelease(key) = &event {
+                    assert_eq!(u16::from(key.state) & lock_bit, expected_lock, "{key:?}");
+                }
                 edges.extend(Edge::physical(&event));
             }
             edges
         };
         let next = |queue: &mut EventQueue, expected: u8, down: bool| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
             loop {
-                let (event, sequence) = queue
-                    .next(&keyboard.connection)
-                    .unwrap()
-                    .unwrap_or_else(|| keyboard.connection.wait_for_event_with_sequence().unwrap());
+                let Some((event, sequence)) = queue.next(&keyboard.connection).unwrap() else {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "Missing edge for {expected} (down: {down})"
+                    );
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                };
                 if let Some(edge) = Edge::physical(&event)
                     && !queue.reset_event(sequence, edge)
                 {
@@ -2015,22 +2041,6 @@ mod tests {
                 generation,
             }
         };
-        let mut capture = press(&mut queue);
-        simulator.fake(letter, true).unwrap();
-        next(&mut queue, letter, true);
-        keyboard
-            .replay_hyper(
-                &driver,
-                &mut capture,
-                Some(Edge {
-                    key: letter,
-                    down: true,
-                }),
-                &[],
-                &mut queue,
-            )
-            .unwrap();
-        assert!(capture.gate.held);
         let mut expected: Vec<_> = mods
             .iter()
             .copied()
@@ -2047,24 +2057,53 @@ mod tests {
             },
         ]);
         expected.extend(mods.into_iter().rev().map(|key| Edge { key, down: false }));
-        assert_eq!(collect(), expected);
 
-        simulator.fake(caps, false).unwrap();
-        next(&mut queue, caps, false);
-        keyboard
-            .replay_hyper(
-                &driver,
-                &mut capture,
-                Some(Edge {
-                    key: caps,
-                    down: false,
-                }),
-                &[],
-                &mut queue,
-            )
-            .unwrap();
-        assert!(!capture.gate.held);
-        assert!(collect().is_empty());
+        for initial_lock in [0, lock_bit] {
+            keyboard
+                .restore_xkb_state(XkbLockState {
+                    mods: initial_lock as u8,
+                    group: 0,
+                })
+                .unwrap();
+            let mut capture = press(&mut queue);
+            for _ in 0..2 {
+                simulator.fake(letter, true).unwrap();
+                next(&mut queue, letter, true);
+                keyboard
+                    .replay_hyper(
+                        &driver,
+                        &mut capture,
+                        Some(Edge {
+                            key: letter,
+                            down: true,
+                        }),
+                        &[],
+                        &mut queue,
+                    )
+                    .unwrap();
+                assert!(capture.gate.held);
+                assert_eq!(collect(initial_lock), expected);
+                assert_eq!(xkb_locks(), initial_lock);
+            }
+
+            simulator.fake(caps, false).unwrap();
+            next(&mut queue, caps, false);
+            keyboard
+                .replay_hyper(
+                    &driver,
+                    &mut capture,
+                    Some(Edge {
+                        key: caps,
+                        down: false,
+                    }),
+                    &[],
+                    &mut queue,
+                )
+                .unwrap();
+            assert!(!capture.gate.held);
+            assert!(collect(initial_lock).is_empty());
+            assert_eq!(xkb_locks(), initial_lock);
+        }
 
         let mut capture = press(&mut queue);
         simulator.fake(caps, false).unwrap();
@@ -2082,7 +2121,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            collect(),
+            collect(lock_bit),
             [
                 Edge {
                     key: escape,
@@ -2095,5 +2134,8 @@ mod tests {
             ]
         );
         keyboard.ungrab_hyper(caps).unwrap();
+        keyboard
+            .restore_xkb_state(XkbLockState { mods: 0, group: 0 })
+            .unwrap();
     }
 }

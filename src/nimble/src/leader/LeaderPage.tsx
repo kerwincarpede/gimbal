@@ -19,7 +19,7 @@ import { freeKeyFor, insertAt, itemAt, labelOf, moveTo, newItem, pasteKey, paste
 import { keyText } from "./menuKeys";
 import MenuTree, { type Drop } from "./MenuTree";
 import { itemsAt } from "./navigation";
-import { conflicts, countItems, leaderSummary, triggerPhrase } from "./triggers";
+import { capsLockTapStatusProblem, conflicts, countItems, leaderSummary, triggerPhrase } from "./triggers";
 import { canonicalLeader, newLeader, type Leader, type MenuItem } from "./types";
 import SaveStatus from "./SaveStatus";
 import { useAutosave } from "./useAutosave";
@@ -305,46 +305,51 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
           {(leaders.length > 0 || hyperConfigured) && (
             <div className="leaders-stack">
               <ul className="leaders" aria-label="Leaders">
-                {leaders.map((other, i) => (
-                  <li key={other.id} className={`ldr-row${other.id === leader?.id ? " on" : ""}`} style={{ "--i": i } as CSSProperties}>
-                    <button type="button" className={`ldr${other.id === leader?.id ? " sel" : ""}`} aria-current={other.id === leader?.id} onClick={() => chooseLeader(other.id)}>
-                      <kbd className={`kc sm${other.trigger.mode === "hyper" ? " hyper-keycap" : other.trigger.key ? "" : " empty"}`}>{other.trigger.mode === "hyper" ? <HyperMark size={24} /> : other.trigger.key ? keyLabel(other.trigger.key, platform) : "—"}</kbd>
-                      <span className="ldr-txt">
-                        <b>{other.name || "Unnamed"}</b>
-                        {other.description?.trim() && (
-                          <span className="ldr-desc" title={other.description.trim()}>{other.description.trim()}</span>
-                        )}
-                        {other.trigger.mode === "hyper" ? (
-                          <small title={hyperKey ? `Hyper key: ${hyperKey.cap} · ${hyperKey.summary}` : undefined}>{hyperLine(countItems(other.items))}</small>
+                {leaders.map((other, i) => {
+                  const problem = capsLockTapStatusProblem(other.trigger, platform, wayland, status);
+                  const active = other.trigger.mode === "hyper" ? status?.hyper?.active : !!other.trigger.key && !problem;
+                  return (
+                    <li key={other.id} className={`ldr-row${other.id === leader?.id ? " on" : ""}`} style={{ "--i": i } as CSSProperties}>
+                      <button type="button" className={`ldr${other.id === leader?.id ? " sel" : ""}`} aria-current={other.id === leader?.id} onClick={() => chooseLeader(other.id)}>
+                        <kbd className={`kc sm${other.trigger.mode === "hyper" ? " hyper-keycap" : other.trigger.key ? "" : " empty"}`}>{other.trigger.mode === "hyper" ? <HyperMark size={24} /> : other.trigger.key ? keyLabel(other.trigger.key, platform) : "—"}</kbd>
+                        <span className="ldr-txt">
+                          <b>{other.name || "Unnamed"}</b>
+                          {other.description?.trim() && (
+                            <span className="ldr-desc" title={other.description.trim()}>{other.description.trim()}</span>
+                          )}
+                          {other.trigger.mode === "hyper" ? (
+                            <small title={hyperKey ? `Hyper key: ${hyperKey.cap} · ${hyperKey.summary}` : undefined}>{hyperLine(countItems(other.items))}</small>
+                          ) : (
+                            <small>{other.trigger.key ? leaderSummary(other) : `No key yet · ${countItems(other.items) ? `${countItems(other.items)} item${countItems(other.items) === 1 ? "" : "s"}` : "empty"}`}</small>
+                          )}
+                          {other.trigger.mode === "hyper" && (hyperKey?.attention || !status?.hyper?.active) && (
+                            <span className="ldr-desc ldr-warn">{hyperKey?.attention ?? status?.hyper?.error ?? "Hyper is not active on this computer. Your shortcuts are kept."}</span>
+                          )}
+                          {problem && <span className="ldr-desc ldr-warn">{problem}</span>}
+                          {other.trigger.mode === "hyper" && status?.error && (
+                            <span className="ldr-err" role="alert">{status.error}</span>
+                          )}
+                        </span>
+                        {clashing.has(other.id) ? (
+                          <span className="wi-warn" title="Another leader uses the same key" aria-label="Another leader uses the same key"><Icon name="warn" /></span>
+                        ) : other.trigger.mode === "hyper" && hyperKey?.attention ? (
+                          <span className="wi-warn" title={hyperKey.attention} aria-label="Hyper key needs attention"><Icon name="warn" /></span>
                         ) : (
-                          <small>{other.trigger.key ? leaderSummary(other) : `No key yet · ${countItems(other.items) ? `${countItems(other.items)} item${countItems(other.items) === 1 ? "" : "s"}` : "empty"}`}</small>
+                          <span className={`live${active ? "" : " off"}`} title={problem ?? (other.trigger.mode === "hyper" && active ? "Hyper key is active" : undefined)} />
                         )}
-                        {other.trigger.mode === "hyper" && (hyperKey?.attention || !status?.hyper?.active) && (
-                          <span className="ldr-desc ldr-warn">{hyperKey?.attention ?? status?.hyper?.error ?? "Hyper is not active on this computer. Your shortcuts are kept."}</span>
-                        )}
-                        {other.trigger.mode === "hyper" && status?.error && (
-                          <span className="ldr-err" role="alert">{status.error}</span>
-                        )}
-                      </span>
-                      {clashing.has(other.id) ? (
-                        <span className="wi-warn" title="Another leader uses the same key" aria-label="Another leader uses the same key"><Icon name="warn" /></span>
-                      ) : other.trigger.mode === "hyper" && hyperKey?.attention ? (
-                        <span className="wi-warn" title={hyperKey.attention} aria-label="Hyper key needs attention"><Icon name="warn" /></span>
+                      </button>
+                      {other.trigger.mode === "hyper" ? (
+                        hyperSupported && <button type="button" className="icon-btn ldr-edit" aria-label="Configure Hyper key" title="Configure Hyper key" onClick={() => setHyperOpen(true)}>
+                          <Icon name="gear" />
+                        </button>
                       ) : (
-                        <span className={`live${other.trigger.mode === "hyper" ? status?.hyper?.active ? "" : " off" : other.trigger.key ? "" : " off"}`} title={other.trigger.mode === "hyper" && status?.hyper?.active ? "Hyper key is active" : undefined} />
+                        <button type="button" className="icon-btn ldr-edit" aria-label={`Edit ${other.name || "unnamed leader"}`} title="Edit leader" onClick={() => editLeader(other)}>
+                          <Icon name="edit" />
+                        </button>
                       )}
-                    </button>
-                    {other.trigger.mode === "hyper" ? (
-                      hyperSupported && <button type="button" className="icon-btn ldr-edit" aria-label="Configure Hyper key" title="Configure Hyper key" onClick={() => setHyperOpen(true)}>
-                        <Icon name="gear" />
-                      </button>
-                    ) : (
-                      <button type="button" className="icon-btn ldr-edit" aria-label={`Edit ${other.name || "unnamed leader"}`} title="Edit leader" onClick={() => editLeader(other)}>
-                        <Icon name="edit" />
-                      </button>
-                    )}
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
                 {hyperConfigured && !hyperLeader && (
                   <li className="ldr-row">
                     <button type="button" className="ldr" aria-label="Hyper shortcuts, no shortcuts yet. Click to assign keys." onClick={chooseHyper}>

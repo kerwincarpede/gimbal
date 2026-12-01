@@ -102,6 +102,23 @@ describe("Toolbar", () => {
     expect(one.querySelector(".live")).toHaveClass("warn");
   });
 
+  it("shows an inactive Caps Lock Tap leader and explains the Hyper setting", () => {
+    const saved = { leaders: [leaderOf("caps", "Caps", "CapsLock", "tap")] };
+    toolbar({ saved, status: { ...STATUS, hyper: { supported: true, enabled: true, active: true, error: null, quickPress: "escape" } } });
+    const button = screen.getByRole("button", { name: "Caps leader, Tap Caps Lock, needs attention" });
+    const reason = "To tap Caps Lock for a leader, choose Caps Lock as the Hyper Key and set Quick Press to Does Nothing.";
+    expect(button).toHaveAttribute("title", reason);
+    expect(button).toHaveAccessibleDescription(reason);
+    expect(button.querySelector(".live")).toHaveClass("off");
+  });
+
+  it("shows Caps Lock Tap as live when its Hyper shortcut is ready", () => {
+    const saved = { leaders: [leaderOf("caps", "Caps", "CapsLock", "tap")] };
+    toolbar({ saved, status: { ...STATUS, hyper: { supported: true, enabled: true, active: true, error: null } } });
+    const button = screen.getByRole("button", { name: "Caps leader, Tap Caps Lock" });
+    expect(button.querySelector(".live")).toHaveClass("live", { exact: true });
+  });
+
   it("opens Settings from the gear, naming the shortcut for this platform", () => {
     const { onSettings } = toolbar({ platform: "macos" });
     const gear = screen.getByRole("button", { name: "Settings" });
