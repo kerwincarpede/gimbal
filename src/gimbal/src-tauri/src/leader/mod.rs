@@ -1142,6 +1142,7 @@ mod tests {
 
     fn workspace_item(key: &str, profile_id: &str) -> MenuItem {
         MenuItem::Workspace {
+            auto_label: None,
             key: key.into(),
             label: "Work".into(),
             profile_id: profile_id.into(),
@@ -1158,6 +1159,7 @@ mod tests {
                         "Control+Alt+Space",
                         model::TriggerMode::Shortcut,
                         vec![MenuItem::Submenu {
+                            auto_label: None,
                             key: "p".into(),
                             label: "Profiles".into(),
                             items: vec![workspace_item("w", "work")],
@@ -1529,9 +1531,11 @@ mod tests {
                 "Tab",
                 model::TriggerMode::Hold,
                 vec![MenuItem::Submenu {
+                    auto_label: None,
                     key: "ops".into(),
                     label: "Ops".into(),
                     items: vec![MenuItem::Action {
+                        auto_label: None,
                         key: "r".into(),
                         action: Box::new(Action {
                             id: "run-op".into(),

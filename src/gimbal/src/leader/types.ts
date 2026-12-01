@@ -7,10 +7,10 @@ export type HelpMode = "delayed" | "always" | "never";
 export type WorkspaceMode = "activate" | "restore";
 
 /** Mirrors `MenuItem` in src-tauri/src/leader/model.rs. */
-export type MenuItem =
+export type MenuItem = { autoLabel?: boolean } & (
   | { type: "action"; key: string; action: Action }
   | { type: "workspace"; key: string; label: string; profileId: string; mode: WorkspaceMode }
-  | { type: "submenu"; key: string; label: string; items: MenuItem[] };
+  | { type: "submenu"; key: string; label: string; items: MenuItem[] });
 
 /** Mirrors `TriggerMode` in src-tauri/src/leader/model.rs. */
 export type TriggerMode = "shortcut" | "tap" | "hold" | "hyper";

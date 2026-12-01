@@ -80,13 +80,13 @@ describe("labelOf", () => {
 
 describe("newItem", () => {
   it("makes menus, with a default label", () => {
-    expect(newItem("menu", "m", "macos")).toEqual({ type: "submenu", key: "m", label: "New menu", items: [] });
-    expect(newItem("menu", "m", "macos", "Tools")).toEqual({ type: "submenu", key: "m", label: "Tools", items: [] });
+    expect(newItem("menu", "m", "macos")).toEqual({ type: "submenu", autoLabel: true, key: "m", label: "New menu", items: [] });
+    expect(newItem("menu", "m", "macos", "Tools")).toEqual({ type: "submenu", autoLabel: false, key: "m", label: "Tools", items: [] });
   });
 
   it("makes workspace items that launch or rearrange", () => {
-    expect(newItem("launch", "l", "macos")).toEqual({ type: "workspace", key: "l", label: "Launch workspace", profileId: "", mode: "activate" });
-    expect(newItem("rearrange", "r", "macos", "Tidy")).toEqual({ type: "workspace", key: "r", label: "Tidy", profileId: "", mode: "restore" });
+    expect(newItem("launch", "l", "macos")).toEqual({ type: "workspace", autoLabel: true, key: "l", label: "Launch workspace", profileId: "", mode: "activate" });
+    expect(newItem("rearrange", "r", "macos", "Tidy")).toEqual({ type: "workspace", autoLabel: false, key: "r", label: "Tidy", profileId: "", mode: "restore" });
   });
 
   it("makes actions set up only for this computer", () => {
@@ -112,13 +112,13 @@ describe("convertItem", () => {
   });
 
   it("switches a workspace item between launch and rearrange", () => {
-    expect(convertItem(workspace("w"), "rearrange", "macos")).toEqual(workspace("w", "restore"));
-    expect(convertItem(workspace("w", "restore"), "launch", "macos")).toEqual(workspace("w"));
+    expect(convertItem(workspace("w"), "rearrange", "macos")).toEqual({ ...workspace("w", "restore"), autoLabel: false });
+    expect(convertItem(workspace("w", "restore"), "launch", "macos")).toEqual({ ...workspace("w"), autoLabel: false });
   });
 
   it("turns an action into a workspace item or a menu, keeping key and label", () => {
-    expect(convertItem(action("a", "Alpha"), "launch", "macos")).toEqual({ type: "workspace", key: "a", label: "Alpha", profileId: "", mode: "activate" });
-    expect(convertItem(action("a", "Alpha"), "menu", "macos")).toEqual(submenu("a", "Alpha", []));
+    expect(convertItem(action("a", "Alpha"), "launch", "macos")).toEqual({ type: "workspace", autoLabel: false, key: "a", label: "Alpha", profileId: "", mode: "activate" });
+    expect(convertItem(action("a", "Alpha"), "menu", "macos")).toEqual({ ...submenu("a", "Alpha", []), autoLabel: false });
   });
 
   it("changes only this computer's target of an action", () => {

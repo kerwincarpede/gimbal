@@ -189,7 +189,7 @@ describe("TargetFields", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Choose from your apps…" }));
     fireEvent.click(await appButton("Figma"));
-    expect(onChange).toHaveBeenLastCalledWith({ type: "app", app: { kind: "bundleId", id: "com.figma.Desktop" } });
+    expect(onChange).toHaveBeenLastCalledWith({ type: "app", app: { kind: "bundleId", id: "com.figma.Desktop" } }, "Figma");
     expect(screen.getByLabelText("Bundle ID")).toHaveValue("com.figma.Desktop");
 
     fireEvent.click(screen.getByRole("button", { name: "Choose from your apps…" }));

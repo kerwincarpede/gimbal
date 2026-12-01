@@ -48,6 +48,8 @@ pub enum WorkspaceMode {
 pub enum MenuItem {
     Action {
         key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auto_label: Option<bool>,
         /// Boxed: an action is much larger than a submenu entry.
         action: Box<Action>,
     },
@@ -56,6 +58,8 @@ pub enum MenuItem {
     /// profile keeps working and a removed one is reported, never guessed.
     Workspace {
         key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auto_label: Option<bool>,
         label: String,
         profile_id: String,
         #[serde(default)]
@@ -63,6 +67,8 @@ pub enum MenuItem {
     },
     Submenu {
         key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auto_label: Option<bool>,
         label: String,
         items: Vec<MenuItem>,
     },
@@ -661,6 +667,7 @@ mod tests {
 
     fn action(key: &str) -> MenuItem {
         MenuItem::Action {
+            auto_label: None,
             key: key.into(),
             action: Box::new(Action {
                 id: key.into(),
@@ -800,6 +807,7 @@ mod tests {
             );
         }
         let nested = MenuItem::Submenu {
+            auto_label: None,
             key: "o".into(),
             label: "Open".into(),
             items: vec![action("F5"), action("F5")],
@@ -815,6 +823,7 @@ mod tests {
         let items = vec![MenuItem::Submenu {
             key: "o".into(),
             label: "Open".into(),
+            auto_label: None,
             items: vec![action("b")],
         }];
         let keys = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -826,6 +835,7 @@ mod tests {
 
     fn workspace(key: &str, profile_id: &str) -> MenuItem {
         MenuItem::Workspace {
+            auto_label: None,
             key: key.into(),
             label: "Work".into(),
             profile_id: profile_id.into(),
@@ -873,6 +883,26 @@ mod tests {
     }
 
     #[test]
+    fn menu_item_label_ownership_round_trips_without_migrating_old_labels() {
+        for item in [
+            action("a"),
+            workspace("w", "desk"),
+            submenu("m", "New menu", vec![]),
+        ] {
+            let original = serde_json::to_value(item).unwrap();
+            assert!(original.get("autoLabel").is_none());
+            for marker in [None, Some(true), Some(false)] {
+                let mut value = original.clone();
+                if let Some(automatic) = marker {
+                    value["autoLabel"] = serde_json::json!(automatic);
+                }
+                let loaded: MenuItem = serde_json::from_value(value.clone()).unwrap();
+                assert_eq!(serde_json::to_value(loaded).unwrap(), value);
+            }
+        }
+    }
+
+    #[test]
     fn workspace_items_need_a_label_and_a_profile() {
         assert!(validate(&[workspace("w", "p")]).is_ok());
         assert!(
@@ -881,6 +911,7 @@ mod tests {
                 .contains("choose a workspace profile")
         );
         let unlabelled = MenuItem::Workspace {
+            auto_label: None,
             key: "w".into(),
             label: " ".into(),
             profile_id: "p".into(),
@@ -895,6 +926,7 @@ mod tests {
         let items = vec![MenuItem::Submenu {
             key: "o".into(),
             label: "Open".into(),
+            auto_label: None,
             items: vec![workspace("w", "p"), action("b")],
         }];
         let keys = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -913,6 +945,7 @@ mod tests {
 
     fn submenu(key: &str, label: &str, items: Vec<MenuItem>) -> MenuItem {
         MenuItem::Submenu {
+            auto_label: None,
             key: key.into(),
             label: label.into(),
             items,
@@ -1128,6 +1161,7 @@ mod tests {
         let tree = vec![
             action("t"),
             MenuItem::Submenu {
+                auto_label: None,
                 key: "w".into(),
                 label: "Work".into(),
                 items: vec![action("b")],
@@ -1389,6 +1423,7 @@ mod tests {
     #[test]
     fn raycast_deeplinks_must_include_a_command_target() {
         let with_url = |url: &str| MenuItem::Action {
+            auto_label: None,
             key: "r".into(),
             action: Box::new(Action {
                 id: "r".into(),

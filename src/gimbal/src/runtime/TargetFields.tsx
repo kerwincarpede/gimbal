@@ -127,7 +127,7 @@ interface FieldsProps {
   platform: Platform;
   /** This computer: offers the app picker and the folder chooser. */
   here: boolean;
-  onChange: (target: Target) => void;
+  onChange: (target: Target, pickedName?: string) => void;
   /** Let the user choose what kind of target this is. */
   typeChoice?: boolean;
 }
@@ -178,8 +178,8 @@ export function TargetFields({ target, platform, here, onChange, typeChoice = tr
           {here && !picking && <div><button type="button" className="btn sm" onClick={() => setPicking(true)}><Icon name="app" />Choose from your apps…</button></div>}
           {here && picking && (
             <div className="wide">
-              <AppPicker platform={platform} title="Choose an app" onClose={() => setPicking(false)} onPick={(_, app) => {
-                onChange({ type: "app", app });
+              <AppPicker platform={platform} title="Choose an app" onClose={() => setPicking(false)} onPick={(name, app) => {
+                onChange({ type: "app", app }, name);
                 setPicking(false);
               }} />
             </div>

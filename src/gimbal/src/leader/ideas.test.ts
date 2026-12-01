@@ -22,7 +22,8 @@ describe("leader ideas", () => {
       profile("w2", "!!"),
     ];
     const items = ideaItems("workspaces", profiles, "macos", false);
-    expect(items).toEqual([
+    expect(items.every((item) => item.autoLabel)).toBe(true);
+    expect(items).toMatchObject([
       { type: "workspace", key: "w", label: "Launch Work", profileId: "work", mode: "activate" },
       { type: "workspace", key: "W", label: "Rearrange Work", profileId: "work", mode: "restore" },
       { type: "workspace", key: "r", label: "Launch Writing", profileId: "writing", mode: "activate" },
