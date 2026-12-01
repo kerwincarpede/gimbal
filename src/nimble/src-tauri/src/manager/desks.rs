@@ -93,7 +93,15 @@ pub(super) struct Desks {
     previous: String,
     last: BTreeMap<String, WindowId>,
     observed_focus: Option<WindowId>,
+    /// Windows a topology change left to rehome, with the moves tried so far.
+    /// A window stays here while minimised or refusing a move, so a later
+    /// tick still brings it to its desk's display.
+    pending: BTreeMap<WindowId, u8>,
 }
+
+/// How many moves a rehomed window gets before it is left where it settled,
+/// so a window that cannot fit never causes a move loop.
+const REHOME_ATTEMPTS: u8 = 3;
 
 impl Desks {
     fn current(&self) -> &str {
@@ -141,6 +149,7 @@ impl Desks {
         if let Some(live) = live {
             self.members.retain(|id, _| live.contains(id));
             self.last.retain(|_, id| live.contains(id));
+            self.pending.retain(|id, _| live.contains(id));
         }
     }
 
@@ -270,37 +279,58 @@ impl Desks {
 
     /// Move on-screen only. On a topology change, rehome the windows of
     /// desks whose resolved monitor changed, keeping other displays still.
+    /// Every affected member is remembered, including windows hidden at the
+    /// change, until it is seen on its desk's display.
     pub fn follow(&mut self, screens: &[Screen], windows: &[Observed]) -> Vec<Move> {
-        let topology_changed = screens != self.previous_screens;
+        if screens != self.previous_screens {
+            for (id, name) in &self.members {
+                let Some(desk) = self.config.index(name).map(|i| &self.config.named[i]) else {
+                    continue;
+                };
+                let previous = desk.screen(&self.previous_screens);
+                if previous.is_some_and(|p| desk.screen(screens).is_some_and(|s| s.id != p.id)) {
+                    self.pending.insert(*id, 0);
+                }
+            }
+            for w in windows {
+                let (x, y) = w.frame.centre();
+                if self.members.contains_key(&w.id)
+                    && !screens.iter().any(|s| s.work_area.contains(x, y))
+                {
+                    self.pending.insert(w.id, 0);
+                }
+            }
+            self.previous_screens = screens.to_vec();
+        }
         let mut moves = Vec::new();
         for w in windows {
             let overlay = self.config.overlay(w);
             let Some(name) = (if overlay {
                 Some(self.current())
-            } else {
+            } else if self.pending.contains_key(&w.id) {
                 self.members.get(&w.id).map(String::as_str)
+            } else {
+                None
             }) else {
                 continue;
             };
-            let Some(desk) = self.config.index(name).map(|i| &self.config.named[i]) else {
+            let Some(target) = self
+                .config
+                .index(name)
+                .and_then(|i| self.config.named[i].screen(screens))
+            else {
                 continue;
             };
-            let Some(target) = desk.screen(screens) else {
-                continue;
-            };
-            let (x, y) = w.frame.centre();
-            let stranded = !screens.iter().any(|s| s.work_area.contains(x, y));
-            let changed_display = topology_changed
-                && desk
-                    .screen(&self.previous_screens)
-                    .is_some_and(|s| s.id != target.id);
-            if (overlay || changed_display || (topology_changed && stranded))
-                && let Some(m) = move_to(w, target, screens)
-            {
-                moves.push(m);
+            let m = move_to(w, target, screens);
+            if !overlay && let Some(attempts) = self.pending.get_mut(&w.id) {
+                if m.is_none() || *attempts >= REHOME_ATTEMPTS {
+                    self.pending.remove(&w.id);
+                    continue;
+                }
+                *attempts += 1;
             }
+            moves.extend(m);
         }
-        self.previous_screens = screens.to_vec();
         moves
     }
 }
@@ -431,6 +461,68 @@ mod tests {
         assert_eq!(snapshot[2]["active"], true);
         assert_eq!(snapshot[6]["active"], true);
         assert_eq!(snapshot[6]["appKitScreenIndex"], 1);
+    }
+
+    #[test]
+    fn hotplug_rehomes_windows_that_reappear_or_refuse_the_first_move() {
+        let screens = screens();
+        let editor = window(1, "Editor", 23);
+        let mut chat = window(2, "Editor", 1090);
+        let mut desks = Desks::default();
+        desks.observe(&[editor.clone(), chat.clone()], Some(2), &screens);
+        assert!(
+            desks
+                .follow(&screens, &[editor.clone(), chat.clone()])
+                .is_empty()
+        );
+
+        // The built-in display goes away while the desk 7 window is minimised.
+        let remaining = &screens[..1];
+        assert!(
+            desks
+                .follow(remaining, std::slice::from_ref(&editor))
+                .is_empty()
+        );
+        // It reappears on a later tick, still off every display.
+        let first = desks.follow(remaining, &[editor.clone(), chat.clone()]);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].id, 2);
+        // The application refuses the move, so the next tick tries again.
+        let retry = desks.follow(remaining, &[editor.clone(), chat.clone()]);
+        assert_eq!(retry, first);
+        chat.frame = retry[0].frame;
+        assert!(
+            desks
+                .follow(remaining, &[editor.clone(), chat.clone()])
+                .is_empty()
+        );
+
+        // Reconnected while minimised: reopening sends it back to its desk.
+        assert!(
+            desks
+                .follow(&screens, std::slice::from_ref(&editor))
+                .is_empty()
+        );
+        let back = desks.follow(&screens, &[editor.clone(), chat.clone()]);
+        assert_eq!(back.len(), 1);
+        let (x, y) = back[0].frame.centre();
+        assert!(screens[1].work_area.contains(x, y));
+
+        // A window that never fits is left where it settled after a few tries.
+        for _ in 1..REHOME_ATTEMPTS {
+            assert_eq!(
+                desks
+                    .follow(&screens, &[editor.clone(), chat.clone()])
+                    .len(),
+                1
+            );
+        }
+        assert!(
+            desks
+                .follow(&screens, &[editor.clone(), chat.clone()])
+                .is_empty()
+        );
+        assert!(desks.pending.is_empty());
     }
 
     #[test]

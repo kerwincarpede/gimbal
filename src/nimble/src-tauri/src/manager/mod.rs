@@ -190,7 +190,7 @@ impl Manager {
         desks.observe(&tiler.observed, focused, &screens);
         let switch = desks.switch(command, target, &tiler.observed, focused, &screens)?;
         let applied = tiler
-            .place(&switch.moves)
+            .place(&switch.moves, &screens)
             .and_then(|()| switch.focus.map_or(Ok(()), |id| tiler.focus(id)));
         if let Err(error) = applied {
             return match tiler.undo(&switch.moves) {
@@ -206,6 +206,9 @@ impl Manager {
         Ok(())
     }
 
+    /// Returns windows to their saved frames. `sweep` also gathers windows
+    /// stranded off every display; without it, as on quit, a session that
+    /// never placed a window has nothing to do and needs no permission.
     fn recover(&self, sweep: bool) -> Result<(), String> {
         let mut state = self.state.lock().unwrap();
         if !state.observation.supported {
@@ -215,6 +218,14 @@ impl Manager {
         // tile the windows again while the person restores permission.
         state.requested = false;
         state.paused = false;
+        // Held with the state lock, so no tick or desk command can place a
+        // window between this check and the restore.
+        let mut tiler = self.tiler.lock().unwrap();
+        if !sweep && !tiler.has_placements() {
+            state.revision += 1;
+            self.changed.notify_all();
+            return Ok(());
+        }
         let result = (|| {
             if !state.observation.permission {
                 return Err("Recovery needs Accessibility permission.".to_owned());
@@ -227,7 +238,6 @@ impl Manager {
             }
             let screens = crate::tiling::screens(&state.observation.displays);
             let config = crate::tiling::TilingConfig::default();
-            let mut tiler = self.tiler.lock().unwrap();
             tiler.set_overlay(&state.desks.config.overlay);
             if sweep {
                 tiler.collect_stranded(&screens)?;
@@ -235,6 +245,7 @@ impl Manager {
             tiler.run(crate::tiling::Command::Restore, &screens, &config)?;
             Ok(())
         })();
+        drop(tiler);
         if result.is_ok() {
             state.tiled = 0;
             state.tiling_error = None;
@@ -285,7 +296,7 @@ impl Manager {
                     state.desks.observe(&tiler.observed, focus, &screens);
                     if !state.paused {
                         let moves = state.desks.follow(&screens, &tiler.observed);
-                        tiler.place(&moves)?;
+                        tiler.place(&moves, &screens)?;
                     }
                 }
                 Ok(tiled)
@@ -509,8 +520,10 @@ pub(crate) fn recover() -> Result<(), String> {
 pub(crate) fn restore_on_exit() {
     #[cfg(unix)]
     if let Some(manager) = MANAGER.get() {
-        let placed = manager.tiler.lock().unwrap().has_placements();
-        if placed && let Err(error) = manager.recover(false) {
+        // Polling stops once placement is disabled, so read today's displays
+        // and permission instead of trusting the last sample.
+        manager.refresh();
+        if let Err(error) = manager.recover(false) {
             eprintln!("Could not recover Nimble's windows before quitting: {error}");
         }
     }
@@ -712,6 +725,21 @@ mod tests {
         let last = *applied.lock().unwrap().last().unwrap();
         assert_eq!((last.frame.x, last.frame.width), (5, 50));
         assert_eq!(snapshot(&manager)["tiledWindows"], 0);
+    }
+
+    #[test]
+    fn quitting_without_placements_needs_no_permission_and_stops_placement() {
+        let manager = Manager::new(|| Observation {
+            permission: false,
+            ..observation()
+        });
+        manager.update(|state| {
+            state.requested = true;
+            true
+        });
+        assert_eq!(manager.recover(false), Ok(()));
+        assert_eq!(snapshot(&manager)["ownership"], "disabled");
+        assert!(manager.recover(true).is_err());
     }
 
     #[test]

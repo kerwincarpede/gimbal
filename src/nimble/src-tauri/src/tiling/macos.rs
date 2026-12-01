@@ -483,7 +483,8 @@ impl Desktop for AxDesktop {
             let position = CGPoint::new(f64::from(m.frame.x), f64::from(m.frame.y));
             let size = CGSize::new(f64::from(m.frame.width), f64::from(m.frame.height));
             // Moving first puts the window under the target display's size
-            // limits. A refusal is noticed by the engine on the next read.
+            // limits. A clamped frame is noticed by the engine on the next
+            // read, and explicit desk and recovery requests read it back.
             set_geometry(&known.element, "AXPosition", POSITION, &position);
             let resize = if settable(&known.element, "AXSize") {
                 set_geometry(&known.element, "AXSize", SIZE, &size)

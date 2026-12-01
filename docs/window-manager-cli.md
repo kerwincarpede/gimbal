@@ -32,7 +32,7 @@ Management starts disabled. Workspace activations and layout restores temporaril
 
 Run `nimble enable` and then `nimble desk-switch 2`. A desk stays in the list when empty. Switching to it leaves the current windows visible. New windows join the active desk on their display. Clicking a member window makes its desk current. Each display keeps its own active desk when you switch on another display. Switching desks runs no workspace recipe.
 
-Desks 1–5 prefer HISENSE. Desks 6 and 7 prefer the built-in display. Each falls back to the primary display when its preferred display is absent. Sending a window across displays keeps it inside the destination work area. OpenWhispr floats and follows the current desk across displays without taking focus. `nimble pause` suspends automatic placement while you use the desk commands.
+Desks 1–5 prefer HISENSE. Desks 6 and 7 prefer the built-in display. Each falls back to the primary display when its preferred display is absent. Sending a window across displays keeps it inside the destination work area. If the window does not reach that display, the send is undone and reported. When displays change, windows of a desk whose display changed move to its new display, including windows that were minimised at the time, once they reappear. OpenWhispr floats and follows the current desk across displays without taking focus. `nimble pause` suspends automatic placement while you use the desk commands.
 
 To name desks or change their order, monitor or overlay app, set the `desks` namespace in `nimble.json`:
 
@@ -53,9 +53,9 @@ To name desks or change their order, monitor or overlay app, set the `desks` nam
 
 Use a display UUID from `nimble snapshot`, a display name, or `built-in`. Omit `display` to prefer the primary display. The overlay matches an app name or bundle ID. Set it to an empty string to turn following off. Invalid desk settings leave the last valid list in use and appear in `deskError`.
 
-Choose **Bring all windows back** from the menu bar or run `nimble bring-all-back` to restore the frames Nimble recorded for this session. An original frame whose centre is outside every connected work area goes onto the primary display. If Accessibility access was revoked, recovery reports the problem and keeps the frames for another attempt. Restore access in **System Settings → Privacy & Security → Accessibility** and run the command again.
+Choose **Bring all windows back** from the menu bar or run `nimble bring-all-back` to restore the frames Nimble recorded for this session. An original frame whose centre is outside every connected work area goes onto the primary display. Nimble reads each window back after moving it. A window that macOS leaves short of its frame is reported in `recoveryError` and kept for another attempt. If Accessibility access was revoked, recovery reports the problem and keeps the frames for another attempt. Restore access in **System Settings → Privacy & Security → Accessibility** and run the command again.
 
-Nimble also attempts to restore its placements on a normal quit. After a forced quit, the next session reads the configured desks and assigns live eligible windows from their current displays when you enable management. It never reuses window identities from a previous process. You can run **Bring all windows back** after a restart to bring eligible windows whose centres lie outside all connected work areas back into view. Desk switching uses focus only. The [recovery experiment](desk-recovery.md) describes the limits of off-screen parking.
+Nimble also attempts to restore its placements on a normal quit, using the displays connected at that moment. After a forced quit, the next session reads the configured desks and assigns live eligible windows from their current displays when you enable management. It never reuses window identities from a previous process. You can run **Bring all windows back** after a restart to bring eligible windows whose centres lie outside all connected work areas back into view. Desk switching uses focus only. The [recovery experiment](desk-recovery.md) describes the limits of off-screen parking.
 
 ## Tiling on macOS
 

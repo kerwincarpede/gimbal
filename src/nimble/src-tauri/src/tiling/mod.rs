@@ -341,6 +341,38 @@ pub(crate) fn screen_for(screens: &[Screen], frame: Rect) -> &Screen {
         .unwrap_or(&screens[0])
 }
 
+/// Whether a window read back after an explicit placement reached the display
+/// it was sent to. macOS can accept a frame and then clamp it, so a successful
+/// write is not proof that the window moved. A target outside every display
+/// must instead land within [`TOLERANCE`] of its origin.
+fn landed(screens: &[Screen], target: Rect, actual: Rect) -> bool {
+    let (x, y) = target.centre();
+    match screens.iter().find(|s| s.work_area.contains(x, y)) {
+        Some(screen) => {
+            let (x, y) = actual.centre();
+            screen.work_area.contains(x, y)
+        }
+        None => {
+            (actual.x - target.x).abs() <= TOLERANCE && (actual.y - target.y).abs() <= TOLERANCE
+        }
+    }
+}
+
+/// The moves whose window is still observed somewhere other than where it was
+/// sent. A window that closed or was minimised meanwhile cannot be checked.
+fn unplaced(screens: &[Screen], moves: &[Move], after: &[Observed]) -> BTreeSet<WindowId> {
+    moves
+        .iter()
+        .filter(|m| {
+            after
+                .iter()
+                .find(|w| w.id == m.id)
+                .is_some_and(|w| !landed(screens, m.frame, w.frame))
+        })
+        .map(|m| m.id)
+        .collect()
+}
+
 /// Reads and moves windows. The macOS implementation uses Accessibility.
 pub trait Desktop: Send {
     /// The eligible windows now, or why they cannot be read.
@@ -474,8 +506,14 @@ impl Tiler {
         self.desktop.focus(id)
     }
 
+    /// Places windows for an explicit desk request and reads them back, so a
+    /// frame the system clamped onto another display is reported as a failure.
+    /// Ordinary tiling stays best effort and does not come through here.
     #[cfg(unix)]
-    pub(crate) fn place(&mut self, moves: &[Move]) -> Result<(), String> {
+    pub(crate) fn place(&mut self, moves: &[Move], screens: &[Screen]) -> Result<(), String> {
+        if moves.is_empty() {
+            return Ok(());
+        }
         for m in moves {
             if let Some(w) = self.observed.iter().find(|w| w.id == m.id) {
                 self.engine.originals.entry(w.id).or_insert(w.frame);
@@ -483,7 +521,13 @@ impl Tiler {
                 self.engine.moved_between_desks(w.id);
             }
         }
-        self.desktop.place(moves)
+        self.desktop.place(moves)?;
+        let after = self.desktop.windows()?;
+        match unplaced(screens, moves, &after).len() {
+            0 => Ok(()),
+            1 => Err("A window did not reach its display.".into()),
+            n => Err(format!("{n} windows did not reach their display.")),
+        }
     }
 
     /// Undo a partial explicit transfer from the same observation. Session
@@ -649,6 +693,25 @@ impl Tiler {
                         }
                     }
                     self.desktop.place(&moves)?;
+                    let after = self.desktop.windows()?;
+                    let stranded = unplaced(screens, &moves, &after);
+                    if !stranded.is_empty() {
+                        // Keep only the windows that did not return, so the
+                        // next recovery request, or quitting, retries them.
+                        let mut kept = Engine::default();
+                        for id in &stranded {
+                            if let Some(frame) = self.engine.originals.get(id) {
+                                kept.originals.insert(*id, *frame);
+                                kept.placed.insert(*id);
+                            }
+                        }
+                        self.engine = kept;
+                        self.active = false;
+                        return Err(match stranded.len() {
+                            1 => "A window did not return to its frame. Choose Bring all windows back to retry.".into(),
+                            n => format!("{n} windows did not return to their frames. Choose Bring all windows back to retry."),
+                        });
+                    }
                 }
                 self.engine = Engine::default();
                 self.active = false;
@@ -1130,6 +1193,75 @@ mod tests {
                 frame: rect(5, 5, 50, 50)
             })
         );
+    }
+
+    /// Accepts every write but keeps windows where they are while `clamp` is
+    /// set, as macOS does when it clamps a frame to the source display.
+    struct Clamping {
+        windows: Vec<Observed>,
+        clamp: Arc<Mutex<bool>>,
+    }
+
+    impl Desktop for Clamping {
+        fn windows(&mut self) -> Result<Vec<Observed>, String> {
+            Ok(self.windows.clone())
+        }
+        fn apply(&mut self, moves: &[Move]) {
+            if !*self.clamp.lock().unwrap() {
+                settle(&mut self.windows, moves);
+            }
+        }
+    }
+
+    #[test]
+    fn recovery_keeps_windows_whose_frame_was_clamped_for_a_retry() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let clamp = Arc::new(Mutex::new(false));
+        let mut tiler = Tiler::new(Box::new(Clamping {
+            windows: vec![window(1, "Editor", rect(5, 5, 50, 50))],
+            clamp: clamp.clone(),
+        }));
+        let config = no_gaps();
+        assert_eq!(
+            tiler.run(Command::Tick { active: true }, &screens, &config),
+            Ok(1)
+        );
+        // The original frame now lies on a display that is gone. Recovery
+        // brings it onto `A`; a clamp that leaves it elsewhere is reported.
+        tiler.engine.originals.insert(1, rect(2000, 5, 50, 50));
+        tiler.desktop.apply(&[Move {
+            id: 1,
+            frame: rect(2000, 5, 50, 50),
+        }]);
+        *clamp.lock().unwrap() = true;
+        assert!(tiler.run(Command::Restore, &screens, &config).is_err());
+        assert!(tiler.engine.placed.contains(&1));
+        *clamp.lock().unwrap() = false;
+        assert_eq!(tiler.run(Command::Restore, &screens, &config), Ok(0));
+        assert!(tiler.engine.placed.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_explicit_send_fails_when_the_window_stays_on_its_source_display() {
+        let screens = [
+            screen("A", "Built-in", rect(0, 0, 1000, 500), true),
+            screen("B", "HISENSE", rect(1000, 0, 800, 500), false),
+        ];
+        let clamp = Arc::new(Mutex::new(true));
+        let mut tiler = Tiler::new(Box::new(Clamping {
+            windows: vec![window(1, "Editor", rect(5, 5, 50, 50))],
+            clamp: clamp.clone(),
+        }));
+        tiler.sample().unwrap();
+        let send = [Move {
+            id: 1,
+            frame: rect(1005, 5, 50, 50),
+        }];
+        assert!(tiler.place(&send, &screens).is_err());
+        *clamp.lock().unwrap() = false;
+        assert_eq!(tiler.place(&send, &screens), Ok(()));
+        assert_eq!(tiler.place(&[], &screens), Ok(()));
     }
 
     #[test]
