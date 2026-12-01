@@ -397,9 +397,9 @@ describe("LeaderPage", () => {
     expect(latest()[0].items.map((item) => item.key)).toEqual(["m", "d", "a"]);
     expect(within(inspector()).getByLabelText("Label")).toHaveValue("Slack");
 
-    fireEvent.click(within(tree()).getByRole("button", { name: "How it opens" }));
+    fireEvent.click(within(tree()).getByRole("button", { name: "Leader key" }));
     expectLeader("Main");
-    // How it opens edits the leader in its dialogue, on its key.
+    // The leader key row edits the leader in its dialogue, on its key.
     expect(within(dialog()).getByRole("button", { name: /Main leader key/ })).toHaveFocus();
     fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

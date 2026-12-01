@@ -50,7 +50,7 @@ describe("MenuTree", () => {
 
   it("lists each item with a quiet summary of what it does", () => {
     show();
-    expect(row("How it opens")).toHaveTextContent("Tap Right ⌘");
+    expect(row("Leader key")).toHaveTextContent("Right ⌘Leader keyTap Right ⌘ on its own to open this menu, then press a key below.");
     expect(row("Slack")).toHaveTextContent("~/Slack");
     expect(row("Paint")).toHaveTextContent("Not set up here");
     expect(row("Tools")).toHaveTextContent("2 items");
@@ -62,10 +62,10 @@ describe("MenuTree", () => {
 
   it("selects the root or an item from its label or its row", () => {
     const { onSelect } = show({ selected: "root" });
-    expect(screen.getByRole("button", { name: "How it opens" })).toHaveAttribute("aria-current", "true");
-    fireEvent.click(screen.getByRole("button", { name: "How it opens" }));
+    expect(screen.getByRole("button", { name: "Leader key" })).toHaveAttribute("aria-current", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Leader key" }));
     expect(onSelect).toHaveBeenLastCalledWith("root");
-    fireEvent.click(row("How it opens"));
+    fireEvent.click(row("Leader key"));
     expect(onSelect).toHaveBeenLastCalledWith("root");
     fireEvent.click(screen.getByRole("button", { name: "Desk" }));
     expect(onSelect).toHaveBeenLastCalledWith(["m", "x"]);
@@ -78,7 +78,7 @@ describe("MenuTree", () => {
     show({ selected: ["m", "y"] });
     expect(screen.getByRole("button", { name: "Lost" })).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("button", { name: "Desk" })).not.toHaveAttribute("aria-current");
-    expect(screen.getByRole("button", { name: "How it opens" })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("button", { name: "Leader key" })).not.toHaveAttribute("aria-current");
   });
 
   it("collapses and expands a menu", () => {
@@ -117,6 +117,16 @@ describe("MenuTree", () => {
     expect(within(row("Slack")).getByText("?")).toBeInTheDocument();
   });
 
+  it("leads with the Hyper key and says how to use it", () => {
+    show({ leader: { ...leader, trigger: { ...leader.trigger, mode: "hyper" } }, hyperKey: "⇪ Caps Lock" });
+    expect(row("Hyper key")).toHaveTextContent("⇪ Caps LockHyper keyHold ⇪ Caps Lock and press a key below to run its shortcut or open its menu.");
+  });
+
+  it("says how to give a leader a key when it has none", () => {
+    show({ leader: { ...leader, trigger: { ...leader.trigger, key: "" } } });
+    expect(row("Leader key")).toHaveTextContent("—Leader keyGive this leader a key to open its menu.");
+  });
+
   it("summarises for this platform", () => {
     render(
       <HostContext.Provider value={{ platform: "windows", wayland: false }}>
@@ -125,7 +135,7 @@ describe("MenuTree", () => {
     );
     expect(row("Paint")).toHaveTextContent("https://example.com");
     expect(row("Slack")).toHaveTextContent("Not set up here");
-    expect(row("How it opens")).toHaveTextContent("Tap Right Win");
+    expect(row("Leader key")).toHaveTextContent("Tap Right Win on its own");
   });
 
   describe("dragging", () => {

@@ -81,6 +81,8 @@ pub fn run() {
             appearance::text_scale,
             appearance::set_text_scale,
             appearance::step_text_scale,
+            appearance::theme,
+            appearance::set_theme,
             update::fake_update,
             update::check_update,
             update::install_update,

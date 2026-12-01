@@ -477,7 +477,6 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
         )}
       </div>
       <p className="kbhint">
-        {hyperRoot && <><b>Hold Hyper + key to run an action or open a menu.</b> </>}
         Click a key to edit it, or a dashed key to add one. Drag a key to move it, or right-click it to copy, paste or delete. A kind's tag shows only its keys. Double-click a menu to open it. Striped keys are kept for every menu, and a tagged key opens a leader.
         {path.length > 0 && <> <kbd className="kc xs">⌫</kbd> or a breadcrumb goes up.</>}
       </p>

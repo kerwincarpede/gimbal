@@ -43,6 +43,7 @@ function backend({ platform = "linux", firstRun = false, update = null, leaders 
     app_info: () => ({ name: "Nimble", version: "0.4.0" }),
     text_scale: () => scale,
     set_text_scale: (args) => (scale = args.scale),
+    theme: () => "system",
     step_text_scale: ({ step }) => (scale = step === "reset" ? 110 : Math.max(85, Math.min(130, scale + (step === "bigger" ? 5 : -5)))),
     fake_update: () => null,
     check_update: () => (update ? offer(update) : null),
@@ -286,6 +287,7 @@ describe("App", () => {
     fireEvent.keyDown(window, { key: "-", ctrlKey: true, altKey: true });
     await waitFor(() => expect(calls.filter((call) => call.cmd === "step_text_scale")).toHaveLength(1));
     fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Appearance" }));
     await waitFor(() => expect(screen.getByRole("slider", { name: "Text size" })).toHaveValue("115"));
     fireEvent.keyDown(window, { key: "-", ctrlKey: true });
     await waitFor(() => expect(screen.getByRole("slider", { name: "Text size" })).toHaveValue("110"));

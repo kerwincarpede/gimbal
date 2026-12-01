@@ -2,12 +2,13 @@ import { useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { Grip, Icon } from "../app/icons";
 import { useFlip } from "../app/motion";
 import { useHost } from "../app/platform";
-import NimbleMark from "../app/NimbleMark";
+import HyperMark from "../app/HyperMark";
+import { keyLabel } from "../app/keys";
 import type { Profile } from "../workspace/api";
 import { targetSummary } from "../workspace/profile";
 import { KIND_ICONS, duplicateKeys, kindOf, labelOf } from "./keymap";
 import { keyText } from "./menuKeys";
-import { countItems, triggerPhrase } from "./triggers";
+import { countItems, triggerHelp } from "./triggers";
 import type { Leader, MenuItem } from "./types";
 
 /** Where a dragged item lands: inside a menu at an index. */
@@ -24,6 +25,8 @@ interface Props {
   onSelect: (path: string[] | "root") => void;
   onToggle: (path: string[]) => void;
   onMove: (from: string[], to: Drop) => void;
+  /** The Hyper key's cap, such as `⇪ Caps Lock`, when this computer has one. */
+  hyperKey?: string;
 }
 
 /** The quiet summary on the right of a row. */
@@ -37,7 +40,7 @@ function meta(item: MenuItem, platform: Parameters<typeof kindOf>[1], profiles: 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((key, i) => b[i] === key);
 
 /** The selected leader's menu tree, with full labels; drag a handle to reorder or move into another menu. */
-export default function MenuTree({ leader, profiles, selected, collapsed, onSelect, onToggle, onMove }: Props) {
+export default function MenuTree({ leader, profiles, selected, collapsed, onSelect, onToggle, onMove, hyperKey }: Props) {
   const { platform } = useHost();
   const root = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{ from: string[]; drop: Drop | null } | null>(null);
@@ -135,15 +138,22 @@ export default function MenuTree({ leader, profiles, selected, collapsed, onSele
 
   return (
     <div className="tree" ref={root}>
+      {/* The leader's key comes first, then what it is and how to use it. */}
       <div className={`node rootn${selected === "root" ? " sel" : ""}`} onClick={() => onSelect("root")}>
-        <span className="node-ic"><NimbleMark size={16} /></span>
-        <button type="button" className="node-label" aria-current={selected === "root" || undefined} onClick={(e) => {
-          e.stopPropagation();
-          onSelect("root");
-        }}>
-          {leader.trigger.mode === "hyper" ? "How Hyper shortcuts work" : "How it opens"}
-        </button>
-        <span className="node-meta">{triggerPhrase(leader.trigger, platform)}</span>
+        {leader.trigger.mode === "hyper" ? (
+          <kbd className="kc sm hyper-keycap root-key"><HyperMark size={14} />{hyperKey ?? "Hyper"}</kbd>
+        ) : (
+          <kbd className={`kc sm root-key${leader.trigger.key ? "" : " empty"}`}>{leader.trigger.key ? keyLabel(leader.trigger.key, platform) : "—"}</kbd>
+        )}
+        <span className="root-txt">
+          <button type="button" className="node-label" aria-current={selected === "root" || undefined} onClick={(e) => {
+            e.stopPropagation();
+            onSelect("root");
+          }}>
+            {leader.trigger.mode === "hyper" ? "Hyper key" : "Leader key"}
+          </button>
+          <small>{triggerHelp(leader.trigger, platform, hyperKey)}</small>
+        </span>
       </div>
       <Branch items={leader.items} parent={[]} render={rows} />
     </div>
