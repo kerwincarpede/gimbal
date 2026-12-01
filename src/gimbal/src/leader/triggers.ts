@@ -4,6 +4,7 @@ import { seconds } from "../app/format";
 import type { Platform } from "../runtime/types";
 import type { Profile } from "../workspace/api";
 import { menuProblem } from "./navigation";
+import { hyperShortcutKey } from "./hyperShortcuts";
 import { DEFAULT_HOLD_MS, type Leader, type MenuItem, type Trigger, type TriggerMode } from "./types";
 
 export const NATIVE_KEYS = /^(Tab|Space|MetaRight|CapsLock|F([1-9]|1[0-2]))$/;
@@ -41,6 +42,7 @@ export function quickKeys(platform: Platform, hyper = false): string[] {
 
 /** "Tap Right ⌘", "Hold Tab", "⌃⌥Space": how a trigger is pressed. */
 export function triggerPhrase(trigger: Trigger, platform: Platform): string {
+  if (trigger.mode === "hyper") return "Hyper";
   if (!trigger.key) return "No key yet";
   const label = keyLabel(trigger.key, platform);
   if (trigger.mode === "tap") return `Tap ${label}`;
@@ -50,6 +52,7 @@ export function triggerPhrase(trigger: Trigger, platform: Platform): string {
 
 /** "Tap", "Hold 0.3 s" or "Shortcut", for a leader's row. */
 export function modeWord(trigger: Trigger): string {
+  if (trigger.mode === "hyper") return "Hold Hyper + key";
   if (trigger.mode === "tap") return "Tap";
   if (trigger.mode === "hold") return `Hold ${seconds(trigger.holdMs)}`;
   return "Shortcut";
@@ -60,6 +63,7 @@ export const MODE_HELP: Record<TriggerMode, string> = {
   tap: "Press and release the key on its own. Used with other keys, it types as normal.",
   hold: "Hold the key to open the menu. A short press still types it.",
   shortcut: "A key combination. Works on every desktop, including Wayland.",
+  hyper: "Hold Hyper and press an assigned key to run its action or open its menu.",
 };
 
 /** Every item in a menu tree, submenus included. */
@@ -89,15 +93,20 @@ function identity(key: string): string {
 export function conflicts(leaders: Leader[]): Set<string> {
   const byKey = new Map<string, string[]>();
   for (const leader of leaders) {
-    if (!leader.trigger.key) continue;
-    const key = identity(leader.trigger.key);
-    byKey.set(key, [...(byKey.get(key) ?? []), leader.id]);
+    const keys = leader.trigger.mode === "hyper"
+      ? leader.items.flatMap((item) => ["Hyper", "Control+Alt+Super"].map((mods) => `${mods}+${hyperShortcutKey(item.key) ?? item.key}`))
+      : leader.trigger.key ? [leader.trigger.key] : [];
+    for (const chord of keys) {
+      const key = identity(chord);
+      byKey.set(key, [...(byKey.get(key) ?? []), leader.id]);
+    }
   }
   return new Set([...byKey.values()].filter((ids) => ids.length > 1).flat());
 }
 
 /** Why one leader's key cannot be used, or null. Mirrors `validate` in leader/model.rs. */
 export function triggerProblem(trigger: Trigger, platform: Platform): string | null {
+  if (trigger.mode === "hyper") return null;
   if (!trigger.key) return null;
   const parts = identity(trigger.key).split("+");
   if (parts.some((part) => ["escape", "esc", "backspace", "?"].includes(part))) {
@@ -127,10 +136,14 @@ export function leadersProblem(leaders: Leader[], platform: Platform, profiles?:
     if (!leader.name.trim()) return "Name each leader.";
     const trigger = triggerProblem(leader.trigger, platform);
     if (trigger) return `${leader.name}: ${trigger}`;
+    if (leader.trigger.mode === "hyper" && leader.items.some((item) => !hyperShortcutKey(item.key))) {
+      return `${leader.name}: use a letter, number, unshifted punctuation or a named key for a Hyper shortcut.`;
+    }
     const menu = menuProblem(leader.items, profiles);
     if (menu) return `${leader.name}: ${menu}`;
   }
   const clash = leaders.find((leader) => conflicts(leaders).has(leader.id));
+  if (clash?.trigger.mode === "hyper") return "A Hyper shortcut uses a key already assigned to another shortcut. Change one of them.";
   if (clash) return `Two leaders use ${keyLabel(clash.trigger.key, platform)}. Give one of them another key.`;
   return null;
 }

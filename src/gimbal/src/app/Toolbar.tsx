@@ -1,5 +1,6 @@
 import { Segmented } from "./controls";
 import GimbalMark from "./GimbalMark";
+import HyperMark from "./HyperMark";
 import { Icon } from "./icons";
 import { keyLabel, settingsShortcut } from "./keys";
 import { useHost } from "./platform";
@@ -96,7 +97,7 @@ export default function Toolbar({ view, onView, onLeader, onSettings, updates, o
                   onClick={() => onLeader(leader.id)}
                 >
                   <span className={`live${unbound ? " off" : warn ? " warn" : ""}`} />
-                  <kbd className="kc xs">{unbound ? "—" : keyLabel(leader.trigger.key, platform)}</kbd>
+                  <kbd className={`kc xs${leader.trigger.mode === "hyper" ? " hyper-keycap" : ""}`}>{leader.trigger.mode === "hyper" && <HyperMark size={12} />}{unbound ? "—" : keyLabel(leader.trigger.key, platform)}</kbd>
                 </button>
               );
             })}

@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { Switch } from "../app/controls";
 import { Icon } from "../app/icons";
+import HyperMark from "../app/HyperMark";
 import { useOpenSettings } from "../app/openSettings";
 import Dialog from "../app/Dialog";
 import { leader } from "./api";
@@ -64,7 +65,7 @@ export default function HyperDialog({ hyper, nativeInput, onClose }: {
     <Dialog title="Configure Hyper key" eyebrow="Leader Cuts" className="ldr-dlg" onClose={() => { if (!applying) onClose(); }} footer={
       <>
         <button type="button" className="btn ghost" disabled={applying} onClick={onClose}>Cancel</button>
-        <button type="button" className="btn ink" disabled={applying} onClick={apply}>Done</button>
+        <button type="button" className="btn ink" disabled={applying} onClick={() => apply()}>Done</button>
       </>
     }>
       <div className="dlg-body ldr-dlg-body">
@@ -72,7 +73,7 @@ export default function HyperDialog({ hyper, nativeInput, onClose }: {
           <div className="hyper-row">
             <div className="hyper-row-head">
               <label htmlFor={`${ids}-key`} className="hyper-title">
-                <span>Hyper Key</span>
+                <span className="hyper-heading"><HyperMark />Hyper Key</span>
                 {draft.enabled && (
                   <span
                     className={`live${current.active && !dirty ? "" : " off"}`}
@@ -101,7 +102,7 @@ export default function HyperDialog({ hyper, nativeInput, onClose }: {
             </div>
             <p className="hyper-help">
               {draft.enabled
-                ? `Pressing ${keyText} will trigger the left ${mods} modifier keys. Hyper key shortcuts are shown in Gimbal with ✦.`
+                ? `Hold ${keyText} and press another key to use Hyper (${mods}).`
                 : `Choose a key to act as Hyper on this Mac. While Gimbal runs, holding it with another key sends left ${mods}.`}
             </p>
           </div>
@@ -160,7 +161,7 @@ export default function HyperDialog({ hyper, nativeInput, onClose }: {
         </div>
 
         {draft.enabled && (
-          <div className="chip-note"><Icon name="info" /><span>If Raycast's Hyper Key is on, turn it off in Raycast's settings first. Gimbal does not change them.</span></div>
+          <div className="chip-note"><Icon name="info" /><span>Only one app should control the Hyper key. Turn off Hyper key control in any other app before enabling it here.</span></div>
         )}
         {draft.enabled && !current.active && !problem && !nativeInput && (
           <div className="chip-note warn"><Icon name="warn" /><span>{keyText} stays as it is until Gimbal can watch keys. <button type="button" className="link-btn" onClick={() => openSettings("permissions")}>Allow Accessibility and Input Monitoring</button></span></div>

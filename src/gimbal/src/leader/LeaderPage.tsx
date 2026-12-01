@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Switch } from "../app/controls";
 import { Icon } from "../app/icons";
+import HyperMark from "../app/HyperMark";
 import { keyLabel } from "../app/keys";
 import { useHost } from "../app/platform";
 import { useToast } from "../app/toast";
@@ -56,6 +57,8 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const addRoot = useRef<HTMLDivElement>(null);
   const leader = leaders.find(({ id }) => id === leaderId) ?? leaders[0] ?? null;
   const clashing = conflicts(leaders);
+  const hyperLeader = leaders.find((other) => other.trigger.mode === "hyper");
+  const isHyper = leader?.trigger.mode === "hyper";
 
   useEffect(() => {
     if (!addOpen) return;
@@ -117,8 +120,21 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
     setAdding(null);
     setDirection(1);
   };
+  const chooseHyper = () => {
+    setHyperOpen(false);
+    if (hyperLeader) {
+      chooseLeader(hyperLeader.id);
+    } else {
+      const next = newLeader("Hyper shortcuts", { key: "Hyper", mode: "hyper" });
+      edit({ leaders: [...leaders, next] });
+      chooseLeader(next.id);
+    }
+  };
   const addLeader = () => setDialog({ mode: "add", leader: newLeader(`Leader ${leaders.length + 1}`), focus: "name" });
-  const editLeader = (which: Leader, focus: "name" | "key" = "name") => setDialog({ mode: "edit", leader: which, focus });
+  const editLeader = (which: Leader, focus: "name" | "key" = "name") => {
+    if (which.trigger.mode === "hyper") setHyperOpen(true);
+    else setDialog({ mode: "edit", leader: which, focus });
+  };
   const confirmLeader = (next: Leader) => {
     if (dialog?.mode === "add") {
       edit({ leaders: [...leaders, next] });
@@ -192,12 +208,12 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
       <PanelRow panel="leaders" first={
         <aside className="lc-left" aria-label="Leaders">
           <div className="lp-head"><h1>Leader Cuts</h1></div>
-          <p className="lp-sub">Each leader is a key that opens its own menu.</p>
+          <p className="lp-sub">Each leader is a key that opens its own menu. {status?.hyper?.supported && "Hold Hyper with a key to run a shortcut."}</p>
           <ul className="leaders" aria-label="Leaders">
             {leaders.map((other, i) => (
               <li key={other.id} className={`ldr-row${other.id === leader?.id ? " on" : ""}`} style={{ "--i": i } as CSSProperties}>
                 <button type="button" className={`ldr${other.id === leader?.id ? " sel" : ""}`} aria-current={other.id === leader?.id} onClick={() => chooseLeader(other.id)}>
-                  <kbd className={`kc sm${other.trigger.key ? "" : " empty"}`}>{other.trigger.key ? keyLabel(other.trigger.key, platform) : "—"}</kbd>
+                  <kbd className={`kc sm${other.trigger.mode === "hyper" ? " hyper-keycap" : other.trigger.key ? "" : " empty"}`}>{other.trigger.mode === "hyper" ? <HyperMark size={24} /> : other.trigger.key ? keyLabel(other.trigger.key, platform) : "—"}</kbd>
                   <span className="ldr-txt">
                     <b>{other.name || "Unnamed"}</b>
                     <small>{other.trigger.key ? leaderSummary(other) : `No key yet · ${countItems(other.items) ? `${countItems(other.items)} items` : "empty"}`}</small>
@@ -205,14 +221,22 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
                   {clashing.has(other.id) ? (
                     <span className="wi-warn" title="Another leader uses the same key" aria-label="Another leader uses the same key"><Icon name="warn" /></span>
                   ) : (
-                    <span className={`live${other.trigger.key ? "" : " off"}`} />
+                    <span className={`live${other.trigger.mode === "hyper" ? status?.hyper?.active ? "" : " off" : other.trigger.key ? "" : " off"}`} />
                   )}
                 </button>
-                <button type="button" className="icon-btn ldr-edit" aria-label={`Edit ${other.name || "unnamed leader"}`} title="Edit leader" onClick={() => editLeader(other)}>
+                {(other.trigger.mode !== "hyper" || status?.hyper?.supported) && <button type="button" className="icon-btn ldr-edit" aria-label={`Edit ${other.name || "unnamed leader"}`} title={other.trigger.mode === "hyper" ? "Configure Hyper key" : "Edit leader"} onClick={() => editLeader(other)}>
                   <Icon name="edit" />
-                </button>
+                </button>}
               </li>
             ))}
+            {status?.hyper?.enabled && status.hyper.supported && !hyperLeader && (
+              <li className="ldr-row">
+                <button type="button" className="ldr" aria-label="Hyper shortcuts, no shortcuts yet. Click to assign keys." onClick={chooseHyper}>
+                  <kbd className="kc sm hyper-keycap"><HyperMark size={24} /></kbd>
+                  <span className="ldr-txt"><b>Hyper shortcuts</b><small>No shortcuts yet · click to assign keys</small></span>
+                </button>
+              </li>
+            )}
           </ul>
           <div><button type="button" className="btn sm" onClick={addLeader}><Icon name="plus" />Add leader</button></div>
           {platform === "macos" && status?.hyper?.supported && (
@@ -240,6 +264,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
               onFree={setAdding}
               onAdd={(key, kind) => addItem(kind, key)}
               onLeader={chooseLeader}
+              onHyper={status?.hyper?.enabled && status.hyper.supported ? chooseHyper : undefined}
               hyper={status?.hyper?.enabled ? (status.hyper.key ?? "capsLock") : false}
               hyperIncludeShift={status?.hyper?.includeShift ?? true}
             />
@@ -257,7 +282,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
         <PanelRow panel="inspector" first={
           <section className="lc-tree" aria-label="Menu tree">
             <div className="tree-head">
-              <p className="engrave">{leader.name} menu{leader.items.length > 0 && <span className="count">{countItems(leader.items)}</span>}</p>
+              <p className="engrave">{leader.name}{isHyper ? "" : " menu"}{leader.items.length > 0 && <span className="count">{countItems(leader.items)}</span>}</p>
               <div className="add-menu" ref={addRoot}>
                 <button type="button" className="btn sm" aria-haspopup="menu" aria-expanded={addOpen} onClick={() => setAddOpen(!addOpen)}>
                   <Icon name="plus" />
@@ -283,7 +308,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
               collapsed={collapsed}
               onSelect={(path) => {
                 select(path);
-                if (path === "root") editLeader(leader, "key");
+                if (path === "root" && !isHyper) editLeader(leader, "key");
               }}
               onMove={move}
               onToggle={(path) => setCollapsed((before) => {
@@ -296,10 +321,10 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
             {!leader.items.length && (
               <div className="ideas">
                 <div>
-                  <h2>What should {leader.trigger.key ? triggerPhrase(leader.trigger, platform) : leader.name} do?</h2>
-                  <p className="sub">This leader's menu is empty. Pick a starting point and change any key afterwards, or click a dashed key on the map to start from scratch.</p>
+                  <h2>{isHyper ? "What should Hyper do?" : `What should ${leader.trigger.key ? triggerPhrase(leader.trigger, platform) : leader.name} do?`}</h2>
+                  <p className="sub">{isHyper ? "Click a dashed key on the map to assign a Hyper shortcut. Hold Hyper and press that key to run its action. A menu opens for the next key." : "This leader's menu is empty. Pick a starting point and change any key afterwards, or click a dashed key on the map to start from scratch."}</p>
                 </div>
-                <div className="idea-grid">
+                {!isHyper && <div className="idea-grid">
                   {IDEAS.map((idea) => (
                     <button key={idea.name} type="button" className="idea" disabled={idea.name === "workspaces" && !profiles.length} onClick={() => fill(idea.name)}>
                       <span className="ihd"><span className={`tyb ty-${idea.icon === "launch" ? "launch" : idea.icon === "folder" ? "folder" : "url"}`}><Icon name={idea.icon} /></span><b>{idea.title}</b></span>
@@ -307,13 +332,22 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
                       <span className="ikeys">{ideaKeys(idea.name, profiles, platform, wayland).map((key, i) => <kbd key={i} className="kc xs">{key}</kbd>)}</span>
                     </button>
                   ))}
-                </div>
+                </div>}
               </div>
             )}
           </section>
         } second={
           <aside className="lc-insp" aria-label="Inspector">
-            {selected === "root" ? (
+            {selected === "root" ? isHyper ? (
+              <div className="hyper-summary">
+                <h2><HyperMark size={24} />Hyper shortcuts</h2>
+                <p>Hold Hyper and press an assigned key to run its action. For a menu, release Hyper, then press the next key.</p>
+                <p>Click a dashed key on the map or choose Add to assign a shortcut. Choose an existing key to change it.</p>
+                {!status?.hyper?.active && <p className="msg bad">{status?.hyper?.error ?? "Hyper is not active on this computer. Your shortcuts are kept."}</p>}
+                {status?.error && <p className="msg bad" role="alert">{status.error}</p>}
+                {status?.hyper?.supported && <button type="button" className="btn" onClick={() => setHyperOpen(true)}>Configure Hyper key</button>}
+              </div>
+            ) : (
               <LeaderSummary leader={leader} saved={JSON.stringify(leader) === JSON.stringify(savedLeader)} onEdit={() => editLeader(leader)} />
             ) : selectedItem ? (
               <ItemSettings

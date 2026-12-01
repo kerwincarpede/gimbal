@@ -3,6 +3,7 @@ import { Icon } from "../app/icons";
 import { keyLabel, keyName } from "../app/keys";
 import { useHost } from "../app/platform";
 import GimbalMark from "../app/GimbalMark";
+import HyperMark from "../app/HyperMark";
 import type { Platform } from "../runtime/types";
 import { hyperKeySlotCode, hyperModifiersGlyph } from "./hyperOptions";
 import { KINDS, KIND_ICONS, duplicateKeys, kindOf, labelOf, type Kind } from "./keymap";
@@ -33,6 +34,8 @@ interface Props {
   hyper?: boolean | HyperKey;
   /** Whether Shift is included in the Hyper modifier chord. */
   hyperIncludeShift?: boolean;
+  /** Open the Hyper assignments from its physical key on the map. */
+  onHyper?: () => void;
 }
 
 /** A leader whose trigger ends on a key of the map. */
@@ -64,9 +67,10 @@ function sized(slot: Slot | undefined, cap: string): string {
 
 /** The keyboard map for the current menu level, with its menu path as crumbs, a filter tag for each kind and a keyboard picker. */
 
-export default function KeyboardMap({ leader, leaders, path, selectedKey, adding, direction, onPath, onSelect, onOpen, onFree, onAdd, onLeader, hyper = false, hyperIncludeShift = true }: Props) {
+export default function KeyboardMap({ leader, leaders, path, selectedKey, adding, direction, onPath, onSelect, onOpen, onFree, onAdd, onLeader, hyper = false, hyperIncludeShift = true, onHyper }: Props) {
   const { platform } = useHost();
   const level = itemsAt(leader.items, path) ?? [];
+  const hyperRoot = leader.trigger.mode === "hyper" && !path.length;
   const dup = duplicateKeys(level);
   const crumbs = [leader.name, ...breadcrumbs(leader.items, path)];
   const [keyboard, setKeyboard] = useKeyboard(platform);
@@ -76,7 +80,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
   const others = level.filter((item) => !onMap.has(item.key));
   const marks = new Map<string, Mark[]>();
   for (const other of leaders) {
-    if (!other.trigger.key) continue;
+    if (!other.trigger.key || other.trigger.mode === "hyper") continue;
     const code = triggerCode(other.trigger.key);
     const me = other.id === leader.id;
     const mods = chordModifiers(other.trigger, platform);
@@ -125,13 +129,12 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
     };
   }, [adding, onFree]);
 
-  const leaderBadges = (found: Mark[] | undefined, isHyper = false) =>
-    found?.length || isHyper ? (
+  const leaderBadges = (found: Mark[] | undefined) =>
+    found?.length ? (
       <span className="kk-lds" aria-hidden="true">
         {(found ?? []).map(({ leader: other, me, text }) => (
           <span key={other.id} className={`kk-ld${me ? " me" : ""}`}>{text}</span>
         ))}
-        {isHyper && <span className="kk-ld hyper">Hyper ✦</span>}
       </span>
     ) : null;
   const leaderWords = (found: Mark[] | undefined) =>
@@ -153,7 +156,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
         type="button"
         className={`kk ${item ? `typed ty-${kind}` : "free"}${only && kind !== only ? " dim" : ""}${selected ? " sel" : ""}${item && dup.has(ch) ? " dup" : ""}${markClass(found)}${sized(slot, cap)}`}
         style={{ "--i": i, ...(slot ? place(slot) : {}) } as CSSProperties}
-        aria-label={`${slot?.name ?? keySpoken(ch, platform)}, ${name}${leaderWords(found)}`}
+        aria-label={`${hyperRoot ? "Hyper + " : ""}${slot?.name ?? keySpoken(ch, platform)}, ${name}${leaderWords(found)}`}
         aria-pressed={selected || undefined}
         title={item ? labelOf(item) : undefined}
         data-key={ch}
@@ -179,19 +182,23 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
     const isHyper = hyperSlot !== null && slot.code === hyperSlot;
     const trigger = !slot.reserved && (!!found?.length || isHyper);
     const cap = trigger && slot.code === "CapsLock" ? keyName(slot.code, platform) : slot.cap;
+    // The Hyper key opens the Hyper leader, so it is outlined like any leader's own key while that leader is shown.
+    const hyperLead = isHyper && leader.trigger.mode === "hyper";
     return (
       <button
         key={slot.code}
         type="button"
-        disabled
-        className={`kk ${slot.reserved ? "rsv" : trigger ? "trig" : "na"}${markClass(found)}${sized(slot, cap)}`}
+        disabled={!isHyper || !onHyper}
+        onClick={isHyper ? onHyper : undefined}
+        className={`kk ${slot.reserved ? "rsv" : trigger ? "trig" : "na"}${isHyper ? " hyper-trigger" : ""}${hyperLead ? " leadk" : markClass(found)}${sized(slot, cap)}`}
         style={place(slot)}
-        aria-label={`${slot.name}, ${why}${isHyper ? `, Hyper: hold it with a key for ${hyperMods}` : ""}${leaderWords(found)}`}
-        title={isHyper ? `Hyper: hold it with another key for ${hyperMods}` : slot.reserved ? `${slot.reserved}: kept in every menu` : "Menus can't use this key"}
+        aria-label={`${slot.name}, ${why}${isHyper ? `, Hyper: hold it with a key for ${hyperMods}` : ""}${hyperLead ? ", this leader's key" : ""}${leaderWords(found)}`}
+        title={isHyper ? `Hyper: hold it with another key for ${hyperMods}. Click to assign shortcuts.` : slot.reserved ? `${slot.reserved}: kept in every menu` : "Menus can't use this key"}
       >
         <span className="kk-l">{cap}</span>
         {slot.reserved && <span className="kk-n">{slot.reserved}</span>}
-        {leaderBadges(found, isHyper)}
+        {isHyper && <span className="kk-n hyper-label" aria-hidden="true"><HyperMark size={12} /><span>Hyper</span></span>}
+        {leaderBadges(found)}
       </button>
     );
   };
@@ -206,7 +213,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
               <span key={i} className="crumb-wrap">
                 {i > 0 && <span className="sep">›</span>}
                 <button type="button" className="crumb" aria-current={i === crumbs.length - 1 ? "location" : undefined} onClick={() => onPath(path.slice(0, i))}>
-                  {i === 0 && <GimbalMark size={12} />}
+                  {i === 0 && (leader.trigger.mode === "hyper" ? <HyperMark size={14} /> : <GimbalMark size={12} />)}
                   {crumb}
                 </button>
               </span>
@@ -239,8 +246,8 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
             {leaders.map((other) => {
               const me = other.id === leader.id;
               return (
-                <button key={other.id} type="button" className={`kk wide ${me ? "lead" : "olead"}`} title={`${other.name} leader · ${triggerPhrase(other.trigger, platform)}`} aria-label={`${other.name} leader, ${triggerPhrase(other.trigger, platform)}${me ? ", this leader" : ""}`} onClick={() => onLeader(other.id)}>
-                  <span className="kk-l">{other.trigger.key ? keyLabel(other.trigger.key, platform) : "—"}</span>
+                <button key={other.id} type="button" className={`kk wide ${me ? "lead" : "olead"}${other.trigger.mode === "hyper" ? " hyper-leader" : ""}`} title={`${other.name} leader · ${triggerPhrase(other.trigger, platform)}`} aria-label={`${other.name} leader, ${triggerPhrase(other.trigger, platform)}${me ? ", this leader" : ""}`} onClick={() => onLeader(other.id)}>
+                  <span className="kk-l">{other.trigger.mode === "hyper" && <HyperMark size={16} />}{other.trigger.key ? keyLabel(other.trigger.key, platform) : "—"}</span>
                   <span className="kk-n">{me ? "This leader" : other.name}</span>
                 </button>
               );
@@ -264,6 +271,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
         )}
       </div>
       <p className="kbhint">
+        {hyperRoot && <><b>Hold Hyper + key to run an action or open a menu.</b> </>}
         Click a key to edit it, or a dashed key to add one. A kind's tag shows only its keys. Double-click a menu to open it. Striped keys are kept for every menu, and a tagged key opens a leader.
         {path.length > 0 && <> <kbd className="kc xs">⌫</kbd> or a breadcrumb goes up.</>}
       </p>

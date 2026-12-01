@@ -50,7 +50,7 @@ fn set_status<R: Runtime>(app: &AppHandle<R>, status: PortalStatus) {
 /// Turns a shortcut as the editor records it (`Control+Alt+Space`) into the
 /// XDG shortcuts form the portal expects (`CTRL+ALT+space`).
 pub fn xdg_trigger(shortcut: &str) -> String {
-    shortcut
+    super::shortcut::expand_hyper(shortcut)
         .split('+')
         .map(|part| match part.to_ascii_lowercase().as_str() {
             "control" | "ctrl" => "CTRL".to_string(),
@@ -273,6 +273,8 @@ mod tests {
     fn shortcuts_become_xdg_triggers() {
         assert_eq!(xdg_trigger("Control+Alt+Space"), "CTRL+ALT+space");
         assert_eq!(xdg_trigger("Super+Shift+Space"), "LOGO+SHIFT+space");
+        assert_eq!(xdg_trigger("Hyper+KeyK"), "CTRL+ALT+SHIFT+LOGO+k");
+        assert_eq!(xdg_trigger("Control+Alt+Super+KeyK"), "CTRL+ALT+LOGO+k");
     }
 
     #[test]

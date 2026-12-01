@@ -107,6 +107,81 @@ function show({ config = { leaders: [main, code] }, focus = null, profiles = [de
   return { calls, edits, latest };
 }
 
+describe("Hyper shortcuts", () => {
+  const host: Host = { platform: "macos", wayland: false };
+  const hyperStatus: LeaderStatus = { ...status, hyper: { supported: true, enabled: true, active: true, error: null } };
+  const hyper: Leader = { ...code, id: "hyper", name: "Hyper shortcuts", trigger: { key: "Hyper", mode: "hyper", holdMs: 300 } };
+
+  it("creates a Hyper group from the sidebar and assigns a key without recording a chord", () => {
+    const { latest } = show({ host, leaderStatus: hyperStatus });
+    fireEvent.click(screen.getByRole("button", { name: "Hyper shortcuts, no shortcuts yet. Click to assign keys." }));
+    expect(within(inspector()).getByRole("heading", { name: "Hyper shortcuts" })).toBeInTheDocument();
+    fireEvent.click(within(map()).getByRole("button", { name: "Hyper + Q, free" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open website" }));
+    fireEvent.change(within(inspector()).getByLabelText("Label"), { target: { value: "Search" } });
+    expect(latest()).toHaveLength(3);
+    expect(latest()[2]).toMatchObject({ name: "Hyper shortcuts", trigger: { mode: "hyper" }, items: [{ key: "q", action: { label: "Search" } }] });
+    expect(within(map()).getByRole("button", { name: "Hyper + Q, Website, Search" })).toBeInTheDocument();
+  });
+
+  it("uses ordinary key labels for Hyper shortcuts on the map and in the tree", () => {
+    show({ host, leaderStatus: hyperStatus, config: { leaders: [{ ...hyper, items: [slack] }] } });
+    expect(within(map()).getByRole("button", { name: "Hyper + Q, free" })).toHaveTextContent(/^Q$/);
+    expect(within(map()).getByRole("button", { name: "Hyper + F12, free" })).toHaveTextContent(/^F12$/);
+    expect(within(map()).getByRole("button", { name: /^Hyper \+ A,/ })).toHaveTextContent(/^ASlack$/);
+    expect(within(tree()).getByText("a", { selector: "kbd" })).toHaveTextContent(/^a$/);
+  });
+
+  it("shares the selected keyboard between leaders and Hyper, including explicit changes and reopening", () => {
+    const config = { leaders: [main, hyper] };
+    localStorage.setItem("gimbal.leaderCuts.keyboard", "macbook");
+    show({ host, leaderStatus: hyperStatus, config });
+    expect(screen.getByRole("button", { name: "Keyboard: MacBook keyboard" })).toBeInTheDocument();
+
+    fireEvent.click(rowOf("Hyper shortcuts"));
+    expect(screen.getByRole("button", { name: "Keyboard: MacBook keyboard" })).toBeInTheDocument();
+    expect(within(map()).queryByRole("button", { name: /^Hyper \+ Num 5,/ })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Keyboard: MacBook keyboard" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Magic Keyboard.*Function row/ }));
+    expect(screen.getByRole("button", { name: "Keyboard: Magic Keyboard" })).toBeInTheDocument();
+    fireEvent.click(rowOf("Main"));
+    expect(screen.getByRole("button", { name: "Keyboard: Magic Keyboard" })).toBeInTheDocument();
+    fireEvent.click(rowOf("Hyper shortcuts"));
+    expect(screen.getByRole("button", { name: "Keyboard: Magic Keyboard" })).toBeInTheDocument();
+
+    cleanup();
+    show({ host, leaderStatus: hyperStatus, config, focus: { leaderId: "hyper" } });
+    expect(screen.getByRole("button", { name: "Keyboard: Magic Keyboard" })).toBeInTheDocument();
+  });
+
+  it("opens existing Hyper assignments from the physical Hyper key and keeps ordinary menu keys inside a submenu", () => {
+    const { edits } = show({ host, leaderStatus: hyperStatus, config: { leaders: [main, { ...hyper, items: [tools] }] } });
+    fireEvent.click(within(map()).getByRole("button", { name: /Caps Lock.*Hyper/ }));
+    fireEvent.doubleClick(within(map()).getByRole("button", { name: "Hyper + M, Menu, Tools" }));
+    expect(within(map()).getByRole("button", { name: "T, App, Terminal" })).toBeInTheDocument();
+    expect(edits).not.toHaveBeenCalled();
+  });
+
+  it("keeps assignments in the sidebar and preserves them when closing Hyper settings", () => {
+    const { edits } = show({ host, leaderStatus: hyperStatus, config: { leaders: [main, hyper] } });
+    fireEvent.click(screen.getByRole("button", { name: "Configure Hyper key" }));
+    expect(screen.queryByRole("button", { name: "Assign shortcuts" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expectLeader("Main");
+    fireEvent.click(rowOf("Hyper shortcuts"));
+    expect(within(inspector()).getByRole("heading", { name: "Hyper shortcuts" })).toBeInTheDocument();
+    expect(edits).not.toHaveBeenCalled();
+  });
+
+  it("keeps assignments when Hyper is off or unsupported", () => {
+    show({ config: { leaders: [hyper] } });
+    expect(within(inspector()).getByText("Hyper is not active on this computer. Your shortcuts are kept.")).toBeInTheDocument();
+    expect(within(inspector()).queryByRole("button", { name: "Configure Hyper key" })).not.toBeInTheDocument();
+  });
+});
+
 const map = () => screen.getByRole("group", { name: "Keys in this menu" });
 const tree = () => screen.getByRole("region", { name: "Menu tree" });
 const inspector = () => screen.getByRole("complementary", { name: "Inspector" });
@@ -121,7 +196,10 @@ const expectLeader = (name: string) => {
   expect(within(inspector()).getByText(name, { selector: ".trig-note b" })).toBeInTheDocument();
 };
 
-beforeEach(() => localStorage.removeItem("gimbal.leaderCuts.autosave"));
+beforeEach(() => {
+  localStorage.removeItem("gimbal.leaderCuts.autosave");
+  localStorage.removeItem("gimbal.leaderCuts.keyboard");
+});
 
 describe("LeaderPage", () => {
   it("waits for the leaders to load", () => {

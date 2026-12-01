@@ -88,6 +88,8 @@ pub const DEFAULT_HOLD_MS: u64 = 300;
 pub enum TriggerMode {
     #[default]
     Shortcut,
+    /// Each top-level item is a Hyper chord; submenus open after that chord.
+    Hyper,
     Tap,
     Hold,
 }
@@ -234,16 +236,38 @@ impl LeaderConfig {
         self.leaders.iter().find(|leader| leader.id == id)
     }
 
-    /// One binding per leader with a key, opening that leader's root.
-    pub fn bindings(&self) -> Vec<LeaderTrigger> {
+    /// Each leader opens its root; a Hyper leader binds each top-level item.
+    /// The modifier set follows this computer's Hyper settings.
+    pub fn bindings(&self, include_shift: bool) -> Vec<LeaderTrigger> {
         self.leaders
             .iter()
-            .filter(|leader| !leader.trigger.key.is_empty())
-            .map(|leader| LeaderTrigger {
-                key: leader.trigger.key.clone(),
-                mode: leader.trigger.mode,
-                path: vec![leader.id.clone()],
-                hold_ms: leader.trigger.hold_ms,
+            .flat_map(|leader| {
+                if leader.trigger.mode == TriggerMode::Hyper {
+                    let modifiers = if include_shift {
+                        "Hyper"
+                    } else {
+                        "Control+Alt+Super"
+                    };
+                    leader
+                        .items
+                        .iter()
+                        .map(|item| LeaderTrigger {
+                            key: format!("{modifiers}+{}", shortcut_key(item.key())),
+                            mode: TriggerMode::Shortcut,
+                            path: vec![leader.id.clone(), item.key().to_owned()],
+                            hold_ms: DEFAULT_HOLD_MS,
+                        })
+                        .collect::<Vec<_>>()
+                } else if !leader.trigger.key.is_empty() {
+                    vec![LeaderTrigger {
+                        key: leader.trigger.key.clone(),
+                        mode: leader.trigger.mode,
+                        path: vec![leader.id.clone()],
+                        hold_ms: leader.trigger.hold_ms,
+                    }]
+                } else {
+                    Vec::new()
+                }
             })
             .collect()
     }
@@ -263,6 +287,11 @@ impl LeaderConfig {
     /// Checks what binding the keys needs: unique IDs, and keys that can
     /// be bound, are not reserved and are not shared by two leaders.
     pub fn validate_bindings(&self) -> Result<(), String> {
+        self.validate_hyper_bindings(true)?;
+        self.validate_hyper_bindings(false)
+    }
+
+    fn validate_hyper_bindings(&self, include_shift: bool) -> Result<(), String> {
         let mut ids = BTreeSet::new();
         for leader in &self.leaders {
             if leader.id.trim().is_empty() {
@@ -273,7 +302,7 @@ impl LeaderConfig {
             }
         }
         let mut seen = BTreeSet::new();
-        for trigger in self.bindings() {
+        for trigger in self.bindings(include_shift) {
             let (key, modifiers) = if trigger.mode == TriggerMode::Shortcut {
                 let parsed = super::shortcut::parse(&trigger.key)?;
                 (parsed.key, parsed.mods.bits())
@@ -303,6 +332,35 @@ impl LeaderConfig {
         }
         Ok(())
     }
+}
+
+/// The physical shortcut spelling for a menu key. Printable punctuation
+/// follows the same US key positions as the keyboard map.
+fn shortcut_key(key: &str) -> String {
+    if key.len() == 1 {
+        let ch = key.chars().next().unwrap();
+        if ch.is_ascii_alphabetic() {
+            return format!("Key{}", ch.to_ascii_uppercase());
+        }
+        if ch.is_ascii_digit() {
+            return format!("Digit{ch}");
+        }
+    }
+    match key {
+        ";" => "Semicolon",
+        "=" => "Equal",
+        "," => "Comma",
+        "-" => "Minus",
+        "." => "Period",
+        "/" => "Slash",
+        "`" => "Backquote",
+        "[" => "BracketLeft",
+        "\\" => "Backslash",
+        "]" => "BracketRight",
+        "'" => "Quote",
+        _ => key,
+    }
+    .to_owned()
 }
 
 /// The `leader` namespace as releases before several leaders saved it: one
@@ -609,6 +667,83 @@ mod tests {
                 label: key.into(),
                 targets: PlatformTargets::default(),
             }),
+        }
+    }
+
+    #[test]
+    fn hyper_leaders_bind_each_top_level_key_with_the_local_modifier_set() {
+        let group: Leader = serde_json::from_value(json!({
+            "id": "hyper", "name": "Hyper shortcuts", "trigger": { "mode": "hyper" },
+            "items": [
+                { "type": "submenu", "key": "a", "label": "Apps", "items": [] },
+                { "type": "workspace", "key": "1", "label": "Work", "profileId": "work" },
+                { "type": "submenu", "key": ";", "label": "Tools", "items": [] },
+                { "type": "submenu", "key": "F12", "label": "More", "items": [] }
+            ]
+        }))
+        .unwrap();
+        let config = LeaderConfig {
+            leaders: vec![group],
+        };
+        assert!(config.validate().is_ok());
+        let bindings = config.bindings(true);
+        assert_eq!(
+            bindings
+                .iter()
+                .map(|binding| binding.key.as_str())
+                .collect::<Vec<_>>(),
+            ["Hyper+KeyA", "Hyper+Digit1", "Hyper+Semicolon", "Hyper+F12"]
+        );
+        assert_eq!(bindings[0].path, ["hyper", "a"]);
+        assert_eq!(bindings[1].path, ["hyper", "1"]);
+        assert!(
+            bindings
+                .iter()
+                .all(|binding| binding.mode == TriggerMode::Shortcut)
+        );
+        assert_eq!(config.bindings(false)[0].key, "Control+Alt+Super+KeyA");
+        assert_eq!(
+            serde_json::from_value::<LeaderConfig>(serde_json::to_value(&config).unwrap()).unwrap(),
+            config
+        );
+    }
+
+    #[test]
+    fn hyper_shortcuts_share_conflict_and_key_validation_with_leaders() {
+        let hyper = |keys: &[&str]| Leader {
+            items: keys.iter().map(|key| action(key)).collect(),
+            ..leader("hyper", "", TriggerMode::Hyper, DEFAULT_HOLD_MS)
+        };
+        for chord in ["Hyper+KeyK", "Control+Alt+Super+KeyK"] {
+            assert!(
+                config(vec![
+                    hyper(&["k"]),
+                    leader("other", chord, TriggerMode::Shortcut, DEFAULT_HOLD_MS)
+                ])
+                .validate_bindings()
+                .is_err()
+            );
+        }
+        assert!(
+            config(vec![hyper(&["k", "K"])])
+                .validate_bindings()
+                .is_err()
+        );
+        assert!(
+            config(vec![hyper(&["Escape"])])
+                .validate_bindings()
+                .is_err()
+        );
+        assert!(config(vec![hyper(&["é"])]).validate_bindings().is_err());
+        assert!(config(vec![hyper(&[])]).bindings(true).is_empty());
+        for key in [
+            "a", "A", "0", ";", "=", ",", "-", ".", "/", "`", "[", "\\", "]", "'", "Space",
+            "Numpad5",
+        ] {
+            assert!(
+                super::super::shortcut::parse(&format!("Hyper+{}", shortcut_key(key))).is_ok(),
+                "{key}"
+            );
         }
     }
 
@@ -974,7 +1109,7 @@ mod tests {
                 items: tree.clone(),
             }])
         );
-        assert!(migrated.bindings().is_empty());
+        assert!(migrated.bindings(true).is_empty());
         // No default trigger elsewhere: the tree is kept the same way.
         assert_eq!(
             read(json!({ "items": tree }), None),
@@ -1018,7 +1153,7 @@ mod tests {
             vec![("leader-2", "Main", ""), ("leader-1", "Work", "Tab")]
         );
         assert_eq!(migrated.leaders[0].items, tree);
-        assert_eq!(migrated.bindings().len(), 1);
+        assert_eq!(migrated.bindings(true).len(), 1);
     }
 
     fn migrated_default(tree: &[MenuItem]) -> LeaderConfig {
@@ -1111,7 +1246,7 @@ mod tests {
             leader("c", "Tab", TriggerMode::Hold, 450),
         ]);
         assert_eq!(
-            leaders.bindings(),
+            leaders.bindings(true),
             vec![
                 LeaderTrigger {
                     key: "Control+Alt+Space".into(),

@@ -1169,7 +1169,7 @@ mod tests {
         // Recording pauses capture; saving applies the bindings and ends it.
         let input = NativeInput::default();
         input.pause(true);
-        input.configure(&saved.bindings());
+        input.configure(&saved.bindings(true));
         input.pause(false);
         let binding = lock(&input.rules).bindings.get(&Code::Tab).cloned();
         assert_eq!(

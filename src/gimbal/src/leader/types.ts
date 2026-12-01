@@ -13,7 +13,7 @@ export type MenuItem =
   | { type: "submenu"; key: string; label: string; items: MenuItem[] };
 
 /** Mirrors `TriggerMode` in src-tauri/src/leader/model.rs. */
-export type TriggerMode = "shortcut" | "tap" | "hold";
+export type TriggerMode = "shortcut" | "tap" | "hold" | "hyper";
 
 /** Mirrors `Trigger` in src-tauri/src/leader/model.rs. An empty key is not recorded yet. */
 export interface Trigger {

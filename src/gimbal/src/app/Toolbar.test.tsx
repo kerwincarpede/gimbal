@@ -77,6 +77,16 @@ describe("Toolbar", () => {
     expect(onLeader).toHaveBeenCalledWith("main");
   });
 
+  it("gives Hyper a decorative mark without changing its accessible name or action", () => {
+    const { onLeader } = toolbar({ saved: { leaders: [leaderOf("hyper", "Hyper shortcuts", "Hyper", "hyper")] }, status: STATUS });
+    const hyper = screen.getByRole("button", { name: "Hyper shortcuts leader, Hyper" });
+    expect(hyper).toHaveTextContent("Hyper");
+    expect(hyper.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    expect(within(hyper).queryByRole("img")).not.toBeInTheDocument();
+    fireEvent.click(hyper);
+    expect(onLeader).toHaveBeenCalledWith("hyper");
+  });
+
   it("flags leaders that share a key", () => {
     const saved = { leaders: [leaderOf("a", "One", "Control+KeyK"), leaderOf("b", "Two", "Ctrl+K"), leaderOf("c", "Three", "F5")] };
     toolbar({ platform: "macos", saved, status: STATUS });

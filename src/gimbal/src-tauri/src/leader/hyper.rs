@@ -790,6 +790,10 @@ fn sync_and_announce<R: Runtime>(app: &AppHandle<R>, always: bool) {
         (step.emit, runtime)
     };
     super::sync_secure_input(app, runtime);
+    let include_shift = status(app).include_shift;
+    if lock(&state.bindings).hyper_shift != include_shift {
+        super::refresh_saved(app);
+    }
     if emit || always {
         let _ = app.emit(TRIGGER_STATUS_EVENT, ());
     }

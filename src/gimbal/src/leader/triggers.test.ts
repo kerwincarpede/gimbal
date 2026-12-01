@@ -79,9 +79,32 @@ describe("triggerPhrase and modeWord", () => {
   });
 
   it("explains each mode and sets the fader ranges", () => {
-    expect(Object.keys(MODE_HELP).sort()).toEqual(["hold", "shortcut", "tap"]);
+    expect(Object.keys(MODE_HELP).sort()).toEqual(["hold", "hyper", "shortcut", "tap"]);
     expect(HOLD_RANGE.min).toBeLessThan(HOLD_RANGE.max);
     expect(HINT_RANGE.min).toBeLessThan(HINT_RANGE.max);
+  });
+});
+
+describe("Hyper shortcuts", () => {
+  const hyper = (items: MenuItem[]) => leader("hyper", "Hyper", items, "hyper");
+
+  it("describes holding Hyper without requiring a recorded trigger", () => {
+    expect(triggerPhrase(trigger("Hyper", "hyper"), "macos")).toBe("Hyper");
+    expect(modeWord(trigger("Hyper", "hyper"))).toBe("Hold Hyper + key");
+    expect(triggerProblem(trigger("Hyper", "hyper"), "macos")).toBeNull();
+    expect(leadersProblem([hyper([action("k")])], "macos")).toBeNull();
+  });
+
+  it("detects collisions with ordinary leader shortcuts for either modifier set", () => {
+    expect(conflicts([hyper([action("k")]), leader("other", "Hyper+KeyK")])).toEqual(new Set(["hyper", "other"]));
+    expect(conflicts([hyper([action("k")]), leader("other", "Control+Alt+Super+KeyK")])).toEqual(new Set(["hyper", "other"]));
+    expect(conflicts([hyper([action("k"), action("K")])])).toEqual(new Set(["hyper"]));
+    expect(leadersProblem([hyper([action("k"), action("K")])], "macos")).toMatch(/already assigned/);
+  });
+
+  it("refuses keys that cannot become physical Hyper chords", () => {
+    expect(leadersProblem([hyper([action("!")])], "macos")).toMatch(/unshifted punctuation/);
+    expect(leadersProblem([hyper([action("é")])], "macos")).toMatch(/named key/);
   });
 });
 

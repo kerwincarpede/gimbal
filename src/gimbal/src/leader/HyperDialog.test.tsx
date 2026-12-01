@@ -65,11 +65,11 @@ describe("HyperDialog", () => {
   it("applies key, Quick Press, Include Shift and Secure Input Compatibility on Done and closes", async () => {
     const { requests, onClose } = open((config) => ({ ...off, ...config, active: config.enabled }));
     fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "capsLock" } });
-    expect(screen.getByText(/trigger the left ⌃⌥⇧⌘ modifier keys/)).toBeInTheDocument();
+    expect(screen.getByText(/use Hyper \(⌃⌥⇧⌘\)/)).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Quick Press"), { target: { value: "escape" } });
     fireEvent.click(screen.getByRole("switch", { name: "Include Shift (⇧)" }));
-    expect(screen.getByText(/trigger the left ⌃⌥⌘ modifier keys/)).toBeInTheDocument();
+    expect(screen.getByText(/use Hyper \(⌃⌥⌘\)/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("switch", { name: "Secure Input Compatibility" }));
     fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "rightOption" } });
@@ -86,6 +86,16 @@ describe("HyperDialog", () => {
         secureInput: true,
       },
     ]);
+  });
+
+  it("keeps configuration separate from assignments and warns about any competing app", () => {
+    open(() => off, { initial: { ...off, enabled: true, active: true } });
+    expect(screen.queryByRole("button", { name: "Assign shortcuts" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/give each key an action|Your shortcuts appear/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Raycast/)).not.toBeInTheDocument();
+    expect(screen.getByText("Only one app should control the Hyper key. Turn off Hyper key control in any other app before enabling it here.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
   });
 
   it("can disable an active Hyper key", async () => {

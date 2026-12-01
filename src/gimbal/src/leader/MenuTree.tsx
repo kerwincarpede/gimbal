@@ -141,7 +141,7 @@ export default function MenuTree({ leader, profiles, selected, collapsed, onSele
           e.stopPropagation();
           onSelect("root");
         }}>
-          How it opens
+          {leader.trigger.mode === "hyper" ? "How Hyper shortcuts work" : "How it opens"}
         </button>
         <span className="node-meta">{triggerPhrase(leader.trigger, platform)}</span>
       </div>

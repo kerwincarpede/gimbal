@@ -373,8 +373,10 @@ export function ItemSettings({ item, path, leader, siblings, profiles, onChange,
       )}
       <div className="insp-foot">
         <span className="row tight" aria-label="Key path">
-          <kbd className="kc">{leader.trigger.key ? keyLabel(leader.trigger.key, platform) : "—"}</kbd>
-          {path.map((key, i) => <kbd key={i} className="kc">{keyText(key, platform)}</kbd>)}
+          {leader.trigger.mode === "hyper" ? (
+            <kbd className="kc">Hyper + {keyText(path[0], platform)}</kbd>
+          ) : <kbd className="kc">{leader.trigger.key ? keyLabel(leader.trigger.key, platform) : "—"}</kbd>}
+          {(leader.trigger.mode === "hyper" ? path.slice(1) : path).map((key, i) => <kbd key={i} className="kc">{keyText(key, platform)}</kbd>)}
         </span>
         {deleting ? (
           <span className="row">
