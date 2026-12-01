@@ -33,6 +33,8 @@ interface Props {
   hyper?: boolean | HyperKey;
   /** Whether Shift is included in the Hyper modifier chord. */
   hyperIncludeShift?: boolean;
+  /** Open the Hyper assignments from its physical key on the map. */
+  onHyper?: () => void;
 }
 
 /** A leader whose trigger ends on a key of the map. */
@@ -64,9 +66,10 @@ function sized(slot: Slot | undefined, cap: string): string {
 
 /** The keyboard map for the current menu level, with its menu path as crumbs, a filter tag for each kind and a keyboard picker. */
 
-export default function KeyboardMap({ leader, leaders, path, selectedKey, adding, direction, onPath, onSelect, onOpen, onFree, onAdd, onLeader, hyper = false, hyperIncludeShift = true }: Props) {
+export default function KeyboardMap({ leader, leaders, path, selectedKey, adding, direction, onPath, onSelect, onOpen, onFree, onAdd, onLeader, hyper = false, hyperIncludeShift = true, onHyper }: Props) {
   const { platform } = useHost();
   const level = itemsAt(leader.items, path) ?? [];
+  const hyperRoot = leader.trigger.mode === "hyper" && !path.length;
   const dup = duplicateKeys(level);
   const crumbs = [leader.name, ...breadcrumbs(leader.items, path)];
   const [keyboard, setKeyboard] = useKeyboard(platform);
@@ -76,7 +79,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
   const others = level.filter((item) => !onMap.has(item.key));
   const marks = new Map<string, Mark[]>();
   for (const other of leaders) {
-    if (!other.trigger.key) continue;
+    if (!other.trigger.key || other.trigger.mode === "hyper") continue;
     const code = triggerCode(other.trigger.key);
     const me = other.id === leader.id;
     const mods = chordModifiers(other.trigger, platform);
@@ -153,14 +156,14 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
         type="button"
         className={`kk ${item ? `typed ty-${kind}` : "free"}${only && kind !== only ? " dim" : ""}${selected ? " sel" : ""}${item && dup.has(ch) ? " dup" : ""}${markClass(found)}${sized(slot, cap)}`}
         style={{ "--i": i, ...(slot ? place(slot) : {}) } as CSSProperties}
-        aria-label={`${slot?.name ?? keySpoken(ch, platform)}, ${name}${leaderWords(found)}`}
+        aria-label={`${hyperRoot ? "Hyper + " : ""}${slot?.name ?? keySpoken(ch, platform)}, ${name}${leaderWords(found)}`}
         aria-pressed={selected || undefined}
         title={item ? labelOf(item) : undefined}
         data-key={ch}
         onClick={() => (item ? onSelect(ch) : onFree(adding === ch ? null : ch))}
         onDoubleClick={() => item?.type === "submenu" && onOpen(ch)}
       >
-        <span className="kk-l">{cap}</span>
+        <span className="kk-l">{hyperRoot ? `✦ ${cap}` : cap}</span>
         {item && <span className="kk-n">{labelOf(item)}</span>}
         {item?.type === "submenu" && <span className="kk-sub">▸</span>}
         {leaderBadges(found)}
@@ -183,11 +186,12 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
       <button
         key={slot.code}
         type="button"
-        disabled
+        disabled={!isHyper || !onHyper}
+        onClick={isHyper ? onHyper : undefined}
         className={`kk ${slot.reserved ? "rsv" : trigger ? "trig" : "na"}${markClass(found)}${sized(slot, cap)}`}
         style={place(slot)}
         aria-label={`${slot.name}, ${why}${isHyper ? `, Hyper: hold it with a key for ${hyperMods}` : ""}${leaderWords(found)}`}
-        title={isHyper ? `Hyper: hold it with another key for ${hyperMods}` : slot.reserved ? `${slot.reserved}: kept in every menu` : "Menus can't use this key"}
+        title={isHyper ? `Hyper: hold it with another key for ${hyperMods}. Click to assign shortcuts.` : slot.reserved ? `${slot.reserved}: kept in every menu` : "Menus can't use this key"}
       >
         <span className="kk-l">{cap}</span>
         {slot.reserved && <span className="kk-n">{slot.reserved}</span>}
@@ -264,6 +268,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
         )}
       </div>
       <p className="kbhint">
+        {hyperRoot && <><b>Hold Hyper + key to run an action or open a menu.</b> </>}
         Click a key to edit it, or a dashed key to add one. A kind's tag shows only its keys. Double-click a menu to open it. Striped keys are kept for every menu, and a tagged key opens a leader.
         {path.length > 0 && <> <kbd className="kc xs">⌫</kbd> or a breadcrumb goes up.</>}
       </p>

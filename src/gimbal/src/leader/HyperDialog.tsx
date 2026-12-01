@@ -14,10 +14,11 @@ import {
 } from "./hyperOptions";
 import type { HyperConfig, HyperKey, HyperQuickPress, HyperStatus } from "./types";
 
-export default function HyperDialog({ hyper, nativeInput, onClose }: {
+export default function HyperDialog({ hyper, nativeInput, onClose, onShortcuts }: {
   hyper: HyperStatus;
   nativeInput: boolean;
   onClose: () => void;
+  onShortcuts?: () => void;
 }) {
   const openSettings = useOpenSettings();
   const ids = useId();
@@ -35,9 +36,10 @@ export default function HyperDialog({ hyper, nativeInput, onClose }: {
     setPending({ ...draft, ...patch });
   };
 
-  const apply = async () => {
+  const apply = async (assign = false) => {
+    const finish = () => assign && onShortcuts ? onShortcuts() : onClose();
     if (!dirty) {
-      onClose();
+      finish();
       return;
     }
     setApplying(true);
@@ -46,7 +48,7 @@ export default function HyperDialog({ hyper, nativeInput, onClose }: {
       const result = await leader({ kind: "setHyper", ...draft });
       setReported(result);
       setPending(null);
-      if (!result.error) onClose();
+      if (!result.error) finish();
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -64,7 +66,8 @@ export default function HyperDialog({ hyper, nativeInput, onClose }: {
     <Dialog title="Configure Hyper key" eyebrow="Leader Cuts" className="ldr-dlg" onClose={() => { if (!applying) onClose(); }} footer={
       <>
         <button type="button" className="btn ghost" disabled={applying} onClick={onClose}>Cancel</button>
-        <button type="button" className="btn ink" disabled={applying} onClick={apply}>Done</button>
+        <button type="button" className="btn ink" disabled={applying} onClick={() => apply()}>Done</button>
+        {draft.enabled && onShortcuts && <button type="button" className="btn ink" disabled={applying} onClick={() => apply(true)}>Assign shortcuts</button>}
       </>
     }>
       <div className="dlg-body ldr-dlg-body">
@@ -101,7 +104,7 @@ export default function HyperDialog({ hyper, nativeInput, onClose }: {
             </div>
             <p className="hyper-help">
               {draft.enabled
-                ? `Pressing ${keyText} will trigger the left ${mods} modifier keys. Hyper key shortcuts are shown in Gimbal with ✦.`
+                ? `Hold ${keyText} and press another key to use Hyper (${mods}). Choose Assign shortcuts to give each key an action or menu. Your shortcuts appear under Hyper shortcuts in Leader Cuts.`
                 : `Choose a key to act as Hyper on this Mac. While Gimbal runs, holding it with another key sends left ${mods}.`}
             </p>
           </div>

@@ -35,16 +35,17 @@ function open(
     },
   });
   const onClose = vi.fn();
+  const onShortcuts = vi.fn();
   render(
     <HostContext.Provider value={{ platform: "macos", wayland: false }}>
       <OpenSettingsContext.Provider value={vi.fn()}>
         <ToastProvider>
-          <HyperDialog hyper={initial} nativeInput={nativeInput} onClose={onClose} />
+          <HyperDialog hyper={initial} nativeInput={nativeInput} onClose={onClose} onShortcuts={onShortcuts} />
         </ToastProvider>
       </OpenSettingsContext.Provider>
     </HostContext.Provider>,
   );
-  return { requests, onClose };
+  return { requests, onClose, onShortcuts };
 }
 
 describe("HyperDialog", () => {
@@ -65,11 +66,11 @@ describe("HyperDialog", () => {
   it("applies key, Quick Press, Include Shift and Secure Input Compatibility on Done and closes", async () => {
     const { requests, onClose } = open((config) => ({ ...off, ...config, active: config.enabled }));
     fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "capsLock" } });
-    expect(screen.getByText(/trigger the left ⌃⌥⇧⌘ modifier keys/)).toBeInTheDocument();
+    expect(screen.getByText(/use Hyper \(⌃⌥⇧⌘\)/)).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Quick Press"), { target: { value: "escape" } });
     fireEvent.click(screen.getByRole("switch", { name: "Include Shift (⇧)" }));
-    expect(screen.getByText(/trigger the left ⌃⌥⌘ modifier keys/)).toBeInTheDocument();
+    expect(screen.getByText(/use Hyper \(⌃⌥⌘\)/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("switch", { name: "Secure Input Compatibility" }));
     fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "rightOption" } });
@@ -86,6 +87,31 @@ describe("HyperDialog", () => {
         secureInput: true,
       },
     ]);
+  });
+
+  it("applies changes before opening shortcut assignments", async () => {
+    const { requests, onClose, onShortcuts } = open((config) => ({ ...off, ...config, active: true }));
+    expect(screen.queryByRole("button", { name: "Assign shortcuts" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "capsLock" } });
+    fireEvent.click(screen.getByRole("button", { name: "Assign shortcuts" }));
+    await waitFor(() => expect(onShortcuts).toHaveBeenCalledOnce());
+    expect(requests[0]).toMatchObject({ enabled: true });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("opens shortcut assignments without saving unchanged settings", () => {
+    const { requests, onShortcuts } = open(() => off, { initial: { ...off, enabled: true, active: true } });
+    fireEvent.click(screen.getByRole("button", { name: "Assign shortcuts" }));
+    expect(onShortcuts).toHaveBeenCalledOnce();
+    expect(requests).toEqual([]);
+  });
+
+  it("does not open assignments if applying the remap fails", async () => {
+    const { onShortcuts } = open(() => ({ ...off, enabled: true, error: "Remap refused" }));
+    fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "capsLock" } });
+    fireEvent.click(screen.getByRole("button", { name: "Assign shortcuts" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Remap refused");
+    expect(onShortcuts).not.toHaveBeenCalled();
   });
 
   it("can disable an active Hyper key", async () => {

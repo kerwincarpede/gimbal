@@ -107,6 +107,47 @@ function show({ config = { leaders: [main, code] }, focus = null, profiles = [de
   return { calls, edits, latest };
 }
 
+describe("Hyper shortcuts", () => {
+  const host: Host = { platform: "macos", wayland: false };
+  const hyperStatus: LeaderStatus = { ...status, hyper: { supported: true, enabled: true, active: true, error: null } };
+  const hyper: Leader = { ...code, id: "hyper", name: "Hyper shortcuts", trigger: { key: "Hyper", mode: "hyper", holdMs: 300 } };
+
+  it("creates a Hyper group from the sidebar and assigns a key without recording a chord", () => {
+    const { latest } = show({ host, leaderStatus: hyperStatus });
+    fireEvent.click(screen.getByRole("button", { name: "Hyper shortcuts, no shortcuts yet. Click to assign keys." }));
+    expect(within(inspector()).getByRole("heading", { name: "Hyper shortcuts" })).toBeInTheDocument();
+    fireEvent.click(within(map()).getByRole("button", { name: "Hyper + Q, free" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open website" }));
+    fireEvent.change(within(inspector()).getByLabelText("Label"), { target: { value: "Search" } });
+    expect(latest()).toHaveLength(3);
+    expect(latest()[2]).toMatchObject({ name: "Hyper shortcuts", trigger: { mode: "hyper" }, items: [{ key: "q", action: { label: "Search" } }] });
+    expect(within(map()).getByRole("button", { name: "Hyper + Q, Website, Search" })).toBeInTheDocument();
+  });
+
+  it("opens existing Hyper assignments from the physical Hyper key and keeps ordinary menu keys inside a submenu", () => {
+    const { edits } = show({ host, leaderStatus: hyperStatus, config: { leaders: [main, { ...hyper, items: [tools] }] } });
+    fireEvent.click(within(map()).getByRole("button", { name: /Caps Lock.*Hyper/ }));
+    fireEvent.doubleClick(within(map()).getByRole("button", { name: "Hyper + M, Menu, Tools" }));
+    expect(within(map()).getByRole("button", { name: "T, App, Terminal" })).toBeInTheDocument();
+    expect(edits).not.toHaveBeenCalled();
+  });
+
+  it("offers assignments directly from Hyper settings and reuses the saved group", () => {
+    const { edits } = show({ host, leaderStatus: hyperStatus, config: { leaders: [main, hyper] } });
+    fireEvent.click(screen.getByRole("button", { name: "Configure Hyper key" }));
+    fireEvent.click(screen.getByRole("button", { name: "Assign shortcuts" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(within(inspector()).getByRole("heading", { name: "Hyper shortcuts" })).toBeInTheDocument();
+    expect(edits).not.toHaveBeenCalled();
+  });
+
+  it("keeps assignments when Hyper is off or unsupported", () => {
+    show({ config: { leaders: [hyper] } });
+    expect(within(inspector()).getByText("Hyper is not active on this computer. Your shortcuts are kept.")).toBeInTheDocument();
+    expect(within(inspector()).queryByRole("button", { name: "Configure Hyper key" })).not.toBeInTheDocument();
+  });
+});
+
 const map = () => screen.getByRole("group", { name: "Keys in this menu" });
 const tree = () => screen.getByRole("region", { name: "Menu tree" });
 const inspector = () => screen.getByRole("complementary", { name: "Inspector" });

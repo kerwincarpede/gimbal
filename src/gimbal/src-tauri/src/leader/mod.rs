@@ -73,6 +73,15 @@ impl Snapshot {
         })
     }
 
+    /// A Hyper chord runs a leaf directly; roots and submenus still open.
+    fn shortcut_item(&self, path: &[String]) -> Option<MenuItem> {
+        let (id, keys) = path.split_first()?;
+        if self.config.leader(id)?.trigger.mode != model::TriggerMode::Hyper {
+            return None;
+        }
+        self.find_item(id, keys, None).ok()
+    }
+
     /// The menu keys each trigger's menu offers, by the path it opens, so
     /// they can be pressed while the trigger is held.
     fn chords(&self, triggers: &[LeaderTrigger]) -> HashMap<Vec<String>, HashSet<String>> {
@@ -129,12 +138,15 @@ struct Bindings {
     error: Option<String>,
     recording: Option<u64>,
     lease: u64,
+    hyper_shift: bool,
 }
 
 /// The currently configured shortcuts and native capture.
 #[derive(Default)]
 pub struct LeaderState {
     native: input::NativeInput,
+    /// Installed at startup so generic input adapters share the same executor.
+    shortcut_runner: std::sync::OnceLock<Box<dyn Fn(MenuItem) + Send + Sync>>,
     /// Caps Lock as Hyper on this computer.
     hyper: Mutex<hyper::HyperState>,
     /// How the menu looks and where it opens on this computer.
@@ -364,7 +376,11 @@ fn sync_secure_input<R: Runtime>(app: &AppHandle<R>, runtime: Option<input::Hype
     let state = app.state::<LeaderState>();
     let (triggers, recording) = {
         let bindings = lock(&state.bindings);
-        let (triggers, _) = live_triggers(bindings.live.as_ref(), bindings.error.as_deref());
+        let (triggers, _) = live_triggers(
+            bindings.live.as_ref(),
+            bindings.error.as_deref(),
+            runtime.is_none_or(|rt| rt.include_shift),
+        );
         (triggers, bindings.recording.is_some())
     };
     let entries = match runtime {
@@ -384,6 +400,12 @@ fn present_first<R: Runtime>(app: &AppHandle<R>, live: Snapshot) {
 
 /// Opens the menu a binding's path names: a leader's ID, then any submenu.
 fn present_menu<R: Runtime>(app: &AppHandle<R>, live: Snapshot, path: &[String]) {
+    if let Some(item) = live.shortcut_item(path) {
+        if let Some(run) = app.state::<LeaderState>().shortcut_runner.get() {
+            run(item);
+        }
+        return;
+    }
     if let Some(overlay) = app.get_webview_window(OVERLAY)
         && let Some(activation) = live.opening(path)
     {
@@ -508,6 +530,18 @@ fn dismiss_and_wait<R: Runtime>(app: &AppHandle<R>) {
 
 /// Watches the saved trigger configuration and starts native capture.
 pub fn start(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app
+        .state::<LeaderState>()
+        .shortcut_runner
+        .set(Box::new(move |item| {
+            let app = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = run_item(&app, item, false).await {
+                    show_error(&app, &error);
+                }
+            });
+        }));
     if let Some(overlay) = app.get_webview_window(OVERLAY) {
         panel::convert(&overlay);
     }
@@ -537,14 +571,20 @@ fn refresh_saved<R: Runtime>(app: &AppHandle<R>) {
         let _update = lock(&state.update);
         match load_config(&app) {
             Ok(live) => {
-                if lock(&state.bindings).live.as_ref().is_some_and(|previous| {
-                    previous.revision == live.revision && previous.config == live.config
-                }) {
+                let include_shift = hyper::status(&app).include_shift;
+                let unchanged = {
+                    let bindings = lock(&state.bindings);
+                    bindings.hyper_shift == include_shift
+                        && bindings.live.as_ref().is_some_and(|previous| {
+                            previous.revision == live.revision && previous.config == live.config
+                        })
+                };
+                if unchanged {
                     return;
                 }
                 let validation = live.config.validate_bindings();
                 let triggers = if validation.is_ok() {
-                    live.config.bindings()
+                    live.config.bindings(include_shift)
                 } else {
                     Vec::new()
                 };
@@ -563,6 +603,7 @@ fn refresh_saved<R: Runtime>(app: &AppHandle<R>) {
                     live,
                     &triggers,
                     validation.err().or_else(|| registration.err()),
+                    include_shift,
                 );
             }
             Err(error) => {
@@ -646,6 +687,7 @@ fn install_config<R: Runtime>(
     live: Snapshot,
     triggers: &[LeaderTrigger],
     error: Option<String>,
+    include_shift: bool,
 ) {
     let state = app.state::<LeaderState>();
     let targets = shortcut::bindings(triggers)
@@ -657,6 +699,7 @@ fn install_config<R: Runtime>(
     {
         let mut bindings = lock(&state.bindings);
         bindings.live = Some(live);
+        bindings.hyper_shift = include_shift;
         bindings.targets = targets;
         bindings.error = error;
     }
@@ -668,10 +711,11 @@ fn install_config<R: Runtime>(
 fn live_triggers(
     live: Option<&Snapshot>,
     existing_error: Option<&str>,
+    include_shift: bool,
 ) -> (Vec<LeaderTrigger>, Option<String>) {
     match live {
         Some(live) => match live.config.validate_bindings() {
-            Ok(()) => (live.config.bindings(), None),
+            Ok(()) => (live.config.bindings(include_shift), None),
             Err(error) => (Vec::new(), Some(error)),
         },
         None => (Vec::new(), existing_error.map(str::to_owned)),
@@ -692,11 +736,16 @@ fn save_config<R: Runtime>(
     if revision != based_on {
         return Err(runtime::config::ConfigError::Conflict { on_disk: revision }.to_string());
     }
-    let triggers = config.bindings();
+    let include_shift = hyper::status(app).include_shift;
+    let triggers = config.bindings(include_shift);
     let (old, old_error, was_recording) = {
         let mut bindings = lock(&state.bindings);
         let was_recording = bindings.recording.take().is_some();
-        let (old, old_error) = live_triggers(bindings.live.as_ref(), bindings.error.as_deref());
+        let (old, old_error) = live_triggers(
+            bindings.live.as_ref(),
+            bindings.error.as_deref(),
+            include_shift,
+        );
         (old, old_error, was_recording)
     };
     if was_recording {
@@ -732,6 +781,7 @@ fn save_config<R: Runtime>(
         },
         &triggers,
         None,
+        include_shift,
     );
     // The workspace page keeps its own copy of the file's revision.
     runtime::announce_change(app, &revision);
@@ -741,13 +791,18 @@ fn save_config<R: Runtime>(
 fn stop_recording<R: Runtime>(app: &AppHandle<R>, lease: Option<u64>) -> Result<(), String> {
     let state = app.state::<LeaderState>();
     let _update = lock(&state.update);
+    let include_shift = hyper::status(app).include_shift;
     let (triggers, validation_error) = {
         let mut bindings = lock(&state.bindings);
         if bindings.recording.is_none() || (lease.is_some() && lease != bindings.recording) {
             return Ok(());
         }
         bindings.recording = None;
-        live_triggers(bindings.live.as_ref(), bindings.error.as_deref())
+        live_triggers(
+            bindings.live.as_ref(),
+            bindings.error.as_deref(),
+            include_shift,
+        )
     };
     state.native.pause(false);
     let update = replace_triggers(app, &triggers);
@@ -1118,6 +1173,23 @@ mod tests {
             },
             revision: "rev-1".into(),
         }
+    }
+
+    #[test]
+    fn hyper_chords_run_leaves_directly_but_open_submenus() {
+        let mut live = two_leaders();
+        live.config.leaders[0].trigger.mode = model::TriggerMode::Hyper;
+        live.config.leaders[0]
+            .items
+            .push(workspace_item("w", "work"));
+        assert!(live.shortcut_item(&["main".into(), "w".into()]).is_some());
+        assert!(live.opening(&["main".into(), "w".into()]).is_none());
+        assert!(live.shortcut_item(&["main".into(), "p".into()]).is_none());
+        assert!(live.opening(&["main".into(), "p".into()]).is_some());
+        assert!(live.shortcut_item(&["main".into()]).is_none());
+        assert!(live.shortcut_item(&["apps".into(), "h".into()]).is_none());
+        assert!(live.shortcut_item(&["gone".into(), "w".into()]).is_none());
+        assert!(live.shortcut_item(&[]).is_none());
     }
 
     #[test]
@@ -1553,7 +1625,7 @@ mod tests {
         // The bound leader's trigger opens its root, where its keys reach
         // the item, which carries only the stored profile ID.
         assert_eq!(parsed, config);
-        let bindings = parsed.bindings();
+        let bindings = parsed.bindings(true);
         assert_eq!(bindings.len(), 1);
         let live = Snapshot {
             config: parsed,
@@ -1621,7 +1693,7 @@ mod tests {
         let config = read_config(None).unwrap();
         assert_eq!(config.leaders.len(), usize::from(cfg!(target_os = "macos")));
         assert_eq!(
-            config.bindings(),
+            config.bindings(true),
             model::default_trigger()
                 .map(|trigger| LeaderTrigger {
                     path: vec!["leader-1".into()],
@@ -1636,7 +1708,7 @@ mod tests {
     #[test]
     fn live_triggers_guards_invalid_configs_and_preserves_errors() {
         let valid = two_leaders();
-        let (triggers, error) = live_triggers(Some(&valid), Some("stale error"));
+        let (triggers, error) = live_triggers(Some(&valid), Some("stale error"), true);
         assert_eq!(triggers.len(), 1);
         assert_eq!(error, None);
 
@@ -1649,11 +1721,11 @@ mod tests {
             },
             revision: "r2".into(),
         };
-        let (triggers, error) = live_triggers(Some(&invalid), None);
+        let (triggers, error) = live_triggers(Some(&invalid), None, true);
         assert!(triggers.is_empty());
         assert_eq!(error.as_deref(), Some("Two leaders use Tab."));
 
-        let (triggers, error) = live_triggers(None, Some("failed to parse leader config"));
+        let (triggers, error) = live_triggers(None, Some("failed to parse leader config"), true);
         assert!(triggers.is_empty());
         assert_eq!(error.as_deref(), Some("failed to parse leader config"));
     }
