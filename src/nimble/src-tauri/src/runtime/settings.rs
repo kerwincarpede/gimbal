@@ -23,6 +23,52 @@ pub const COMPUTERS: &str = "computers";
 /// Where this computer's name is kept, beside `config-location.json`.
 pub const COMPUTER_FILE: &str = "computer.json";
 
+/// The settings `settings.toml` may hold, for its schema and for checking
+/// it. Every field is optional: a missing one is the feature's default.
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedSettings {
+    /// The text size, as a percentage from 85 to 130.
+    pub text_scale: Option<u8>,
+    /// How the leader menu looks.
+    pub menu: Option<crate::leader::menu::MenuSettings>,
+    /// The Hyper key.
+    pub hyper: Option<crate::leader::hyper::HyperConfig>,
+    /// Which releases Nimble updates to.
+    pub update_channel: Option<crate::update::UpdateChannel>,
+    /// Whether Nimble starts at login.
+    pub start_at_login: Option<bool>,
+    /// Whether Leader Cuts saves each change on its own.
+    pub autosave: Option<bool>,
+}
+
+/// One computer's entry in `computers.toml`: any shared setting, plus the
+/// ones that always belong to one computer.
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputerSettings {
+    #[serde(flatten)]
+    pub shared: SharedSettings,
+    /// The keyboard Leader Cuts draws.
+    pub keyboard: Option<String>,
+    /// The display each desk prefers on this computer, by desk name.
+    pub desk_displays: Option<std::collections::BTreeMap<String, String>>,
+}
+
+/// Whether `value` reads as `settings.toml`.
+pub fn check_settings(value: &Value) -> Result<(), String> {
+    serde_json::from_value::<SharedSettings>(value.clone())
+        .map(|_| ())
+        .map_err(|e| format!("A setting is not valid: {e}"))
+}
+
+/// Whether `value` reads as `computers.toml`: a table per computer.
+pub fn check_computers(value: &Value) -> Result<(), String> {
+    serde_json::from_value::<std::collections::BTreeMap<String, ComputerSettings>>(value.clone())
+        .map(|_| ())
+        .map_err(|e| format!("A computer's setting is not valid: {e}"))
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct Computer {
     name: String,
@@ -63,13 +109,14 @@ pub fn rename_computer(
         return Err(ConfigError::Invalid("A computer needs a name.".into()));
     }
     let old = computer_name(app_config);
-    let mut computers = namespace(store, COMPUTERS)?;
-    if old != name
-        && let Some(overrides) = computers.remove(&old)
-    {
-        computers.insert(name.to_owned(), overrides);
-        let based_on = store.current_revision()?;
-        store.save_namespace(COMPUTERS, Value::Object(computers), &based_on)?;
+    if old != name && store.read_namespace(COMPUTERS)?.is_some() {
+        store.modify_namespace(COMPUTERS, |value| {
+            if let Some(Value::Object(computers)) = value
+                && let Some(overrides) = computers.remove(&old)
+            {
+                computers.insert(name.to_owned(), overrides);
+            }
+        })?;
     }
     let bytes = serde_json::to_vec(&Computer {
         name: name.to_owned(),
@@ -79,37 +126,38 @@ pub fn rename_computer(
     Ok(name.to_owned())
 }
 
-fn namespace(store: &ConfigStore, name: &str) -> Result<Map<String, Value>, ConfigError> {
-    Ok(match store.peek_namespace(name)? {
-        Some(Value::Object(fields)) => fields,
+/// One namespace as its file holds it, or its last good copy when the file
+/// is broken; an unreadable file counts as empty, so the other file still
+/// applies.
+fn namespace(store: &ConfigStore, name: &str) -> Map<String, Value> {
+    match store.read_namespace(name) {
+        Ok(Some(Value::Object(fields))) => fields,
         _ => Map::new(),
-    })
-}
-
-fn overrides(store: &ConfigStore, computer: &str) -> Result<Map<String, Value>, ConfigError> {
-    Ok(match namespace(store, COMPUTERS)?.remove(computer) {
-        Some(Value::Object(fields)) => fields,
-        _ => Map::new(),
-    })
-}
-
-/// The setting `key` for `computer`: its override, then the shared value.
-/// `None` means the feature's default.
-pub fn resolve(store: &ConfigStore, computer: &str, key: &str) -> Option<Value> {
-    if let Some(value) = overrides(store, computer).ok()?.remove(key) {
-        return Some(value);
     }
-    namespace(store, SETTINGS).ok()?.remove(key)
+}
+
+fn overrides(store: &ConfigStore, computer: &str) -> Map<String, Value> {
+    match namespace(store, COMPUTERS).remove(computer) {
+        Some(Value::Object(fields)) => fields,
+        _ => Map::new(),
+    }
 }
 
 /// `computer`'s own override for `key`, if any.
 pub fn own(store: &ConfigStore, computer: &str, key: &str) -> Option<Value> {
-    overrides(store, computer).ok()?.remove(key)
+    overrides(store, computer).remove(key)
+}
+
+/// The setting `key` for `computer`: its override, then the shared value.
+/// `None` means the feature's default. Each file is read on its own, so a
+/// broken one never hides the other.
+pub fn resolve(store: &ConfigStore, computer: &str, key: &str) -> Option<Value> {
+    own(store, computer, key).or_else(|| namespace(store, SETTINGS).remove(key))
 }
 
 /// Whether `computer` overrides `key`.
 pub fn overridden(store: &ConfigStore, computer: &str, key: &str) -> bool {
-    overrides(store, computer).is_ok_and(|o| o.contains_key(key))
+    overrides(store, computer).contains_key(key)
 }
 
 /// Saves the setting `key`: to `computer`'s override when it has one,
@@ -123,10 +171,14 @@ pub fn save(
     if overridden(store, computer, key) {
         return save_override(store, computer, key, value);
     }
-    let mut settings = namespace(store, SETTINGS)?;
-    settings.insert(key.to_owned(), value);
-    let based_on = store.current_revision()?;
-    store.save_namespace(SETTINGS, Value::Object(settings), &based_on)
+    store.modify_namespace(SETTINGS, |current| {
+        let mut settings = match current.take() {
+            Some(Value::Object(fields)) => fields,
+            _ => Map::new(),
+        };
+        settings.insert(key.to_owned(), value);
+        *current = Some(Value::Object(settings));
+    })
 }
 
 /// Saves `key` as `computer`'s own override, adding its entry to
@@ -137,18 +189,22 @@ pub fn save_override(
     key: &str,
     value: Value,
 ) -> Result<String, ConfigError> {
-    let mut computers = namespace(store, COMPUTERS)?;
-    let entry = computers
-        .entry(computer.to_owned())
-        .or_insert_with(|| Value::Object(Map::new()));
-    if !entry.is_object() {
-        *entry = Value::Object(Map::new());
-    }
-    if let Some(fields) = entry.as_object_mut() {
-        fields.insert(key.to_owned(), value);
-    }
-    let based_on = store.current_revision()?;
-    store.save_namespace(COMPUTERS, Value::Object(computers), &based_on)
+    store.modify_namespace(COMPUTERS, |current| {
+        let mut computers = match current.take() {
+            Some(Value::Object(fields)) => fields,
+            _ => Map::new(),
+        };
+        let entry = computers
+            .entry(computer.to_owned())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !entry.is_object() {
+            *entry = Value::Object(Map::new());
+        }
+        if let Some(fields) = entry.as_object_mut() {
+            fields.insert(key.to_owned(), value);
+        }
+        *current = Some(Value::Object(computers));
+    })
 }
 
 #[cfg(test)]
@@ -174,6 +230,61 @@ mod tests {
         assert_eq!(resolve(&store, "mac", "textScale"), Some(json!(110)));
         let text = std::fs::read_to_string(dir.path().join("computers.toml")).unwrap();
         assert!(text.contains("[pc]"), "{text}");
+    }
+
+    #[test]
+    fn a_broken_file_falls_back_to_its_last_good_copy_and_never_hides_the_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        save(&store, "mac", "textScale", json!(110)).unwrap();
+        save_override(&store, "mac", "keyboard", json!("iso")).unwrap();
+        std::fs::write(dir.path().join("computers.toml"), "broken = ").unwrap();
+        assert_eq!(resolve(&store, "mac", "textScale"), Some(json!(110)));
+        assert_eq!(resolve(&store, "mac", "keyboard"), Some(json!("iso")));
+        std::fs::write(dir.path().join("settings.toml"), "textScale = ").unwrap();
+        assert_eq!(resolve(&store, "mac", "textScale"), Some(json!(110)));
+        // Without a last good copy, the broken file counts as empty.
+        std::fs::remove_file(dir.path().join("computers.last-good.toml")).unwrap();
+        assert_eq!(resolve(&store, "mac", "keyboard"), None);
+        assert_eq!(resolve(&store, "mac", "textScale"), Some(json!(110)));
+        // A broken file is refused, not overwritten.
+        assert!(save_override(&store, "mac", "keyboard", json!("ansi")).is_err());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("computers.toml")).unwrap(),
+            "broken = "
+        );
+    }
+
+    #[test]
+    fn saves_made_at_once_are_all_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let threads: Vec<_> = (0..8)
+            .map(|i| {
+                let store = store.clone();
+                std::thread::spawn(move || {
+                    save(&store, "mac", &format!("k{i}"), json!(i)).unwrap();
+                    save_override(&store, &format!("pc{i}"), "keyboard", json!(i)).unwrap();
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        for i in 0..8 {
+            assert_eq!(resolve(&store, "mac", &format!("k{i}")), Some(json!(i)));
+            assert_eq!(own(&store, &format!("pc{i}"), "keyboard"), Some(json!(i)));
+        }
+    }
+
+    #[test]
+    fn settings_and_overrides_are_checked_by_type() {
+        assert!(check_settings(&json!({"textScale": 110, "updateChannel": "edge"})).is_ok());
+        assert!(check_settings(&json!({"hyper": 3})).is_err());
+        assert!(check_settings(&json!({"updateChannel": "nightly"})).is_err());
+        assert!(check_computers(&json!({"mac": {"keyboard": "iso", "textScale": 120}})).is_ok());
+        assert!(check_computers(&json!({"mac": {"deskDisplays": 1}})).is_err());
+        assert!(check_computers(&json!({"mac": 1})).is_err());
     }
 
     #[test]

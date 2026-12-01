@@ -513,6 +513,8 @@ fn check_value(namespace: &str, value: &Value) -> Result<(), String> {
         "workspace" => crate::workspace::check_namespace(value),
         "tiling" => crate::tiling::TilingConfig::from_namespace(Some(value)).map(|_| ()),
         "desks" => crate::manager::check_desks(value),
+        "settings" => super::settings::check_settings(value),
+        "computers" => super::settings::check_computers(value),
         _ => Ok(()),
     }
 }
@@ -780,6 +782,53 @@ impl ConfigStore {
             None => None,
             Some(bytes) => parse(file, &bytes)?.remove(namespace),
         })
+    }
+
+    /// Reads one namespace from its own file, falling back to that file's
+    /// last good copy when it is broken, without writing anything. A missing
+    /// file or namespace is `None`.
+    pub fn read_namespace(&self, namespace: &str) -> Result<Option<Value>, ConfigError> {
+        let file =
+            file_of(namespace).ok_or_else(|| ConfigError::UnknownNamespace(namespace.into()))?;
+        let Some(bytes) = self.read(file)? else {
+            return Ok(None);
+        };
+        match parse(file, &bytes) {
+            Ok(mut namespaces) => Ok(namespaces.remove(namespace)),
+            Err(ConfigError::NewerVersion(v)) => Err(ConfigError::NewerVersion(v)),
+            Err(error) => {
+                let backup = fs::read(self.last_good(file)).map_err(|_| error.clone())?;
+                Ok(parse(file, &backup)
+                    .map_err(|_| error.clone())?
+                    .remove(namespace))
+            }
+        }
+    }
+
+    /// Changes one namespace as it is on disk now, under the write lock, so
+    /// nothing written between the read and the write is lost. A broken file
+    /// is refused rather than overwritten. Returns the configuration's
+    /// revision after the write.
+    pub fn modify_namespace(
+        &self,
+        namespace: &str,
+        change: impl FnOnce(&mut Option<Value>),
+    ) -> Result<String, ConfigError> {
+        check_namespace(namespace)?;
+        let file =
+            file_of(namespace).ok_or_else(|| ConfigError::UnknownNamespace(namespace.into()))?;
+        let _guard = write_guard();
+        let mut namespaces = match self.read(file)? {
+            Some(bytes) => parse(file, &bytes)?,
+            None => BTreeMap::new(),
+        };
+        let mut value = namespaces.remove(namespace);
+        change(&mut value);
+        if let Some(value) = value {
+            namespaces.insert(namespace.to_owned(), value);
+        }
+        self.write_file(file, &namespaces)?;
+        self.current_revision()
     }
 
     /// Writes one file's namespaces onto its current text. The caller holds

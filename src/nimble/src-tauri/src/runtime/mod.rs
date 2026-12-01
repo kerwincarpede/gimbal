@@ -46,6 +46,32 @@ pub struct RuntimeState {
     watch: Mutex<Option<watch::ConfigWatch>>,
 }
 
+/// Whether a change to `file` (or to every file, for `None`) can change
+/// Nimble's own settings.
+pub fn touches_settings(file: Option<&str>) -> bool {
+    file.is_none_or(|f| f == settings::SETTINGS || f == settings::COMPUTERS)
+}
+
+/// Applies Nimble's own settings again after `settings.toml` or
+/// `computers.toml` changed: the text size, menu look, Start at login and
+/// Hyper key. Each one changes only what differs.
+pub fn reapply_settings<R: Runtime>(app: &AppHandle<R>) {
+    crate::appearance::reapply(app);
+    crate::leader::menu::reapply(app);
+    crate::background::apply_start_at_login(app);
+    crate::leader::hyper::reapply(app);
+}
+
+/// Announces a change that may have replaced Nimble's own settings (an
+/// import, a new folder, a file saved as code, a renamed computer), after
+/// applying them again.
+fn settings_changed<R: Runtime>(app: &AppHandle<R>, file: Option<&str>, revision: &str) {
+    if touches_settings(file) {
+        reapply_settings(app);
+    }
+    announce_change(app, revision);
+}
+
 /// Announces a replaced configuration.
 pub fn announce_change<R: Runtime>(app: &AppHandle<R>, revision: &str) {
     let _ = app.emit(CONFIG_CHANGED_EVENT, json!({ "revision": revision }));
@@ -64,11 +90,8 @@ pub fn start_watch<R: Runtime>(app: &AppHandle<R>) {
     }
     let handle = app.clone();
     let started = watch::start(folder, move |file, revision| {
-        if file == "settings" || file == "computers" {
-            crate::appearance::reapply(&handle);
-            crate::leader::menu::reapply(&handle);
-            crate::background::apply_start_at_login(&handle);
-            crate::leader::hyper::reapply(&handle);
+        if touches_settings(Some(file)) {
+            reapply_settings(&handle);
         }
         let _ = handle.emit(
             CONFIG_CHANGED_EVENT,
@@ -304,7 +327,7 @@ pub async fn handle<R: Runtime>(
             let snapshot =
                 blocking(move || handle.state::<RuntimeState>().relocate(&folder)).await??;
             start_watch(app);
-            announce_change(app, &snapshot.revision);
+            settings_changed(app, None, &snapshot.revision);
             to_value(snapshot)
         }
         RuntimeRequest::Import { based_on } => {
@@ -327,7 +350,7 @@ pub async fn handle<R: Runtime>(
             })
             .await?
             .map_err(|e| e.to_string())?;
-            announce_change(app, &snapshot.revision);
+            settings_changed(app, None, &snapshot.revision);
             to_value(snapshot)
         }
         RuntimeRequest::ImportFolder { based_on } => {
@@ -343,7 +366,7 @@ pub async fn handle<R: Runtime>(
             })
             .await?
             .map_err(|e| e.to_string())?;
-            announce_change(app, &snapshot.revision);
+            settings_changed(app, None, &snapshot.revision);
             to_value(snapshot)
         }
         RuntimeRequest::Export => {
@@ -386,12 +409,12 @@ pub async fn handle<R: Runtime>(
         RuntimeRequest::Setting { key } => Ok(state.setting(&key).unwrap_or(Value::Null)),
         RuntimeRequest::SetSetting { key, value } => {
             let revision = state.set_setting(&key, value)?;
-            announce_change(app, &revision);
+            settings_changed(app, Some(settings::SETTINGS), &revision);
             Ok(json!({ "revision": revision }))
         }
         RuntimeRequest::SetOverride { key, value } => {
             let revision = state.set_override(&key, value)?;
-            announce_change(app, &revision);
+            settings_changed(app, Some(settings::COMPUTERS), &revision);
             Ok(json!({ "revision": revision }))
         }
         RuntimeRequest::ReadFile { file } => {
@@ -408,12 +431,13 @@ pub async fn handle<R: Runtime>(
             based_on,
         } => {
             let store = state.store();
+            let name = file.clone();
             let saved = blocking(move || store.save_text(&file, &text, &based_on))
                 .await?
                 .map_err(|e| e.to_string())?;
             match saved {
                 Ok(revision) => {
-                    announce_change(app, &revision);
+                    settings_changed(app, Some(&name), &revision);
                     Ok(json!({ "saved": true, "revision": revision, "errors": [] }))
                 }
                 Err(errors) => Ok(json!({ "saved": false, "errors": errors })),
@@ -661,6 +685,15 @@ mod tests {
         ] {
             assert!(serde_json::from_value::<RuntimeRequest>(request).is_ok());
         }
+    }
+
+    #[test]
+    fn only_settings_and_computers_changes_reapply_settings() {
+        assert!(touches_settings(None));
+        assert!(touches_settings(Some("settings")));
+        assert!(touches_settings(Some("computers")));
+        assert!(!touches_settings(Some("leaders")));
+        assert!(!touches_settings(Some("tiling")));
     }
 
     #[test]

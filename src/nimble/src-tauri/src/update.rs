@@ -90,7 +90,9 @@ pub struct InstallProgress {
 /// Which releases this copy updates to.
 ///
 /// Mirrored by `UpdateChannel` in `src/app/updates.ts`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum UpdateChannel {
     /// Releases the owner has promoted after trying them on Edge.

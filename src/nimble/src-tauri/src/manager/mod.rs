@@ -8,13 +8,31 @@ mod desks;
 pub const DESK_DISPLAYS: &str = "deskDisplays";
 
 /// The JSON Schema of the `desks` namespace.
+#[cfg(unix)]
 pub fn desks_schema() -> schemars::Schema {
     schemars::schema_for!(desks::Config)
 }
 
+/// Desks run only on macOS and Linux; elsewhere the table is any object.
+#[cfg(not(unix))]
+pub fn desks_schema() -> schemars::Schema {
+    schemars::json_schema!({ "type": "object" })
+}
+
 /// Whether `value` is a readable `desks` namespace, for Edit as code.
+#[cfg(unix)]
 pub fn check_desks(value: &serde_json::Value) -> Result<(), String> {
     desks::Config::parse(Some(value)).map(|_| ())
+}
+
+/// Desks run only on macOS and Linux; elsewhere any table is kept as it is.
+#[cfg(not(unix))]
+pub fn check_desks(value: &serde_json::Value) -> Result<(), String> {
+    if value.is_object() {
+        Ok(())
+    } else {
+        Err("desks must be a table.".into())
+    }
 }
 #[cfg(unix)]
 mod endpoint;

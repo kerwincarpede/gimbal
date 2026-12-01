@@ -11,5 +11,5 @@ function stored(): string | null {
 /** One keyboard preference shared by leaders and Hyper shortcuts, kept as this computer's own in computers.toml. Full size until someone picks another. */
 export function useKeyboard(platform: Platform): [Keyboard, (keyboard: Keyboard) => void] {
   const keyboard = useSyncExternalStore(subscribeSettings, stored);
-  return [keyboardFor(platform, keyboard), (next: Keyboard) => saveSetting("keyboard", next, true)];
+  return [keyboardFor(platform, keyboard), (next: Keyboard) => void saveSetting("keyboard", next, true).catch(() => {})];
 }

@@ -203,20 +203,24 @@ pub fn schema(name: &str) -> Value {
             }
             builder.finish(name, "Nimble tiling", body)
         }
-        "computers" => Builder { defs: Map::new() }.finish(
-            name,
-            "Nimble computers",
-            json!({
-                "type": "object",
-                "description": "Each computer's own settings, by its name. They win over settings.toml on that computer only.",
-                "additionalProperties": { "type": "object" }
-            }),
-        ),
-        _ => Builder { defs: Map::new() }.finish(
-            name,
-            "Nimble settings",
-            json!({ "type": "object" }),
-        ),
+        "computers" => {
+            let mut builder = Builder { defs: Map::new() };
+            let entry = builder.part(schemars::schema_for!(super::settings::ComputerSettings));
+            builder.finish(
+                name,
+                "Nimble computers",
+                json!({
+                    "type": "object",
+                    "description": "Each computer's own settings, by its name. They win over settings.toml on that computer only.",
+                    "additionalProperties": entry
+                }),
+            )
+        }
+        _ => {
+            let mut builder = Builder { defs: Map::new() };
+            let body = builder.part(schemars::schema_for!(super::settings::SharedSettings));
+            builder.finish(name, "Nimble settings", body)
+        }
     }
 }
 
@@ -282,6 +286,25 @@ mod tests {
         let leaders = schema("leaders").to_string();
         assert!(leaders.contains("\"targets\""));
         assert!(leaders.contains("bundleId"));
+    }
+
+    #[test]
+    fn settings_and_computers_schemas_are_typed() {
+        let settings = schema("settings");
+        for field in [
+            "textScale",
+            "menu",
+            "hyper",
+            "updateChannel",
+            "startAtLogin",
+            "autosave",
+        ] {
+            assert!(settings["properties"].get(field).is_some(), "{field}");
+        }
+        let computers = schema("computers").to_string();
+        assert!(computers.contains("deskDisplays"));
+        assert!(computers.contains("keyboard"));
+        assert!(computers.contains("textScale"));
     }
 
     #[test]

@@ -43,11 +43,33 @@ export function setting(key: SettingKey): unknown {
   return values.get(key);
 }
 
-/** Saves a setting; `perComputer` keeps it as this computer's own. */
-export function saveSetting(key: SettingKey, value: unknown, perComputer = false) {
+/**
+ * Saves a setting; `perComputer` keeps it as this computer's own. The page
+ * shows the new value at once and goes back to the old one if the save
+ * fails, such as when settings.toml has a mistake, rejecting with why.
+ */
+export function saveSetting(key: SettingKey, value: unknown, perComputer = false): Promise<void> {
+  const had = values.has(key);
+  const before = values.get(key);
   values.set(key, value);
   notify();
-  runtime(perComputer ? { kind: "setOverride", key, value } : { kind: "setSetting", key, value }).catch(() => {});
+  return runtime(perComputer ? { kind: "setOverride", key, value } : { kind: "setSetting", key, value }).then(
+    () => undefined,
+    (error: unknown) => {
+      if (values.get(key) === value) {
+        if (had) values.set(key, before);
+        else values.delete(key);
+        notify();
+      }
+      throw error;
+    },
+  );
+}
+
+/** For tests: reads every setting from the backend again, as a change does. */
+export function startSettings() {
+  started = false;
+  start();
 }
 
 export function subscribeSettings(listener: () => void) {

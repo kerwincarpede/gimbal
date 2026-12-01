@@ -30,7 +30,9 @@ const MARGIN: f64 = 24.0;
 
 /// Where on the screen the menu opens. Mirrored by `MenuPlace` in
 /// `src/leader/menuSettings.ts`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Place {
     TopLeft,
@@ -49,7 +51,9 @@ pub enum Place {
 
 /// How the menu lays out its keys. Mirrored by `MenuStyle` in
 /// `src/leader/menuSettings.ts`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Style {
     /// A panel listing a row for each key.
@@ -87,7 +91,9 @@ impl Style {
 
 /// Which screen the menu opens on. Mirrored by `MenuScreen` in
 /// `src/leader/menuSettings.ts`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Screen {
     /// The screen the pointer is on.
@@ -100,7 +106,9 @@ pub enum Screen {
 /// How much the menu moves. Mirrored by `MenuMotion` in
 /// `src/leader/menuSettings.ts`; the page uses Calm when the system asks
 /// for less motion.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Motion {
     #[default]
@@ -111,7 +119,7 @@ pub enum Motion {
 
 /// The leader menu's settings on this computer. Mirrored by `MenuSettings`
 /// in `src/leader/menuSettings.ts`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MenuSettings {
     pub style: Style,

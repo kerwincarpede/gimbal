@@ -13,7 +13,8 @@ function autosaveOn(): boolean {
 }
 
 function setAutosave(on: boolean) {
-  saveSetting("autosave", on);
+  // A failed save puts the switch back.
+  saveSetting("autosave", on).catch(() => {});
 }
 
 /** Whether Leader Cuts saves each change on its own, kept in settings.toml. On until someone turns it off. */

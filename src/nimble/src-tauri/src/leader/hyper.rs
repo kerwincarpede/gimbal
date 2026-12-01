@@ -57,7 +57,9 @@ fn default_true() -> bool {
 
 /// Which physical key acts as Hyper on this Mac.
 /// Mirrored by `HyperKey` in `src/leader/types.ts`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum HyperKey {
     #[default]
@@ -91,7 +93,9 @@ impl HyperKey {
 
 /// What a quick solo press of the Hyper key does.
 /// Mirrored by `HyperQuickPress` in `src/leader/types.ts`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum QuickPress {
     #[default]
@@ -102,7 +106,7 @@ pub enum QuickPress {
 
 /// The Hyper key settings chosen on this Mac.
 /// Mirrored by `HyperConfig` in `src/leader/types.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HyperConfig {
     #[serde(default)]
@@ -774,7 +778,11 @@ pub fn set_config<R: Runtime>(
         if let Some(folder) = &hyper.folder {
             next.save(folder)?;
         }
-        if let Some(runtime) = app.try_state::<crate::runtime::RuntimeState>() {
+        // Unchanged choices are not written back, so a hand-edited `hyper`
+        // keeps its shape.
+        if let Some(runtime) = app.try_state::<crate::runtime::RuntimeState>()
+            && saved_config(app).as_ref() != Some(&next.config)
+        {
             let value = serde_json::to_value(&next.config).map_err(|e| e.to_string())?;
             runtime.set_setting(SETTING, value)?;
         }
