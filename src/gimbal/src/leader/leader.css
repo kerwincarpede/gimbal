@@ -2,12 +2,12 @@
 .lc { display: flex; flex-direction: column; height: 100%; }
 .lc-top { flex: none; display: grid; grid-template-columns: var(--panel-width) 9px minmax(0, 1fr); border-bottom: 1px solid var(--line); }
 .lc-left { padding: 24px 16px 24px 22px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.lc-left .lp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lc-left .lp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0; }
 .lc-left h1 { margin: 0; font-size: 30px; font-weight: 650; letter-spacing: -0.04em; line-height: 1.15; }
 .lc-left .lp-sub { margin: -4px 0 4px; font-size: 13.5px; color: var(--ink-2); text-wrap: pretty; }
 .lc-centre { padding: 20px 20px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .lc-centre > * { flex: none; }
-.lc-bottom { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 9px var(--panel-width); }
+.lc-bottom { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 9px var(--panel-width, minmax(0, 1fr)); }
 .lc-bottom.folded { grid-template-columns: minmax(0, 1fr) 44px; }
 .lc-tree { overflow: auto; padding: 16px 20px 28px; min-width: 0; display: flex; flex-direction: column; gap: 10px; transition: padding-bottom var(--d3) var(--ease); }
 .lc-tree > * { flex: none; }
@@ -25,28 +25,29 @@
 .hyper-summary p { color: var(--ink-2); font-size: 13px; line-height: 1.6; }
 .hyper-summary .msg.bad { color: var(--bad); }
 .app.dirty:has(.savebar.show) .lc-tree, .app.dirty:has(.savebar.show) .lc-insp { padding-bottom: 92px; }
-.autosave { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink-2); cursor: pointer; }
-/* Autosave's status, under its switch and lined up with its label (32px switch + 8px gap): the whole reason wraps rather than truncating. */
-.save-state { display: flex; align-items: flex-start; gap: 6px; min-width: 0; margin-top: -4px; padding-left: 40px; font-size: 12px; line-height: 1.45; color: var(--ink-3); text-wrap: pretty; animation: pop-in 160ms var(--ease); }
-.save-state.warn { color: var(--warn); }
-.save-state svg { flex: none; width: 13px; height: 13px; margin-top: 2px; }
+/* Autosave warnings in the leaders column: stays hidden while clean, and wraps the full reason when blocked. */
+.save-state { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 8px 10px; border-radius: 8px; background: var(--warn-soft); font-size: 12.5px; line-height: 1.45; color: var(--warn); text-wrap: pretty; animation: pop-in 160ms var(--ease); }
+.save-state svg { flex: none; width: 14px; height: 14px; margin-top: 2px; }
 .save-why { min-width: 0; overflow-wrap: anywhere; }
-.save-state .link-btn { font-size: 12px; }
-.lc-insp .trig-key { align-self: center; }
-.lc-insp .kc.xl { min-width: 150px; height: 96px; font-size: 23px; }
+.save-state .link-btn { font-size: 12.5px; color: inherit; }
 .small { font-size: 12.5px; margin: 0; }
 .row.tight { gap: 4px; }
 .row.spread { justify-content: space-between; }
 
+.leaders-stack { display: grid; gap: 8px; }
 .leaders { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.leaders:empty { display: none; }
 .ldr { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 8px 10px 10px; border: 0; border-radius: 12px; background: transparent; text-align: left; }
 .ldr-row { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); transition: border-color var(--d2) var(--ease), box-shadow var(--d2) var(--ease); animation: tile-in var(--d3) var(--ease) backwards; animation-delay: calc(var(--i, 0) * 40ms); }
 .ldr-row:hover { border-color: var(--line-2); }
 .ldr-row.on { border-color: var(--accent-edge); box-shadow: 0 0 0 1px var(--accent-edge), 0 8px 24px -16px var(--accent); }
 .ldr .kc { min-width: 54px; height: 34px; font-size: 13px; border-radius: 8px; }
-.ldr-txt { display: grid; min-width: 0; }
+.ldr-txt { display: grid; gap: 2px; min-width: 0; }
 .ldr-txt b { font-size: 14.5px; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ldr-txt small { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ldr-desc { font-size: 12.5px; line-height: 1.35; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.ldr-txt small { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ldr-txt small.ldr-warn-text { color: var(--warn); }
+.ldr-hyper-edit { pointer-events: none; }
 .wi-warn { color: var(--warn); display: inline-grid; }
 
 /* The keyboard map. */
@@ -267,9 +268,6 @@ li.dragging > .node { background: var(--surface); box-shadow: var(--pop); }
 .ldr-row .ldr { padding-right: 40px; }
 .ldr-edit { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); color: var(--ink-3); }
 .ldr-row:hover .ldr-edit, .ldr-edit:focus-visible { color: var(--ink); }
-.ldr-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 13px; }
-.ldr-facts dt { color: var(--ink-3); }
-.ldr-facts dd { margin: 0; color: var(--ink); }
 .dlg.ldr-dlg { width: min(640px, 100%); height: auto; max-height: 100%; }
 .ldr-dlg-body { gap: 14px; }
 /* Hyper key settings rows inside Configure Hyper key. */

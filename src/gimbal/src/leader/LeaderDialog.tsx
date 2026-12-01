@@ -20,7 +20,14 @@ interface Props {
   onClose: () => void;
 }
 
-const same = (a: Leader, b: Leader | null) => !!b && JSON.stringify(a) === JSON.stringify(b);
+function normalized(leader: Leader): Leader {
+  const description = leader.description?.trim();
+  const { description: _raw, ...rest } = leader;
+  void _raw;
+  return description ? { ...rest, description } : rest;
+}
+
+const same = (a: Leader, b: Leader | null) => !!b && JSON.stringify(normalized(a)) === JSON.stringify(normalized(b));
 
 /**
  * Adding or editing one leader. Changes stay in the dialogue until you

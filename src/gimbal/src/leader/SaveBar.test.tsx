@@ -142,23 +142,27 @@ describe("SaveBar with autosave on", () => {
   beforeEach(() => localStorage.removeItem(AUTOSAVE));
 
   const saves = (requests: () => LeaderRequest[]) => requests().filter(({ kind }) => kind === "saveConfig");
-  /** The autosave status; the toasts are a status region too. */
-  const saveState = () => document.querySelector<HTMLElement>(".save-state[role=status]") as HTMLElement;
+  /** The autosave warning, when something blocks saving; hidden when clean or saving normally. */
+  const saveState = () => document.querySelector<HTMLElement>(".save-state[role=status]");
   const pause = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
 
-  it("saves once, 600 ms after the last edit, without showing the bar", async () => {
+  it("saves once, 600 ms after the last edit, staying quiet with no bar or idle Saved text", async () => {
     const { requests } = start(() => ({ revision: "rev-2" }));
-    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    await screen.findByDisplayValue("Main");
+    expect(saveState()).toBeNull();
+    expect(screen.queryByText("Saved")).not.toBeInTheDocument();
     await rename("Co");
     fireEvent.change(screen.getByLabelText("Leader name"), { target: { value: "Code" } });
-    expect(screen.getByText("Saving…")).toBeInTheDocument();
+    expect(saveState()).toBeNull();
+    expect(screen.queryByText("Saving…")).not.toBeInTheDocument();
     expect(bar()).not.toBeInTheDocument();
     await pause(300);
     expect(saves(requests)).toHaveLength(0);
 
     await waitFor(() => expect(saves(requests)).toHaveLength(1), { timeout: 2000 });
     expect(saves(requests)[0]).toEqual({ kind: "saveConfig", config: { leaders: [leader("Code")] }, basedOn: "rev-1" });
-    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    expect(saveState()).toBeNull();
+    expect(screen.queryByText("Saved")).not.toBeInTheDocument();
     expect(screen.queryByText("Leader Cuts saved")).not.toBeInTheDocument();
     expect(bar()).not.toBeInTheDocument();
   });
@@ -168,7 +172,7 @@ describe("SaveBar with autosave on", () => {
     await rename("");
     expect(saveState()).toHaveTextContent("Not saved: Name each leader.");
     // The whole reason is on screen, in one wrapping line of text.
-    expect(within(saveState()).getByText("Not saved: Name each leader.")).toHaveClass("save-why");
+    expect(within(saveState() as HTMLElement).getByText("Not saved: Name each leader.")).toHaveClass("save-why");
     // The status says why, so the bar stays down.
     expect(bar()).not.toBeInTheDocument();
     await pause(900);
@@ -176,7 +180,7 @@ describe("SaveBar with autosave on", () => {
 
     fireEvent.change(screen.getByLabelText("Leader name"), { target: { value: "Code" } });
     await waitFor(() => expect(saves(requests)).toHaveLength(1), { timeout: 2000 });
-    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    await waitFor(() => expect(saveState()).toBeNull());
   });
 
   it("stops after a failed save until the next edit", async () => {
@@ -194,7 +198,7 @@ describe("SaveBar with autosave on", () => {
     fail = false;
     fireEvent.change(screen.getByLabelText("Leader name"), { target: { value: "Coder" } });
     await waitFor(() => expect(saves(requests)).toHaveLength(2), { timeout: 2000 });
-    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    await waitFor(() => expect(saveState()).toBeNull());
   });
 
   it("offers Reload by the status after the file changed outside Gimbal", async () => {
@@ -207,9 +211,9 @@ describe("SaveBar with autosave on", () => {
     expect(saves(requests)).toHaveLength(1);
     expect(bar()).not.toBeInTheDocument();
 
-    fireEvent.click(within(saveState()).getByRole("button", { name: "Reload" }));
+    fireEvent.click(within(saveState() as HTMLElement).getByRole("button", { name: "Reload" }));
     expect(await screen.findByDisplayValue("Outside")).toBeInTheDocument();
-    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    await waitFor(() => expect(saveState()).toBeNull());
   });
 
   it("keeps typing done while a save runs, then saves it too", async () => {
@@ -224,6 +228,6 @@ describe("SaveBar with autosave on", () => {
     await waitFor(() => expect(saves(requests)).toHaveLength(2), { timeout: 2000 });
     expect(saves(requests)[1]).toEqual({ kind: "saveConfig", config: { leaders: [leader("Coder")] }, basedOn: "rev-2" });
     await act(async () => finish({ revision: "rev-3" }));
-    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    expect(saveState()).toBeNull();
   });
 });

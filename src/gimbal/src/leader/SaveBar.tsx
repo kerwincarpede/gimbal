@@ -4,12 +4,13 @@ import { AUTOSAVE_DELAY_MS, useAutosave, useSaveBlock, useStatusShown } from "./
 import { useLeaders } from "./useLeaders";
 
 /**
- * Saves Leader Cuts. With Save changes automatically on, each change saves
- * {@link AUTOSAVE_DELAY_MS} after the last edit, waiting while something
- * blocks it, and the status under its switch says how it went. With it off,
- * or when autosave is blocked and no status is on screen (such as after
- * adding a key from Workspaces), the bar slides up while there are edits,
- * says what blocks saving, and offers Reload after an outside edit.
+ * Saves Leader Cuts. With Save changes automatically on (in Settings › Leader
+ * menu), each change saves {@link AUTOSAVE_DELAY_MS} after the last edit,
+ * staying quiet unless something blocks it, when the leaders column shows the
+ * reason. With it off, or when autosave is blocked and Leader Cuts is not on
+ * screen (such as after adding a key from Workspaces), the bar slides up while
+ * there are edits, says what blocks saving, and offers Reload after an outside
+ * edit.
  */
 export default function SaveBar() {
   const { config, dirty, saving, changedOutside, save, discard, reload } = useLeaders();

@@ -281,10 +281,15 @@ describe("App", () => {
     expect(screen.queryByRole("button", { name: /Update available/ })).not.toBeInTheDocument();
   });
 
-  it("shows the version and channel in the toolbar, which opens Updates", async () => {
+  it("shows the version and channel right of Settings in both views, which opens Updates", async () => {
     const calls = backend({ update: null });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Gimbal 0.4.0, Stable channel" }));
+    const badge = await screen.findByRole("button", { name: "Gimbal 0.4.0, Stable channel" });
+    expect(screen.getByRole("button", { name: "Settings" }).nextElementSibling).toBe(badge);
+    fireEvent.click(within(sections()).getByRole("button", { name: "Leader Cuts" }));
+    expect(await screen.findByRole("heading", { name: "Leader Cuts" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Settings" }).nextElementSibling).toBe(screen.getByRole("button", { name: "Gimbal 0.4.0, Stable channel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Gimbal 0.4.0, Stable channel" }));
     const dialog = screen.getByRole("dialog", { name: "Settings" });
     expect(within(dialog).getByRole("heading", { name: "Updates" })).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("radio", { name: "Edge" }));

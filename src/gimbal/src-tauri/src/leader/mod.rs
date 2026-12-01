@@ -1129,6 +1129,7 @@ mod tests {
         Leader {
             id: id.into(),
             name: id.to_uppercase(),
+            description: None,
             trigger: model::Trigger {
                 key: key.into(),
                 mode,

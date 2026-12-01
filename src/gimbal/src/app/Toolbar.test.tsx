@@ -121,12 +121,17 @@ describe("Toolbar", () => {
       expect(screen.queryByRole("button", { name: /^Gimbal / })).not.toBeInTheDocument();
     });
 
-    it("shows the version and Stable, and opens Updates", () => {
-      const { onUpdates } = toolbar({ updates: { ...NO_VERSION, version: "0.9.2", channel: "stable" } });
-      const badge = screen.getByRole("button", { name: "Gimbal 0.9.2, Stable channel" });
-      expect(badge).toHaveTextContent("0.9.2Stable");
-      fireEvent.click(badge);
-      expect(onUpdates).toHaveBeenCalledOnce();
+    it("shows the version and Stable immediately right of Settings in both views, and opens Updates", () => {
+      for (const view of ["workspaces", "leaders"] as const) {
+        const { onUpdates } = toolbar({ view, updates: { ...NO_VERSION, version: "0.9.2", channel: "stable" } });
+        const settings = screen.getAllByRole("button", { name: "Settings" }).pop()!;
+        const badge = screen.getAllByRole("button", { name: "Gimbal 0.9.2, Stable channel" }).pop()!;
+        expect(badge).toHaveTextContent("0.9.2Stable");
+        expect(settings.nextElementSibling).toBe(badge);
+        expect(badge.closest(".tb-right")).not.toBeNull();
+        fireEvent.click(badge);
+        expect(onUpdates).toHaveBeenCalledOnce();
+      }
     });
 
     it("shows Edge", () => {
@@ -134,12 +139,15 @@ describe("Toolbar", () => {
       expect(screen.getByRole("button", { name: "Gimbal 0.9.2, Edge channel" })).toHaveTextContent("Edge");
     });
 
-    it("becomes an Update available chip that opens the Updates dialog", () => {
+    it("becomes an Update available chip immediately right of Settings that opens the Updates dialog", () => {
       const openDialog = vi.fn();
-      const { onUpdates } = toolbar({ updates: { ...NO_VERSION, version: "0.9.2", channel: "edge", available: OFFER, openDialog } });
+      const { onUpdates } = toolbar({ view: "leaders", updates: { ...NO_VERSION, version: "0.9.2", channel: "edge", available: OFFER, openDialog } });
       expect(screen.queryByRole("button", { name: /Edge channel/ })).not.toBeInTheDocument();
+      const settings = screen.getByRole("button", { name: "Settings" });
       const chip = screen.getByRole("button", { name: "Update available: Gimbal 0.9.3" });
       expect(chip).toHaveTextContent("Update available");
+      expect(settings.nextElementSibling).toBe(chip);
+      expect(chip.closest(".tb-right")).not.toBeNull();
       fireEvent.click(chip);
       expect(openDialog).toHaveBeenCalledOnce();
       expect(onUpdates).not.toHaveBeenCalled();

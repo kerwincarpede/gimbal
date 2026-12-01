@@ -6,8 +6,8 @@ Everything is set up in **Leader Cuts** in the toolbar. The toolbar's **Leaders*
 
 ## The Leader Cuts page
 
-- **Leaders**, top left: one card per leader with its key, name, how it opens and how many items it has, such as "Tap · 14 items" or "Hold 0.3 s · empty". Click a card to switch to that leader; its **Edit** control opens the leader's settings. **Add leader** adds one. **Save changes automatically**, under the leaders, is on at first; see [Saving](#saving).
-  Drag either vertical divider to resize its panel. With a divider focused, use the arrow keys to resize it. Double-click to restore its default width.
+- **Leaders**, top left: one card per leader with its key, name, optional description, how it opens and how many items it has, such as "Tap · 14 items" or "Hold 0.3 s · empty". Click a card to switch to that leader; its **Edit** control opens the leader's settings. On macOS, once the Hyper key is enabled, it also appears as a keycap row with its modifier chord, quick press action and **Active** or **Needs attention** state; click it to open **Configure Hyper key** without switching menus (when disabled, **Configure Hyper key** sits below **Add leader**). **Add leader** adds a leader.
+  Drag either vertical divider to resize its panel. With a divider focused, use the arrow keys to resize it. Double-click the top divider to restore its default width, or the bottom divider to centre it again.
 - **Keyboard map**, top right: the current menu level on your keyboard, with its keys where they sit on your desk, engraved as your platform labels them. The keyboard button in the map's header picks the keyboard, and Gimbal remembers it on this computer:
   - On macOS: **MacBook keyboard**, with a short function row ending in Touch ID and half-height arrows; **Magic Keyboard**, with the function row, `F13`–`F15`, the navigation keys and arrows; or **Magic Keyboard with Numeric Keypad**, which adds the numpad, with `clear` `=` `/` `*` across the top and `F16`–`F19` above it.
   - On Windows and Linux: **Laptop**, with a short function row ending in `Ins` and `Del` and half-height arrows; **Tenkeyless**, with the function row, the navigation keys and arrows; or **Full size**, which adds the numpad.
@@ -17,21 +17,22 @@ Everything is set up in **Leader Cuts** in the toolbar. The toolbar's **Leaders*
   - Click a filled key to select it. Click a dashed key to choose what it does and add it there. Clicking anywhere else, or `Esc`, closes that choice without adding anything; clicking another dashed key opens its choice instead.
   - Double-click a menu key, or choose **Open menu**, to go into it; `⌫` or a crumb goes back up.
 - **Menu tree**, bottom left: the whole menu with full labels. The first row, **How it opens**, opens the leader's settings. Drag a handle to reorder an item, or drop it on a menu to move it inside; the arrow keys on a handle move it up and down. A key used twice in one menu turns both keycaps red and says so beside them.
-- **Details**, a column down the bottom right: the selected item, or a summary of the leader with **Edit leader** and **Try it**. Drag its divider to resize it, or use **Hide details** to fold it to a thin rail and the rail to bring it back. Gimbal remembers the column's width and whether it is folded on this computer.
+- **Details**, a column down the bottom right: the selected cut, or **Pick a key** when no cut is selected. The divider starts centred; drag it to resize, double-click to centre it again, or use **Hide details** to fold it to a thin rail and the rail to bring it back. Gimbal remembers an intentional width and whether it is folded on this computer.
 
 The tree, the map and the details column always show the same selection.
 
 ### Saving
 
-Leader Cuts saves each change on its own, 0.6 s after your last edit, including keys added from **Workspaces**. Under the **Save changes automatically** switch, below the leaders, it says **Saving…**, then **Saved**. When something blocks saving, such as two leaders on one key or a menu item without a label, it says **Not saved** and why, and waits until you fix it. Away from Leader Cuts, such as after adding a key from **Workspaces**, the save bar shows the reason instead. If a save fails, it tries again after your next change. If the configuration changes outside Gimbal while you have changes, saving stops and the status offers **Reload**.
+Leader Cuts saves each change on its own, 0.6 s after your last edit, including keys added from **Workspaces**. Saving stays quiet unless action is needed. When something blocks saving, such as two leaders on one key or a menu item without a label, a warning under the leaders says **Not saved** and why, and waits until you fix it. Away from Leader Cuts, such as after adding a key from **Workspaces**, the save bar shows the reason instead. If a save fails, it tries again after your next change. If the configuration changes outside Gimbal while you have changes, saving stops and the warning offers **Reload**.
 
-To save by hand instead, turn off **Save changes automatically** under the leaders. Gimbal remembers the choice on this computer. With it off, changes stay unsaved until you save them: a save bar slides up with **Discard** and **Save**, and says what blocks saving. If the configuration changes outside Gimbal while you have changes, saving is blocked and the bar offers **Reload**.
+To save by hand instead, turn off **Save changes automatically** in **Settings → Leader menu**. Gimbal remembers the choice on this computer. With it off, changes stay unsaved until you save them: a save bar slides up with **Discard** and **Save**, and says what blocks saving. If the configuration changes outside Gimbal while you have changes, saving is blocked and the bar offers **Reload**.
 
 ## A leader's settings
 
-A leader's settings open in a dialogue from **Add leader**, a row's **Edit** control, **Edit leader** in the inspector, or **How it opens** in the tree. **Add leader** or **Done** puts your changes into Leader Cuts, which saves them on its own, or keeps them for **Save** when **Save changes automatically** is off. **Cancel**, `Esc`, the close button or a click outside the dialogue changes nothing.
+A leader's settings open in a dialogue from **Add leader**, a row's **Edit** control, or **How it opens** in the tree. **Add leader** or **Done** puts your changes into Leader Cuts, which saves them on its own, or keeps them for **Save** when **Save changes automatically** is off. **Cancel**, `Esc`, the close button or a click outside the dialogue changes nothing.
 
 - **Leader name**. A leader needs one before you can add it.
+- **Description**. Optional note shown below the leader's name in the **Leaders** list; it is never shown in the overlay menu.
 - **The key:** click the large keycap (or **Change key**) and press the key you want; `Esc` stops recording without changing it or closing the dialogue. While recording, `Tab` is recorded like any other key; otherwise it moves between controls as usual. Recording pauses every leader until you finish, and closing the dialogue ends it.
 - **Or choose a key:** for Tap and Hold, `Tab`, `Space`, `F12` and, on macOS, `Right ⌘` in one click, plus `⇪ Caps Lock` for Tap once **Caps Lock as Hyper** is on.
 - **How it opens:**
@@ -106,6 +107,7 @@ These settings stay on this computer, in the app data folder, so an imported or 
 - **See-through:** how much shows through the glass, from 0% to 80% (30% at first).
 - **Roundness:** the corner radius, from 0 to 28 px (16 px at first).
 - **Motion:** **Lively** plays the style's entrance and shakes the menu on an unknown key; **Calm** only fades the menu and its keys in; **Off** shows it at once. When your system asks for less motion, Lively moves as Calm. Only Lively waits for the chosen row's flash before running it.
+- **Save changes automatically:** on at first, saving Leader Cuts edits after a short pause; turn it off to review and save edits by hand with the save bar.
 
 On Wayland, the desktop decides where windows open, so **Where it opens** and **Screen** are hidden; the style still sets the menu's size.
 
@@ -126,7 +128,7 @@ On X11, the core keyboard stream marks events sent with SendEvent but can't iden
 
 ### Caps Lock as Hyper
 
-On macOS Gimbal can turn a key into a Hyper key. It is **Disabled** until you pick a key under **Leader Cuts → Configure Hyper key** and choose **Done**; **Cancel** leaves it as it was. It takes effect straight away, without **Save**. The settings belong to this Mac: they are kept in Gimbal's app data folder, not in the configuration, so importing or syncing a configuration never turns Hyper on.
+On macOS Gimbal can turn a key into a Hyper key. It is **Disabled** until you pick a key under **Leader Cuts → Configure Hyper key** and choose **Done**; **Cancel** leaves it as it was. Once enabled, Hyper appears as a keycap row under your leaders showing its chord, quick press action and **Active** or **Needs attention** state, and selecting it reopens **Configure Hyper key** without switching menus. It takes effect straight away, without **Save**. The settings belong to this Mac: they are kept in Gimbal's app data folder, not in the configuration, so importing or syncing a configuration never turns Hyper on.
 
 #### Assign Hyper shortcuts
 

@@ -1,29 +1,49 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "../app/icons";
-import { remember, remembered } from "./storage";
+import { forget, remember, remembered } from "./storage";
+
+const RESIZER_WIDTH = 9;
+/** The old fixed default that earlier versions wrote to storage automatically. */
+const LEGACY_INSPECTOR_DEFAULT = 460;
+const LEGACY_INSPECTOR_MAX = 800;
 
 const panels = {
-  leaders: { initial: 300, min: 190, max: 560, direction: 1, row: "lc-top", fold: null },
-  inspector: { initial: 460, min: 280, max: 800, direction: -1, row: "lc-bottom", fold: "Details" },
+  leaders: { initial: 300 as number | null, min: 190, max: 560 as number | null, direction: 1, row: "lc-top", fold: null },
+  inspector: { initial: null as number | null, min: 280, max: null as number | null, direction: -1, row: "lc-bottom", fold: "Details" },
 };
+
+type PanelName = keyof typeof panels;
+
+function readStoredWidth(panel: PanelName, storageKey: string, customKey: string): number | null {
+  const { initial, min, max } = panels[panel];
+  const raw = remembered(storageKey);
+  const stored = raw === null ? NaN : Number(raw);
+  if (initial !== null && max !== null) {
+    return Number.isFinite(stored) && stored >= min && stored <= max ? stored : initial;
+  }
+  if (!Number.isFinite(stored) || stored < min) return null;
+  if (remembered(customKey) === "true") return stored;
+  // Treat an unmarked legacy 460px value as the old implicit default; keep other valid legacy widths.
+  if (stored === LEGACY_INSPECTOR_DEFAULT || stored > LEGACY_INSPECTOR_MAX) return null;
+  return stored;
+}
 
 /**
  * Two panels side by side with a resizer between them. The inspector's row
- * puts its panel in a Details column that folds to a thin rail; the width and
- * the fold are remembered on this computer.
+ * centres its divider by default and on reset, puts its panel in a Details
+ * column that folds to a thin rail, and remembers intentional widths and the
+ * fold state on this computer.
  */
 export default function PanelRow({ panel, first, second }: {
-  panel: keyof typeof panels;
+  panel: PanelName;
   first: ReactNode;
   second: ReactNode;
 }) {
   const { initial, min, max, direction, row, fold } = panels[panel];
   const storageKey = `gimbal.leaderCuts.${panel}Width`;
+  const customKey = `gimbal.leaderCuts.${panel}WidthCustom`;
   const foldKey = `gimbal.leaderCuts.${panel}Folded`;
-  const [preferred, setPreferred] = useState(() => {
-    const stored = Number(remembered(storageKey) ?? NaN);
-    return Number.isFinite(stored) && stored >= min && stored <= max ? stored : initial;
-  });
+  const [preferred, setPreferred] = useState<number | null>(() => readStoredWidth(panel, storageKey, customKey));
   const [folded, setFolded] = useState(() => !!fold && remembered(foldKey) === "true");
   // Folding swaps the Hide button for the rail and back, so focus follows the
   // control that takes its place, but only after the user has folded.
@@ -33,6 +53,7 @@ export default function PanelRow({ panel, first, second }: {
   const toggle = (next: boolean) => {
     toggled.current = true;
     setFolded(next);
+    if (fold) remember(foldKey, String(next));
   };
   useEffect(() => {
     if (!toggled.current) return;
@@ -48,13 +69,31 @@ export default function PanelRow({ panel, first, second }: {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => remember(storageKey, String(preferred)), [preferred, storageKey]);
-  useEffect(() => {
-    if (fold) remember(foldKey, String(folded));
-  }, [fold, folded, foldKey]);
-  const limit = Math.max(min, Math.min(max, Math.floor(room / 2)));
-  const width = Math.min(limit, preferred);
-  const resize = (value: number) => setPreferred(Math.max(min, Math.min(limit, value)));
+
+  const limit = max !== null
+    ? Math.max(min, Math.min(max, Math.floor(room / 2)))
+    : Math.max(min, room - min - RESIZER_WIDTH);
+  const centered = Math.max(min, Math.min(limit, Math.floor((room - RESIZER_WIDTH) / 2)));
+  const width = preferred === null
+    ? centered
+    : Math.max(min, Math.min(limit, preferred));
+
+  const resize = (value: number) => {
+    const clamped = Math.round(Math.max(min, Math.min(limit, value)));
+    setPreferred(clamped);
+    remember(storageKey, String(clamped));
+    if (initial === null) remember(customKey, "true");
+  };
+
+  const reset = () => {
+    setPreferred(initial);
+    if (initial === null) {
+      forget(storageKey);
+      forget(customKey);
+    } else {
+      remember(storageKey, String(initial));
+    }
+  };
 
   if (fold && folded) {
     return (
@@ -68,8 +107,10 @@ export default function PanelRow({ panel, first, second }: {
     );
   }
 
+  const panelWidth = preferred === null ? "minmax(0, 1fr)" : `${width}px`;
+
   return (
-    <div className={row} ref={container} style={{ "--panel-width": `${width}px` } as CSSProperties}>
+    <div className={row} ref={container} style={{ "--panel-width": panelWidth } as CSSProperties}>
       {first}
       <div role="separator" aria-label={`Resize ${panel}`} aria-orientation="vertical"
         aria-valuemin={min} aria-valuemax={limit} aria-valuenow={width} aria-valuetext={`${width} pixels`}
@@ -84,7 +125,7 @@ export default function PanelRow({ panel, first, second }: {
           if (start && start.id === event.pointerId) resize(start.width + direction * (event.clientX - start.x));
         }}
         onLostPointerCapture={() => { drag.current = null; }}
-        onDoubleClick={() => setPreferred(initial)}
+        onDoubleClick={reset}
         onKeyDown={(event) => {
           const step = (event.shiftKey ? 64 : 16) * direction;
           switch (event.key) {

@@ -54,12 +54,13 @@ describe("Overlay", () => {
     vi.useRealTimers();
   });
 
-  it("names its leader and trigger, and takes focus", () => {
-    const { menu } = open(leaderWith("delayed"));
+  it("names its leader and trigger, takes focus and keeps leader descriptions out of the menu", () => {
+    const { menu } = open(leaderWith("delayed", { description: "Daily apps and windows" }));
     expect(menu).toHaveFocus();
     expect(within(screen.getByRole("navigation", { name: "Menu path" })).getByText("Main")).toBeInTheDocument();
     expect(screen.getByText("Tap Right ⌘")).toBeInTheDocument();
     expect(screen.getByText(/Press a key, or/)).toBeInTheDocument();
+    expect(screen.queryByText("Daily apps and windows")).not.toBeInTheDocument();
   });
 
   it("writes how each trigger mode is pressed", () => {

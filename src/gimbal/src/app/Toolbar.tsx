@@ -40,7 +40,7 @@ function UpdateChip({ updates }: { updates: Props["updates"] }) {
   );
 }
 
-/** The mark with the version and channel, the two places, each leader's live key, and Settings. */
+/** The mark, the two places, each leader's live key, Settings, and the version and channel (or update chip). */
 export default function Toolbar({ view, onView, onLeader, onSettings, updates, onUpdates }: Props) {
   const { platform } = useHost();
   const { saved, status } = useLeaders();
@@ -52,22 +52,6 @@ export default function Toolbar({ view, onView, onLeader, onSettings, updates, o
       <div className="tb-left">
         <GimbalMark size={22} />
         <span>Gimbal</span>
-        {updates.available ? (
-          <UpdateChip updates={updates} />
-        ) : (
-          updates.version && updates.channel && (
-            <button
-              type="button"
-              className="tb-ver"
-              title="Updates"
-              aria-label={`Gimbal ${updates.version}, ${channelName(updates.channel)} channel`}
-              onClick={onUpdates}
-            >
-              <span className="mono">{updates.version}</span>
-              <span className={`chan ${updates.channel}`}>{channelName(updates.channel)}</span>
-            </button>
-          )
-        )}
       </div>
       <Segmented<View>
         role="nav"
@@ -106,6 +90,22 @@ export default function Toolbar({ view, onView, onLeader, onSettings, updates, o
         <button type="button" className="gear" aria-label="Settings" title={`Settings (${settingsShortcut(platform)})`} onClick={onSettings}>
           <Icon name="gear" />
         </button>
+        {updates.available ? (
+          <UpdateChip updates={updates} />
+        ) : (
+          updates.version && updates.channel && (
+            <button
+              type="button"
+              className="tb-ver"
+              title="Updates"
+              aria-label={`Gimbal ${updates.version}, ${channelName(updates.channel)} channel`}
+              onClick={onUpdates}
+            >
+              <span className="mono">{updates.version}</span>
+              <span className={`chan ${updates.channel}`}>{channelName(updates.channel)}</span>
+            </button>
+          )
+        )}
       </div>
     </header>
   );

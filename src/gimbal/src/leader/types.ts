@@ -26,6 +26,7 @@ export interface Trigger {
 export interface Leader {
   id: string;
   name: string;
+  description?: string;
   trigger: Trigger;
   helpMode: HelpMode;
   helpDelayMs: number;

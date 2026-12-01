@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PanelRow from "./PanelRow";
 
@@ -26,13 +26,90 @@ describe("PanelRow", () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.unstubAllGlobals());
 
+  it("centres the Details divider responsively by default, even on wide windows, without writing storage", () => {
+    const observer = fakeResizeObserver();
+    render(<PanelRow panel="inspector" first={<p>Tree</p>} second={<p>Inspector</p>} />);
+    const row = screen.getByText("Tree").parentElement!;
+    expect(row.style.getPropertyValue("--panel-width")).toBe("minmax(0, 1fr)");
+    expect(localStorage.getItem("gimbal.leaderCuts.inspectorWidth")).toBeNull();
+    expect(localStorage.getItem("gimbal.leaderCuts.inspectorWidthCustom")).toBeNull();
+
+    observer.resize(1000);
+    const separator = screen.getByRole("separator", { name: "Resize inspector" });
+    expect(separator).toHaveAttribute("aria-valuenow", "495");
+    expect(separator).toHaveAttribute("aria-valuemax", "711");
+
+    // Wide windows stay at a responsive half width rather than capping at the legacy 800px.
+    observer.resize(2000);
+    expect(separator).toHaveAttribute("aria-valuenow", "995");
+    expect(separator).toHaveAttribute("aria-valuemax", "1711");
+    expect(row.style.getPropertyValue("--panel-width")).toBe("minmax(0, 1fr)");
+  });
+
+  it("treats an unmarked legacy 460px width as the old default, while keeping other valid legacy widths", () => {
+    const observer = fakeResizeObserver();
+    localStorage.setItem("gimbal.leaderCuts.inspectorWidth", "460");
+    render(<PanelRow panel="inspector" first={<p>Tree</p>} second={<p>Inspector</p>} />);
+    observer.resize(1200);
+    expect(screen.getByText("Tree").parentElement!.style.getPropertyValue("--panel-width")).toBe("minmax(0, 1fr)");
+    expect(screen.getByRole("separator", { name: "Resize inspector" })).toHaveAttribute("aria-valuenow", "595");
+    cleanup();
+
+    localStorage.setItem("gimbal.leaderCuts.inspectorWidth", "380");
+    render(<PanelRow panel="inspector" first={<p>Tree</p>} second={<p>Inspector</p>} />);
+    observer.resize(1200);
+    expect(screen.getByText("Tree").parentElement!.style.getPropertyValue("--panel-width")).toBe("380px");
+    expect(screen.getByRole("separator", { name: "Resize inspector" })).toHaveAttribute("aria-valuenow", "380");
+    cleanup();
+
+    // Out-of-range unmarked legacy widths fall back to the centred default.
+    localStorage.setItem("gimbal.leaderCuts.inspectorWidth", "950");
+    render(<PanelRow panel="inspector" first={<p>Tree</p>} second={<p>Inspector</p>} />);
+    observer.resize(1200);
+    expect(screen.getByText("Tree").parentElement!.style.getPropertyValue("--panel-width")).toBe("minmax(0, 1fr)");
+  });
+
+  it("marks intentional resizes separately, including an explicit 460px, and resets to centred without changing fold state", () => {
+    const observer = fakeResizeObserver();
+    render(<PanelRow panel="inspector" first={<p>Tree</p>} second={<p>Inspector</p>} />);
+    observer.resize(1000);
+    const separator = screen.getByRole("separator", { name: "Resize inspector" });
+    // Drag from centred 495px to 460px (+35px right narrows inspector by 35px).
+    separator.setPointerCapture = vi.fn();
+    fireEvent.pointerDown(separator, { isPrimary: true, button: 0, pointerId: 1, clientX: 500 });
+    fireEvent.pointerMove(separator, { pointerId: 1, clientX: 535 });
+    fireEvent.lostPointerCapture(separator);
+    expect(separator).toHaveAttribute("aria-valuenow", "460");
+    expect(localStorage.getItem("gimbal.leaderCuts.inspectorWidth")).toBe("460");
+    expect(localStorage.getItem("gimbal.leaderCuts.inspectorWidthCustom")).toBe("true");
+    cleanup();
+
+    // Explicit 460px survives reload because it is marked custom.
+    render(<PanelRow panel="inspector" first={<p>Tree</p>} second={<p>Inspector</p>} />);
+    observer.resize(1200);
+    const reloaded = screen.getByRole("separator", { name: "Resize inspector" });
+    expect(reloaded).toHaveAttribute("aria-valuenow", "460");
+    expect(screen.getByText("Tree").parentElement!.style.getPropertyValue("--panel-width")).toBe("460px");
+
+    // Double-click resets to responsive half width and keeps Details open.
+    fireEvent.doubleClick(reloaded);
+    expect(reloaded).toHaveAttribute("aria-valuenow", "595");
+    expect(screen.getByText("Tree").parentElement!.style.getPropertyValue("--panel-width")).toBe("minmax(0, 1fr)");
+    expect(localStorage.getItem("gimbal.leaderCuts.inspectorWidth")).toBeNull();
+    expect(localStorage.getItem("gimbal.leaderCuts.inspectorWidthCustom")).toBeNull();
+    expect(screen.getByRole("button", { name: "Hide details" })).toBeInTheDocument();
+    expect(localStorage.getItem("gimbal.leaderCuts.inspectorFolded")).toBeNull();
+  });
+
   it("keeps the Details column's width limit following the window after folding and unfolding", () => {
     const observer = fakeResizeObserver();
+    localStorage.setItem("gimbal.leaderCuts.inspectorWidth", "600");
     render(<PanelRow panel="inspector" first={<p>Tree</p>} second={<p>Inspector</p>} />);
     const row = screen.getByText("Tree").parentElement!;
     expect(observer.watched).toEqual(new Set([row]));
     observer.resize(1000);
-    expect(screen.getByRole("separator", { name: "Resize inspector" })).toHaveAttribute("aria-valuemax", "500");
+    expect(screen.getByRole("separator", { name: "Resize inspector" })).toHaveAttribute("aria-valuemax", "711");
+    expect(screen.getByRole("separator", { name: "Resize inspector" })).toHaveAttribute("aria-valuenow", "600");
 
     fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
     expect(screen.queryByRole("separator")).not.toBeInTheDocument();
@@ -42,11 +119,12 @@ describe("PanelRow", () => {
     expect(screen.getByText("Tree").parentElement).toBe(row);
     expect(observer.watched).toEqual(new Set([row]));
     observer.resize(1400);
-    expect(screen.getByRole("separator", { name: "Resize inspector" })).toHaveAttribute("aria-valuemax", "700");
+    expect(screen.getByRole("separator", { name: "Resize inspector" })).toHaveAttribute("aria-valuemax", "1111");
+    // Narrowing clamps the rendered width while keeping the stored preference intact.
     observer.resize(700);
     const separator = screen.getByRole("separator", { name: "Resize inspector" });
-    expect(separator).toHaveAttribute("aria-valuemax", "350");
-    expect(separator).toHaveAttribute("aria-valuenow", "350");
+    expect(separator).toHaveAttribute("aria-valuemax", "411");
+    expect(separator).toHaveAttribute("aria-valuenow", "411");
   });
 
   it("follows a resize made while Details is folded", () => {
@@ -55,6 +133,8 @@ describe("PanelRow", () => {
     fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
     observer.resize(1200);
     fireEvent.click(screen.getByRole("button", { name: "Show details" }));
-    expect(screen.getByRole("separator", { name: "Resize inspector" })).toHaveAttribute("aria-valuemax", "600");
+    const separator = screen.getByRole("separator", { name: "Resize inspector" });
+    expect(separator).toHaveAttribute("aria-valuemax", "911");
+    expect(separator).toHaveAttribute("aria-valuenow", "595");
   });
 });

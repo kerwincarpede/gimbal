@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HostContext } from "../app/platform";
 import { mockCommands } from "../test/mockCommands";
 import type { LeaderRequest } from "./api";
@@ -32,6 +32,20 @@ function section({ wayland = false, saved = DEFAULT_MENU_SETTINGS, refuse = fals
 }
 
 describe("Settings › Leader menu", () => {
+  beforeEach(() => localStorage.removeItem("gimbal.leaderCuts.autosave"));
+
+  it("controls Save changes automatically for Leader Cuts and remembers it", () => {
+    section();
+    const toggle = screen.getByRole("switch", { name: "Save changes automatically" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(localStorage.getItem("gimbal.leaderCuts.autosave")).toBe("off");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(localStorage.getItem("gimbal.leaderCuts.autosave")).toBe("on");
+  });
+
   it("opens in the centre of the pointer's screen until changed", async () => {
     section();
     const place = await screen.findByRole("radiogroup", { name: "Where the menu opens" });

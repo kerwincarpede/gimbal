@@ -198,6 +198,8 @@ impl Default for Trigger {
 pub struct Leader {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(default)]
     pub trigger: Trigger,
     #[serde(default)]
@@ -432,6 +434,7 @@ impl LegacyConfig {
             leaders.push(Leader {
                 id: format!("leader-{number}"),
                 name,
+                description: None,
                 trigger,
                 help_mode: self.help_mode,
                 help_delay_ms: self.help_delay_ms,
@@ -969,6 +972,7 @@ mod tests {
         Leader {
             id: id.into(),
             name: format!("Leader {id}"),
+            description: None,
             trigger: Trigger {
                 key: key.into(),
                 mode,
@@ -989,6 +993,7 @@ mod tests {
         let main = Leader {
             id: "leader-1".into(),
             name: "Main".into(),
+            description: None,
             trigger: Trigger {
                 key: "MetaRight".into(),
                 mode: TriggerMode::Tap,
@@ -1028,6 +1033,7 @@ mod tests {
             config(vec![Leader {
                 id: "leader-1".into(),
                 name: "Main".into(),
+                description: None,
                 trigger: Trigger {
                     key: "Control+Alt+Space".into(),
                     mode: TriggerMode::Shortcut,
@@ -1132,6 +1138,7 @@ mod tests {
             config(vec![Leader {
                 id: "leader-1".into(),
                 name: "Main".into(),
+                description: None,
                 trigger: Trigger {
                     key: String::new(),
                     mode: TriggerMode::Shortcut,
@@ -1194,6 +1201,7 @@ mod tests {
         config(vec![Leader {
             id: "leader-1".into(),
             name: "Main".into(),
+            description: None,
             trigger: Trigger::default(),
             help_mode: HelpMode::Delayed,
             help_delay_ms: 2000,
@@ -1270,6 +1278,54 @@ mod tests {
         );
         // Saves from the page need the list.
         assert!(serde_json::from_value::<LeaderConfig>(json!({})).is_err());
+    }
+
+    #[test]
+    fn leader_descriptions_round_trip_and_old_configs_omit_them() {
+        let described = Leader {
+            description: Some("Daily apps and links".into()),
+            ..leader("leader-1", "MetaRight", TriggerMode::Tap, 300)
+        };
+        let saved = config(vec![described.clone()]);
+        assert!(saved.validate().is_ok());
+        let value = serde_json::to_value(&saved).unwrap();
+        assert_eq!(
+            value["leaders"][0]["description"],
+            json!("Daily apps and links")
+        );
+        assert_eq!(read(value, None), saved);
+
+        // Old configs without description or with null load with None and never write the key.
+        let legacy_shape = json!({
+            "leaders": [{
+                "id": "leader-1",
+                "name": "Main",
+                "trigger": { "key": "Tab", "mode": "tap", "holdMs": 300 },
+                "helpMode": "delayed",
+                "helpDelayMs": 2000,
+                "items": [],
+            }]
+        });
+        let loaded = read(legacy_shape, None);
+        assert_eq!(loaded.leaders[0].description, None);
+        assert!(
+            serde_json::to_value(&loaded).unwrap()["leaders"][0]
+                .get("description")
+                .is_none()
+        );
+
+        let null_desc = json!({
+            "leaders": [{
+                "id": "leader-1",
+                "name": "Main",
+                "description": null,
+                "trigger": { "key": "Tab", "mode": "tap", "holdMs": 300 },
+                "helpMode": "delayed",
+                "helpDelayMs": 2000,
+                "items": [],
+            }]
+        });
+        assert_eq!(read(null_desc, None).leaders[0].description, None);
     }
 
     #[test]

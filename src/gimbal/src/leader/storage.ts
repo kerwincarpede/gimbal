@@ -11,3 +11,8 @@ export function remembered(key: string): string | null {
 export function remember(key: string, value: string) {
   try { localStorage.setItem(key, value); } catch { /* Storage is optional. */ }
 }
+
+/** Forgets a remembered value when storage is available. */
+export function forget(key: string) {
+  try { localStorage.removeItem(key); } catch { /* Storage is optional. */ }
+}

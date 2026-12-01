@@ -57,7 +57,7 @@ export function useShowsStatus() {
   }, []);
 }
 
-/** Whether an autosave status is on screen, such as under Leader Cuts' Save changes automatically switch. */
+/** Whether an autosave warning area is on screen, such as in Leader Cuts' leaders column. */
 export function useStatusShown(): boolean {
   return useSyncExternalStore(subscribeStatus, () => statuses > 0);
 }
