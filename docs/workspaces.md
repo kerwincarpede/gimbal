@@ -40,7 +40,7 @@ The inspector is where you change a workspace. Changes save as you go, and the l
 | --- | --- |
 | **App** | Search the apps installed on this computer, or choose **Enter an app ID by hand**: a bundle ID on macOS, an App ID or the path to an `.exe` on Windows, or a desktop entry ID on Linux. |
 | **Folder** | **Choose folder…** opens the system picker, or type the path. It opens in Finder, File Explorer or Files. |
-| **Website** | A full address, such as `https://example.com`. Gimbal hands it to your browser, or to the app that owns it, such as `raycast://` links with their arguments unchanged. |
+| **Website** | A full address, such as `https://example.com`. Gimbal hands it to your browser, or to the app that owns it, such as `raycast://` links with their arguments unchanged. **Add another website** turns it into a list of up to 50 addresses, opened one after another in the order shown, as tabs in your browser: reorder them with the arrows, or paste several addresses at once, one per line. |
 | **Command** | A shell script, with an optional folder to run it in. Under **Advanced**, how long it may run (up to an hour), how much output to keep (up to 1 MB) and its environment. |
 
 Commands run exactly as written whenever you launch the workspace or press their key. Importing a configuration never runs anything by itself.

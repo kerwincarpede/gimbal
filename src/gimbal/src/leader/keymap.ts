@@ -1,5 +1,5 @@
 import { blankTarget, unavailableTargets, type Platform } from "../runtime/types";
-import { newActionId } from "./tree";
+import { duplicateItem, newActionId, replaceAt } from "./tree";
 import type { MenuItem } from "./types";
 
 export { RESERVED_ITEM_KEYS, keyCap } from "./menuKeys";
@@ -30,6 +30,7 @@ export function kindOf(item: MenuItem, platform: Platform): Kind {
     case "folder":
       return "folder";
     case "url":
+    case "urls":
       return "url";
     case "command":
       return "cmd";
@@ -184,4 +185,35 @@ export function duplicateKeys(level: MenuItem[]): Set<string> {
     seen.add(item.key);
   }
   return twice;
+}
+
+/**
+ * Moves the item on `from` in the menu at `menu` to `to`. When another item
+ * already sits on `to`, the two swap keys. Returns null when nothing is on
+ * `from` or the keys are the same.
+ */
+export function rekey(items: MenuItem[], menu: string[], from: string, to: string): { items: MenuItem[]; swapped: MenuItem | null } | null {
+  const parent = menu.length ? itemAt(items, menu) : undefined;
+  const siblings = menu.length ? (parent?.type === "submenu" ? parent.items : null) : items;
+  if (!siblings || from === to || !to || !siblings.some((item) => item.key === from)) return null;
+  const swapped = siblings.find((item) => item.key === to) ?? null;
+  const next = siblings.map((item) => (item.key === from ? { ...item, key: to } : item.key === to ? { ...item, key: from } : item));
+  return { items: replaceAt(items, menu, next), swapped };
+}
+
+/**
+ * Where a pasted item lands in `siblings`: `wanted` when given and free,
+ * else its own key when free, else a free key from its label. Empty when
+ * the menu is full.
+ */
+export function pasteKey(siblings: MenuItem[], item: MenuItem, wanted?: string | null): string {
+  const used = new Set(siblings.map((other) => other.key));
+  if (wanted && !used.has(wanted)) return wanted;
+  if (!used.has(item.key)) return item.key;
+  return freeKeyFor(siblings, labelOf(item));
+}
+
+/** A copy of `item` on `key`, with fresh action IDs, for pasting. */
+export function pasted(item: MenuItem, key: string): MenuItem {
+  return { ...duplicateItem(item), key };
 }

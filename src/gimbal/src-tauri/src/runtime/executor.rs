@@ -56,6 +56,11 @@ pub trait Launcher {
     /// without waiting for whatever it opened. An opener that fails at
     /// once is reported as an error.
     fn spawn_detached(&self, program: &str, args: &[String]) -> Result<(), String>;
+
+    /// Waits between two hand-offs that must arrive in order.
+    fn pause(&self, gap: Duration) {
+        thread::sleep(gap);
+    }
 }
 
 /// The real launcher.
@@ -194,6 +199,7 @@ pub fn run(
     match target {
         Target::Unavailable => Err(RunError::Unavailable(platform)),
         Target::Command { command } => run_command(command, platform),
+        Target::Urls { urls } => open_in_order(urls, platform, launcher),
         other => {
             let (program, args) = opener(platform, other)
                 .ok_or_else(|| RunError::Invalid("That target does not work here.".into()))?;
@@ -203,6 +209,37 @@ pub fn run(
                 .map_err(RunError::Failed)
         }
     }
+}
+
+/// The pause between links handed over one at a time, so the browser
+/// receives them in their order.
+pub const LINK_GAP: Duration = Duration::from_millis(250);
+
+/// Opens `urls` in their order. macOS hands them to one `open`, which
+/// passes them to the browser in order; elsewhere each goes to its own
+/// opener in turn, a short pause apart.
+fn open_in_order(
+    urls: &[String],
+    platform: Platform,
+    launcher: &dyn Launcher,
+) -> Result<RunOutcome, RunError> {
+    if platform == Platform::Macos {
+        return launcher
+            .spawn_detached("open", urls)
+            .map(|()| RunOutcome::HandedOff)
+            .map_err(RunError::Failed);
+    }
+    for (index, url) in urls.iter().enumerate() {
+        if index > 0 {
+            launcher.pause(LINK_GAP);
+        }
+        let (program, args) = opener(platform, &Target::Url { url: url.clone() })
+            .ok_or_else(|| RunError::Invalid("That target does not work here.".into()))?;
+        launcher
+            .spawn_detached(&program, &args)
+            .map_err(RunError::Failed)?;
+    }
+    Ok(RunOutcome::HandedOff)
 }
 
 fn read_bounded(
@@ -394,13 +431,18 @@ mod tests {
     use crate::runtime::action::PlatformTargets;
     use std::cell::RefCell;
 
+    /// Records what it would start and how often it paused, starting nothing.
     #[derive(Default)]
-    struct FakeLauncher(RefCell<Vec<(String, Vec<String>)>>);
+    struct FakeLauncher(RefCell<Vec<(String, Vec<String>)>>, RefCell<usize>);
 
     impl Launcher for FakeLauncher {
         fn spawn_detached(&self, program: &str, args: &[String]) -> Result<(), String> {
             self.0.borrow_mut().push((program.into(), args.to_vec()));
             Ok(())
+        }
+
+        fn pause(&self, _: Duration) {
+            *self.1.borrow_mut() += 1;
         }
     }
 
@@ -443,6 +485,36 @@ mod tests {
         );
         let (_, args) = opener(Platform::Windows, &Target::Url { url: url.into() }).unwrap();
         assert_eq!(args[1], url);
+    }
+
+    #[test]
+    fn links_open_in_their_order() {
+        let urls = vec![
+            "https://a.example".to_string(),
+            "raycast://x?y=%7B%7D".into(),
+        ];
+        let launcher = FakeLauncher::default();
+        let links = Target::Urls { urls: urls.clone() };
+        let everywhere = Action {
+            targets: PlatformTargets {
+                windows: links.clone(),
+                macos: links.clone(),
+                linux: links,
+            },
+            ..action(Target::Unavailable)
+        };
+        let run_on = |platform| run(&everywhere, platform, &launcher);
+        assert_eq!(run_on(Platform::Macos), Ok(RunOutcome::HandedOff));
+        assert_eq!(launcher.0.borrow()[0], ("open".into(), urls.clone()));
+        assert_eq!(run_on(Platform::Linux), Ok(RunOutcome::HandedOff));
+        assert_eq!(
+            launcher.0.borrow()[1..],
+            [
+                ("xdg-open".to_string(), vec![urls[0].clone()]),
+                ("xdg-open".to_string(), vec![urls[1].clone()]),
+            ]
+        );
+        assert_eq!(*launcher.1.borrow(), 1);
     }
 
     #[test]

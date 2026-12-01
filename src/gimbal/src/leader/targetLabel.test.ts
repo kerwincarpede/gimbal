@@ -10,6 +10,8 @@ it.each<[Target, string]>([
   [{ type: "app", app: { kind: "exe", path: "" } }, "Open app"],
   [{ type: "app", app: { kind: "bundleId", id: "" } }, "Open app"],
   [{ type: "folder", path: "~/Work/project/" }, "project"],
+  [{ type: "urls", urls: ["https://github.com/acme", "https://linear.app"] }, "github.com and 1 more"],
+  [{ type: "urls", urls: ["", ""] }, "Open websites"],
   [{ type: "folder", path: "/" }, "Open folder"],
   [{ type: "url", url: "https://user:password@example.org:123/a?secret=1#fragment" }, "example.org"],
   [{ type: "url", url: "mailto:secret@example.org" }, "Open website"],

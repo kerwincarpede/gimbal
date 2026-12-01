@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { BAND, measuredChrome, widthKey } from "./band";
+import { doublePress } from "./doublePress";
 
 /**
  * The splitter between the keymap band and the menu tree below it. The band
@@ -15,6 +16,7 @@ export default function BandSplit({ band, onBand }: {
 }) {
   const drag = useRef<{ y: number; band: number; height: number; id: number } | null>(null);
   const self = useRef<HTMLDivElement>(null);
+  const [pressedTwice] = useState(doublePress);
   const percent = Math.round(band * 100);
   // Keeps the whole map in view when its height is what limits the keys:
   // measures what the map's column holds besides the keys, so the keys leave
@@ -60,13 +62,18 @@ export default function BandSplit({ band, onBand }: {
       title="Drag to resize · double-click to reset"
       onPointerDown={(event) => {
         if (!event.isPrimary || event.button !== 0) return;
+        if (pressedTwice(event.timeStamp, event.clientX, event.clientY)) {
+          event.preventDefault();
+          onBand(BAND.initial);
+          return;
+        }
         const height = event.currentTarget.parentElement?.getBoundingClientRect().height ?? 0;
         if (height <= 0) return;
         // No text selection while dragging. That also stops the click
         // focusing the splitter, so focus it here for the arrow keys.
         event.preventDefault();
         event.currentTarget.focus();
-        event.currentTarget.setPointerCapture(event.pointerId);
+        event.currentTarget.setPointerCapture?.(event.pointerId);
         event.currentTarget.parentElement?.classList.add("dragging");
         drag.current = { y: event.clientY, band, height, id: event.pointerId };
       }}

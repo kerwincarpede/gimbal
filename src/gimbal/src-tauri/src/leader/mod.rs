@@ -14,6 +14,7 @@ pub mod model;
 pub mod panel;
 pub mod portal;
 pub mod shortcut;
+pub mod toggle;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
@@ -338,6 +339,9 @@ async fn run_item(app: &AppHandle, item: MenuItem, close_menu: bool) -> Result<V
         tauri::async_runtime::spawn_blocking(move || dismiss_and_wait(&handle))
             .await
             .map_err(|e| e.to_string())?;
+    }
+    if menu::settings(app).toggle_apps && toggle::hide_if_frontmost(&action, Platform::current()) {
+        return Ok(json!(RunOutcome::HandedOff));
     }
     match runtime::run_stored(action).await {
         Ok(outcome) => {

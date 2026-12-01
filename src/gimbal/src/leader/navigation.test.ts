@@ -49,6 +49,12 @@ describe("leader navigation", () => {
       action: { id: "r", label: "Raycast", targets: { ...unavailableTargets(), macos: { type: "url", url: "raycast://" } } },
     };
     expect(menuProblem([incompleteRaycast])).toMatch(/full Raycast deeplink/);
+    const listedRaycast: MenuItem = {
+      type: "action",
+      key: "l",
+      action: { id: "l", label: "Links", targets: { ...unavailableTargets(), macos: { type: "urls", urls: ["https://a.test", "raycast://"] } } },
+    };
+    expect(menuProblem([listedRaycast])).toMatch(/full Raycast deeplink/);
     const validRaycast: MenuItem = {
       type: "action",
       key: "r",

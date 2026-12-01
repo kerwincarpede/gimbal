@@ -105,7 +105,8 @@ export function menuProblem(items: MenuItem[], profiles?: readonly Profile[]): s
     } else {
       for (const platform of PLATFORMS) {
         const target = item.action.targets[platform];
-        if (target.type === "url" && /^raycast:/i.test(target.url) && !/^raycast:\/\/[^/?#\s]/i.test(target.url)) {
+        const links = target.type === "url" ? [target.url] : target.type === "urls" ? target.urls : [];
+        if (links.some((url) => /^raycast:/i.test(url) && !/^raycast:\/\/[^/?#\s]/i.test(url))) {
           return "Paste the full Raycast deeplink.";
         }
         const problem = targetProblem(target, platform);

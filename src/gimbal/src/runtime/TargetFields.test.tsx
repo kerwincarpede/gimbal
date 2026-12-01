@@ -72,6 +72,16 @@ describe("AppPicker", () => {
     expect(onPick).toHaveBeenCalledWith("Slack", { kind: "bundleId", id: "com.tinyspeck.slackmacgap" });
   });
 
+  it("scrolls itself into view and shows each app's full name on hover", async () => {
+    backend();
+    const scroll = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scroll;
+    render(<AppPicker platform="macos" title="Choose an app" onPick={() => {}} onClose={() => {}} />);
+    const code = await appButton("Visual Studio Code");
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    expect(code).toHaveAttribute("title", "Visual Studio Code · com.microsoft.VSCode");
+  });
+
   it("says when nothing matches the search", async () => {
     backend();
     render(<AppPicker platform="macos" title="Choose an app" onPick={() => {}} onClose={() => {}} />);
@@ -168,6 +178,38 @@ describe("TargetFields", () => {
     fireEvent.change(type, { target: { value: "command" } });
     expect(screen.getByLabelText("Program")).toBeInTheDocument();
     expect(screen.getByText("Enter a command to run.")).toBeInTheDocument();
+  });
+
+  it("opens several websites in the order given", () => {
+    const onChange = vi.fn();
+    render(<Editable start={{ type: "url", url: "https://a.example" }} onChange={onChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add another website" }));
+    expect(onChange).toHaveBeenLastCalledWith({ type: "urls", urls: ["https://a.example", ""] });
+    expect(screen.getByRole("combobox", { name: "macOS (this computer)" })).toHaveValue("url");
+    expect(screen.getByLabelText("Address 2")).toHaveFocus();
+    expect(screen.getByText("Enter a full address for every website, such as https://example.com")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Address 2"), { target: { value: "https://b.example" } });
+    expect(screen.getByText("They open one after another, in this order, as tabs in your browser.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Move address 2 up" }));
+    expect(onChange).toHaveBeenLastCalledWith({ type: "urls", urls: ["https://b.example", "https://a.example"] });
+    expect(screen.getByRole("button", { name: "Move address 1 up" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Move address 1 down" }));
+    expect(onChange).toHaveBeenLastCalledWith({ type: "urls", urls: ["https://a.example", "https://b.example"] });
+
+    // A pasted list fills one row per line.
+    fireEvent.paste(screen.getByLabelText("Address 2"), { clipboardData: { getData: () => "https://c.example\n\n https://d.example \r\n" } });
+    expect(onChange).toHaveBeenLastCalledWith({ type: "urls", urls: ["https://a.example", "https://c.example", "https://d.example"] });
+    // A single line pastes as usual.
+    fireEvent.paste(screen.getByLabelText("Address 1"), { clipboardData: { getData: () => "https://e.example" } });
+    expect(onChange).toHaveBeenCalledTimes(5);
+
+    // Down to one address, it is an ordinary website again.
+    fireEvent.click(screen.getByRole("button", { name: "Remove address 3" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove address 1" }));
+    expect(onChange).toHaveBeenLastCalledWith({ type: "url", url: "https://c.example" });
+    expect(screen.getByLabelText("Address")).toHaveValue("https://c.example");
+    expect(screen.queryByRole("button", { name: /Remove address/ })).not.toBeInTheDocument();
   });
 
   it("names the platform on each field when the type is fixed", () => {

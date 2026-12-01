@@ -123,6 +123,11 @@ pub enum Target {
     Url {
         url: String,
     },
+    /// Several links opened one after another, in this order, each kept
+    /// byte for byte like [`Target::Url`].
+    Urls {
+        urls: Vec<String>,
+    },
     Command {
         command: CommandSpec,
     },
@@ -194,6 +199,9 @@ fn invalid(platform: Platform, reason: &str) -> ActionError {
     }
 }
 
+/// The most links one action may open.
+pub const MAX_URLS: usize = 50;
+
 /// Checks a URL is absolute with a scheme, without changing it.
 pub fn valid_url(url: &str) -> bool {
     let Some((scheme, rest)) = url.split_once(':') else {
@@ -230,6 +238,18 @@ impl Target {
                 "Enter a full URL, such as https://example.com.",
             )),
             Self::Url { .. } => Ok(()),
+            Self::Urls { urls } if urls.len() < 2 => {
+                Err(invalid(platform, "Add at least two websites."))
+            }
+            Self::Urls { urls } if urls.len() > MAX_URLS => Err(invalid(
+                platform,
+                "Open at most 50 websites with one action.",
+            )),
+            Self::Urls { urls } if !urls.iter().all(|url| valid_url(url)) => Err(invalid(
+                platform,
+                "Enter a full URL for every website, such as https://example.com.",
+            )),
+            Self::Urls { .. } => Ok(()),
             Self::Command { command } => command.validate(platform),
         }
     }
@@ -313,6 +333,24 @@ mod tests {
         let back: Target = serde_json::from_str(&json).unwrap();
         assert_eq!(back, target);
         assert!(target.validate(Platform::Macos).is_ok());
+    }
+
+    #[test]
+    fn link_lists_keep_their_order_and_need_two_good_links() {
+        let urls = vec!["https://b.example".to_string(), "https://a.example".into()];
+        let target = Target::Urls { urls: urls.clone() };
+        let json = serde_json::to_value(&target).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "type": "urls", "urls": ["https://b.example", "https://a.example"] })
+        );
+        assert_eq!(serde_json::from_value::<Target>(json).unwrap(), target);
+        assert!(target.validate(Platform::Linux).is_ok());
+        let check = |urls: Vec<String>| Target::Urls { urls }.validate(Platform::Macos);
+        assert!(check(vec![urls[0].clone()]).is_err());
+        assert!(check(vec![urls[0].clone(), "example.com".into()]).is_err());
+        assert!(check(vec![urls[0].clone(); MAX_URLS + 1]).is_err());
+        assert!(check(vec![urls[0].clone(); MAX_URLS]).is_ok());
     }
 
     #[test]

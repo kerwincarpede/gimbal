@@ -7,7 +7,7 @@ import { PLATFORM_NAMES, type Action, type Target } from "../runtime/types";
 import type { Health } from "./health";
 import { moveItem, targetSummary } from "./profile";
 
-const TYPE_ICONS: Record<Exclude<Target["type"], "unavailable" | "app">, IconName> = { folder: "folder", url: "url", command: "cmd" };
+const TYPE_ICONS: Record<Exclude<Target["type"], "unavailable" | "app">, IconName> = { folder: "folder", url: "url", urls: "url", command: "cmd" };
 
 interface Props {
   items: Action[];

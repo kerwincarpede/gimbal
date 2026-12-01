@@ -16,6 +16,9 @@ import {
   newItem,
   removeAt,
   updateAt,
+  pasteKey,
+  pasted,
+  rekey,
 } from "./keymap";
 import type { MenuItem } from "./types";
 
@@ -59,6 +62,7 @@ describe("kindOf", () => {
     const targets = (macos: PlatformTargets["macos"]): PlatformTargets => ({ ...unavailableTargets(), macos });
     expect(kindOf(action("f", "F", targets({ type: "folder", path: "/" })), "macos")).toBe("folder");
     expect(kindOf(action("u", "U", targets({ type: "url", url: "https://a.b" })), "macos")).toBe("url");
+    expect(kindOf(action("u", "U", targets({ type: "urls", urls: ["https://a.b", "https://c.d"] })), "macos")).toBe("url");
     expect(kindOf(action("c", "C", targets({ type: "command", command: { mode: "shell", script: "ls", cwd: null, env: [], timeoutMs: 1, maxOutputBytes: 1 } })), "macos")).toBe("cmd");
     expect(kindOf(action("p", "P", targets({ type: "app", app: { kind: "bundleId", id: "x" } })), "macos")).toBe("app");
   });
@@ -282,5 +286,50 @@ describe("keyCap", () => {
     expect(keyCap("C")).toBe("⇧C");
     expect(keyCap(";")).toBe(";");
     expect(keyCap("Escape", "windows")).toBe("Esc");
+  });
+});
+
+describe("rekey", () => {
+  const a: MenuItem = { type: "workspace", key: "a", label: "A", profileId: "p", mode: "activate" };
+  const b: MenuItem = { type: "workspace", key: "b", label: "B", profileId: "p", mode: "activate" };
+  const menu: MenuItem = { type: "submenu", key: "m", label: "M", items: [a, b] };
+
+  it("moves an item to a free key", () => {
+    const moved = rekey([a, b], [], "a", "z");
+    expect(moved?.swapped).toBeNull();
+    expect(moved?.items.map((item) => item.key)).toEqual(["z", "b"]);
+  });
+
+  it("swaps two items, inside a submenu too", () => {
+    const moved = rekey([menu], ["m"], "a", "b");
+    expect(moved?.swapped).toBe(b);
+    const inner = moved?.items[0];
+    expect(inner?.type === "submenu" && inner.items.map((item) => `${item.key}${labelOf(item)}`)).toEqual(["bA", "aB"]);
+  });
+
+  it("refuses what it cannot move", () => {
+    expect(rekey([a], [], "a", "a")).toBeNull();
+    expect(rekey([a], [], "q", "z")).toBeNull();
+    expect(rekey([a], [], "a", "")).toBeNull();
+    expect(rekey([a], ["a"], "a", "z")).toBeNull();
+  });
+});
+
+describe("pasting", () => {
+  const app: MenuItem = { type: "action", key: "c", action: { id: "claude", label: "Claude", targets: unavailableTargets() } };
+  const taken: MenuItem = { type: "workspace", key: "c", label: "Code", profileId: "p", mode: "activate" };
+
+  it("lands on the wanted key, else its own, else one from its label", () => {
+    expect(pasteKey([], app, "x")).toBe("x");
+    expect(pasteKey([taken], app, "c")).toBe("l");
+    expect(pasteKey([], app)).toBe("c");
+    expect(pasteKey([taken], app, null)).toBe("l");
+  });
+
+  it("copies with fresh action IDs", () => {
+    const copy = pasted(app, "x");
+    expect(copy.key).toBe("x");
+    expect(copy.type === "action" && copy.action.id).not.toBe("claude");
+    expect(labelOf(copy)).toBe("Claude");
   });
 });

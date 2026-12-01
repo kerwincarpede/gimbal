@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "../app/icons";
+import { doublePress } from "./doublePress";
 import { forget, remember, remembered } from "./storage";
 
 const RESIZER_WIDTH = 9;
@@ -61,6 +62,7 @@ export default function PanelRow({ panel, first, second }: {
   }, [folded]);
   const container = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; width: number; id: number } | null>(null);
+  const [pressedTwice] = useState(doublePress);
   const [room, setRoom] = useState(window.innerWidth);
   useEffect(() => {
     const element = container.current;
@@ -119,7 +121,12 @@ export default function PanelRow({ panel, first, second }: {
         tabIndex={0} className="lc-resizer" title="Drag to resize · double-click to reset"
         onPointerDown={(event) => {
           if (!event.isPrimary || event.button !== 0) return;
-          event.currentTarget.setPointerCapture(event.pointerId);
+          if (pressedTwice(event.timeStamp, event.clientX, event.clientY)) {
+            drag.current = null;
+            reset();
+            return;
+          }
+          event.currentTarget.setPointerCapture?.(event.pointerId);
           drag.current = { x: event.clientX, width, id: event.pointerId };
         }}
         onPointerMove={(event) => {

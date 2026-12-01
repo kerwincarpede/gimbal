@@ -54,6 +54,8 @@ export function targetSummary(target: Target): string {
       return target.path;
     case "url":
       return target.url;
+    case "urls":
+      return target.urls.join("  ·  ");
     case "command": {
       const command = target.command;
       const text = command.mode === "shell" ? command.script.split("\n")[0] : [command.program, ...command.args].join(" ");

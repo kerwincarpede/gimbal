@@ -607,7 +607,12 @@ pub fn validate(items: &[MenuItem]) -> Result<(), String> {
             MenuItem::Action { action, .. } => {
                 action.validate().map_err(|e| e.to_string())?;
                 for platform in [Platform::Macos, Platform::Windows, Platform::Linux] {
-                    if let Target::Url { url } = action.targets.for_platform(platform) {
+                    let urls = match action.targets.for_platform(platform) {
+                        Target::Url { url } => std::slice::from_ref(url),
+                        Target::Urls { urls } => urls.as_slice(),
+                        _ => &[],
+                    };
+                    for url in urls {
                         let lower = url.to_ascii_lowercase();
                         if lower.starts_with("raycast:")
                             && lower
@@ -1509,5 +1514,24 @@ mod tests {
                 "{incomplete}"
             );
         }
+        let in_a_list = MenuItem::Action {
+            auto_label: None,
+            key: "r".into(),
+            action: Box::new(Action {
+                id: "r".into(),
+                label: "Links".into(),
+                targets: PlatformTargets {
+                    macos: Target::Urls {
+                        urls: vec!["https://example.com".into(), "raycast://".into()],
+                    },
+                    ..PlatformTargets::default()
+                },
+            }),
+        };
+        assert!(
+            validate(&[in_a_list])
+                .unwrap_err()
+                .contains("full Raycast deeplink")
+        );
     }
 }

@@ -79,6 +79,7 @@ describe("items", () => {
       [{ type: "app", app: { kind: "bundleId", id: "com.a" } }, "com.a"],
       [{ type: "folder", path: "/home/me" }, "/home/me"],
       [{ type: "url", url: "https://a.test" }, "https://a.test"],
+      [{ type: "urls", urls: ["https://a.test", "https://b.test"] }, "https://a.test  ·  https://b.test"],
       [{ type: "command", command: newShellCommand("make dev\nmake test") }, "make dev"],
       [
         { type: "command", command: { mode: "argv", program: "code", args: [".", "-n"], cwd: "/src", env: [], timeoutMs: 1, maxOutputBytes: 0 } },

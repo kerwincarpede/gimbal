@@ -11,10 +11,12 @@ import { useBand } from "./band";
 import BandSplit from "./BandSplit";
 import PanelRow from "./PanelRow";
 import HyperDialog from "./HyperDialog";
-import { hyperAttentionReason, hyperConfigFromStatus, hyperKeyCap, hyperKeyLabel, hyperSummary } from "./hyperOptions";
+import { hyperAttentionReason, hyperConfigFromStatus, hyperKeyCap, hyperSummary } from "./hyperOptions";
 import KeyboardMap from "./KeyboardMap";
 import LeaderDialog from "./LeaderDialog";
-import { freeKeyFor, insertAt, itemAt, labelOf, moveTo, newItem, removeAt, updateAt, type Kind } from "./keymap";
+import { useKeyClipboard } from "./clipboard";
+import { freeKeyFor, insertAt, itemAt, labelOf, moveTo, newItem, pasteKey, pasted, rekey, removeAt, updateAt, type Kind } from "./keymap";
+import { keyText } from "./menuKeys";
 import MenuTree, { type Drop } from "./MenuTree";
 import { itemsAt } from "./navigation";
 import { conflicts, countItems, leaderSummary, triggerPhrase } from "./triggers";
@@ -54,6 +56,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [dialog, setDialog] = useState<{ mode: "add" | "edit"; leader: Leader; focus: "name" | "key" } | null>(null);
   const [hyperOpen, setHyperOpen] = useState(false);
+  const [clipboard, setClipboard] = useKeyClipboard();
   const addRoot = useRef<HTMLDivElement>(null);
   const leader = leaders.find(({ id }) => id === leaderId) ?? leaders[0] ?? null;
   const clashing = conflicts(leaders);
@@ -196,6 +199,63 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
     setItems(moved.items);
     if (selected !== "root" && selected.join(" ") === from.join(" ")) select(moved.path);
   };
+  /** Deletes the item on `key` in the map's menu, leaving the selection on its menu. */
+  const deleteKey = (key: string) => {
+    if (!leader) return;
+    const [items, removed] = removeAt(leader.items, [...level, key]);
+    if (!removed) return;
+    setItems(items);
+    setSelected(level.length ? level : "root");
+    toast(autosave ? `Deleted ${labelOf(removed)}.` : `Deleted ${labelOf(removed)}. Save to keep it deleted.`, "info");
+  };
+  const copyKey = (key: string, cut = false) => {
+    if (!leader) return;
+    const item = itemAt(leader.items, [...level, key]);
+    if (!item) return;
+    setClipboard(item);
+    if (cut) {
+      setItems(removeAt(leader.items, [...level, key])[0]);
+      setSelected(level.length ? level : "root");
+      toast(`Cut ${labelOf(item)}. Right-click a key and choose Paste to put it there.`, "info");
+    } else {
+      toast(`Copied ${labelOf(item)}.`, "info");
+    }
+  };
+  /** Pastes the clipboard on `key` in the map's menu, replacing what is there, or on its own key or a free one. */
+  const pasteKeyAt = (key: string | null) => {
+    if (!leader || !clipboard) return;
+    const siblings = itemsAt(leader.items, level) ?? [];
+    const replaced = key ? siblings.find((item) => item.key === key) : undefined;
+    if (key && replaced) {
+      setItems(updateAt(leader.items, [...level, key], pasted(clipboard, key)));
+      setSelected([...level, key]);
+      setAdding(null);
+      toast(`Replaced ${labelOf(replaced)} with ${labelOf(clipboard)}.`, "info");
+      return;
+    }
+    const free = pasteKey(siblings, clipboard, key);
+    if (!free) {
+      toast("This menu has no free key. Change a key or add a menu.", "warn");
+      return;
+    }
+    setItems(insertAt(leader.items, level, pasted(clipboard, free)));
+    setSelected([...level, free]);
+    setAdding(null);
+    toast(`Pasted ${labelOf(clipboard)} on ${keyText(free, platform)}.`, "info");
+  };
+  const moveKey = (from: string, to: string) => {
+    if (!leader) return;
+    const moved = rekey(leader.items, level, from, to);
+    if (!moved) return;
+    const item = itemAt(leader.items, [...level, from]);
+    setItems(moved.items);
+    setSelected([...level, to]);
+    if (item) {
+      toast(moved.swapped
+        ? `Swapped ${labelOf(item)} and ${labelOf(moved.swapped)}.`
+        : `Moved ${labelOf(item)} to ${keyText(to, platform)}.`, "info");
+    }
+  };
   const fill = (idea: IdeaName) => {
     if (!leader) return;
     const items = ideaItems(idea, profiles, platform, wayland);
@@ -215,6 +275,13 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
 
   const hyperSupported = platform === "macos" && !!status?.hyper?.supported;
   const hyperConfigured = hyperSupported && !!status?.hyper?.enabled;
+  // The Hyper key's own settings, shown on the Hyper shortcuts row rather than a card of their own.
+  const hyperKey = hyperConfigured && status?.hyper ? {
+    cap: hyperKeyCap(hyperConfigFromStatus(status.hyper).key),
+    summary: hyperSummary(status.hyper),
+    attention: hyperAttentionReason(status.hyper, status.nativeInput),
+  } : null;
+  const hyperLine = (count: number) => `${hyperKey ? `${hyperKey.cap} · ` : ""}${count ? `${count} shortcut${count === 1 ? "" : "s"}` : "No shortcuts yet"}`;
 
   return (
     <div className="lc" style={{ "--band": band } as CSSProperties}>
@@ -234,9 +301,13 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
                         {other.description?.trim() && (
                           <span className="ldr-desc" title={other.description.trim()}>{other.description.trim()}</span>
                         )}
-                        <small>{other.trigger.key ? leaderSummary(other) : `No key yet · ${countItems(other.items) ? `${countItems(other.items)} item${countItems(other.items) === 1 ? "" : "s"}` : "empty"}`}</small>
-                        {other.trigger.mode === "hyper" && !status?.hyper?.active && (
-                          <span className="ldr-desc">{status?.hyper?.error ?? "Hyper is not active on this computer. Your shortcuts are kept."}</span>
+                        {other.trigger.mode === "hyper" ? (
+                          <small title={hyperKey ? `Hyper key: ${hyperKey.cap} · ${hyperKey.summary}` : undefined}>{hyperLine(countItems(other.items))}</small>
+                        ) : (
+                          <small>{other.trigger.key ? leaderSummary(other) : `No key yet · ${countItems(other.items) ? `${countItems(other.items)} item${countItems(other.items) === 1 ? "" : "s"}` : "empty"}`}</small>
+                        )}
+                        {other.trigger.mode === "hyper" && (hyperKey?.attention || !status?.hyper?.active) && (
+                          <span className="ldr-desc ldr-warn">{hyperKey?.attention ?? status?.hyper?.error ?? "Hyper is not active on this computer. Your shortcuts are kept."}</span>
                         )}
                         {other.trigger.mode === "hyper" && status?.error && (
                           <span className="ldr-err" role="alert">{status.error}</span>
@@ -244,60 +315,48 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
                       </span>
                       {clashing.has(other.id) ? (
                         <span className="wi-warn" title="Another leader uses the same key" aria-label="Another leader uses the same key"><Icon name="warn" /></span>
+                      ) : other.trigger.mode === "hyper" && hyperKey?.attention ? (
+                        <span className="wi-warn" title={hyperKey.attention} aria-label="Hyper key needs attention"><Icon name="warn" /></span>
                       ) : (
-                        <span className={`live${other.trigger.mode === "hyper" ? status?.hyper?.active ? "" : " off" : other.trigger.key ? "" : " off"}`} />
+                        <span className={`live${other.trigger.mode === "hyper" ? status?.hyper?.active ? "" : " off" : other.trigger.key ? "" : " off"}`} title={other.trigger.mode === "hyper" && status?.hyper?.active ? "Hyper key is active" : undefined} />
                       )}
                     </button>
-                    {(other.trigger.mode !== "hyper" || status?.hyper?.supported) && <button type="button" className="icon-btn ldr-edit" aria-label={`Edit ${other.name || "unnamed leader"}`} title={other.trigger.mode === "hyper" ? "Configure Hyper key" : "Edit leader"} onClick={() => editLeader(other)}>
-                      <Icon name="edit" />
-                    </button>}
+                    {other.trigger.mode === "hyper" ? (
+                      hyperSupported && <button type="button" className="icon-btn ldr-edit" aria-label="Configure Hyper key" title="Configure Hyper key" onClick={() => setHyperOpen(true)}>
+                        <Icon name="gear" />
+                      </button>
+                    ) : (
+                      <button type="button" className="icon-btn ldr-edit" aria-label={`Edit ${other.name || "unnamed leader"}`} title="Edit leader" onClick={() => editLeader(other)}>
+                        <Icon name="edit" />
+                      </button>
+                    )}
                   </li>
                 ))}
                 {hyperConfigured && !hyperLeader && (
                   <li className="ldr-row">
                     <button type="button" className="ldr" aria-label="Hyper shortcuts, no shortcuts yet. Click to assign keys." onClick={chooseHyper}>
                       <kbd className="kc sm hyper-keycap"><HyperMark size={24} /></kbd>
-                      <span className="ldr-txt"><b>Hyper shortcuts</b><small>No shortcuts yet · click to assign keys</small></span>
+                      <span className="ldr-txt">
+                        <b>Hyper shortcuts</b>
+                        <small title={hyperKey ? `Hyper key: ${hyperKey.cap} · ${hyperKey.summary}` : undefined}>{hyperLine(0)}</small>
+                        {hyperKey?.attention && <span className="ldr-desc ldr-warn">{hyperKey.attention}</span>}
+                      </span>
+                      {hyperKey?.attention ? (
+                        <span className="wi-warn" title={hyperKey.attention} aria-label="Hyper key needs attention"><Icon name="warn" /></span>
+                      ) : (
+                        <span className="live" title="Hyper key is active" />
+                      )}
+                    </button>
+                    <button type="button" className="icon-btn ldr-edit" aria-label="Configure Hyper key" title="Configure Hyper key" onClick={() => setHyperOpen(true)}>
+                      <Icon name="gear" />
                     </button>
                   </li>
                 )}
               </ul>
-              {hyperConfigured && status?.hyper && (() => {
-                const hyperConfig = hyperConfigFromStatus(status.hyper);
-                const summary = hyperSummary(status.hyper);
-                const attention = hyperAttentionReason(status.hyper, status.nativeInput);
-                return (
-                  <div className="ldr-row ldr-hyper" style={{ "--i": leaders.length } as CSSProperties}>
-                    <button
-                      type="button"
-                      className="ldr ldr-hyper-btn"
-                      aria-label={`Hyper key, ${hyperKeyLabel(hyperConfig.key)}, ${summary}, ${attention ? "needs attention" : "active"}`}
-                      onClick={() => setHyperOpen(true)}
-                    >
-                      <kbd className="kc sm">{hyperKeyCap(hyperConfig.key)}</kbd>
-                      <b className="ldr-hyper-name">Hyper key</b>
-                      <span className="ldr-hyper-end">
-                        {attention ? (
-                          <span className="wi-warn" title={attention} aria-hidden="true"><Icon name="warn" /></span>
-                        ) : (
-                          <span className="live" title="Hyper key is active" aria-hidden="true" />
-                        )}
-                        <span className="icon-btn ldr-edit ldr-hyper-edit" aria-hidden="true"><Icon name="edit" /></span>
-                      </span>
-                      <span className="ldr-hyper-meta">
-                        <span className="ldr-hyper-summary">{summary}</span>
-                        <span className={`ldr-hyper-state${attention ? " warn" : ""}`} title={attention ?? undefined}>
-                          {attention ? "Needs attention" : "Active"}
-                        </span>
-                      </span>
-                    </button>
-                  </div>
-                );
-              })()}
             </div>
           )}
           <div><button type="button" className="btn sm" onClick={addLeader}><Icon name="plus" />Add leader</button></div>
-          {hyperSupported && !hyperConfigured && (
+          {hyperSupported && !hyperConfigured && !hyperLeader && (
             <div><button type="button" className="btn sm" onClick={() => setHyperOpen(true)}>Configure Hyper key</button></div>
           )}
           <SaveStatus />
@@ -321,6 +380,12 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
               onHyper={status?.hyper?.enabled && status.hyper.supported ? chooseHyper : undefined}
               hyper={status?.hyper?.enabled ? (status.hyper.key ?? "capsLock") : false}
               hyperIncludeShift={status?.hyper?.includeShift ?? true}
+              clipboard={clipboard}
+              onCopy={(key) => copyKey(key)}
+              onCut={(key) => copyKey(key, true)}
+              onPaste={pasteKeyAt}
+              onDelete={deleteKey}
+              onMoveKey={moveKey}
             />
           ) : (
             <div className="insp-ph">
