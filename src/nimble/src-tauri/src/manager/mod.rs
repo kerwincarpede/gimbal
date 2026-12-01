@@ -218,15 +218,15 @@ impl Manager {
         let screens = crate::tiling::screens(&state.observation.displays);
         let mut tiler = self.tiler.lock().unwrap();
         tiler.set_overlay(&state.desks.config.overlay);
+        for (id, desk) in tiler.take_reassigned() {
+            state.desks.assign(id, &desk);
+        }
         let focused = tiler.sample()?;
         let mut desks = state.desks.clone();
         desks.prune(tiler.known_ids());
         desks.observe(&tiler.observed, focused, &screens);
         let switch = desks.switch(command, target, &tiler.observed, focused, &screens)?;
-        let applied = tiler
-            .place(&switch.moves, &screens)
-            .and_then(|()| switch.focus.map_or(Ok(()), |id| tiler.focus(id)));
-        if let Err(error) = applied {
+        if let Err(error) = tiler.place(&switch.moves, &screens) {
             return match tiler.undo(&switch.moves) {
                 Ok(()) => Err(error),
                 Err(undo) => Err(format!(
@@ -234,7 +234,25 @@ impl Manager {
                 )),
             };
         }
+        // Raising and focus are best effort. An app that declines focus never
+        // undoes the switch, and wherever focus ends up is acknowledged so
+        // the next tick does not select the old desk again.
+        tiler.raise(&switch.raise);
+        if let Some(id) = switch.focus {
+            let _ = tiler.focus(id);
+        }
+        desks.acknowledge_focus(tiler.focused());
         state.desks = desks;
+        // Tile the desk the command selected, and the one it sent windows
+        // to, now rather than on the next tick. A failed read is left to
+        // the next tick.
+        tiler.set_desks(state.desks.view(&screens));
+        if tiler.retile(&screens).is_ok() {
+            state.tiled = tiler.tiled();
+        }
+        for (id, desk) in tiler.take_reassigned() {
+            state.desks.assign(id, &desk);
+        }
         state.revision += 1;
         self.changed.notify_all();
         Ok(())
@@ -337,6 +355,7 @@ impl Manager {
             );
             let overlay = &state.desks.config.overlay;
             tiler.set_overlay(overlay);
+            tiler.set_desks(state.desks.view(&screens));
             let config = with_overlay(config, overlay);
             let command = Command::Tick {
                 active: state.tiling(),
@@ -350,8 +369,14 @@ impl Manager {
                     };
                     state.desks.prune(tiler.known_ids());
                     state.desks.observe(&tiler.observed, focus, &screens);
+                    for (id, desk) in tiler.take_reassigned() {
+                        state.desks.assign(id, &desk);
+                    }
                     if !state.paused {
-                        let moves = state.desks.follow(&screens, &tiler.observed);
+                        let mut moves = state.desks.follow(&screens, &tiler.observed);
+                        // A window this tick already tiled on its desk's
+                        // display needs no second move there.
+                        moves.retain(|m| !tiler.just_tiled(m.id));
                         tiler.place(&moves, &screens)?;
                     }
                 }
@@ -637,6 +662,7 @@ pub fn dispatch() -> Option<i32> {
             | "desk-next"
             | "desk-previous"
             | "desk-back"
+            | "desk-send"
             | "desk-send-and-follow"
             | "desk-move-all-then-switch"
             | "install-cli"
@@ -646,7 +672,11 @@ pub fn dispatch() -> Option<i32> {
     }
     let needs_target = matches!(
         command,
-        "bench-switch" | "desk-switch" | "desk-send-and-follow" | "desk-move-all-then-switch"
+        "bench-switch"
+            | "desk-switch"
+            | "desk-send"
+            | "desk-send-and-follow"
+            | "desk-move-all-then-switch"
     );
     let argument = args.next();
     let target = argument.as_deref().and_then(|s| s.to_str());
@@ -1015,6 +1045,287 @@ mod tests {
             assert_eq!(state["desks"][6]["appKitScreenIndex"], 1);
         }
         assert_eq!(manager.state.lock().unwrap().recipe_starts, 0);
+    }
+
+    #[test]
+    fn desk_sends_tile_the_destination_tree_and_keep_or_follow_the_selection() {
+        use crate::tiling::{Desktop, Move, Observed, Rect, Tiler, WindowId};
+
+        struct Desk {
+            windows: Arc<Mutex<Vec<Observed>>>,
+            focused: Arc<Mutex<WindowId>>,
+        }
+
+        impl Desktop for Desk {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                Ok(self.windows.lock().unwrap().clone())
+            }
+            fn focused(&self) -> Result<WindowId, String> {
+                Ok(*self.focused.lock().unwrap())
+            }
+            fn focus(&self, id: WindowId) -> Result<(), String> {
+                *self.focused.lock().unwrap() = id;
+                Ok(())
+            }
+            fn apply(&mut self, moves: &[Move]) {
+                for m in moves {
+                    for w in self.windows.lock().unwrap().iter_mut() {
+                        if w.id == m.id {
+                            w.frame = m.frame;
+                        }
+                    }
+                }
+            }
+        }
+
+        let windows = Arc::new(Mutex::new(
+            [(1, 10), (2, 100), (3, 1100)]
+                .into_iter()
+                .map(|(id, x)| Observed {
+                    id,
+                    bundle_id: None,
+                    app_name: "Editor".into(),
+                    frame: Rect {
+                        x,
+                        y: 5,
+                        width: 50,
+                        height: 50,
+                    },
+                })
+                .collect::<Vec<_>>(),
+        ));
+        let focused = Arc::new(Mutex::new(1));
+        let manager = Manager::new(|| Observation {
+            displays: two_displays(),
+            ..observation()
+        });
+        *manager.tiler.lock().unwrap() = Tiler::new(Box::new(Desk {
+            windows: windows.clone(),
+            focused: focused.clone(),
+        }));
+        manager.update(|state| {
+            state.requested = true;
+            true
+        });
+        let no_gaps =
+            || crate::tiling::TilingConfig::from_namespace(Some(&json!({"inner": 0, "outer": 0})));
+        manager.tile(&mut Default::default(), no_gaps);
+        let frame = |id: WindowId| {
+            windows
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|w| w.id == id)
+                .unwrap()
+                .frame
+        };
+        let active = |manager: &Manager| {
+            snapshot(manager)["desks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|desk| desk["active"] == true)
+                .map(|desk| desk["name"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(frame(1).width, 500);
+        assert_eq!(frame(3).width, 800);
+        assert_eq!(snapshot(&manager)["tiledWindows"], 3);
+
+        // Sending without following keeps desk 1 selected and focuses the
+        // window left on it, which now fills the display.
+        let sent = frame(1);
+        manager.desk_command("desk-send", Some("2")).unwrap();
+        assert_eq!(*focused.lock().unwrap(), 2);
+        assert_eq!(active(&manager), ["1", "6"]);
+        assert_eq!(frame(1), sent);
+        assert_eq!((frame(2).x, frame(2).width), (0, 1000));
+        assert_eq!(snapshot(&manager)["tiledWindows"], 2);
+
+        // Sending and following merges the window into desk 6's tree.
+        manager
+            .desk_command("desk-send-and-follow", Some("6"))
+            .unwrap();
+        assert_eq!(*focused.lock().unwrap(), 2);
+        assert_eq!((frame(3).x, frame(3).width), (1000, 400));
+        assert_eq!((frame(2).x, frame(2).width), (1400, 400));
+
+        // Switching to desk 2 tiles the window sent there and focuses it.
+        manager.desk_command("desk-switch", Some("2")).unwrap();
+        assert_eq!(*focused.lock().unwrap(), 1);
+        assert_eq!(active(&manager), ["2", "6"]);
+        assert_eq!((frame(1).x, frame(1).width), (0, 1000));
+        assert_eq!(manager.state.lock().unwrap().recipe_starts, 0);
+    }
+
+    #[test]
+    fn a_declined_focus_neither_undoes_a_switch_nor_selects_the_old_desk_again() {
+        use crate::tiling::{Desktop, Move, Observed, Rect, Tiler, WindowId};
+
+        /// Focus on window 2 is declined, and its app's other window, 3,
+        /// takes focus instead, as an app may when it is activated.
+        struct Declining {
+            focused: Arc<Mutex<WindowId>>,
+            raised: Arc<Mutex<Vec<WindowId>>>,
+        }
+
+        impl Desktop for Declining {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                Ok([(1, 10), (2, 400), (3, 700)]
+                    .into_iter()
+                    .map(|(id, x)| Observed {
+                        id,
+                        bundle_id: None,
+                        app_name: "Editor".into(),
+                        frame: Rect {
+                            x,
+                            y: 5,
+                            width: 50,
+                            height: 50,
+                        },
+                    })
+                    .collect())
+            }
+            fn focused(&self) -> Result<WindowId, String> {
+                Ok(*self.focused.lock().unwrap())
+            }
+            fn focus(&self, id: WindowId) -> Result<(), String> {
+                if id == 2 {
+                    *self.focused.lock().unwrap() = 3;
+                    return Err("The requested window did not receive focus.".into());
+                }
+                *self.focused.lock().unwrap() = id;
+                Ok(())
+            }
+            fn raise(&self, id: WindowId) -> Result<(), String> {
+                self.raised.lock().unwrap().push(id);
+                Ok(())
+            }
+            fn apply(&mut self, moves: &[Move]) {
+                assert!(moves.is_empty(), "desks here never move windows");
+            }
+        }
+
+        let focused = Arc::new(Mutex::new(2));
+        let raised = Arc::new(Mutex::new(Vec::new()));
+        let manager = Manager::new(|| Observation {
+            displays: two_displays(),
+            ..observation()
+        });
+        *manager.tiler.lock().unwrap() = Tiler::new(Box::new(Declining {
+            focused: focused.clone(),
+            raised: raised.clone(),
+        }));
+        manager.update(|state| {
+            state.requested = true;
+            true
+        });
+        let first = || {
+            snapshot(&manager)["desks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|desk| desk["active"] == true)
+                .map(|desk| desk["name"].as_str().unwrap().to_owned())
+        };
+        // Desks only: paused, so nothing is tiled.
+        manager.update(|state| {
+            state.paused = true;
+            true
+        });
+        manager.tile(&mut Default::default(), || Ok(Default::default()));
+        manager.desk_command("desk-send", Some("2")).unwrap();
+        assert_eq!(*focused.lock().unwrap(), 1);
+        // Desk 1 keeps windows 1 and 3; 3 rises under the focused window 1.
+        assert_eq!(*raised.lock().unwrap(), [3]);
+        manager.desk_command("desk-switch", Some("2")).unwrap();
+        assert_eq!(*focused.lock().unwrap(), 3);
+        assert_eq!(first().as_deref(), Some("2"));
+        manager.tile(&mut Default::default(), || Ok(Default::default()));
+        assert_eq!(first().as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn a_window_sent_across_displays_reaches_its_tile_after_a_refused_resize() {
+        use crate::tiling::{Desktop, Move, Observed, Rect, Tiler, WindowId};
+
+        /// Keeps a window's size on the first write after it crosses to
+        /// another display, as macOS does for some apps.
+        struct Crossing {
+            windows: Arc<Mutex<Vec<Observed>>>,
+            crossed: Arc<Mutex<bool>>,
+        }
+
+        impl Desktop for Crossing {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                Ok(self.windows.lock().unwrap().clone())
+            }
+            fn focused(&self) -> Result<WindowId, String> {
+                Ok(1)
+            }
+            fn focus(&self, _: WindowId) -> Result<(), String> {
+                Ok(())
+            }
+            fn apply(&mut self, moves: &[Move]) {
+                for m in moves {
+                    for w in self.windows.lock().unwrap().iter_mut() {
+                        if w.id == m.id {
+                            let crossing = (w.frame.x < 1000) != (m.frame.x < 1000);
+                            let mut crossed = self.crossed.lock().unwrap();
+                            if crossing {
+                                *crossed = true;
+                                w.frame.x = m.frame.x;
+                                w.frame.y = m.frame.y;
+                                w.frame.height = w.frame.height.min(500);
+                            } else if std::mem::take(&mut *crossed) {
+                                // The first resize after crossing is refused.
+                            } else {
+                                w.frame = m.frame;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let windows = Arc::new(Mutex::new(vec![Observed {
+            id: 1,
+            bundle_id: None,
+            app_name: "TextEdit".into(),
+            frame: Rect {
+                x: 10,
+                y: 10,
+                width: 600,
+                height: 480,
+            },
+        }]));
+        let manager = Manager::new(|| Observation {
+            displays: two_displays(),
+            ..observation()
+        });
+        *manager.tiler.lock().unwrap() = Tiler::new(Box::new(Crossing {
+            windows: windows.clone(),
+            crossed: Default::default(),
+        }));
+        manager.update(|state| {
+            state.requested = true;
+            true
+        });
+        let no_gaps =
+            || crate::tiling::TilingConfig::from_namespace(Some(&json!({"inner": 0, "outer": 0})));
+        let mut config = Default::default();
+        manager.tile(&mut config, no_gaps);
+        manager
+            .desk_command("desk-send-and-follow", Some("7"))
+            .unwrap();
+        for _ in 0..4 {
+            manager.tile(&mut config, no_gaps);
+        }
+        let frame = windows.lock().unwrap()[0].frame;
+        assert_eq!(
+            (frame.x, frame.y, frame.width, frame.height),
+            (1000, 0, 800, 500)
+        );
     }
 
     #[test]

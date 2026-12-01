@@ -56,6 +56,135 @@ unsafe extern "C" {
     fn AXValueGetValue(value: CFTypeRef, kind: u32, data: *mut c_void) -> bool;
 }
 
+/// A Process Manager process serial number.
+#[repr(C)]
+#[derive(Default)]
+struct Psn {
+    high: u32,
+    low: u32,
+}
+
+type GetProcessForPid = unsafe extern "C" fn(i32, *mut Psn) -> i32;
+type AxGetWindow = unsafe extern "C" fn(CFTypeRef, *mut u32) -> i32;
+type SetFrontProcess = unsafe extern "C" fn(*const Psn, u32, u32) -> i32;
+type PostEventRecord = unsafe extern "C" fn(*const Psn, *const u8) -> i32;
+
+/// A front-process request made on the person's behalf.
+const USER_GENERATED: u32 = 0x200;
+
+/// Looks up a C function by name in the frameworks already loaded, or in
+/// SkyLight. These calls are private, so each may be missing on some macOS
+/// version, and focus then falls back to app activation.
+fn symbol<T>(name: &std::ffi::CStr) -> Option<T> {
+    static SKYLIGHT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let handle = *SKYLIGHT.get_or_init(|| {
+        // SAFETY: dlopen takes a NUL-terminated path and returns a handle or null.
+        unsafe {
+            libc::dlopen(
+                c"/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight".as_ptr(),
+                libc::RTLD_LAZY,
+            ) as usize
+        }
+    });
+    // SAFETY: dlsym takes a live handle (or the default search) and a
+    // NUL-terminated name.
+    let found = unsafe {
+        let mut found = libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
+        if found.is_null() && handle != 0 {
+            found = libc::dlsym(handle as *mut c_void, name.as_ptr());
+        }
+        found
+    };
+    // SAFETY: `T` is the function pointer type of the named symbol.
+    (!found.is_null()).then(|| unsafe { std::mem::transmute_copy(&found) })
+}
+
+/// The window server's number for an Accessibility window.
+fn window_number(element: &CFType) -> Option<u32> {
+    let get_window = symbol::<AxGetWindow>(c"_AXUIElementGetWindow")?;
+    let mut number = 0u32;
+    // SAFETY: The element is a live AX window and the out pointer is local.
+    (unsafe { get_window(element.as_CFTypeRef(), &raw mut number) } == 0 && number != 0)
+        .then_some(number)
+}
+
+/// The number of an app's window when it is the topmost ordinary window on
+/// screen, from the window server's front-to-back list. Another app's window
+/// on top, as when the app is frontmost with no window in use, gives none.
+fn front_window_number(pid: i32) -> Option<u32> {
+    use core_foundation::{dictionary::CFDictionary, number::CFNumber};
+    use core_graphics::window::{
+        copy_window_info, kCGNullWindowID, kCGWindowLayer, kCGWindowListExcludeDesktopElements,
+        kCGWindowListOptionOnScreenOnly, kCGWindowNumber, kCGWindowOwnerPID,
+    };
+    let list = copy_window_info(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+        kCGNullWindowID,
+    )?;
+    // SAFETY: The window-list keys are constant CF strings.
+    let (owner, layer, number) = unsafe {
+        (
+            CFString::wrap_under_get_rule(kCGWindowOwnerPID),
+            CFString::wrap_under_get_rule(kCGWindowLayer),
+            CFString::wrap_under_get_rule(kCGWindowNumber),
+        )
+    };
+    let topmost = list.get_all_values().into_iter().find_map(|item| {
+        if item.is_null() {
+            return None;
+        }
+        // SAFETY: Each item of the window list is a live CFDictionary.
+        let info: CFDictionary<CFString, CFType> =
+            unsafe { CFDictionary::wrap_under_get_rule(item.cast()) };
+        let int = |key: &CFString| {
+            info.find(key)
+                .and_then(|value| value.downcast::<CFNumber>())
+                .and_then(|value| value.to_i64())
+        };
+        (int(&layer) == Some(0)).then(|| (int(&owner), int(&number)))
+    })?;
+    match topmost {
+        (Some(owner), Some(number)) if owner == i64::from(pid) => u32::try_from(number).ok(),
+        _ => None,
+    }
+}
+
+/// Brings a window's app to the front with that window key, the way window
+/// managers such as yabai and AeroSpace do, so it works while another app is
+/// frontmost. Returns false when the private calls are unavailable.
+fn front_window(pid: i32, element: &CFType) -> bool {
+    let (Some(for_pid), Some(get_window), Some(set_front), Some(post)) = (
+        symbol::<GetProcessForPid>(c"GetProcessForPID"),
+        symbol::<AxGetWindow>(c"_AXUIElementGetWindow"),
+        symbol::<SetFrontProcess>(c"_SLPSSetFrontProcessWithOptions"),
+        symbol::<PostEventRecord>(c"SLPSPostEventRecordTo"),
+    ) else {
+        return false;
+    };
+    let mut psn = Psn::default();
+    let mut window = 0u32;
+    // SAFETY: Each pointer is a live local; the element is a live AX window.
+    unsafe {
+        if for_pid(pid, &raw mut psn) != 0
+            || get_window(element.as_CFTypeRef(), &raw mut window) != 0
+            || set_front(&raw const psn, window, USER_GENERATED) != 0
+        {
+            return false;
+        }
+        // Two synthetic events make the window key within its app.
+        for kind in [1u8, 2] {
+            let mut event = [0u8; 0xf8];
+            event[0x04] = 0xf8;
+            event[0x08] = kind;
+            event[0x3a] = 0x10;
+            event[0x20..0x30].fill(0xff);
+            event[0x3c..0x40].copy_from_slice(&window.to_ne_bytes());
+            post(&raw const psn, event.as_ptr());
+        }
+    }
+    true
+}
+
 const POSITION: u32 = 1;
 const SIZE: u32 = 2;
 const API_DISABLED: i32 = -25211;
@@ -71,6 +200,10 @@ struct Known {
     pid: i32,
     element: CFType,
     id: WindowId,
+    /// The window server's number for the window, when it can be read, to
+    /// match a focused window whose element compares unequal, as Chromium
+    /// and Electron apps return.
+    number: Option<u32>,
 }
 
 /// The Accessibility desktop and its session-local window identities.
@@ -253,10 +386,12 @@ impl AxDesktop {
             return known.id;
         }
         self.next += 1;
+        let number = window_number(&element);
         self.known.push(Known {
             pid,
             element,
             id: self.next,
+            number,
         });
         self.next
     }
@@ -391,6 +526,13 @@ impl Desktop for AxDesktop {
         autoreleasepool(|_| {
             let app = NSRunningApplication::runningApplicationWithProcessIdentifier(known.pid)
                 .ok_or("The application has closed.")?;
+            // App activation alone is declined while another app is
+            // frontmost, so bring the window's process forward directly and
+            // fall back to activation only when that is unavailable.
+            if !front_window(known.pid, &known.element) {
+                #[allow(deprecated)]
+                app.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
+            }
             // SAFETY: The cached AX element and CF arguments live throughout these calls.
             let raised = unsafe {
                 AXUIElementSetAttributeValue(
@@ -406,11 +548,8 @@ impl Desktop for AxDesktop {
             if raised == API_DISABLED {
                 return Err(ACCESSIBILITY.into());
             }
-            if raised != 0 || !app.activateWithOptions(NSApplicationActivationOptions::empty()) {
-                return Err("The application declined to focus this window.".into());
-            }
-            // Activation is asynchronous. Confirm the specific window before
-            // publishing the switch, including when both windows share an app.
+            // Activation is asynchronous. Confirm the specific window,
+            // including when both windows share an app.
             let deadline = Instant::now() + Duration::from_millis(350);
             while self.focused().ok() != Some(id) {
                 if Instant::now() >= deadline {
@@ -422,22 +561,79 @@ impl Desktop for AxDesktop {
         })
     }
 
+    fn raise(&self, id: WindowId) -> Result<(), String> {
+        let known = self
+            .known
+            .iter()
+            .find(|k| k.id == id)
+            .ok_or("The window has closed.")?;
+        // AXRaise only orders a window within its own app, so bring its
+        // process to the front with this window first. Raising in order then
+        // stacks windows of different apps.
+        if front_window(known.pid, &known.element) {
+            // Activation is asynchronous. Wait for this app to be in front
+            // before the next is raised, or a later activation can land
+            // first and leave this window under the one it should cover.
+            let deadline = Instant::now() + Duration::from_millis(200);
+            while Instant::now() < deadline
+                && autoreleasepool(|_| {
+                    NSWorkspace::sharedWorkspace()
+                        .frontmostApplication()
+                        .map(|app| app.processIdentifier())
+                }) != Some(known.pid)
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        // SAFETY: The cached AX element and action name live for the call.
+        let result = unsafe {
+            AXUIElementPerformAction(
+                known.element.as_CFTypeRef(),
+                CFString::new("AXRaise").as_concrete_TypeRef(),
+            )
+        };
+        match result {
+            0 => Ok(()),
+            API_DISABLED => Err(ACCESSIBILITY.into()),
+            _ => Err("The window did not rise.".into()),
+        }
+    }
+
     fn focused(&self) -> Result<WindowId, String> {
         // SAFETY: Create returns an owned system-wide Accessibility element.
         let system = unsafe { CFType::wrap_under_create_rule(AXUIElementCreateSystemWide()) };
         set_timeout(&system)?;
-        let app = attribute(&system, "AXFocusedApplication")
-            .ok()
-            .flatten()
-            .ok_or("No focused application.")?;
-        set_timeout(&app)?;
-        let window = attribute(&app, "AXFocusedWindow")
-            .ok()
-            .flatten()
-            .ok_or("No focused window.")?;
+        let matching = |window: &CFType| {
+            let number = window_number(window);
+            self.known
+                .iter()
+                .find(|k| k.element == *window || (number.is_some() && k.number == number))
+                .map(|k| k.id)
+        };
+        if let Some(app) = attribute(&system, "AXFocusedApplication").ok().flatten() {
+            set_timeout(&app)?;
+            for name in ["AXFocusedWindow", "AXMainWindow"] {
+                if let Some(id) = attribute(&app, name)
+                    .ok()
+                    .flatten()
+                    .and_then(|window| matching(&window))
+                {
+                    return Ok(id);
+                }
+            }
+        }
+        // Chromium and Electron apps may not report their focused window to
+        // Accessibility; their frontmost window on screen is the one in use.
+        let pid = autoreleasepool(|_| {
+            NSWorkspace::sharedWorkspace()
+                .frontmostApplication()
+                .map(|app| app.processIdentifier())
+        })
+        .ok_or("No focused application.")?;
+        let number = front_window_number(pid).ok_or("No focused window.")?;
         self.known
             .iter()
-            .find(|k| k.element == window)
+            .find(|k| k.pid == pid && k.number == Some(number))
             .map(|k| k.id)
             .ok_or_else(|| "Focus an eligible visible window first.".into())
     }
@@ -493,17 +689,63 @@ impl Desktop for AxDesktop {
             };
             let position = CGPoint::new(f64::from(m.frame.x), f64::from(m.frame.y));
             let size = CGSize::new(f64::from(m.frame.width), f64::from(m.frame.height));
-            // Moving first puts the window under the target display's size
-            // limits. A clamped frame is noticed by the engine on the next
-            // read, and explicit desk and recovery requests read it back.
-            set_geometry(&known.element, "AXPosition", POSITION, &position);
-            let resize = if settable(&known.element, "AXSize") {
-                set_geometry(&known.element, "AXSize", SIZE, &size)
-            } else {
-                0
+            // An app with enhanced user interface on animates frame changes
+            // and drops writes made while it animates, such as a resize right
+            // after a move to another display. Turn it off for the writes.
+            // SAFETY: The PID is live; the create returns an owned element.
+            let app = unsafe {
+                let app = AXUIElementCreateApplication(known.pid);
+                (!app.is_null()).then(|| {
+                    let app = CFType::wrap_under_create_rule(app);
+                    AXUIElementSetMessagingTimeout(app.as_CFTypeRef(), APP_TIMEOUT);
+                    app
+                })
             };
-            let reposition = set_geometry(&known.element, "AXPosition", POSITION, &position);
-            for code in [resize, reposition] {
+            let enhanced = app
+                .as_ref()
+                .filter(|app| flag(app, "AXEnhancedUserInterface").unwrap_or(false));
+            let enhance = |on: bool| {
+                if let Some(app) = enhanced {
+                    // SAFETY: The app element and CF values live for the call.
+                    unsafe {
+                        AXUIElementSetAttributeValue(
+                            app.as_CFTypeRef(),
+                            CFString::new("AXEnhancedUserInterface").as_concrete_TypeRef(),
+                            CFBoolean::from(on).as_CFTypeRef(),
+                        );
+                    }
+                }
+            };
+            enhance(false);
+            // Size, then position, then size again: sizing before the move
+            // lets a window crossing displays arrive at its tile's size.
+            let resizable = settable(&known.element, "AXSize");
+            let resize = |size: &CGSize| {
+                if resizable {
+                    set_geometry(&known.element, "AXSize", SIZE, size)
+                } else {
+                    0
+                }
+            };
+            resize(&size);
+            let mut reposition = set_geometry(&known.element, "AXPosition", POSITION, &position);
+            let mut resized = resize(&size);
+            // A window that reached a display while taller than its visible
+            // area, such as TextEdit moved onto a laptop screen, ignores size
+            // writes until its height shrinks well inside it. Probed on
+            // macOS: a write of half the tile's height frees it, and the tile
+            // then lands. Only a window left taller than its tile is freed,
+            // so one held wider by its minimum size does not flicker.
+            if resizable
+                && let Ok(Some(now)) = geometry::<CGSize>(&known.element, "AXSize", SIZE)
+                && now.height > size.height + 2.0
+            {
+                resize(&CGSize::new(now.width, (size.height / 2.0).round()));
+                resized = resize(&size);
+                reposition = set_geometry(&known.element, "AXPosition", POSITION, &position);
+            }
+            enhance(true);
+            for code in [resized, reposition] {
                 match code {
                     0 | INVALID_ELEMENT => {}
                     API_DISABLED => return Err(ACCESSIBILITY.into()),

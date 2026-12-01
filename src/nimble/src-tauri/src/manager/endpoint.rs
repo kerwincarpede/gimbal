@@ -135,9 +135,13 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
         | "desk-next"
         | "desk-previous"
         | "desk-back"
+        | "desk-send"
         | "desk-send-and-follow"
         | "desk-move-all-then-switch" => {
-            Some(manager.desk_command(&req.command, req.target.as_deref()))
+            let result = manager.desk_command(&req.command, req.target.as_deref());
+            // Report the focus the command left, not the one before it.
+            manager.refresh();
+            Some(result)
         }
         _ => None,
     };

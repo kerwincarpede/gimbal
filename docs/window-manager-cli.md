@@ -21,6 +21,7 @@ Put the PATH line in your shell profile if needed. The link follows app upgrades
 | `nimble desk-switch NAME` | Focuses the last eligible window on a named desk. Empty desks can be selected. |
 | `nimble desk-next`, `nimble desk-previous` | Steps through the configured order and wraps at either end. |
 | `nimble desk-back` | Returns to the previous focused desk. Repeat to alternate between two desks. |
+| `nimble desk-send NAME` | Sends the focused window to a desk and stays on the current desk, focusing its last-focused remaining window. |
 | `nimble desk-send-and-follow NAME` | Sends the focused window to a desk and follows it. |
 | `nimble desk-move-all-then-switch NAME` | Sends the current desk’s eligible windows together and switches to their destination. |
 | `nimble bring-all-back` | Restores session frames, brings stranded eligible windows onto a connected display and releases ownership. |
@@ -33,9 +34,11 @@ Management starts disabled. Bench activations and layout restores temporarily ta
 
 ## Persistent desks on macOS
 
-Run `nimble enable` and then `nimble desk-switch 2`. A desk stays in the list when empty. Switching to it leaves the current windows visible. New windows join the active desk on their display. Clicking a member window makes its desk current. Each display keeps its own active desk when you switch on another display. Switching desks runs no bench items.
+Run `nimble enable` and then `nimble desk-switch 2`. A desk stays in the list when empty. Each desk keeps its own tiling layout and its last-focused window, and each display shows one selected desk. Only the selected desk's windows are tiled. Switching desks tiles the new desk's windows on its display, brings them to the front and focuses the desk's last-focused window. The previous desk's windows stay visible where they are and keep their place in its layout for when you switch back; Nimble never hides them. New windows join the selected desk on their display. Clicking a member window makes its desk current. Each display keeps its own selected desk when you switch on another display. Switching desks runs no bench items and opens no apps.
 
-Desks 1–5 prefer HISENSE. Desks 6 and 7 prefer the built-in display. Each falls back to the primary display when its preferred display is absent. Sending a window across displays keeps it inside the destination work area. If the window does not reach that display, the send is undone and reported. When displays change, windows of a desk whose display changed move to its new display, including windows that were minimised at the time, once they reappear. OpenWhispr floats and follows the current desk across displays without taking focus. `nimble pause` suspends automatic placement while you use the desk commands.
+`nimble desk-send NAME` moves the focused window to the end of another desk's layout without switching to it, brings the current desk's other windows back to the front and focuses the most recently focused of them. `nimble desk-send-and-follow NAME` does the same and then switches to that desk. `nimble desk-move-all-then-switch NAME` adds every window of the current desk to the end of the destination's layout.
+
+Desks 1–5 prefer HISENSE. Desks 6 and 7 prefer the built-in display. Each falls back to the primary display when its preferred display is absent. Sending a window across displays keeps it inside the destination work area. If the window does not reach that display, the send is undone and reported. An app that declines focus never undoes a switch or send; the desk stays selected. When displays change, windows of a desk whose display changed move to its new display, including windows that were minimised at the time, once they reappear. Desks keep their windows and layouts when their display is unplugged. The display they fall back to keeps the desk it showed, so their windows are not tiled there until you select their desk on it, and then they use its area. When the display returns, each desk goes back to it with its layout. OpenWhispr floats and follows the current desk across displays without taking focus. `nimble pause` suspends automatic placement while you use the desk commands.
 
 To name desks or change their order, monitor or overlay app, edit the `[desks]` table in `~/.config/nimble/tiling.toml`:
 
@@ -64,10 +67,10 @@ While Nimble owns placement and is not paused, it tiles the visible windows of e
 
 - **Eligible windows** are standard windows of regular, unhidden apps that are not minimised, not full screen, and allow Accessibility to move and resize them. Sheets, dialogs, panels, overlays and Nimble's own windows are left alone.
 - **Identity** lasts while the app runs and comes from the Accessibility element, never the title, so windows that share a title keep separate tiles. A window that is hidden, minimised or full screen for a while leaves its tile and rejoins the end of the layout when it returns.
-- **Layout.** Each display has its own root. It lays windows side by side on a landscape area and stacks them on a portrait one. New windows join the end of the root with an equal share. When a window closes, single-window groups collapse and groups running the same way as their parent merge into it. With `"layout": "accordion"`, windows overlap, each offset by the accordion padding.
+- **Layout.** Each desk has its own root, laid out on its display; only each display's selected desk is tiled. A display with no desk configured for it has a root of its own. It lays windows side by side on a landscape area and stacks them on a portrait one. New windows join the end of the root with an equal share. When a window closes, single-window groups collapse and groups running the same way as their parent merge into it. With `"layout": "accordion"`, windows overlap, each offset by the accordion padding.
 - **Reflow** touches only the displays whose windows, visible area or gaps changed, and moves only windows whose tile changed. Changing `float` or `layout` lays every display out again.
-- **Manual moves.** Nimble waits until a moved window has stayed put for a second. A tiled window dropped on another display joins that display's layout; one dropped on its own display goes back into its tile once. A window that comes to rest short of its tile, such as one with a larger minimum size, is left there and is not retried.
-- **Displays.** When a display is removed, its windows join the display they now sit on, or the primary display.
+- **Manual moves.** Nimble waits until a moved window has stayed put for a second. A tiled window dropped on another display joins the desk selected there and its layout; one dropped on its own display goes back into its tile once. A window that comes to rest short of its tile, such as one whose size changed while crossing displays, is asked twice more. If it still refuses, as one with a larger minimum size does, it is left there.
+- **Displays.** When a display is removed, its desks keep their layouts as described in [Persistent desks on macOS](#persistent-desks-on-macos). The windows of a display without desks join the display they now sit on, or the primary display.
 - **Permission loss.** If Accessibility access is revoked, Nimble moves nothing and reports `permissionRequired`. When access returns, it places every window again.
 - **Focus.** Automatic tiling preserves focus. Window focus commands explicitly raise the selected window.
 
@@ -107,7 +110,7 @@ appName = "Calculator"
 | --- | --- | --- |
 | `inner` | Gap between tiles. | `8` |
 | `outer` | Gap between tiles and the edge of the visible area: one number, or `top`, `bottom`, `left` and `right`. | `10` |
-| `layout` | `tiles` or `accordion` for each display's root. | `tiles` |
+| `layout` | `tiles` or `accordion` for each desk's root. | `tiles` |
 | `accordionPadding` | Offset between accordion windows. | `30` |
 | `displays` | Per-display `inner` and `outer` sides. A rule with `id` matches the display UUID that `nimble snapshot` reports; otherwise `name` matches the display name, ignoring case. An `id` match wins. Sides a rule leaves out keep `outer`. | None |
 | `float` | Apps whose windows are never tiled, by exact `bundleId` or by `appName`, ignoring case. | None |
@@ -120,7 +123,7 @@ A stopped host, refused request or lost subscription produces a non-zero exit st
 
 ## Window commands and shortcuts
 
-Run `nimble enable` before using window commands. Each command acts on the focused eligible window and its display. Add the following tables to `~/.config/nimble/tiling.toml` to use the Alt-J/K/I/L layout on macOS.
+Run `nimble enable` before using window commands. Each command acts on the focused eligible window and the other windows of its desk's layout. Windows of other desks on the same display are left alone. Add the following tables to `~/.config/nimble/tiling.toml` to use the Alt-J/K/I/L layout on macOS.
 
 ```toml
 [shortcuts.direct]
@@ -162,11 +165,11 @@ Every shortcut value is also a CLI command. In a Leader Key shell action, use th
 | Join with the neighbouring window | `join left`, `join down`, `join up`, `join right` |
 | Previous or next window in depth-first order, wrapping at either end | `previous`, `next` |
 | Shrink or grow the focused tile by 50 points along its split | `resize shrink`, `resize grow` |
-| Balance sizes or flatten the display's groups | `balance`, `flatten` |
+| Balance sizes or flatten the desk's groups | `balance`, `flatten` |
 | Switch the focused group between tiles and accordion | `toggle-layout` |
 | Float the window at its original frame, fitted to a connected display, or tile it again | `toggle-float` |
 | Fill the display's work area or return to the tile | `toggle-fullscreen` |
-| Press the close buttons of all other tiled windows on this display | `close-others` |
+| Press the close buttons of the other tiled windows of this desk on this display | `close-others` |
 | Reread settings and register the direct keys | `reload` |
 
 Nimble checks the file each second while active. Run `nimble reload` for an immediate result. An invalid chord, two names for the same chord or an existing registration produces a diagnostic in `shortcutError` in `nimble status`. Change the chord or release it in the other app, then reload. Escape is reserved in service mode.

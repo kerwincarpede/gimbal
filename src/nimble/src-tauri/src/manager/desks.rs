@@ -2,7 +2,7 @@
 //! of visibility, and a switch never invokes a workspace recipe.
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::tiling::{Move, Observed, Rect, Screen, WindowId, screen_for};
+use crate::tiling::{DeskView, Move, Observed, Rect, Screen, WindowId, screen_for};
 use serde_json::{Value, json};
 
 pub(super) use super::desk_config::{Config, Named};
@@ -35,6 +35,9 @@ impl Named {
 
 pub(super) struct Switch {
     pub moves: Vec<Move>,
+    /// Windows to bring to the front, bottom first, so the desk shown is on
+    /// top of the windows of other desks on its display.
+    pub raise: Vec<WindowId>,
     pub focus: Option<WindowId>,
 }
 
@@ -46,7 +49,8 @@ pub(super) struct Desks {
     previous_screens: Vec<Screen>,
     current: String,
     previous: String,
-    last: BTreeMap<String, WindowId>,
+    /// Each desk's recently focused windows, most recent first.
+    last: BTreeMap<String, Vec<WindowId>>,
     observed_focus: Option<WindowId>,
     /// Windows a topology change left to rehome, with the moves tried so far.
     /// A window stays here while minimised or refusing a move, so a later
@@ -57,6 +61,9 @@ pub(super) struct Desks {
 /// How many moves a rehomed window gets before it is left where it settled,
 /// so a window that cannot fit never causes a move loop.
 const REHOME_ATTEMPTS: u8 = 3;
+
+/// How many recently focused windows each desk remembers.
+const HISTORY: usize = 16;
 
 impl Desks {
     fn current(&self) -> &str {
@@ -103,7 +110,10 @@ impl Desks {
     pub fn prune(&mut self, live: Option<BTreeSet<WindowId>>) {
         if let Some(live) = live {
             self.members.retain(|id, _| live.contains(id));
-            self.last.retain(|_, id| live.contains(id));
+            for history in self.last.values_mut() {
+                history.retain(|id| live.contains(id));
+            }
+            self.last.retain(|_, history| !history.is_empty());
             self.pending.retain(|id, _| live.contains(id));
         }
     }
@@ -132,13 +142,60 @@ impl Desks {
                 focused.and_then(|id| self.members.get(&id).cloned().map(|d| (id, d)))
             {
                 self.select(&desk, screens);
-                self.last.insert(desk, id);
+                self.remember(&desk, id);
+            }
+        }
+    }
+
+    /// What the tiler needs to know: each window's desk, each desk's display
+    /// and each display's selected desk.
+    pub fn view(&self, screens: &[Screen]) -> DeskView {
+        DeskView {
+            members: self.members.clone(),
+            displays: self
+                .config
+                .named
+                .iter()
+                .filter_map(|d| Some((d.name.clone(), d.screen(screens)?.id.clone())))
+                .collect(),
+            selected: screens
+                .iter()
+                .filter_map(|s| Some((s.id.clone(), self.active_on(&s.id, screens)?.to_owned())))
+                .collect(),
+        }
+    }
+
+    /// Puts a window on a desk the tiler chose for it, such as the desk
+    /// shown on the display it was dropped on.
+    pub fn assign(&mut self, id: WindowId, desk: &str) {
+        if self.config.index(desk).is_some() {
+            self.members.insert(id, desk.to_owned());
+            for (name, history) in &mut self.last {
+                if name != desk {
+                    history.retain(|w| *w != id);
+                }
             }
         }
     }
 
     /// A surviving display keeps its current desk when another is unplugged.
+    /// A display that never recorded a selection keeps the desk it showed
+    /// before, so desks falling back onto it do not take its place.
     pub fn reconcile_selection(&mut self, screens: &[Screen]) {
+        let before = self.previous_screens.clone();
+        for screen in screens
+            .iter()
+            .filter(|s| before.iter().any(|b| b.id == s.id))
+        {
+            if !self.active.get(&screen.id).is_some_and(|h| !h.is_empty())
+                && let Some(shown) = self.active_on(&screen.id, &before).map(str::to_owned)
+            {
+                self.active
+                    .entry(screen.id.clone())
+                    .or_default()
+                    .push(shown);
+            }
+        }
         let current = &self.config.named[self.config.index(self.current()).unwrap()];
         if let Some(screen) = current.screen(screens)
             && let Some(active) = self.active_on(&screen.id, screens)
@@ -158,7 +215,7 @@ impl Desks {
                 "appKitScreenIndex": screen.and_then(|s| s.app_kit_screen_index),
                 "active":screen.is_some_and(|s| self.active_on(&s.id, screens) == Some(&d.name)),
                 "focused":self.current() == d.name,
-                "lastFocusedWindow":self.last.get(&d.name)})
+                "lastFocusedWindow":self.last.get(&d.name).and_then(|h| h.first())})
             })
             .collect()
     }
@@ -179,7 +236,7 @@ impl Desks {
             "desk-previous" => &self.config.named[(index + count - 1) % count].name,
             "desk-back" if self.config.index(&self.previous).is_some() => &self.previous,
             "desk-back" => return Err("There is no previous desk.".into()),
-            "desk-switch" | "desk-send-and-follow" | "desk-move-all-then-switch" => {
+            "desk-switch" | "desk-send" | "desk-send-and-follow" | "desk-move-all-then-switch" => {
                 let index = target
                     .and_then(|name| self.config.index(name))
                     .ok_or("Unknown desk.")?;
@@ -191,7 +248,9 @@ impl Desks {
         let screen = self.config.named[self.config.index(&name).unwrap()]
             .screen(screens)
             .ok_or("No display is available.")?;
-        let send = command == "desk-send-and-follow";
+        // `desk-send` keeps the selection, so focus stays on this desk.
+        let stay = command == "desk-send";
+        let send = stay || command == "desk-send-and-follow";
         let all = command == "desk-move-all-then-switch";
         if send
             && !windows
@@ -206,30 +265,81 @@ impl Desks {
                 || (all && self.members.get(&w.id) == Some(&current));
             if transfer {
                 self.members.insert(w.id, name.clone());
-                self.last.retain(|desk, id| *id != w.id || *desk == name);
-                if Some(w.id) == focused {
-                    self.last.insert(name.clone(), w.id);
+                self.forget(w.id);
+                if Some(w.id) == focused && !stay {
+                    self.remember(&name, w.id);
                 }
             }
-            if (transfer || self.config.overlay(w))
+            if (transfer || (!stay && self.config.overlay(w)))
                 && let Some(m) = move_to(w, screen, screens)
             {
                 moves.push(m);
             }
         }
-        let mut eligible = windows
+        // The desk to show on top: the destination, or for `desk-send` this
+        // desk, so focus and the top of the stack do not follow the window
+        // that was sent. Its last-focused window still here gets focus.
+        let shown = if stay { current } else { name };
+        let display = self.config.named[self.config.index(&shown).unwrap()]
+            .screen(screens)
+            .map(|s| s.id.clone());
+        let mut raise: Vec<WindowId> = windows
             .iter()
-            .filter(|w| self.members.get(&w.id) == Some(&name));
+            .filter(|w| {
+                self.members.get(&w.id) == Some(&shown)
+                    && !(stay && Some(w.id) == focused)
+                    && display.as_ref() == Some(&screen_for(screens, w.frame).id)
+            })
+            .map(|w| w.id)
+            .collect();
+        let history = self.last.get(&shown).cloned().unwrap_or_default();
+        let recency = |id: &WindowId| history.iter().position(|h| h == id);
+        // Least recently focused first, so the most recent ends on top.
+        raise.sort_by_key(|id| std::cmp::Reverse(recency(id).unwrap_or(usize::MAX)));
+        let eligible = windows
+            .iter()
+            .filter(|w| self.members.get(&w.id) == Some(&shown) && !(stay && Some(w.id) == focused))
+            .map(|w| w.id);
         let focus = eligible
             .clone()
-            .find(|w| Some(&w.id) == self.last.get(&name))
-            .or_else(|| eligible.next())
-            .map(|w| w.id);
-        self.select(&name, screens);
-        if let Some(id) = focus {
-            self.last.insert(name, id);
+            .filter(|id| recency(id).is_some())
+            .min_by_key(|id| recency(id))
+            .or_else(|| eligible.clone().next());
+        raise.retain(|id| Some(*id) != focus);
+        if !stay {
+            self.select(&shown, screens);
         }
-        Ok(Switch { moves, focus })
+        if let Some(id) = focus {
+            self.remember(&shown, id);
+        }
+        Ok(Switch {
+            moves,
+            raise,
+            focus,
+        })
+    }
+
+    /// Makes a window the most recent in its desk's focus history.
+    fn remember(&mut self, desk: &str, id: WindowId) {
+        self.forget(id);
+        let history = self.last.entry(desk.to_owned()).or_default();
+        history.insert(0, id);
+        history.truncate(HISTORY);
+    }
+
+    /// Drops a window from every desk's focus history.
+    fn forget(&mut self, id: WindowId) {
+        for history in self.last.values_mut() {
+            history.retain(|w| *w != id);
+        }
+        self.last.retain(|_, history| !history.is_empty());
+    }
+
+    /// Records where focus is after a desk command, whether or not the
+    /// window asked for took it, so the next observation does not select
+    /// a desk again because of the focus the command left behind.
+    pub fn acknowledge_focus(&mut self, focused: Option<WindowId>) {
+        self.observed_focus = focused;
     }
 
     /// Move on-screen only. On a topology change, rehome the windows of
@@ -478,6 +588,112 @@ mod tests {
                 .is_empty()
         );
         assert!(desks.pending.is_empty());
+    }
+
+    #[test]
+    fn desk_send_moves_the_window_without_following_it() {
+        let windows = [
+            window(1, "Editor", 10),
+            window(2, "Editor", 20),
+            window(3, "Editor", 1100),
+        ];
+        let screens = screens();
+        let mut desks = Desks::default();
+        desks.observe(&windows, Some(2), &screens);
+        desks.observe(&windows, Some(1), &screens);
+        let sent = desks
+            .switch("desk-send", Some("7"), &windows, Some(1), &screens)
+            .unwrap();
+        assert_eq!(sent.focus, Some(2));
+        assert_eq!(sent.moves.len(), 1);
+        assert_eq!((sent.moves[0].id, sent.moves[0].frame.x), (1, 1010));
+        assert_eq!(desks.members[&1], "7");
+        assert_eq!(desks.current(), "1");
+        let view = desks.view(&screens);
+        assert_eq!(view.selected["ext"], "1");
+        assert_eq!(view.displays["7"], "int");
+        assert_eq!(view.members[&1], "7");
+        // Desk 7 is not current, so nothing remembers window 1 as its focus.
+        assert!(!desks.last.contains_key("7"));
+        assert!(sent.raise.is_empty());
+        assert!(
+            desks
+                .switch("desk-send", Some("7"), &windows, Some(9), &screens)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn desks_remember_their_focus_order_and_raise_their_windows_under_it() {
+        // Desk 1 holds Edge (1), A (2) and B (3) on HISENSE.
+        let windows = [
+            window(1, "Edge", 10),
+            window(2, "A", 20),
+            window(3, "B", 30),
+            window(4, "C", 1100),
+        ];
+        let screens = screens();
+        let mut desks = Desks::default();
+        desks.observe(&windows, Some(3), &screens);
+        desks.observe(&windows, Some(2), &screens);
+        desks.assign(4, "1");
+        // Sending A leaves B, the last focused window still on desk 1, with
+        // focus, and raises Edge over the window sent.
+        let sent = desks
+            .switch("desk-send", Some("2"), &windows, Some(2), &screens)
+            .unwrap();
+        assert_eq!(sent.focus, Some(3));
+        assert_eq!(sent.raise, [1]);
+        // Back on desk 1, its windows on HISENSE rise least recent first and
+        // the most recent takes focus; window 4 is on another display.
+        desks.observe(&windows, Some(1), &screens);
+        desks.observe(&windows, Some(3), &screens);
+        desks
+            .switch("desk-switch", Some("3"), &windows, Some(3), &screens)
+            .unwrap();
+        let back = desks
+            .switch("desk-switch", Some("1"), &windows, None, &screens)
+            .unwrap();
+        assert_eq!(back.raise, [1]);
+        assert_eq!(back.focus, Some(3));
+        assert_eq!(desks.last["1"], [3, 1]);
+    }
+
+    #[test]
+    fn unplug_and_replug_keep_membership_and_the_fallback_display_s_desk() {
+        let config = Config::parse(Some(&json!({"named":[
+            {"name":"Chat","display":"int"},{"name":"Code","display":"ext"}],"overlay":""})))
+        .unwrap();
+        let mut desks = Desks {
+            config,
+            ..Default::default()
+        };
+        let screens = screens();
+        let windows = [window(1, "Editor", 23), window(2, "Editor", 1090)];
+        desks.observe(&windows, None, &screens);
+        desks.follow(&screens, &windows);
+        assert_eq!(desks.view(&screens).selected["ext"], "Code");
+
+        // Chat falls back onto the primary display, which keeps Code shown.
+        let remaining = &screens[..1];
+        desks.reconcile_selection(remaining);
+        let view = desks.view(remaining);
+        assert_eq!(view.displays["Chat"], "ext");
+        assert_eq!(view.selected["ext"], "Code");
+        desks.follow(remaining, &windows);
+
+        desks.reconcile_selection(&screens);
+        let view = desks.view(&screens);
+        assert_eq!(view.selected["ext"], "Code");
+        assert_eq!(view.selected["int"], "Chat");
+        assert_eq!(view.members[&1], "Code");
+        assert_eq!(view.members[&2], "Chat");
+
+        // A window the tiler moved to another desk is recorded there.
+        desks.assign(1, "Chat");
+        desks.assign(2, "Absent");
+        assert_eq!(desks.members[&1], "Chat");
+        assert_eq!(desks.members[&2], "Chat");
     }
 
     #[test]
