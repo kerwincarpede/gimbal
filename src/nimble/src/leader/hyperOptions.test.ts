@@ -8,7 +8,7 @@ import {
   hyperKeyCap,
   hyperKeyLabel,
   hyperKeySlotCode,
-  hyperModifiersGlyph,
+  hyperModifiersLabel,
   hyperQuickPressSummary,
   hyperSummary,
 } from "./hyperOptions";
@@ -28,8 +28,12 @@ describe("hyperOptions", () => {
   });
 
   it("formats modifiers with or without Shift and defaults missing fields", () => {
-    expect(hyperModifiersGlyph(true)).toBe("⌃⌥⇧⌘");
-    expect(hyperModifiersGlyph(false)).toBe("⌃⌥⌘");
+    expect(hyperModifiersLabel(true)).toBe("⌃⌥⇧⌘");
+    expect(hyperModifiersLabel(false)).toBe("⌃⌥⌘");
+    expect(hyperModifiersLabel(true, "windows")).toBe("Ctrl+Alt+Shift+Win");
+    expect(hyperModifiersLabel(false, "linux")).toBe("Ctrl+Alt+Super");
+    expect(hyperKeyLabel("rightCommand", "windows")).toBe("Right Win");
+    expect(hyperKeyLabel("rightOption", "linux")).toBe("Right Alt");
     expect(hyperQuickPressSummary("none")).toBe("No quick press");
     expect(hyperQuickPressSummary("escape")).toBe("Quick press: Escape");
     expect(hyperQuickPressSummary("capsLock")).toBe("Quick press: Caps Lock");

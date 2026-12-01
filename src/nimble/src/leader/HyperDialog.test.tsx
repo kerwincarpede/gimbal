@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { OpenSettingsContext } from "../app/openSettings";
-import { HostContext } from "../app/platform";
+import { HostContext, type Host } from "../app/platform";
 import { ToastProvider } from "../app/toasts";
 import { mockCommands } from "../test/mockCommands";
 import HyperDialog from "./HyperDialog";
-import type { HyperConfig, HyperStatus } from "./types";
+import { newLeader, type HyperConfig, type HyperStatus, type Leader } from "./types";
 
 const off: HyperStatus = {
   supported: true,
@@ -20,7 +20,9 @@ const off: HyperStatus = {
 
 function open(
   setHyper: (config: HyperConfig) => HyperStatus,
-  { initial = off, nativeInput = true }: { initial?: HyperStatus; nativeInput?: boolean } = {},
+  { initial = off, nativeInput = true, platform = "macos", leaders = [] }: {
+    initial?: HyperStatus; nativeInput?: boolean; platform?: Host["platform"]; leaders?: Leader[];
+  } = {},
 ) {
   const requests: HyperConfig[] = [];
   mockCommands({
@@ -36,10 +38,10 @@ function open(
   });
   const onClose = vi.fn();
   render(
-    <HostContext.Provider value={{ platform: "macos", wayland: false }}>
+    <HostContext.Provider value={{ platform, wayland: false }}>
       <OpenSettingsContext.Provider value={vi.fn()}>
         <ToastProvider>
-          <HyperDialog hyper={initial} nativeInput={nativeInput} onClose={onClose} />
+          <HyperDialog hyper={initial} nativeInput={nativeInput} leaders={leaders} onClose={onClose} />
         </ToastProvider>
       </OpenSettingsContext.Provider>
     </HostContext.Provider>,
@@ -143,6 +145,32 @@ describe("HyperDialog", () => {
     expect(screen.getByRole("button", { name: "Allow Accessibility and Input Monitoring" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it("shows Windows key names and Office shortcuts only while Shift is included", () => {
+    open(() => off, { platform: "windows" });
+    expect(screen.getByRole("option", { name: "Right Win" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Left Ctrl" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "rightCommand" } });
+    expect(screen.getByText(/Ctrl\+Alt\+Shift\+Win/)).toBeInTheDocument();
+    expect(screen.getByText(/Office, including W, T, O, P, D, L, X, Y and N/)).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Secure Input Compatibility" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("switch", { name: "Include Shift" }));
+    expect(screen.queryByText(/Office, including/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Ctrl\+Alt\+Win/)).toBeInTheDocument();
+  });
+
+  it("prevents choosing an existing Tap leader as the Hyper key on X11", () => {
+    const leader = newLeader("Apps", { key: "AltRight", mode: "tap" });
+    open(() => off, { platform: "linux", leaders: [leader] });
+    expect(screen.getByRole("option", { name: "Right Super" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Right Alt" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "rightOption" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("Apps uses a key Hyper needs.");
+    expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "capsLock" } });
+    expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
+    expect(screen.queryByRole("switch", { name: "Secure Input Compatibility" })).not.toBeInTheDocument();
   });
 
   it("reports a failed apply and stays open", async () => {

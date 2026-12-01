@@ -1,6 +1,8 @@
 import { useState } from "react";
 import Dialog from "../app/Dialog";
+import { useHost } from "../app/platform";
 import { LeaderSettings } from "./Inspector";
+import { triggerProblem } from "./triggers";
 import { canonicalLeader, type Leader, type LeaderStatus } from "./types";
 
 interface Props {
@@ -29,7 +31,10 @@ const same = (a: Leader, b: Leader | null) => !!b && JSON.stringify(canonicalLea
 export default function LeaderDialog({ mode, leader, leaders, status, savedLeader, focus = "name", onConfirm, onRemove, onClose }: Props) {
   const [draft, setDraft] = useState(leader);
   const others = mode === "add" ? [...leaders, draft] : leaders.map((other) => (other.id === draft.id ? draft : other));
+  const { platform, wayland } = useHost();
   const named = !!draft.name.trim();
+  const keyChanged = mode === "add" || draft.trigger.key !== leader.trigger.key || draft.trigger.mode !== leader.trigger.mode;
+  const why = !named ? "Name this leader first." : keyChanged ? triggerProblem(draft.trigger, platform, wayland, status?.hyper) : null;
 
   return (
     <Dialog
@@ -40,7 +45,7 @@ export default function LeaderDialog({ mode, leader, leaders, status, savedLeade
       footer={
         <>
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-          <button type="button" className="btn ink" disabled={!named} title={named ? undefined : "Name this leader first."} onClick={() => onConfirm(draft)}>
+          <button type="button" className="btn ink" disabled={!!why} title={why ?? undefined} onClick={() => onConfirm(draft)}>
             {mode === "add" ? "Add leader" : "Done"}
           </button>
         </>

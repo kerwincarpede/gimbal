@@ -141,7 +141,9 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   };
   const addLeader = () => setDialog({ mode: "add", leader: newLeader(`Leader ${leaders.length + 1}`), focus: "name" });
   const editLeader = (which: Leader, focus: "name" | "key" = "name") => {
-    if (which.trigger.mode === "hyper") setHyperOpen(true);
+    if (which.trigger.mode === "hyper") {
+      if (status?.hyper?.supported && !wayland) setHyperOpen(true);
+    }
     else setDialog({ mode: "edit", leader: which, focus });
   };
   const confirmLeader = (next: Leader) => {
@@ -279,13 +281,13 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const savedOf = (id: string | undefined) => saved?.leaders.find((other) => other.id === id) ?? null;
   const target = selectedItem?.type === "submenu" ? selectedItem.label : level.length && leader ? labelOf(itemAt(leader.items, level) as MenuItem) : null;
 
-  const hyperSupported = platform === "macos" && !!status?.hyper?.supported;
+  const hyperSupported = !wayland && !!status?.hyper?.supported;
   const hyperConfigured = hyperSupported && !!status?.hyper?.enabled;
   // The Hyper key's own settings, shown on the Hyper shortcuts row rather than a card of their own.
   const hyperKey = hyperConfigured && status?.hyper ? {
-    cap: hyperKeyCap(hyperConfigFromStatus(status.hyper).key),
-    summary: hyperSummary(status.hyper),
-    attention: hyperAttentionReason(status.hyper, status.nativeInput),
+    cap: hyperKeyCap(hyperConfigFromStatus(status.hyper).key, platform),
+    summary: hyperSummary(status.hyper, platform),
+    attention: hyperAttentionReason(status.hyper, status.nativeInput, platform),
   } : null;
   const hyperLine = (count: number) => `${hyperKey ? `${hyperKey.cap} · ` : ""}${count ? `${count} shortcut${count === 1 ? "" : "s"}` : "No shortcuts yet"}`;
 
@@ -298,7 +300,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
             <button type="button" className="btn sm" disabled={dirty && !broken} title={dirty && !broken ? "Wait for your changes to save first" : undefined} onClick={() => setAsCode(true)}>Edit as code</button>
           </div>
           {asCode && <CodeEditor file="leaders" onClose={() => setAsCode(false)} />}
-          <p className="lp-sub">Each leader is a key that opens its own menu. {status?.hyper?.supported && "Hold Hyper with a key to run a shortcut."}</p>
+          <p className="lp-sub">Each leader is a key that opens its own menu. {hyperSupported && "Hold Hyper with a key to run a shortcut."}</p>
           {recoveredFrom && <p className="notice warn file-notice" role="status"><Icon name="warn" /><span>Opened the last good copy of your configuration. <FileText text={recoveredFrom} /></span></p>}
           {(leaders.length > 0 || hyperConfigured) && (
             <div className="leaders-stack">
@@ -388,8 +390,8 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
               onFree={setAdding}
               onAdd={(key, kind) => addItem(kind, key)}
               onLeader={chooseLeader}
-              onHyper={status?.hyper?.enabled && status.hyper.supported ? chooseHyper : undefined}
-              hyper={status?.hyper?.enabled ? (status.hyper.key ?? "capsLock") : false}
+              onHyper={hyperConfigured ? chooseHyper : undefined}
+              hyper={hyperConfigured ? (status?.hyper?.key ?? "capsLock") : false}
               hyperIncludeShift={status?.hyper?.includeShift ?? true}
               clipboard={clipboard}
               onCopy={(key) => copyKey(key)}
@@ -499,7 +501,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
           </aside>
         } />
       )}
-      {hyperOpen && status?.hyper && <HyperDialog hyper={status.hyper} nativeInput={status.nativeInput} onClose={() => setHyperOpen(false)} />}
+      {hyperOpen && hyperSupported && status?.hyper && <HyperDialog hyper={status.hyper} nativeInput={status.nativeInput} leaders={leaders} onClose={() => setHyperOpen(false)} />}
       {dialog && (
         <LeaderDialog
           key={`${dialog.mode}-${dialog.leader.id}`}

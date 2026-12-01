@@ -755,12 +755,22 @@ fn save_config<R: Runtime>(
     let triggers = config.bindings(include_shift);
     let (old, old_error, was_recording) = {
         let mut bindings = lock(&state.bindings);
-        let was_recording = bindings.recording.take().is_some();
         let (old, old_error) = live_triggers(
             bindings.live.as_ref(),
             bindings.error.as_deref(),
             include_shift,
         );
+        for trigger in &triggers {
+            if !old.iter().any(|previous| {
+                previous.path == trigger.path
+                    && previous.key == trigger.key
+                    && previous.mode == trigger.mode
+            }) && let Some(problem) = hyper::trigger_problem(&state, trigger)
+            {
+                return Err(problem);
+            }
+        }
+        let was_recording = bindings.recording.take().is_some();
         (old, old_error, was_recording)
     };
     if was_recording {

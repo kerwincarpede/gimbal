@@ -151,11 +151,13 @@ describe("LeaderSettings", () => {
     fireEvent.keyDown(key, { code: "KeyA", key: "a", ctrlKey: true });
     expect(screen.getByRole("alert")).toHaveTextContent("Tap and Hold use one key on its own. Choose Shortcut for a combination.");
     fireEvent.keyDown(key, { code: "KeyA", key: "a" });
-    expect(screen.getByRole("alert")).toHaveTextContent("Use Tab, Space, F1 to F12 or Right ⌘.");
-    // Without the native backend's default, Right ⌘ cannot be recorded.
-    fireEvent.keyDown(key, { code: "MetaRight", key: "Meta", metaKey: true });
-    expect(screen.getByRole("alert")).toHaveTextContent("Use Tab, Space, F1 to F12 or Right ⌘.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Use Tab, Space, F1 to F19, Right ⌘, Right ⌥ or Right ⌃.");
+    fireEvent.keyDown(key, { code: "F24", key: "F24" });
+    expect(screen.getByRole("alert")).toHaveTextContent("F24 cannot be captured for Tap or Hold");
     expect(onChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(key, { code: "MetaRight", key: "Meta", metaKey: true });
+    expect(onChange).toHaveBeenCalledWith(main);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("records a shortcut with its modifiers on Linux", async () => {
@@ -181,7 +183,7 @@ describe("LeaderSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change key" }));
     const key = await screen.findByRole("button", { name: /^Listening/ });
     fireEvent.keyDown(key, { code: "KeyQ", key: "q" });
-    expect(screen.getByRole("alert")).toHaveTextContent("Use Tab, Space or F1 to F12.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Use Tab, Space, F1 to F24, Right Super, Right Alt, Right Ctrl, Menu, Insert, Pause or Scroll Lock.");
   });
 
   it("shows why recording could not start", async () => {
@@ -300,7 +302,7 @@ describe("LeaderSettings", () => {
         <LeaderSettings leader={odd} leaders={[odd, code]} status={status} saved onChange={() => {}} onRemove={() => {}} />
       </HostContext.Provider>,
     );
-    expect(screen.getByText("Tap and Hold work with Tab, Space, F1 to F12, Right ⌘ and Caps Lock. Choose Shortcut for other keys.")).toBeInTheDocument();
+    expect(screen.getByText(/Tap and Hold work with keys this desktop can capture/)).toBeInTheDocument();
   });
 
   it("asks for Input Monitoring on macOS and opens Settings at Permissions", async () => {
@@ -357,7 +359,10 @@ describe("LeaderSettings", () => {
     backend();
     const { onChange, rerender } = showLeader();
     const quick = screen.getByRole("group", { name: "Or choose a key" });
-    expect(within(quick).getAllByRole("button").map((button) => button.textContent)).toEqual(["Tab", "Space", "F12", "Right ⌘"]);
+    for (const name of ["Tab", "Space", "F12", "F19", "Right ⌘", "Right ⌥", "Right ⌃"]) {
+      expect(within(quick).getByRole("button", { name })).toBeInTheDocument();
+    }
+    expect(within(quick).queryByRole("button", { name: "F20" })).not.toBeInTheDocument();
     expect(within(quick).getByRole("button", { name: "Right ⌘" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(within(quick).getByRole("button", { name: "Tab" }));
     expect(onChange).toHaveBeenLastCalledWith({ ...main, trigger: { ...main.trigger, key: "Tab" } });
@@ -378,7 +383,32 @@ describe("LeaderSettings", () => {
         <LeaderSettings leader={main} leaders={[main, code]} status={status} saved onChange={onChange} />
       </HostContext.Provider>,
     );
-    expect(within(screen.getByRole("group", { name: "Or choose a key" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Tab", "Space", "F12"]);
+    const x11Keys = within(screen.getByRole("group", { name: "Or choose a key" }));
+    for (const name of ["Tab", "Space", "Right Super", "Right Ctrl", "Right Alt", "Menu", "Insert", "Pause", "Scroll Lock", "F24"]) {
+      expect(x11Keys.getByRole("button", { name })).toBeInTheDocument();
+    }
+  });
+
+  it("records Right Alt on Windows and explains AltGr", async () => {
+    backend();
+    const rightAlt = { ...main, trigger: { ...main.trigger, key: "AltRight" } };
+    const { onChange } = showLeader({ leader: rightAlt }, { platform: "windows", wayland: false });
+    expect(screen.getByText(/can take away AltGr/)).toBeInTheDocument();
+    const key = await listen();
+    fireEvent.keyDown(key, { code: "AltRight", key: "AltGraph", ctrlKey: true, altKey: true });
+    expect(onChange).toHaveBeenCalledWith(rightAlt);
+  });
+
+  it("filters and rejects the key already used as Hyper", async () => {
+    backend();
+    const hyper = { supported: true, enabled: true, key: "rightCommand" as const, active: true, error: null };
+    const { onChange } = showLeader({ status: { ...status, hyper } }, { platform: "windows", wayland: false });
+    const quick = within(screen.getByRole("group", { name: "Or choose a key" }));
+    expect(quick.queryByRole("button", { name: "Right Win" })).not.toBeInTheDocument();
+    const key = await listen();
+    fireEvent.keyDown(key, { code: "MetaRight", key: "Meta", metaKey: true });
+    expect(screen.getByRole("alert")).toHaveTextContent("Right Win is reserved for Hyper.");
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("offers Caps Lock for Tap once Caps Lock as Hyper is on", () => {
@@ -411,10 +441,10 @@ describe("LeaderSettings", () => {
     expect(screen.getByLabelText("Leader name")).toHaveAttribute("data-autofocus", "true");
   });
 
-  it("warns that Windows run as administrator may ignore keys", () => {
+  it("warns that apps running as administrator may ignore keys", () => {
     backend();
     showLeader({ status: null }, { platform: "windows", wayland: false });
-    expect(screen.getByText("Windows running as administrator may ignore keys Nimble passes back.")).toBeInTheDocument();
+    expect(screen.getByText("Apps running as administrator may ignore keys Nimble passes back.")).toBeInTheDocument();
     expect(screen.getByText(/Tap and Hold aren't available on this desktop\. Choose Shortcut/)).toBeInTheDocument();
   });
 });

@@ -17,7 +17,8 @@ import { targetLabel } from "./targetLabel";
 import { KINDS, convertItem, followsTarget, kindOf, labelOf, namedItem, workspaceLabel, type Kind } from "./keymap";
 import { isNamedKey, isReservedKey, keySpoken, keyText, menuKeyOf } from "./menuKeys";
 import { isModifierKey, restorable } from "./navigation";
-import { CAPS_LOCK, HINT_RANGE, HOLD_RANGE, MODE_HELP, conflicts, quickKeys, recordedKey, triggerPhrase, triggerProblem } from "./triggers";
+import { capsLockTapAvailable } from "./hyperOptions";
+import { HINT_RANGE, HOLD_RANGE, MODE_HELP, conflicts, nativeKeyHelp, nativeOnly, quickKeys, recordedKey, triggerPhrase, triggerProblem } from "./triggers";
 import type { HelpMode, Leader, LeaderStatus, MenuItem, TriggerMode } from "./types";
 
 interface LeaderProps {
@@ -46,7 +47,7 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
   const cap = useRef<HTMLButtonElement>(null);
   const trigger = leader.trigger;
   const clash = conflicts(leaders).has(leader.id);
-  const problem = triggerProblem(trigger, platform);
+  const problem = triggerProblem(trigger, platform, wayland, status?.hyper);
   const native = status?.nativeInput ?? false;
   const nativeWhy = platform === "linux" && wayland ? "Wayland can't watch for a tapped or held key" : status?.nativeError ?? "Tap and Hold aren't available on this desktop";
 
@@ -84,14 +85,15 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
       return;
     }
     const key = recordedKey(event, trigger.mode);
-    if (!key || (key === "MetaRight" && !status?.defaultTrigger)) {
+    const problem = key && triggerProblem({ ...trigger, key }, platform, wayland, status?.hyper);
+    if (!key || problem) {
       if (trigger.mode !== "shortcut" && (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) && !/^(Shift|Control|Alt|Meta)/.test(event.code)) {
         setMessage("Tap and Hold use one key on its own. Choose Shortcut for a combination.");
       } else if (trigger.mode === "shortcut") {
         if (/^(Shift|Control|Alt|Meta)/.test(event.code)) return;
         setMessage("Press the main key of the shortcut while holding any modifiers.");
       } else {
-        setMessage(platform === "macos" ? "Use Tab, Space, F1 to F12 or Right ⌘." : "Use Tab, Space or F1 to F12.");
+        setMessage(problem || nativeKeyHelp(platform));
       }
       return;
     }
@@ -101,7 +103,7 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
   };
 
   const setMode = (mode: TriggerMode) => {
-    const key = mode === "shortcut" && trigger.key === "MetaRight" ? "" : trigger.key;
+    const key = mode === "shortcut" && nativeOnly(trigger.key) ? "" : trigger.key;
     onChange({ ...leader, trigger: { ...trigger, mode, key } });
   };
 
@@ -178,12 +180,8 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
           <div className="row tight quick-keys" role="group" aria-label="Or choose a key">
             {quickKeys(
               platform,
-              !!status?.hyper?.enabled
-                && status.hyper.supported
-                && (status.hyper.key ?? "capsLock") === "capsLock"
-                && (status.hyper.quickPress ?? "none") === "none"
-                && trigger.mode === "tap",
-            ).map((key) => (
+              trigger.mode === "tap" && capsLockTapAvailable(status?.hyper),
+            ).filter((key) => !triggerProblem({ ...trigger, key }, platform, wayland, status?.hyper)).map((key) => (
               <button key={key} type="button" className="btn sm" aria-pressed={trigger.key === key} onClick={() => {
                 setMessage(null);
                 onChange({ ...leader, trigger: { ...trigger, key } });
@@ -193,6 +191,9 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
             ))}
           </div>
         </div>
+      )}
+      {trigger.mode !== "shortcut" && trigger.key === "AltRight" && platform !== "macos" && (
+        <div className="chip-note warn"><Icon name="warn" /><span>Assigning Right Alt here can take away AltGr on layouts that use it.</span></div>
       )}
       {trigger.mode === "hold" && (
         <div className="field">
@@ -220,12 +221,7 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
         <div className="chip-note warn"><Icon name="warn" /><span>Your desktop could not register the shortcuts. Add a desktop shortcut that runs <span className="mono">nimble --leader</span> to open your first leader.</span></div>
       )}
       {platform === "windows" && trigger.mode !== "shortcut" && (
-        <div className="chip-note"><Icon name="info" /><span>Windows running as administrator may ignore keys Nimble passes back.</span></div>
-      )}
-      {trigger.key === CAPS_LOCK && !(platform === "macos" && status?.hyper?.enabled && (status.hyper.key ?? "capsLock") === "capsLock" && (status.hyper.quickPress ?? "none") === "none") && (
-        <div className="chip-note"><Icon name="info" /><span>{platform === "macos" && status?.hyper?.supported
-          ? "Set Hyper Key to Caps Lock with Quick Press set to Does Nothing in Configure Hyper key to open this leader with Caps Lock."
-          : "Caps Lock leaders open only on a Mac with Caps Lock as Hyper turned on. This leader is kept but does nothing here."}</span></div>
+        <div className="chip-note"><Icon name="info" /><span>Apps running as administrator may ignore keys Nimble passes back.</span></div>
       )}
       {status?.error && <div className="chip-note warn" role="alert"><Icon name="warn" /><span>{status.error}</span></div>}
       <div className="field hints-field">

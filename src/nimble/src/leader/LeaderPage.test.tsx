@@ -709,6 +709,25 @@ describe("LeaderPage", () => {
   });
 });
 
+it.each(["windows", "linux"] as const)("shows Hyper configuration on %s when the native backend supports it", (platform) => {
+  show({ host: { platform, wayland: false }, leaderStatus: {
+    ...status, hyper: { supported: true, enabled: false, active: false, error: null },
+  } });
+  fireEvent.click(screen.getByRole("button", { name: "Configure Hyper key" }));
+  expect(within(screen.getByRole("dialog", { name: "Configure Hyper key" })).getByRole("option", {
+    name: platform === "windows" ? "Right Win" : "Right Super",
+  })).toBeInTheDocument();
+});
+
+it("keeps shared Hyper assignments while hiding key setup on Wayland", () => {
+  const hyper: Leader = { ...main, id: "hyper", name: "Hyper shortcuts", trigger: { mode: "hyper", key: "Hyper", holdMs: 300 } };
+  show({ host: { platform: "linux", wayland: true }, config: { leaders: [hyper] }, leaderStatus: {
+    ...status, hyper: { supported: false, enabled: true, active: false, error: null },
+  } });
+  expect(rowOf("Hyper shortcuts")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Configure Hyper key" })).not.toBeInTheDocument();
+});
+
 it("opens Hyper settings independently of adding a leader, hides it when unsupported, and shows a keycap row when configured", () => {
   // Unsupported platform: neither Hyper row nor Configure Hyper key button shows.
   show({ host: { platform: "linux", wayland: false } });

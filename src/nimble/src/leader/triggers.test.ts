@@ -12,6 +12,7 @@ import {
   leadersProblem,
   menusOf,
   modeWord,
+  quickKeys,
   recordedKey,
   suggestKey,
   suggestedTriggers,
@@ -45,7 +46,11 @@ describe("recordedKey", () => {
     expect(recordedKey(press("Tab", { altKey: true }), "hold")).toBeNull();
     expect(recordedKey(press("Tab", { shiftKey: true }), "hold")).toBeNull();
     expect(recordedKey(press("KeyA"), "tap")).toBeNull();
-    expect(recordedKey(press("F13"), "tap")).toBeNull();
+    expect(recordedKey(press("F24"), "tap")).toBe("F24");
+    expect(recordedKey(press("F25"), "tap")).toBeNull();
+    expect(recordedKey(press("ControlRight", { ctrlKey: true }), "tap")).toBe("ControlRight");
+    expect(recordedKey(press("AltRight", { altKey: true }), "hold")).toBe("AltRight");
+    expect(recordedKey({ ...press("AltRight", { ctrlKey: true, altKey: true }), key: "AltGraph" }, "tap")).toBe("AltRight");
   });
 
   it("records a shortcut with its modifiers, ignoring modifiers alone", () => {
@@ -161,14 +166,36 @@ describe("triggerProblem", () => {
   });
 
   it("allows tap and hold only on native keys", () => {
-    expect(triggerProblem(trigger("KeyA", "tap"), "macos")).toMatch(/^Tap and Hold work with Tab/);
+    expect(triggerProblem(trigger("KeyA", "tap"), "macos")).toMatch(/Use Tab, Space, F1 to F19/);
     expect(triggerProblem(trigger("Control+Space", "hold"), "macos")).toMatch(/Choose Shortcut/);
   });
 
-  it("opens Caps Lock leaders with Tap only", () => {
-    expect(triggerProblem(trigger("CapsLock", "tap"), "macos")).toBeNull();
-    expect(triggerProblem(trigger("CapsLock", "tap"), "windows")).toBeNull();
-    expect(triggerProblem(trigger("CapsLock", "hold"), "macos")).toMatch(/Caps Lock opens a leader with Tap/);
+  it("keeps the platform's key limit and leaves Wayland to shortcuts", () => {
+    for (const key of ["MetaRight", "AltRight", "ControlRight", "F19"]) {
+      expect(triggerProblem(trigger(key, "hold"), "macos")).toBeNull();
+    }
+    for (const key of ["F20", "F24", "ContextMenu", "Insert", "Pause", "ScrollLock"]) {
+      expect(triggerProblem(trigger(key, "tap"), "macos")).toMatch(/cannot be captured/);
+      expect(triggerProblem(trigger(key, "tap"), "windows")).toBeNull();
+      expect(triggerProblem(trigger(key, "hold"), "linux")).toBeNull();
+      expect(triggerProblem(trigger(key, "hold"), "linux", true)).toMatch(/Choose Shortcut on Wayland/);
+    }
+    expect(triggerProblem(trigger("Control+Space"), "linux", true)).toBeNull();
+    expect(quickKeys("macos")).not.toContain("F20");
+    expect(quickKeys("windows")).toContain("F24");
+    expect(quickKeys("linux")).toContain("ContextMenu");
+  });
+
+  it("reserves the configured Hyper key and opens Caps Lock Tap only without a Quick Press action", () => {
+    const hyper = { supported: true, enabled: true, active: true, error: null };
+    expect(triggerProblem(trigger("CapsLock", "tap"), "macos", false, hyper)).toBeNull();
+    expect(triggerProblem(trigger("CapsLock", "tap"), "windows", false, hyper)).toBeNull();
+    expect(triggerProblem(trigger("CapsLock", "tap"), "windows")).toMatch(/set Quick Press to Does Nothing/);
+    expect(triggerProblem(trigger("CapsLock", "tap"), "linux", false, { ...hyper, quickPress: "escape" })).toMatch(/set Quick Press to Does Nothing/);
+    expect(triggerProblem(trigger("CapsLock", "hold"), "macos", false, hyper)).toMatch(/Caps Lock opens a leader with Tap/);
+    expect(triggerProblem(trigger("MetaRight", "tap"), "windows", false, { ...hyper, key: "rightCommand" })).toMatch(/Right Win is reserved for Hyper/);
+    expect(triggerProblem(trigger("ControlRight", "hold"), "macos", false, { ...hyper, secureInput: true })).toMatch(/reserved for Hyper/);
+    expect(triggerProblem(trigger("ControlRight", "hold"), "windows", false, { ...hyper, secureInput: true })).toBeNull();
   });
 
   it("checks how long a hold lasts", () => {
@@ -181,6 +208,7 @@ describe("triggerProblem", () => {
 describe("leadersProblem", () => {
   it("accepts leaders that can be saved", () => {
     expect(leadersProblem([], "macos")).toBeNull();
+    expect(leadersProblem([leader("1", "F24", [], "tap")], "macos")).toBeNull();
     expect(leadersProblem([leader("1", "Tab", [action("a")], "tap"), leader("2"), leader("3")], "macos")).toBeNull();
   });
 
@@ -250,7 +278,7 @@ describe("suggestKey", () => {
 describe("suggestedTriggers", () => {
   it("offers native keys when they work here, then up to three shortcuts", () => {
     expect(suggestedTriggers("macos", true, []).map((t) => `${t.mode} ${t.key}`)).toEqual(["tap MetaRight", "hold Space", "tap F12"]);
-    expect(suggestedTriggers("linux", true, ["Control+Space"]).map((t) => `${t.mode} ${t.key}`)).toEqual(["hold Space", "tap F12", "shortcut Control+Space"]);
+    expect(suggestedTriggers("linux", true, ["Control+Space"]).map((t) => `${t.mode} ${t.key}`)).toEqual(["hold Space", "tap F12", "tap MetaRight", "shortcut Control+Space"]);
     const combos = suggestedTriggers("windows", false, ["A", "B", "C", "D"]);
     expect(combos).toEqual([trigger("A"), trigger("B"), trigger("C")]);
   });

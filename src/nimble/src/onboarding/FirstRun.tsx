@@ -8,7 +8,7 @@ import { keyLabel } from "../app/keys";
 import { useHost } from "../app/platform";
 import type { View } from "../app/Toolbar";
 import { leader as request } from "../leader/api";
-import { recordedKey, suggestedTriggers, triggerPhrase } from "../leader/triggers";
+import { nativeKeyHelp, recordedKey, suggestedTriggers, triggerPhrase, triggerProblem } from "../leader/triggers";
 import { DEFAULT_HOLD_MS, newLeader, type Trigger } from "../leader/types";
 import { useLeaders } from "../leader/useLeaders";
 import { runtime } from "../runtime/api";
@@ -53,7 +53,8 @@ export default function FirstRun({ existing, onDone }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
   const main = config?.leaders[0] ?? null;
-  const chosen: Trigger = trigger ?? main?.trigger ?? suggestedTriggers(platform, !!status?.nativeInput, status?.suggestions ?? [])[0] ?? { key: "", mode: "shortcut", holdMs: DEFAULT_HOLD_MS };
+  const suggestions = suggestedTriggers(platform, !wayland && !!status?.nativeInput, status?.suggestions ?? [], status?.hyper);
+  const chosen: Trigger = trigger ?? main?.trigger ?? suggestions[0] ?? { key: "", mode: "shortcut", holdMs: DEFAULT_HOLD_MS };
   // The Permissions step can disappear once the platform is known.
   const current = steps.some((s) => s.id === step) ? step : "welcome";
   const index = steps.findIndex((s) => s.id === current);
@@ -123,9 +124,10 @@ export default function FirstRun({ existing, onDone }: Props) {
     }
     const mode = chosen.mode;
     const key = recordedKey(event, mode);
-    if (!key || (key === "MetaRight" && !status?.defaultTrigger)) {
+    const problem = key && triggerProblem({ ...chosen, key }, platform, wayland, status?.hyper);
+    if (!key || problem) {
       if (/^(Shift|Control|Alt|Meta)/.test(event.code) && mode === "shortcut") return;
-      setMessage(mode === "shortcut" ? "Press the main key of the shortcut while holding any modifiers." : "Use Tab, Space or F1 to F12, or choose a shortcut below.");
+      setMessage(mode === "shortcut" ? "Press the main key of the shortcut while holding any modifiers." : problem || nativeKeyHelp(platform));
       return;
     }
     setTrigger({ ...chosen, key });
@@ -229,9 +231,12 @@ export default function FirstRun({ existing, onDone }: Props) {
             <p className="trig-note" role="status">{listening ? "Press the key you want. Esc to stop." : `${phrase} · click the key to choose another`}</p>
           </div>
           {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
+          {chosen.mode !== "shortcut" && chosen.key === "AltRight" && platform !== "macos" && (
+            <p className="msg">Assigning Right Alt here can take away AltGr on layouts that use it.</p>
+          )}
           <p className="engrave">Suggestions</p>
           <div className="sugg">
-            {suggestedTriggers(platform, !!status?.nativeInput, status?.suggestions ?? []).map((suggestion) => {
+            {suggestions.map((suggestion) => {
               const on = suggestion.key === chosen.key && suggestion.mode === chosen.mode;
               return (
                 <button key={`${suggestion.mode}-${suggestion.key}`} type="button" className="tmpl" aria-pressed={on} onClick={() => {

@@ -78,12 +78,29 @@ pub struct NativeInput {
     capability: Arc<Mutex<Capability>>,
     #[cfg(target_os = "linux")]
     x11_applied: Arc<X11Applied>,
+    #[cfg(target_os = "windows")]
+    windows_applied: Arc<WindowsApplied>,
 }
 
 #[cfg(target_os = "linux")]
 #[derive(Default)]
 struct X11Applied {
-    status: Mutex<(u64, Option<String>)>,
+    status: Mutex<X11Status>,
+    changed: std::sync::Condvar,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Default)]
+struct X11Status {
+    version: u64,
+    leader_error: Option<String>,
+    hyper_error: Option<String>,
+}
+
+#[cfg(target_os = "windows")]
+#[derive(Default)]
+struct WindowsApplied {
+    version: Mutex<u64>,
     changed: std::sync::Condvar,
 }
 
@@ -114,25 +131,26 @@ impl NativeInput {
                 let rules = lock(&self.rules);
                 (rules.version, rules.paused)
             };
-            if !paused {
-                let applied = &self.x11_applied;
-                let (status, _) = applied
-                    .changed
-                    .wait_timeout_while(
-                        lock(&applied.status),
-                        Duration::from_secs(1),
-                        |(installed, _)| *installed < version,
-                    )
-                    .unwrap_or_else(|p| p.into_inner());
-                if status.0 < version {
-                    return Err("X11 did not finish updating the leader keys.".into());
-                }
-                if let Some(error) = &status.1 {
-                    return Err(error.clone());
-                }
+            if !paused && let Some(error) = self.wait_for_x11(version)?.leader_error {
+                return Err(error);
             }
         }
         Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn wait_for_x11(&self, version: u64) -> Result<X11Status, String> {
+        let applied = &self.x11_applied;
+        let (status, _) = applied
+            .changed
+            .wait_timeout_while(lock(&applied.status), Duration::from_secs(1), |status| {
+                status.version < version
+            })
+            .unwrap_or_else(|p| p.into_inner());
+        if status.version < version {
+            return Err("X11 did not finish updating keyboard capture.".into());
+        }
+        Ok(status.clone())
     }
 
     pub(super) fn configure(&self, triggers: &[LeaderTrigger]) {
@@ -166,12 +184,41 @@ impl NativeInput {
 
     /// Updates the live Hyper key configuration. Any change cancels a Hyper
     /// gesture currently in progress.
-    pub(super) fn set_hyper(&self, config: Option<HyperRuntime>) {
+    pub(super) fn set_hyper(&self, config: Option<HyperRuntime>) -> u64 {
         let mut rules = lock(&self.rules);
         if rules.hyper != config {
             rules.hyper = config;
+            rules.version += 1;
             rules.cancelled += 1;
         }
+        rules.version
+    }
+
+    /// Installs Hyper and waits for the adapter to finish changing capture.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn apply_hyper(&self, config: Option<HyperRuntime>) -> Result<(), String> {
+        let _version = self.set_hyper(config);
+        #[cfg(target_os = "linux")]
+        if session() == Session::X11
+            && self.capability().available
+            && let Some(error) = self.wait_for_x11(_version)?.hyper_error
+        {
+            return Err(error);
+        }
+        #[cfg(target_os = "windows")]
+        if self.capability().available {
+            let applied = &self.windows_applied;
+            let (version, _) = applied
+                .changed
+                .wait_timeout_while(lock(&applied.version), Duration::from_secs(1), |version| {
+                    *version < _version
+                })
+                .unwrap_or_else(|p| p.into_inner());
+            if *version < _version {
+                return Err("Windows did not finish updating keyboard capture.".into());
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn menu(&self, open: bool) {
@@ -230,30 +277,37 @@ impl Driver {
     }
 
     /// Returns the active Hyper key runtime settings, if Hyper is live.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn hyper_config(&self) -> Option<HyperRuntime> {
         lock(&self.input.rules).hyper
     }
 
     /// One physical edge seen by the Hyper gate before the leader gate.
-    /// `hyper_key` marks the key Nimble's Hyper key is remapped to.
-    #[cfg(any(test, target_os = "macos"))]
+    /// `hyper_key` marks the physical key (or the macOS remap target) used as Hyper.
+    #[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
     fn hyper_event(
         &self,
         gate: &mut HyperGate,
         hyper_key: bool,
         down: bool,
         repeat: bool,
+        expected_generation: Option<u64>,
     ) -> (HyperResponse, u64) {
         let rules = lock(&self.input.rules);
         gate.sync_cancel(rules.cancelled);
+        if expected_generation.is_some_and(|expected| expected != rules.cancelled) {
+            return (HyperResponse::Pass, rules.cancelled);
+        }
         let Some(config) = rules.hyper else {
             return (HyperResponse::Pass, rules.cancelled);
         };
         let binding = if rules.paused || rules.menu_open {
             None
         } else {
-            rules.bindings.get(&Code::CapsLock)
+            rules
+                .bindings
+                .get(&Code::CapsLock)
+                .filter(|trigger| trigger.mode == TriggerMode::Tap)
         };
         (
             gate.decide_at(hyper_key, down, repeat, binding, config, Instant::now()),
@@ -572,12 +626,12 @@ impl InputGate {
 }
 
 /// Maximum duration of a solo press that still counts as a Quick Press.
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
 const QUICK_PRESS_MAX: Duration = Duration::from_millis(300);
 
 /// What a solo tap of the Hyper key should do on release.
 #[derive(Debug, PartialEq, Eq)]
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
 enum HyperTap {
     None,
     OpenLeader(Vec<String>),
@@ -587,7 +641,7 @@ enum HyperTap {
 
 /// What the Hyper gate does with one edge.
 #[derive(Debug, PartialEq, Eq)]
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
 enum HyperResponse {
     /// Not Hyper's: the leader gate decides.
     Pass,
@@ -601,11 +655,10 @@ enum HyperResponse {
     },
 }
 
-/// Tells a solo Hyper press from a chord. Modifiers are added to each
-/// chorded key event rather than pressed separately, so there is nothing
-/// held to release when a gesture is cancelled or capture is lost.
+/// Tells a solo Hyper press from a chord. Each adapter delivers the
+/// resulting chord with its own keyboard API.
 #[derive(Default)]
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
 struct HyperGate {
     held: bool,
     chorded: bool,
@@ -615,7 +668,7 @@ struct HyperGate {
     cancelled: u64,
 }
 
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
 impl HyperGate {
     fn decide_at(
         &mut self,
@@ -662,7 +715,7 @@ impl HyperGate {
             match config.quick_press {
                 QuickPress::Escape if quick => HyperTap::SendEscape,
                 QuickPress::CapsLock if quick => HyperTap::ToggleCapsLock,
-                QuickPress::None if config.key == HyperKey::CapsLock => binding
+                QuickPress::None if quick && config.key == HyperKey::CapsLock => binding
                     .map(|trigger| HyperTap::OpenLeader(trigger.path.clone()))
                     .unwrap_or(HyperTap::None),
                 _ => HyperTap::None,
@@ -673,6 +726,7 @@ impl HyperGate {
 
     /// Clears a stuck `held` state when the OS reports the Hyper key is no
     /// longer physically held (for example after Secure Input drops a key-up).
+    #[cfg(any(test, target_os = "macos", target_os = "linux"))]
     fn reconcile_held(&mut self, still_down: bool) {
         if self.held && !still_down {
             self.held = false;
@@ -1307,6 +1361,20 @@ mod tests {
             HyperResponse::Pass
         );
 
+        // A hold released without a chord is longer than a quick tap.
+        gate.decide_at(true, true, false, Some(&leader), cfg, start);
+        assert_eq!(
+            gate.decide_at(
+                true,
+                false,
+                false,
+                Some(&leader),
+                cfg,
+                start + QUICK_PRESS_MAX + Duration::from_millis(1)
+            ),
+            consume(HyperTap::None)
+        );
+
         // Without a Caps Lock leader a tap is just swallowed.
         gate.decide_at(true, true, false, None, cfg, start);
         assert_eq!(
@@ -1444,14 +1512,14 @@ mod tests {
         input.configure(&[caps("caps")]);
         let mut gate = HyperGate::default();
         assert_eq!(
-            driver.hyper_event(&mut gate, true, true, false).0,
+            driver.hyper_event(&mut gate, true, true, false, None).0,
             HyperResponse::Pass
         );
-        driver.hyper_event(&mut gate, true, false, false);
+        driver.hyper_event(&mut gate, true, false, false, None);
 
         input.set_hyper(Some(default_hyper()));
-        driver.hyper_event(&mut gate, true, true, false);
-        let (response, generation) = driver.hyper_event(&mut gate, true, false, false);
+        driver.hyper_event(&mut gate, true, true, false, None);
+        let (response, generation) = driver.hyper_event(&mut gate, true, false, false, None);
         let HyperResponse::Consume {
             tap: HyperTap::OpenLeader(path),
         } = response
@@ -1463,9 +1531,9 @@ mod tests {
 
         // While the menu is open or a key is being recorded, a tap opens nothing.
         input.menu(true);
-        driver.hyper_event(&mut gate, true, true, false);
+        driver.hyper_event(&mut gate, true, true, false, None);
         assert_eq!(
-            driver.hyper_event(&mut gate, true, false, false).0,
+            driver.hyper_event(&mut gate, true, false, false, None).0,
             HyperResponse::Consume {
                 tap: HyperTap::None
             }
@@ -1473,10 +1541,10 @@ mod tests {
         input.menu(false);
 
         // Turning Hyper off mid-hold ends it; keys are ordinary at once.
-        driver.hyper_event(&mut gate, true, true, false);
+        driver.hyper_event(&mut gate, true, true, false, None);
         input.set_hyper(None);
         assert_eq!(
-            driver.hyper_event(&mut gate, false, true, false).0,
+            driver.hyper_event(&mut gate, false, true, false, None).0,
             HyperResponse::Pass
         );
     }

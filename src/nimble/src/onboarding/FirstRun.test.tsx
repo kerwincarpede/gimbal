@@ -304,14 +304,13 @@ describe("FirstRun", () => {
     expect(sheet()).toBeInTheDocument();
     expect(onDone).not.toHaveBeenCalled();
 
-    // A tap leader takes only Tab, Space, F1–F12 or Right ⌘.
+    // An ordinary letter cannot open a Tap leader.
     fireEvent.click(cap());
     await waitFor(() => expect(cap()).toHaveAccessibleName(/^Listening/));
     fireEvent.keyDown(cap(), { key: "k", code: "KeyK" });
-    expect(screen.getByRole("alert")).toHaveTextContent("Use Tab, Space or F1 to F12, or choose a shortcut below.");
-    // Right ⌘ needs the native backend's default trigger.
-    fireEvent.keyDown(cap(), { key: "Meta", code: "MetaRight", metaKey: true });
-    expect(screen.getByRole("alert")).toHaveTextContent("Use Tab, Space or F1 to F12");
+    expect(screen.getByRole("alert")).toHaveTextContent("Use Tab, Space, F1 to F19");
+    fireEvent.keyDown(cap(), { key: "F20", code: "F20" });
+    expect(screen.getByRole("alert")).toHaveTextContent("F20 cannot be captured for Tap or Hold");
     // A held-down key repeats and is ignored.
     fireEvent.keyDown(cap(), { key: "F5", code: "F5", repeat: true });
     expect(cap()).toHaveAccessibleName(/^Listening/);
@@ -352,8 +351,8 @@ describe("FirstRun", () => {
     expect(savedConfigs(calls)[0].config.leaders[0].trigger).toEqual({ key: "Control+KeyJ", mode: "shortcut", holdMs: 300 });
   });
 
-  it("records Right ⌘ when the native backend offers it", async () => {
-    backend({ status: { defaultTrigger: { key: "MetaRight", mode: "tap", holdMs: 300 } } });
+  it("records Right ⌘ independently of the backend's default trigger", async () => {
+    backend();
     await show();
     next("Get started");
     next();
@@ -363,6 +362,17 @@ describe("FirstRun", () => {
     await waitFor(() => expect(cap()).toHaveAccessibleName(/^Listening/));
     fireEvent.keyDown(cap(), { key: "Meta", code: "MetaRight", metaKey: true });
     expect(cap()).toHaveAccessibleName("Main leader: Hold Right ⌘. Click, then press a key.");
+  });
+
+  it("records F24 on Windows from first-run setup", async () => {
+    backend();
+    await show({ platform: "windows", wayland: false });
+    next("Get started");
+    const cap = () => screen.getByRole("button", { name: /^(Main leader|Listening)/ });
+    fireEvent.click(cap());
+    await waitFor(() => expect(cap()).toHaveAccessibleName(/^Listening/));
+    fireEvent.keyDown(cap(), { key: "F24", code: "F24" });
+    expect(cap()).toHaveAccessibleName("Main leader: Hold F24. Click, then press a key.");
   });
 
   it("needs a key before it continues when nothing is suggested", async () => {

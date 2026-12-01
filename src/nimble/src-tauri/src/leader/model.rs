@@ -157,37 +157,56 @@ fn default_hold_duration() -> u64 {
     DEFAULT_HOLD_MS
 }
 
+/// The portable set of keys understood by at least one native adapter.
+pub(super) const NATIVE_CODES: &[Code] = &[
+    Code::Tab,
+    Code::Space,
+    Code::MetaRight,
+    Code::AltRight,
+    Code::ControlRight,
+    Code::ContextMenu,
+    Code::CapsLock,
+    Code::Insert,
+    Code::Pause,
+    Code::ScrollLock,
+    Code::F1,
+    Code::F2,
+    Code::F3,
+    Code::F4,
+    Code::F5,
+    Code::F6,
+    Code::F7,
+    Code::F8,
+    Code::F9,
+    Code::F10,
+    Code::F11,
+    Code::F12,
+    Code::F13,
+    Code::F14,
+    Code::F15,
+    Code::F16,
+    Code::F17,
+    Code::F18,
+    Code::F19,
+    Code::F20,
+    Code::F21,
+    Code::F22,
+    Code::F23,
+    Code::F24,
+];
+
 /// A physical key that native adapters can handle. The list also gives the
 /// editor a portable set of recorded keys before checking local capabilities.
 pub fn native_code(key: &str) -> Option<Code> {
     let code = match key {
         "MetaRight" => Code::MetaRight,
+        "AltRight" => Code::AltRight,
+        "ControlRight" => Code::ControlRight,
+        "ContextMenu" => Code::ContextMenu,
         super::hyper::CAPS_LOCK => Code::CapsLock,
         key => super::shortcut::parse(key).ok()?.key,
     };
-    match code {
-        Code::Tab
-        | Code::Space
-        | Code::F1
-        | Code::F2
-        | Code::F3
-        | Code::F4
-        | Code::F5
-        | Code::F6
-        | Code::F7
-        | Code::F8
-        | Code::F9
-        | Code::F10
-        | Code::F11
-        | Code::F12
-        | Code::MetaRight
-        | Code::CapsLock
-            if !key.contains('+') =>
-        {
-            Some(code)
-        }
-        _ => None,
-    }
+    (!key.contains('+') && NATIVE_CODES.contains(&code)).then_some(code)
 }
 
 /// The native default on a Mac; other systems start without a trigger.
@@ -1513,8 +1532,9 @@ mod tests {
 
     #[test]
     fn native_codes_accept_only_unmodified_supported_keys() {
-        for key in ["Tab", "Space", "MetaRight", "F1", "F12"] {
-            assert!(native_code(key).is_some(), "{key}");
+        for &code in NATIVE_CODES {
+            let key = code.to_string();
+            assert_eq!(native_code(&key), Some(code), "{key}");
         }
         for key in ["Control+Tab", "KeyA", "Escape", ""] {
             assert!(native_code(key).is_none(), "{key}");

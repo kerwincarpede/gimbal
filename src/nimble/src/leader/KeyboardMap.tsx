@@ -6,7 +6,7 @@ import { useHost } from "../app/platform";
 import NimbleMark from "../app/NimbleMark";
 import HyperMark from "../app/HyperMark";
 import type { Platform } from "../runtime/types";
-import { hyperKeySlotCode, hyperModifiersGlyph } from "./hyperOptions";
+import { hyperKeySlotCode, hyperModifiersLabel } from "./hyperOptions";
 import { KINDS, KIND_ICONS, duplicateKeys, kindOf, labelOf, type Kind } from "./keymap";
 import { clipboardCommand, typingAt } from "./clipboard";
 import KeyboardPicker from "./KeyboardPicker";
@@ -337,7 +337,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
 
   const modifier = platform === "macos" ? "⌘" : "Ctrl+";
   const hyperSlot = hyper === true ? "CapsLock" : hyper ? hyperKeySlotCode(hyper) : null;
-  const hyperMods = hyperModifiersGlyph(hyperIncludeShift);
+  const hyperMods = hyperModifiersLabel(hyperIncludeShift, platform);
 
   /** A key menus cannot use: kept for the overlay, or not a menu key at all. */
   const fixed = (slot: Slot) => {
