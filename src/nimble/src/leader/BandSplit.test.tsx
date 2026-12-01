@@ -135,11 +135,11 @@ function rect(top: number, height: number, width = 800): DOMRect {
 }
 
 /** Leader Cuts' bands as LeaderPage lays them out: the Leaders column and the map side by side in the band the user set. */
-function Bands() {
+function Bands({ border = false }: { border?: boolean }) {
   const band = useBand();
   return (
     <div className="lc" data-testid="page" style={{ "--band": band.value } as CSSProperties}>
-      <div className="lc-top" data-testid="top">
+      <div className="lc-top" data-testid="top" style={border ? { borderBottom: "1px solid" } : undefined}>
         <aside className="lc-left" data-testid="left">Leaders</aside>
         <section className="lc-centre">
           <div className="kbwrap" data-testid="wrap">
@@ -163,7 +163,7 @@ const realRect = HTMLElement.prototype.getBoundingClientRect;
  * 50px keys), keys `key` pixels, the map column ending `mapEnd` pixels down,
  * and the Leaders column 900px tall. The sizes can change afterwards.
  */
-function bands({ width, key, mapEnd, height = 1000 }: { width: number; key: number; mapEnd: number; height?: number }) {
+function bands({ width, key, mapEnd, height = 1000, border = false }: { width: number; key: number; mapEnd: number; height?: number; border?: boolean }) {
   const sizes: Record<string, DOMRect> = {
     page: rect(0, height),
     top: rect(0, 650),
@@ -175,7 +175,7 @@ function bands({ width, key, mapEnd, height = 1000 }: { width: number; key: numb
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
     return sizes[this.dataset.testid ?? ""] ?? realRect.call(this);
   };
-  render(<Bands />);
+  render(<Bands border={border} />);
   return { sizes, page: screen.getByTestId("page"), splitter: screen.getByLabelText("Resize keyboard map") };
 }
 
@@ -256,6 +256,13 @@ describe("sizing the keys to the band", () => {
     expect(element.style.getPropertyValue("--band")).toBe("0.554");
     expect(splitter).toHaveAttribute("aria-valuenow", "55");
     expect(localStorage.getItem("nimble.leaderCuts.mapHeight")).toBeNull();
+  });
+
+  it("leaves the map's column room for the band's own border", () => {
+    // The map ends at 553.4px: 554px would hold it, but the band's 1px border leaves its column only 553px.
+    const { page: element } = bands({ width: 788, key: 50, mapEnd: 553.4, border: true });
+    expect(element.style.getPropertyValue("--map-chrome")).toBe("216px");
+    expect(element.style.getPropertyValue("--band")).toBe("0.555");
   });
 
   it("fits a band saved at exactly the old default like one nobody has moved", () => {
@@ -345,5 +352,7 @@ describe("sizing the keys to the band", () => {
     // A wide map with its leaders column beside the board.
     expect(fittedBand({ ...map, width: 1000, height: 1000 })).toBe(Math.ceil(((1000 - 52 - 140) / 15) * 6.75 + 200) / 1000);
     expect(fittedBand({ ...map, height: 0 })).toBe(BAND.initial);
+    // The band's border takes from the map's column, so the band grows by it.
+    expect(fittedBand({ ...map, height: 1000, border: 1 })).toBe(0.539);
   });
 });

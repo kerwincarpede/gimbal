@@ -91,6 +91,8 @@ export interface Geometry {
   cols: number;
   /** What the map's column holds besides the keys. */
   chrome: number;
+  /** The band's own border, which the map's column does not get. */
+  border?: number;
 }
 
 /**
@@ -98,11 +100,11 @@ export interface Geometry {
  * old default band made them, with room for everything around them: the
  * same as the old default when its height was what limited the keys.
  */
-export function fittedBand({ height, width, rows, cols, chrome }: Geometry): number {
+export function fittedBand({ height, width, rows, cols, chrome, border = 0 }: Geometry): number {
   if (height <= 0) return BAND.initial;
   const span = rows + 0.75;
   const key = Math.max(24, Math.min(widthKey(width, cols), (BAND.initial * height - chrome) / span));
   // Rounded up, so the band never leaves the keys a fraction of a pixel short.
-  const share = Math.ceil(((key * span + chrome) / height) * 1000 - 1e-6) / 1000;
+  const share = Math.ceil(((key * span + chrome + border) / height) * 1000 - 1e-6) / 1000;
   return Math.min(BAND.initial, Math.max(BAND.min, share));
 }

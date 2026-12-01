@@ -44,7 +44,8 @@ export default function BandSplit({ band }: {
       const chrome = measuredChrome(column, key, rows);
       if (!band.manual) {
         page.style.setProperty("--map-chrome", `${chrome}px`);
-        band.fit(fittedBand({ height: page.getBoundingClientRect().height, width, rows, cols, chrome }));
+        const border = parseFloat(getComputedStyle(top).borderBottomWidth) || 0;
+        band.fit(fittedBand({ height: page.getBoundingClientRect().height, width, rows, cols, chrome, border }));
         return;
       }
       // Only while the band's height, not the map's width, sets the keys, and the map misses the band's bottom.
