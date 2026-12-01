@@ -46,6 +46,34 @@ describe("PanelRow", () => {
     expect(row.style.getPropertyValue("--panel-width")).toBe("minmax(0, 1fr)");
   });
 
+  it("keeps Details at its minimum on narrow rows instead of halving below it", () => {
+    const observer = fakeResizeObserver();
+    render(<PanelRow panel="inspector" first={<p>Tree</p>} second={<p>Inspector</p>} />);
+    const row = screen.getByText("Tree").parentElement!;
+    observer.resize(500);
+    const separator = screen.getByRole("separator", { name: "Resize inspector" });
+    expect(separator).toHaveAttribute("aria-valuenow", "280");
+    expect(row.style.getPropertyValue("--panel-width")).toBe("280px");
+
+    // A keyboard step that narrows Details cannot widen it past the rendered minimum.
+    fireEvent.keyDown(separator, { key: "ArrowRight" });
+    expect(separator).toHaveAttribute("aria-valuenow", "280");
+    expect(row.style.getPropertyValue("--panel-width")).toBe("280px");
+    fireEvent.keyDown(separator, { key: "Home" });
+    expect(row.style.getPropertyValue("--panel-width")).toBe("280px");
+  });
+
+  it("returns to an equal split once a narrow row widens again", () => {
+    const observer = fakeResizeObserver();
+    render(<PanelRow panel="inspector" first={<p>Tree</p>} second={<p>Inspector</p>} />);
+    const row = screen.getByText("Tree").parentElement!;
+    observer.resize(500);
+    expect(row.style.getPropertyValue("--panel-width")).toBe("280px");
+    observer.resize(600);
+    expect(row.style.getPropertyValue("--panel-width")).toBe("minmax(0, 1fr)");
+    expect(screen.getByRole("separator", { name: "Resize inspector" })).toHaveAttribute("aria-valuenow", "295");
+  });
+
   it("treats an unmarked legacy 460px width as the old default, while keeping other valid legacy widths", () => {
     const observer = fakeResizeObserver();
     localStorage.setItem("gimbal.leaderCuts.inspectorWidth", "460");

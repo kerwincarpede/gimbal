@@ -138,7 +138,7 @@ On macOS Gimbal can turn a key into a Hyper key. It is **Disabled** until you pi
 
 Hyper shortcuts uses the same keyboard map and selected layout as your leaders, with ordinary key labels. Changing the keyboard in either view updates the shared choice. Inside a menu, keys work as ordinary leader-menu keys. Use letters, numbers, unshifted punctuation or named keys at the top level. Uppercase and lowercase letters refer to the same physical Hyper shortcut. Gimbal checks for clashes with other leaders using either Hyper modifier set.
 
-The shortcuts follow **Include Shift** automatically. They are saved with your leaders and travel with an exported or synced configuration; the physical Hyper key and its remap stay on this Mac. Disabling Hyper keeps your assignments. On Windows and Linux, you can use the corresponding modifier combination, but Gimbal does not remap a key to Hyper.
+The shortcuts follow **Include Shift** automatically. They are saved with your leaders and travel with an exported or synced configuration; the physical Hyper key and its remap stay on this Mac. Disabling Hyper keeps your assignments, and while Hyper isn't active the **Hyper shortcuts** row in the leaders list says so. Like any leader, selecting the group leaves **Details** on **Pick a key** until you choose a shortcut. On Windows and Linux, you can use the corresponding modifier combination, but Gimbal does not remap a key to Hyper.
 
 Under **Configure Hyper key** you can set:
 

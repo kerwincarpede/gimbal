@@ -115,7 +115,7 @@ describe("Hyper shortcuts", () => {
   it("creates a Hyper group from the sidebar and assigns a key without recording a chord", () => {
     const { latest } = show({ host, leaderStatus: hyperStatus });
     fireEvent.click(screen.getByRole("button", { name: "Hyper shortcuts, no shortcuts yet. Click to assign keys." }));
-    expect(within(inspector()).getByRole("heading", { name: "Hyper shortcuts" })).toBeInTheDocument();
+    expectLeader("Hyper shortcuts");
     fireEvent.click(within(map()).getByRole("button", { name: "Hyper + Q, free" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Open website" }));
     fireEvent.change(within(inspector()).getByLabelText("Label"), { target: { value: "Search" } });
@@ -171,14 +171,21 @@ describe("Hyper shortcuts", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expectLeader("Main");
     fireEvent.click(rowOf("Hyper shortcuts"));
-    expect(within(inspector()).getByRole("heading", { name: "Hyper shortcuts" })).toBeInTheDocument();
+    expectLeader("Hyper shortcuts");
+    expect(within(inspector()).queryByRole("heading", { name: "Hyper shortcuts" })).not.toBeInTheDocument();
     expect(edits).not.toHaveBeenCalled();
   });
 
   it("keeps assignments when Hyper is off or unsupported", () => {
     show({ config: { leaders: [hyper] } });
-    expect(within(inspector()).getByText("Hyper is not active on this computer. Your shortcuts are kept.")).toBeInTheDocument();
-    expect(within(inspector()).queryByRole("button", { name: "Configure Hyper key" })).not.toBeInTheDocument();
+    expect(rowOf("Hyper shortcuts")).toHaveTextContent("Hyper is not active on this computer. Your shortcuts are kept.");
+    expectLeader("Hyper shortcuts");
+    expect(screen.queryByRole("button", { name: "Configure Hyper key" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit Hyper shortcuts" })).not.toBeInTheDocument();
+    cleanup();
+
+    show({ host, leaderStatus: hyperStatus, config: { leaders: [hyper] } });
+    expect(rowOf("Hyper shortcuts")).not.toHaveTextContent("Hyper is not active");
   });
 });
 

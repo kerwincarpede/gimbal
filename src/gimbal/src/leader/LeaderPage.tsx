@@ -235,6 +235,9 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
                           <span className="ldr-desc" title={other.description.trim()}>{other.description.trim()}</span>
                         )}
                         <small>{other.trigger.key ? leaderSummary(other) : `No key yet · ${countItems(other.items) ? `${countItems(other.items)} item${countItems(other.items) === 1 ? "" : "s"}` : "empty"}`}</small>
+                        {other.trigger.mode === "hyper" && !status?.hyper?.active && (
+                          <span className="ldr-desc">{status?.hyper?.error ?? "Hyper is not active on this computer. Your shortcuts are kept."}</span>
+                        )}
                       </span>
                       {clashing.has(other.id) ? (
                         <span className="wi-warn" title="Another leader uses the same key" aria-label="Another leader uses the same key"><Icon name="warn" /></span>
@@ -386,16 +389,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
           </section>
         } second={
           <aside className="lc-insp" aria-label="Inspector">
-            {selected === "root" && isHyper ? (
-              <div className="hyper-summary">
-                <h2><HyperMark size={24} />Hyper shortcuts</h2>
-                <p>Hold Hyper and press an assigned key to run its action. For a menu, release Hyper, then press the next key.</p>
-                <p>Click a dashed key on the map or choose Add to assign a shortcut. Choose an existing key to change it.</p>
-                {!status?.hyper?.active && <p className="msg bad">{status?.hyper?.error ?? "Hyper is not active on this computer. Your shortcuts are kept."}</p>}
-                {status?.error && <p className="msg bad" role="alert">{status.error}</p>}
-                {status?.hyper?.supported && <button type="button" className="btn" onClick={() => setHyperOpen(true)}>Configure Hyper key</button>}
-              </div>
-            ) : selected !== "root" && selectedItem ? (
+            {selected !== "root" && selectedItem ? (
               <ItemSettings
                 key={`${leader.id}-${selected.join(" ")}`}
                 item={selectedItem}

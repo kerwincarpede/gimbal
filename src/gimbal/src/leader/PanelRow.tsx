@@ -107,7 +107,9 @@ export default function PanelRow({ panel, first, second }: {
     );
   }
 
-  const panelWidth = preferred === null ? "minmax(0, 1fr)" : `${width}px`;
+  // Share the row equally only while half of it still fits the panel's minimum.
+  const halves = preferred === null && Math.floor((room - RESIZER_WIDTH) / 2) > min;
+  const panelWidth = halves ? "minmax(0, 1fr)" : `${width}px`;
 
   return (
     <div className={row} ref={container} style={{ "--panel-width": panelWidth } as CSSProperties}>

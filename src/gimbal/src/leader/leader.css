@@ -20,10 +20,7 @@
 .lc-rail span { writing-mode: vertical-rl; font-size: 12.5px; font-weight: 500; }
 .lc-insp { flex: 1; min-height: 0; overflow: auto; padding: 12px 20px 28px; display: flex; flex-direction: column; gap: 14px; min-width: 0; transition: padding-bottom var(--d3) var(--ease); }
 .lc-insp > * { flex: none; }
-.hyper-summary { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
-.hyper-summary h2, .hyper-heading { display: inline-flex; align-items: center; gap: 8px; }
-.hyper-summary p { color: var(--ink-2); font-size: 13px; line-height: 1.6; }
-.hyper-summary .msg.bad { color: var(--bad); }
+.hyper-heading { display: inline-flex; align-items: center; gap: 8px; }
 .app.dirty:has(.savebar.show) .lc-tree, .app.dirty:has(.savebar.show) .lc-insp { padding-bottom: 92px; }
 /* Autosave warnings in the leaders column: stays hidden while clean, and wraps the full reason when blocked. */
 .save-state { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 8px 10px; border-radius: 8px; background: var(--warn-soft); font-size: 12.5px; line-height: 1.45; color: var(--warn); text-wrap: pretty; animation: pop-in 160ms var(--ease); }
