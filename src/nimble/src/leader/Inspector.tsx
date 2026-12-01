@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import FileText from "../app/FileText";
 import { Fader, Segmented } from "../app/controls";
 import { Icon } from "../app/icons";
 import { keyLabel } from "../app/keys";
@@ -153,7 +154,7 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
         </button>
         <p className="trig-note" role="status">{listening ? "Press the key you want. Esc to stop." : note}</p>
       </div>
-      {message && <p className="msg bad" role="alert">{message}</p>}
+      {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
       {clash && <div className="chip-note warn"><Icon name="warn" /><span>Another leader also uses {keyLabel(trigger.key, platform)}. Change one of them.</span></div>}
       {problem && !clash && <div className="chip-note warn"><Icon name="warn" /><span>{problem}</span></div>}
       <div className="field">
@@ -317,7 +318,7 @@ export function ItemSettings({ item, path, leader, siblings, profiles, onChange,
         </div>
       </div>
       {duplicate && <p className="msg bad" role="alert"><Icon name="warn" />Another item in this menu uses “{keyText(item.key, platform)}”. Pick a different key.</p>}
-      {message && <p className="msg bad" role="alert">{message}</p>}
+      {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
       <div className="field">
         <label htmlFor={`${ids}-label`}>Label</label>
         <input id={`${ids}-label`} type="text" value={labelOf(item)} autoComplete="off" aria-invalid={!labelOf(item).trim()} onChange={(e) => onChange(namedItem(item, e.target.value, !e.target.value.trim()))} />

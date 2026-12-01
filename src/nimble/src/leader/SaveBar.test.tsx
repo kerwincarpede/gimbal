@@ -201,6 +201,15 @@ describe("SaveBar with autosave on", () => {
     await waitFor(() => expect(saveState()).toBeNull());
   });
 
+  it("keeps the refusal short when the last good copy's notice already says where leaders.toml is broken", async () => {
+    start(() => {
+      throw new Error("leaders.toml has a mistake on line 20, column 10: invalid string. Fix it in your editor or with Edit as code; Nimble saves nothing to it until then.");
+    }, [{ ...loaded("Main", "rev-1"), recoveredFrom: "leaders.toml has a mistake on line 20, column 10: invalid string." }]);
+    await rename("Code");
+    await waitFor(() => expect(saveState()).toHaveTextContent("Not saved: fix leaders.toml in your editor or with Edit as code first."), { timeout: 2000 });
+    expect(within(saveState() as HTMLElement).getByText("leaders.toml", { selector: "code" })).toBeInTheDocument();
+  });
+
   it("offers Reload by the status after the file changed outside Nimble", async () => {
     const { requests } = start(() => {
       throw new Error("The configuration changed outside Nimble.");

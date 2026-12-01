@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import FileText from "../app/FileText";
 import Dialog from "../app/Dialog";
 import NimbleLogo from "../app/NimbleLogo";
 import NimbleMark from "../app/NimbleMark";
@@ -197,7 +198,7 @@ export default function FirstRun({ existing, onDone }: Props) {
               <button type="button" className="btn sm" onClick={check}>Check again</button>
             </div>
           )}
-          {message && <p className="msg bad" role="alert">{message}</p>}
+          {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
           <p className="faint small">Not now? Continue, and allow them later in Settings → Permissions.</p>
         </div>
       ) : (
@@ -227,7 +228,7 @@ export default function FirstRun({ existing, onDone }: Props) {
             </button>
             <p className="trig-note" role="status">{listening ? "Press the key you want. Esc to stop." : `${phrase} · click the key to choose another`}</p>
           </div>
-          {message && <p className="msg bad" role="alert">{message}</p>}
+          {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
           <p className="engrave">Suggestions</p>
           <div className="sugg">
             {suggestedTriggers(platform, !!status?.nativeInput, status?.suggestions ?? []).map((suggestion) => {
@@ -272,7 +273,7 @@ export default function FirstRun({ existing, onDone }: Props) {
           <div className="ob-mark"><NimbleMark size={96} enter /></div>
           {title("You're set")}
           <p>{chosen.key ? `${chosen.mode === "shortcut" ? `Press ${phrase}` : phrase} anywhere to open your menu.` : "Add a key in Leader Cuts to open your menu from anywhere."}</p>
-          {message && <p className="msg bad" role="alert">{message}</p>}
+          {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
           <div className="row">
             <button type="button" className="btn" disabled={!chosen.key} onClick={() => void keep().then((id) => {
               if (id) void request({ kind: "open", leaderId: id }).catch(() => {});

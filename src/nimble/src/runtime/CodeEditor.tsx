@@ -1,4 +1,5 @@
 import { StreamLanguage } from "@codemirror/language";
+import FileText from "../app/FileText";
 import { toml } from "@codemirror/legacy-modes/mode/toml";
 import { linter, lintGutter } from "@codemirror/lint";
 import { listen } from "@tauri-apps/api/event";
@@ -122,10 +123,10 @@ export default function CodeEditor({ file, onClose }: Props) {
         {outside && <p className="msg warn">This file changed outside Nimble. Reload it before saving.</p>}
         {blocked && (
           <p className="msg bad" role="alert">
-            Fix {errors.length === 1 ? "this problem" : "these problems"} to save: {errors.map((e) => `line ${e.line}, column ${e.column}: ${e.message}`).join("; ")}
+            Fix {errors.length === 1 ? "this problem" : "these problems"} to save: <FileText text={errors.map((e) => `line ${e.line}, column ${e.column}: ${e.message}`).join("; ")} />
           </p>
         )}
-        {message && <p className="msg bad" role="alert">{message}</p>}
+        {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
         <div ref={host} className="code-host" data-testid="code-editor" />
       </div>
     </Dialog>

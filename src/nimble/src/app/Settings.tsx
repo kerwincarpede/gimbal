@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from "react";
+import FileText from "./FileText";
 import { listen } from "@tauri-apps/api/event";
 import { CONFIG_CHANGED_EVENT, runtime } from "../runtime/api";
 import type { BackgroundStatus, ConfigFile, PermissionName, Permissions } from "../runtime/types";
@@ -185,7 +186,7 @@ function ThemeRow() {
           />
         )}
       </div>
-      {message && <p className="msg bad" role="alert">{message}</p>}
+      {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
     </>
   );
 }
@@ -235,7 +236,7 @@ function ComputerRow() {
       <div>
         <b>Computer name</b>
         <p>Settings you keep for this computer only are saved under this name in <code>computers.toml</code>.</p>
-        {message && <p className="msg bad" role="alert">{message}</p>}
+        {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
       </div>
       <div className="row">
         <input aria-label="Computer name" value={draft} disabled={name === null} onChange={(e) => setDraft(e.target.value)} />
@@ -289,7 +290,7 @@ function General() {
           </div>
         </div>
       </section>
-      {message && <p className="msg bad" role="alert">{message}</p>}
+      {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
     </>
   );
 }
@@ -381,7 +382,7 @@ function PermissionsSection({ permissions, onChange }: { permissions: Permission
         <p className="sub">What {name} needs to allow before Nimble can do its job.</p>
       </div>
       <section className="set-group">{rows}</section>
-      {message && <p className="msg bad" role="alert">{message}</p>}
+      {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
     </>
   );
 }
@@ -482,7 +483,7 @@ function Configuration() {
       </section>
       {asCode && <CodeEditor file={asCode} onClose={() => { setAsCode(null); load().catch(fail); }} />}
       {dirty && <p className="msg warn">Save or discard your Leader Cuts changes before importing or changing the folder.</p>}
-      {message && <p className="msg bad" role="alert">{message}</p>}
+      {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
     </>
   );
 }
@@ -556,7 +557,7 @@ function UpdatesSection({ updates }: { updates: Updates }) {
       </section>
       {channel === "edge" && <p className="msg warn">Nimble never installs an older version, so moving back to Stable keeps this version until Stable passes it.</p>}
       {state === "failed" && updates.error && <p className="msg bad" role="alert">{updates.error}</p>}
-      {message && <p className="msg bad" role="alert">{message}</p>}
+      {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
       <p className="privacy">
         <Icon name="shield" />
         <span>Nimble goes online only to check GitHub for updates. No account, no analytics.</span>

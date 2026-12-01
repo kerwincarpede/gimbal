@@ -305,6 +305,8 @@ describe("WorkspacePage", () => {
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Workspace name" }), { key: "Enter" });
     await waitFor(() => expect(requests(calls, "save")).toHaveLength(1));
     await waitFor(() => expect(screen.getByRole("button", { name: "Edit as code" })).toBeEnabled());
+    // The refusal under the title shows the file name as code.
+    expect(within(inspector()).getAllByText("workspaces.toml", { selector: "code" }).length).toBeGreaterThan(0);
   });
 
   it("renames in place and refuses a name another workspace has", async () => {
