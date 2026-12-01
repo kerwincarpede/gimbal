@@ -146,11 +146,29 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
                 drop(state);
                 return write_json(&mut stream, &reply);
             }
-            if state.requested != enable {
+            if state.requested != enable || (!enable && state.paused) {
                 state.requested = enable;
+                // Disabling ends a pause, so the next enable tiles at once.
+                state.paused &= enable;
                 state.revision += 1;
                 manager.changed.notify_all();
             }
+        }
+        "pause" | "resume" => {
+            let pause = req.command == "pause";
+            if state.paused != pause {
+                state.paused = pause;
+                state.revision += 1;
+                manager.changed.notify_all();
+            }
+        }
+        "restore" => {
+            // The manager loop moves the windows back on its next tick.
+            state.restore = true;
+            state.requested = false;
+            state.paused = false;
+            state.revision += 1;
+            manager.changed.notify_all();
         }
         _ => {
             drop(state);
@@ -300,6 +318,29 @@ mod tests {
             "unsupported"
         );
     }
+    #[test]
+    fn pause_resume_and_restore_change_tiling_state_once() {
+        let manager = manager();
+        let enabled = response(&mut request(manager.clone(), 1, "enable"));
+        assert_eq!(enabled["paused"], false);
+        assert_eq!(enabled["capabilities"]["tiling"], true);
+        let paused = response(&mut request(manager.clone(), 1, "pause"));
+        assert_eq!(paused["paused"], true);
+        assert_eq!(paused["ownership"], "manager");
+        assert!(!manager.state.lock().unwrap().tiling());
+        assert_eq!(response(&mut request(manager.clone(), 1, "pause")), paused);
+        let resumed = response(&mut request(manager.clone(), 1, "resume"));
+        assert_eq!(resumed["paused"], false);
+        assert!(manager.state.lock().unwrap().tiling());
+        let restored = response(&mut request(manager.clone(), 1, "restore"));
+        assert_eq!(restored["enabled"], false);
+        assert_eq!(restored["ownership"], "disabled");
+        assert!(manager.state.lock().unwrap().restore);
+        response(&mut request(manager.clone(), 1, "pause"));
+        let disabled = response(&mut request(manager, 1, "disable"));
+        assert_eq!(disabled["paused"], false);
+    }
+
     #[test]
     fn stale_socket_is_replaced_after_its_owner_exits() {
         let base = tempfile::tempdir().unwrap();

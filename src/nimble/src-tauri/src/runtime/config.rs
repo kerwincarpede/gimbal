@@ -99,7 +99,7 @@ pub fn revision(bytes: Option<&[u8]>) -> String {
 }
 
 /// The namespaces features may store. A feature adds its name here.
-pub const NAMESPACES: &[&str] = &["leader", "workspace", "settings"];
+pub const NAMESPACES: &[&str] = &["leader", "workspace", "settings", "tiling"];
 
 fn check_namespace(name: &str) -> Result<(), ConfigError> {
     if NAMESPACES.contains(&name) {

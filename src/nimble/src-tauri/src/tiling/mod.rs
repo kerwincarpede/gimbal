@@ -1,0 +1,717 @@
+//! Opt-in tiling of visible windows, driven by the window manager loop.
+//!
+//! The engine is platform-independent: each tick it receives the displays and
+//! the eligible windows and returns the moves that bring them into their
+//! tiles. Only displays whose windows, area or settings changed are laid out
+//! again, and only windows whose tile changed are moved. A window that does
+//! not take its tile is left where it settled instead of being retried, so a
+//! minimum size can never cause a move loop. Nothing here raises or focuses
+//! a window.
+
+pub mod rules;
+pub mod tree;
+
+#[cfg(target_os = "macos")]
+mod macos;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Deserialize;
+
+pub use rules::TilingConfig;
+use tree::{Container, Orientation};
+pub use tree::{Rect, WindowId};
+
+/// How close a frame must be to its tile to count as placed, in points.
+const TOLERANCE: i32 = 2;
+
+/// A display as the manager observation reports it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Screen {
+    pub id: String,
+    pub name: String,
+    pub work_area: Rect,
+    pub primary: bool,
+}
+
+/// An eligible window: visible, standard, not minimised or full screen, and
+/// movable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Observed {
+    pub id: WindowId,
+    pub bundle_id: Option<String>,
+    pub app_name: String,
+    pub frame: Rect,
+}
+
+/// A frame to give a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Move {
+    pub id: WindowId,
+    pub frame: Rect,
+}
+
+#[derive(Clone, Debug)]
+struct Tracked {
+    display: Option<String>,
+    original: Rect,
+    target: Option<Rect>,
+    settled: bool,
+}
+
+/// The tiling state for one session: a tree per display and what Nimble
+/// last asked of each window.
+#[derive(Default)]
+pub struct Engine {
+    trees: BTreeMap<String, Container>,
+    windows: BTreeMap<WindowId, Tracked>,
+    areas: BTreeMap<String, (Rect, i32)>,
+    config: Option<TilingConfig>,
+}
+
+impl Engine {
+    /// The moves this tick needs.
+    pub fn step(
+        &mut self,
+        screens: &[Screen],
+        observed: &[Observed],
+        config: &TilingConfig,
+    ) -> Vec<Move> {
+        if screens.is_empty() {
+            return Vec::new();
+        }
+        let mut dirty = BTreeSet::new();
+        if self.config.as_ref() != Some(config) {
+            // New settings can change float rules, so start the trees again
+            // in the same order.
+            self.config = Some(config.clone());
+            self.trees.clear();
+            self.areas.clear();
+            for tracked in self.windows.values_mut() {
+                tracked.display = None;
+                tracked.target = None;
+            }
+        }
+        let orientation = |screens: &[Screen], id: &str| {
+            screens
+                .iter()
+                .find(|s| s.id == id)
+                .map_or(Orientation::Horizontal, |s| {
+                    Orientation::automatic(s.work_area)
+                })
+        };
+
+        // A removed display hands its windows to the display they now sit on.
+        let gone: Vec<String> = self
+            .trees
+            .keys()
+            .filter(|id| !screens.iter().any(|s| &s.id == *id))
+            .cloned()
+            .collect();
+        for id in gone {
+            if let Some(tree) = self.trees.remove(&id) {
+                for window in tree.windows() {
+                    if let Some(tracked) = self.windows.get_mut(&window) {
+                        tracked.display = None;
+                        tracked.target = None;
+                    }
+                }
+            }
+            self.areas.remove(&id);
+        }
+
+        // Closed windows leave their trees.
+        let present: BTreeSet<WindowId> = observed.iter().map(|w| w.id).collect();
+        let closed: Vec<WindowId> = self
+            .windows
+            .keys()
+            .filter(|id| !present.contains(id))
+            .copied()
+            .collect();
+        for id in closed {
+            if let Some(Tracked {
+                display: Some(display),
+                ..
+            }) = self.windows.remove(&id)
+                && let Some(tree) = self.trees.get_mut(&display)
+            {
+                tree.remove(id, orientation(screens, &display));
+                dirty.insert(display);
+            }
+        }
+
+        let mut ordered: Vec<&Observed> = observed.iter().collect();
+        ordered.sort_by_key(|w| w.id);
+        for window in ordered {
+            let here = screen_for(screens, window.frame).id.clone();
+            let tracked = self.windows.entry(window.id).or_insert_with(|| Tracked {
+                display: None,
+                original: window.frame,
+                target: None,
+                settled: false,
+            });
+            if config.floats(window.bundle_id.as_deref(), &window.app_name) {
+                if let Some(display) = tracked.display.take()
+                    && let Some(tree) = self.trees.get_mut(&display)
+                {
+                    tree.remove(window.id, orientation(screens, &display));
+                    dirty.insert(display);
+                }
+                tracked.target = None;
+                continue;
+            }
+            match tracked.display.clone() {
+                None => {
+                    let tree = self.trees.entry(here.clone()).or_insert_with(|| Container {
+                        mode: config.layout,
+                        ..Container::default()
+                    });
+                    tree.insert(window.id);
+                    tracked.display = Some(here.clone());
+                    dirty.insert(here);
+                }
+                Some(display) => {
+                    let Some(target) = tracked.target else {
+                        dirty.insert(display);
+                        continue;
+                    };
+                    if window.frame.near(target, TOLERANCE) {
+                        tracked.settled = true;
+                    } else if tracked.settled {
+                        // Moved by hand after it was placed: follow it to its
+                        // new display, then put it back into a tile once.
+                        tracked.settled = false;
+                        tracked.target = None;
+                        if display != here {
+                            if let Some(tree) = self.trees.get_mut(&display) {
+                                tree.remove(window.id, orientation(screens, &display));
+                            }
+                            self.trees
+                                .entry(here.clone())
+                                .or_insert_with(|| Container {
+                                    mode: config.layout,
+                                    ..Container::default()
+                                })
+                                .insert(window.id);
+                            tracked.display = Some(here.clone());
+                            dirty.insert(here);
+                        }
+                        dirty.insert(display);
+                    }
+                    // Otherwise the window refused its tile; leave it.
+                }
+            }
+        }
+
+        for screen in screens {
+            let area = config.tiling_area(&screen.id, &screen.name, screen.work_area);
+            let inner = config.inner_for(&screen.id, &screen.name);
+            if self.areas.get(&screen.id) != Some(&(area, inner)) {
+                self.areas.insert(screen.id.clone(), (area, inner));
+                dirty.insert(screen.id.clone());
+            }
+        }
+
+        let mut moves = Vec::new();
+        for display in dirty {
+            let Some(tree) = self.trees.get(&display) else {
+                continue;
+            };
+            let Some(&(area, inner)) = self.areas.get(&display) else {
+                continue;
+            };
+            for (id, frame) in tree.frames(area, inner, config.accordion_padding) {
+                let Some(tracked) = self.windows.get_mut(&id) else {
+                    continue;
+                };
+                if tracked.target != Some(frame) {
+                    tracked.target = Some(frame);
+                    tracked.settled = false;
+                    moves.push(Move { id, frame });
+                }
+            }
+        }
+        self.trees.retain(|_, tree| !tree.children.is_empty());
+        moves.sort_by_key(|m| m.id);
+        moves
+    }
+
+    /// Forgets what was asked of each window, so the next step places every
+    /// window again. Used when Nimble takes ownership back.
+    pub fn invalidate(&mut self) {
+        for tracked in self.windows.values_mut() {
+            tracked.target = None;
+            tracked.settled = false;
+        }
+        self.areas.clear();
+    }
+
+    /// The moves that return each tiled window to where it was before Nimble
+    /// first tiled it, forgetting all tiling state.
+    pub fn restore(&mut self) -> Vec<Move> {
+        let moves = self
+            .windows
+            .iter()
+            .filter(|(_, tracked)| tracked.display.is_some() || tracked.target.is_some())
+            .map(|(&id, tracked)| Move {
+                id,
+                frame: tracked.original,
+            })
+            .collect();
+        *self = Self::default();
+        moves
+    }
+
+    /// How many windows are tiled now.
+    pub fn tiled(&self) -> usize {
+        self.trees.values().map(|tree| tree.windows().len()).sum()
+    }
+}
+
+/// The display holding a frame's centre, else the primary display.
+fn screen_for(screens: &[Screen], frame: Rect) -> &Screen {
+    let (x, y) = frame.centre();
+    screens
+        .iter()
+        .find(|s| s.work_area.contains(x, y))
+        .or_else(|| screens.iter().find(|s| s.primary))
+        .unwrap_or(&screens[0])
+}
+
+/// Reads and moves windows. The macOS implementation uses Accessibility.
+pub trait Desktop: Send {
+    /// The eligible windows now, or why they cannot be read.
+    fn windows(&mut self) -> Result<Vec<Observed>, String>;
+    /// Applies moves without raising or focusing any window.
+    fn apply(&mut self, moves: &[Move]);
+}
+
+#[cfg(not(target_os = "macos"))]
+struct Unsupported;
+
+#[cfg(not(target_os = "macos"))]
+impl Desktop for Unsupported {
+    fn windows(&mut self) -> Result<Vec<Observed>, String> {
+        Err("Tiling is unsupported in this session.".into())
+    }
+    fn apply(&mut self, _: &[Move]) {}
+}
+
+/// The desktop for this platform.
+pub fn system_desktop() -> Box<dyn Desktop> {
+    #[cfg(target_os = "macos")]
+    {
+        Box::new(macos::AxDesktop::default())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Box::new(Unsupported)
+    }
+}
+
+/// What the manager asks of the tiler on one tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Tile when `active`, otherwise leave windows alone.
+    Tick { active: bool },
+    /// Put windows back where they were and stop.
+    Restore,
+}
+
+/// Drives an [`Engine`] against a [`Desktop`].
+pub struct Tiler {
+    engine: Engine,
+    desktop: Box<dyn Desktop>,
+    active: bool,
+}
+
+impl Tiler {
+    pub fn new(desktop: Box<dyn Desktop>) -> Self {
+        Self {
+            engine: Engine::default(),
+            desktop,
+            active: false,
+        }
+    }
+
+    /// Runs one tick. Returns the number of tiled windows, or why tiling
+    /// could not read the desktop.
+    pub fn run(
+        &mut self,
+        command: Command,
+        screens: &[Screen],
+        config: &TilingConfig,
+    ) -> Result<usize, String> {
+        match command {
+            Command::Restore => {
+                let moves = self.engine.restore();
+                self.desktop.apply(&moves);
+                self.active = false;
+                Ok(0)
+            }
+            Command::Tick { active: false } => {
+                self.active = false;
+                Ok(self.engine.tiled())
+            }
+            Command::Tick { active: true } => {
+                if !self.active {
+                    self.engine.invalidate();
+                    self.active = true;
+                }
+                // A failed read, such as lost permission, moves nothing, and
+                // the next successful read places every window again.
+                let windows = self
+                    .desktop
+                    .windows()
+                    .inspect_err(|_| self.active = false)?;
+                let moves = self.engine.step(screens, &windows, config);
+                self.desktop.apply(&moves);
+                Ok(self.engine.tiled())
+            }
+        }
+    }
+}
+
+/// The displays inside a manager observation.
+pub fn screens(displays: &serde_json::Value) -> Vec<Screen> {
+    serde_json::from_value(displays.clone()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    fn rect(x: i32, y: i32, width: i32, height: i32) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    fn screen(id: &str, name: &str, area: Rect, primary: bool) -> Screen {
+        Screen {
+            id: id.into(),
+            name: name.into(),
+            work_area: area,
+            primary,
+        }
+    }
+
+    fn window(id: WindowId, app: &str, frame: Rect) -> Observed {
+        Observed {
+            id,
+            bundle_id: Some(format!("com.example.{app}")),
+            app_name: app.into(),
+            frame,
+        }
+    }
+
+    fn no_gaps() -> TilingConfig {
+        serde_json::from_value(serde_json::json!({"inner": 0, "outer": 0})).unwrap()
+    }
+
+    /// Applies moves to the observed frames, as a compliant app would.
+    fn settle(windows: &mut [Observed], moves: &[Move]) {
+        for m in moves {
+            if let Some(w) = windows.iter_mut().find(|w| w.id == m.id) {
+                w.frame = m.frame;
+            }
+        }
+    }
+
+    #[test]
+    fn reflow_is_deterministic_and_moves_only_affected_windows() {
+        let screens = [
+            screen("A", "Built-in", rect(0, 0, 1000, 500), true),
+            screen("B", "HISENSE", rect(1000, 0, 1000, 500), false),
+        ];
+        let mut windows = vec![
+            window(2, "Editor", rect(10, 10, 300, 300)),
+            window(1, "Editor", rect(20, 20, 300, 300)),
+            window(3, "Browser", rect(1100, 10, 300, 300)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        assert_eq!(
+            moves,
+            vec![
+                Move {
+                    id: 1,
+                    frame: rect(0, 0, 500, 500)
+                },
+                Move {
+                    id: 2,
+                    frame: rect(500, 0, 500, 500)
+                },
+                Move {
+                    id: 3,
+                    frame: rect(1000, 0, 1000, 500)
+                },
+            ]
+        );
+        let mut again = Engine::default();
+        let mut reversed = windows.clone();
+        reversed.reverse();
+        assert_eq!(again.step(&screens, &reversed, &config), moves);
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        // Opening a window on display B leaves display A alone.
+        windows.push(window(4, "Notes", rect(1500, 100, 200, 200)));
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![
+                Move {
+                    id: 3,
+                    frame: rect(1000, 0, 500, 500)
+                },
+                Move {
+                    id: 4,
+                    frame: rect(1500, 0, 500, 500)
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn windows_sharing_a_title_and_frame_keep_separate_tiles() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 900, 600), true)];
+        let mut windows = vec![
+            window(7, "Terminal", rect(0, 0, 400, 400)),
+            window(8, "Terminal", rect(0, 0, 400, 400)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        assert_eq!(moves.len(), 2);
+        settle(&mut windows, &moves);
+        windows.remove(0);
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![Move {
+                id: 8,
+                frame: rect(0, 0, 900, 600)
+            }]
+        );
+        assert_eq!(engine.tiled(), 1);
+    }
+
+    #[test]
+    fn mixed_size_displays_lay_out_in_their_own_points_and_orientation() {
+        // A portrait display left of the primary, with negative coordinates.
+        let screens = [
+            screen("R", "Built-in Retina Display", rect(0, 25, 1512, 957), true),
+            screen("P", "DELL", rect(-1080, -600, 1080, 1920), false),
+        ];
+        let mut windows = vec![
+            window(1, "Mail", rect(-900, -400, 400, 400)),
+            window(2, "Mail", rect(-900, 400, 400, 400)),
+        ];
+        let config = TilingConfig::default();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        assert_eq!(
+            moves,
+            vec![
+                Move {
+                    id: 1,
+                    frame: rect(-1070, -590, 1060, 946)
+                },
+                Move {
+                    id: 2,
+                    frame: rect(-1070, 364, 1060, 946)
+                },
+            ]
+        );
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+    }
+
+    #[test]
+    fn a_disconnected_display_hands_its_windows_to_the_primary() {
+        let both = [
+            screen("A", "Built-in", rect(0, 0, 1000, 500), true),
+            screen("B", "SAMSUNG", rect(1000, 0, 1000, 500), false),
+        ];
+        let mut windows = vec![
+            window(1, "Editor", rect(0, 0, 100, 100)),
+            window(2, "Browser", rect(1200, 0, 100, 100)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        let moves = engine.step(&both, &windows, &config);
+        settle(&mut windows, &moves);
+        let only = [both[0].clone()];
+        assert_eq!(
+            engine.step(&only, &windows, &config),
+            vec![
+                Move {
+                    id: 1,
+                    frame: rect(0, 0, 500, 500)
+                },
+                Move {
+                    id: 2,
+                    frame: rect(500, 0, 500, 500)
+                },
+            ]
+        );
+        assert!(engine.step(&[], &windows, &config).is_empty());
+    }
+
+    #[test]
+    fn manual_drags_retile_once_and_refused_tiles_are_not_retried() {
+        let screens = [
+            screen("A", "Built-in", rect(0, 0, 1000, 500), true),
+            screen("B", "HISENSE", rect(1000, 0, 1000, 500), false),
+        ];
+        let mut windows = vec![
+            window(1, "Editor", rect(0, 0, 100, 100)),
+            window(2, "Editor", rect(0, 0, 100, 100)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        // Dragged to display B: it follows, and A closes the gap.
+        windows[1].frame = rect(1300, 50, 400, 300);
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![
+                Move {
+                    id: 1,
+                    frame: rect(0, 0, 1000, 500)
+                },
+                Move {
+                    id: 2,
+                    frame: rect(1000, 0, 1000, 500)
+                },
+            ]
+        );
+        // Window 2 keeps a minimum size and never reaches its tile.
+        windows[0].frame = rect(0, 0, 1000, 500);
+        windows[1].frame = rect(1000, 0, 1000, 700);
+        for _ in 0..3 {
+            assert!(engine.step(&screens, &windows, &config).is_empty());
+        }
+    }
+
+    #[test]
+    fn floating_apps_and_restore_leave_or_return_windows() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let mut windows = vec![
+            window(1, "Editor", rect(40, 40, 300, 200)),
+            window(2, "Calculator", rect(60, 60, 200, 300)),
+        ];
+        let config: TilingConfig = serde_json::from_value(
+            serde_json::json!({"inner": 0, "outer": 0, "float": [{"appName": "calculator"}]}),
+        )
+        .unwrap();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        assert_eq!(
+            moves,
+            vec![Move {
+                id: 1,
+                frame: rect(0, 0, 1000, 500)
+            }]
+        );
+        settle(&mut windows, &moves);
+        assert_eq!(
+            engine.restore(),
+            vec![Move {
+                id: 1,
+                frame: rect(40, 40, 300, 200)
+            }]
+        );
+        assert_eq!(engine.tiled(), 0);
+    }
+
+    struct Fake {
+        windows: Arc<Mutex<Result<Vec<Observed>, String>>>,
+        applied: Arc<Mutex<Vec<Move>>>,
+    }
+
+    impl Desktop for Fake {
+        fn windows(&mut self) -> Result<Vec<Observed>, String> {
+            self.windows.lock().unwrap().clone()
+        }
+        fn apply(&mut self, moves: &[Move]) {
+            self.applied.lock().unwrap().extend_from_slice(moves);
+            if let Ok(windows) = &mut *self.windows.lock().unwrap() {
+                settle(windows, moves);
+            }
+        }
+    }
+
+    #[test]
+    fn the_tiler_pauses_survives_permission_loss_and_retiles_on_return() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let windows = Arc::new(Mutex::new(Ok(vec![window(
+            1,
+            "Editor",
+            rect(5, 5, 50, 50),
+        )])));
+        let applied = Arc::new(Mutex::new(Vec::new()));
+        let mut tiler = Tiler::new(Box::new(Fake {
+            windows: windows.clone(),
+            applied: applied.clone(),
+        }));
+        let config = no_gaps();
+        let active = Command::Tick { active: true };
+        assert_eq!(tiler.run(active, &screens, &config), Ok(1));
+        assert_eq!(applied.lock().unwrap().len(), 1);
+        // Paused: a manual move is left alone.
+        assert_eq!(
+            tiler.run(Command::Tick { active: false }, &screens, &config),
+            Ok(1)
+        );
+        if let Ok(list) = &mut *windows.lock().unwrap() {
+            list[0].frame = rect(100, 100, 200, 200);
+        }
+        assert_eq!(
+            tiler.run(Command::Tick { active: false }, &screens, &config),
+            Ok(1)
+        );
+        assert_eq!(applied.lock().unwrap().len(), 1);
+        // Permission lost: reading fails and nothing moves.
+        let saved = std::mem::replace(&mut *windows.lock().unwrap(), Err("denied".into()));
+        assert!(tiler.run(active, &screens, &config).is_err());
+        assert_eq!(applied.lock().unwrap().len(), 1);
+        *windows.lock().unwrap() = saved;
+        // Back in charge: the moved window returns to its tile.
+        assert_eq!(tiler.run(active, &screens, &config), Ok(1));
+        assert_eq!(
+            applied.lock().unwrap().last(),
+            Some(&Move {
+                id: 1,
+                frame: rect(0, 0, 1000, 500)
+            })
+        );
+        assert_eq!(tiler.run(Command::Restore, &screens, &config), Ok(0));
+        assert_eq!(
+            applied.lock().unwrap().last(),
+            Some(&Move {
+                id: 1,
+                frame: rect(5, 5, 50, 50)
+            })
+        );
+    }
+
+    #[test]
+    fn screens_parse_from_the_manager_observation() {
+        let parsed = screens(&serde_json::json!([{
+            "id": "UUID", "name": "HISENSE", "primary": true,
+            "workArea": {"x": 0, "y": 25, "width": 3840, "height": 2135}
+        }]));
+        assert_eq!(
+            parsed,
+            vec![screen("UUID", "HISENSE", rect(0, 25, 3840, 2135), true)]
+        );
+        assert!(screens(&serde_json::json!(null)).is_empty());
+    }
+}
