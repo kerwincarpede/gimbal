@@ -1,43 +1,65 @@
 # macOS desk recovery
 
-Keep off-screen window parking disabled. Use visible tiling and focus-only desks. In the controlled single-display trial on 1 December 2026, macOS clamped the parking request, leaving part of the fixture window visible. Restoring that window worked, but this does not establish recovery of parked windows.
+The recovery spike is complete. The disposable prototype recovered two same-app, same-title fixtures after a manager force quit, after Accessibility access was revoked and restored, and while Mission Control was open. The third fixture stayed minimised throughout.
 
-## Preflight on 1 December 2026
+These results establish journalled recovery for the tested fixtures on the built-in display. They do not establish isolated desks for arbitrary apps. The prototype's off-screen move was clamped, and its window lookup failed during native fullscreen. These are limits of this prototype, not evidence that macOS desk management is impossible.
 
-The test-window fixture and Accessibility probe built on the disposable local branch `feature/55-disposable-ax-probe`. The Mac ran macOS 27.0.1 (26A434) with System Integrity Protection enabled. Its only online display was the internal 3456 × 2234 panel, with mirroring off. AeroSpace and JankyBorders were running.
+Production parking remains disabled. Use visible tiling and focus-only desks. This documentation change does not add or enable window-management behaviour.
 
-The shell had both Accessibility and Screen Recording permission. The separately bundled probe initially had neither. After the operator granted Accessibility, the bundled probe reported `AX trusted: true` and `Screen Recording granted: false`. The probe used public Accessibility APIs only; its binary remains outside the documentation PR and release inputs.
+## Environment
 
-## Controlled fixture trial
+Tests ran on 1 December 2026, on macOS 27.0.1 (26A434), with System Integrity Protection enabled. The only online display was the internal Retina panel, with a logical desktop of 2056 × 1329 points and mirroring off.
 
-The operator confirmed availability and permission to pause AeroSpace. `aerospace enable off --fail-if-noop` succeeded before the fixture opened. AeroSpace was re-enabled after restoring and closing the disposable fixture. JankyBorders remained running.
+The fixture and probe live on the disposable local branch `feature/55-disposable-ax-probe`, outside release inputs. The separately bundled probe reported Accessibility granted and Screen Recording denied before the trials. It used public Accessibility APIs, not screen capture. Rebuilding the ad-hoc probe required a fresh Accessibility grant; the same build was then used throughout the completed trial sequence.
 
-The fixture created three same-app, same-title windows with explicit Accessibility identifiers and different labels. The third started minimised. Its own log recorded these AppKit frames in points, using a bottom-left origin:
+AeroSpace was paused before opening each fixture session and re-enabled after closing the disposable windows. JankyBorders remained running. Stage Manager was off, and its control was disabled because **Displays have separate Spaces** was off. That setting was not changed.
 
-| Window | Before | After parking request | After restore |
-| --- | --- | --- | --- |
-| `fixture-a` | `(60, 90, 320, 232)` | `(-280, 90, 320, 232)` | `(60, 90, 320, 232)` |
-| `fixture-b` | `(110, 130, 320, 232)` | Unchanged | Unchanged |
-| `user-minimised` | `(160, 170, 320, 232)`, minimised | Unchanged, minimised | Unchanged, minimised |
+## Fixture and journal
 
-The journal recorded `fixture-a` at Accessibility bounds `(60, 1007, 320, 232)`, using a top-left origin. The probe requested x = -384, but macOS placed it at x = -280, leaving 40 points on screen. The probe correctly reported `Move not confirmed. Retain journal for recovery.` A fresh invocation read the journal, matched the explicit identifier rather than the title, and restored the original bounds on the built-in display.
+Three windows in one app shared the title `Desk recovery fixture`. Each had an explicit Accessibility identifier and a different visible label. The third started minimised. The fixture logged its own geometry and minimised state independently of the probe.
 
-The trial stopped at this failed parking precondition. It did not park the second window or simulate a force quit during a move. Restoration after a clean one-shot probe exit is not force-quit recovery. Explicit fixture identifiers do not establish identity for ordinary apps that omit them. No Accessibility revocation or display changes were attempted.
+The long-running probe wrote a separate journal for each visible window before moving either. Each journal held the fixture PID, bundle ID, explicit window identifier, original bounds and original display ID. Recovery required the same fixture process and a unique identifier match; it did not guess from titles or modify minimised windows. This does not prove identity recovery for ordinary apps that omit identifiers or for a relaunched target app.
 
-| Configuration or event | Recovery evidence |
-| --- | --- |
-| Single display, sleep and wake | Untested |
-| Adjacent displays, then unplug the original display | Untested |
-| Mirrored displays | Untested |
-| Mission Control, Stage Manager and native fullscreen | Untested in each mode |
-| JankyBorders active | Clamped move and cold-invocation restore observed on the built-in display only; isolated-desk recovery unverified |
-| Manager force quit and relaunch with identically titled windows | Untested |
-| Accessibility permission revoked and restored | Untested |
+Initial AppKit frames, in points with a bottom-left origin:
 
-## Reproducing a recovery check
+| Fixture | Original frame | State |
+| --- | --- | --- |
+| `fixture-a` | `(60, 90, 320, 232)` | Visible |
+| `fixture-b` | `(110, 130, 320, 232)` | Visible |
+| `user-minimised` | `(160, 170, 320, 232)` | Minimised |
 
-Arrange a controlled session with disposable windows and pause competing window managers. Keep the prototype on a disposable branch. Use public Accessibility APIs with System Integrity Protection enabled and Screen Recording permission disabled.
+The corresponding Accessibility origins, with a top-left origin, were `(60, 1007)`, `(110, 967)` and `(160, 927)`.
 
-Open two windows in the same app with identical titles and distinguishable contents. Minimise a third window yourself. Record the macOS version, display arrangement, visible bounds of each test window and which window is minimised. Park the two visible windows, force quit the prototype, relaunch it and request recovery. Identify each window by its contents when checking the result. The prototype must recover each window without guessing from its title and leave the third window minimised.
+## Results
 
-Repeat the check for each event or mode above. For the permission check, revoke Accessibility access after parking and restore it before requesting recovery. Record the exact sequence, final bounds and display for each window. Check that each window is reachable on its original display, or on a connected display when the original is absent. A stranded window or ambiguous match rules out parking for that configuration. Leave unavailable configurations marked untested.
+| Trial | Observation | Verdict |
+| --- | --- | --- |
+| Off-screen parking request | Requested x = -384 for each visible fixture. macOS clamped each to x = -280, leaving 40 points on screen. The probe recorded the mismatch. | This parking technique did not fully hide the fixtures. |
+| Manager force quit and relaunch | After journalling and moving both fixtures, the live probe was killed with `SIGKILL`. A fresh process read both journals and restored the exact original frames. The independent fixture log matched, and the third window stayed minimised. | Recovery passed for the two displaced fixtures, not fully hidden windows. |
+| Accessibility revoked and restored | Access was revoked while the probe was alive. A new preflight reported Accessibility denied and Screen Recording denied. After killing the probe, recovery was refused without moving the fixtures. Access was restored to the same build; a fresh recovery process restored both original frames. | Permission-loss recovery passed on the original display. |
+| Mission Control | The Dock's Accessibility tree confirmed that Mission Control was open. The probe was force-quit and relaunched for recovery while that mode was open. Both original frames and the minimised state were recovered. | Recovery passed in this configuration. |
+| Native fullscreen | The fixture confirmed `fixture-a` was fullscreen. After the probe was force-quit, recovery failed with `Missing or ambiguous fixture identifier: fixture-b`. It did not fall back to a title match. After exiting fullscreen, recovery restored both exact original frames. | Recovery failed during fullscreen and passed after leaving it. |
+| JankyBorders | It remained running during the completed trials above. | No additional recovery failure was observed in those trials. |
+
+The initial one-shot trial also restored a clamped fixture, but that result alone was not force-quit evidence. The later long-running trial above supplied the actual `SIGKILL` test.
+
+## Coverage limits
+
+- System sleep and wake were not tested. Scheduling an automatic wake required administrator authorisation, which was not supplied. Display sleep was not substituted for system sleep.
+- Adjacent displays, mirroring, unplugging the original display and recovery onto another display were not tested: only the built-in display was connected.
+- Stage Manager was not tested because enabling its prerequisite would require changing the session configuration. No logout was performed.
+- A synthetic stale-bounds fallback test was prepared but not run. It is not hardware-unplug evidence.
+
+Testing stopped at the operator's request. These omissions are recorded coverage limits, not requests for another session or blockers to finishing this spike. No broader recovery guarantee follows from the completed trials.
+
+## Reproducing the completed trials
+
+Build the disposable fixture and long-running probe, grant only Accessibility to the probe, and confirm SIP is enabled. Pause competing placement management before opening fixture windows. Retain a separate journal directory per trial.
+
+1. Launch `parkhold FIXTURE_PID JOURNAL_DIRECTORY --controlled-session`. Check both original journals, both observed moves and the probe's holding PID. A successful setter does not prove off-screen parking: compare requested and observed bounds.
+2. Send `SIGKILL` only to that probe PID, leaving the fixture alive. Launch a fresh probe with `restoreall FIXTURE_PID JOURNAL_DIRECTORY --controlled-session`. Compare both restored frames and the third window's minimised state with the fixture's independent log.
+3. For permission loss, revoke the probe's Accessibility access after journalling. Confirm recovery is refused while access is denied, restore access to the same build, and retry from the original journals.
+4. For Mission Control, confirm that mode is active before killing the probe and requesting recovery. For native fullscreen, record recovery both during fullscreen and after leaving it. Do not replace a missing identifier with a title guess.
+5. Close only the disposable fixture and restore the competing manager's original state.
+
+The completed local run's machine-readable results are retained under `.playwright-mcp/DeskLab2/run-ec4993a2/results.json` in the disposable worktree, alongside the individual probe logs. Generated binaries and raw session artifacts are not part of this PR or any release.
