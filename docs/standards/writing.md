@@ -13,7 +13,7 @@ This covers UI text, `docs/`, the README and PR titles.
 
 - A change users can see updates the README in the same PR if it changes what the README says.
 - A change to how something is built, run or released updates `docs/development.md`.
-- Describe what Gimbal does today. Check every claim against the code, and leave out plans and history.
+- Describe what Nimble does today. Check every claim against the code, and leave out plans and history.
 
 ## PR titles
 

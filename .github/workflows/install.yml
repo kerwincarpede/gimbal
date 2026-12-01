@@ -1,7 +1,7 @@
 name: Install
 
-# Smoke-tests the one-line installer (src/gimbal-docs/public/install.sh,
-# served at https://kerwincarpede.github.io/gimbal/install.sh) by installing
+# Smoke-tests the one-line installer (src/nimble-docs/public/install.sh,
+# served at https://kerwincarpede.github.io/nimble/install.sh) by installing
 # the latest published release with it, once for each kind of install it
 # does: the .app on macOS, the .deb on Ubuntu, the .rpm on Fedora and the
 # AppImage on Arch. Each job runs the script from stdin, as
@@ -9,7 +9,7 @@ name: Install
 on:
   pull_request:
     paths:
-      - src/gimbal-docs/public/install.sh
+      - src/nimble-docs/public/install.sh
       - .github/workflows/install.yml
   workflow_dispatch:
 
@@ -26,7 +26,7 @@ env:
   GIT_CONFIG_COUNT: 1
   GIT_CONFIG_KEY_0: init.defaultBranch
   GIT_CONFIG_VALUE_0: main
-  INSTALL_SH: src/gimbal-docs/public/install.sh
+  INSTALL_SH: src/nimble-docs/public/install.sh
 
 jobs:
   shellcheck:
@@ -41,21 +41,21 @@ jobs:
   macos:
     name: macOS (.app)
     needs: shellcheck
-    # An Apple silicon runner: Gimbal ships no Intel build for macOS.
+    # An Apple silicon runner: Nimble ships no Intel build for macOS.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Gimbal
+      - name: Install Nimble
         run: sh < "$INSTALL_SH"
 
-      - name: Check Gimbal is installed without quarantine
+      - name: Check Nimble is installed without quarantine
         run: |
-          app=/Applications/Gimbal.app
+          app=/Applications/Nimble.app
           test -d "$app" || { echo "::error::$app is missing"; exit 1; }
           id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")
-          [ "$id" = com.kerwincarpede.gimbal ] ||
-            { echo "::error::$app is $id, not Gimbal"; exit 1; }
+          [ "$id" = com.kerwincarpede.nimble ] ||
+            { echo "::error::$app is $id, not Nimble"; exit 1; }
           if xattr -lr "$app" | grep -q com.apple.quarantine; then
             echo "::error::$app still has the quarantine attribute"
             xattr -lr "$app" | grep com.apple.quarantine
@@ -63,9 +63,9 @@ jobs:
           fi
           echo "$app is installed and not quarantined."
 
-      - name: Quit Gimbal
+      - name: Quit Nimble
         if: always()
-        run: osascript -e 'tell application id "com.kerwincarpede.gimbal" to quit' || true
+        run: osascript -e 'tell application id "com.kerwincarpede.nimble" to quit' || true
 
   ubuntu:
     name: Ubuntu (.deb)
@@ -74,13 +74,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Gimbal
+      - name: Install Nimble
         run: sh < "$INSTALL_SH"
 
-      - name: Check Gimbal is installed from the .deb
+      - name: Check Nimble is installed from the .deb
         run: |
-          test -x /usr/bin/gimbal || { echo "::error::/usr/bin/gimbal is missing"; exit 1; }
-          dpkg -S /usr/bin/gimbal
+          test -x /usr/bin/nimble || { echo "::error::/usr/bin/nimble is missing"; exit 1; }
+          dpkg -S /usr/bin/nimble
 
   fedora:
     name: Fedora (.rpm)
@@ -94,13 +94,13 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      - name: Install Gimbal
+      - name: Install Nimble
         run: sh < "$INSTALL_SH"
 
-      - name: Check Gimbal is installed from the .rpm
+      - name: Check Nimble is installed from the .rpm
         run: |
-          test -x /usr/bin/gimbal || { echo "::error::/usr/bin/gimbal is missing"; exit 1; }
-          rpm -qf /usr/bin/gimbal
+          test -x /usr/bin/nimble || { echo "::error::/usr/bin/nimble is missing"; exit 1; }
+          rpm -qf /usr/bin/nimble
 
   arch:
     name: Arch Linux (AppImage)
@@ -113,13 +113,13 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      - name: Install Gimbal
+      - name: Install Nimble
         run: sh < "$INSTALL_SH"
 
-      - name: Check Gimbal is installed as an AppImage
+      - name: Check Nimble is installed as an AppImage
         run: |
-          appimage="$HOME/.local/bin/Gimbal.AppImage"
-          desktop="$HOME/.local/share/applications/gimbal.desktop"
+          appimage="$HOME/.local/bin/Nimble.AppImage"
+          desktop="$HOME/.local/share/applications/nimble.desktop"
           test -x "$appimage" || { echo "::error::$appimage is missing"; exit 1; }
           test -f "$desktop" || { echo "::error::$desktop is missing"; exit 1; }
           grep -qx "Exec=\"$appimage\"" "$desktop" ||

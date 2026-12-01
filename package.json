@@ -1,5 +1,5 @@
 {
-  "name": "gimbal-workspace",
+  "name": "nimble-workspace",
   "private": true,
   "workspaces": [
     "src/*"

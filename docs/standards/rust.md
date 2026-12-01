@@ -1,6 +1,6 @@
 # Rust backend standards
 
-These apply to `src/gimbal/src-tauri/`. Each feature gets its own module in `src/`. `lib.rs` wires them into the app and stays thin.
+These apply to `src/nimble/src-tauri/`. Each feature gets its own module in `src/`. `lib.rs` wires them into the app and stays thin.
 
 ## Commands
 
@@ -25,4 +25,4 @@ These apply to `src/gimbal/src-tauri/`. Each feature gets its own module in `src
 - `cargo fmt` and `cargo clippy --all-targets -- -D warnings` must be clean. Warnings fail CI.
 - Give public items a `///` comment that says what they do and why, not how.
 - Tests go in a `#[cfg(test)] mod tests` at the bottom of the module they test. They must run without a network or a display.
-- Debug switches are `GIMBAL_*` environment variables. Document a new one in `development.md`.
+- Debug switches are `NIMBLE_*` environment variables. Document a new one in `development.md`.

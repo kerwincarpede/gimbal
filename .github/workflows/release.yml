@@ -7,14 +7,14 @@ name: Release
 # and built once, and those builds are the release. To force a bump instead:
 # Actions → Release → Run workflow, or
 #   gh workflow run release.yml -f bump=minor
-# A push that changes only docs (the site in src/gimbal-docs/, docs/ or
+# A push that changes only docs (the site in src/nimble-docs/, docs/ or
 # Markdown) is not released.
 on:
   push:
     branches: [main]
     # Kept in step with DOCS_PREFIXES in .github/scripts/release_version.py.
     paths-ignore:
-      - src/gimbal-docs/**
+      - src/nimble-docs/**
       - docs/**
       - '**/*.md'
   workflow_dispatch:
@@ -96,20 +96,20 @@ jobs:
           # promote.py drops the "Edge build" paragraph when this release
           # becomes Stable, so keep it on one line.
           body=$(cat <<'BODY'
-          **Edge build.** Installed copies of Gimbal offer it once it is promoted to Stable. To try it now, install it from **Assets** below.
+          **Edge build.** Installed copies of Nimble offer it once it is promoted to Stable. To try it now, install it from **Assets** below.
 
           ## Install
 
           **macOS (Apple silicon) and Linux:** install the latest Stable release and open it with one command:
 
           ```sh
-          curl -fsSL https://kerwincarpede.github.io/gimbal/install.sh | sh
+          curl -fsSL https://kerwincarpede.github.io/nimble/install.sh | sh
           ```
 
           **Homebrew (macOS, Apple silicon):** installs the latest Stable release:
 
           ```sh
-          brew install --cask kerwincarpede/tap/gimbal
+          brew install --cask kerwincarpede/tap/nimble
           ```
 
           Or download the installer for your platform from **Assets** below:
@@ -125,9 +125,9 @@ jobs:
 
           **Windows:** when SmartScreen says it protected your PC, choose **More info**, then **Run anyway**.
 
-          **macOS:** open the `.dmg`, drag Gimbal to Applications and open it. When macOS says it cannot verify the app, choose **Done**, then go to **System Settings → Privacy & Security** and click **Open Anyway**. Alternatively run `xattr -dr com.apple.quarantine /Applications/Gimbal.app` once.
+          **macOS:** open the `.dmg`, drag Nimble to Applications and open it. When macOS says it cannot verify the app, choose **Done**, then go to **System Settings → Privacy & Security** and click **Open Anyway**. Alternatively run `xattr -dr com.apple.quarantine /Applications/Nimble.app` once.
 
-          Every way to install, step by step: https://kerwincarpede.github.io/gimbal/install/
+          Every way to install, step by step: https://kerwincarpede.github.io/nimble/install/
           BODY
           )
 
@@ -190,7 +190,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Installed copies of Gimbal read latest.json from the latest (Stable)
+      # Installed copies of Nimble read latest.json from the latest (Stable)
       # release to find and verify the update package for their platform;
       # promote.yml reuses this file when it makes the release Stable. Written
       # here rather than by each build, so the four builds cannot race to

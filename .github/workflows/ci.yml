@@ -7,11 +7,11 @@ on:
   pull_request:
     paths:
       - '**'
-      - '!src/gimbal-docs/**'
+      - '!src/nimble-docs/**'
       - '!docs/**'
       - '!**/*.md'
       # Native resources include licenses and other shipped Markdown.
-      - 'src/gimbal/src-tauri/**/*.md'
+      - 'src/nimble/src-tauri/**/*.md'
   workflow_dispatch:
     inputs:
       package:
@@ -62,7 +62,7 @@ jobs:
     runs-on: ubuntu-24.04
     defaults:
       run:
-        working-directory: src/gimbal
+        working-directory: src/nimble
     steps:
       - uses: actions/checkout@v7
 
@@ -82,7 +82,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src/gimbal/src-tauri
+          workspaces: src/nimble/src-tauri
 
       - uses: taiki-e/install-action@v2
         with:
@@ -120,9 +120,9 @@ jobs:
         with:
           name: coverage
           path: |
-            src/gimbal/coverage/
-            src/gimbal/src-tauri/target/llvm-cov/html/
-            src/gimbal/src-tauri/target/llvm-cov/lcov.info
+            src/nimble/coverage/
+            src/nimble/src-tauri/target/llvm-cov/html/
+            src/nimble/src-tauri/target/llvm-cov/lcov.info
 
   # Runs the Rust tests on Windows and macOS, so code behind #[cfg(windows)]
   # and #[cfg(target_os = "macos")] is tested as well as built. Checks runs
@@ -136,7 +136,7 @@ jobs:
     runs-on: ${{ matrix.platform }}
     defaults:
       run:
-        working-directory: src/gimbal
+        working-directory: src/nimble
     steps:
       - uses: actions/checkout@v7
 
@@ -150,7 +150,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src/gimbal/src-tauri
+          workspaces: src/nimble/src-tauri
 
       - name: Install dependencies
         working-directory: .
@@ -208,7 +208,7 @@ jobs:
       # Keep the Apple silicon cache separate from older universal builds.
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src/gimbal/src-tauri
+          workspaces: src/nimble/src-tauri
           key: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || '' }}
 
       - name: Install frontend dependencies
@@ -225,7 +225,7 @@ jobs:
         run: |
           node -e '
             const fs = require("fs");
-            const file = "src/gimbal/src-tauri/tauri.conf.json";
+            const file = "src/nimble/src-tauri/tauri.conf.json";
             const config = JSON.parse(fs.readFileSync(file, "utf8"));
             config.version = process.env.VERSION;
             config.bundle.createUpdaterArtifacts = true;
@@ -235,7 +235,7 @@ jobs:
       # macOS keeps privacy permissions and keychain access by the app's code
       # signature. An ad-hoc signature changes with every build, so every
       # update would lose them; the self-signed certificate in the
-      # MACOS_CERTIFICATE secret ("Gimbal Self-Signed Code Signing", made by
+      # MACOS_CERTIFICATE secret ("Nimble Self-Signed Code Signing", made by
       # make_macos_signing_cert.sh) keeps the same identity across releases. Tauri's own APPLE_CERTIFICATE import
       # accepts only Apple-issued certificates, so it is imported here and
       # handed to Tauri by name.
@@ -287,7 +287,7 @@ jobs:
       # The macOS build lands under target/aarch64-apple-darwin/.
       - name: Link native app without bundling
         if: needs.build-route.outputs.package == 'false'
-        working-directory: src/gimbal
+        working-directory: src/nimble
         run: npm run tauri -- build --no-bundle ${{ runner.os == 'macOS' && '--target aarch64-apple-darwin' || '' }}
 
       - name: Build installers
@@ -299,7 +299,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          projectPath: src/gimbal
+          projectPath: src/nimble
           releaseId: ${{ inputs.release_id }}
           includeUpdaterJson: false
           args: ${{ runner.os == 'macOS' && '--target aarch64-apple-darwin' || '' }}
@@ -310,7 +310,7 @@ jobs:
         if: runner.os == 'macOS' && steps.macos-signing.outputs.identity != ''
         shell: bash
         run: |
-          app=src/gimbal/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Gimbal.app
+          app=src/nimble/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Nimble.app
           codesign --verify --strict --verbose=2 "$app"
           requirement=$(codesign -d -r- "$app" 2>&1 | sed -n 's/^designated => //p')
           echo "Designated requirement: $requirement"
@@ -324,12 +324,12 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           # Per runner, so the x86_64 and arm64 Linux builds don't collide.
-          name: gimbal-${{ matrix.platform }}
+          name: nimble-${{ matrix.platform }}
           if-no-files-found: error
           path: |
-            src/gimbal/src-tauri/target/release/bundle/deb/*.deb
-            src/gimbal/src-tauri/target/release/bundle/rpm/*.rpm
-            src/gimbal/src-tauri/target/release/bundle/appimage/*.AppImage
-            src/gimbal/src-tauri/target/release/bundle/msi/*.msi
-            src/gimbal/src-tauri/target/release/bundle/nsis/*.exe
-            src/gimbal/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+            src/nimble/src-tauri/target/release/bundle/deb/*.deb
+            src/nimble/src-tauri/target/release/bundle/rpm/*.rpm
+            src/nimble/src-tauri/target/release/bundle/appimage/*.AppImage
+            src/nimble/src-tauri/target/release/bundle/msi/*.msi
+            src/nimble/src-tauri/target/release/bundle/nsis/*.exe
+            src/nimble/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg

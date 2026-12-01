@@ -1,5 +1,5 @@
 name: Report a problem
-description: Something in Gimbal doesn't work the way it should.
+description: Something in Nimble doesn't work the way it should.
 labels: ["bug"]
 body:
   - type: textarea
@@ -12,8 +12,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: Gimbal version
-      description: Shown at the bottom of the Gimbal window.
+      label: Nimble version
+      description: Shown at the bottom of the Nimble window.
       placeholder: "0.1.0"
   - type: input
     id: os

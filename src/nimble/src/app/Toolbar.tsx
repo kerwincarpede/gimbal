@@ -1,0 +1,112 @@
+import { Segmented } from "./controls";
+import NimbleMark from "./NimbleMark";
+import HyperMark from "./HyperMark";
+import { Icon } from "./icons";
+import { keyLabel, settingsShortcut } from "./keys";
+import { useHost } from "./platform";
+import { useLeaders } from "../leader/useLeaders";
+import { conflicts, triggerPhrase } from "../leader/triggers";
+import { progressPercent } from "./updates";
+import { channelName, type Updates } from "./useUpdates";
+
+export type View = "workspaces" | "leaders";
+
+interface Props {
+  view: View;
+  onView: (view: View) => void;
+  onLeader: (leaderId: string) => void;
+  onSettings: () => void;
+  updates: Pick<Updates, "version" | "channel" | "available" | "installing" | "openDialog">;
+  /** Opens Settings › Updates. */
+  onUpdates: () => void;
+}
+
+/** The update on offer, in place of the version: Update available, or how far it has installed. */
+function UpdateChip({ updates }: { updates: Props["updates"] }) {
+  const { available, installing } = updates;
+  if (!available) return null;
+  const percent = installing ? progressPercent(installing) : null;
+  return (
+    <button
+      type="button"
+      className="tb-update"
+      title="Updates"
+      aria-label={installing ? `Installing Nimble ${available.info.version}` : `Update available: Nimble ${available.info.version}`}
+      onClick={updates.openDialog}
+    >
+      <Icon name="update" />
+      <span>{installing ? (percent === null ? "Installing…" : `Installing ${Math.round(percent)}%`) : "Update available"}</span>
+    </button>
+  );
+}
+
+/** The mark, the two places, each leader's live key, Settings, and the version and channel (or update chip). */
+export default function Toolbar({ view, onView, onLeader, onSettings, updates, onUpdates }: Props) {
+  const { platform } = useHost();
+  const { saved, status } = useLeaders();
+  const leaders = saved?.leaders ?? [];
+  const clashing = conflicts(leaders);
+  const failed = !!status?.error;
+  return (
+    <header className="toolbar">
+      <div className="tb-left">
+        <NimbleMark size={22} />
+        <span>Nimble</span>
+      </div>
+      <Segmented<View>
+        role="nav"
+        label="Sections"
+        value={view}
+        onChange={onView}
+        options={[
+          { value: "workspaces", label: "Workspaces" },
+          { value: "leaders", label: "Leader Cuts" },
+        ]}
+      />
+      <div className="tb-right">
+        {leaders.length > 0 && (
+          <div className="tb-status" role="group" aria-label="Your leaders">
+            <span className="tb-label">Leaders</span>
+            {leaders.map((leader) => {
+              const unbound = !leader.trigger.key;
+              const warn = clashing.has(leader.id) || failed;
+              const phrase = triggerPhrase(leader.trigger, platform);
+              return (
+                <button
+                  key={leader.id}
+                  type="button"
+                  className="tb-lead"
+                  title={`${leader.name} · ${phrase}`}
+                  aria-label={`${leader.name} leader, ${phrase}${warn ? ", needs attention" : ""}`}
+                  onClick={() => onLeader(leader.id)}
+                >
+                  <span className={`live${unbound ? " off" : warn ? " warn" : ""}`} />
+                  <kbd className={`kc xs${leader.trigger.mode === "hyper" ? " hyper-keycap" : ""}`}>{leader.trigger.mode === "hyper" && <HyperMark size={12} />}{unbound ? "—" : keyLabel(leader.trigger.key, platform)}</kbd>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <button type="button" className="gear" aria-label="Settings" title={`Settings (${settingsShortcut(platform)})`} onClick={onSettings}>
+          <Icon name="gear" />
+        </button>
+        {updates.available ? (
+          <UpdateChip updates={updates} />
+        ) : (
+          updates.version && updates.channel && (
+            <button
+              type="button"
+              className="tb-ver"
+              title="Updates"
+              aria-label={`Nimble ${updates.version}, ${channelName(updates.channel)} channel`}
+              onClick={onUpdates}
+            >
+              <span className="mono">{updates.version}</span>
+              <span className={`chan ${updates.channel}`}>{channelName(updates.channel)}</span>
+            </button>
+          )
+        )}
+      </div>
+    </header>
+  );
+}

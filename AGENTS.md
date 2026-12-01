@@ -1,13 +1,13 @@
 # AGENTS.md
 
-Gimbal is a Tauri 2 desktop app for managing workspaces and profiles on Windows, macOS and Linux: a Rust backend in `src/gimbal/src-tauri/`, a React + TypeScript frontend in `src/gimbal/src/`, and a Starlight docs site in `src/gimbal-docs/`, served at https://kerwincarpede.github.io/gimbal/ with the one-line installer `install.sh`. The root is an npm workspace with the one lockfile.
+Nimble is a Tauri 2 desktop app for managing workspaces and profiles on Windows, macOS and Linux: a Rust backend in `src/nimble/src-tauri/`, a React + TypeScript frontend in `src/nimble/src/`, and a Starlight docs site in `src/nimble-docs/`, served at https://kerwincarpede.github.io/nimble/ with the one-line installer `install.sh`. The root is an npm workspace with the one lockfile.
 
 ## Rules that are never broken
 
 - **Every merge to `main` ships.** Nothing lands with a failing check. Merge only what is ready for users.
 - **Three platforms, every time.** Code must build and behave on Windows, macOS and Linux (X11 and Wayland). Platform code sits behind `#[cfg(...)]` with a fallback for the others.
-- **Nothing leaves the computer silently.** Gimbal's only automatic network requests are update checks, at startup and every six hours: Stable reads `latest.json` from the latest GitHub release; Edge first lists releases from the GitHub releases API (`api.github.com/repos/kerwincarpede/gimbal/releases`), then reads the newest one's `latest.json`. Beyond that, only an action the user configured and then chose to run may reach the network: a URL handed to the system browser or another app, or a command. No analytics, no telemetry, no cloud account, no background discovery. Any new network request is added to this rule in the same PR.
-- **Never touch the signing setup.** Leave the updater key, the macOS certificate and their secrets alone, and never regenerate them. Losing them strands every installed copy. The secrets live in the `release` environment, with backups in `~/.gimbal-signing/`.
+- **Nothing leaves the computer silently.** Nimble's only automatic network requests are update checks, at startup and every six hours: Stable reads `latest.json` from the latest GitHub release; Edge first lists releases from the GitHub releases API (`api.github.com/repos/kerwincarpede/nimble/releases`), then reads the newest one's `latest.json`. Beyond that, only an action the user configured and then chose to run may reach the network: a URL handed to the system browser or another app, or a command. No analytics, no telemetry, no cloud account, no background discovery. Any new network request is added to this rule in the same PR.
+- **Never touch the signing setup.** Leave the updater key, the macOS certificate and their secrets alone, and never regenerate them. Losing them strands every installed copy. The secrets live in the `release` environment, with backups in `~/.nimble-signing/`.
 - **Keep startup thin.** `lib.rs` `run()` only wires modules together; logic lives in modules with their own tests.
 
 ## Checks
@@ -17,7 +17,7 @@ Run these before you push. CI runs the same ones:
 ```sh
 npm ci                                   # repository root
 python3 -m unittest discover .github/scripts
-cd src/gimbal
+cd src/nimble
 npm run lint && npm run test:coverage && npm run build
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
@@ -30,11 +30,11 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 `.github/workflows/ci.yml` runs Checks on Linux, the Rust tests on Windows and macOS, and builds the app on four runners. Ordinary PRs link the app without installers; PRs that change packaging inputs (`src-tauri/` outside `src/` and `tests/`, `.github/scripts/`, the workflows, package files) build and upload installers. Force packaging with `gh workflow run ci.yml --ref <branch> -f package=true`. See [docs/development.md](docs/development.md#ci).
 
-`.github/workflows/docs.yml` builds the docs site on PRs and deploys it to GitHub Pages from `main`; `install.yml` smoke-tests `install.sh` on macOS and three Linux distributions. `ci.yml` and `release.yml` skip changes that touch only `src/gimbal-docs/`. See [docs/development.md](docs/development.md#docs-site).
+`.github/workflows/docs.yml` builds the docs site on PRs and deploys it to GitHub Pages from `main`; `install.yml` smoke-tests `install.sh` on macOS and three Linux distributions. `ci.yml` and `release.yml` skip changes that touch only `src/nimble-docs/`. See [docs/development.md](docs/development.md#docs-site).
 
 ## Releases
 
-Every non-docs merge to `main` runs `.github/workflows/release.yml`, which publishes a signed Edge pre-release with `latest.json`, which copies on the Edge channel update to. `.github/workflows/promote.yml` makes a chosen Edge release Stable in the `stable` environment. Installed copies check their channel (Stable by default, or Edge) at startup and every six hours, and ask before installing an update. The signing secrets live in the `release` environment, with backups in `~/.gimbal-signing/`. See [docs/development.md](docs/development.md#releases).
+Every non-docs merge to `main` runs `.github/workflows/release.yml`, which publishes a signed Edge pre-release with `latest.json`, which copies on the Edge channel update to. `.github/workflows/promote.yml` makes a chosen Edge release Stable in the `stable` environment. Installed copies check their channel (Stable by default, or Edge) at startup and every six hours, and ask before installing an update. The signing secrets live in the `release` environment, with backups in `~/.nimble-signing/`. See [docs/development.md](docs/development.md#releases).
 
 ## Read before you start
 
@@ -43,7 +43,7 @@ Load only what the task touches.
 | When you are... | Read |
 | --- | --- |
 | Changing Rust in `src-tauri/` | [docs/standards/rust.md](docs/standards/rust.md) |
-| Changing the frontend in `src/gimbal/src/` | [docs/standards/frontend.md](docs/standards/frontend.md) |
+| Changing the frontend in `src/nimble/src/` | [docs/standards/frontend.md](docs/standards/frontend.md) |
 | Writing UI text, docs or a PR title | [docs/standards/writing.md](docs/standards/writing.md) |
 | Branching, committing or opening a PR | [docs/standards/pull-requests.md](docs/standards/pull-requests.md) |
 | Setting up or running the app | [docs/development.md](docs/development.md) |

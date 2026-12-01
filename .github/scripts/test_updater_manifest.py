@@ -114,15 +114,15 @@ class Changes(unittest.TestCase):
 
 
 RELEASE_PACKAGES = [
-    "Gimbal_aarch64.app.tar.gz",
-    "Gimbal_0.4.0_amd64.AppImage",
-    "Gimbal_0.4.0_amd64.deb",
-    "Gimbal-0.4.0-1.x86_64.rpm",
-    "Gimbal_0.4.0_aarch64.AppImage",
-    "Gimbal_0.4.0_arm64.deb",
-    "Gimbal-0.4.0-1.aarch64.rpm",
-    "Gimbal_0.4.0_x64-setup.exe",
-    "Gimbal_0.4.0_x64_en-US.msi",
+    "Nimble_aarch64.app.tar.gz",
+    "Nimble_0.4.0_amd64.AppImage",
+    "Nimble_0.4.0_amd64.deb",
+    "Nimble-0.4.0-1.x86_64.rpm",
+    "Nimble_0.4.0_aarch64.AppImage",
+    "Nimble_0.4.0_arm64.deb",
+    "Nimble-0.4.0-1.aarch64.rpm",
+    "Nimble_0.4.0_x64-setup.exe",
+    "Nimble_0.4.0_x64_en-US.msi",
 ]
 
 
@@ -138,10 +138,10 @@ class Platforms(unittest.TestCase):
         found = platforms_for(RELEASE_PACKAGES)
         self.assertEqual(found["darwin-aarch64"], found["darwin-aarch64-app"])
         self.assertEqual(
-            found["windows-x86_64"]["url"], "https://dl/Gimbal_0.4.0_x64-setup.exe"
+            found["windows-x86_64"]["url"], "https://dl/Nimble_0.4.0_x64-setup.exe"
         )
         self.assertEqual(
-            found["windows-x86_64-msi"]["signature"], "sig Gimbal_0.4.0_x64_en-US.msi"
+            found["windows-x86_64-msi"]["signature"], "sig Nimble_0.4.0_x64_en-US.msi"
         )
         self.assertEqual(found["linux-x86_64"], found["linux-x86_64-appimage"])
         self.assertIn("linux-x86_64-deb", found)
@@ -149,10 +149,10 @@ class Platforms(unittest.TestCase):
         self.assertTrue(set(manifest.REQUIRED) <= set(found))
 
     def test_lists_the_universal_mac_app_for_both_architectures(self):
-        found = platforms_for(["Gimbal_universal.app.tar.gz"])
+        found = platforms_for(["Nimble_universal.app.tar.gz"])
         universal = {
-            "signature": "sig Gimbal_universal.app.tar.gz",
-            "url": "https://dl/Gimbal_universal.app.tar.gz",
+            "signature": "sig Nimble_universal.app.tar.gz",
+            "url": "https://dl/Nimble_universal.app.tar.gz",
         }
         self.assertEqual(
             found,
@@ -167,9 +167,9 @@ class Platforms(unittest.TestCase):
     def test_maps_arm64_linux_packages_to_aarch64(self):
         found = platforms_for(
             [
-                "Gimbal_0.4.0_aarch64.AppImage",
-                "Gimbal_0.4.0_arm64.deb",
-                "Gimbal-0.4.0-1.aarch64.rpm",
+                "Nimble_0.4.0_aarch64.AppImage",
+                "Nimble_0.4.0_arm64.deb",
+                "Nimble-0.4.0-1.aarch64.rpm",
             ]
         )
         self.assertEqual(
@@ -183,13 +183,13 @@ class Platforms(unittest.TestCase):
         )
         self.assertEqual(found["linux-aarch64"], found["linux-aarch64-appimage"])
         self.assertEqual(
-            found["linux-aarch64-deb"]["url"], "https://dl/Gimbal_0.4.0_arm64.deb"
+            found["linux-aarch64-deb"]["url"], "https://dl/Nimble_0.4.0_arm64.deb"
         )
 
     def test_lists_the_arm_mac_app_only_for_apple_silicon(self):
-        found = platforms_for(["Gimbal_aarch64.app.tar.gz"])
+        found = platforms_for(["Nimble_aarch64.app.tar.gz"])
         self.assertEqual(sorted(found), ["darwin-aarch64", "darwin-aarch64-app"])
-        self.assertEqual(found["darwin-aarch64"]["url"], "https://dl/Gimbal_aarch64.app.tar.gz")
+        self.assertEqual(found["darwin-aarch64"]["url"], "https://dl/Nimble_aarch64.app.tar.gz")
 
     def test_requires_apple_silicon_and_arm64_linux_but_not_intel_macs(self):
         self.assertIn("darwin-aarch64", manifest.REQUIRED)

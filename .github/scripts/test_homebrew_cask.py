@@ -10,8 +10,8 @@ import homebrew_cask as cask
 
 VERSION = "0.7.0"
 URL = (
-    "https://github.com/kerwincarpede/gimbal/releases/download/"
-    "v0.7.0/Gimbal_0.7.0_aarch64.dmg"
+    "https://github.com/kerwincarpede/nimble/releases/download/"
+    "v0.7.0/Nimble_0.7.0_aarch64.dmg"
 )
 SHA256 = "ab" * 32
 
@@ -21,11 +21,11 @@ class Render(unittest.TestCase):
         self.rb = cask.render(VERSION, URL, SHA256)
 
     def test_names_the_release_and_its_dmg(self):
-        self.assertTrue(self.rb.startswith('cask "gimbal" do\n'))
+        self.assertTrue(self.rb.startswith('cask "nimble" do\n'))
         self.assertIn('  version "0.7.0"\n', self.rb)
         self.assertIn(f'  sha256 "{SHA256}"\n', self.rb)
         self.assertIn(f'  url "{URL}"\n', self.rb)
-        self.assertIn('  app "Gimbal.app"\n', self.rb)
+        self.assertIn('  app "Nimble.app"\n', self.rb)
         self.assertTrue(self.rb.endswith("\nend\n"))
 
     def test_needs_apple_silicon(self):
@@ -38,21 +38,21 @@ class Render(unittest.TestCase):
         self.assertIn("  postflight do\n", self.rb)
         self.assertIn('system_command "/usr/bin/xattr"', self.rb)
         self.assertIn(
-            'args: ["-dr", "com.apple.quarantine", "#{appdir}/Gimbal.app"]', self.rb
+            'args: ["-dr", "com.apple.quarantine", "#{appdir}/Nimble.app"]', self.rb
         )
 
     def test_zaps_the_app_data(self):
         for path in [
-            "~/Library/Application Support/com.kerwincarpede.gimbal",
-            "~/Library/Caches/com.kerwincarpede.gimbal",
-            "~/Library/Preferences/com.kerwincarpede.gimbal.plist",
-            "~/Library/WebKit/com.kerwincarpede.gimbal",
+            "~/Library/Application Support/com.kerwincarpede.nimble",
+            "~/Library/Caches/com.kerwincarpede.nimble",
+            "~/Library/Preferences/com.kerwincarpede.nimble.plist",
+            "~/Library/WebKit/com.kerwincarpede.nimble",
         ]:
             with self.subTest(path=path):
                 self.assertIn(f'"{path}",', self.rb)
 
     def test_zaps_the_login_item(self):
-        self.assertIn('"~/Library/LaunchAgents/Gimbal.plist",', self.rb)
+        self.assertIn('"~/Library/LaunchAgents/Nimble.plist",', self.rb)
 
     def test_blocks_are_balanced(self):
         lines = self.rb.splitlines()
@@ -72,10 +72,10 @@ class Rejects(unittest.TestCase):
 
     def test_a_bad_url(self):
         for url in [
-            "http://example.com/Gimbal_0.7.0_aarch64.dmg",
-            "https://example.com/Gimbal_0.7.0_aarch64.zip",
-            "https://example.com/Gimbal_0.7.0_universal.dmg",
-            "https://example.com/Gimbal_0.7.0_x64.dmg",
+            "http://example.com/Nimble_0.7.0_aarch64.dmg",
+            "https://example.com/Nimble_0.7.0_aarch64.zip",
+            "https://example.com/Nimble_0.7.0_universal.dmg",
+            "https://example.com/Nimble_0.7.0_x64.dmg",
             'https://example.com/"#{x}"_aarch64.dmg',
         ]:
             with self.subTest(url=url), self.assertRaises(ValueError):

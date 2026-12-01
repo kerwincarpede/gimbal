@@ -3,15 +3,15 @@
 
     homebrew_cask.py --version VERSION --url DMG_URL --sha256 SHA256
 
-The cask installs the release's Apple silicon .dmg; Gimbal has no Intel
+The cask installs the release's Apple silicon .dmg; Nimble has no Intel
 build, so the cask depends on arm64. It lives in the
-kerwincarpede/homebrew-tap repo as Casks/gimbal.rb, so users install with
+kerwincarpede/homebrew-tap repo as Casks/nimble.rb, so users install with
 
-    brew install --cask kerwincarpede/tap/gimbal
+    brew install --cask kerwincarpede/tap/nimble
 
-Gimbal updates itself, so the cask sets `auto_updates`: `brew upgrade`
+Nimble updates itself, so the cask sets `auto_updates`: `brew upgrade`
 leaves a running copy alone. The app is not notarized, so the postflight
-clears the quarantine flag Homebrew puts on the download, and Gimbal
+clears the quarantine flag Homebrew puts on the download, and Nimble
 opens without the Gatekeeper prompt.
 """
 
@@ -19,8 +19,8 @@ import argparse
 import re
 import sys
 
-APP = "Gimbal.app"
-IDENTIFIER = "com.kerwincarpede.gimbal"
+APP = "Nimble.app"
+IDENTIFIER = "com.kerwincarpede.nimble"
 
 VERSION = re.compile(r"^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -29,21 +29,21 @@ SHA256 = re.compile(r"^[0-9a-f]{64}$")
 URL = re.compile(r'^https://[^\s"\\#]+_aarch64\.dmg$')
 
 TEMPLATE = """\
-cask "gimbal" do
+cask "nimble" do
   version "{version}"
   sha256 "{sha256}"
 
   url "{url}"
-  name "Gimbal"
+  name "Nimble"
   desc "Open project workspaces and arrange their windows from one key"
-  homepage "https://kerwincarpede.github.io/gimbal/"
+  homepage "https://kerwincarpede.github.io/nimble/"
 
   auto_updates true
   depends_on arch: :arm64
 
   app "{app}"
 
-  # Gimbal is not notarized: clear the quarantine flag so it opens without
+  # Nimble is not notarized: clear the quarantine flag so it opens without
   # the Gatekeeper prompt.
   postflight do
     system_command "/usr/bin/xattr",
@@ -54,7 +54,7 @@ cask "gimbal" do
     "~/Library/Application Support/{identifier}",
     "~/Library/Caches/{identifier}",
     # Start at login registers a LaunchAgent named after the app.
-    "~/Library/LaunchAgents/Gimbal.plist",
+    "~/Library/LaunchAgents/Nimble.plist",
     "~/Library/Preferences/{identifier}.plist",
     "~/Library/Saved Application State/{identifier}.savedState",
     "~/Library/WebKit/{identifier}",

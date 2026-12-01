@@ -9,7 +9,7 @@
 # gives every build the same identity, so permissions survive updates.
 #
 # Run this once. Reusing the same certificate is what keeps permissions, so
-# keep the .p12 and its password somewhere safe (~/.gimbal-signing/ holds the
+# keep the .p12 and its password somewhere safe (~/.nimble-signing/ holds the
 # current backup): replacing it makes every installed copy ask for
 # permissions once more.
 #
@@ -18,7 +18,7 @@
 # Needs openssl (and gh for --set-secrets). Works on Linux and macOS.
 set -euo pipefail
 
-NAME="Gimbal Self-Signed Code Signing"
+NAME="Nimble Self-Signed Code Signing"
 DAYS=7300 # 20 years: the certificate cannot be swapped without a re-grant.
 
 out=${1:?usage: $0 <output-dir> [--set-secrets]}
@@ -27,8 +27,8 @@ set_secrets=${2:-}
 mkdir -p "$out"
 chmod 700 "$out"
 umask 077
-if [[ -e "$out/gimbal-signing.p12" ]]; then
-  echo "$out/gimbal-signing.p12 already exists; refusing to replace it." >&2
+if [[ -e "$out/nimble-signing.p12" ]]; then
+  echo "$out/nimble-signing.p12 already exists; refusing to replace it." >&2
   exit 1
 fi
 
@@ -50,17 +50,17 @@ if openssl pkcs12 -help 2>&1 | grep -q -- '-legacy'; then
 fi
 openssl pkcs12 -export ${legacy[@]+"${legacy[@]}"} \
   -inkey "$out/key.pem" -in "$out/cert.pem" -name "$NAME" \
-  -out "$out/gimbal-signing.p12" -passout "pass:$password"
+  -out "$out/nimble-signing.p12" -passout "pass:$password"
 
-printf '%s\n' "$password" > "$out/gimbal-signing.password"
+printf '%s\n' "$password" > "$out/nimble-signing.password"
 rm "$out/key.pem"
 
-echo "Wrote $out/gimbal-signing.p12 and $out/gimbal-signing.password"
+echo "Wrote $out/nimble-signing.p12 and $out/nimble-signing.password"
 openssl x509 -in "$out/cert.pem" -noout -subject -enddate -fingerprint -sha256
 
 if [[ "$set_secrets" == "--set-secrets" ]]; then
-  base64 < "$out/gimbal-signing.p12" | tr -d '\n' | gh secret set MACOS_CERTIFICATE --env release
-  gh secret set MACOS_CERTIFICATE_PASSWORD --env release < "$out/gimbal-signing.password"
+  base64 < "$out/nimble-signing.p12" | tr -d '\n' | gh secret set MACOS_CERTIFICATE --env release
+  gh secret set MACOS_CERTIFICATE_PASSWORD --env release < "$out/nimble-signing.password"
   echo "Set the release environment's MACOS_CERTIFICATE and MACOS_CERTIFICATE_PASSWORD secrets."
 fi
 

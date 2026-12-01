@@ -42,7 +42,7 @@ def bump(version, kind, message=""):
 
 
 # Kept in step with release.yml's paths-ignore.
-DOCS_PREFIXES = ("docs/", "src/gimbal-docs/")
+DOCS_PREFIXES = ("docs/", "src/nimble-docs/")
 
 
 def code_change(paths):
@@ -115,7 +115,7 @@ def main():
             "message": message,
             "paths": git("diff-tree", "-m", "--root", "--first-parent", "--no-commit-id", "--name-only", "-r", sha).splitlines(),
         })
-    initial = tuple(map(int, json.loads(Path("src/gimbal/src-tauri/tauri.conf.json").read_text())["version"].split(".")))
+    initial = tuple(map(int, json.loads(Path("src/nimble/src-tauri/tauri.conf.json").read_text())["version"].split(".")))
     try:
         version = choose(commits, anchors, initial, args.bump)
     except ValueError as error:

@@ -1,17 +1,17 @@
-# Developing Gimbal
+# Developing Nimble
 
-Gimbal is built with Rust and [Tauri 2](https://tauri.app/), with a React + TypeScript frontend. This page covers building it from source and running the checks.
+Nimble is built with Rust and [Tauri 2](https://tauri.app/), with a React + TypeScript frontend. This page covers building it from source and running the checks.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | `package.json` | npm workspace root over `src/*`; holds the one lockfile |
-| `src/gimbal/` | The Tauri project |
-| `src/gimbal/src/` | Frontend: React + TypeScript + Vite. `app/` holds what the window shares, such as the typed commands in `api.ts` |
-| `src/gimbal/src-tauri/` | Backend: Rust |
-| `src/gimbal/src-tauri/icons/` | App icons, generated from `icons/source/app-icon.svg` (see the README there) |
-| `src/gimbal-docs/` | The docs site: [Starlight](https://starlight.astro.build/), published at <https://kerwincarpede.github.io/gimbal/>, with the one-line installer in `public/install.sh` |
+| `src/nimble/` | The Tauri project |
+| `src/nimble/src/` | Frontend: React + TypeScript + Vite. `app/` holds what the window shares, such as the typed commands in `api.ts` |
+| `src/nimble/src-tauri/` | Backend: Rust |
+| `src/nimble/src-tauri/icons/` | App icons, generated from `icons/source/app-icon.svg` (see the README there) |
+| `src/nimble-docs/` | The docs site: [Starlight](https://starlight.astro.build/), published at <https://kerwincarpede.github.io/nimble/>, with the one-line installer in `public/install.sh` |
 | `AGENTS.md` | The rules every change follows, and which standard to read for which task |
 | `docs/standards/` | The Rust, frontend, writing and PR standards |
 
@@ -34,20 +34,20 @@ Gimbal is built with Rust and [Tauri 2](https://tauri.app/), with a React + Type
 ## Run
 
 ```sh
-cd src/gimbal
+cd src/nimble
 npm run tauri dev
 ```
 
-This starts Vite on port 1420 and opens the Gimbal window. Frontend changes reload at once; Rust changes rebuild and restart the app.
+This starts Vite on port 1420 and opens the Nimble window. Frontend changes reload at once; Rust changes rebuild and restart the app.
 
-The window opens on first-run setup while the configuration folder has no `gimbal.json` (the runtime `firstRun` request), then shows **Workspaces** and **Leader Cuts**, with **Settings** in a dialog. To try first-run setup without touching your own configuration on Linux, point `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at empty folders for that run. The frontend tests fake the backend with `mockCommands`, so no test needs the Rust side running.
+The window opens on first-run setup while the configuration folder has no `nimble.json` (the runtime `firstRun` request), then shows **Workspaces** and **Leader Cuts**, with **Settings** in a dialog. To try first-run setup without touching your own configuration on Linux, point `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at empty folders for that run. The frontend tests fake the backend with `mockCommands`, so no test needs the Rust side running.
 
 ### Fake updates
 
-To see the **Updates** dialog without a newer release, set `GIMBAL_FAKE_UPDATE` in a debug build. `1` offers version 99.0.0 with a sample of what it brings; any other value is the version offered:
+To see the **Updates** dialog without a newer release, set `NIMBLE_FAKE_UPDATE` in a debug build. `1` offers version 99.0.0 with a sample of what it brings; any other value is the version offered:
 
 ```sh
-GIMBAL_FAKE_UPDATE=1 npm run tauri dev
+NIMBLE_FAKE_UPDATE=1 npm run tauri dev
 ```
 
 Choosing **Install and restart** on a fake update pretends to download for about four seconds, so the progress bar can be seen, then closes the dialog. It downloads nothing and does not restart. Release builds ignore the variable.
@@ -55,7 +55,7 @@ Choosing **Install and restart** on a fake update pretends to download for about
 To build an installer for your platform:
 
 ```sh
-cd src/gimbal
+cd src/nimble
 npm run tauri build
 ```
 
@@ -66,22 +66,22 @@ Leader menus and workspace profiles share one runtime, so its contracts change o
 | Contract | Rust | TypeScript |
 | --- | --- | --- |
 | Actions: a target per platform (`unavailable`, app, folder, URL, command) | `src-tauri/src/runtime/action.rs` | `src/runtime/types.ts` |
-| Configuration store: one versioned `gimbal.json` with a namespace per feature | `src-tauri/src/runtime/config.rs` | `ConfigSnapshot` in `src/runtime/types.ts` |
+| Configuration store: one versioned `nimble.json` with a namespace per feature | `src-tauri/src/runtime/config.rs` | `ConfigSnapshot` in `src/runtime/types.ts` |
 | Executor: runs stored actions off the main thread | `src-tauri/src/runtime/executor.rs` | `RunOutcome` |
 | Target fields and app picker | | `src/runtime/TargetFields.tsx` |
 | Shared controls: dialog, segmented control, switch, fader, toasts, icons, key labels | | `src/app/` |
 
 - **Actions.** App targets use a macOS bundle ID, a Windows executable path or AUMID, or a Linux desktop-entry ID. URLs are kept byte for byte, so `raycast://` deeplinks keep their encoded arguments; handing a URL over does not mean its target finished. Commands are an argument list or a shell script, with a working folder, environment, timeout (up to 1 hour) and output limit (up to 1 MiB). On macOS and Linux a command's PATH is the inherited one followed by the usual tool folders (Homebrew, `~/.local/bin`, `~/.cargo/bin`, Nix, Snap), because an app opened from the Dock or a launcher gets only the system folders; a PATH in the command's environment replaces it (`runtime::executor::command_search_path`).
-- **Configuration.** Saves are atomic and serialised, and each names the revision it was based on, so an edit made outside Gimbal is reported as a conflict. The last file that loaded cleanly is kept as `gimbal.last-good.json` and opened when `gimbal.json` is broken. Moving the folder, importing and exporting always cover every namespace. `runtime::watch` watches the folder (not the file, since saves replace it by rename), ignores Gimbal's own saves by revision, and emits `runtime://config-changed` with `{ revision }`; import and a new folder emit it too, and the leader binds its leaders' keys again on it. The main window also checks the revision when it regains focus, for folders where notifications are missed.
+- **Configuration.** Saves are atomic and serialised, and each names the revision it was based on, so an edit made outside Nimble is reported as a conflict. The last file that loaded cleanly is kept as `nimble.last-good.json` and opened when `nimble.json` is broken. Moving the folder, importing and exporting always cover every namespace. `runtime::watch` watches the folder (not the file, since saves replace it by rename), ignores Nimble's own saves by revision, and emits `runtime://config-changed` with `{ revision }`; import and a new folder emit it too, and the leader binds its leaders' keys again on it. The main window also checks the revision when it regains focus, for folders where notifications are missed.
 - **Commands.** The executor runs any command stored in the configuration, only when the user launches its workspace or presses its key; the page names the stored action, never a command string. Earlier versions kept a `trusted-commands.json` list in the app data folder; `RuntimeState::open` deletes it.
 - **Requests.** The page calls three commands, registered once in `lib.rs`: `runtime_request`, `leader_request` and `workspace_request`. Each takes a `request` tagged by `kind`. A feature adds an operation as a variant of its own request enum (`RuntimeRequest`, `LeaderRequest`, `WorkspaceRequest`) and its TypeScript mirror and result map in its `api.ts`; `src/test/mockCommands.ts` picks them up without changes.
 - **Ownership.** `src/runtime/` and `src-tauri/src/runtime/` are shared. `src/leader/`, `src-tauri/src/leader/` and the `leader` namespace belong to the leader track; `src/workspace/`, `src-tauri/src/workspace/` and the `workspace` namespace to the workspace track. A new namespace is added to `NAMESPACES` in `config.rs`.
 - **Leaders.** The `leader` namespace holds `{ leaders: [{ id, name, description?, trigger: { key, mode, holdMs }, helpMode, helpDelayMs, items }] }` (`leader::model::LeaderConfig`). `read_config` migrates the older shape (one menu plus triggers) on read, deterministically, so leader IDs stay stable until the next save; only `saveConfig` writes the new shape. The page reads the migrated configuration with the `load` request and never parses the namespace itself. Each ordinary leader with a key becomes one binding, a `LeaderTrigger` whose path is the leader's ID. A leader with `trigger.mode: "hyper"` is the **Hyper shortcuts** group: each top-level item becomes a shortcut binding with path `[leader ID, item key]`, using this computer's **Include Shift** setting. A leaf runs through the shared executor without opening the overlay; a submenu opens there for the next key. These bindings are checked for clashes under both modifier sets and rebound when **Include Shift** changes. The overlay's `leader://activate` payload is `{ leader, revision, path }`, and `run` names the leader by ID.
-- **Leader input.** Each leader's key is a global shortcut (the global-shortcut plugin) or, for Tap and Hold, a native capture: a Quartz event tap on macOS, a low-level keyboard hook on Windows, and passive grabs on X11 (`leader::input`). The overlay window then takes the keys and closes when it loses focus. On Wayland the shortcuts are also bound through the GlobalShortcuts portal (`leader::portal`), in a new session each time they change; where that fails, a desktop shortcut running `gimbal --leader` opens the first leader through the single-instance plugin. `leader::input::InputGate` is the synchronous pass, consume or replay decision the native hooks call, and it releases every key it swallowed when a menu is cancelled or Gimbal quits.
+- **Leader input.** Each leader's key is a global shortcut (the global-shortcut plugin) or, for Tap and Hold, a native capture: a Quartz event tap on macOS, a low-level keyboard hook on Windows, and passive grabs on X11 (`leader::input`). The overlay window then takes the keys and closes when it loses focus. On Wayland the shortcuts are also bound through the GlobalShortcuts portal (`leader::portal`), in a new session each time they change; where that fails, a desktop shortcut running `nimble --leader` opens the first leader through the single-instance plugin. `leader::input::InputGate` is the synchronous pass, consume or replay decision the native hooks call, and it releases every key it swallowed when a menu is cancelled or Nimble quits.
 - **Workspace keys.** A `workspace` menu item stores a workspace ID and a mode. `leader_request` `run` finds the leader by ID and the item with `model::find_leaf`, then calls `workspace::run_saved`, which resolves the ID in the current configuration and uses the same reservation and worker as the page's `activate` and `restore` requests. Starts and ends emit `workspace://activation`, which the workspace page listens for so it follows runs it did not start; `Activation::shortfall` summarises a partial result for the overlay.
 - **Capture and health.** `openWindows` finds running installed apps and lists their windows through the same `WindowAccess::windows` lookup a restore uses, so every captured window can be found again; `apps` and `checkApps` read installed apps (Launch Services and `/Applications` on macOS, the shell Apps folder on Windows, desktop entries on Linux).
 - **Activity.** `workspace::activity` records each launch and rearrange when it ends, from the page or a leader, and keeps the last five per workspace in `activity.json` in the app data folder. It is never written to the configuration folder.
-- **Background.** Closing the main window hides it. The tray or menu-bar icon offers **Open Gimbal** and **Quit Gimbal**; without a tray, launching Gimbal again (the single-instance plugin) or clicking the Dock icon reopens it. On Linux, Settings counts a tray as present only when a StatusNotifierWatcher is on the session bus or an XEmbed system tray is running, since the icon is created either way. **Start at login** uses the autostart plugin and is off by default.
+- **Background.** Closing the main window hides it. The tray or menu-bar icon offers **Open Nimble** and **Quit Nimble**; without a tray, launching Nimble again (the single-instance plugin) or clicking the Dock icon reopens it. On Linux, Settings counts a tray as present only when a StatusNotifierWatcher is on the session bus or an XEmbed system tray is running, since the icon is created either way. **Start at login** uses the autostart plugin and is off by default.
 
 ### Dependencies
 
@@ -108,7 +108,7 @@ Run these before you push. CI runs the same ones. From the repository root, test
 python3 -m unittest discover .github/scripts
 ```
 
-Then, from `src/gimbal/`:
+Then, from `src/nimble/`:
 
 | Command | What it checks |
 | --- | --- |
@@ -120,7 +120,7 @@ Then, from `src/gimbal/`:
 | `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | Rust lints, with warnings as errors |
 | `cargo test --manifest-path src-tauri/Cargo.toml` | The Rust tests |
 
-The coverage report is written to `src/gimbal/coverage/`.
+The coverage report is written to `src/nimble/coverage/`.
 
 CI runs the Rust tests under `cargo llvm-cov` instead of `cargo test`. To measure Rust coverage locally, install [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) and the `llvm-tools-preview` rustup component, then run:
 
@@ -132,7 +132,7 @@ On Windows, Tauri embeds the Common Controls 6 manifest only in the app, so the 
 
 ## CI
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every pull request except those that change only the docs site in `src/gimbal-docs/`, `docs/` or Markdown, and never publishes anything. Release builds call it through `workflow_call` with a `version` and a draft `release_id` (see [Releases](#releases)); those builds are main's CI.
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every pull request except those that change only the docs site in `src/nimble-docs/`, `docs/` or Markdown, and never publishes anything. Release builds call it through `workflow_call` with a `version` and a draft `release_id` (see [Releases](#releases)); those builds are main's CI.
 
 | Job | Runs on | What it does |
 | --- | --- | --- |
@@ -149,11 +149,11 @@ On Linux, [`.github/scripts/install_linux_deps.py`](../.github/scripts/install_l
 
 Ordinary pull requests link the native app with `tauri build --no-bundle` and produce no installers. [`.github/scripts/packaging_route.sh`](../.github/scripts/packaging_route.sh) switches a pull request to full packaging when it changes a packaging input:
 
-- anything in `src/gimbal/src-tauri/` outside `src/` and `tests/` (such as `tauri.conf.json`, `Cargo.toml`, icons and `build.rs`), or a binary in `src/bin/`
+- anything in `src/nimble/src-tauri/` outside `src/` and `tests/` (such as `tauri.conf.json`, `Cargo.toml`, icons and `build.rs`), or a binary in `src/bin/`
 - `.github/scripts/` or a workflow
 - a `package.json`, `package-lock.json`, `.cargo/` or `.gitattributes`
 
-A packaging build runs `tauri-action` and uploads the installers as one artifact per runner (`gimbal-<runner>`): `.deb`, `.rpm` and `.AppImage` for Linux, `.msi` and `-setup.exe` for Windows, and an Apple silicon `_aarch64.dmg` for macOS. macOS builds target `aarch64-apple-darwin` only, so Rust compiles once rather than building both Apple silicon and Intel binaries.
+A packaging build runs `tauri-action` and uploads the installers as one artifact per runner (`nimble-<runner>`): `.deb`, `.rpm` and `.AppImage` for Linux, `.msi` and `-setup.exe` for Windows, and an Apple silicon `_aarch64.dmg` for macOS. macOS builds target `aarch64-apple-darwin` only, so Rust compiles once rather than building both Apple silicon and Intel binaries.
 
 To force packaging for any branch, open **Actions → CI → Run workflow** on GitHub and leave **Build and upload installers on every platform** ticked, or from a terminal:
 
@@ -163,19 +163,19 @@ gh workflow run ci.yml --ref my-branch -f package=true
 
 ## Docs site
 
-The site in `src/gimbal-docs/` is built with [Starlight](https://starlight.astro.build/) and served from GitHub Pages at <https://kerwincarpede.github.io/gimbal/>, so every link inside it starts with the `/gimbal` base. It has a splash home page (`src/content/docs/index.mdx`) and the Install page (`src/content/docs/install.mdx`, served at `/gimbal/install/`). It is a workspace of the root `package.json`, so its dependencies are in the one lockfile. To preview it, from the repository root:
+The site in `src/nimble-docs/` is built with [Starlight](https://starlight.astro.build/) and served from GitHub Pages at <https://kerwincarpede.github.io/nimble/>, so every link inside it starts with the `/nimble` base. It has a splash home page (`src/content/docs/index.mdx`) and the Install page (`src/content/docs/install.mdx`, served at `/nimble/install/`). It is a workspace of the root `package.json`, so its dependencies are in the one lockfile. To preview it, from the repository root:
 
 ```sh
 npm ci
-cd src/gimbal-docs
+cd src/nimble-docs
 npm run dev     # or: npm run build, into dist/
 ```
 
-[`.github/workflows/docs.yml`](../.github/workflows/docs.yml) builds the site on pull requests that change it or the lockfile, and deploys it to GitHub Pages when such a change reaches `main`. Pages uses **GitHub Actions** as its source (`gh api -X POST repos/kerwincarpede/gimbal/pages -f build_type=workflow`). `ci.yml` and `release.yml` skip changes that touch only the site, so a docs change is never released.
+[`.github/workflows/docs.yml`](../.github/workflows/docs.yml) builds the site on pull requests that change it or the lockfile, and deploys it to GitHub Pages when such a change reaches `main`. Pages uses **GitHub Actions** as its source (`gh api -X POST repos/kerwincarpede/nimble/pages -f build_type=workflow`). `ci.yml` and `release.yml` skip changes that touch only the site, so a docs change is never released.
 
 ### One-line installer
 
-`src/gimbal-docs/public/install.sh` is served at <https://kerwincarpede.github.io/gimbal/install.sh>, for `curl -fsSL https://kerwincarpede.github.io/gimbal/install.sh | sh`. It is POSIX `sh`, wrapped in `main()` so a download cut short runs nothing. It reads `latest.json` from the latest (Stable) release, the manifest the updater uses, and installs the package for the machine from it:
+`src/nimble-docs/public/install.sh` is served at <https://kerwincarpede.github.io/nimble/install.sh>, for `curl -fsSL https://kerwincarpede.github.io/nimble/install.sh | sh`. It is POSIX `sh`, wrapped in `main()` so a download cut short runs nothing. It reads `latest.json` from the latest (Stable) release, the manifest the updater uses, and installs the package for the machine from it:
 
 | Platform | What it installs |
 | --- | --- |
@@ -184,11 +184,11 @@ npm run dev     # or: npm run build, into dist/
 | Linux with `dnf` or `zypper` | The `.rpm`, through `sudo` unless run as root |
 | Any other Linux | The AppImage in `~/.local/bin`, with an app menu entry and icon |
 
-It then opens Gimbal. It needs `curl`, `tar`, and `jq` or `python3`. [`.github/workflows/install.yml`](../.github/workflows/install.yml) runs ShellCheck on it and installs the latest release with it on macOS, Ubuntu (`.deb`), Fedora (`.rpm`) and Arch Linux (AppImage), for pull requests that change it or that workflow.
+It then opens Nimble. It needs `curl`, `tar`, and `jq` or `python3`. [`.github/workflows/install.yml`](../.github/workflows/install.yml) runs ShellCheck on it and installs the latest release with it on macOS, Ubuntu (`.deb`), Fedora (`.rpm`) and Arch Linux (AppImage), for pull requests that change it or that workflow.
 
 ## Releases
 
-Each non-docs push to `main`, such as a merged code pull request, is released as an Edge build: a [GitHub release](https://github.com/kerwincarpede/gimbal/releases) of that commit, marked as a pre-release and never as the latest release, with the installers attached (`.msi` and `-setup.exe` for Windows, an Apple silicon `_aarch64.dmg` for macOS, and `.AppImage`, `.deb` and `.rpm` for Linux). Copies on the Edge channel update to them. A Stable release is an Edge release promoted later, with the same installers (see [Promoting to Stable](#promoting-to-stable)), and installed copies offer only those.
+Each non-docs push to `main`, such as a merged code pull request, is released as an Edge build: a [GitHub release](https://github.com/kerwincarpede/nimble/releases) of that commit, marked as a pre-release and never as the latest release, with the installers attached (`.msi` and `-setup.exe` for Windows, an Apple silicon `_aarch64.dmg` for macOS, and `.AppImage`, `.deb` and `.rpm` for Linux). Copies on the Edge channel update to them. A Stable release is an Edge release promoted later, with the same installers (see [Promoting to Stable](#promoting-to-stable)), and installed copies offer only those.
 
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) has three jobs:
 
@@ -211,7 +211,7 @@ A release runs only from `main`, and refuses a commit that is already released. 
 
 ### Versions
 
-Versions come from published `v*` tags and from drafts that reserve versions for builds still running. [`.github/scripts/release_version.py`](../.github/scripts/release_version.py) walks main's first-parent history from the nearest reservation, skipping docs-only commits (the site in `src/gimbal-docs/`, `docs/` or Markdown, as `release.yml` skips), so each code merge takes its own version in commit order. The default `auto` bump takes the highest [Conventional Commits](https://www.conventionalcommits.org/) bump from the commit message and any commits it merges, including the subjects GitHub lists in a squash message:
+Versions come from published `v*` tags and from drafts that reserve versions for builds still running. [`.github/scripts/release_version.py`](../.github/scripts/release_version.py) walks main's first-parent history from the nearest reservation, skipping docs-only commits (the site in `src/nimble-docs/`, `docs/` or Markdown, as `release.yml` skips), so each code merge takes its own version in commit order. The default `auto` bump takes the highest [Conventional Commits](https://www.conventionalcommits.org/) bump from the commit message and any commits it merges, including the subjects GitHub lists in a squash message:
 
 | Conventional Commit marker | Bump |
 | --- | --- |
@@ -219,7 +219,7 @@ Versions come from published `v*` tags and from drafts that reserve versions for
 | `feat:` | minor |
 | anything else | patch |
 
-The first release, made while main has no `v*` tag or draft, takes the version in `src/gimbal/src-tauri/tauri.conf.json` (0.1.0), however many commits came before it. CI stamps the reserved version into `tauri.conf.json` before building, so no version field is bumped by hand.
+The first release, made while main has no `v*` tag or draft, takes the version in `src/nimble/src-tauri/tauri.conf.json` (0.1.0), however many commits came before it. CI stamps the reserved version into `tauri.conf.json` before building, so no version field is bumped by hand.
 
 A failed run leaves a hidden draft that keeps its version. Retrying that commit with `auto` replaces the draft and keeps the version; other commits never take it. Once a later version is published, drafts for lower versions that are more than a day old are deleted; retrying such a commit reserves its version again. The notes of each release open with a one-line **Edge build** paragraph.
 
@@ -240,27 +240,27 @@ It runs in the `stable` environment, which only `main` may deploy to, and waits 
 
 ### Homebrew cask
 
-Homebrew users install the Apple silicon `_aarch64.dmg` through the cask in [kerwincarpede/homebrew-tap](https://github.com/kerwincarpede/homebrew-tap), `Casks/gimbal.rb` (`brew install --cask kerwincarpede/tap/gimbal`). After publishing, promotion downloads the promoted release's `.dmg`, renders the cask for it with [`.github/scripts/homebrew_cask.py`](../.github/scripts/homebrew_cask.py) and pushes it to the tap, so Homebrew installs only Stable. The cask depends on `arch: :arm64`, sets `auto_updates true` because Gimbal updates itself (so `brew upgrade` leaves it alone), clears the quarantine flag in a `postflight` so Gimbal opens without the Gatekeeper prompt, and lists the app's data and its Start at login LaunchAgent for `brew uninstall --zap`.
+Homebrew users install the Apple silicon `_aarch64.dmg` through the cask in [kerwincarpede/homebrew-tap](https://github.com/kerwincarpede/homebrew-tap), `Casks/nimble.rb` (`brew install --cask kerwincarpede/tap/nimble`). After publishing, promotion downloads the promoted release's `.dmg`, renders the cask for it with [`.github/scripts/homebrew_cask.py`](../.github/scripts/homebrew_cask.py) and pushes it to the tap, so Homebrew installs only Stable. The cask depends on `arch: :arm64`, sets `auto_updates true` because Nimble updates itself (so `brew upgrade` leaves it alone), clears the quarantine flag in a `postflight` so Nimble opens without the Gatekeeper prompt, and lists the app's data and its Start at login LaunchAgent for `brew uninstall --zap`.
 
 The push needs the `HOMEBREW_TAP_TOKEN` secret in the `stable` environment: a fine-grained token with **Contents: Read and write** on `kerwincarpede/homebrew-tap` only. Without it, the release is still promoted, the run shows a notice, and the cask stays as it was. The cask is pushed after the release is published, so if that push fails, running the workflow again is refused (the version is already Stable): render the cask by hand and commit it to the tap:
 
 ```sh
 gh release download v0.2.1 -p '*_aarch64.dmg'
 python3 .github/scripts/homebrew_cask.py --version 0.2.1 \
-  --url https://github.com/kerwincarpede/gimbal/releases/download/v0.2.1/Gimbal_0.2.1_aarch64.dmg \
-  --sha256 "$(shasum -a 256 Gimbal_0.2.1_aarch64.dmg | cut -d' ' -f1)" > gimbal.rb
+  --url https://github.com/kerwincarpede/nimble/releases/download/v0.2.1/Nimble_0.2.1_aarch64.dmg \
+  --sha256 "$(shasum -a 256 Nimble_0.2.1_aarch64.dmg | cut -d' ' -f1)" > nimble.rb
 ```
 
 ### Updates
 
-Installed copies update themselves with Tauri's [updater plugin](https://v2.tauri.app/plugin/updater/), driven from Rust (`src/gimbal/src-tauri/src/update.rs`). Each copy has an update channel, saved per computer as `updates.json` in the app's config folder (not the configuration folder, which may be synced), and changed with **Update channel** in **Settings → Updates** (`update_channel` and `set_update_channel`). `check_update` reads the chosen channel's manifest and keeps the update it finds:
+Installed copies update themselves with Tauri's [updater plugin](https://v2.tauri.app/plugin/updater/), driven from Rust (`src/nimble/src-tauri/src/update.rs`). Each copy has an update channel, saved per computer as `updates.json` in the app's config folder (not the configuration folder, which may be synced), and changed with **Update channel** in **Settings → Updates** (`update_channel` and `set_update_channel`). `check_update` reads the chosen channel's manifest and keeps the update it finds:
 
-- **Stable** reads the latest release's manifest, `https://github.com/kerwincarpede/gimbal/releases/latest/download/latest.json`, the same address as `plugins.updater.endpoints` in `tauri.conf.json`.
-- **Edge** lists releases from `https://api.github.com/repos/kerwincarpede/gimbal/releases`, picks the highest published `vX.Y.Z` tag that has a `latest.json` (drafts and unfinished releases are skipped, and releases can finish out of order), and reads `https://github.com/kerwincarpede/gimbal/releases/download/v<version>/latest.json`. The request is unauthenticated, so GitHub's limit of 60 an hour per address applies.
+- **Stable** reads the latest release's manifest, `https://github.com/kerwincarpede/nimble/releases/latest/download/latest.json`, the same address as `plugins.updater.endpoints` in `tauri.conf.json`.
+- **Edge** lists releases from `https://api.github.com/repos/kerwincarpede/nimble/releases`, picks the highest published `vX.Y.Z` tag that has a `latest.json` (drafts and unfinished releases are skipped, and releases can finish out of order), and reads `https://github.com/kerwincarpede/nimble/releases/download/v<version>/latest.json`. The request is unauthenticated, so GitHub's limit of 60 an hour per address applies.
 
 The updater only offers a version newer than the running one, so moving from Edge back to Stable keeps the Edge version until Stable passes it. Switching channel forgets the pending update, and a check that started before the switch keeps nothing. `check_update` returns the update's version, its date and the `changes` its `latest.json` lists for each version since the running one (falling back to its notes). `install_update` downloads and installs the package for the platform and installer type, reporting the download's progress over a Tauri `Channel` at most every 100 ms.
 
-The page (`src/gimbal/src/app/useUpdates.ts`) checks at startup, every six hours and on **Check now**, and shows the version and channel immediately to the right of **Settings** in the toolbar. A check never opens anything by itself. When there is a newer version, the version button becomes an **Update available** chip in the same spot, which opens the **Updates** dialog (`src/gimbal/src/app/UpdateDialog.tsx`) with what the update brings, **Later** and **Install and restart**. While it installs, the dialog and the chip show the download's progress; then Gimbal restarts with `relaunch()` from the process plugin. **Later** only closes the dialog: the chip stays until the update is installed. **Check now** and **Install…** in **Settings → Updates** open the same dialog, which also says when Gimbal is up to date and why a check or an install failed, including the 404 before the first Stable release.
+The page (`src/nimble/src/app/useUpdates.ts`) checks at startup, every six hours and on **Check now**, and shows the version and channel immediately to the right of **Settings** in the toolbar. A check never opens anything by itself. When there is a newer version, the version button becomes an **Update available** chip in the same spot, which opens the **Updates** dialog (`src/nimble/src/app/UpdateDialog.tsx`) with what the update brings, **Later** and **Install and restart**. While it installs, the dialog and the chip show the download's progress; then Nimble restarts with `relaunch()` from the process plugin. **Later** only closes the dialog: the chip stays until the update is installed. **Check now** and **Install…** in **Settings → Updates** open the same dialog, which also says when Nimble is up to date and why a check or an install failed, including the 404 before the first Stable release.
 
 A release builds the update packages because CI turns on `bundle.createUpdaterArtifacts` when it stamps the version: the `.app.tar.gz` on macOS, and the installers themselves elsewhere, each with a `.sig`. The publish job writes `latest.json` from those signatures ([`.github/scripts/updater_manifest.py`](../.github/scripts/updater_manifest.py)) and refuses to publish a release that is missing macOS, Linux or Windows.
 
@@ -271,10 +271,10 @@ Releases run in the `release` environment, which only `main` may deploy to. Its 
 | Secret | What it is |
 | --- | --- |
 | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | The updater key. The updater accepts only packages signed with it; its public half is `plugins.updater.pubkey` in `tauri.conf.json` |
-| `MACOS_CERTIFICATE`, `MACOS_CERTIFICATE_PASSWORD` | The "Gimbal Self-Signed Code Signing" certificate, a base64 `.p12`, and its password |
+| `MACOS_CERTIFICATE`, `MACOS_CERTIFICATE_PASSWORD` | The "Nimble Self-Signed Code Signing" certificate, a base64 `.p12`, and its password |
 
 Pull request builds get neither, so they make no update packages and sign the macOS app ad-hoc.
 
 macOS remembers permissions and keychain access by an app's signature. An ad-hoc signature is tied to one exact build, so every update would look like a new app; the certificate gives every release the same identity. Tauri's own `APPLE_CERTIFICATE` import accepts only Apple-issued certificates, so CI imports this one into a temporary keychain itself, hands its name to Tauri as `APPLE_SIGNING_IDENTITY`, and fails the build if the signature is not tied to it. An `APPLE_SIGNING_IDENTITY` secret (a paid certificate) would take precedence. The certificate was made once with [`.github/scripts/make_macos_signing_cert.sh`](../.github/scripts/make_macos_signing_cert.sh), valid for 20 years; the script passes `-legacy` to `openssl pkcs12` only when that openssl supports it, since macOS reads only the older encryption.
 
-**Never regenerate either one.** A new updater key strands every installed copy, which then has to be updated by hand; a new certificate makes macOS treat Gimbal as a new app. The owner keeps the backups in `~/.gimbal-signing/`: `updater.key`, `updater.key.pub` and `updater.password` for the updater key, and `gimbal-signing.p12`, `gimbal-signing.password` and `cert.pem` for the certificate.
+**Never regenerate either one.** A new updater key strands every installed copy, which then has to be updated by hand; a new certificate makes macOS treat Nimble as a new app. The owner keeps the backups in `~/.nimble-signing/`: `updater.key`, `updater.key.pub` and `updater.password` for the updater key, and `nimble-signing.p12`, `nimble-signing.password` and `cert.pem` for the certificate.

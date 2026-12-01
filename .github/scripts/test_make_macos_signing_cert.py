@@ -21,8 +21,8 @@ class SigningCert(unittest.TestCase):
             out = Path(folder, "signing")
             result = self.run_script(out)
             self.assertEqual(result.returncode, 0, result.stderr)
-            p12 = out / "gimbal-signing.p12"
-            password = (out / "gimbal-signing.password").read_text().strip()
+            p12 = out / "nimble-signing.p12"
+            password = (out / "nimble-signing.password").read_text().strip()
             self.assertFalse((out / "key.pem").exists())
             # Whichever openssl wrote it, the same openssl must read it back.
             help_text = subprocess.run(
@@ -35,16 +35,16 @@ class SigningCert(unittest.TestCase):
                 capture_output=True, text=True,
             )
             self.assertEqual(cert.returncode, 0, cert.stderr)
-            self.assertIn("Gimbal Self-Signed Code Signing", cert.stdout)
+            self.assertIn("Nimble Self-Signed Code Signing", cert.stdout)
 
     def test_refuses_to_replace_an_existing_certificate(self):
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder)
-            (out / "gimbal-signing.p12").write_text("keep me")
+            (out / "nimble-signing.p12").write_text("keep me")
             result = self.run_script(out)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("refusing to replace", result.stderr)
-            self.assertEqual((out / "gimbal-signing.p12").read_text(), "keep me")
+            self.assertEqual((out / "nimble-signing.p12").read_text(), "keep me")
 
 
 if __name__ == "__main__":
