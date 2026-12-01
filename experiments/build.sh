@@ -13,5 +13,10 @@ cat > "$bundle/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 swiftc Fixture.swift -o "$bundle/MacOS/Fixture"
-swiftc DeskProbe.swift -o "$out/desk-probe"
+probe="$out/DeskProbe.app/Contents"
+mkdir -p "$probe/MacOS"
+sed 's/org.nimble.DeskProbeFixture/org.nimble.DeskProbe/;s/>Fixture</>DeskProbe</' "$bundle/Info.plist" > "$probe/Info.plist"
+/usr/libexec/PlistBuddy -c 'Add :LSUIElement bool true' "$probe/Info.plist"
+swiftc DeskProbe.swift -o "$probe/MacOS/DeskProbe"
+codesign --force --sign - "$out/DeskProbe.app"
 echo "$out"
