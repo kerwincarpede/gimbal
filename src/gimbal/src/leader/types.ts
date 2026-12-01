@@ -121,6 +121,20 @@ export function newLeaderId(): string {
   return `leader-${Date.now().toString(36)}-${counter}`;
 }
 
+/** A leader with trimmed optional description in the backend's canonical field order. */
+export function canonicalLeader(leader: Leader): Leader {
+  const description = leader.description?.trim();
+  return {
+    id: leader.id,
+    name: leader.name,
+    ...(description ? { description } : {}),
+    trigger: { key: leader.trigger.key, mode: leader.trigger.mode, holdMs: leader.trigger.holdMs },
+    helpMode: leader.helpMode,
+    helpDelayMs: leader.helpDelayMs,
+    items: leader.items,
+  };
+}
+
 /** A new leader with no key yet and an empty menu. */
 export function newLeader(name: string, trigger: Partial<Trigger> = {}): Leader {
   return {

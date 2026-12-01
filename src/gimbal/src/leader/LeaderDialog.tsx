@@ -1,7 +1,7 @@
 import { useState } from "react";
 import Dialog from "../app/Dialog";
 import { LeaderSettings } from "./Inspector";
-import type { Leader, LeaderStatus } from "./types";
+import { canonicalLeader, type Leader, type LeaderStatus } from "./types";
 
 interface Props {
   /** "add" for a leader not in the page draft yet, "edit" for one that is. */
@@ -20,14 +20,7 @@ interface Props {
   onClose: () => void;
 }
 
-function normalized(leader: Leader): Leader {
-  const description = leader.description?.trim();
-  const { description: _raw, ...rest } = leader;
-  void _raw;
-  return description ? { ...rest, description } : rest;
-}
-
-const same = (a: Leader, b: Leader | null) => !!b && JSON.stringify(normalized(a)) === JSON.stringify(normalized(b));
+const same = (a: Leader, b: Leader | null) => !!b && JSON.stringify(canonicalLeader(a)) === JSON.stringify(canonicalLeader(b));
 
 /**
  * Adding or editing one leader. Changes stay in the dialogue until you

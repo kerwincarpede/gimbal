@@ -491,6 +491,34 @@ describe("LeaderPage", () => {
     expect(rowOf("Main")).not.toHaveTextContent("Primary apps");
   });
 
+  it("does not mark a described leader dirty when Done is clicked with no changes", () => {
+    // Field order matches Rust's `Leader` serialisation: description sits before trigger and items.
+    const described: Leader = {
+      id: "main",
+      name: "Main",
+      description: "Daily apps",
+      trigger: { key: "Control+Alt+Space", mode: "shortcut", holdMs: 300 },
+      helpMode: "delayed",
+      helpDelayMs: 2000,
+      items: [slack],
+    };
+    const { edits } = show({ config: { leaders: [described] } });
+    fireEvent.click(within(screen.getByRole("list", { name: "Leaders" })).getByRole("button", { name: "Edit Main" }));
+    expect(within(dialog()).getByRole("button", { name: "Try it" })).toBeEnabled();
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(edits).not.toHaveBeenCalled();
+
+    // Editing a description and restoring it back to the saved value keeps Try it enabled and stays clean.
+    fireEvent.click(within(screen.getByRole("list", { name: "Leaders" })).getByRole("button", { name: "Edit Main" }));
+    fireEvent.change(within(dialog()).getByLabelText("Description"), { target: { value: "Changed" } });
+    expect(within(dialog()).getByRole("button", { name: "Try it" })).toBeDisabled();
+    fireEvent.change(within(dialog()).getByLabelText("Description"), { target: { value: "Daily apps" } });
+    expect(within(dialog()).getByRole("button", { name: "Try it" })).toBeEnabled();
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Done" }));
+    expect(edits).not.toHaveBeenCalled();
+  });
+
   it("renames a leader in its dialogue, lets you try it only while saved, and removes it", async () => {
     const { calls, latest } = show();
     expectLeader("Main");

@@ -18,7 +18,7 @@ import { freeKeyFor, insertAt, itemAt, labelOf, moveTo, newItem, removeAt, updat
 import MenuTree, { type Drop } from "./MenuTree";
 import { itemsAt } from "./navigation";
 import { conflicts, countItems, leaderSummary, triggerPhrase } from "./triggers";
-import { newLeader, type Leader, type MenuItem } from "./types";
+import { canonicalLeader, newLeader, type Leader, type MenuItem } from "./types";
 import SaveStatus from "./SaveStatus";
 import { useAutosave } from "./useAutosave";
 import { useLeaders } from "./useLeaders";
@@ -136,17 +136,11 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
     else setDialog({ mode: "edit", leader: which, focus });
   };
   const confirmLeader = (next: Leader) => {
-    const description = next.description?.trim();
-    const withoutDescription = (value: Leader): Leader => {
-      const { description: _raw, ...rest } = value;
-      void _raw;
-      return rest;
-    };
+    const normalizedNext = canonicalLeader(next);
     if (dialog?.mode === "add") {
-      const added: Leader = description ? { ...withoutDescription(next), description } : withoutDescription(next);
-      edit({ leaders: [...leaders, added] });
-      chooseLeader(added.id);
-      toast(autosave ? `Added ${added.name}.` : `Added ${added.name}. Save to keep it.`, "info");
+      edit({ leaders: [...leaders, normalizedNext] });
+      chooseLeader(normalizedNext.id);
+      toast(autosave ? `Added ${normalizedNext.name}.` : `Added ${normalizedNext.name}. Save to keep it.`, "info");
     } else {
       // Only the dialogue's own fields: the menu may have changed underneath
       // it, such as by a reload after an outside edit.
@@ -154,15 +148,18 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
       if (!current) {
         toast(`${dialog?.leader.name || "This leader"} was removed outside Gimbal, so your changes to it weren't kept.`, "warn");
       } else {
-        const merged: Leader = {
-          ...withoutDescription(current),
-          name: next.name,
-          ...(description ? { description } : {}),
-          trigger: next.trigger,
-          helpMode: next.helpMode,
-          helpDelayMs: next.helpDelayMs,
-        };
-        if (JSON.stringify(merged) !== JSON.stringify(current)) setLeader(merged);
+        const currentDescription = current.description?.trim() || undefined;
+        const changed =
+          current.name !== normalizedNext.name
+          || currentDescription !== normalizedNext.description
+          || current.trigger.key !== normalizedNext.trigger.key
+          || current.trigger.mode !== normalizedNext.trigger.mode
+          || current.trigger.holdMs !== normalizedNext.trigger.holdMs
+          || current.helpMode !== normalizedNext.helpMode
+          || current.helpDelayMs !== normalizedNext.helpDelayMs;
+        if (changed) {
+          setLeader(canonicalLeader({ ...normalizedNext, items: current.items }));
+        }
       }
     }
     setDialog(null);
