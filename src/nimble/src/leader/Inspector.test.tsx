@@ -549,6 +549,18 @@ describe("ItemSettings", () => {
     expect(screen.queryByRole("button", { name: /Other computers/ })).not.toBeInTheDocument();
   });
 
+  it("shows the fields for a key that is only set up on another computer", () => {
+    const { onChange } = showItem({
+      item: { ...slack, action: { ...slack.action, targets: { ...unavailableTargets(), macos: { type: "url", url: "https://slack.com" } } } },
+    });
+    expect(screen.getByLabelText("Does")).toHaveValue("url");
+    fireEvent.change(screen.getByLabelText("Address on Linux (this computer)"), { target: { value: "https://chat.example" } });
+    expect(onChange.mock.lastCall?.[0].action.targets).toMatchObject({
+      macos: { type: "url", url: "https://slack.com" },
+      linux: { type: "url", url: "https://chat.example" },
+    });
+  });
+
   it("converts the item when Does changes", () => {
     const { onChange } = showItem();
     const does = screen.getByLabelText("Does");

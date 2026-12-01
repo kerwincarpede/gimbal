@@ -174,7 +174,7 @@ function ItemRow({ item, health, open, dragging, onToggle, onKey, onPointerDown,
             <label htmlFor={`${ids}-name`}>Name</label>
             <input id={`${ids}-name`} type="text" value={item.label} autoComplete="off" onChange={(e) => onChange({ ...item, label: e.target.value })} />
           </div>
-          <div className="wide plat-block">
+          <div className="wide item-target">
             <TargetFields
               target={target}
               platform={platform}

@@ -142,7 +142,7 @@ interface FieldsProps {
   typeChoice?: boolean;
 }
 
-/** Edits one platform's target: an app, a folder, a website or a command. */
+/** Edits this computer's target: an app, a folder, a website or a command. */
 export function TargetFields({ target, platform, onChange, typeChoice = true }: FieldsProps) {
   const ids = useId();
   const [picking, setPicking] = useState(false);

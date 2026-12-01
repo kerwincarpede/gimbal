@@ -64,7 +64,7 @@ Select an item to edit it:
 - **Does:** **Open app**, **Open folder**, **Open website**, **Run command**, **Launch workspace**, **Rearrange windows** or **Open menu**, with the matching fields. These are the same pickers as [workspaces](workspaces.md#what-each-thing-opens), for this computer.
 - The item's full key path, such as `Right ⌘` `a` `t`, and **Delete**.
 
-A configuration synced or imported from another computer keeps that computer's targets, so one key can open an app on macOS and a website on Windows. A key with nothing set up here does nothing on this computer.
+Each computer sets its own target for a key, and a configuration synced or imported between computers keeps them all, so one key can open an app on macOS and a website on Windows. A key with nothing set up here does nothing on this computer.
 
 When you choose an app on this computer, its name becomes the cut’s **Label**. If you enter an app ID, Nimble uses a matching installed app’s name, or falls back to the ID or executable name. Folders use the folder name, websites use the hostname (a list of websites adds how many more follow, such as "github.com and 2 more"), and commands use the program name. A shell expression with no single clear executable keeps **Run command**. Workspace cuts use **Launch** or **Rearrange** followed by the workspace name.
 
