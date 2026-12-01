@@ -24,6 +24,12 @@ pub(crate) struct Observation {
 struct State {
     observation: Observation,
     requested: bool,
+    /// Tiling holds still while ownership is kept.
+    paused: bool,
+    /// The loop should return tiled windows to where they were.
+    restore: bool,
+    tiled: usize,
+    tiling_error: Option<String>,
     recipes: usize,
     revision: u64,
 }
@@ -46,12 +52,18 @@ impl State {
         }
     }
 
+    /// Whether windows should be tiled this tick.
+    fn tiling(&self) -> bool {
+        self.ownership() == "manager" && !self.paused
+    }
+
     fn snapshot(&self) -> Value {
         let env = &self.observation;
         json!({"version":1,"revision":self.revision,"host":"running",
-            "capabilities":{"management":env.supported,"tiling":false,"desks":false},
+            "capabilities":{"management":env.supported,"tiling":env.supported,"desks":false},
             "permission":if env.supported {Some(env.permission)} else {None},
             "enabled":self.requested,"ownership":self.ownership(),"conflict":env.conflict,
+            "paused":self.paused,"tiledWindows":self.tiled,"tilingError":self.tiling_error,
             "focusedApp":env.focused,"desks":[],"displays":env.displays})
     }
 }
@@ -72,6 +84,10 @@ impl Manager {
             state: Mutex::new(State {
                 observation,
                 requested: false,
+                paused: false,
+                restore: false,
+                tiled: 0,
+                tiling_error: None,
                 recipes: 0,
                 revision: 0,
             }),
@@ -104,6 +120,48 @@ impl Manager {
         });
     }
 
+    /// Runs one tiling tick against the latest observation. Settings are read
+    /// only while tiling or restoring.
+    fn tile(
+        &self,
+        tiler: &mut crate::tiling::Tiler,
+        settings: impl FnOnce() -> Result<crate::tiling::TilingConfig, String>,
+    ) {
+        use crate::tiling::{Command, TilingConfig, screens};
+        let (command, displays) = {
+            let mut state = self.state.lock().unwrap();
+            let command = if std::mem::take(&mut state.restore) {
+                Command::Restore
+            } else {
+                Command::Tick {
+                    active: state.tiling(),
+                }
+            };
+            (command, state.observation.displays.clone())
+        };
+        let (config, mut error) = if command == (Command::Tick { active: false }) {
+            (TilingConfig::default(), None)
+        } else {
+            match settings() {
+                Ok(config) => (config, None),
+                Err(error) => (TilingConfig::default(), Some(error)),
+            }
+        };
+        let tiled = match tiler.run(command, &screens(&displays), &config) {
+            Ok(tiled) => Some(tiled),
+            Err(failure) => {
+                error = Some(failure);
+                None
+            }
+        };
+        self.update(|state| {
+            let before = (state.tiled, state.tiling_error.clone());
+            state.tiled = tiled.unwrap_or(state.tiled);
+            state.tiling_error = error;
+            before != (state.tiled, state.tiling_error.clone())
+        });
+    }
+
     fn update(&self, change: impl FnOnce(&mut State) -> bool) {
         let mut state = self.state.lock().unwrap();
         if change(&mut state) {
@@ -119,6 +177,14 @@ static MANAGER: std::sync::OnceLock<std::sync::Arc<Manager>> = std::sync::OnceLo
 pub(crate) fn start(app: tauri::AppHandle) {
     #[cfg(unix)]
     std::thread::spawn(move || {
+        let settings_app = app.clone();
+        let settings = move || {
+            use tauri::Manager as _;
+            let store = settings_app.state::<crate::runtime::RuntimeState>().store();
+            // Polled every second, so read without refreshing the backup.
+            let document = store.peek().map_err(|error| error.to_string())?;
+            crate::tiling::TilingConfig::from_namespace(document.namespaces.get("tiling"))
+        };
         let observe = move || crate::workspace::manager_observation(&app);
         let manager = MANAGER
             .get_or_init(|| std::sync::Arc::new(Manager::new(observe)))
@@ -127,6 +193,7 @@ pub(crate) fn start(app: tauri::AppHandle) {
             eprintln!("Nimble CLI unavailable: {error}");
             return;
         }
+        let mut tiler = crate::tiling::Tiler::new(crate::tiling::system_desktop());
         loop {
             if manager
                 .subscribers
@@ -136,6 +203,7 @@ pub(crate) fn start(app: tauri::AppHandle) {
             {
                 manager.refresh();
             }
+            manager.tile(&mut tiler, &settings);
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
     });
@@ -176,6 +244,9 @@ pub fn dispatch() -> Option<i32> {
             | "subscribe"
             | "enable"
             | "disable"
+            | "pause"
+            | "resume"
+            | "restore"
             | "install-cli"
             | "uninstall-cli"
     ) {
@@ -251,6 +322,67 @@ mod tests {
         assert_eq!(snapshot(&manager)["revision"], 5);
         manager.refresh();
         assert_eq!(snapshot(&manager)["revision"], 5);
+    }
+
+    struct Fake(Arc<Mutex<Vec<crate::tiling::Move>>>);
+
+    impl crate::tiling::Desktop for Fake {
+        fn windows(&mut self) -> Result<Vec<crate::tiling::Observed>, String> {
+            Ok(vec![crate::tiling::Observed {
+                id: 1,
+                bundle_id: None,
+                app_name: "Editor".into(),
+                frame: crate::tiling::Rect {
+                    x: 5,
+                    y: 5,
+                    width: 50,
+                    height: 50,
+                },
+            }])
+        }
+        fn apply(&mut self, moves: &[crate::tiling::Move]) {
+            self.0.lock().unwrap().extend_from_slice(moves);
+        }
+    }
+
+    #[test]
+    fn the_loop_tiles_only_while_owning_and_restores_on_request() {
+        let manager = Manager::new(|| Observation {
+            displays: json!([{"id": "A", "name": "Built-in", "primary": true,
+                "workArea": {"x": 0, "y": 0, "width": 1000, "height": 500}}]),
+            ..observation()
+        });
+        let applied = Arc::new(Mutex::new(Vec::new()));
+        let mut tiler = crate::tiling::Tiler::new(Box::new(Fake(applied.clone())));
+        let settings = || Ok(crate::tiling::TilingConfig::default());
+        manager.tile(&mut tiler, settings);
+        assert!(applied.lock().unwrap().is_empty());
+        manager.update(|state| {
+            state.requested = true;
+            true
+        });
+        manager.tile(&mut tiler, settings);
+        assert_eq!(applied.lock().unwrap().len(), 1);
+        assert_eq!(snapshot(&manager)["tiledWindows"], 1);
+        manager.recipe(true);
+        manager.tile(&mut tiler, || Err("unused".into()));
+        assert_eq!(snapshot(&manager)["tilingError"], Value::Null);
+        manager.recipe(false);
+        manager.tile(&mut tiler, || {
+            Err("The tiling settings are not valid".into())
+        });
+        assert_eq!(
+            snapshot(&manager)["tilingError"],
+            "The tiling settings are not valid"
+        );
+        manager.update(|state| {
+            state.restore = true;
+            true
+        });
+        manager.tile(&mut tiler, settings);
+        let last = *applied.lock().unwrap().last().unwrap();
+        assert_eq!((last.frame.x, last.frame.width), (5, 50));
+        assert_eq!(snapshot(&manager)["tiledWindows"], 0);
     }
 
     #[test]

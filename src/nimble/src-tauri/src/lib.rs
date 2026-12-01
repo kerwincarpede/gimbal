@@ -6,6 +6,7 @@ pub mod background;
 pub mod leader;
 pub mod manager;
 pub mod runtime;
+pub mod tiling;
 mod update;
 pub mod workspace;
 

@@ -34,4 +34,4 @@ Installed copies check for updates at startup and every six hours, and ask befor
 
 See [docs/development.md](docs/development.md) for building, checks, CI and releases.
 
-On macOS, use `nimble status` to inspect the running app or `nimble subscribe` to follow focus, display and ownership changes with settings closed. See the [CLI guide](docs/window-manager-cli.md) for installation and the versioned output.
+On macOS, use `nimble status` to inspect the running app or `nimble subscribe` to follow focus, display and ownership changes with settings closed. `nimble enable` tiles visible windows as they open and close, with `nimble pause` and `nimble restore` to stop. See the [CLI guide](docs/window-manager-cli.md) for installation and the versioned output.
