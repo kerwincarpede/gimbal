@@ -382,12 +382,14 @@ mod tests {
         assert_eq!(code(KeyCode::F12), Some(Code::F12));
         assert_eq!(code(KeyCode::RETURN), None);
 
-        let right_cmd = CGEventFlags::from_bits_retain(RIGHT_COMMAND_FLAG);
-        let left_cmd = CGEventFlags::from_bits_retain(LEFT_COMMAND_FLAG);
+        let command = CGEventFlags::CGEventFlagCommand;
+        let right_cmd = command | CGEventFlags::from_bits_retain(RIGHT_COMMAND_FLAG);
+        let left_cmd = command | CGEventFlags::from_bits_retain(LEFT_COMMAND_FLAG);
         assert!(modifier_down(KeyCode::RIGHT_COMMAND, right_cmd));
         assert!(!modifier_down(KeyCode::RIGHT_COMMAND, left_cmd));
         assert!(!modified(KeyCode::RIGHT_COMMAND, right_cmd));
         assert!(modified(KeyCode::RIGHT_COMMAND, right_cmd | left_cmd));
+        assert!(modified(KeyCode::RIGHT_COMMAND, left_cmd));
         assert!(modified(KeyCode::TAB, CGEventFlags::CGEventFlagShift));
         assert!(!modified(KeyCode::TAB, CGEventFlags::empty()));
 
