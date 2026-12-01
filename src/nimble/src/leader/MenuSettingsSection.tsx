@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import FileText from "../app/FileText";
 import { Segmented, Switch } from "../app/controls";
 import { reducedMotion } from "../app/motion";
 import { useHost } from "../app/platform";
@@ -200,7 +201,7 @@ export default function MenuSettingsSection() {
         </div>
       </section>
       {settings?.motion === "lively" && reducedMotion() && <p className="msg warn">Your system asks for less motion, so the menu moves as Calm.</p>}
-      {message && <p className="msg bad" role="alert">{message}</p>}
+      {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
     </>
   );
 }

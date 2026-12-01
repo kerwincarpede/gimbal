@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { resetSettings } from "../runtime/settingStore";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HostContext, type Host } from "../app/platform";
@@ -46,10 +47,14 @@ interface Options {
   leaderStatus?: LeaderStatus;
   /** The configuration a reload from disk brings in, as after an outside edit. */
   outside?: LeaderConfig;
+  /** Why the last good copy was loaded, as when leaders.toml is broken. */
+  recoveredFrom?: string | null;
+  /** Starts with a draft that differs from what is saved. */
+  unsaved?: boolean;
 }
 
 /** Leader Cuts with a draft held in state, as the real store holds it. */
-function show({ config = { leaders: [main, code] }, focus = null, profiles = [deskProfile], host = { platform: "linux", wayland: false }, leaderStatus = status, outside }: Options = {}) {
+function show({ config = { leaders: [main, code] }, focus = null, profiles = [deskProfile], host = { platform: "linux", wayland: false }, leaderStatus = status, outside, recoveredFrom = null, unsaved = false }: Options = {}) {
   const calls = mockCommands({
     leader_request: () => null,
     runtime_request: ({ request }) => {
@@ -62,7 +67,7 @@ function show({ config = { leaders: [main, code] }, focus = null, profiles = [de
 
   function Harness() {
     const [base, setBase] = useState(config);
-    const [draft, setDraft] = useState(config);
+    const [draft, setDraft] = useState(unsaved && config ? { ...config } : config);
     const leaders: Leaders = {
       config: draft,
       saved: base,
@@ -71,7 +76,7 @@ function show({ config = { leaders: [main, code] }, focus = null, profiles = [de
       saving: false,
       changedOutside: false,
       error: null,
-      recoveredFrom: null,
+      recoveredFrom,
       edit: (next) => {
         setDraft(next);
         edits(next);
@@ -134,7 +139,7 @@ describe("Hyper shortcuts", () => {
 
   it("shares the selected keyboard between leaders and Hyper, including explicit changes and reopening", () => {
     const config = { leaders: [main, hyper] };
-    localStorage.setItem("nimble.leaderCuts.keyboard", "macbook");
+    resetSettings({ keyboard: "macbook" });
     show({ host, leaderStatus: hyperStatus, config });
     expect(screen.getByRole("button", { name: "Keyboard: MacBook keyboard" })).toBeInTheDocument();
 
@@ -218,14 +223,30 @@ const expectLeader = (name: string) => {
 };
 
 beforeEach(() => {
-  localStorage.removeItem("nimble.leaderCuts.autosave");
-  localStorage.removeItem("nimble.leaderCuts.keyboard");
+  resetSettings();
+  resetSettings();
 });
 
 describe("LeaderPage", () => {
   it("waits for the leaders to load", () => {
     show({ config: null });
     expect(screen.getByText("Loading Leader Cuts…")).toBeInTheDocument();
+  });
+
+  it("says when leaders.toml is broken and its last good copy is shown", () => {
+    show({ recoveredFrom: "leaders.toml has a mistake on line 9, column 10: invalid string." });
+    expect(screen.getByText(/Opened the last good copy of your configuration/)).toHaveTextContent("leaders.toml has a mistake on line 9");
+  });
+
+  it("shows file names as code and keeps Edit as code open to a broken file with unsaved edits", () => {
+    show({ recoveredFrom: "leaders.toml has a mistake on line 9, column 10: invalid string.", unsaved: true });
+    expect(screen.getByText("leaders.toml", { selector: "code" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit as code" })).toBeEnabled();
+  });
+
+  it("waits for unsaved edits to save before Edit as code while the file is fine", () => {
+    show({ unsaved: true });
+    expect(screen.getByRole("button", { name: "Edit as code" })).toBeDisabled();
   });
 
   it("starts with no leaders, adds one and fills it from an idea", async () => {
@@ -838,7 +859,7 @@ it("keeps autosave out of the leaders column, stays quiet when clean and respect
   expect(screen.queryByText("Saving…")).not.toBeInTheDocument();
   cleanup();
 
-  localStorage.setItem("nimble.leaderCuts.autosave", "off");
+  resetSettings({ autosave: false });
   show();
   fireEvent.click(screen.getByRole("button", { name: "Add leader" }));
   fireEvent.click(within(dialog()).getByRole("button", { name: "Add leader" }));

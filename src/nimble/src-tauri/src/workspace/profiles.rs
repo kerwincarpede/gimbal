@@ -14,7 +14,7 @@ use super::layout::{self, SavedLayout};
 const NAMESPACE: &str = "workspace";
 
 /// Mirrors `Profile` in `src/workspace/api.ts`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct Profile {
     pub id: String,
     pub name: String,
@@ -41,7 +41,7 @@ pub struct Profile {
 pub const GLYPHS: &[&str] = &["ring", "square", "tri", "diamond", "bars", "cross"];
 
 /// Mirrors `WorkspaceConfig` in `src/workspace/api.ts`.
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct WorkspaceConfig {
     #[serde(default)]
     pub profiles: Vec<Profile>,
@@ -113,6 +113,13 @@ impl WorkspaceConfig {
             })
             .collect()
     }
+}
+
+/// Whether `value` reads as workspace profiles with unique IDs and names.
+pub(super) fn check_namespace(value: &serde_json::Value) -> Result<(), String> {
+    serde_json::from_value::<WorkspaceConfig>(value.clone())
+        .map_err(|error| format!("Workspace profiles could not be read. {error}"))?
+        .validate_structure()
 }
 
 pub(super) fn load(store: &ConfigStore) -> Result<WorkspaceSnapshot, String> {

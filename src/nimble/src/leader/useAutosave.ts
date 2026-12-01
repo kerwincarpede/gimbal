@@ -1,38 +1,25 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useHost } from "../app/platform";
 import { useWorkspaces } from "../workspace/useWorkspaces";
-import { remember, remembered } from "./storage";
+import { saveSetting, setting, subscribeSettings } from "../runtime/settingStore";
 import { leadersProblem } from "./triggers";
 import { useLeaders } from "./useLeaders";
-
-const STORAGE_KEY = "nimble.leaderCuts.autosave";
 
 /** How long Leader Cuts waits after the last edit before saving it. */
 export const AUTOSAVE_DELAY_MS = 600;
 
-const listeners = new Set<() => void>();
-// Used when storage is unavailable, so the switch still works for this session.
-let fallback = true;
-
 function autosaveOn(): boolean {
-  const stored = remembered(STORAGE_KEY);
-  return stored === null ? fallback : stored !== "off";
+  return setting("autosave") !== false;
 }
 
 function setAutosave(on: boolean) {
-  fallback = on;
-  remember(STORAGE_KEY, on ? "on" : "off");
-  for (const listener of listeners) listener();
+  // A failed save puts the switch back.
+  saveSetting("autosave", on).catch(() => {});
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-/** Whether Leader Cuts saves each change on its own, remembered on this computer. On until someone turns it off. */
+/** Whether Leader Cuts saves each change on its own, kept in settings.toml. On until someone turns it off. */
 export function useAutosave(): [boolean, (on: boolean) => void] {
-  return [useSyncExternalStore(subscribe, autosaveOn), setAutosave];
+  return [useSyncExternalStore(subscribeSettings, autosaveOn), setAutosave];
 }
 
 // How many save statuses are on screen; while one shows, it says what blocks autosave instead of the save bar.

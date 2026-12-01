@@ -1,4 +1,4 @@
-//! The `tiling` namespace of `nimble.json`: gaps, per-display overrides,
+//! The `tiling` namespace, at the top of `tiling.toml`: gaps, per-display overrides,
 //! float rules and the root layout.
 
 use serde::Deserialize;
@@ -6,7 +6,7 @@ use serde::Deserialize;
 use super::tree::{Mode, Rect};
 
 /// Gaps on each side of a display's visible area, in points.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(from = "EdgesInput")]
 pub struct Edges {
     pub top: i32,
@@ -27,7 +27,7 @@ impl Edges {
 }
 
 /// One number for every side, or each side named.
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(untagged)]
 enum EdgesInput {
     All(i32),
@@ -63,7 +63,7 @@ impl From<EdgesInput> for Edges {
 }
 
 /// Sides a display rule changes; the others keep the default outer gap.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct EdgeOverrides {
     pub top: Option<i32>,
@@ -73,7 +73,7 @@ pub struct EdgeOverrides {
 }
 
 /// Gaps for one display, matched by its stable ID first and then by name.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DisplayRule {
     pub id: Option<String>,
@@ -83,7 +83,7 @@ pub struct DisplayRule {
 }
 
 /// Leaves an app's windows where they are. Either field matches.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FloatRule {
     pub bundle_id: Option<String>,
@@ -91,7 +91,7 @@ pub struct FloatRule {
 }
 
 /// Direct chords and the temporary bindings active in one-shot service mode.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShortcutConfig {
     pub direct: std::collections::BTreeMap<String, String>,
@@ -99,7 +99,7 @@ pub struct ShortcutConfig {
 }
 
 /// The whole `tiling` namespace.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TilingConfig {
     pub inner: i32,

@@ -1,8 +1,11 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import { runtime } from "../runtime/api";
-import type { BackgroundStatus, PermissionName, Permissions } from "../runtime/types";
+import FileText from "./FileText";
+import { listen } from "@tauri-apps/api/event";
+import { CONFIG_CHANGED_EVENT, runtime } from "../runtime/api";
+import type { BackgroundStatus, ConfigFile, PermissionName, Permissions } from "../runtime/types";
 import MenuSettingsSection from "../leader/MenuSettingsSection";
 import { useLeaders } from "../leader/useLeaders";
+import { useWorkspaces, workspacesSettled } from "../workspace/useWorkspaces";
 import { appInfo } from "./api";
 import { Segmented, Switch } from "./controls";
 import Dialog from "./Dialog";
@@ -10,6 +13,7 @@ import NimbleLogo from "./NimbleLogo";
 import { Icon, type IconName } from "./icons";
 import { keyLabel, settingsShortcut } from "./keys";
 import { fileManager, trayName, useHost } from "./platform";
+import CodeEditor from "../runtime/CodeEditor";
 import { useToast } from "./toast";
 import type { SettingsSection } from "./openSettings";
 import { TEXT_SCALE } from "./textSize";
@@ -182,7 +186,7 @@ function ThemeRow() {
           />
         )}
       </div>
-      {message && <p className="msg bad" role="alert">{message}</p>}
+      {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
     </>
   );
 }
@@ -204,6 +208,46 @@ function Appearance({ textSize }: { textSize: TextSize }) {
   );
 }
 
+/** This computer's name, under which computers.toml keeps its own settings. */
+function ComputerRow() {
+  const toast = useToast();
+  const [name, setName] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  useEffect(() => {
+    runtime({ kind: "computer" })
+      .then((current) => {
+        setName(current);
+        setDraft(current);
+      })
+      .catch(() => setName(null));
+  }, []);
+  const rename = () =>
+    runtime({ kind: "renameComputer", name: draft })
+      .then((next) => {
+        setName(next);
+        setDraft(next);
+        setMessage(null);
+        toast("Computer renamed");
+      })
+      .catch((e: unknown) => setMessage(String(e)));
+  return (
+    <div className="set-row">
+      <div>
+        <b>Computer name</b>
+        <p>Settings you keep for this computer only are saved under this name in <code>computers.toml</code>.</p>
+        {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
+      </div>
+      <div className="row">
+        <input aria-label="Computer name" value={draft} disabled={name === null} onChange={(e) => setDraft(e.target.value)} />
+        <button type="button" className="btn sm" disabled={name === null || !draft.trim() || draft.trim() === name} onClick={() => void rename()}>
+          Rename
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function General() {
   const { platform } = useHost();
   const [startAtLogin, setStartAtLogin] = useState(false);
@@ -220,6 +264,9 @@ function General() {
         <h3>General</h3>
         <p className="sub">How Nimble runs on this computer. Its theme and text size are under Appearance.</p>
       </div>
+      <section className="set-group">
+        <ComputerRow />
+      </section>
       <section className="set-group">
         <div className="set-row">
           <div>
@@ -243,7 +290,7 @@ function General() {
           </div>
         </div>
       </section>
-      {message && <p className="msg bad" role="alert">{message}</p>}
+      {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
     </>
   );
 }
@@ -335,24 +382,34 @@ function PermissionsSection({ permissions, onChange }: { permissions: Permission
         <p className="sub">What {name} needs to allow before Nimble can do its job.</p>
       </div>
       <section className="set-group">{rows}</section>
-      {message && <p className="msg bad" role="alert">{message}</p>}
+      {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
     </>
   );
 }
 
 function Configuration() {
   const { platform } = useHost();
-  const { dirty } = useLeaders();
+  const { dirty: leadersDirty } = useLeaders();
+  const { save: workspaceSave } = useWorkspaces();
+  // Drafts must settle before a file is replaced or edited as code.
+  const dirty = leadersDirty || !workspacesSettled(workspaceSave);
   const toast = useToast();
   const [folder, setFolder] = useState<string | null>(null);
   const [revision, setRevision] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [files, setFiles] = useState<ConfigFile[]>([]);
+  const [asCode, setAsCode] = useState<string | null>(null);
+  const listFiles = () => runtime({ kind: "files" }).then(setFiles);
   const load = () => runtime({ kind: "load" }).then((snapshot) => {
     setFolder(snapshot.folder);
     setRevision(snapshot.revision);
+    return listFiles();
   });
   useEffect(() => {
     load().catch((e: unknown) => setMessage(String(e)));
+    // Any change, from Nimble or outside it, moves the revision imports use.
+    const stop = listen(CONFIG_CHANGED_EVENT, () => void load().catch((e: unknown) => setMessage(String(e))));
+    return () => void stop.then((unlisten) => unlisten()).catch(() => {});
   }, []);
   const fail = (e: unknown) => setMessage(String(e));
   const replaced = (next: { folder: string; revision: string } | null, text: string) => {
@@ -361,18 +418,19 @@ function Configuration() {
     setRevision(next.revision);
     setMessage(null);
     toast(text);
+    listFiles().catch(fail);
   };
   return (
     <>
       <div>
         <h3>Configuration</h3>
-        <p className="sub">Workspaces and Leader Cuts are saved in one folder.</p>
+        <p className="sub">Every setting is saved in commented TOML files in one folder, ready to keep with your dotfiles.</p>
       </div>
       <section className="set-group">
         <div className="set-row">
           <div className="set-wide">
             <b>Folder</b>
-            <p>Point it at a synced folder to use the same setup on another computer.</p>
+            <p>Point it at a synced folder, or link ~/.config/nimble to your dotfiles, to use the same setup on another computer.</p>
             <code className="path">{folder ?? "…"}</code>
           </div>
           <div className="row">
@@ -385,13 +443,37 @@ function Configuration() {
           </div>
         </div>
         <div className="set-row">
+          <div className="set-wide">
+            <b>Files</b>
+            <p>Edit them in any text editor. Nimble keeps your comments and reloads a file when it changes.</p>
+            <ul className="cfg-files">
+              {files.map((file) => (
+                <li key={file.name}>
+                  <code className="path">{file.name}</code>
+                  <span className="row">
+                    <button type="button" className="btn sm" aria-label={`Edit ${file.name} as code`} disabled={dirty} onClick={() => setAsCode(file.name.replace(/\.toml$/, ""))}>
+                      Edit as code
+                    </button>
+                    <button type="button" className="btn sm" aria-label={`Open ${file.name} in editor`} disabled={dirty} onClick={() => runtime({ kind: "openFile", file: file.name.replace(/\.toml$/, "") }).then(load).catch(fail)}>
+                      Open in editor
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+        <div className="set-row">
           <div>
             <b>Import and export</b>
-            <p>Importing replaces your whole configuration, including its commands.</p>
+            <p>Export saves every file in one zip. Importing a zip or a folder replaces your whole configuration, including its commands, and runs nothing.</p>
           </div>
           <div className="row">
             <button type="button" className="btn sm" disabled={dirty || !revision} onClick={() => revision && runtime({ kind: "import", basedOn: revision }).then((next) => replaced(next, "Configuration imported")).catch(fail)}>
               Import…
+            </button>
+            <button type="button" className="btn sm" disabled={dirty || !revision} onClick={() => revision && runtime({ kind: "importFolder", basedOn: revision }).then((next) => replaced(next, "Configuration imported")).catch(fail)}>
+              Import folder…
             </button>
             <button type="button" className="btn sm" onClick={() => runtime({ kind: "export" }).then((saved) => saved && toast("Configuration exported")).catch(fail)}>
               Export…
@@ -399,8 +481,9 @@ function Configuration() {
           </div>
         </div>
       </section>
+      {asCode && <CodeEditor file={asCode} onClose={() => { setAsCode(null); load().catch(fail); }} />}
       {dirty && <p className="msg warn">Save or discard your Leader Cuts changes before importing or changing the folder.</p>}
-      {message && <p className="msg bad" role="alert">{message}</p>}
+      {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
     </>
   );
 }
@@ -474,7 +557,7 @@ function UpdatesSection({ updates }: { updates: Updates }) {
       </section>
       {channel === "edge" && <p className="msg warn">Nimble never installs an older version, so moving back to Stable keeps this version until Stable passes it.</p>}
       {state === "failed" && updates.error && <p className="msg bad" role="alert">{updates.error}</p>}
-      {message && <p className="msg bad" role="alert">{message}</p>}
+      {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
       <p className="privacy">
         <Icon name="shield" />
         <span>Nimble goes online only to check GitHub for updates. No account, no analytics.</span>

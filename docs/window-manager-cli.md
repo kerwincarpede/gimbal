@@ -34,24 +34,22 @@ Run `nimble enable` and then `nimble desk-switch 2`. A desk stays in the list wh
 
 Desks 1–5 prefer HISENSE. Desks 6 and 7 prefer the built-in display. Each falls back to the primary display when its preferred display is absent. Sending a window across displays keeps it inside the destination work area. If the window does not reach that display, the send is undone and reported. When displays change, windows of a desk whose display changed move to its new display, including windows that were minimised at the time, once they reappear. OpenWhispr floats and follows the current desk across displays without taking focus. `nimble pause` suspends automatic placement while you use the desk commands.
 
-To name desks or change their order, monitor or overlay app, set the `desks` namespace in `nimble.json`:
+To name desks or change their order, monitor or overlay app, edit the `[desks]` table in `~/.config/nimble/tiling.toml`:
 
-```json
-{
-  "version": 1,
-  "namespaces": {
-    "desks": {
-      "named": [
-        { "name": "Code", "display": "HISENSE" },
-        { "name": "Notes", "display": "built-in" }
-      ],
-      "overlay": "OpenWhispr"
-    }
-  }
-}
+```toml
+[desks]
+overlay = "OpenWhispr"
+
+[[desks.named]]
+name = "Code"
+display = "HISENSE"
+
+[[desks.named]]
+name = "Notes"
+display = "built-in"
 ```
 
-Use a display UUID from `nimble snapshot`, a display name, or `built-in`. Omit `display` to prefer the primary display. The overlay matches an app name or bundle ID. Set it to an empty string to turn following off. Invalid desk settings leave the last valid list in use and appear in `deskError`.
+Use a display UUID from `nimble snapshot`, a display name, or `built-in`. Displays differ between computers, so a computer can name its own in `computers.toml`, for example `deskDisplays = { Code = "DELL U2720Q" }` under its name. Omit `display` to prefer the primary display. The overlay matches an app name or bundle ID. Set it to an empty string to turn following off. Invalid desk settings leave the last valid list in use and appear in `deskError`.
 
 Choose **Bring all windows back** from the menu bar or run `nimble bring-all-back` to restore the frames Nimble recorded for this session. An original frame whose centre is outside every connected work area goes onto the primary display. Nimble reads each window back after moving it. A window that macOS leaves short of its frame is reported in `recoveryError` and kept for another attempt. If Accessibility access was revoked, recovery reports the problem and keeps the frames for another attempt. Restore access in **System Settings → Privacy & Security → Accessibility** and run the command again.
 
@@ -74,29 +72,32 @@ Nimble never parks windows off screen. Each Accessibility request to an app or w
 
 ### Settings
 
-Tiling reads the `tiling` namespace of `nimble.json` on every tick without rewriting any file, so edits apply within a second. All fields are optional; gaps are in points.
+Tiling reads the top of `~/.config/nimble/tiling.toml` on every tick without rewriting any file, so edits apply within a second. All fields are optional; gaps are in points.
 
-```json
-{
-  "version": 1,
-  "namespaces": {
-    "tiling": {
-      "inner": 8,
-      "outer": 10,
-      "layout": "tiles",
-      "accordionPadding": 30,
-      "displays": [
-        { "name": "HISENSE", "outer": { "top": 50 } },
-        { "name": "SAMSUNG", "outer": { "top": 680, "bottom": 120 } },
-        { "id": "37D8832A-2D66-02CA-B9F7-8F30A301B230", "inner": 4 }
-      ],
-      "float": [
-        { "bundleId": "com.apple.systempreferences" },
-        { "appName": "Calculator" }
-      ]
-    }
-  }
-}
+```toml
+version = 1
+inner = 8
+outer = 10
+layout = "tiles"
+accordionPadding = 30
+
+[[displays]]
+name = "HISENSE"
+outer = { top = 50 }
+
+[[displays]]
+name = "SAMSUNG"
+outer = { top = 680, bottom = 120 }
+
+[[displays]]
+id = "37D8832A-2D66-02CA-B9F7-8F30A301B230"
+inner = 4
+
+[[float]]
+bundleId = "com.apple.systempreferences"
+
+[[float]]
+appName = "Calculator"
 ```
 
 | Field | Meaning | Default |
@@ -116,27 +117,36 @@ A stopped host, refused request or lost subscription produces a non-zero exit st
 
 ## Window commands and shortcuts
 
-Run `nimble enable` before using window commands. Each command acts on the focused eligible window and its display. Put the following object at `namespaces.tiling.shortcuts` in your existing `nimble.json` to use the Alt-J/K/I/L layout on macOS.
+Run `nimble enable` before using window commands. Each command acts on the focused eligible window and its display. Add the following tables to `~/.config/nimble/tiling.toml` to use the Alt-J/K/I/L layout on macOS.
 
-```json
-{
-  "direct": {
-    "Alt+J": "focus left", "Alt+K": "focus down",
-    "Alt+I": "focus up", "Alt+L": "focus right",
-    "Alt+Shift+J": "move left", "Alt+Shift+K": "move down",
-    "Alt+Shift+I": "move up", "Alt+Shift+L": "move right",
-    "Alt+BracketLeft": "previous", "Alt+BracketRight": "next",
-    "Alt+Minus": "resize shrink", "Alt+Equal": "resize grow",
-    "Alt+0": "balance", "Alt+T": "toggle-layout",
-    "Alt+F": "toggle-fullscreen", "Alt+X": "toggle-float",
-    "Alt+Shift+Semicolon": "service"
-  },
-  "service": {
-    "ArrowLeft": "join left", "ArrowDown": "join down",
-    "ArrowUp": "join up", "ArrowRight": "join right",
-    "R": "flatten", "F": "toggle-float", "Backspace": "close-others"
-  }
-}
+```toml
+[shortcuts.direct]
+"Alt+J" = "focus left"
+"Alt+K" = "focus down"
+"Alt+I" = "focus up"
+"Alt+L" = "focus right"
+"Alt+Shift+J" = "move left"
+"Alt+Shift+K" = "move down"
+"Alt+Shift+I" = "move up"
+"Alt+Shift+L" = "move right"
+"Alt+BracketLeft" = "previous"
+"Alt+BracketRight" = "next"
+"Alt+Minus" = "resize shrink"
+"Alt+Equal" = "resize grow"
+"Alt+0" = "balance"
+"Alt+T" = "toggle-layout"
+"Alt+F" = "toggle-fullscreen"
+"Alt+X" = "toggle-float"
+"Alt+Shift+Semicolon" = "service"
+
+[shortcuts.service]
+ArrowLeft = "join left"
+ArrowDown = "join down"
+ArrowUp = "join up"
+ArrowRight = "join right"
+R = "flatten"
+F = "toggle-float"
+Backspace = "close-others"
 ```
 
 Direct chords need a modifier. Hold a resize chord to keep adjusting in 50-point steps. Service mode registers its keys until you choose one action or press Escape. The manager releases its keys when paused, disabled or yielding placement. Empty shortcut maps are the default. The example leaves Hyper with Raycast.

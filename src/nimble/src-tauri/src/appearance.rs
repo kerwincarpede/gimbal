@@ -9,14 +9,11 @@
 //! webview zoom: 110% draws everything a tenth larger. The leader menu's
 //! window grows with it (see `leader::menu::overlay_size`).
 //!
-//! Like the update channel, both belong to this computer, not to the
-//! configuration folder, so they are kept in the app's config folder as
-//! `appearance.json`.
+//! Like the update channel, both are settings: `theme` and `textScale` in
+//! settings.toml, or this computer's override in computers.toml (see
+//! `runtime::settings`).
 
 use std::collections::HashMap;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -27,9 +24,6 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow};
 /// Sent to every window with the new [`Theme`] when it changes. Mirrored by
 /// `THEME_EVENT` in `src/app/theme.ts`.
 pub const THEME_EVENT: &str = "appearance://theme";
-
-/// The file in the app's config folder that keeps the theme and text size.
-const APPEARANCE_FILE: &str = "appearance.json";
 
 /// The text size Nimble starts at, as a percentage. Mirrored by
 /// `TEXT_SCALE` in `src/app/textSize.ts`.
@@ -55,7 +49,9 @@ pub enum TextSizeStep {
 }
 
 /// Which colours Nimble uses. Mirrored by `Theme` in `src/app/theme.ts`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Theme {
     /// Follow the computer's light or dark setting.
@@ -72,23 +68,6 @@ impl Theme {
             Theme::System => None,
             Theme::Light => Some(tauri::Theme::Light),
             Theme::Dark => Some(tauri::Theme::Dark),
-        }
-    }
-}
-
-/// What `appearance.json` holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AppearanceFile {
-    pub text_scale: u8,
-    pub theme: Theme,
-}
-
-impl Default for AppearanceFile {
-    fn default() -> Self {
-        Self {
-            text_scale: DEFAULT_SCALE,
-            theme: Theme::System,
         }
     }
 }
@@ -116,58 +95,6 @@ pub fn zoom_for(scale: u8) -> f64 {
     f64::from(scale) / 100.0
 }
 
-/// The appearance saved in `dir`. A missing or unreadable file, or field,
-/// is the default, so a bad theme never loses the text size or the other
-/// way round.
-pub fn read_file(dir: &Path) -> AppearanceFile {
-    let value = fs::read_to_string(dir.join(APPEARANCE_FILE))
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
-    let field = |name: &str| value.as_ref().and_then(|value| value.get(name)).cloned();
-    AppearanceFile {
-        text_scale: field("textScale")
-            .and_then(|scale| scale.as_u64())
-            .map_or(DEFAULT_SCALE, |scale| {
-                clamp_scale(u8::try_from(scale).unwrap_or(u8::MAX))
-            }),
-        theme: field("theme")
-            .and_then(|theme| serde_json::from_value(theme).ok())
-            .unwrap_or_default(),
-    }
-}
-
-/// The text size saved in `dir`. A missing or unreadable file is the default.
-pub fn read_scale(dir: &Path) -> u8 {
-    read_file(dir).text_scale
-}
-
-/// Saves `file` in `dir`, its text size kept in range, creating the folder
-/// if needed. Returns what was saved.
-pub fn write_file(dir: &Path, file: AppearanceFile) -> io::Result<AppearanceFile> {
-    let file = AppearanceFile {
-        text_scale: clamp_scale(file.text_scale),
-        ..file
-    };
-    fs::create_dir_all(dir)?;
-    let text = serde_json::to_string_pretty(&file)?;
-    fs::write(dir.join(APPEARANCE_FILE), text + "\n")?;
-    Ok(file)
-}
-
-/// Saves `scale`, kept in range, in `dir`, keeping the saved theme. Returns
-/// the size saved.
-pub fn write_scale(dir: &Path, scale: u8) -> io::Result<u8> {
-    let file = read_file(dir);
-    Ok(write_file(
-        dir,
-        AppearanceFile {
-            text_scale: scale,
-            ..file
-        },
-    )?
-    .text_scale)
-}
-
 /// The zoom each window shows, so the next ease starts from where the last
 /// one got to, and which ease is the current one.
 #[derive(Default, Clone, Copy)]
@@ -178,7 +105,6 @@ struct Shown {
 
 /// The theme and text size as the app manages them.
 pub struct Appearance {
-    folder: Option<PathBuf>,
     scale: AtomicU8,
     theme: Mutex<Theme>,
     shown: Mutex<HashMap<String, Shown>>,
@@ -186,22 +112,15 @@ pub struct Appearance {
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self::open(None)
+        Self {
+            scale: AtomicU8::new(DEFAULT_SCALE),
+            theme: Mutex::new(Theme::System),
+            shown: Mutex::new(HashMap::new()),
+        }
     }
 }
 
 impl Appearance {
-    /// Reads the theme and text size saved in `folder`.
-    pub fn open(folder: Option<PathBuf>) -> Self {
-        let file = folder.as_deref().map(read_file).unwrap_or_default();
-        Self {
-            folder,
-            scale: AtomicU8::new(file.text_scale),
-            theme: Mutex::new(file.theme),
-            shown: Mutex::new(HashMap::new()),
-        }
-    }
-
     /// The theme.
     pub fn theme(&self) -> Theme {
         *self
@@ -210,24 +129,13 @@ impl Appearance {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Saves a new theme, keeping the text size.
-    fn save_theme(&self, theme: Theme) -> Result<Theme, String> {
-        let mut current = self
+    /// Shows a new theme. The caller saves it.
+    fn save_theme(&self, theme: Theme) -> Theme {
+        *self
             .theme
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(folder) = &self.folder {
-            write_file(
-                folder,
-                AppearanceFile {
-                    text_scale: self.scale(),
-                    theme,
-                },
-            )
-            .map_err(|err| format!("Could not save the theme: {err}"))?;
-        }
-        *current = theme;
-        Ok(theme)
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = theme;
+        theme
     }
 
     /// The text size, as a percentage.
@@ -240,22 +148,10 @@ impl Appearance {
         zoom_for(self.scale())
     }
 
-    /// Saves a new text size, keeping the theme, and returns it, kept in range.
+    /// Shows a new text size and returns it, kept in range. The caller
+    /// saves it.
     fn save(&self, scale: u8) -> Result<u8, String> {
-        let scale = match &self.folder {
-            Some(folder) => {
-                write_file(
-                    folder,
-                    AppearanceFile {
-                        text_scale: scale,
-                        theme: self.theme(),
-                    },
-                )
-                .map_err(|err| format!("Could not save the text size: {err}"))?
-                .text_scale
-            }
-            None => clamp_scale(scale),
-        };
+        let scale = clamp_scale(scale);
         self.scale.store(scale, Ordering::SeqCst);
         Ok(scale)
     }
@@ -347,14 +243,71 @@ fn windows<R: Runtime>(app: &AppHandle<R>) -> Vec<WebviewWindow<R>> {
 /// Reads the saved theme and text size and draws the windows with them
 /// straight away.
 pub fn start(app: &AppHandle) {
-    let folder = app.path().app_config_dir().ok();
-    app.manage(Appearance::open(folder));
+    // Both live in settings.toml (or this computer's override).
+    app.manage(Appearance::default());
     let state = app.state::<Appearance>();
+    state.save_theme(saved_theme(app));
     app.set_theme(state.theme().native());
+    if let Some(scale) = saved_scale(app) {
+        let _ = state.save(scale);
+    }
     let zoom = state.zoom();
     for window in windows(app) {
         set_zoom_now(&state, &window, zoom);
     }
+}
+
+/// The text size the settings hold, if any.
+fn saved_scale<R: Runtime>(app: &AppHandle<R>) -> Option<u8> {
+    let value = app
+        .try_state::<crate::runtime::RuntimeState>()?
+        .setting(SETTING)?;
+    Some(clamp_scale(
+        u8::try_from(value.as_u64()?).unwrap_or(u8::MAX),
+    ))
+}
+
+/// The setting holding the text size.
+pub const SETTING: &str = "textScale";
+
+/// The setting holding the theme.
+pub const THEME_SETTING: &str = "theme";
+
+/// The theme the settings hold; System when unset or not a theme.
+fn saved_theme<R: Runtime>(app: &AppHandle<R>) -> Theme {
+    app.try_state::<crate::runtime::RuntimeState>()
+        .and_then(|runtime| runtime.setting(THEME_SETTING))
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default()
+}
+
+/// Shows `theme` on every window and tells every page.
+fn show_theme<R: Runtime>(app: &AppHandle<R>, theme: Theme) {
+    app.state::<Appearance>().save_theme(theme);
+    app.set_theme(theme.native());
+    redraw_frame(app);
+    let _ = app.emit(THEME_EVENT, theme);
+}
+
+/// Applies the theme and text size from the settings after they changed.
+pub fn reapply<R: Runtime>(app: &AppHandle<R>) {
+    let Some(state) = app.try_state::<Appearance>() else {
+        return;
+    };
+    let theme = saved_theme(app);
+    if theme != state.theme() {
+        show_theme(app, theme);
+    }
+    let scale = saved_scale(app).unwrap_or(DEFAULT_SCALE);
+    if scale == state.scale() {
+        return;
+    }
+    let _ = state.save(scale);
+    let zoom = zoom_for(scale);
+    for window in windows(app) {
+        ease_to(app, window, zoom);
+    }
+    crate::leader::menu::reglaze(app);
 }
 
 /// Saves `scale` and eases the windows to it. The leader menu's window is
@@ -362,6 +315,11 @@ pub fn start(app: &AppHandle) {
 fn apply<R: Runtime>(app: &AppHandle<R>, scale: u8) -> Result<u8, String> {
     let state = app.state::<Appearance>();
     let scale = state.save(scale)?;
+    if let Some(runtime) = app.try_state::<crate::runtime::RuntimeState>() {
+        runtime
+            .set_setting(SETTING, serde_json::json!(scale))
+            .map_err(|err| format!("Could not save the text size: {err}"))?;
+    }
     let zoom = zoom_for(scale);
     for window in windows(app) {
         ease_to(app, window, zoom);
@@ -433,10 +391,13 @@ pub fn theme(app: AppHandle) -> Theme {
 /// Returns the theme saved.
 #[tauri::command]
 pub fn set_theme(app: AppHandle, theme: Theme) -> Result<Theme, String> {
-    let theme = app.state::<Appearance>().save_theme(theme)?;
-    app.set_theme(theme.native());
-    redraw_frame(&app);
-    let _ = app.emit(THEME_EVENT, theme);
+    if let Some(runtime) = app.try_state::<crate::runtime::RuntimeState>() {
+        let value = serde_json::to_value(theme).map_err(|err| err.to_string())?;
+        runtime
+            .set_setting(THEME_SETTING, value)
+            .map_err(|err| format!("Could not save the theme: {err}"))?;
+    }
+    show_theme(&app, theme);
     Ok(theme)
 }
 
@@ -464,37 +425,15 @@ mod tests {
     }
 
     #[test]
-    fn the_text_size_is_the_default_until_one_is_saved() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(read_scale(dir.path()), DEFAULT_SCALE);
-        let nested = dir.path().join("config");
-        assert_eq!(write_scale(&nested, 125).unwrap(), 125);
-        assert_eq!(read_scale(&nested), 125);
-        assert_eq!(write_scale(&nested, 200).unwrap(), MAX_SCALE);
-        assert_eq!(read_scale(&nested), MAX_SCALE);
-    }
-
-    #[test]
-    fn an_unreadable_file_is_the_default_and_an_odd_size_is_clamped() {
-        let dir = tempfile::tempdir().unwrap();
-        for text in ["", "not json", "{}", r#"{"textScale":"big"}"#] {
-            fs::write(dir.path().join(APPEARANCE_FILE), text).unwrap();
-            assert_eq!(read_scale(dir.path()), DEFAULT_SCALE, "{text}");
-        }
-        fs::write(dir.path().join(APPEARANCE_FILE), r#"{"textScale":40}"#).unwrap();
-        assert_eq!(read_scale(dir.path()), MIN_SCALE);
-    }
-
-    #[test]
-    fn the_state_saves_and_reports_the_size() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = Appearance::open(Some(dir.path().to_path_buf()));
+    fn the_state_shows_the_size_and_theme() {
+        let state = Appearance::default();
         assert_eq!(state.scale(), DEFAULT_SCALE);
         assert!((state.zoom() - 1.1).abs() < 1e-9);
         assert_eq!(state.save(91).unwrap(), 90);
         assert_eq!(state.scale(), 90);
-        assert_eq!(Appearance::open(Some(dir.path().to_path_buf())).scale(), 90);
-        assert_eq!(Appearance::default().scale(), DEFAULT_SCALE);
+        assert_eq!(state.theme(), Theme::System);
+        assert_eq!(state.save_theme(Theme::Dark), Theme::Dark);
+        assert_eq!(state.theme(), Theme::Dark);
     }
 
     #[test]
@@ -507,36 +446,14 @@ mod tests {
     }
 
     #[test]
-    fn the_theme_and_text_size_are_kept_together() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(read_file(dir.path()), AppearanceFile::default());
-        let state = Appearance::open(Some(dir.path().to_path_buf()));
-        assert_eq!(state.theme(), Theme::System);
-        assert_eq!(state.save(120).unwrap(), 120);
-        assert_eq!(state.save_theme(Theme::Dark).unwrap(), Theme::Dark);
-        let file = read_file(dir.path());
-        assert_eq!(file.text_scale, 120);
-        assert_eq!(file.theme, Theme::Dark);
-        assert_eq!(write_scale(dir.path(), 95).unwrap(), 95);
-        assert_eq!(read_file(dir.path()).theme, Theme::Dark);
-        let reopened = Appearance::open(Some(dir.path().to_path_buf()));
-        assert_eq!(reopened.theme(), Theme::Dark);
-        assert_eq!(reopened.scale(), 95);
-    }
-
-    #[test]
-    fn a_bad_theme_keeps_the_text_size_and_an_old_file_follows_the_computer() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join(APPEARANCE_FILE), r#"{"textScale":120}"#).unwrap();
-        assert_eq!(read_file(dir.path()).theme, Theme::System);
-        fs::write(
-            dir.path().join(APPEARANCE_FILE),
-            r#"{"textScale":120,"theme":"neon"}"#,
-        )
-        .unwrap();
-        let file = read_file(dir.path());
-        assert_eq!(file.text_scale, 120);
-        assert_eq!(file.theme, Theme::System);
+    fn the_theme_reads_from_its_setting_and_a_bad_one_follows_the_computer() {
+        let read = |value: serde_json::Value| {
+            serde_json::from_value::<Theme>(value)
+                .ok()
+                .unwrap_or_default()
+        };
+        assert_eq!(read(serde_json::json!("dark")), Theme::Dark);
+        assert_eq!(read(serde_json::json!("neon")), Theme::System);
         assert_eq!(Theme::System.native(), None);
         assert_eq!(Theme::Light.native(), Some(tauri::Theme::Light));
         assert_eq!(Theme::Dark.native(), Some(tauri::Theme::Dark));

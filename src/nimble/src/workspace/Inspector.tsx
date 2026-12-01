@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import FileText from "../app/FileText";
 import { Icon } from "../app/icons";
 import { useHost } from "../app/platform";
 import { useToast } from "../app/toast";
@@ -123,7 +124,7 @@ export default function Inspector(props: Props) {
             </h1>
           )}
           <p className="wi-meta" role="status">
-            {metaLine(profile, platform, wayland)} · <span className={status.bad ? "bad" : ""}>{status.text}</span>
+            {metaLine(profile, platform, wayland)} · <span className={status.bad ? "bad" : ""}><FileText text={status.text} /></span>
           </p>
         </div>
       </header>

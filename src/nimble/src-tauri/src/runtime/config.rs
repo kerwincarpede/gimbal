@@ -1,11 +1,15 @@
-//! The whole configuration, in one versioned file with a namespace per
-//! feature (`leader`, `workspace`, ...).
+//! The whole configuration, as commented TOML files in one folder:
+//! `leaders.toml`, `workspaces.toml`, `tiling.toml` (with `[desks]`) and
+//! `settings.toml`. Features still read and save it by namespace
+//! (`leader`, `workspace`, ...); each namespace lives in one file.
 //!
-//! Saves are atomic (write a temporary file, then rename), the previous good
-//! file is kept as `nimble.last-good.json`, and every save names the version
-//! of the file it was based on, so an edit made outside Nimble is reported as
-//! a conflict instead of being overwritten. Moving the folder, importing and
-//! exporting always cover every namespace.
+//! Saves are atomic (write a temporary file, then rename) and are made onto
+//! the file's parsed document, so comments and layout survive. Each file
+//! keeps its last good copy as `<name>.last-good.toml` and has its own
+//! revision; the configuration's revision lists them all, and a save names
+//! the revision it was based on, so an edit made outside Nimble to the file
+//! being saved is reported as a conflict instead of being overwritten.
+//! Moving the folder, importing and exporting always cover every file.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -16,17 +20,65 @@ use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
 
 use super::action::fnv1a;
 
 /// The file format version this build writes and reads.
 pub const CONFIG_VERSION: u32 = 1;
-/// The configuration file's name inside the chosen folder.
-pub const CONFIG_FILE: &str = "nimble.json";
-/// The copy of the last file that loaded cleanly.
-pub const LAST_GOOD_FILE: &str = "nimble.last-good.json";
 
-/// The configuration file as stored.
+/// Each configuration file and the namespaces it holds. The first
+/// namespace's fields sit at the top of the file; any others sit under a
+/// table named after them.
+pub const FILES: &[(&str, &[&str])] = &[
+    ("leaders", &["leader"]),
+    ("workspaces", &["workspace"]),
+    ("tiling", &["tiling", "desks"]),
+    ("settings", &["settings"]),
+    ("computers", &["computers"]),
+];
+
+/// The namespaces features may store. A feature adds its name to [`FILES`].
+pub const NAMESPACES: &[&str] = &[
+    "leader",
+    "workspace",
+    "settings",
+    "tiling",
+    "desks",
+    "computers",
+];
+
+/// A configuration file's name inside the folder, such as `leaders.toml`.
+pub fn file_name(name: &str) -> String {
+    format!("{name}.toml")
+}
+
+/// The copy of a file that last loaded cleanly, such as
+/// `leaders.last-good.toml`.
+pub fn last_good_name(name: &str) -> String {
+    format!("{name}.last-good.toml")
+}
+
+fn check_file(name: &str) -> Result<(), ConfigError> {
+    if FILES.iter().any(|(file, _)| *file == name) {
+        Ok(())
+    } else {
+        Err(ConfigError::Invalid(format!(
+            "There is no {} configuration file.",
+            file_name(name)
+        )))
+    }
+}
+
+/// The file holding `namespace`.
+pub fn file_of(namespace: &str) -> Option<&'static str> {
+    FILES
+        .iter()
+        .find(|(_, held)| held.contains(&namespace))
+        .map(|(name, _)| *name)
+}
+
+/// The configuration as features see it: one value per namespace.
 ///
 /// Mirrored by `ConfigDocument` in `src/runtime/types.ts`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -54,7 +106,7 @@ pub struct ConfigSnapshot {
     pub folder: String,
     pub revision: String,
     pub document: ConfigDocument,
-    /// Set when the file was unreadable and the last good copy was used.
+    /// Set when a file was unreadable and its last good copy was used.
     pub recovered_from: Option<String>,
 }
 
@@ -69,6 +121,9 @@ pub enum ConfigError {
     },
     UnknownNamespace(String),
     NewerVersion(u32),
+    /// The file on disk cannot be read, so a save would overwrite it; the
+    /// text says where its first problem is.
+    Broken(String),
 }
 
 impl std::fmt::Display for ConfigError {
@@ -85,6 +140,10 @@ impl std::fmt::Display for ConfigError {
                 f,
                 "The configuration was written by a newer Nimble (version {v}). Update Nimble to open it."
             ),
+            Self::Broken(problem) => write!(
+                f,
+                "{problem} Fix it in your editor or with Edit as code; Nimble saves nothing to it until then."
+            ),
         }
     }
 }
@@ -98,8 +157,32 @@ pub fn revision(bytes: Option<&[u8]>) -> String {
     bytes.map_or_else(|| "none".into(), |b| format!("{:016x}", fnv1a(b)))
 }
 
-/// The namespaces features may store. A feature adds its name here.
-pub const NAMESPACES: &[&str] = &["leader", "workspace", "settings", "tiling", "desks"];
+/// One file's part of a configuration revision; `"none"` when the revision
+/// does not name it.
+pub fn revision_part(revision: &str, name: &str) -> String {
+    revision
+        .split(';')
+        .filter_map(|part| part.split_once('='))
+        .find(|(file, _)| *file == name)
+        .map_or_else(|| "none".into(), |(_, rev)| rev.into())
+}
+
+/// `revision` with one file's part replaced, keeping the others as given so
+/// an outside edit to another file is still noticed.
+pub fn with_revision_part(revision: &str, name: &str, value: &str) -> String {
+    FILES
+        .iter()
+        .map(|(file, _)| {
+            let part = if *file == name {
+                value.to_owned()
+            } else {
+                revision_part(revision, file)
+            };
+            format!("{file}={part}")
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
 
 fn check_namespace(name: &str) -> Result<(), ConfigError> {
     if NAMESPACES.contains(&name) {
@@ -109,13 +192,548 @@ fn check_namespace(name: &str) -> Result<(), ConfigError> {
     }
 }
 
-fn parse(bytes: &[u8]) -> Result<ConfigDocument, ConfigError> {
-    let document: ConfigDocument =
-        serde_json::from_slice(bytes).map_err(|e| ConfigError::Invalid(e.to_string()))?;
-    if document.version > CONFIG_VERSION {
-        return Err(ConfigError::NewerVersion(document.version));
+/// Reads one file's text into its namespaces.
+fn parse(name: &str, bytes: &[u8]) -> Result<BTreeMap<String, Value>, ConfigError> {
+    let text = std::str::from_utf8(bytes).map_err(|e| ConfigError::Invalid(e.to_string()))?;
+    let root: toml::Table = toml::from_str(text)
+        .map_err(|e| ConfigError::Invalid(format!("{}: {e}", file_name(name))))?;
+    split(name, root)
+}
+
+fn held(name: &str) -> &'static [&'static str] {
+    FILES
+        .iter()
+        .find(|(file, _)| *file == name)
+        .map_or(&[][..], |(_, held)| *held)
+}
+
+fn split(name: &str, mut root: toml::Table) -> Result<BTreeMap<String, Value>, ConfigError> {
+    if let Some(version) = root.remove("version") {
+        let version = version.as_integer().ok_or_else(|| {
+            ConfigError::Invalid(format!("{}: version is not a number", file_name(name)))
+        })?;
+        if version > i64::from(CONFIG_VERSION) {
+            return Err(ConfigError::NewerVersion(
+                u32::try_from(version).unwrap_or(u32::MAX),
+            ));
+        }
     }
-    Ok(document)
+    let held = held(name);
+    let mut namespaces = BTreeMap::new();
+    for secondary in held.iter().skip(1) {
+        if let Some(value) = root.remove(*secondary) {
+            let value =
+                serde_json::to_value(value).map_err(|e| ConfigError::Invalid(e.to_string()))?;
+            namespaces.insert((*secondary).to_owned(), value);
+        }
+    }
+    if let Some(primary) = held.first()
+        && !root.is_empty()
+    {
+        let value = if *primary == "leader" {
+            super::leaders_file::from_file(root)
+        } else {
+            serde_json::to_value(root).map_err(|e| ConfigError::Invalid(e.to_string()))?
+        };
+        namespaces.insert((*primary).to_owned(), value);
+    }
+    Ok(namespaces)
+}
+
+/// A JSON value as TOML; `None` for an unset (null) value, which is
+/// omitted, as are unset fields and array entries inside it.
+pub fn to_toml(value: &Value) -> Option<toml::Value> {
+    Some(match value {
+        Value::Null => return None,
+        Value::Bool(b) => toml::Value::Boolean(*b),
+        Value::Number(n) => match n.as_i64() {
+            Some(i) => toml::Value::Integer(i),
+            None => toml::Value::Float(n.as_f64().unwrap_or_default()),
+        },
+        Value::String(s) => toml::Value::String(s.clone()),
+        Value::Array(values) => toml::Value::Array(values.iter().filter_map(to_toml).collect()),
+        Value::Object(fields) => toml::Value::Table(
+            fields
+                .iter()
+                .filter_map(|(k, v)| to_toml(v).map(|v| (k.clone(), v)))
+                .collect(),
+        ),
+    })
+}
+
+/// The top-level table a file's namespaces are written as.
+fn join(
+    name: &str,
+    namespaces: &BTreeMap<String, Value>,
+    existing: Option<&toml::Table>,
+) -> toml::Table {
+    let mut root = toml::Table::new();
+    root.insert(
+        "version".into(),
+        toml::Value::Integer(CONFIG_VERSION.into()),
+    );
+    for (index, namespace) in held(name).iter().enumerate() {
+        let Some(value) = namespaces.get(*namespace) else {
+            continue;
+        };
+        let fields = if index == 0 && *namespace == "leader" {
+            Some(super::leaders_file::to_file(value, existing))
+        } else if index == 0 {
+            match to_toml(value) {
+                Some(toml::Value::Table(fields)) => Some(fields),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        match fields {
+            Some(fields) => {
+                for (key, field) in fields {
+                    if key != "version" {
+                        root.insert(key, field);
+                    }
+                }
+            }
+            None => {
+                if let Some(value) = to_toml(value) {
+                    root.insert((*namespace).to_owned(), value);
+                }
+            }
+        }
+    }
+    root
+}
+
+/// The text a new file starts with.
+fn new_file(name: &str) -> String {
+    format!("#:schema ./{name}.schema.json\nversion = {CONFIG_VERSION}\n")
+}
+
+/// Tables this deep or deeper are written inline, so a chord or an action
+/// stays on one line instead of opening headers of its own.
+const INLINE_DEPTH: usize = 4;
+
+/// The file's new text: `namespaces` saved onto `existing`, keeping its
+/// comments, order and layout wherever the values did not change.
+pub fn render(
+    name: &str,
+    existing: Option<&str>,
+    namespaces: &BTreeMap<String, Value>,
+) -> Result<String, ConfigError> {
+    let mut document = existing
+        .and_then(|text| text.parse::<DocumentMut>().ok())
+        .unwrap_or_else(|| {
+            new_file(name)
+                .parse::<DocumentMut>()
+                .expect("the new file template parses")
+        });
+    let before = existing.and_then(|text| toml::from_str::<toml::Table>(text).ok());
+    merge_table(
+        document.as_table_mut(),
+        &join(name, namespaces, before.as_ref()),
+        1,
+    );
+    Ok(document.to_string())
+}
+
+fn merge_table(table: &mut Table, fields: &toml::Table, depth: usize) {
+    let stale: Vec<String> = table
+        .iter()
+        .map(|(key, _)| key.to_owned())
+        .filter(|key| !fields.contains_key(key))
+        .collect();
+    for key in stale {
+        table.remove(&key);
+    }
+    for (key, value) in fields {
+        match table.get_mut(key) {
+            Some(item) => merge_item(item, value, depth),
+            None => {
+                table.insert(key, new_item(value, depth));
+            }
+        }
+    }
+}
+
+fn merge_item(item: &mut Item, value: &toml::Value, depth: usize) {
+    match (item, value) {
+        (Item::Table(table), toml::Value::Table(fields)) => merge_table(table, fields, depth + 1),
+        (Item::ArrayOfTables(tables), toml::Value::Array(values))
+            if !values.is_empty() && values.iter().all(toml::Value::is_table) =>
+        {
+            merge_tables(tables, values, depth + 1);
+        }
+        (item, value) => {
+            if item_value(item).as_ref() == Some(value) {
+                return;
+            }
+            let mut replacement = new_item(value, depth);
+            if let (Item::Value(old), Item::Value(new)) = (&*item, &mut replacement) {
+                *new.decor_mut() = old.decor().clone();
+            }
+            *item = replacement;
+        }
+    }
+}
+
+/// Matches array-of-tables entries by `id`, never by position, so moving or
+/// removing one keeps every other entry's comments.
+fn merge_tables(tables: &mut ArrayOfTables, values: &[toml::Value], depth: usize) {
+    let mut old: Vec<Option<Table>> = tables.iter().cloned().map(Some).collect();
+    let mut merged = ArrayOfTables::new();
+    let mut previous = None;
+    let mut reordered = false;
+    for (index, value) in values.iter().enumerate() {
+        let Some(fields) = value.as_table() else {
+            continue;
+        };
+        let found = match fields.get("id") {
+            Some(id) => old.iter().position(|t| {
+                t.as_ref()
+                    .and_then(|t| t.get("id"))
+                    .and_then(item_value)
+                    .as_ref()
+                    == Some(id)
+            }),
+            None => old
+                .get(index)
+                .and_then(Option::as_ref)
+                .is_some_and(|t| t.get("id").is_none())
+                .then_some(index),
+        };
+        let mut table = match found.and_then(|i| old[i].take()) {
+            Some(table) => {
+                reordered |= previous.is_some_and(|p| p > found.unwrap_or(0));
+                previous = found;
+                table
+            }
+            None => Table::new(),
+        };
+        merge_table(&mut table, fields, depth);
+        merged.push(table);
+    }
+    // The file is written in table position order; moved entries drop
+    // their positions so each stays with its own nested tables.
+    if reordered {
+        for table in merged.iter_mut() {
+            clear_positions(table);
+        }
+    }
+    *tables = merged;
+}
+
+fn clear_positions(table: &mut Table) {
+    table.set_position(None);
+    for (_, item) in table.iter_mut() {
+        match item {
+            Item::Table(table) => clear_positions(table),
+            Item::ArrayOfTables(tables) => tables.iter_mut().for_each(clear_positions),
+            _ => {}
+        }
+    }
+}
+
+fn new_item(value: &toml::Value, depth: usize) -> Item {
+    match value {
+        toml::Value::Table(fields) if depth < INLINE_DEPTH => {
+            let mut table = Table::new();
+            for (key, field) in fields {
+                table.insert(key, new_item(field, depth + 1));
+            }
+            Item::Table(table)
+        }
+        toml::Value::Array(values)
+            if depth < INLINE_DEPTH
+                && !values.is_empty()
+                && values.iter().all(toml::Value::is_table) =>
+        {
+            let mut tables = ArrayOfTables::new();
+            for value in values {
+                if let Item::Table(table) = new_item(value, depth) {
+                    tables.push(table);
+                }
+            }
+            Item::ArrayOfTables(tables)
+        }
+        other => Item::Value(new_value(other)),
+    }
+}
+
+fn new_value(value: &toml::Value) -> toml_edit::Value {
+    match value {
+        toml::Value::Boolean(b) => (*b).into(),
+        toml::Value::Integer(i) => (*i).into(),
+        toml::Value::Float(f) => (*f).into(),
+        toml::Value::String(s) => s.as_str().into(),
+        toml::Value::Datetime(d) => (*d).into(),
+        toml::Value::Array(values) => {
+            toml_edit::Value::Array(values.iter().map(new_value).collect())
+        }
+        toml::Value::Table(fields) => {
+            let mut table = toml_edit::InlineTable::new();
+            for (key, field) in fields {
+                table.insert(key, new_value(field));
+            }
+            toml_edit::Value::InlineTable(table)
+        }
+    }
+}
+
+/// An item's value, ignoring its comments and layout.
+fn item_value(item: &Item) -> Option<toml::Value> {
+    let mut value = item.as_value()?.clone();
+    value.decor_mut().clear();
+    let mut parsed: toml::Table = toml::from_str(&format!("x = {value}")).ok()?;
+    parsed.remove("x")
+}
+
+/// A problem found in a file's text, at a 1-based line and column.
+///
+/// Mirrored by `TextError` in `src/runtime/types.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TextError {
+    pub line: usize,
+    pub column: usize,
+    pub message: String,
+}
+
+/// The 1-based line and column of byte `offset` in `text`.
+fn line_column(text: &str, offset: usize) -> (usize, usize) {
+    let mut end = offset.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let before = &text[..end];
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rsplit('\n')
+        .next()
+        .map_or(0, |last| last.chars().count())
+        + 1;
+    (line, column)
+}
+
+/// Whether a namespace's value reads as its feature reads it.
+fn check_value(namespace: &str, value: &Value) -> Result<(), String> {
+    match namespace {
+        "leader" => crate::leader::read_config(Some(value))?.validate(),
+        "workspace" => crate::workspace::check_namespace(value),
+        "tiling" => crate::tiling::TilingConfig::from_namespace(Some(value)).map(|_| ()),
+        "desks" => crate::manager::check_desks(value),
+        "settings" => super::settings::check_settings(value),
+        "computers" => super::settings::check_computers(value),
+        _ => Ok(()),
+    }
+}
+
+/// The 1-based line of the first table header or key in `text` that
+/// mentions `word`, or of the first line that is not a comment.
+fn line_of(text: &str, word: &str) -> usize {
+    let meaningful = |line: &str| {
+        let line = line.trim_start();
+        !line.is_empty() && !line.starts_with('#')
+    };
+    text.lines()
+        .position(|line| meaningful(line) && line.contains(word))
+        .or_else(|| text.lines().position(meaningful))
+        .map_or(1, |index| index + 1)
+}
+
+/// The word a feature's complaint quotes, such as `delayedx` in "unknown
+/// variant `delayedx`, expected ..." or `abc` in `invalid type: string
+/// "abc"`. A missing field is not in the text, so it points nowhere.
+fn quoted(message: &str) -> Option<&str> {
+    if message.contains("missing field") {
+        return None;
+    }
+    let start = message.find(['`', '"'])?;
+    let quote = message[start..].chars().next()?;
+    let rest = &message[start + 1..];
+    let word = &rest[..rest.find(quote)?];
+    (!word.trim().is_empty()).then_some(word)
+}
+
+/// Where the keys and values in `text` that read as `word` start.
+#[derive(Default)]
+struct Found {
+    keys: Vec<usize>,
+    values: Vec<usize>,
+}
+
+impl Found {
+    fn key(&mut self, key: &toml_edit::Key, word: &str) {
+        if key.get() == word {
+            self.keys.extend(key.span().map(|span| span.start));
+        }
+    }
+
+    fn table(&mut self, text: &str, table: &Table, word: &str) {
+        for (name, _) in table.iter() {
+            let Some((key, item)) = table.get_key_value(name) else {
+                continue;
+            };
+            self.key(key, word);
+            match item {
+                Item::Table(inner) => self.table(text, inner, word),
+                Item::ArrayOfTables(tables) => {
+                    for inner in tables.iter() {
+                        self.table(text, inner, word);
+                    }
+                }
+                Item::Value(value) => self.value(text, value, word),
+                Item::None => {}
+            }
+        }
+    }
+
+    fn value(&mut self, text: &str, value: &toml_edit::Value, word: &str) {
+        match value {
+            toml_edit::Value::Array(values) => {
+                for inner in values.iter() {
+                    self.value(text, inner, word);
+                }
+            }
+            toml_edit::Value::InlineTable(table) => {
+                for (name, _) in table.iter() {
+                    let Some((key, item)) = table.get_key_value(name) else {
+                        continue;
+                    };
+                    self.key(key, word);
+                    if let Some(inner) = item.as_value() {
+                        self.value(text, inner, word);
+                    }
+                }
+            }
+            toml_edit::Value::String(string) => {
+                if string.value() == word {
+                    self.values.extend(value.span().map(|span| span.start));
+                }
+            }
+            _ => {
+                // A number, boolean or date as written, such as `-5`.
+                if let Some(span) = value.span()
+                    && text.get(span.clone()).is_some_and(|raw| raw.trim() == word)
+                {
+                    self.values.push(span.start);
+                }
+            }
+        }
+    }
+}
+
+/// The 1-based line and column of the key or value in `text` that a
+/// feature's complaint `message` quotes, looking only under the top-level
+/// table `within` when one is named. A complaint about a field points at a
+/// key; any other at a value first.
+fn locate(text: &str, within: &str, message: &str) -> Option<(usize, usize)> {
+    let word = quoted(message)?;
+    let document = toml_edit::Document::parse(text).ok()?;
+    let mut found = Found::default();
+    if within.is_empty() {
+        found.table(text, document.as_table(), word);
+    } else {
+        match document.as_table().get(within)? {
+            Item::Table(table) => found.table(text, table, word),
+            Item::Value(value) => found.value(text, value, word),
+            _ => {}
+        }
+    }
+    let (first, second) = if message.contains("field `") {
+        (found.keys, found.values)
+    } else {
+        (found.values, found.keys)
+    };
+    let starts = if first.is_empty() { second } else { first };
+    starts
+        .into_iter()
+        .min()
+        .map(|start| line_column(text, start))
+}
+
+/// Why `bytes`, the file `name` as it is on disk, cannot be read, at its
+/// first problem: "leaders.toml has a mistake on line 9, column 12: ...".
+fn problem(name: &str, bytes: &[u8]) -> String {
+    let first = std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|text| check_text(name, text).into_iter().next());
+    match first {
+        Some(error) => {
+            // TOML's own messages can run over several lines.
+            let message = error
+                .message
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join("; ");
+            format!(
+                "{} has a mistake on line {}, column {}: {}.",
+                file_name(name),
+                error.line,
+                error.column,
+                message.trim_end_matches('.')
+            )
+        }
+        None => format!("{} cannot be read as text.", file_name(name)),
+    }
+}
+
+/// What is wrong with `text` as the configuration file `name`: its TOML
+/// syntax, its version, then whether each feature can read it. Empty when it
+/// can be saved.
+pub fn check_text(name: &str, text: &str) -> Vec<TextError> {
+    match toml::from_str::<toml::Table>(text) {
+        Err(error) => {
+            let (line, column) = error
+                .span()
+                .map_or((1, 1), |span| line_column(text, span.start));
+            vec![TextError {
+                line,
+                column,
+                message: error.message().trim().to_owned(),
+            }]
+        }
+        Ok(_) => match parse(name, text.as_bytes()) {
+            Ok(namespaces) => namespaces
+                .iter()
+                .filter_map(|(namespace, value)| {
+                    check_value(namespace, value).err().map(|e| (namespace, e))
+                })
+                .map(|(namespace, message)| {
+                    // A secondary namespace sits under its own table.
+                    let within = if held(name).first() == Some(&namespace.as_str()) {
+                        ""
+                    } else {
+                        namespace
+                    };
+                    let (line, column) = locate(text, within, &message)
+                        .unwrap_or_else(|| (line_of(text, within), 1));
+                    TextError {
+                        line,
+                        column,
+                        message,
+                    }
+                })
+                .collect(),
+            Err(error) => {
+                let offset = text
+                    .lines()
+                    .scan(0, |start, line| {
+                        let here = *start;
+                        *start += line.len() + 1;
+                        Some((here, line))
+                    })
+                    .find(|(_, line)| line.trim_start().starts_with("version"))
+                    .map_or(0, |(start, _)| start);
+                let (line, column) = line_column(text, offset);
+                vec![TextError {
+                    line,
+                    column,
+                    message: error.to_string(),
+                }]
+            }
+        },
+    }
 }
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -124,25 +742,39 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// give one success and one conflict, never a silent overwrite.
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-/// The revision of the last configuration file Nimble wrote in each folder,
-/// so the watcher can tell Nimble's own saves from outside edits.
+/// The revision of the last file Nimble itself wrote at each path (as given,
+/// not resolved), so the watcher can tell Nimble's own saves from outside
+/// edits.
 static LAST_WRITTEN: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
 
 fn write_guard() -> MutexGuard<'static, ()> {
     WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// The revision of the last file Nimble itself wrote in `folder`, if any.
-pub fn last_written(folder: &Path) -> Option<String> {
+/// Records that the watcher has seen `file` at `revision`, so the same
+/// bytes are not announced twice, while a later change back to bytes Nimble
+/// wrote earlier (such as a broken file repaired to its last good copy) still
+/// is.
+pub fn note_seen(file: &Path, revision: &str) {
     LAST_WRITTEN
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .get(folder)
-        .cloned()
+        .insert(file.to_path_buf(), revision.to_owned());
 }
 
+/// The revision of the last file Nimble itself wrote at `file`, if any.
+pub fn last_written(file: &Path) -> Option<String> {
+    LAST_WRITTEN
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(file)
+        .cloned()
+}
 /// Writes `bytes` to `path` so a crash leaves either the old or the new file.
+/// A symlinked file is written through its link, so it stays a link.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
+    let resolved = resolve_link(path);
+    let path = resolved.as_path();
     let folder = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(folder).map_err(io)?;
     // Unique per write, so two writers never share a temporary file.
@@ -162,11 +794,40 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
     fs::rename(&temporary, path).map_err(io)
 }
 
+/// Where a symlinked file points, or `path` itself when it is not a link.
+fn resolve_link(path: &Path) -> PathBuf {
+    let is_link = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    if is_link {
+        fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    }
+}
+
+/// The user's home folder: `HOME`, or `USERPROFILE` on Windows.
+pub fn home_folder() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE");
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME");
+    home.filter(|h| !h.is_empty()).map(PathBuf::from)
+}
+
+/// The configuration folder used until another is chosen: `~/.config/nimble`
+/// on every system, ignoring `XDG_CONFIG_HOME` so one dotfiles layout works
+/// everywhere. A symlinked folder is kept as given, never resolved.
+pub fn default_folder(home: &Path) -> PathBuf {
+    home.join(".config").join("nimble")
+}
+
 /// The configuration in one folder.
 #[derive(Debug, Clone)]
 pub struct ConfigStore {
     folder: PathBuf,
 }
+
+/// One file as loaded: its namespaces and why its last good copy was used.
+type Loaded = (BTreeMap<String, Value>, Option<String>);
 
 impl ConfigStore {
     /// A store over `folder`. Nothing is read until [`Self::load`].
@@ -181,125 +842,227 @@ impl ConfigStore {
         &self.folder
     }
 
-    fn file(&self) -> PathBuf {
-        self.folder.join(CONFIG_FILE)
+    /// The path of the configuration file `name`, as given (never resolved).
+    pub fn file(&self, name: &str) -> PathBuf {
+        self.folder.join(file_name(name))
+    }
+
+    fn last_good(&self, name: &str) -> PathBuf {
+        self.folder.join(last_good_name(name))
     }
 
     /// Whether nothing was ever saved here: no configuration file and no
     /// last good copy, as on the first run.
     pub fn is_new(&self) -> bool {
-        !self.file().exists() && !self.last_good().exists()
+        FILES
+            .iter()
+            .all(|(name, _)| !self.file(name).exists() && !self.last_good(name).exists())
     }
 
-    fn last_good(&self) -> PathBuf {
-        self.folder.join(LAST_GOOD_FILE)
-    }
-
-    fn read(&self) -> Result<Option<Vec<u8>>, ConfigError> {
-        match fs::read(self.file()) {
+    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, ConfigError> {
+        match fs::read(self.file(name)) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(io(e)),
         }
     }
 
-    /// The revision of the file on disk now.
-    pub fn current_revision(&self) -> Result<String, ConfigError> {
-        Ok(revision(self.read()?.as_deref()))
+    /// The revision of the file `name` on disk now.
+    pub fn file_revision(&self, name: &str) -> Result<String, ConfigError> {
+        Ok(revision(self.read(name)?.as_deref()))
     }
 
-    /// Reads the configuration. An unreadable file falls back to the last
-    /// good copy, which is reported; a missing file is an empty document.
-    pub fn load(&self) -> Result<ConfigSnapshot, ConfigError> {
-        let bytes = self.read()?;
-        let rev = revision(bytes.as_deref());
-        let folder = self.folder.display().to_string();
-        let Some(bytes) = bytes else {
-            return Ok(ConfigSnapshot {
-                folder,
-                revision: rev,
-                document: ConfigDocument::default(),
-                recovered_from: None,
-            });
+    /// The configuration's revision now: every file's revision.
+    pub fn current_revision(&self) -> Result<String, ConfigError> {
+        let mut combined = String::new();
+        for (name, _) in FILES {
+            combined = with_revision_part(&combined, name, &self.file_revision(name)?);
+        }
+        Ok(combined)
+    }
+
+    fn load_file(&self, name: &str) -> Result<Loaded, ConfigError> {
+        let Some(bytes) = self.read(name)? else {
+            return Ok((BTreeMap::new(), None));
         };
-        match parse(&bytes) {
-            Ok(document) => {
+        match parse(name, &bytes) {
+            Ok(namespaces) => {
                 // Best effort: losing the backup must not stop a good load.
-                let _ = write_atomic(&self.last_good(), &bytes);
-                Ok(ConfigSnapshot {
-                    folder,
-                    revision: rev,
-                    document,
-                    recovered_from: None,
-                })
+                let _ = write_atomic(&self.last_good(name), &bytes);
+                Ok((namespaces, None))
             }
             Err(ConfigError::NewerVersion(v)) => Err(ConfigError::NewerVersion(v)),
             Err(error) => {
-                let backup = fs::read(self.last_good()).map_err(|_| error.clone())?;
-                let document = parse(&backup).map_err(|_| error.clone())?;
-                Ok(ConfigSnapshot {
-                    folder,
-                    revision: rev,
-                    document,
-                    recovered_from: Some(error.to_string()),
-                })
+                let backup = fs::read(self.last_good(name)).map_err(|_| error.clone())?;
+                let namespaces = parse(name, &backup).map_err(|_| error.clone())?;
+                Ok((namespaces, Some(problem(name, &bytes))))
             }
         }
     }
 
-    /// Reads the document without refreshing the last good copy, for callers
-    /// that poll often. A missing file is an empty document.
-    pub fn peek(&self) -> Result<ConfigDocument, ConfigError> {
-        match self.read()? {
-            None => Ok(ConfigDocument::default()),
-            Some(bytes) => parse(&bytes),
+    /// Reads every file. An unreadable file falls back to its last good
+    /// copy, which is reported; a missing file holds nothing.
+    pub fn load(&self) -> Result<ConfigSnapshot, ConfigError> {
+        let revision = self.current_revision()?;
+        let mut document = ConfigDocument::default();
+        let mut recovered = Vec::new();
+        for (name, _) in FILES {
+            let (namespaces, recovered_from) = self.load_file(name)?;
+            document.namespaces.extend(namespaces);
+            recovered.extend(recovered_from);
         }
-    }
-
-    /// Writes the whole document if the file is still at `based_on`.
-    pub fn save(&self, document: &ConfigDocument, based_on: &str) -> Result<String, ConfigError> {
-        self.save_with(based_on, false, |current| {
-            *current = document.clone();
-            Ok(())
+        Ok(ConfigSnapshot {
+            folder: self.folder.display().to_string(),
+            revision,
+            document,
+            recovered_from: (!recovered.is_empty()).then(|| recovered.join(" ")),
         })
     }
 
-    /// Reads, changes and writes the document under the write lock, if the
-    /// file is still at `based_on`.
-    fn save_with(
-        &self,
-        based_on: &str,
-        keep_current: bool,
-        change: impl FnOnce(&mut ConfigDocument) -> Result<(), ConfigError>,
-    ) -> Result<String, ConfigError> {
-        let _guard = write_guard();
-        let on_disk = self.current_revision()?;
-        if on_disk != based_on {
-            return Err(ConfigError::Conflict { on_disk });
+    /// Reads every file without refreshing the last good copies, for callers
+    /// that poll often. A missing file holds nothing.
+    pub fn peek(&self) -> Result<ConfigDocument, ConfigError> {
+        let mut document = ConfigDocument::default();
+        for (name, _) in FILES {
+            if let Some(bytes) = self.read(name)? {
+                document.namespaces.extend(parse(name, &bytes)?);
+            }
         }
-        let mut document = if on_disk == "none" || !keep_current {
-            ConfigDocument::default()
-        } else {
-            self.load()?.document
+        Ok(document)
+    }
+
+    /// Reads one namespace from its own file only, without refreshing the
+    /// last good copy, for callers that poll often: a broken file elsewhere
+    /// never stops it. A missing file or namespace is `None`.
+    pub fn peek_namespace(&self, namespace: &str) -> Result<Option<Value>, ConfigError> {
+        let file =
+            file_of(namespace).ok_or_else(|| ConfigError::UnknownNamespace(namespace.into()))?;
+        Ok(match self.read(file)? {
+            None => None,
+            Some(bytes) => parse(file, &bytes)?.remove(namespace),
+        })
+    }
+
+    /// Reads one namespace from its own file, falling back to that file's
+    /// last good copy when it is broken, without writing anything. A missing
+    /// file or namespace is `None`.
+    pub fn read_namespace(&self, namespace: &str) -> Result<Option<Value>, ConfigError> {
+        let file =
+            file_of(namespace).ok_or_else(|| ConfigError::UnknownNamespace(namespace.into()))?;
+        let Some(bytes) = self.read(file)? else {
+            return Ok(None);
         };
-        change(&mut document)?;
-        document.version = CONFIG_VERSION;
-        for name in document.namespaces.keys() {
-            check_namespace(name)?;
+        match parse(file, &bytes) {
+            Ok(mut namespaces) => Ok(namespaces.remove(namespace)),
+            Err(ConfigError::NewerVersion(v)) => Err(ConfigError::NewerVersion(v)),
+            Err(error) => {
+                let backup = fs::read(self.last_good(file)).map_err(|_| error.clone())?;
+                Ok(parse(file, &backup)
+                    .map_err(|_| error.clone())?
+                    .remove(namespace))
+            }
         }
-        let bytes = serde_json::to_vec_pretty(&document)
-            .map_err(|e| ConfigError::Invalid(e.to_string()))?;
+    }
+
+    /// Changes one namespace as it is on disk now, under the write lock, so
+    /// nothing written between the read and the write is lost. A broken file
+    /// is refused rather than overwritten. Returns the configuration's
+    /// revision after the write.
+    pub fn modify_namespace(
+        &self,
+        namespace: &str,
+        change: impl FnOnce(&mut Option<Value>),
+    ) -> Result<String, ConfigError> {
+        check_namespace(namespace)?;
+        let file =
+            file_of(namespace).ok_or_else(|| ConfigError::UnknownNamespace(namespace.into()))?;
+        let _guard = write_guard();
+        let mut namespaces = self.writable(file)?;
+        let mut value = namespaces.remove(namespace);
+        change(&mut value);
+        if let Some(value) = value {
+            namespaces.insert(namespace.to_owned(), value);
+        }
+        self.write_file(file, &namespaces)?;
+        self.current_revision()
+    }
+
+    /// The namespaces the file `name` holds on disk now, for a save onto it.
+    /// A file that cannot be read is refused rather than overwritten: its
+    /// last good copy is only a fallback to read, so an edit someone is
+    /// making to it outside Nimble, comments and all, is never lost.
+    fn writable(&self, name: &str) -> Result<BTreeMap<String, Value>, ConfigError> {
+        let Some(bytes) = self.read(name)? else {
+            return Ok(BTreeMap::new());
+        };
+        parse(name, &bytes).map_err(|error| match error {
+            ConfigError::NewerVersion(v) => ConfigError::NewerVersion(v),
+            _ => ConfigError::Broken(problem(name, &bytes)),
+        })
+    }
+
+    /// Writes one file's namespaces onto its current text, refusing a file
+    /// that cannot be read. The caller holds the write lock and has checked
+    /// the revision.
+    fn write_file(
+        &self,
+        name: &str,
+        namespaces: &BTreeMap<String, Value>,
+    ) -> Result<String, ConfigError> {
+        self.writable(name)?;
+        let existing = self.read(name)?;
+        let text = render(
+            name,
+            existing
+                .as_deref()
+                .and_then(|b| std::str::from_utf8(b).ok()),
+            namespaces,
+        )?;
+        let bytes = text.into_bytes();
         let written = revision(Some(bytes.as_slice()));
         LAST_WRITTEN
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(self.folder.clone(), written.clone());
-        write_atomic(&self.file(), &bytes)?;
-        write_atomic(&self.last_good(), &bytes)?;
+            .insert(self.file(name), written.clone());
+        write_atomic(&self.file(name), &bytes)?;
+        write_atomic(&self.last_good(name), &bytes)?;
         Ok(written)
     }
 
-    /// Replaces one namespace, keeping the others as they are on disk.
+    /// Writes every namespace, if every file is still at `based_on`.
+    /// Files whose namespaces are all missing are left alone.
+    pub fn save(&self, document: &ConfigDocument, based_on: &str) -> Result<String, ConfigError> {
+        for name in document.namespaces.keys() {
+            check_namespace(name)?;
+        }
+        let _guard = write_guard();
+        let on_disk = self.current_revision()?;
+        for (name, _) in FILES {
+            if revision_part(&on_disk, name) != revision_part(based_on, name) {
+                return Err(ConfigError::Conflict { on_disk });
+            }
+            // Refuse before anything is written, so no file is half saved.
+            self.writable(name)?;
+        }
+        let mut combined = on_disk;
+        for (name, held) in FILES {
+            let namespaces: BTreeMap<String, Value> = document
+                .namespaces
+                .iter()
+                .filter(|(n, _)| held.contains(&n.as_str()))
+                .map(|(n, v)| (n.clone(), v.clone()))
+                .collect();
+            if namespaces.is_empty() && !self.file(name).exists() {
+                continue;
+            }
+            let written = self.write_file(name, &namespaces)?;
+            combined = with_revision_part(&combined, name, &written);
+        }
+        Ok(combined)
+    }
+
+    /// Replaces one namespace, keeping the rest of its file as it is on
+    /// disk, if that file is still at its part of `based_on`.
     pub fn save_namespace(
         &self,
         name: &str,
@@ -307,37 +1070,198 @@ impl ConfigStore {
         based_on: &str,
     ) -> Result<String, ConfigError> {
         check_namespace(name)?;
-        self.save_with(based_on, true, |document| {
-            document.namespaces.insert(name.into(), value);
-            Ok(())
-        })
+        let file = file_of(name).ok_or_else(|| ConfigError::UnknownNamespace(name.into()))?;
+        let _guard = write_guard();
+        let on_disk = self.file_revision(file)?;
+        if on_disk != revision_part(based_on, file) {
+            return Err(ConfigError::Conflict {
+                on_disk: with_revision_part(based_on, file, &on_disk),
+            });
+        }
+        let mut namespaces = self.writable(file)?;
+        namespaces.insert(name.into(), value);
+        let written = self.write_file(file, &namespaces)?;
+        Ok(with_revision_part(based_on, file, &written))
     }
 
-    /// Writes every namespace to `path`.
+    /// The configuration files this folder holds now, by name.
+    fn files(&self) -> Result<BTreeMap<&'static str, Vec<u8>>, ConfigError> {
+        let mut files = BTreeMap::new();
+        for (name, _) in FILES {
+            if let Some(bytes) = self.read(name)? {
+                files.insert(*name, bytes);
+            }
+        }
+        Ok(files)
+    }
+
+    /// Writes every configuration file, as it is, into a zip at `path`.
     pub fn export(&self, path: &Path) -> Result<(), ConfigError> {
-        let document = self.load()?.document;
-        let bytes = serde_json::to_vec_pretty(&document)
-            .map_err(|e| ConfigError::Invalid(e.to_string()))?;
-        write_atomic(path, &bytes)
+        let mut buffer = std::io::Cursor::new(Vec::new());
+        {
+            let mut archive = zip::ZipWriter::new(&mut buffer);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            for (name, bytes) in self.files()? {
+                archive
+                    .start_file(file_name(name), options)
+                    .map_err(|e| ConfigError::Io(e.to_string()))?;
+                archive.write_all(&bytes).map_err(io)?;
+            }
+            archive
+                .finish()
+                .map_err(|e| ConfigError::Io(e.to_string()))?;
+        }
+        write_atomic(path, &buffer.into_inner())
     }
 
-    /// Replaces every namespace with the file at `path`. Nothing is run.
+    /// Replaces every configuration file with the ones in the zip at `path`.
+    /// Nothing is run.
     pub fn import(&self, path: &Path, based_on: &str) -> Result<String, ConfigError> {
-        let bytes = fs::read(path).map_err(io)?;
-        let document = parse(&bytes)?;
-        self.save(&document, based_on)
+        let file = fs::File::open(path).map_err(io)?;
+        let mut archive = zip::ZipArchive::new(file)
+            .map_err(|e| ConfigError::Invalid(format!("The file is not a zip: {e}")))?;
+        let mut files = BTreeMap::new();
+        for (name, _) in FILES {
+            let Ok(mut entry) = archive.by_name(&file_name(name)) else {
+                continue;
+            };
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut bytes).map_err(io)?;
+            files.insert(*name, bytes);
+        }
+        self.replace_files(&files, based_on)
     }
 
-    /// Moves to `to`. When `to` already holds a configuration it is used as
-    /// it is; otherwise the current one is copied there.
+    /// Replaces every configuration file with the ones in `folder`.
+    /// Nothing is run.
+    pub fn import_folder(&self, folder: &Path, based_on: &str) -> Result<String, ConfigError> {
+        let files = ConfigStore::new(folder).files()?;
+        self.replace_files(&files, based_on)
+    }
+
+    /// Writes `files` as they are, comments and all, removing the files they
+    /// leave out, if every file is still at `based_on`. Every file is checked
+    /// before anything is written.
+    fn replace_files(
+        &self,
+        files: &BTreeMap<&'static str, Vec<u8>>,
+        based_on: &str,
+    ) -> Result<String, ConfigError> {
+        if files.is_empty() {
+            return Err(ConfigError::Invalid(
+                "No Nimble configuration files were found there.".into(),
+            ));
+        }
+        for (name, bytes) in files {
+            parse(name, bytes)?;
+        }
+        let _guard = write_guard();
+        let on_disk = self.current_revision()?;
+        for (name, _) in FILES {
+            if revision_part(&on_disk, name) != revision_part(based_on, name) {
+                return Err(ConfigError::Conflict { on_disk });
+            }
+        }
+        let mut combined = on_disk;
+        for (name, _) in FILES {
+            let file = self.file(name);
+            match files.get(name) {
+                Some(bytes) => {
+                    let written = revision(Some(bytes.as_slice()));
+                    LAST_WRITTEN
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .insert(file.clone(), written.clone());
+                    write_atomic(&file, bytes)?;
+                    write_atomic(&self.last_good(name), bytes)?;
+                    combined = with_revision_part(&combined, name, &written);
+                }
+                None => {
+                    let linked =
+                        fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink());
+                    if linked {
+                        // Keep a link as given: empty the file it points to.
+                        let bytes = new_file(name).into_bytes();
+                        let written = revision(Some(bytes.as_slice()));
+                        LAST_WRITTEN
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .insert(file.clone(), written.clone());
+                        write_atomic(&file, &bytes)?;
+                        combined = with_revision_part(&combined, name, &written);
+                    } else {
+                        if file.exists() {
+                            fs::remove_file(&file).map_err(io)?;
+                        }
+                        combined = with_revision_part(&combined, name, "none");
+                    }
+                }
+            }
+        }
+        Ok(combined)
+    }
+
+    /// The text of the configuration file `name` and its revision, for
+    /// editing as code. A missing file reads as the text a new one starts with.
+    pub fn read_text(&self, name: &str) -> Result<(String, String), ConfigError> {
+        check_file(name)?;
+        match self.read(name)? {
+            Some(bytes) => {
+                let rev = revision(Some(bytes.as_slice()));
+                let text =
+                    String::from_utf8(bytes).map_err(|e| ConfigError::Invalid(e.to_string()))?;
+                Ok((text, rev))
+            }
+            None => Ok((new_file(name), revision(None))),
+        }
+    }
+
+    /// Saves `text` as the configuration file `name`, exactly as written, if
+    /// it has no problems and the file is still at `based_on` (the file's own
+    /// revision from [`Self::read_text`]). The problems are returned instead
+    /// when there are any; the configuration's revision when it was saved.
+    pub fn save_text(
+        &self,
+        name: &str,
+        text: &str,
+        based_on: &str,
+    ) -> Result<Result<String, Vec<TextError>>, ConfigError> {
+        check_file(name)?;
+        let errors = check_text(name, text);
+        if !errors.is_empty() {
+            return Ok(Err(errors));
+        }
+        let _guard = write_guard();
+        let on_disk = self.file_revision(name)?;
+        if on_disk != based_on {
+            return Err(ConfigError::Conflict { on_disk });
+        }
+        let bytes = text.as_bytes();
+        let written = revision(Some(bytes));
+        LAST_WRITTEN
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(self.file(name), written);
+        write_atomic(&self.file(name), bytes)?;
+        write_atomic(&self.last_good(name), bytes)?;
+        Ok(Ok(self.current_revision()?))
+    }
+
+    /// Moves to `to`. Files `to` already holds are used as they are; only
+    /// the missing ones are copied there.
     pub fn relocate(&self, to: &Path) -> Result<ConfigStore, ConfigError> {
         let target = ConfigStore::new(to);
-        if target.read()?.is_some() {
-            target.load()?;
-            return Ok(target);
+        let _guard = write_guard();
+        for (name, _) in FILES {
+            if target.read(name)?.is_some() {
+                continue;
+            }
+            if let Some(bytes) = self.read(name)? {
+                write_atomic(&target.file(name), &bytes)?;
+            }
         }
-        let document = self.load()?.document;
-        target.save(&document, "none")?;
+        target.load()?;
         Ok(target)
     }
 }
@@ -379,20 +1303,119 @@ mod tests {
     }
 
     #[test]
-    fn peeking_reads_the_file_without_writing_a_backup() {
+    fn each_namespace_lives_in_its_own_file() {
         let (dir, store) = store();
-        assert_eq!(store.peek().unwrap(), ConfigDocument::default());
+        let rev = store
+            .save_namespace("leader", json!({"items": []}), "none")
+            .unwrap();
+        let rev = store
+            .save_namespace("tiling", json!({"inner": 4}), &rev)
+            .unwrap();
+        store
+            .save_namespace("desks", json!({"named": [{"name": "1"}]}), &rev)
+            .unwrap();
+        let tiling = fs::read_to_string(dir.path().join("tiling.toml")).unwrap();
+        assert!(tiling.starts_with("#:schema ./tiling.schema.json\nversion = 1\n"));
+        assert!(tiling.contains("inner = 4"));
+        assert!(tiling.contains("[[desks.named]]"));
+        assert!(dir.path().join("leaders.toml").exists());
+        assert!(!dir.path().join("workspaces.toml").exists());
+        let document = store.peek().unwrap();
+        assert_eq!(document.namespaces["tiling"], json!({"inner": 4}));
+        assert_eq!(
+            document.namespaces["desks"],
+            json!({"named": [{"name": "1"}]})
+        );
+    }
+
+    #[test]
+    fn saves_keep_comments_and_omit_unset_values() {
+        let (dir, store) = store();
         fs::write(
-            dir.path().join(CONFIG_FILE),
-            br#"{"version":1,"namespaces":{"tiling":{"inner":4}}}"#,
+            dir.path().join("settings.toml"),
+            "# My settings\nversion = 1\n# Big text\ntextSize = 2 # kept\ntheme = \"dark\"\n",
         )
         .unwrap();
+        let rev = store.load().unwrap().revision;
+        store
+            .save_namespace(
+                "settings",
+                json!({"textSize": 2, "theme": "light", "unset": null}),
+                &rev,
+            )
+            .unwrap();
+        let text = fs::read_to_string(dir.path().join("settings.toml")).unwrap();
+        assert!(text.contains("# My settings"));
+        assert!(text.contains("# Big text\ntextSize = 2 # kept"));
+        assert!(text.contains("theme = \"light\""));
+        assert!(!text.contains("unset"));
+    }
+
+    #[test]
+    fn leaders_are_saved_as_flat_chords_and_keep_comments() {
+        let (dir, store) = store();
+        let leaders = json!({"leaders": [{"id": "main", "name": "Main", "items": [
+            {"type": "submenu", "key": "o", "label": "Open", "items": [
+                {"type": "workspace", "key": "w", "label": "W", "profileId": "p", "mode": "launch"}
+            ]}
+        ]}]});
+        store
+            .save_namespace("leader", leaders.clone(), "none")
+            .unwrap();
+        let path = dir.path().join("leaders.toml");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[leaders.main.keys]"), "{text}");
+        assert!(text.contains("\"o w\" = {"), "{text}");
+        fs::write(
+            &path,
+            text.replace("[leaders.main.keys]", "# My keys\n[leaders.main.keys]"),
+        )
+        .unwrap();
+        let rev = store.load().unwrap().revision;
+        let mut renamed = leaders.clone();
+        renamed["leaders"][0]["name"] = json!("Renamed");
+        store
+            .save_namespace("leader", renamed.clone(), &rev)
+            .unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# My keys"), "{text}");
+        assert_eq!(store.peek().unwrap().namespaces["leader"], renamed);
+    }
+
+    #[test]
+    fn array_of_tables_entries_match_by_id() {
+        let (dir, store) = store();
+        fs::write(
+            dir.path().join("workspaces.toml"),
+            "version = 1\n\n# First\n[[profiles]]\nid = \"a\"\nname = \"A\"\n\n# Second\n[[profiles]]\nid = \"b\"\nname = \"B\"\n",
+        )
+        .unwrap();
+        let rev = store.load().unwrap().revision;
+        store
+            .save_namespace(
+                "workspace",
+                json!({"profiles": [{"id": "b", "name": "B2"}, {"id": "a", "name": "A"}]}),
+                &rev,
+            )
+            .unwrap();
+        let text = fs::read_to_string(dir.path().join("workspaces.toml")).unwrap();
+        let b = text.find("# Second").unwrap();
+        let a = text.find("# First").unwrap();
+        assert!(b < a, "{text}");
+        assert!(text.contains("name = \"B2\""));
+    }
+
+    #[test]
+    fn peeking_reads_the_files_without_writing_a_backup() {
+        let (dir, store) = store();
+        assert_eq!(store.peek().unwrap(), ConfigDocument::default());
+        fs::write(dir.path().join("tiling.toml"), "version = 1\ninner = 4\n").unwrap();
         assert_eq!(
             store.peek().unwrap().namespaces["tiling"],
             json!({"inner": 4})
         );
-        assert!(!dir.path().join(LAST_GOOD_FILE).exists());
-        fs::write(dir.path().join(CONFIG_FILE), b"{").unwrap();
+        assert!(!dir.path().join(last_good_name("tiling")).exists());
+        fs::write(dir.path().join("tiling.toml"), "inner = ").unwrap();
         assert!(store.peek().is_err());
     }
 
@@ -400,20 +1423,20 @@ mod tests {
     fn saving_another_namespace_keeps_the_desk_configuration() {
         let (dir, store) = store();
         fs::write(
-            dir.path().join(CONFIG_FILE),
-            br#"{"version":1,"namespaces":{"desks":{"named":[{"name":"1"}]}}}"#,
+            dir.path().join("tiling.toml"),
+            "version = 1\n[[desks.named]]\nname = \"1\"\n",
         )
         .unwrap();
         let based_on = store.load().unwrap().revision;
         store
-            .save_namespace("leader", json!({}), &based_on)
+            .save_namespace("tiling", json!({"inner": 2}), &based_on)
             .unwrap();
         let document = store.peek().unwrap();
         assert_eq!(
             document.namespaces["desks"],
             json!({"named":[{"name":"1"}]})
         );
-        assert_eq!(document.namespaces["leader"], json!({}));
+        assert_eq!(document.namespaces["tiling"], json!({"inner": 2}));
     }
 
     #[test]
@@ -422,21 +1445,18 @@ mod tests {
         assert!(store.is_new());
         store.save_namespace("leader", json!({}), "none").unwrap();
         assert!(!store.is_new());
-        fs::rename(
-            dir.path().join(CONFIG_FILE),
-            dir.path().join(LAST_GOOD_FILE),
-        )
-        .unwrap();
+        fs::remove_file(dir.path().join("leaders.toml")).unwrap();
         assert!(!store.is_new());
-        fs::remove_file(dir.path().join(LAST_GOOD_FILE)).unwrap();
+        fs::remove_file(dir.path().join(last_good_name("leaders"))).unwrap();
         assert!(store.is_new());
     }
 
     #[test]
-    fn a_missing_file_is_an_empty_document() {
+    fn a_missing_folder_is_an_empty_document() {
         let (_dir, store) = store();
         let snapshot = store.load().unwrap();
-        assert_eq!(snapshot.revision, "none");
+        assert_eq!(snapshot.revision, store.current_revision().unwrap());
+        assert_eq!(revision_part(&snapshot.revision, "leaders"), "none");
         assert!(snapshot.document.namespaces.is_empty());
     }
 
@@ -446,39 +1466,51 @@ mod tests {
         let rev = store
             .save_namespace("leader", json!({"a": 1}), "none")
             .unwrap();
-        let rev = store.save_namespace("workspace", json!([1]), &rev).unwrap();
+        let rev = store
+            .save_namespace("workspace", json!({"profiles": [1]}), &rev)
+            .unwrap();
         let doc = store.load().unwrap();
         assert_eq!(doc.revision, rev);
         assert_eq!(doc.document.namespaces["leader"], json!({"a": 1}));
-        assert_eq!(doc.document.namespaces["workspace"], json!([1]));
+        assert_eq!(
+            doc.document.namespaces["workspace"],
+            json!({"profiles": [1]})
+        );
     }
 
     #[test]
-    fn an_external_edit_is_a_conflict_not_an_overwrite() {
+    fn an_outside_edit_conflicts_only_with_saves_to_that_file() {
         let (dir, store) = store();
-        let rev = store.save_namespace("leader", json!(1), "none").unwrap();
-        fs::write(
-            dir.path().join(CONFIG_FILE),
-            br#"{"version":1,"namespaces":{"leader":2}}"#,
-        )
-        .unwrap();
-        let error = store.save_namespace("leader", json!(3), &rev).unwrap_err();
+        let rev = store
+            .save_namespace("leader", json!({"a": 1}), "none")
+            .unwrap();
+        fs::write(dir.path().join("leaders.toml"), "version = 1\na = 2\n").unwrap();
+        let error = store
+            .save_namespace("leader", json!({"a": 3}), &rev)
+            .unwrap_err();
         assert!(matches!(error, ConfigError::Conflict { .. }));
         assert_eq!(
             store.load().unwrap().document.namespaces["leader"],
-            json!(2)
+            json!({"a": 2})
         );
+        let saved = store.save_namespace("settings", json!({"b": 1}), &rev);
+        assert!(saved.is_ok());
+        assert_ne!(saved.unwrap(), store.current_revision().unwrap());
     }
 
     #[test]
     fn two_saves_on_one_revision_give_one_success_and_one_conflict() {
         let (_dir, store) = store();
-        let rev = store.save_namespace("leader", json!(0), "none").unwrap();
+        let rev = store
+            .save_namespace("leader", json!({"n": 0}), "none")
+            .unwrap();
         let results: Vec<_> = (0..8)
             .map(|i| {
                 let store = store.clone();
                 let rev = rev.clone();
-                std::thread::spawn(move || store.save_namespace("leader", json!(i + 1), &rev))
+                std::thread::spawn(move || {
+                    store.save_namespace("leader", json!({"n": i + 1}), &rev)
+                })
             })
             .collect::<Vec<_>>()
             .into_iter()
@@ -494,15 +1526,107 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_file_recovers_the_last_good_copy() {
+    fn a_broken_file_recovers_its_last_good_copy() {
         let (dir, store) = store();
-        store
-            .save_namespace("leader", json!("good"), "none")
+        let rev = store
+            .save_namespace("leader", json!({"v": "good"}), "none")
             .unwrap();
-        fs::write(dir.path().join(CONFIG_FILE), b"{ not json").unwrap();
+        store
+            .save_namespace("settings", json!({"s": 1}), &rev)
+            .unwrap();
+        fs::write(dir.path().join("leaders.toml"), "v = ").unwrap();
         let snapshot = store.load().unwrap();
-        assert!(snapshot.recovered_from.is_some());
-        assert_eq!(snapshot.document.namespaces["leader"], json!("good"));
+        assert!(
+            snapshot
+                .recovered_from
+                .is_some_and(|m| m.contains("leaders.toml"))
+        );
+        assert_eq!(snapshot.document.namespaces["leader"], json!({"v": "good"}));
+        assert_eq!(snapshot.document.namespaces["settings"], json!({"s": 1}));
+    }
+
+    #[test]
+    fn a_broken_file_is_refused_rather_than_overwritten() {
+        let (dir, store) = store();
+        let rev = store
+            .save_namespace("leader", json!({"v": "good"}), "none")
+            .unwrap();
+        let path = dir.path().join("leaders.toml");
+        let good = fs::read_to_string(&path).unwrap();
+        let broken = format!("{good}# Mine\nbroken = = \n");
+        let line = good.lines().count() + 2;
+        fs::write(&path, &broken).unwrap();
+
+        let snapshot = store.load().unwrap();
+        let recovered = snapshot.recovered_from.unwrap();
+        assert!(
+            recovered.starts_with(&format!(
+                "leaders.toml has a mistake on line {line}, column "
+            )),
+            "{recovered}"
+        );
+        assert!(!recovered.contains('\n'), "{recovered}");
+        assert_eq!(snapshot.document.namespaces["leader"], json!({"v": "good"}));
+
+        // Every way of saving leaves the file, comment and all, as it is.
+        let refused = store.save_namespace("leader", json!({"v": "mine"}), &snapshot.revision);
+        assert!(
+            matches!(&refused, Err(ConfigError::Broken(p)) if p == &recovered),
+            "{refused:?}"
+        );
+        assert!(refused.unwrap_err().to_string().contains("Edit as code"));
+        assert!(matches!(
+            store.modify_namespace("leader", |_| {}),
+            Err(ConfigError::Broken(_))
+        ));
+        let mut document = ConfigDocument::default();
+        document
+            .namespaces
+            .insert("settings".into(), json!({"s": 1}));
+        assert!(matches!(
+            store.save(&document, &snapshot.revision),
+            Err(ConfigError::Broken(_))
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+        assert!(!dir.path().join("settings.toml").exists());
+
+        // Fixed outside Nimble, it saves again.
+        fs::write(&path, format!("{good}# Mine\n")).unwrap();
+        let rev = with_revision_part(&rev, "leaders", &store.file_revision("leaders").unwrap());
+        store
+            .save_namespace("leader", json!({"v": "mine"}), &rev)
+            .unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("# Mine"));
+    }
+
+    #[test]
+    fn a_complaint_points_at_the_value_it_quotes() {
+        let text = "#:schema ./leaders.schema.json\nversion = 1\n\n[leaders]\n\n# My main leader\n[leaders.main]\nhelpDelayMs = 2000\nhelpMode = \"delayedx\"\nname = \"Main\" # inline\n\n[leaders.main.trigger]\nholdMs = 300\nkey = \"\"\nmode = \"shortcut\"\n";
+        let errors = check_text("leaders", text);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!((errors[0].line, errors[0].column), (9, 12), "{errors:?}");
+        assert!(errors[0].message.contains("delayedx"));
+        assert_eq!(quoted("missing field `name`"), None);
+        assert_eq!(
+            quoted("invalid type: string \"x\", expected u32"),
+            Some("x")
+        );
+        assert_eq!(
+            locate(
+                "a = 1\n[t]\nb = -5\nc = \"-5\"\n",
+                "t",
+                "invalid value: integer `-5`"
+            ),
+            Some((3, 5))
+        );
+        assert_eq!(
+            locate(
+                "a = 1\n[t]\nfoo = 1\n",
+                "",
+                "unknown field `foo`, expected `bar`"
+            ),
+            Some((3, 1))
+        );
     }
 
     #[test]
@@ -512,44 +1636,226 @@ mod tests {
             store.save_namespace("other", json!(1), "none"),
             Err(ConfigError::UnknownNamespace(_))
         ));
-        fs::write(dir.path().join(CONFIG_FILE), br#"{"version":99}"#).unwrap();
+        fs::write(dir.path().join("settings.toml"), "version = 99\n").unwrap();
         assert_eq!(store.load().unwrap_err(), ConfigError::NewerVersion(99));
     }
 
     #[test]
-    fn relocating_copies_every_namespace_or_adopts_an_existing_one() {
+    fn relocating_copies_only_the_missing_files() {
         let (_dir, store) = store();
-        let rev = store.save_namespace("leader", json!(1), "none").unwrap();
-        store.save_namespace("workspace", json!(2), &rev).unwrap();
+        let rev = store
+            .save_namespace("leader", json!({"a": 1}), "none")
+            .unwrap();
+        store
+            .save_namespace("workspace", json!({"b": 2}), &rev)
+            .unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
+        fs::write(
+            elsewhere.path().join("leaders.toml"),
+            "version = 1\na = \"theirs\"\n",
+        )
+        .unwrap();
         let moved = store.relocate(elsewhere.path()).unwrap();
         let doc = moved.load().unwrap().document;
-        assert_eq!(doc.namespaces.len(), 2);
-
-        let (_other_dir, other) = self::store();
-        other
-            .save_namespace("leader", json!("mine"), "none")
-            .unwrap();
-        let adopted = other.relocate(elsewhere.path()).unwrap();
-        assert_eq!(
-            adopted.load().unwrap().document.namespaces["leader"],
-            json!(1)
-        );
+        assert_eq!(doc.namespaces["leader"], json!({"a": "theirs"}));
+        assert_eq!(doc.namespaces["workspace"], json!({"b": 2}));
     }
 
     #[test]
-    fn export_then_import_round_trips_every_namespace() {
+    fn export_then_import_round_trips_every_file_with_its_comments() {
         let (dir, store) = store();
-        let rev = store.save_namespace("leader", json!(1), "none").unwrap();
-        store.save_namespace("workspace", json!(2), &rev).unwrap();
-        let file = dir.path().join("export.json");
+        let rev = store
+            .save_namespace("leader", json!({"a": 1}), "none")
+            .unwrap();
+        store
+            .save_namespace("workspace", json!({"b": 2}), &rev)
+            .unwrap();
+        let commented = "# Mine\nversion = 1\nc = 3\n";
+        fs::write(dir.path().join("settings.toml"), commented).unwrap();
+        let file = dir.path().join("export.zip");
         store.export(&file).unwrap();
-        let (_d, fresh) = self::store();
-        fresh.import(&file, "none").unwrap();
+        let (fresh_dir, fresh) = self::store();
+        fs::write(fresh_dir.path().join("tiling.toml"), "version = 1\n").unwrap();
+        let rev = fresh.current_revision().unwrap();
+        fresh.import(&file, &rev).unwrap();
         assert_eq!(
             fresh.load().unwrap().document,
             store.load().unwrap().document
         );
+        assert!(!fresh_dir.path().join("tiling.toml").exists());
+        assert_eq!(
+            fs::read_to_string(fresh_dir.path().join("settings.toml")).unwrap(),
+            commented
+        );
+    }
+
+    #[test]
+    fn a_folder_imports_and_a_broken_file_imports_nothing() {
+        let (dir, store) = store();
+        let source = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("leaders.toml"), "version = 1\na = 1\n").unwrap();
+        let rev = store.current_revision().unwrap();
+        let rev = store.import_folder(source.path(), &rev).unwrap();
+        assert_eq!(store.peek().unwrap().namespaces["leader"], json!({"a": 1}));
+        fs::write(source.path().join("settings.toml"), "broken = ").unwrap();
+        assert!(matches!(
+            store.import_folder(source.path(), &rev),
+            Err(ConfigError::Invalid(_))
+        ));
+        assert!(!dir.path().join("settings.toml").exists());
+        let empty = tempfile::tempdir().unwrap();
+        assert!(store.import_folder(empty.path(), &rev).is_err());
+    }
+
+    #[test]
+    fn text_problems_name_their_line_and_column() {
+        assert!(check_text("leaders", "version = 1\n").is_empty());
+        let errors = check_text("leaders", "version = 1\n[leaders.main]\nname = \n");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].line, 3);
+        let errors = check_text("settings", "# top\nversion = 7\n");
+        assert_eq!((errors[0].line, errors[0].column), (2, 1));
+        assert!(errors[0].message.contains("newer Nimble"));
+        assert_eq!(line_column("ab\ncdé", 7), (2, 4));
+    }
+
+    #[test]
+    fn text_saves_keep_the_text_and_check_its_revision() {
+        let (dir, store) = store();
+        let (text, rev) = store.read_text("settings").unwrap();
+        assert!(text.starts_with("#:schema ./settings.schema.json"));
+        assert!(store.save_text("settings", "x = ", &rev).unwrap().is_err());
+        assert!(!dir.path().join("settings.toml").exists());
+        let mine = "# Mine\nversion = 1\nx = 1\n";
+        store.save_text("settings", mine, &rev).unwrap().unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("settings.toml")).unwrap(),
+            mine
+        );
+        assert!(matches!(
+            store.save_text("settings", mine, &rev),
+            Err(ConfigError::Conflict { .. })
+        ));
+        assert!(store.read_text("nimble").is_err());
+    }
+
+    #[test]
+    fn text_that_its_feature_cannot_read_is_a_problem() {
+        let missing_action = "version = 1\n[leaders.main]\nname = \"Main\"\n[leaders.main.keys]\n\"o b\" = { type = \"action\" }\n";
+        let errors = check_text("leaders", missing_action);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].line, 1);
+        let (dir, store) = store();
+        let (_, rev) = store.read_text("leaders").unwrap();
+        assert!(
+            store
+                .save_text("leaders", missing_action, &rev)
+                .unwrap()
+                .is_err()
+        );
+        assert!(!dir.path().join(last_good_name("leaders")).exists());
+        let errors = check_text("tiling", "version = 1\ninner = 4\n[desks]\nnamed = 3\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        // The complaint quotes the value, so it points at it.
+        assert_eq!((errors[0].line, errors[0].column), (4, 9), "{errors:?}");
+    }
+
+    #[test]
+    fn a_broken_file_does_not_stop_peeking_another() {
+        let (dir, store) = store();
+        fs::write(dir.path().join("tiling.toml"), "version = 1\ninner = 4\n").unwrap();
+        fs::write(dir.path().join("leaders.toml"), "broken = ").unwrap();
+        assert_eq!(
+            store.peek_namespace("tiling").unwrap(),
+            Some(json!({"inner": 4}))
+        );
+        assert_eq!(store.peek_namespace("desks").unwrap(), None);
+        assert!(store.peek_namespace("leader").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn importing_without_a_linked_file_keeps_its_link() {
+        let (dir, store) = store();
+        let dotfiles = tempfile::tempdir().unwrap();
+        let real = dotfiles.path().join("workspaces.toml");
+        fs::write(&real, "version = 1\nprofiles = []\n").unwrap();
+        let link = dir.path().join("workspaces.toml");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let source = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("leaders.toml"), "version = 1\n").unwrap();
+        let rev = store.current_revision().unwrap();
+        store.import_folder(source.path(), &rev).unwrap();
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(&real).unwrap(), new_file("workspaces"));
+    }
+
+    #[test]
+    fn revisions_name_every_file() {
+        let combined = with_revision_part("", "tiling", "abc");
+        assert_eq!(
+            combined,
+            "leaders=none;workspaces=none;tiling=abc;settings=none;computers=none"
+        );
+        assert_eq!(revision_part(&combined, "tiling"), "abc");
+        assert_eq!(revision_part("none", "tiling"), "none");
+    }
+
+    #[test]
+    fn the_default_folder_is_dot_config_nimble_in_home() {
+        assert_eq!(
+            default_folder(Path::new("/home/me")),
+            Path::new("/home/me").join(".config").join("nimble")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_folder_is_used_as_given() {
+        let home = tempfile::tempdir().unwrap();
+        let dotfiles = tempfile::tempdir().unwrap();
+        fs::create_dir(home.path().join(".config")).unwrap();
+        let linked = default_folder(home.path());
+        std::os::unix::fs::symlink(dotfiles.path(), &linked).unwrap();
+        let store = ConfigStore::new(&linked);
+        store.save_namespace("leader", json!({}), "none").unwrap();
+        assert_eq!(store.folder(), linked);
+        assert!(
+            fs::symlink_metadata(&linked)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(dotfiles.path().join("leaders.toml").exists());
+        assert!(config_written_as_given(&store));
+    }
+
+    #[cfg(unix)]
+    fn config_written_as_given(store: &ConfigStore) -> bool {
+        last_written(&store.file("leaders")).is_some()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_a_symlinked_file_keeps_the_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("real.toml");
+        fs::write(&target, b"old").unwrap();
+        let link = dir.path().join("link.toml");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        write_atomic(&link, b"new").unwrap();
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"new");
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { setting } from "../runtime/settingStore";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HostContext } from "../app/platform";
 import { mockCommands } from "../test/mockCommands";
@@ -40,10 +41,10 @@ describe("Settings › Leader menu", () => {
     expect(toggle).toHaveAttribute("aria-checked", "true");
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-checked", "false");
-    expect(localStorage.getItem("nimble.leaderCuts.autosave")).toBe("off");
+    expect(setting("autosave")).toBe(false);
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-checked", "true");
-    expect(localStorage.getItem("nimble.leaderCuts.autosave")).toBe("on");
+    expect(setting("autosave")).toBe(true);
   });
 
   it("opens in the centre of the pointer's screen until changed", async () => {

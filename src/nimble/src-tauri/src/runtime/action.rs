@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 /// The platforms an action can target.
 ///
 /// Mirrored by `Platform` in `src/runtime/types.ts`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Platform {
     Windows,
@@ -34,7 +34,7 @@ impl Platform {
 /// a Windows executable path or AUMID, or a Linux desktop-entry ID.
 ///
 /// Mirrored by `AppId` in `src/runtime/types.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AppId {
     BundleId { id: String },
@@ -65,7 +65,7 @@ impl AppId {
 /// Whether a command runs as an argument list or through the system shell.
 ///
 /// Mirrored by `CommandMode` in `src/runtime/types.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "mode", rename_all = "camelCase")]
 pub enum CommandMode {
     /// Runs `program` directly with `args`; nothing is interpreted by a shell.
@@ -77,7 +77,7 @@ pub enum CommandMode {
 /// One environment variable a command sets.
 ///
 /// Mirrored by `EnvVar` in `src/runtime/types.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct EnvVar {
     pub name: String,
     pub value: String,
@@ -91,7 +91,7 @@ pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 /// A shell or argv command with its working folder, environment and bounds.
 ///
 /// Mirrored by `CommandSpec` in `src/runtime/types.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandSpec {
     #[serde(flatten)]
@@ -107,7 +107,7 @@ pub struct CommandSpec {
 /// What an action does on one platform.
 ///
 /// Mirrored by `Target` in `src/runtime/types.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Target {
     /// The action does nothing on this platform, and says so.
@@ -136,7 +136,7 @@ pub enum Target {
 /// One target for each platform.
 ///
 /// Mirrored by `PlatformTargets` in `src/runtime/types.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PlatformTargets {
     pub windows: Target,
     pub macos: Target,
@@ -167,7 +167,7 @@ impl PlatformTargets {
 /// A logical action with a stable ID, a label and a target per platform.
 ///
 /// Mirrored by `Action` in `src/runtime/types.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Action {
     pub id: String,
     pub label: String,

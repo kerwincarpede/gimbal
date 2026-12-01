@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { resetSettings } from "./runtime/settingStore";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { UpdateInfo } from "./app/updates";
 import App from "./App";
@@ -36,7 +37,13 @@ function offer(version: string): UpdateInfo {
 }
 
 /** A whole backend: an empty set of workspaces and the given leaders. */
-function backend({ platform = "linux", firstRun = false, update = null, leaders = { leaders: [MAIN, DEV] }, textScale = 110, saveFails = false }: Backend = {}): CommandCall[] {
+const DEFAULT_LEADERS = { leaders: [MAIN, DEV] };
+
+function backend({ platform = "linux", firstRun = false, update = null, leaders = DEFAULT_LEADERS, textScale = 110, saveFails = false }: Backend = {}): CommandCall[] {
+  // Setup opens on any computer that hasn't dismissed it; `firstRun` stands
+  // for one that hasn't, with nothing saved yet.
+  if (!firstRun) localStorage.setItem("nimble.setupDismissed", "1");
+  if (firstRun && leaders === DEFAULT_LEADERS) leaders = { leaders: [] };
   let revision = 1;
   let scale = textScale;
   return mockCommands({
@@ -145,7 +152,7 @@ describe("App", () => {
   });
 
   it("marks the window while Leader Cuts has unsaved changes", async () => {
-    localStorage.setItem("nimble.leaderCuts.autosave", "off");
+    resetSettings({ autosave: false });
     backend();
     const { container } = render(<App />);
     fireEvent.click(within(sections()).getByRole("button", { name: "Leader Cuts" }));
@@ -153,7 +160,7 @@ describe("App", () => {
     fireEvent.click(within(screen.getByRole("dialog", { name: "Add leader" })).getByRole("button", { name: "Add leader" }));
     expect(container.querySelector(".app")).toHaveClass("dirty");
     expect(screen.getByRole("region", { name: "Unsaved changes" })).toHaveAttribute("aria-hidden", "false");
-    localStorage.removeItem("nimble.leaderCuts.autosave");
+    resetSettings();
   });
 
   it("opens Settings from the gear and closes it", async () => {
@@ -212,6 +219,15 @@ describe("App", () => {
     await ready("Ctrl ,");
     expect(await screen.findByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Set up Nimble" })).not.toBeInTheDocument();
+  });
+
+  it("shows setup on a computer that hasn't dismissed it, even when the folder has leaders, skipping the leader step", async () => {
+    backend({ platform: "macos" });
+    localStorage.removeItem("nimble.setupDismissed");
+    render(<App />);
+    const setup = await screen.findByRole("dialog", { name: "Set up Nimble" });
+    expect(within(setup).queryByText("Main leader")).not.toBeInTheDocument();
+    expect(within(setup).getByText("Permissions")).toBeInTheDocument();
   });
 
   it("remembers skipping setup when the configuration can't be saved", async () => {

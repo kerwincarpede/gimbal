@@ -726,6 +726,14 @@ fn live_triggers(
     }
 }
 
+/// Whether leaders.toml changed between `based_on` and `on_disk`. Other
+/// files changing, such as settings.toml after a keyboard pick, is no
+/// conflict for a leader save.
+fn leaders_changed(on_disk: &str, based_on: &str) -> bool {
+    runtime::config::revision_part(on_disk, "leaders")
+        != runtime::config::revision_part(based_on, "leaders")
+}
+
 fn save_config<R: Runtime>(
     app: &AppHandle<R>,
     config: LeaderConfig,
@@ -736,8 +744,10 @@ fn save_config<R: Runtime>(
     let state = app.state::<LeaderState>();
     let _update = lock(&state.update);
     let store = app.state::<RuntimeState>().store();
+    // Only leaders.toml matters: a settings or workspace save made since
+    // the page loaded is not a conflict.
     let revision = store.current_revision().map_err(|e| e.to_string())?;
-    if revision != based_on {
+    if leaders_changed(&revision, based_on) {
         return Err(runtime::config::ConfigError::Conflict { on_disk: revision }.to_string());
     }
     let include_shift = hyper::status(app).include_shift;
@@ -1127,6 +1137,32 @@ async fn fresh(app: &AppHandle) -> Result<Snapshot, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_leader_save_conflicts_only_with_leaders_toml_changes() {
+        use crate::runtime::config::ConfigStore;
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let loaded = store
+            .save_namespace("leader", serde_json::json!({"leaders": []}), "none")
+            .unwrap();
+        crate::runtime::settings::save(&store, "mac", "textScale", serde_json::json!(120)).unwrap();
+        crate::runtime::settings::save_override(
+            &store,
+            "mac",
+            "keyboard",
+            serde_json::json!("iso"),
+        )
+        .unwrap();
+        let on_disk = store.current_revision().unwrap();
+        assert_ne!(on_disk, loaded);
+        assert!(!super::leaders_changed(&on_disk, &loaded));
+        std::fs::write(dir.path().join("leaders.toml"), "version = 1\n").unwrap();
+        assert!(super::leaders_changed(
+            &store.current_revision().unwrap(),
+            &loaded
+        ));
+    }
+
     use super::*;
 
     fn leader(id: &str, key: &str, mode: model::TriggerMode, items: Vec<MenuItem>) -> Leader {

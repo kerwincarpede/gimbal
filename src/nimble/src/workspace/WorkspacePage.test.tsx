@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { resetSettings } from "../runtime/settingStore";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HostContext, type Host } from "../app/platform";
 import { ToastProvider } from "../app/toasts";
@@ -79,6 +80,8 @@ interface Options {
   activity?: () => ActivityEntry[];
   load?: (count: number) => WorkspaceSnapshot;
   snapshot?: Partial<WorkspaceSnapshot>;
+  /** Refuses every save with this message, as for a broken workspaces.toml. */
+  refuse?: string;
 }
 
 /** A stateful backend: saves become the next load, each with a new revision. */
@@ -94,6 +97,7 @@ function backend(options: Options = {}) {
           loads += 1;
           return options.load ? options.load(loads) : snapshot();
         case "save":
+          if (options.refuse) throw new Error(options.refuse);
           revision += 1;
           config = request.config;
           return snapshot();
@@ -280,12 +284,29 @@ describe("WorkspacePage", () => {
   });
 
   it("shows a recovered copy and a workspace that needs fixing", async () => {
-    backend({ snapshot: { recoveredFrom: "config.json was damaged.", profileErrors: { work: "Client work could not be read." } } });
+    backend({ snapshot: { recoveredFrom: "workspaces.toml was damaged.", profileErrors: { work: "Client work could not be read." } } });
     renderPage();
-    expect(await screen.findByText(/Opened the last good copy of your configuration\. config\.json was damaged\./)).toBeInTheDocument();
+    const notice = await screen.findByText(/Opened the last good copy of your configuration\./);
+    expect(notice).toHaveTextContent("Opened the last good copy of your configuration. workspaces.toml was damaged.");
+    expect(within(notice).getByText("workspaces.toml", { selector: "code" })).toBeInTheDocument();
     expect(row("Client work")).toHaveTextContent("Needs fixing");
     expect(within(inspector()).getByRole("alert")).toHaveTextContent("Client work could not be read.");
     expect(screen.getByRole("button", { name: "Launch Client work" })).toBeDisabled();
+  });
+
+  it("keeps Edit as code open when a save is refused because workspaces.toml is broken", async () => {
+    const calls = backend({
+      snapshot: { recoveredFrom: "workspaces.toml has a mistake on line 3, column 1." },
+      refuse: "workspaces.toml has a mistake on line 3, column 1. Fix it in your editor or with Edit as code; Nimble saves nothing to it until then.",
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Client work. Rename" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Workspace name" }), { target: { value: "Client projects" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Workspace name" }), { key: "Enter" });
+    await waitFor(() => expect(requests(calls, "save")).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Edit as code" })).toBeEnabled());
+    // The refusal under the title shows the file name as code.
+    expect(within(inspector()).getAllByText("workspaces.toml", { selector: "code" }).length).toBeGreaterThan(0);
   });
 
   it("renames in place and refuses a name another workspace has", async () => {
@@ -604,7 +625,7 @@ describe("WorkspacePage", () => {
   });
 
   it("shows the Leader Cuts keys and adds one at a free key", async () => {
-    localStorage.setItem("nimble.leaderCuts.autosave", "off");
+    resetSettings({ autosave: false });
     backend();
     const { onShowLeader } = renderPage();
     const cuts = await screen.findByRole("region", { name: "Leader Cuts" });
@@ -622,11 +643,11 @@ describe("WorkspacePage", () => {
     expect(await screen.findByRole("region", { name: "Unsaved changes" })).toHaveTextContent("Unsaved changes to Leader Cuts");
     expect(within(toasts()).getByText("⌃Space then l launches Client work. Save Leader Cuts to keep it.")).toBeInTheDocument();
     expect(within(cuts).getAllByText("launches it")).toHaveLength(2);
-    localStorage.removeItem("nimble.leaderCuts.autosave");
+    resetSettings();
   });
 
   it("saves a key added with autosave on, without the save bar", async () => {
-    localStorage.removeItem("nimble.leaderCuts.autosave");
+    resetSettings();
     const calls = backend();
     renderPage();
     const cuts = await screen.findByRole("region", { name: "Leader Cuts" });
@@ -642,7 +663,7 @@ describe("WorkspacePage", () => {
   });
 
   it("shows what blocks autosave in the save bar", async () => {
-    localStorage.removeItem("nimble.leaderCuts.autosave");
+    resetSettings();
     const stale: Leader = { ...mainLeader, items: [...mainLeader.items, { type: "workspace", key: "g", label: "Launch Gone", profileId: "gone", mode: "activate" }] };
     const calls = backend({ leaders: [stale] });
     renderPage();

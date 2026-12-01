@@ -30,7 +30,9 @@ const MARGIN: f64 = 24.0;
 
 /// Where on the screen the menu opens. Mirrored by `MenuPlace` in
 /// `src/leader/menuSettings.ts`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Place {
     TopLeft,
@@ -49,7 +51,9 @@ pub enum Place {
 
 /// How the menu lays out its keys. Mirrored by `MenuStyle` in
 /// `src/leader/menuSettings.ts`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Style {
     /// A panel listing a row for each key.
@@ -87,7 +91,9 @@ impl Style {
 
 /// Which screen the menu opens on. Mirrored by `MenuScreen` in
 /// `src/leader/menuSettings.ts`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Screen {
     /// The screen the pointer is on.
@@ -100,7 +106,9 @@ pub enum Screen {
 /// How much the menu moves. Mirrored by `MenuMotion` in
 /// `src/leader/menuSettings.ts`; the page uses Calm when the system asks
 /// for less motion.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Motion {
     #[default]
@@ -111,7 +119,7 @@ pub enum Motion {
 
 /// The leader menu's settings on this computer. Mirrored by `MenuSettings`
 /// in `src/leader/menuSettings.ts`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MenuSettings {
     pub style: Style,
@@ -395,19 +403,37 @@ pub fn wayland() -> bool {
 
 /// Loads this computer's settings and gives the overlay its glass.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
-    let folder = app.path().app_data_dir().ok();
-    let settings = folder
-        .as_deref()
-        .map(MenuSettings::load)
-        .unwrap_or_default();
+    let settings = saved(app);
     {
         let state = app.state::<LeaderState>();
         let mut menu = lock(&state.menu);
         menu.settings = settings;
-        menu.folder = folder;
+        menu.folder = None;
     }
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || glaze(&handle));
+}
+
+/// The setting holding the menu's look, in settings.toml or this
+/// computer's override.
+pub const SETTING: &str = "menu";
+
+/// The menu look the settings hold, or the default.
+fn saved<R: Runtime>(app: &AppHandle<R>) -> MenuSettings {
+    app.try_state::<crate::runtime::RuntimeState>()
+        .and_then(|runtime| runtime.setting(SETTING))
+        .and_then(|value| serde_json::from_value::<MenuSettings>(value).ok())
+        .unwrap_or_default()
+        .clamped()
+}
+
+/// Applies the menu look from the settings after they changed outside
+/// Nimble.
+pub fn reapply<R: Runtime>(app: &AppHandle<R>) {
+    let next = saved(app);
+    if settings(app) != next {
+        let _ = set(app, next);
+    }
 }
 
 /// This computer's settings.
@@ -424,6 +450,11 @@ pub fn set<R: Runtime>(app: &AppHandle<R>, next: MenuSettings) -> Result<MenuSet
     let mut menu = lock(&state.menu);
     if let Some(folder) = &menu.folder {
         next.save(folder)?;
+    } else if let Some(runtime) = app.try_state::<crate::runtime::RuntimeState>()
+        && saved(app) != next
+    {
+        let value = serde_json::to_value(next).map_err(|e| e.to_string())?;
+        runtime.set_setting(SETTING, value)?;
     }
     let previous = std::mem::replace(&mut menu.settings, next);
     if previous.style.corner(previous.roundness) != next.style.corner(next.roundness) {

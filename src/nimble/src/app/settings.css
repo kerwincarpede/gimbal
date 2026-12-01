@@ -16,6 +16,9 @@
 .set-row > div:first-child { min-width: 0; flex: 1 1 260px; }
 .set-row .set-wide { flex-basis: 100% !important; }
 .set-row .set-wide .path { margin-top: 8px; }
+.cfg-files { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.cfg-files li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.set-row .set-wide .cfg-files .path { margin-top: 0; }
 .set-row b { font-weight: 600; }
 .set-row p { margin: 2px 0 0; color: var(--ink-2); font-size: 13px; }
 /* About: the logo and a line about Nimble, then the details. */

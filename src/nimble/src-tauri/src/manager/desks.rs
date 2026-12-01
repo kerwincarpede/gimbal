@@ -3,56 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::tiling::{Move, Observed, Rect, Screen, WindowId, screen_for};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-struct Named {
-    name: String,
-    #[serde(default)]
-    display: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub(super) struct Config {
-    named: Vec<Named>,
-    pub overlay: String,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            named: (1..=7)
-                .map(|i| Named {
-                    name: i.to_string(),
-                    display: if i < 6 { "HISENSE" } else { "built-in" }.into(),
-                })
-                .collect(),
-            overlay: "OpenWhispr".into(),
-        }
-    }
-}
+pub(super) use super::desk_config::{Config, Named};
 
 impl Config {
-    pub fn parse(value: Option<&Value>) -> Result<Self, String> {
-        let Some(value) = value else {
-            return Ok(Self::default());
-        };
-        let config: Self = serde_json::from_value(value.clone())
-            .map_err(|e| format!("Invalid desk settings: {e}"))?;
-        let mut names = BTreeSet::new();
-        if config.named.is_empty()
-            || config
-                .named
-                .iter()
-                .any(|d| d.name.trim().is_empty() || !names.insert(&d.name))
-        {
-            return Err("Each desk needs a unique, non-empty name.".into());
-        }
-        Ok(config)
-    }
-
     fn index(&self, name: &str) -> Option<usize> {
         self.named.iter().position(|desk| desk.name == name)
     }

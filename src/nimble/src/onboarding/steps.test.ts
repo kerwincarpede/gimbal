@@ -16,4 +16,10 @@ describe("setupSteps", () => {
     expect(ids("windows", false)).toEqual(["Welcome", "Main leader", "First workspace", "Done"]);
     expect(ids("linux", false)).toEqual(["Welcome", "Main leader", "First workspace", "Done"]);
   });
+
+  it("skips the leader and workspace steps when they already existed", () => {
+    const labels = (leader: boolean, workspace: boolean) => setupSteps("macos", false, { leader, workspace }).map((step) => step.label);
+    expect(labels(true, false)).toEqual(["Welcome", "Permissions", "First workspace", "Done"]);
+    expect(labels(true, true)).toEqual(["Welcome", "Permissions", "Done"]);
+  });
 });

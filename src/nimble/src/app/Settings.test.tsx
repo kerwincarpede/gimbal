@@ -1,9 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { emit } from "@tauri-apps/api/event";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { LeadersContext, type Leaders } from "../leader/useLeaders";
+import { WorkspacesContext, type SaveState } from "../workspace/useWorkspaces";
 import type { LeaderConfig, LeaderStatus, PortalStatus } from "../leader/types";
-import type { RuntimeRequest } from "../runtime/api";
+import { CONFIG_CHANGED_EVENT, type RuntimeRequest } from "../runtime/api";
 import type { ConfigSnapshot, Permissions, Platform } from "../runtime/types";
 import { mockCommands, type CommandCall } from "../test/mockCommands";
 import type { SettingsSection } from "./openSettings";
@@ -29,6 +31,8 @@ interface Backend {
   load?: () => ConfigSnapshot;
 }
 
+const FILES = ["leaders", "workspaces", "tiling", "settings"].map((name) => ({ name: `${name}.toml`, path: `/home/me/.config/nimble/${name}.toml`, exists: name !== "tiling" }));
+
 function backend(options: Backend = {}): CommandCall[] {
   return mockCommands({
     app_info: () => ({ name: "Nimble", version: "0.4.0" }),
@@ -53,7 +57,16 @@ function backend(options: Backend = {}): CommandCall[] {
         case "chooseFolder":
           return options.chooseFolder ? options.chooseFolder() : null;
         case "import":
+        case "importFolder":
           return options.importConfig ? options.importConfig() : null;
+        case "files":
+          return FILES;
+        case "computer":
+          return "studio";
+        case "renameComputer":
+          return request.name.trim();
+        case "openFile":
+          return null;
         case "export":
           return options.exported ? options.exported() : true;
         case "revealFolder":
@@ -106,6 +119,7 @@ interface Render {
   value?: Leaders;
   updates?: Partial<Updates>;
   textSize?: Partial<TextSize>;
+  workspaceSave?: SaveState;
 }
 
 function textSizeValue(overrides: Partial<TextSize> = {}): TextSize {
@@ -136,16 +150,18 @@ function Harness({ start, onClose, updates, textSize }: { start: SettingsSection
   return <Settings section={section} onSection={setSection} onClose={onClose} updates={updates} textSize={textSize} />;
 }
 
-function settings({ section = "general", platform = "linux", wayland = false, value = leaders(SAVED), updates: overrides, textSize: sizeOverrides }: Render = {}) {
+function settings({ section = "general", platform = "linux", wayland = false, value = leaders(SAVED), updates: overrides, textSize: sizeOverrides, workspaceSave = { state: "saved" } }: Render = {}) {
   const updates = updatesValue(overrides);
   const textSize = textSizeValue(sizeOverrides);
   const onClose = vi.fn();
   render(
     <HostContext.Provider value={{ platform, wayland }}>
       <LeadersContext.Provider value={value}>
-        <ToastProvider>
-          <Harness start={section} onClose={onClose} updates={updates} textSize={textSize} />
-        </ToastProvider>
+        <WorkspacesContext.Provider value={{ snapshot: null, profiles: [], error: null, save: workspaceSave, change: () => {}, reload: async () => null }}>
+          <ToastProvider>
+            <Harness start={section} onClose={onClose} updates={updates} textSize={textSize} />
+          </ToastProvider>
+        </WorkspacesContext.Provider>
       </LeadersContext.Provider>
     </HostContext.Provider>,
   );
@@ -364,6 +380,54 @@ describe("Settings", () => {
       fireEvent.click(screen.getByRole("button", { name: "Import…" }));
       await waitFor(() => expect(requests(calls, "import")).toHaveLength(2));
       expect(requests(calls, "import")).toEqual([{ kind: "import", basedOn: "r1" }, { kind: "import", basedOn: "r2" }]);
+    });
+
+    it("renames this computer", async () => {
+      const calls = backend();
+      settings({ section: "general" });
+      const input = await screen.findByRole("textbox", { name: "Computer name" });
+      await waitFor(() => expect(input).toHaveValue("studio"));
+      expect(screen.getByRole("button", { name: "Rename" })).toBeDisabled();
+      fireEvent.change(input, { target: { value: "Work laptop " } });
+      fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+      expect(await screen.findByText("Computer renamed")).toBeInTheDocument();
+      expect(requests(calls, "renameComputer")).toEqual([{ kind: "renameComputer", name: "Work laptop " }]);
+      expect(input).toHaveValue("Work laptop");
+    });
+
+    it("keeps the files and imports usable while a workspace save is refused, but not while one is pending", async () => {
+      backend();
+      settings({ section: "configuration", workspaceSave: { state: "failed", message: "workspaces.toml has a mistake." } });
+      expect(await screen.findByRole("button", { name: "Edit workspaces.toml as code" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Open workspaces.toml in editor" })).toBeEnabled();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Import…" })).toBeEnabled());
+      cleanup();
+      backend();
+      settings({ section: "configuration", workspaceSave: { state: "saving" } });
+      expect(await screen.findByRole("button", { name: "Edit workspaces.toml as code" })).toBeDisabled();
+    });
+
+    it("imports on the revision after a change, such as an Edit as code save", async () => {
+      let revision = "r1";
+      const calls = backend({ load: () => ({ ...SNAPSHOT, revision }), importConfig: () => ({ ...SNAPSHOT, revision: "r3" }) });
+      settings({ section: "configuration" });
+      await screen.findByText("/home/me/.config/nimble");
+      revision = "r2";
+      await act(() => emit(CONFIG_CHANGED_EVENT, { revision: "r2", file: "tiling" }));
+      await waitFor(() => expect(requests(calls, "load")).toHaveLength(2));
+      fireEvent.click(screen.getByRole("button", { name: "Import…" }));
+      await waitFor(() => expect(requests(calls, "import")).toEqual([{ kind: "import", basedOn: "r2" }]));
+    });
+
+    it("imports a folder and opens a file in the editor", async () => {
+      const calls = backend({ importConfig: () => ({ ...SNAPSHOT, revision: "r2" }) });
+      settings({ section: "configuration" });
+      fireEvent.click(await screen.findByRole("button", { name: "Open leaders.toml in editor" }));
+      await waitFor(() => expect(requests(calls, "openFile")).toEqual([{ kind: "openFile", file: "leaders" }]));
+      fireEvent.click(screen.getByRole("button", { name: "Import folder…" }));
+      expect(await screen.findByText("Configuration imported")).toBeInTheDocument();
+      expect(requests(calls, "importFolder")).toEqual([{ kind: "importFolder", basedOn: "r1" }]);
+      expect(screen.getByText("settings.toml")).toBeInTheDocument();
     });
 
     it("exports, saying so only when a file was written", async () => {

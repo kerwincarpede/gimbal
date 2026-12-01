@@ -2,6 +2,8 @@
 .lc { display: flex; flex-direction: column; height: 100%; }
 .lc-top { flex: none; display: grid; grid-template-columns: var(--panel-width) 9px minmax(0, 1fr); border-bottom: 1px solid var(--line); }
 .lc-left { padding: 24px 16px 24px 22px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+/* Nothing in the pane shrinks to fit: a long notice makes the pane scroll instead of being cut off. */
+.lc-left > * { flex: none; }
 .lc-left .lp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0; }
 .lc-left h1 { margin: 0; font-size: 30px; font-weight: 650; letter-spacing: -0.04em; line-height: 1.15; }
 .lc-left .lp-sub { margin: -4px 0 4px; font-size: 13.5px; color: var(--ink-2); text-wrap: pretty; }

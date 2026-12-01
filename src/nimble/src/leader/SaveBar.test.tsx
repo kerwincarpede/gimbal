@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { resetSettings } from "../runtime/settingStore";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ToastProvider } from "../app/toasts";
 import { mockCommands } from "../test/mockCommands";
@@ -67,10 +68,9 @@ async function rename(name: string) {
   fireEvent.change(input, { target: { value: name } });
 }
 
-const AUTOSAVE = "nimble.leaderCuts.autosave";
 
 describe("SaveBar with autosave off", () => {
-  beforeEach(() => localStorage.setItem(AUTOSAVE, "off"));
+  beforeEach(() => resetSettings({ autosave: false }));
 
   it("stays hidden until an edit, then saves it against the loaded revision", async () => {
     const { requests } = start(() => ({ revision: "rev-2" }));
@@ -139,7 +139,7 @@ describe("SaveBar with autosave off", () => {
 });
 
 describe("SaveBar with autosave on", () => {
-  beforeEach(() => localStorage.removeItem(AUTOSAVE));
+  beforeEach(() => resetSettings());
 
   const saves = (requests: () => LeaderRequest[]) => requests().filter(({ kind }) => kind === "saveConfig");
   /** The autosave warning, when something blocks saving; hidden when clean or saving normally. */
@@ -199,6 +199,15 @@ describe("SaveBar with autosave on", () => {
     fireEvent.change(screen.getByLabelText("Leader name"), { target: { value: "Coder" } });
     await waitFor(() => expect(saves(requests)).toHaveLength(2), { timeout: 2000 });
     await waitFor(() => expect(saveState()).toBeNull());
+  });
+
+  it("keeps the refusal short when the last good copy's notice already says where leaders.toml is broken", async () => {
+    start(() => {
+      throw new Error("leaders.toml has a mistake on line 20, column 10: invalid string. Fix it in your editor or with Edit as code; Nimble saves nothing to it until then.");
+    }, [{ ...loaded("Main", "rev-1"), recoveredFrom: "leaders.toml has a mistake on line 20, column 10: invalid string." }]);
+    await rename("Code");
+    await waitFor(() => expect(saveState()).toHaveTextContent("Not saved: fix leaders.toml in your editor or with Edit as code first."), { timeout: 2000 });
+    expect(within(saveState() as HTMLElement).getByText("leaders.toml", { selector: "code" })).toBeInTheDocument();
   });
 
   it("offers Reload by the status after the file changed outside Nimble", async () => {
