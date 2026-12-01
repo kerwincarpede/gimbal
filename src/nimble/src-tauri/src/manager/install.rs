@@ -47,7 +47,11 @@ pub(super) fn change(install: bool) -> Result<(), String> {
     let image = None;
     let target = match image {
         Some(path) => path,
-        None => env::current_exe().map_err(|err| err.to_string())?,
+        // macOS may return the invocation symlink from current_exe. Resolve it
+        // before deciding whether this is our link or a package-managed binary.
+        None => env::current_exe()
+            .and_then(fs::canonicalize)
+            .map_err(|err| err.to_string())?,
     };
     if link == target {
         return if install {
