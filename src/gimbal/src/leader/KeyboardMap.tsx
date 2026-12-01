@@ -163,7 +163,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
         onClick={() => (item ? onSelect(ch) : onFree(adding === ch ? null : ch))}
         onDoubleClick={() => item?.type === "submenu" && onOpen(ch)}
       >
-        <span className="kk-l">{hyperRoot ? `✦ ${cap}` : cap}</span>
+        <span className="kk-l">{cap}</span>
         {item && <span className="kk-n">{labelOf(item)}</span>}
         {item?.type === "submenu" && <span className="kk-sub">▸</span>}
         {leaderBadges(found)}

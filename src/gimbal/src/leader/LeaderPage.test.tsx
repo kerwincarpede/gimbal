@@ -124,6 +124,37 @@ describe("Hyper shortcuts", () => {
     expect(within(map()).getByRole("button", { name: "Hyper + Q, Website, Search" })).toBeInTheDocument();
   });
 
+  it("uses ordinary key labels for Hyper shortcuts on the map and in the tree", () => {
+    show({ host, leaderStatus: hyperStatus, config: { leaders: [{ ...hyper, items: [slack] }] } });
+    expect(within(map()).getByRole("button", { name: "Hyper + Q, free" })).toHaveTextContent(/^Q$/);
+    expect(within(map()).getByRole("button", { name: "Hyper + F12, free" })).toHaveTextContent(/^F12$/);
+    expect(within(map()).getByRole("button", { name: /^Hyper \+ A,/ })).toHaveTextContent(/^ASlack$/);
+    expect(within(tree()).getByText("a", { selector: "kbd" })).toHaveTextContent(/^a$/);
+  });
+
+  it("shares the selected keyboard between leaders and Hyper, including explicit changes and reopening", () => {
+    const config = { leaders: [main, hyper] };
+    localStorage.setItem("gimbal.leaderCuts.keyboard", "macbook");
+    show({ host, leaderStatus: hyperStatus, config });
+    expect(screen.getByRole("button", { name: "Keyboard: MacBook keyboard" })).toBeInTheDocument();
+
+    fireEvent.click(rowOf("Hyper shortcuts"));
+    expect(screen.getByRole("button", { name: "Keyboard: MacBook keyboard" })).toBeInTheDocument();
+    expect(within(map()).queryByRole("button", { name: /^Hyper \+ Num 5,/ })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Keyboard: MacBook keyboard" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Magic Keyboard.*Function row/ }));
+    expect(screen.getByRole("button", { name: "Keyboard: Magic Keyboard" })).toBeInTheDocument();
+    fireEvent.click(rowOf("Main"));
+    expect(screen.getByRole("button", { name: "Keyboard: Magic Keyboard" })).toBeInTheDocument();
+    fireEvent.click(rowOf("Hyper shortcuts"));
+    expect(screen.getByRole("button", { name: "Keyboard: Magic Keyboard" })).toBeInTheDocument();
+
+    cleanup();
+    show({ host, leaderStatus: hyperStatus, config, focus: { leaderId: "hyper" } });
+    expect(screen.getByRole("button", { name: "Keyboard: Magic Keyboard" })).toBeInTheDocument();
+  });
+
   it("opens existing Hyper assignments from the physical Hyper key and keeps ordinary menu keys inside a submenu", () => {
     const { edits } = show({ host, leaderStatus: hyperStatus, config: { leaders: [main, { ...hyper, items: [tools] }] } });
     fireEvent.click(within(map()).getByRole("button", { name: /Caps Lock.*Hyper/ }));
@@ -162,7 +193,10 @@ const expectLeader = (name: string) => {
   expect(within(inspector()).getByText(name, { selector: ".trig-note b" })).toBeInTheDocument();
 };
 
-beforeEach(() => localStorage.removeItem("gimbal.leaderCuts.autosave"));
+beforeEach(() => {
+  localStorage.removeItem("gimbal.leaderCuts.autosave");
+  localStorage.removeItem("gimbal.leaderCuts.keyboard");
+});
 
 describe("LeaderPage", () => {
   it("waits for the leaders to load", () => {

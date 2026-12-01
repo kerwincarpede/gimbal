@@ -130,7 +130,7 @@ On macOS Gimbal can turn a key into a Hyper key, as Raycast's Hyper Key does. It
 2. Click a dashed key on the map and choose what it does: open an app, folder or website, run a command, use a workspace, or open a menu. Fill in its target in the details column. Changes follow the same [saving settings](#saving) as leaders.
 3. Hold Hyper and press that key. For example, assign a browser to `b`, then hold `Caps Lock` and press `B` to open it directly, without a second menu key. For a menu, release Hyper after the chord, then press a key inside the menu.
 
-The map and tree mark top-level shortcuts with `✦`. Inside a menu, keys work as ordinary leader-menu keys. Use letters, numbers, unshifted punctuation or named keys at the top level. Uppercase and lowercase letters refer to the same physical Hyper shortcut. Gimbal checks for clashes with other leaders using either Hyper modifier set.
+Hyper shortcuts uses the same keyboard map and selected layout as your leaders, with ordinary key labels. Changing the keyboard in either view updates the shared choice. Inside a menu, keys work as ordinary leader-menu keys. Use letters, numbers, unshifted punctuation or named keys at the top level. Uppercase and lowercase letters refer to the same physical Hyper shortcut. Gimbal checks for clashes with other leaders using either Hyper modifier set.
 
 The shortcuts follow **Include Shift** automatically. They are saved with your leaders and travel with an exported or synced configuration; the physical Hyper key and its remap stay on this Mac. Disabling Hyper keeps your assignments. On Windows and Linux, you can use the corresponding modifier combination, but Gimbal does not remap a key to Hyper.
 
