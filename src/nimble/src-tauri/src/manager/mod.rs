@@ -4,6 +4,16 @@
 mod endpoint;
 #[cfg(unix)]
 mod install;
+#[cfg(unix)]
+mod shortcuts;
+
+use crate::tiling::actions::Action;
+#[cfg(unix)]
+enum Event {
+    Key(u32, bool),
+    Command(Action, std::sync::mpsc::Sender<Result<(), String>>),
+    Wake,
+}
 
 #[cfg(unix)]
 use serde_json::{Value, json};
@@ -30,6 +40,7 @@ struct State {
     restore: bool,
     tiled: usize,
     tiling_error: Option<String>,
+    shortcut_error: Option<String>,
     recipes: usize,
     revision: u64,
 }
@@ -63,7 +74,7 @@ impl State {
             "capabilities":{"management":env.supported,"tiling":env.supported,"desks":false},
             "permission":if env.supported {Some(env.permission)} else {None},
             "enabled":self.requested,"ownership":self.ownership(),"conflict":env.conflict,
-            "paused":self.paused,"tiledWindows":self.tiled,"tilingError":self.tiling_error,
+            "shortcutError":self.shortcut_error,"paused":self.paused,"tiledWindows":self.tiled,"tilingError":self.tiling_error,
             "focusedApp":env.focused,"desks":[],"displays":env.displays})
     }
 }
@@ -73,6 +84,7 @@ struct Manager {
     state: Mutex<State>,
     changed: Condvar,
     observe: Mutex<Box<dyn Fn() -> Observation + Send>>,
+    events: std::sync::OnceLock<std::sync::mpsc::Sender<Event>>,
     subscribers: std::sync::atomic::AtomicUsize,
 }
 
@@ -88,12 +100,14 @@ impl Manager {
                 restore: false,
                 tiled: 0,
                 tiling_error: None,
+                shortcut_error: None,
                 recipes: 0,
                 revision: 0,
             }),
             changed: Condvar::new(),
             observe: Mutex::new(Box::new(observe)),
             subscribers: Default::default(),
+            events: Default::default(),
         }
     }
     fn refresh(&self) {
@@ -185,16 +199,52 @@ pub(crate) fn start(app: tauri::AppHandle) {
             let document = store.peek().map_err(|error| error.to_string())?;
             crate::tiling::TilingConfig::from_namespace(document.namespaces.get("tiling"))
         };
-        let observe = move || crate::workspace::manager_observation(&app);
+        let observe_app = app.clone();
+        let observe = move || crate::workspace::manager_observation(&observe_app);
         let manager = MANAGER
             .get_or_init(|| std::sync::Arc::new(Manager::new(observe)))
             .clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        if manager.events.set(tx.clone()).is_err() {
+            return;
+        }
         if let Err(error) = endpoint::host(manager.clone()) {
             eprintln!("Nimble CLI unavailable: {error}");
             return;
         }
-        let mut tiler = crate::tiling::Tiler::new(crate::tiling::system_desktop());
-        loop {
+        run_loop(&app, &manager, settings, tx, rx);
+    });
+    #[cfg(not(unix))]
+    let _ = app;
+}
+
+#[cfg(unix)]
+fn run_loop(
+    app: &tauri::AppHandle,
+    manager: &Manager,
+    settings: impl Fn() -> Result<crate::tiling::TilingConfig, String>,
+    tx: std::sync::mpsc::Sender<Event>,
+    rx: std::sync::mpsc::Receiver<Event>,
+) {
+    use crate::tiling::{Tiler, TilingConfig, screens};
+    use std::time::{Duration, Instant};
+    let mut tiler = Tiler::new(crate::tiling::system_desktop());
+    let mut config = TilingConfig::default();
+    let mut keys = shortcuts::Shortcuts::default();
+    let mut tick = Instant::now();
+    let mut registration_failed = false;
+    let report = |error: Option<String>| {
+        manager.update(|s| {
+            if s.shortcut_error == error {
+                return false;
+            }
+            s.shortcut_error = error;
+            true
+        })
+    };
+    loop {
+        let now = Instant::now();
+        if now >= tick {
             if manager
                 .subscribers
                 .load(std::sync::atomic::Ordering::Relaxed)
@@ -203,12 +253,71 @@ pub(crate) fn start(app: tauri::AppHandle) {
             {
                 manager.refresh();
             }
-            manager.tile(&mut tiler, &settings);
-            std::thread::sleep(std::time::Duration::from_secs(1));
+            manager.tile(&mut tiler, || {
+                let latest = settings()?;
+                config = latest.clone();
+                Ok(latest)
+            });
+            tick = Instant::now() + Duration::from_secs(1);
         }
-    });
-    #[cfg(not(unix))]
-    let _ = app;
+        let active = manager.state.lock().unwrap().tiling();
+        if let Err(e) = keys.sync(app, &tx, &config.shortcuts, active) {
+            // A failed one-shot registration must release all temporary keys.
+            keys.cancel();
+            let _ = keys.sync(app, &tx, &config.shortcuts, false);
+            report(Some(e));
+            registration_failed = true;
+        } else if std::mem::take(&mut registration_failed) {
+            report(None);
+        }
+        let until = keys.repeat_at().map_or(tick, |at| tick.min(at));
+        let event = rx.recv_timeout(until.saturating_duration_since(Instant::now()));
+        let (action, response) = match event {
+            Ok(Event::Command(action, response)) => (Some(action), Some(response)),
+            Ok(Event::Key(id, pressed)) => (keys.key(id, pressed, Instant::now()), None),
+            Ok(Event::Wake) => {
+                tick = Instant::now();
+                continue;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (keys.repeat(Instant::now()), None),
+            Err(_) => return,
+        };
+        let Some(action) = action else {
+            continue;
+        };
+        let result = (|| {
+            let state = manager.state.lock().unwrap();
+            if !state.tiling() {
+                return Err("Enable and resume the window manager first.".into());
+            }
+            let displays = screens(&state.observation.displays);
+            match action {
+                Action::Reload => {
+                    let next = settings()?;
+                    keys.cancel();
+                    drop(state);
+                    keys.sync(app, &tx, &next.shortcuts, true)?;
+                    config = next;
+                    tick = Instant::now();
+                    Ok(())
+                }
+                Action::Service => {
+                    drop(state);
+                    keys.service();
+                    if let Err(err) = keys.sync(app, &tx, &config.shortcuts, true) {
+                        keys.cancel();
+                        return Err(err);
+                    }
+                    Ok(())
+                }
+                _ => tiler.action(action, &displays, &config),
+            }
+        })();
+        report(result.as_ref().err().cloned());
+        if let Some(response) = response {
+            let _ = response.send(result);
+        }
+    }
 }
 
 pub(crate) struct Recipe;
@@ -222,6 +331,9 @@ fn recipe(active: bool) {
     #[cfg(unix)]
     if let Some(manager) = MANAGER.get() {
         manager.recipe(active);
+        if let Some(tx) = manager.events.get() {
+            let _ = tx.send(Event::Wake);
+        }
     }
     #[cfg(not(unix))]
     let _ = active;
@@ -237,6 +349,27 @@ pub fn dispatch() -> Option<i32> {
     let mut args = std::env::args_os().skip(1);
     let first = args.next()?;
     let command = first.to_str()?;
+    if matches!(command, "focus" | "move" | "resize" | "join") || Action::parse(command).is_some() {
+        let mut words = vec![command.to_owned()];
+        words.extend(args.map(|arg| arg.to_string_lossy().into_owned()));
+        let text = words.join(" ");
+        if Action::parse(&text).is_none() {
+            eprintln!("Unknown window command: {text}");
+            return Some(2);
+        }
+        #[cfg(unix)]
+        let result = endpoint::client(&text);
+        #[cfg(not(unix))]
+        let result: Result<(), String> =
+            Err("Window management is unsupported in this session.".into());
+        return Some(match result {
+            Ok(()) => 0,
+            Err(error) => {
+                eprintln!("{error}");
+                1
+            }
+        });
+    }
     if !matches!(
         command,
         "status"

@@ -6,7 +6,7 @@
 //! messaging timeout and each read has an overall deadline, checked between
 //! windows; an app that does not answer in time keeps its last known windows
 //! instead of looking closed.
-//! Nothing here raises, activates or focuses a window.
+//! Only explicit commands change focus or press a close button.
 
 use std::{
     collections::HashMap,
@@ -29,6 +29,8 @@ use super::{Desktop, Move, Observed, Rect, WindowId};
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
+    fn AXUIElementCreateSystemWide() -> CFTypeRef;
+    fn AXUIElementPerformAction(element: CFTypeRef, action: CFStringRef) -> i32;
     fn AXIsProcessTrusted() -> bool;
     fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
     fn AXUIElementGetTypeID() -> CFTypeID;
@@ -339,6 +341,77 @@ impl Desktop for AxDesktop {
         Ok(out)
     }
 
+    fn focused(&self) -> Result<WindowId, String> {
+        // SAFETY: Create returns an owned system-wide Accessibility element.
+        let system = unsafe { CFType::wrap_under_create_rule(AXUIElementCreateSystemWide()) };
+        let app = attribute(&system, "AXFocusedApplication")
+            .ok()
+            .flatten()
+            .ok_or("No focused application.")?;
+        let window = attribute(&app, "AXFocusedWindow")
+            .ok()
+            .flatten()
+            .ok_or("No focused window.")?;
+        self.known
+            .iter()
+            .find(|k| k.element == window)
+            .map(|k| k.id)
+            .ok_or_else(|| "Focus an eligible visible window first.".into())
+    }
+    fn focus(&self, id: WindowId) -> Result<(), String> {
+        use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+        let known = self
+            .known
+            .iter()
+            .find(|k| k.id == id)
+            .ok_or("Window closed.")?;
+        let raised = autoreleasepool(|_| {
+            let Some(app) =
+                NSRunningApplication::runningApplicationWithProcessIdentifier(known.pid)
+            else {
+                return false;
+            };
+            if !app.activateWithOptions(NSApplicationActivationOptions::empty()) {
+                return false;
+            }
+            // SAFETY: The borrowed element and action live through the call.
+            unsafe {
+                AXUIElementPerformAction(
+                    known.element.as_CFTypeRef(),
+                    CFString::new("AXRaise").as_concrete_TypeRef(),
+                ) == 0
+            }
+        });
+        raised
+            .then_some(())
+            .ok_or_else(|| "The app refused to focus this window.".into())
+    }
+    fn close(&self, id: WindowId) -> Result<(), String> {
+        let known = self
+            .known
+            .iter()
+            .find(|k| k.id == id)
+            .ok_or("Window closed.")?;
+        // Recheck the window because a slow app may have supplied cached observations.
+        eligible(&known.element)
+            .ok()
+            .flatten()
+            .ok_or("Window is no longer eligible.")?;
+        let button = attribute(&known.element, "AXCloseButton")
+            .ok()
+            .flatten()
+            .ok_or("Window has no close button.")?;
+        // SAFETY: The close button and action are live for the call.
+        let result = unsafe {
+            AXUIElementPerformAction(
+                button.as_CFTypeRef(),
+                CFString::new("AXPress").as_concrete_TypeRef(),
+            )
+        };
+        (result == 0)
+            .then_some(())
+            .ok_or_else(|| "Window refused to close.".into())
+    }
     fn apply(&mut self, moves: &[Move]) {
         for m in moves {
             let Some(known) = self.known.iter().find(|known| known.id == m.id) else {

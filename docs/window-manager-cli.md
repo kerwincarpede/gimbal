@@ -33,7 +33,7 @@ While Nimble owns placement and is not paused, it tiles the visible windows of e
 - **Manual moves.** Nimble waits until a moved window has stayed put for a second. A tiled window dropped on another display joins that display's layout; one dropped on its own display goes back into its tile once. A window that comes to rest short of its tile, such as one with a larger minimum size, is left there and is not retried.
 - **Displays.** When a display is removed, its windows join the display they now sit on, or the primary display.
 - **Permission loss.** If Accessibility access is revoked, Nimble moves nothing and reports `permissionRequired`. When access returns, it places every window again.
-- **Focus.** Tiling never raises, activates or focuses a window.
+- **Focus.** Automatic tiling preserves focus. Window focus commands explicitly raise the selected window.
 
 Nimble never parks windows off screen. Each Accessibility request to an app or window times out after 100 ms, and a read of the desktop stops starting new windows after 500 ms; an app that does not answer in time keeps its last known windows. `nimble restore` returns windows to the frame they had when Nimble first saw them, even if they were hidden or minimised in between.
 
@@ -78,3 +78,47 @@ The visible area excludes the menu bar and Dock. Outer gaps on one axis never ta
 Version 1 emits newline-delimited JSON. Each record includes the host state, a revision, capabilities, permission, requested state and current ownership. The snapshot includes `paused`, the number of `tiledWindows`, any `tilingError`, the focused bundle ID on macOS, display IDs and work areas where available, and an empty desk list. `capabilities.tiling` is true on macOS. A null value means the information is unavailable. Nimble samples the desktop once per second. Revisions increase within one process lifetime. Slow subscribers can skip intermediate revisions because every message carries the full state. On disconnect, reconnect and replace your state with the first snapshot, even if its revision is lower.
 
 A stopped host, refused request or lost subscription produces a non-zero exit status. Start the desktop app to establish a new session. The Unix endpoint lives in a private directory at `~/.nimble-ipc/v1.sock`. A client sends a single newline-terminated request such as `{"version":1,"command":"snapshot"}`.
+
+## Window commands and shortcuts
+
+Run `nimble enable` before using window commands. Each command acts on the focused eligible window and its display. Put the following object at `namespaces.tiling.shortcuts` in your existing `nimble.json` to use the Alt-J/K/I/L layout on macOS.
+
+```json
+{
+  "direct": {
+    "Alt+J": "focus left", "Alt+K": "focus down",
+    "Alt+I": "focus up", "Alt+L": "focus right",
+    "Alt+Shift+J": "move left", "Alt+Shift+K": "move down",
+    "Alt+Shift+I": "move up", "Alt+Shift+L": "move right",
+    "Alt+BracketLeft": "previous", "Alt+BracketRight": "next",
+    "Alt+Minus": "resize shrink", "Alt+Equal": "resize grow",
+    "Alt+0": "balance", "Alt+T": "toggle-layout",
+    "Alt+F": "toggle-fullscreen", "Alt+X": "toggle-float",
+    "Alt+Shift+Semicolon": "service"
+  },
+  "service": {
+    "ArrowLeft": "join left", "ArrowDown": "join down",
+    "ArrowUp": "join up", "ArrowRight": "join right",
+    "R": "flatten", "F": "toggle-float", "Backspace": "close-others"
+  }
+}
+```
+
+Direct chords need a modifier. Hold a resize chord to keep adjusting in 50-point steps. Service mode registers its keys until you choose one action or press Escape. The manager releases its keys when paused, disabled or yielding placement. Empty shortcut maps are the default. The example leaves Hyper with Raycast.
+
+Every shortcut value is also a CLI command. In a Leader Key shell action, use the installed link, for example `"$HOME/.local/bin/nimble" focus left`. Keep your existing menu paths and replace their shell commands as follows.
+
+| Leader Key action | Arguments after `nimble` |
+| --- | --- |
+| Focus or move left, down, up or right | `focus left`, `move down` (each accepts all four directions) |
+| Join with the neighbouring window | `join left`, `join down`, `join up`, `join right` |
+| Previous or next window in depth-first order, wrapping at either end | `previous`, `next` |
+| Shrink or grow the focused tile by 50 points along its split | `resize shrink`, `resize grow` |
+| Balance sizes or flatten the display's groups | `balance`, `flatten` |
+| Switch the focused group between tiles and accordion | `toggle-layout` |
+| Float the window at its original frame or tile it again | `toggle-float` |
+| Fill the display's work area or return to the tile | `toggle-fullscreen` |
+| Press the close buttons of all other tiled windows on this display | `close-others` |
+| Reread settings and register the direct keys | `reload` |
+
+Nimble checks the file each second while active. Run `nimble reload` for an immediate result. An invalid chord, two names for the same chord or an existing registration produces a diagnostic in `shortcutError` in `nimble status`. Change the chord or release it in the other app, then reload. Escape is reserved in service mode.
