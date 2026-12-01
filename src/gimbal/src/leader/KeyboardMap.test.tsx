@@ -322,6 +322,20 @@ describe("KeyboardMap", () => {
     expect(within(capsKey()).queryByText("Hyper")).not.toBeInTheDocument();
     expect(capsKey()).not.toHaveClass("hyper-trigger");
   });
+
+  it("outlines the Hyper key like a leader's own key while the Hyper leader is shown", () => {
+    const capsKey = () => document.querySelector<HTMLElement>('.kk[aria-label^="Caps Lock"]')!;
+    const hyperLeader: Leader = { ...other, trigger: { key: "Hyper", mode: "hyper", holdMs: 300 } };
+    const { rerender, ...handlers } = show();
+    const props = { leaders: [main, hyperLeader], path: [], selectedKey: null, adding: null, direction: 0, ...handlers };
+    rerender(<KeyboardMap leader={main} {...props} hyper />);
+    expect(capsKey()).toHaveClass("hyper-trigger");
+    expect(capsKey()).not.toHaveClass("leadk");
+
+    rerender(<KeyboardMap leader={hyperLeader} {...props} hyper />);
+    expect(capsKey()).toHaveClass("hyper-trigger", "leadk");
+    expect(capsKey()).toHaveAccessibleName(/this leader's key/);
+  });
 });
 
 describe("KeyboardMap's keyboard picker", () => {

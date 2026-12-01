@@ -182,15 +182,17 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
     const isHyper = hyperSlot !== null && slot.code === hyperSlot;
     const trigger = !slot.reserved && (!!found?.length || isHyper);
     const cap = trigger && slot.code === "CapsLock" ? keyName(slot.code, platform) : slot.cap;
+    // The Hyper key opens the Hyper leader, so it is outlined like any leader's own key while that leader is shown.
+    const hyperLead = isHyper && leader.trigger.mode === "hyper";
     return (
       <button
         key={slot.code}
         type="button"
         disabled={!isHyper || !onHyper}
         onClick={isHyper ? onHyper : undefined}
-        className={`kk ${slot.reserved ? "rsv" : trigger ? "trig" : "na"}${isHyper ? " hyper-trigger" : ""}${markClass(found)}${sized(slot, cap)}`}
+        className={`kk ${slot.reserved ? "rsv" : trigger ? "trig" : "na"}${isHyper ? " hyper-trigger" : ""}${hyperLead ? " leadk" : markClass(found)}${sized(slot, cap)}`}
         style={place(slot)}
-        aria-label={`${slot.name}, ${why}${isHyper ? `, Hyper: hold it with a key for ${hyperMods}` : ""}${leaderWords(found)}`}
+        aria-label={`${slot.name}, ${why}${isHyper ? `, Hyper: hold it with a key for ${hyperMods}` : ""}${hyperLead ? ", this leader's key" : ""}${leaderWords(found)}`}
         title={isHyper ? `Hyper: hold it with another key for ${hyperMods}. Click to assign shortcuts.` : slot.reserved ? `${slot.reserved}: kept in every menu` : "Menus can't use this key"}
       >
         <span className="kk-l">{cap}</span>
