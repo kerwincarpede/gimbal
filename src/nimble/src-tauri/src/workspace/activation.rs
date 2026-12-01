@@ -2177,7 +2177,12 @@ mod tests {
                 if item.id == "First" {
                     activations.start_switch_run(&bench_b).unwrap();
                 }
-                (ItemResult::HandedOff, Vec::new())
+                (
+                    ItemResult::HandedOff,
+                    vec![PlacementResult::Restored {
+                        message: "late".into(),
+                    }],
+                )
             },
             |_, _| {
                 finish_called.set(true);
@@ -2196,6 +2201,8 @@ mod tests {
         assert_eq!(active.state, ActivationState::Running);
         assert_eq!(active.items.len(), 1);
         assert_eq!(active.items[0].id, "Other");
+        assert_eq!(active.items[0].result, ItemResult::Pending);
+        assert!(active.items[0].placements.is_empty());
         assert_eq!(activations.current_bench().as_deref(), Some("b"));
         assert_eq!(activations.previous_bench().as_deref(), Some("a"));
     }
