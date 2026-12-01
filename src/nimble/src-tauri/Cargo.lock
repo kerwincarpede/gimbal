@@ -2366,6 +2366,7 @@ dependencies = [
  "foreign-types",
  "futures-util",
  "gio",
+ "libc",
  "notify-debouncer-mini",
  "objc2",
  "objc2-app-kit",
