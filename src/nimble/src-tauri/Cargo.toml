@@ -1,0 +1,109 @@
+[package]
+name = "nimble"
+version = "0.1.0"
+description = "Nimble: a cross-platform workspace and profile manager"
+authors = ["Kerwin Carpede"]
+license = "MIT"
+edition = "2024"
+
+[lib]
+# The `_lib` suffix keeps the lib name distinct from the bin name,
+# see https://github.com/rust-lang/cargo/issues/8519
+name = "nimble_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "nimble"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# `macos-private-api` lets the overlay window be transparent on macOS.
+tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The in-app updater, which installs Stable or Edge releases.
+tauri-plugin-updater = "2"
+# Finds the newest Edge release on the GitHub releases API. Both reuse the
+# versions and TLS setup the updater already locks.
+reqwest = { version = "0.13", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# Orders release versions when finding the newest Edge release.
+semver = "1"
+# Restarts Nimble once an update is installed.
+tauri-plugin-process = "2"
+# Folder and file pickers for the configuration folder, import and export.
+# The XDG portal backend on Linux: the default GTK 3 backend pins an older
+# gtk-rs than tauri, which would downgrade tauri.
+tauri-plugin-dialog = { version = "2", default-features = false, features = ["xdg-portal"] }
+# The root leader shortcut.
+tauri-plugin-global-shortcut = "2"
+# Opt-in Start at login.
+tauri-plugin-autostart = "2"
+# A second launch reopens the running copy, the reopen route without a tray.
+tauri-plugin-single-instance = "2"
+# Watches the configuration folder for edits made outside Nimble.
+notify-debouncer-mini = "0.8"
+# Native frosted glass behind the leader menu on macOS and Windows; tauri
+# already locks it.
+window-vibrancy = "0.8"
+
+# Native key interception for leader triggers, one backend per platform.
+# Each reuses a crate tauri already locks, so the lockfile only gains
+# features. Declared here so leader features need no package edits.
+[target.'cfg(target_os = "macos")'.dependencies]
+# CGEventTap: pass, drop or replace each key event.
+core-graphics = "0.25"
+# Reads the character a key press types.
+foreign-types = "0.5"
+# Accessibility window attributes and persistent display UUIDs.
+core-foundation = "0.10"
+# Bundle IDs of running and installed applications.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphics", "NSPanel", "NSResponder", "NSRunningApplication", "NSScreen", "NSWindow", "NSWorkspace", "libc"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSString", "NSArray", "NSDictionary", "NSURL", "NSValue"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# WH_KEYBOARD_LL and SendInput.
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_HiDpi",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Threading",
+  "Win32_Globalization",
+  "Win32_Storage_Packaging_Appx",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_RemoteDesktop",
+  # The shell's Apps folder, which lists installed apps.
+  "Win32_System_Com",
+  "Win32_UI_Shell",
+  "Win32_Storage_EnhancedStorage",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# X11 key grabs and XTest replay; connects only when DISPLAY is set.
+x11rb = { version = "0.13", features = ["randr", "xtest"] }
+# The Wayland GlobalShortcuts portal; 0.13 reuses the zbus 5 tauri locks.
+ashpd = { version = "0.13", default-features = false, features = ["tokio", "global_shortcuts"] }
+# Reads the portal's activation stream.
+futures-util = "0.3"
+
+# Desktop-entry metadata and local session-bus ownership.
+gio = "0.22"
+
+[dev-dependencies]
+tempfile = "3"
+
+# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

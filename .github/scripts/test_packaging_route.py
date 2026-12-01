@@ -34,12 +34,12 @@ class PackagingRouteTests(unittest.TestCase):
 
     def test_pr_changes(self):
         self.git('init', '-q')
-        asset = self.root / 'src/gimbal/src-tauri/icons/source/README.md'
+        asset = self.root / 'src/nimble/src-tauri/icons/source/README.md'
         asset.parent.mkdir(parents=True)
         asset.write_text('icons')
         self.git('add', '.')
         self.git('commit', '-qm', 'base')
-        self.commit('src/gimbal/src/main.tsx', 'change', 'ordinary')
+        self.commit('src/nimble/src/main.tsx', 'change', 'ordinary')
         self.assertEqual(self.route('pull_request'), 'package=false')
         asset.rename(self.root / 'README.md')
         self.git('add', '-A')
@@ -49,15 +49,15 @@ class PackagingRouteTests(unittest.TestCase):
     def test_rust_source_links_without_bundling(self):
         self.git('init', '-q')
         self.commit('README.md', 'base', 'base')
-        self.commit('src/gimbal/src-tauri/src/lib.rs', 'fn main() {}', 'rust')
+        self.commit('src/nimble/src-tauri/src/lib.rs', 'fn main() {}', 'rust')
         self.assertEqual(self.route('pull_request'), 'package=false')
 
     def test_packaging_inputs_bundle(self):
         self.git('init', '-q')
         self.commit('README.md', 'base', 'base')
-        for path in ('src/gimbal/src-tauri/tauri.conf.json', 'src/gimbal/src-tauri/src/bin/tool.rs',
+        for path in ('src/nimble/src-tauri/tauri.conf.json', 'src/nimble/src-tauri/src/bin/tool.rs',
                      '.github/workflows/ci.yml', '.github/scripts/packaging_route.sh',
-                     'src/gimbal/package.json', 'package-lock.json'):
+                     'src/nimble/package.json', 'package-lock.json'):
             with self.subTest(path=path):
                 self.commit(path, f'change {path}', path)
                 self.assertEqual(self.route('pull_request'), 'package=true')

@@ -1,6 +1,6 @@
 # Frontend standards
 
-These apply to `src/gimbal/src/`: React, TypeScript (strict) and Vite.
+These apply to `src/nimble/src/`: React, TypeScript (strict) and Vite.
 
 ## Structure
 

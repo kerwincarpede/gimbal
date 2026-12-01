@@ -1,0 +1,119 @@
+---
+title: Install
+description: Install Nimble with one command on macOS or Linux, with Homebrew, or download the installer for Windows, macOS or Linux.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+## macOS and Linux: one command
+
+Paste this into Terminal:
+
+```sh
+curl -fsSL https://kerwincarpede.github.io/nimble/install.sh | sh
+```
+
+It downloads the latest Nimble for your computer, installs it and opens it:
+
+- **macOS:** Nimble goes into **Applications**, ready to open without the "Apple could not verify" prompt. Nimble runs on Macs with Apple silicon (M1 or later).
+- **Linux:** the `.deb` (Debian, Ubuntu) or `.rpm` (Fedora, openSUSE) is installed with your package manager, which asks for your password. On other distributions, the AppImage goes into `~/.local/bin` and Nimble appears in your app menu.
+
+Run the same command again any time to reinstall the latest version. Prefer to read it first? [View install.sh](/nimble/install.sh).
+
+## macOS: Homebrew
+
+Already use [Homebrew](https://brew.sh)? Install Nimble with:
+
+```sh
+brew install --cask kerwincarpede/tap/nimble
+```
+
+It opens without the "Apple could not verify" prompt, like the one-command install, and needs a Mac with Apple silicon. Nimble keeps itself up to date, so `brew upgrade` leaves it alone; `brew uninstall --cask nimble` removes it.
+
+## Or download an installer
+
+Download the installer for your computer from the **[latest release](https://github.com/kerwincarpede/nimble/releases/latest)** (scroll down to **Assets**). On Windows, this is the way to install.
+
+| Computer | Download | Notes |
+| --- | --- | --- |
+| **Windows** 10 or 11 | `Nimble_<version>_x64-setup.exe` | Recommended. The `.msi` works too. |
+| **Mac** with Apple silicon | `Nimble_<version>_aarch64.dmg` | M1 or later. Intel Macs are not supported. |
+| **Ubuntu**, Debian | `Nimble_<version>_amd64.deb` | Also Mint and Pop!_OS. On arm64: `Nimble_<version>_arm64.deb` |
+| **Fedora**, openSUSE | `Nimble-<version>-1.x86_64.rpm` | Also RHEL. On arm64: `Nimble-<version>-1.aarch64.rpm` |
+| **Other Linux** | `Nimble_<version>_amd64.AppImage` | Runs without installing. On arm64: `Nimble_<version>_aarch64.AppImage` |
+
+Not sure which Linux build you need? Run `uname -m` in a terminal: `x86_64` takes the `amd64`/`x86_64` files, `aarch64` the `arm64`/`aarch64` ones.
+
+:::note
+Nimble isn't signed with a paid developer certificate, so Windows and macOS warn you the first time you open a downloaded installer. That's expected. The steps below get you past it.
+:::
+
+<Tabs syncKey="os">
+<TabItem label="Windows" icon="seti:windows">
+
+1. Double-click `Nimble_<version>_x64-setup.exe`.
+2. If Windows shows **Windows protected your PC**, click **More info**, then **Run anyway**.
+3. Follow the installer, then open Nimble from the Start menu.
+
+</TabItem>
+<TabItem label="macOS" icon="apple">
+
+1. Open the `.dmg` and drag **Nimble** into **Applications**.
+2. Open Nimble from Applications. When macOS says it could not verify Nimble, click **Done**.
+3. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Nimble. Confirm, and Nimble opens.
+
+   *Comfortable with Terminal?* This does the same thing in one line:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/Nimble.app
+   ```
+
+4. Nimble opens on its first-run setup, which walks you through the **Accessibility** and **Input Monitoring** permissions, your main leader and your first workspace. **Skip setup** is always there, and **Settings → Permissions** opens the permissions later.
+
+</TabItem>
+<TabItem label="Linux" icon="linux">
+
+**Debian / Ubuntu:**
+
+```sh
+sudo apt install ./Nimble_*.deb
+```
+
+**Fedora / openSUSE:**
+
+```sh
+sudo dnf install ./Nimble-*.rpm      # or: sudo zypper install ./Nimble-*.rpm
+```
+
+**AppImage:**
+
+```sh
+chmod +x Nimble_*.AppImage
+./Nimble_*.AppImage
+```
+
+Then open **Nimble** from your app menu.
+
+:::tip
+Closing the window keeps Nimble running in the system tray. On GNOME, the tray needs the *AppIndicator and KStatusNotifierItem Support* extension. Ubuntu includes it already; on Fedora, install `gnome-shell-extension-appindicator`. Without a tray, open Nimble again to bring the window back.
+:::
+
+</TabItem>
+</Tabs>
+
+## Updates
+
+Nimble checks for updates when it starts and every six hours. It never interrupts you: the version you're running and its channel show to the right of **Settings** in the toolbar, and select it to open **Settings → Updates**.
+
+When there is a newer version, the version becomes an **Update available** button. Select it to open the **Updates** dialog, which lists what's new. Choose **Install and restart** to download it, with its progress shown in the dialog and the toolbar, or **Later** to close the dialog. The **Update available** button stays until you install the update.
+
+**Check now** in **Settings → Updates** checks right away and shows the result in the **Updates** dialog.
+
+### Stable and Edge
+
+Nimble updates from one of two channels. Pick one with **Update channel** in **Settings → Updates**.
+
+- **Stable** (default): get updates after they've been tried on Edge.
+- **Edge**: get new features and fixes sooner. You may run into bugs.
+
+Switching channel forgets any update the old channel offered and checks the new one straight away. Nimble never installs an older version, so moving from Edge back to Stable keeps the version you have until Stable passes it.

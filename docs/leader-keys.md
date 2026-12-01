@@ -8,7 +8,7 @@ Everything is set up in **Leader Cuts** in the toolbar. The toolbar's **Leaders*
 
 - **Leaders**, top left: one card per leader with its key, name, optional description, how it opens and how many items it has, such as "Tap · 14 items" or "Hold 0.3 s · empty". Click a card to switch to that leader; its **Edit** control opens the leader's settings. On macOS, once the Hyper key is enabled, **Hyper shortcuts** is one card among them, naming the Hyper key and its shortcut count, such as "⇪ Caps Lock · 3 shortcuts", with a green dot when it is active or a warning and the reason when it needs attention. Its gear opens **Configure Hyper key** without switching menus (until Hyper is set up, **Configure Hyper key** sits below **Add leader**). **Add leader** adds a leader.
   Drag either vertical divider to resize its panel. With a divider focused, use the arrow keys to resize it. Double-click the top divider to restore its default width, or the bottom divider to centre it again.
-- **Keyboard map**, top right: the current menu level on your keyboard, with its keys where they sit on your desk, engraved as your platform labels them. The keyboard button in the map's header picks the keyboard, and Gimbal remembers it on this computer:
+- **Keyboard map**, top right: the current menu level on your keyboard, with its keys where they sit on your desk, engraved as your platform labels them. The keyboard button in the map's header picks the keyboard, and Nimble remembers it on this computer:
   - On macOS: **MacBook keyboard**, with a short function row ending in Touch ID and half-height arrows; **Magic Keyboard**, with the function row, `F13`–`F15`, the navigation keys and arrows; or **Magic Keyboard with Numeric Keypad**, which adds the numpad, with `clear` `=` `/` `*` across the top and `F16`–`F19` above it.
   - On Windows and Linux: **Laptop**, with a short function row ending in `Ins` and `Del` and half-height arrows; **Tenkeyless**, with the function row, the navigation keys and arrows; or **Full size**, which adds the numpad.
 
@@ -17,17 +17,17 @@ Everything is set up in **Leader Cuts** in the toolbar. The toolbar's **Leaders*
   - Click a filled key to select it. Click a dashed key to choose what it does and add it there. Clicking anywhere else, or `Esc`, closes that choice without adding anything; clicking another dashed key opens its choice instead.
   - Double-click a menu key, or choose **Open menu**, to go into it; `⌫` or a crumb goes back up.
   - Drag a filled key onto a dashed key to move it there, or onto another filled key to swap the two. `Esc` cancels a drag.
-  - Right-click a filled key for **Copy**, **Cut**, **Paste** and **Delete** (and **Open menu** on a menu key). **Paste** on a filled key replaces it with the copied key; to paste on a free key, click or right-click a dashed key and choose **Paste** with the copied key's label. `⌘ C`, `⌘ X` and `⌘ V` (`Ctrl+C`, `Ctrl+X` and `Ctrl+V` on Windows and Linux) also copy and cut the selected key and paste on the chosen dashed key, else on the same key when it is free, else on a free key from its label. Copied keys keep everything in them, and can be pasted into another menu or leader while Gimbal runs.
+  - Right-click a filled key for **Copy**, **Cut**, **Paste** and **Delete** (and **Open menu** on a menu key). **Paste** on a filled key replaces it with the copied key; to paste on a free key, click or right-click a dashed key and choose **Paste** with the copied key's label. `⌘ C`, `⌘ X` and `⌘ V` (`Ctrl+C`, `Ctrl+X` and `Ctrl+V` on Windows and Linux) also copy and cut the selected key and paste on the chosen dashed key, else on the same key when it is free, else on a free key from its label. Copied keys keep everything in them, and can be pasted into another menu or leader while Nimble runs.
 - **Menu tree**, bottom left: the whole menu with full labels. The first row, **How it opens**, opens the leader's settings. Drag a handle to reorder an item, or drop it on a menu to move it inside; the arrow keys on a handle move it up and down. A key used twice in one menu turns both keycaps red and says so beside them.
-- **Details**, a column down the bottom right: the selected cut, or **Pick a key** when no cut is selected. The divider starts centred; drag it to resize, double-click to centre it again, or use **Hide details** to fold it to a thin rail and the rail to bring it back. Gimbal remembers an intentional width and whether it is folded on this computer.
+- **Details**, a column down the bottom right: the selected cut, or **Pick a key** when no cut is selected. The divider starts centred; drag it to resize, double-click to centre it again, or use **Hide details** to fold it to a thin rail and the rail to bring it back. Nimble remembers an intentional width and whether it is folded on this computer.
 
 The tree, the map and the details column always show the same selection.
 
 ### Saving
 
-Leader Cuts saves each change on its own, 0.6 s after your last edit, including keys added from **Workspaces**. Saving stays quiet unless action is needed. When something blocks saving, such as two leaders on one key or a menu item without a label, a warning under the leaders says **Not saved** and why, and waits until you fix it. Away from Leader Cuts, such as after adding a key from **Workspaces**, the save bar shows the reason instead. If a save fails, it tries again after your next change. If the configuration changes outside Gimbal while you have changes, saving stops and the warning offers **Reload**.
+Leader Cuts saves each change on its own, 0.6 s after your last edit, including keys added from **Workspaces**. Saving stays quiet unless action is needed. When something blocks saving, such as two leaders on one key or a menu item without a label, a warning under the leaders says **Not saved** and why, and waits until you fix it. Away from Leader Cuts, such as after adding a key from **Workspaces**, the save bar shows the reason instead. If a save fails, it tries again after your next change. If the configuration changes outside Nimble while you have changes, saving stops and the warning offers **Reload**.
 
-To save by hand instead, turn off **Save changes automatically** in **Settings → Leader menu**. Gimbal remembers the choice on this computer. With it off, changes stay unsaved until you save them: a save bar slides up with **Discard** and **Save**, and says what blocks saving. If the configuration changes outside Gimbal while you have changes, saving is blocked and the bar offers **Reload**.
+To save by hand instead, turn off **Save changes automatically** in **Settings → Leader menu**. Nimble remembers the choice on this computer. With it off, changes stay unsaved until you save them: a save bar slides up with **Discard** and **Save**, and says what blocks saving. If the configuration changes outside Nimble while you have changes, saving is blocked and the bar offers **Reload**.
 
 ## A leader's settings
 
@@ -45,7 +45,7 @@ A leader's settings open in a dialogue from **Add leader**, a row's **Edit** con
 - **Key hints in this menu:** **After a pause** (with **Show after**, 0.5 s to 5 s, 2 s at first), **Always** or **Never**.
 - **Remove leader** asks you to confirm. Your only leader can't be removed.
 
-Gimbal refuses two leaders on the same key (including different spellings of the same shortcut) and the keys every menu keeps (`Escape`, `Backspace`, `?`). A leader without a key yet is kept, but no key opens it until you record one.
+Nimble refuses two leaders on the same key (including different spellings of the same shortcut) and the keys every menu keeps (`Escape`, `Backspace`, `?`). A leader without a key yet is kept, but no key opens it until you record one.
 
 ### An empty leader
 
@@ -66,7 +66,7 @@ Select an item to edit it:
 
 Each action has its own target per platform, so one key can open an app on macOS and a website on Windows. A key with nothing set up here does nothing on this computer.
 
-When you choose an app on this computer, its name becomes the cut’s **Label**. If you enter an app ID, Gimbal uses a matching installed app’s name, or falls back to the ID or executable name. Folders use the folder name, websites use the hostname (a list of websites adds how many more follow, such as "github.com and 2 more"), and commands use the program name. A shell expression with no single clear executable keeps **Run command**. Workspace cuts use **Launch** or **Rearrange** followed by the workspace name.
+When you choose an app on this computer, its name becomes the cut’s **Label**. If you enter an app ID, Nimble uses a matching installed app’s name, or falls back to the ID or executable name. Folders use the folder name, websites use the hostname (a list of websites adds how many more follow, such as "github.com and 2 more"), and commands use the program name. A shell expression with no single clear executable keeps **Run command**. Workspace cuts use **Launch** or **Rearrange** followed by the workspace name.
 
 Edit **Label** to keep your own name, even if you later change what the cut does; clear it to go back to automatic names. Otherwise, the name follows edits you make to its target on this computer. Loading a configuration or setting up another computer’s target does not rename a cut.
 
@@ -80,7 +80,7 @@ When you choose a workspace key, the overlay closes before anything launches, so
 
 When a leader fires, the overlay opens at once. Its header names the leader and the path, such as `Main › Apps`, with the key that opened it.
 
-On macOS the overlay takes your keys without making Gimbal the active app, as Spotlight does, so the app you were in keeps focus throughout. A window manager that follows focus, such as AeroSpace, stays on the workspace an action switched to.
+On macOS the overlay takes your keys without making Nimble the active app, as Spotlight does, so the app you were in keeps focus throughout. A window manager that follows focus, such as AeroSpace, stays on the workspace an action switched to.
 
 On macOS the overlay is also a reminder rather than a step: it takes your keys out of sight and comes into view only when its hints are due (after the pause set in **Key hints in this menu**, at once for **Always**), when you press `?`, or when a key needs an answer, such as "Nothing on x" or a failed run. If you know the keys, tap the leader and type them, and nothing shows. With **Never**, the overlay shows only for those answers.
 
@@ -118,10 +118,10 @@ On Wayland, the desktop decides where windows open, so **Where it opens** and **
 
 | Platform | Tap and Hold | When they aren't available |
 | --- | --- | --- |
-| macOS | `Right ⌘`, `Tab`, `Space`, `F1`–`F12` and, with [Caps Lock as Hyper](#caps-lock-as-hyper), a tap of `Caps Lock`, through a Quartz event tap. Allow Gimbal in **Accessibility** and **Input Monitoring**; **Settings → Permissions** opens them. | Choose **Shortcut**. |
-| Windows | `Tab`, `Space` and `F1`–`F12`, through a low-level keyboard hook. Administrator windows may ignore keys Gimbal passes back. | Choose **Shortcut**. |
-| Linux (X11) | `Tab`, `Space` and `F1`–`F12`, through passive root-window grabs (needs the XTest extension and XKB detectable auto-repeat). | If another desktop binding already claims the key, Gimbal reports the conflict; pick another key or choose **Shortcut**. |
-| Linux (Wayland) | Not available: Wayland doesn't let apps watch for a tapped or held key, so **Tap** and **Hold** are disabled. | Shortcuts are registered through the desktop's GlobalShortcuts portal; approve them in your desktop's prompt and manage them in its keyboard settings. Without a portal, add a desktop shortcut that runs `gimbal --leader` to open your first leader. |
+| macOS | `Right ⌘`, `Tab`, `Space`, `F1`–`F12` and, with [Caps Lock as Hyper](#caps-lock-as-hyper), a tap of `Caps Lock`, through a Quartz event tap. Allow Nimble in **Accessibility** and **Input Monitoring**; **Settings → Permissions** opens them. | Choose **Shortcut**. |
+| Windows | `Tab`, `Space` and `F1`–`F12`, through a low-level keyboard hook. Administrator windows may ignore keys Nimble passes back. | Choose **Shortcut**. |
+| Linux (X11) | `Tab`, `Space` and `F1`–`F12`, through passive root-window grabs (needs the XTest extension and XKB detectable auto-repeat). | If another desktop binding already claims the key, Nimble reports the conflict; pick another key or choose **Shortcut**. |
+| Linux (Wayland) | Not available: Wayland doesn't let apps watch for a tapped or held key, so **Tap** and **Hold** are disabled. | Shortcuts are registered through the desktop's GlobalShortcuts portal; approve them in your desktop's prompt and manage them in its keyboard settings. Without a portal, add a desktop shortcut that runs `nimble --leader` to open your first leader. |
 
 On macOS a new configuration starts with one leader, **Main**, on a tap of `Right ⌘`. Elsewhere there is no leader until you add one, or choose one in first-run setup.
 
@@ -131,7 +131,7 @@ On X11, the core keyboard stream marks events sent with SendEvent but can't iden
 
 ### Caps Lock as Hyper
 
-On macOS Gimbal can turn a key into a Hyper key. It is **Disabled** until you pick a key under **Leader Cuts → Configure Hyper key** and choose **Done**; **Cancel** leaves it as it was. Once enabled, the **Hyper shortcuts** card in the leaders list names the Hyper key and shows whether it is active or needs attention, with its chord and quick press action when you point at it; its gear reopens **Configure Hyper key** without switching menus. It takes effect straight away, without **Save**. The settings belong to this Mac: they are kept in Gimbal's app data folder, not in the configuration, so importing or syncing a configuration never turns Hyper on.
+On macOS Nimble can turn a key into a Hyper key. It is **Disabled** until you pick a key under **Leader Cuts → Configure Hyper key** and choose **Done**; **Cancel** leaves it as it was. Once enabled, the **Hyper shortcuts** card in the leaders list names the Hyper key and shows whether it is active or needs attention, with its chord and quick press action when you point at it; its gear reopens **Configure Hyper key** without switching menus. It takes effect straight away, without **Save**. The settings belong to this Mac: they are kept in Nimble's app data folder, not in the configuration, so importing or syncing a configuration never turns Hyper on.
 
 #### Assign Hyper shortcuts
 
@@ -139,28 +139,28 @@ On macOS Gimbal can turn a key into a Hyper key. It is **Disabled** until you pi
 2. Click a dashed key on the map and choose what it does: open an app, folder or website, run a command, use a workspace, or open a menu. Fill in its target in the details column. Changes follow the same [saving settings](#saving) as leaders.
 3. Hold Hyper and press that key. For example, assign a browser to `b`, then hold `Caps Lock` and press `B` to open it directly, without a second menu key. For a menu, release Hyper after the chord, then press a key inside the menu.
 
-Hyper shortcuts uses the same keyboard map and selected layout as your leaders, with ordinary key labels. Changing the keyboard in either view updates the shared choice. Inside a menu, keys work as ordinary leader-menu keys. Use letters, numbers, unshifted punctuation or named keys at the top level. Uppercase and lowercase letters refer to the same physical Hyper shortcut. Gimbal checks for clashes with other leaders using either Hyper modifier set.
+Hyper shortcuts uses the same keyboard map and selected layout as your leaders, with ordinary key labels. Changing the keyboard in either view updates the shared choice. Inside a menu, keys work as ordinary leader-menu keys. Use letters, numbers, unshifted punctuation or named keys at the top level. Uppercase and lowercase letters refer to the same physical Hyper shortcut. Nimble checks for clashes with other leaders using either Hyper modifier set.
 
-The shortcuts follow **Include Shift** automatically. They are saved with your leaders and travel with an exported or synced configuration; the physical Hyper key and its remap stay on this Mac. Disabling Hyper keeps your assignments, and while Hyper isn't active the **Hyper shortcuts** row in the leaders list says so. Like any leader, selecting the group leaves **Details** on **Pick a key** until you choose a shortcut. On Windows and Linux, you can use the corresponding modifier combination, but Gimbal does not remap a key to Hyper.
+The shortcuts follow **Include Shift** automatically. They are saved with your leaders and travel with an exported or synced configuration; the physical Hyper key and its remap stay on this Mac. Disabling Hyper keeps your assignments, and while Hyper isn't active the **Hyper shortcuts** row in the leaders list says so. Like any leader, selecting the group leaves **Details** on **Pick a key** until you choose a shortcut. On Windows and Linux, you can use the corresponding modifier combination, but Nimble does not remap a key to Hyper.
 
 Under **Configure Hyper key** you can set:
 
 - **Hyper Key:** **Disabled**, `Caps Lock (⇪)`, or any left or right modifier key (`⌘`, `⌥`, `⌃`, `⇧`). A green dot next to the heading shows when the Hyper key is active.
 - **Quick Press:** what happens when you tap the Hyper key quickly on its own: **Does Nothing** (a leader set to **Tap** `⇪ Caps Lock` still opens when **Hyper Key** is `Caps Lock (⇪)`), **Escape (`⎋`)**, or **Caps Lock (`⇪`)** to toggle capitals.
 - **Include Shift (`⇧`):** on at first, sending left `⌃⌥⇧⌘` when held with another key. Turn it off to send left `⌃⌥⌘` instead so you can combine Hyper with `⇧`.
-- **Secure Input Compatibility:** off at first. Turn it on to route the Hyper key through `Right Control (⌃)` so Gimbal's Hyper shortcuts keep working inside password fields and other Secure Input contexts (other apps' Hyper shortcuts still pause there, `Right Control (⌃)` is reserved for Hyper, and while Secure Input is active `Left Control` combined with a Gimbal Hyper shortcut's key is also absorbed rather than forwarded).
+- **Secure Input Compatibility:** off at first. Turn it on to route the Hyper key through `Right Control (⌃)` so Nimble's Hyper shortcuts keep working inside password fields and other Secure Input contexts (other apps' Hyper shortcuts still pause there, `Right Control (⌃)` is reserved for Hyper, and while Secure Input is active `Left Control` combined with a Nimble Hyper shortcut's key is also absorbed rather than forwarded).
 
-While it is on and Gimbal is running:
+While it is on and Nimble is running:
 
 - Hold the chosen key and press another key to press that key with left `⌃⌥⇧⌘` (or `⌃⌥⌘` with **Include Shift** off) in any app. Releasing the Hyper key after a chord triggers no Quick Press action and opens no leader.
-- A leader's shortcut can be a Hyper shortcut, such as `✦K`. Gimbal treats `Hyper+K` and `Control+Alt+Shift+Super+K` as the same shortcut when it checks for clashes.
-- When `Caps Lock` is the Hyper key, Gimbal turns Caps Lock off so its light stays dark unless you choose **Caps Lock (`⇪`)** as the **Quick Press** action.
+- A leader's shortcut can be a Hyper shortcut, such as `✦K`. Nimble treats `Hyper+K` and `Control+Alt+Shift+Super+K` as the same shortcut when it checks for clashes.
+- When `Caps Lock` is the Hyper key, Nimble turns Caps Lock off so its light stays dark unless you choose **Caps Lock (`⇪`)** as the **Quick Press** action.
 
-How it works: Gimbal remaps the chosen key on every connected keyboard (including USB and Bluetooth keyboards plugged in later) directly through macOS's IOKit HID API (`UserKeyMapping` to `F20`, or to `Right Control` with **Secure Input Compatibility** on) and verifies that macOS applied the remap. Its Quartz event tap then turns that key into Hyper. Keys other apps send are never treated as Hyper. The remap needs **Accessibility** and **Input Monitoring**; until Gimbal has both, the key stays as it is and the setting says so.
+How it works: Nimble remaps the chosen key on every connected keyboard (including USB and Bluetooth keyboards plugged in later) directly through macOS's IOKit HID API (`UserKeyMapping` to `F20`, or to `Right Control` with **Secure Input Compatibility** on) and verifies that macOS applied the remap. Its Quartz event tap then turns that key into Hyper. Keys other apps send are never treated as Hyper. The remap needs **Accessibility** and **Input Monitoring**; until Nimble has both, the key stays as it is and the setting says so.
 
-Only one app should control the Hyper key. Turn off Hyper key control in any other app before enabling it in Gimbal. Gimbal does not change other apps' settings.
+Only one app should control the Hyper key. Turn off Hyper key control in any other app before enabling it in Nimble. Nimble does not change other apps' settings.
 
-To undo it, set **Hyper Key** to **Disabled** or quit Gimbal: Gimbal removes only its own mapping from each keyboard, leaving any other key remappings intact. If Gimbal stops without quitting, it removes its mapping the next time it starts, and restarting the Mac always clears it.
+To undo it, set **Hyper Key** to **Disabled** or quit Nimble: Nimble removes only its own mapping from each keyboard, leaving any other key remappings intact. If Nimble stops without quitting, it removes its mapping the next time it starts, and restarting the Mac always clears it.
 
 A **Caps Lock** leader imported onto Windows or Linux is kept, and does nothing there.
 
@@ -168,15 +168,15 @@ A **Caps Lock** leader imported onto Windows or Linux is kept, and does nothing 
 
 - Holding a key past its time opens the menu once and swallows the key's auto-repeats and release, so the key doesn't leak into the app you're in.
 - A hold key can't be told apart from a short press until you release it or reach the time, so short presses are delivered on release.
-- Gimbal guards its own replayed keys against reopening the menu. Closing a menu releases every key it held, so none are left stuck down.
+- Nimble guards its own replayed keys against reopening the menu. Closing a menu releases every key it held, so none are left stuck down.
 
 ## Configurations from older versions
 
-A configuration saved before Leader Cuts had one menu and several triggers. Gimbal reads it as several leaders: each trigger becomes a leader with the same key. A trigger that opened the whole menu keeps the whole menu and is called **Main**; a trigger that opened a submenu gets a copy of that submenu, named after it. When no trigger opened the whole menu, it is kept too, as a first leader called **Main** with no key yet. Every leader keeps the old hint setting. Nothing changes on disk until you save.
+A configuration saved before Leader Cuts had one menu and several triggers. Nimble reads it as several leaders: each trigger becomes a leader with the same key. A trigger that opened the whole menu keeps the whole menu and is called **Main**; a trigger that opened a submenu gets a copy of that submenu, named after it. When no trigger opened the whole menu, it is kept too, as a first leader called **Main** with no key yet. Every leader keeps the old hint setting. Nothing changes on disk until you save.
 
 ## Configuration safety
 
-- **Atomic saves and recovery:** saves are atomic, and Gimbal keeps the last clean file as `gimbal.last-good.json` and opens it if `gimbal.json` can't be read.
-- **Outside edits:** Gimbal watches the configuration folder and checks the file when you save and when the window comes back to the front.
+- **Atomic saves and recovery:** saves are atomic, and Nimble keeps the last clean file as `nimble.last-good.json` and opens it if `nimble.json` can't be read.
+- **Outside edits:** Nimble watches the configuration folder and checks the file when you save and when the window comes back to the front.
 - **Folder, import and export:** **Settings → Configuration** has **Change…**, **Show in Finder** (or File Explorer, or Files), **Import…** and **Export…**. Save or discard Leader Cuts changes before importing or changing the folder.
 - **Commands:** a command runs exactly as written when you press its key. Importing a configuration never runs anything by itself.

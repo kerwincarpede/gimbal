@@ -38,14 +38,14 @@ class Versions(unittest.TestCase):
         self.assertFalse(code_change(["README.md"]))
         self.assertTrue(code_change(["README.md", ".github/workflows/ci.yml"]))
         self.assertFalse(code_change(["docs/standards/rust.md", "docs/screenshot.png"]))
-        self.assertTrue(code_change(["src/gimbal/package.json", "package-lock.json"]))
+        self.assertTrue(code_change(["src/nimble/package.json", "package-lock.json"]))
         # release.yml ignores every **/*.md path, so this must too.
-        self.assertFalse(code_change(["src/gimbal/src-tauri/icons/source/README.md"]))
+        self.assertFalse(code_change(["src/nimble/src-tauri/icons/source/README.md"]))
 
     def test_docs_site_merges_do_not_consume_a_version(self):
-        site = ["src/gimbal-docs/src/content/docs/index.mdx", "src/gimbal-docs/public/install.sh"]
+        site = ["src/nimble-docs/src/content/docs/index.mdx", "src/nimble-docs/public/install.sh"]
         self.assertFalse(code_change(site))
-        self.assertTrue(code_change([*site, "src/gimbal/src/App.tsx"]))
+        self.assertTrue(code_change([*site, "src/nimble/src/App.tsx"]))
         commits = [commit("base"), commit("site", "feat: add the docs site", site), commit("one")]
         self.assertEqual(choose(commits, {"base": (0, 7, 1)}, (0, 2, 0)), (0, 7, 2))
 
@@ -95,7 +95,7 @@ class GitHistory(unittest.TestCase):
                 return git("rev-parse", "HEAD")
 
             git("init", "-q")
-            save("src/gimbal/src-tauri/tauri.conf.json", '{"version":"0.2.0"}', "base")
+            save("src/nimble/src-tauri/tauri.conf.json", '{"version":"0.2.0"}', "base")
             git("tag", "v1.2.3")
             parent = save("README.md", "docs", "docs: one")
             one = save("src/app.rs", "one", "feat: one")

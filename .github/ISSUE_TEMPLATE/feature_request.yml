@@ -1,19 +1,19 @@
 name: Suggest an idea
-description: Something Gimbal could do, or do better.
+description: Something Nimble could do, or do better.
 labels: ["enhancement"]
 body:
   - type: textarea
     id: description
     attributes:
       label: What's your idea?
-      description: What you'd like Gimbal to do, and what it would help you with.
+      description: What you'd like Nimble to do, and what it would help you with.
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: Gimbal version
-      description: Shown at the bottom of the Gimbal window.
+      label: Nimble version
+      description: Shown at the bottom of the Nimble window.
       placeholder: "0.1.0"
   - type: input
     id: os

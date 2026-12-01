@@ -7,9 +7,9 @@ if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
   package=false
   while IFS= read -r -d '' path; do
     case "$path" in
-      src/gimbal/src-tauri/src/bin/*) package=true; break ;;
-      src/gimbal/src-tauri/src/*|src/gimbal/src-tauri/tests/*) ;;
-      src/gimbal/src-tauri/*|.github/scripts/*|.github/workflows/*.yml|*/package.json|package.json|package-lock.json|.cargo/*|*/.cargo/*|.gitattributes)
+      src/nimble/src-tauri/src/bin/*) package=true; break ;;
+      src/nimble/src-tauri/src/*|src/nimble/src-tauri/tests/*) ;;
+      src/nimble/src-tauri/*|.github/scripts/*|.github/workflows/*.yml|*/package.json|package.json|package-lock.json|.cargo/*|*/.cargo/*|.gitattributes)
         package=true; break ;;
     esac
   done < "$RUNNER_TEMP/pr-paths"

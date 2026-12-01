@@ -11,7 +11,7 @@ is downloaded from <download-base>/<name>.
 --release is the GitHub release being published (as `GET
 /releases/{id}` returns it) and --history the releases before it (as `GET
 /releases` returns them). Their generated notes become `changes`: what
-each recent version brought, newest first, so Gimbal can list everything
+each recent version brought, newest first, so Nimble can list everything
 an update brings, however many versions behind it is. Edge pre-releases
 count, so a Stable release lists the Edge versions since the last one; the
 rolling `edge` release, whose tag is not a version, does not. `notes` repeats this
@@ -20,7 +20,7 @@ fields.
 
 --release-notes writes the cleaned release body for the GitHub release page.
 
-Gimbal's updater looks for `<os>-<arch>-<installer>` first, so each kind
+Nimble's updater looks for `<os>-<arch>-<installer>` first, so each kind
 of install updates with its own kind of package, and then `<os>-<arch>`.
 macOS releases support Apple silicon only. Historical universal packages
 are still recognised when reading older releases.

@@ -1,7 +1,7 @@
 name: Promote to Stable
 
 # Makes an Edge pre-release, as release.yml published it, the latest
-# release, which Stable copies of Gimbal update to. Nothing is rebuilt: the
+# release, which Stable copies of Nimble update to. Nothing is rebuilt: the
 # Edge build's installers are the Stable ones. Run it from main:
 #   Actions → Promote to Stable → Run workflow, or
 #   gh workflow run promote.yml                  # the newest Edge release
@@ -88,7 +88,7 @@ jobs:
 
       # Homebrew users install the Apple silicon .dmg through the cask in
       # kerwincarpede/homebrew-tap:
-      #   brew install --cask kerwincarpede/tap/gimbal
+      #   brew install --cask kerwincarpede/tap/nimble
       # Each Stable release points the cask at its own .dmg. The push needs
       # the HOMEBREW_TAP_TOKEN secret in the stable environment
       # (fine-grained, contents: write on the tap); without it the release
@@ -125,8 +125,8 @@ jobs:
             --version "$VERSION" \
             --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name" \
             --sha256 "$sha256" \
-            > gimbal.rb
-          cat gimbal.rb
+            > nimble.rb
+          cat nimble.rb
 
       - name: Push the cask to the tap
         if: steps.token.outputs.present == 'true'
@@ -137,14 +137,14 @@ jobs:
           git clone --depth 1 \
             "https://x-access-token:$TAP_TOKEN@github.com/kerwincarpede/homebrew-tap.git" tap
           mkdir -p tap/Casks
-          cp gimbal.rb tap/Casks/gimbal.rb
+          cp nimble.rb tap/Casks/nimble.rb
           cd tap
-          git add Casks/gimbal.rb
+          git add Casks/nimble.rb
           if git diff --cached --quiet; then
             echo "The cask already installs $TAG."
             exit 0
           fi
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -m "gimbal $TAG"
+              commit -m "nimble $TAG"
           git push origin HEAD
