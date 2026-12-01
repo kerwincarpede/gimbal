@@ -201,7 +201,7 @@ A configuration saved before Leader Cuts had one menu and several triggers. Nimb
   ```
 
 - **Dotfiles:** link `~/.config/nimble` to a folder in your dotfiles repository and add `*.last-good.toml` to its `.gitignore`. Nimble keeps the link and writes through it.
-- **Atomic saves and recovery:** saves are atomic, and Nimble keeps the last clean copy as `leaders.last-good.toml` and opens it if `leaders.toml` can't be read.
+- **Atomic saves and recovery:** saves are atomic, and Nimble keeps the last clean copy as `leaders.last-good.toml` and opens it if `leaders.toml` can't be read. Leader Cuts then says which line has the mistake and saves nothing to the file until you fix it, in your editor or with **Edit as code**, so your comments and half-made edits are never overwritten.
 - **Outside edits:** Nimble watches the configuration folder, reloads a file when it changes and checks it when you save and when the window comes back to the front.
 - **Edit as code:** **Edit as code** in Leader Cuts opens `leaders.toml` with highlighting. Nimble marks each problem on its line and column, and **Save** waits until there are none. If the file changes outside Nimble meanwhile, **Reload** shows the new text.
 - **Folder, import and export:** **Settings → Configuration** lists the files, with **Edit as code** and **Open in editor**, and has **Change…**, **Show in Finder** (or File Explorer, or Files), **Import…** (a zip), **Import folder…** and **Export…** (a zip of every file). Save or discard Leader Cuts changes before importing or changing the folder.

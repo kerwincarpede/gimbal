@@ -77,8 +77,13 @@ export function useLeaderStore(): Leaders {
       .then((loaded) => {
         // Our own save's announcement can arrive before its reply: nothing to do.
         if (loaded.revision === revision.current) return;
-        if (stable(loaded.config) === stable(savedRef.current)) revision.current = loaded.revision;
-        else setChangedOutside(true);
+        // A file broken outside Nimble, or fixed again, says so at once.
+        setRecoveredFrom(loaded.recoveredFrom);
+        if (stable(loaded.config) === stable(savedRef.current)) {
+          revision.current = loaded.revision;
+          // A save refused while the file was broken can try again.
+          setError(null);
+        } else setChangedOutside(true);
       })
       .catch(() => setChangedOutside(true));
   }, []);

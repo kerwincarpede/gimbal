@@ -185,6 +185,45 @@ describe("useLeaderStore", () => {
     expect(requests()).toContainEqual({ kind: "saveConfig", config: config("Mine"), basedOn: "rev-2" });
   });
 
+  it("reports a file broken outside Nimble while there are edits, and saves them once it is fixed", async () => {
+    let revision = "rev-1";
+    let recoveredFrom: string | null = null;
+    let broken = false;
+    const { result } = await loadedStore({
+      load: () => ({ config: config("Main"), revision, recoveredFrom }),
+      save: () => {
+        if (broken) throw new Error("leaders.toml has a mistake on line 9, column 1: invalid string.");
+        return { revision: "rev-4" };
+      },
+    });
+    act(() => result.current.edit(config("Mine")));
+    // Broken outside Nimble: the last good copy loads, so the leaders look unchanged.
+    revision = "rev-2";
+    recoveredFrom = "leaders.toml has a mistake on line 9, column 1: invalid string.";
+    broken = true;
+    await act(() => emit(CONFIG_CHANGED_EVENT, { revision: "rev-2" }));
+    await waitFor(() => expect(result.current.recoveredFrom).toContain("line 9"));
+    expect(result.current.changedOutside).toBe(false);
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(result.current.error).toContain("has a mistake");
+    expect(result.current.dirty).toBe(true);
+
+    // Fixed again: the notice goes and the refused save may try again.
+    revision = "rev-3";
+    recoveredFrom = null;
+    broken = false;
+    await act(() => emit(CONFIG_CHANGED_EVENT, { revision: "rev-3" }));
+    await waitFor(() => expect(result.current.recoveredFrom).toBeNull());
+    expect(result.current.error).toBeNull();
+    let saved = false;
+    await act(async () => {
+      saved = await result.current.save();
+    });
+    expect(saved).toBe(true);
+  });
+
   it("does not flag its own save's announcement as an outside change", async () => {
     let revision = "rev-1";
     let name = "Main";

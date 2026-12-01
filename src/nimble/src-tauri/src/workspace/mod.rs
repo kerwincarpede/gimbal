@@ -456,7 +456,6 @@ async fn blocking<T: Send + 'static>(
         .map_err(|error| error.to_string())?
 }
 
-#[cfg(unix)]
 /// The JSON Schema of the `workspace` namespace.
 pub fn namespace_schema() -> schemars::Schema {
     schemars::schema_for!(profiles::WorkspaceConfig)
@@ -467,6 +466,7 @@ pub fn check_namespace(value: &serde_json::Value) -> Result<(), String> {
     profiles::check_namespace(value)
 }
 
+#[cfg(unix)]
 pub(crate) fn manager_observation(app: &AppHandle) -> crate::manager::Observation {
     let info = layout::inspect(app);
     #[cfg(target_os = "macos")]

@@ -121,6 +121,9 @@ pub enum ConfigError {
     },
     UnknownNamespace(String),
     NewerVersion(u32),
+    /// The file on disk cannot be read, so a save would overwrite it; the
+    /// text says where its first problem is.
+    Broken(String),
 }
 
 impl std::fmt::Display for ConfigError {
@@ -136,6 +139,10 @@ impl std::fmt::Display for ConfigError {
             Self::NewerVersion(v) => write!(
                 f,
                 "The configuration was written by a newer Nimble (version {v}). Update Nimble to open it."
+            ),
+            Self::Broken(problem) => write!(
+                f,
+                "{problem} Fix it in your editor or with Edit as code; Nimble saves nothing to it until then."
             ),
         }
     }
@@ -532,6 +539,145 @@ fn line_of(text: &str, word: &str) -> usize {
         .map_or(1, |index| index + 1)
 }
 
+/// The word a feature's complaint quotes, such as `delayedx` in "unknown
+/// variant `delayedx`, expected ..." or `abc` in `invalid type: string
+/// "abc"`. A missing field is not in the text, so it points nowhere.
+fn quoted(message: &str) -> Option<&str> {
+    if message.contains("missing field") {
+        return None;
+    }
+    let start = message.find(['`', '"'])?;
+    let quote = message[start..].chars().next()?;
+    let rest = &message[start + 1..];
+    let word = &rest[..rest.find(quote)?];
+    (!word.trim().is_empty()).then_some(word)
+}
+
+/// Where the keys and values in `text` that read as `word` start.
+#[derive(Default)]
+struct Found {
+    keys: Vec<usize>,
+    values: Vec<usize>,
+}
+
+impl Found {
+    fn key(&mut self, key: &toml_edit::Key, word: &str) {
+        if key.get() == word {
+            self.keys.extend(key.span().map(|span| span.start));
+        }
+    }
+
+    fn table(&mut self, text: &str, table: &Table, word: &str) {
+        for (name, _) in table.iter() {
+            let Some((key, item)) = table.get_key_value(name) else {
+                continue;
+            };
+            self.key(key, word);
+            match item {
+                Item::Table(inner) => self.table(text, inner, word),
+                Item::ArrayOfTables(tables) => {
+                    for inner in tables.iter() {
+                        self.table(text, inner, word);
+                    }
+                }
+                Item::Value(value) => self.value(text, value, word),
+                Item::None => {}
+            }
+        }
+    }
+
+    fn value(&mut self, text: &str, value: &toml_edit::Value, word: &str) {
+        match value {
+            toml_edit::Value::Array(values) => {
+                for inner in values.iter() {
+                    self.value(text, inner, word);
+                }
+            }
+            toml_edit::Value::InlineTable(table) => {
+                for (name, _) in table.iter() {
+                    let Some((key, item)) = table.get_key_value(name) else {
+                        continue;
+                    };
+                    self.key(key, word);
+                    if let Some(inner) = item.as_value() {
+                        self.value(text, inner, word);
+                    }
+                }
+            }
+            toml_edit::Value::String(string) => {
+                if string.value() == word {
+                    self.values.extend(value.span().map(|span| span.start));
+                }
+            }
+            _ => {
+                // A number, boolean or date as written, such as `-5`.
+                if let Some(span) = value.span()
+                    && text.get(span.clone()).is_some_and(|raw| raw.trim() == word)
+                {
+                    self.values.push(span.start);
+                }
+            }
+        }
+    }
+}
+
+/// The 1-based line and column of the key or value in `text` that a
+/// feature's complaint `message` quotes, looking only under the top-level
+/// table `within` when one is named. A complaint about a field points at a
+/// key; any other at a value first.
+fn locate(text: &str, within: &str, message: &str) -> Option<(usize, usize)> {
+    let word = quoted(message)?;
+    let document = toml_edit::Document::parse(text).ok()?;
+    let mut found = Found::default();
+    if within.is_empty() {
+        found.table(text, document.as_table(), word);
+    } else {
+        match document.as_table().get(within)? {
+            Item::Table(table) => found.table(text, table, word),
+            Item::Value(value) => found.value(text, value, word),
+            _ => {}
+        }
+    }
+    let (first, second) = if message.contains("field `") {
+        (found.keys, found.values)
+    } else {
+        (found.values, found.keys)
+    };
+    let starts = if first.is_empty() { second } else { first };
+    starts
+        .into_iter()
+        .min()
+        .map(|start| line_column(text, start))
+}
+
+/// Why `bytes`, the file `name` as it is on disk, cannot be read, at its
+/// first problem: "leaders.toml has a mistake on line 9, column 12: ...".
+fn problem(name: &str, bytes: &[u8]) -> String {
+    let first = std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|text| check_text(name, text).into_iter().next());
+    match first {
+        Some(error) => {
+            // TOML's own messages can run over several lines.
+            let message = error
+                .message
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join("; ");
+            format!(
+                "{} has a mistake on line {}, column {}: {}.",
+                file_name(name),
+                error.line,
+                error.column,
+                message.trim_end_matches('.')
+            )
+        }
+        None => format!("{} cannot be read as text.", file_name(name)),
+    }
+}
+
 /// What is wrong with `text` as the configuration file `name`: its TOML
 /// syntax, its version, then whether each feature can read it. Empty when it
 /// can be saved.
@@ -553,18 +699,20 @@ pub fn check_text(name: &str, text: &str) -> Vec<TextError> {
                 .filter_map(|(namespace, value)| {
                     check_value(namespace, value).err().map(|e| (namespace, e))
                 })
-                .map(|(namespace, message)| TextError {
+                .map(|(namespace, message)| {
                     // A secondary namespace sits under its own table.
-                    line: line_of(
-                        text,
-                        if held(name).first() == Some(&namespace.as_str()) {
-                            ""
-                        } else {
-                            namespace
-                        },
-                    ),
-                    column: 1,
-                    message,
+                    let within = if held(name).first() == Some(&namespace.as_str()) {
+                        ""
+                    } else {
+                        namespace
+                    };
+                    let (line, column) = locate(text, within, &message)
+                        .unwrap_or_else(|| (line_of(text, within), 1));
+                    TextError {
+                        line,
+                        column,
+                        message,
+                    }
                 })
                 .collect(),
             Err(error) => {
@@ -736,7 +884,7 @@ impl ConfigStore {
             Err(error) => {
                 let backup = fs::read(self.last_good(name)).map_err(|_| error.clone())?;
                 let namespaces = parse(name, &backup).map_err(|_| error.clone())?;
-                Ok((namespaces, Some(error.to_string())))
+                Ok((namespaces, Some(problem(name, &bytes))))
             }
         }
     }
@@ -818,10 +966,7 @@ impl ConfigStore {
         let file =
             file_of(namespace).ok_or_else(|| ConfigError::UnknownNamespace(namespace.into()))?;
         let _guard = write_guard();
-        let mut namespaces = match self.read(file)? {
-            Some(bytes) => parse(file, &bytes)?,
-            None => BTreeMap::new(),
-        };
+        let mut namespaces = self.writable(file)?;
         let mut value = namespaces.remove(namespace);
         change(&mut value);
         if let Some(value) = value {
@@ -831,13 +976,29 @@ impl ConfigStore {
         self.current_revision()
     }
 
-    /// Writes one file's namespaces onto its current text. The caller holds
-    /// the write lock and has checked the revision.
+    /// The namespaces the file `name` holds on disk now, for a save onto it.
+    /// A file that cannot be read is refused rather than overwritten: its
+    /// last good copy is only a fallback to read, so an edit someone is
+    /// making to it outside Nimble, comments and all, is never lost.
+    fn writable(&self, name: &str) -> Result<BTreeMap<String, Value>, ConfigError> {
+        let Some(bytes) = self.read(name)? else {
+            return Ok(BTreeMap::new());
+        };
+        parse(name, &bytes).map_err(|error| match error {
+            ConfigError::NewerVersion(v) => ConfigError::NewerVersion(v),
+            _ => ConfigError::Broken(problem(name, &bytes)),
+        })
+    }
+
+    /// Writes one file's namespaces onto its current text, refusing a file
+    /// that cannot be read. The caller holds the write lock and has checked
+    /// the revision.
     fn write_file(
         &self,
         name: &str,
         namespaces: &BTreeMap<String, Value>,
     ) -> Result<String, ConfigError> {
+        self.writable(name)?;
         let existing = self.read(name)?;
         let text = render(
             name,
@@ -869,6 +1030,8 @@ impl ConfigStore {
             if revision_part(&on_disk, name) != revision_part(based_on, name) {
                 return Err(ConfigError::Conflict { on_disk });
             }
+            // Refuse before anything is written, so no file is half saved.
+            self.writable(name)?;
         }
         let mut combined = on_disk;
         for (name, held) in FILES {
@@ -904,7 +1067,7 @@ impl ConfigStore {
                 on_disk: with_revision_part(based_on, file, &on_disk),
             });
         }
-        let (mut namespaces, _) = self.load_file(file)?;
+        let mut namespaces = self.writable(file)?;
         namespaces.insert(name.into(), value);
         let written = self.write_file(file, &namespaces)?;
         Ok(with_revision_part(based_on, file, &written))
@@ -1372,6 +1535,90 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_file_is_refused_rather_than_overwritten() {
+        let (dir, store) = store();
+        let rev = store
+            .save_namespace("leader", json!({"v": "good"}), "none")
+            .unwrap();
+        let path = dir.path().join("leaders.toml");
+        let good = fs::read_to_string(&path).unwrap();
+        let broken = format!("{good}# Mine\nbroken = = \n");
+        let line = good.lines().count() + 2;
+        fs::write(&path, &broken).unwrap();
+
+        let snapshot = store.load().unwrap();
+        let recovered = snapshot.recovered_from.unwrap();
+        assert!(
+            recovered.starts_with(&format!(
+                "leaders.toml has a mistake on line {line}, column "
+            )),
+            "{recovered}"
+        );
+        assert!(!recovered.contains('\n'), "{recovered}");
+        assert_eq!(snapshot.document.namespaces["leader"], json!({"v": "good"}));
+
+        // Every way of saving leaves the file, comment and all, as it is.
+        let refused = store.save_namespace("leader", json!({"v": "mine"}), &snapshot.revision);
+        assert!(
+            matches!(&refused, Err(ConfigError::Broken(p)) if p == &recovered),
+            "{refused:?}"
+        );
+        assert!(refused.unwrap_err().to_string().contains("Edit as code"));
+        assert!(matches!(
+            store.modify_namespace("leader", |_| {}),
+            Err(ConfigError::Broken(_))
+        ));
+        let mut document = ConfigDocument::default();
+        document
+            .namespaces
+            .insert("settings".into(), json!({"s": 1}));
+        assert!(matches!(
+            store.save(&document, &snapshot.revision),
+            Err(ConfigError::Broken(_))
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+        assert!(!dir.path().join("settings.toml").exists());
+
+        // Fixed outside Nimble, it saves again.
+        fs::write(&path, format!("{good}# Mine\n")).unwrap();
+        let rev = with_revision_part(&rev, "leaders", &store.file_revision("leaders").unwrap());
+        store
+            .save_namespace("leader", json!({"v": "mine"}), &rev)
+            .unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("# Mine"));
+    }
+
+    #[test]
+    fn a_complaint_points_at_the_value_it_quotes() {
+        let text = "#:schema ./leaders.schema.json\nversion = 1\n\n[leaders]\n\n# My main leader\n[leaders.main]\nhelpDelayMs = 2000\nhelpMode = \"delayedx\"\nname = \"Main\" # inline\n\n[leaders.main.trigger]\nholdMs = 300\nkey = \"\"\nmode = \"shortcut\"\n";
+        let errors = check_text("leaders", text);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!((errors[0].line, errors[0].column), (9, 12), "{errors:?}");
+        assert!(errors[0].message.contains("delayedx"));
+        assert_eq!(quoted("missing field `name`"), None);
+        assert_eq!(
+            quoted("invalid type: string \"x\", expected u32"),
+            Some("x")
+        );
+        assert_eq!(
+            locate(
+                "a = 1\n[t]\nb = -5\nc = \"-5\"\n",
+                "t",
+                "invalid value: integer `-5`"
+            ),
+            Some((3, 5))
+        );
+        assert_eq!(
+            locate(
+                "a = 1\n[t]\nfoo = 1\n",
+                "",
+                "unknown field `foo`, expected `bar`"
+            ),
+            Some((3, 1))
+        );
+    }
+
+    #[test]
     fn unknown_namespaces_and_newer_versions_are_refused() {
         let (dir, store) = store();
         assert!(matches!(
@@ -1498,7 +1745,8 @@ mod tests {
         assert!(!dir.path().join(last_good_name("leaders")).exists());
         let errors = check_text("tiling", "version = 1\ninner = 4\n[desks]\nnamed = 3\n");
         assert_eq!(errors.len(), 1, "{errors:?}");
-        assert_eq!(errors[0].line, 3);
+        // The complaint quotes the value, so it points at it.
+        assert_eq!((errors[0].line, errors[0].column), (4, 9), "{errors:?}");
     }
 
     #[test]

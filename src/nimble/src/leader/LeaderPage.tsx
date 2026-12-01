@@ -42,7 +42,7 @@ const ADD_KINDS: { kind: Kind; title: string; text: string; icon: "app" | "launc
 /** Leader Cuts: leaders and the keyboard map on top, the menu tree and the inspector below. */
 export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const { platform, wayland } = useHost();
-  const { config, saved, status, edit, dirty } = useLeaders();
+  const { config, saved, status, edit, dirty, recoveredFrom } = useLeaders();
   const [asCode, setAsCode] = useState(false);
   const { profiles } = useWorkspaces();
   const toast = useToast();
@@ -295,6 +295,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
           </div>
           {asCode && <CodeEditor file="leaders" onClose={() => setAsCode(false)} />}
           <p className="lp-sub">Each leader is a key that opens its own menu. {status?.hyper?.supported && "Hold Hyper with a key to run a shortcut."}</p>
+          {recoveredFrom && <p className="notice warn" role="status"><Icon name="warn" />Opened the last good copy of your configuration. {recoveredFrom}</p>}
           {(leaders.length > 0 || hyperConfigured) && (
             <div className="leaders-stack">
               <ul className="leaders" aria-label="Leaders">

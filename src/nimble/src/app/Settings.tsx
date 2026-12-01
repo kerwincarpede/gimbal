@@ -234,7 +234,7 @@ function ComputerRow() {
     <div className="set-row">
       <div>
         <b>Computer name</b>
-        <p>Settings you keep for this computer only are saved under this name in computers.toml.</p>
+        <p>Settings you keep for this computer only are saved under this name in <code>computers.toml</code>.</p>
         {message && <p className="msg bad" role="alert">{message}</p>}
       </div>
       <div className="row">

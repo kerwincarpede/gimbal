@@ -47,10 +47,12 @@ interface Options {
   leaderStatus?: LeaderStatus;
   /** The configuration a reload from disk brings in, as after an outside edit. */
   outside?: LeaderConfig;
+  /** Why the last good copy was loaded, as when leaders.toml is broken. */
+  recoveredFrom?: string | null;
 }
 
 /** Leader Cuts with a draft held in state, as the real store holds it. */
-function show({ config = { leaders: [main, code] }, focus = null, profiles = [deskProfile], host = { platform: "linux", wayland: false }, leaderStatus = status, outside }: Options = {}) {
+function show({ config = { leaders: [main, code] }, focus = null, profiles = [deskProfile], host = { platform: "linux", wayland: false }, leaderStatus = status, outside, recoveredFrom = null }: Options = {}) {
   const calls = mockCommands({
     leader_request: () => null,
     runtime_request: ({ request }) => {
@@ -72,7 +74,7 @@ function show({ config = { leaders: [main, code] }, focus = null, profiles = [de
       saving: false,
       changedOutside: false,
       error: null,
-      recoveredFrom: null,
+      recoveredFrom,
       edit: (next) => {
         setDraft(next);
         edits(next);
@@ -227,6 +229,11 @@ describe("LeaderPage", () => {
   it("waits for the leaders to load", () => {
     show({ config: null });
     expect(screen.getByText("Loading Leader Cuts…")).toBeInTheDocument();
+  });
+
+  it("says when leaders.toml is broken and its last good copy is shown", () => {
+    show({ recoveredFrom: "leaders.toml has a mistake on line 9, column 10: invalid string." });
+    expect(screen.getByText(/Opened the last good copy of your configuration/)).toHaveTextContent("leaders.toml has a mistake on line 9");
   });
 
   it("starts with no leaders, adds one and fills it from an idea", async () => {
