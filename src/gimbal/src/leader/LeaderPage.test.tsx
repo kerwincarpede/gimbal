@@ -698,6 +698,9 @@ it("opens Hyper settings independently of adding a leader, hides it when unsuppo
   expect(activeRow).toHaveTextContent("Right ⌥");
   expect(activeRow).toHaveTextContent("⌃⌥⌘ · Quick press: Escape");
   expect(activeRow).toHaveTextContent("Active");
+  // Summary and state span full card width without the 2-line leader description clamp.
+  expect(activeRow.querySelector(".ldr-hyper-summary")).not.toHaveClass("ldr-desc");
+  expect(activeRow.querySelector(".ldr-hyper-state")).toHaveTextContent("Active");
   fireEvent.click(activeRow);
   expect(screen.getByRole("dialog", { name: "Configure Hyper key" })).toBeInTheDocument();
   fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));

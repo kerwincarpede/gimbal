@@ -46,8 +46,6 @@
 .ldr-txt b { font-size: 14.5px; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ldr-desc { font-size: 12.5px; line-height: 1.35; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .ldr-txt small { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ldr-txt small.ldr-warn-text { color: var(--warn); }
-.ldr-hyper-edit { pointer-events: none; }
 .wi-warn { color: var(--warn); display: inline-grid; }
 
 /* The keyboard map. */
@@ -268,6 +266,15 @@ li.dragging > .node { background: var(--surface); box-shadow: var(--pop); }
 .ldr-row .ldr { padding-right: 40px; }
 .ldr-edit { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); color: var(--ink-3); }
 .ldr-row:hover .ldr-edit, .ldr-edit:focus-visible { color: var(--ink); }
+/* Configured Hyper card: keycap, title and controls on the first row; full chord, quick press and state wrap cleanly below without clamping. */
+.ldr-row.ldr-hyper .ldr-hyper-btn { grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 8px; padding: 10px 8px 10px 10px; }
+.ldr-hyper-name { font-size: 14.5px; font-weight: 600; line-height: 1.2; min-width: 0; }
+.ldr-hyper-end { display: inline-flex; align-items: center; gap: 2px; }
+.ldr-row.ldr-hyper .ldr-hyper-edit { position: static; transform: none; pointer-events: none; }
+.ldr-hyper-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; min-width: 0; font-size: 12px; line-height: 1.4; }
+.ldr-hyper-summary { color: var(--ink-2); overflow-wrap: anywhere; }
+.ldr-hyper-state { color: var(--ink-3); white-space: nowrap; }
+.ldr-hyper-state.warn { color: var(--warn); }
 .dlg.ldr-dlg { width: min(640px, 100%); height: auto; max-height: 100%; }
 .ldr-dlg-body { gap: 14px; }
 /* Hyper key settings rows inside Configure Hyper key. */

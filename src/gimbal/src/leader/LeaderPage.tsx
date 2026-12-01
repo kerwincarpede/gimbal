@@ -269,19 +269,21 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
                       onClick={() => setHyperOpen(true)}
                     >
                       <kbd className="kc sm">{hyperKeyCap(hyperConfig.key)}</kbd>
-                      <span className="ldr-txt">
-                        <b>Hyper key</b>
-                        <span className="ldr-desc" title={summary}>{summary}</span>
-                        <small className={attention ? "ldr-warn-text" : undefined} title={attention ?? undefined}>
-                          {attention ? "Needs attention" : "Active"}
-                        </small>
+                      <b className="ldr-hyper-name">Hyper key</b>
+                      <span className="ldr-hyper-end">
+                        {attention ? (
+                          <span className="wi-warn" title={attention} aria-hidden="true"><Icon name="warn" /></span>
+                        ) : (
+                          <span className="live" title="Hyper key is active" aria-hidden="true" />
+                        )}
+                        <span className="icon-btn ldr-edit ldr-hyper-edit" aria-hidden="true"><Icon name="edit" /></span>
                       </span>
-                      {attention ? (
-                        <span className="wi-warn" title={attention} aria-hidden="true"><Icon name="warn" /></span>
-                      ) : (
-                        <span className="live" title="Hyper key is active" aria-hidden="true" />
-                      )}
-                      <span className="icon-btn ldr-edit ldr-hyper-edit" aria-hidden="true"><Icon name="edit" /></span>
+                      <span className="ldr-hyper-meta">
+                        <span className="ldr-hyper-summary">{summary}</span>
+                        <span className={`ldr-hyper-state${attention ? " warn" : ""}`} title={attention ?? undefined}>
+                          {attention ? "Needs attention" : "Active"}
+                        </span>
+                      </span>
                     </button>
                   </div>
                 );
