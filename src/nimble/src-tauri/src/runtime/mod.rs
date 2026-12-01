@@ -397,13 +397,12 @@ pub async fn handle<R: Runtime>(
             let name = blocking(move || settings::rename_computer(&app_config, &store, &name))
                 .await?
                 .map_err(|e| e.to_string())?;
-            announce_change(
-                app,
-                &state
-                    .store()
-                    .current_revision()
-                    .map_err(|e| e.to_string())?,
-            );
+            // The new name's overrides may differ: apply them now.
+            let revision = state
+                .store()
+                .current_revision()
+                .map_err(|e| e.to_string())?;
+            settings_changed(app, Some(settings::COMPUTERS), &revision);
             Ok(Value::String(name))
         }
         RuntimeRequest::Setting { key } => Ok(state.setting(&key).unwrap_or(Value::Null)),

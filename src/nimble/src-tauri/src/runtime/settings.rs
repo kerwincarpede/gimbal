@@ -112,9 +112,19 @@ pub fn rename_computer(
     if old != name && store.read_namespace(COMPUTERS)?.is_some() {
         store.modify_namespace(COMPUTERS, |value| {
             if let Some(Value::Object(computers)) = value
-                && let Some(overrides) = computers.remove(&old)
+                && let Some(Value::Object(moved)) = computers.remove(&old)
             {
-                computers.insert(name.to_owned(), overrides);
+                // A name that already has overrides keeps them; this
+                // computer's own win where both set the same one.
+                let entry = computers
+                    .entry(name.to_owned())
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if !entry.is_object() {
+                    *entry = Value::Object(Map::new());
+                }
+                if let Some(fields) = entry.as_object_mut() {
+                    fields.extend(moved);
+                }
             }
         })?;
     }
@@ -285,6 +295,32 @@ mod tests {
         assert!(check_computers(&json!({"mac": {"keyboard": "iso", "textScale": 120}})).is_ok());
         assert!(check_computers(&json!({"mac": {"deskDisplays": 1}})).is_err());
         assert!(check_computers(&json!({"mac": 1})).is_err());
+    }
+
+    #[test]
+    fn renaming_onto_a_name_with_overrides_merges_them() {
+        let config = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let first = computer_name(config.path());
+        save_override(&store, &first, "keyboard", json!("iso")).unwrap();
+        save_override(&store, &first, "textScale", json!(110)).unwrap();
+        save_override(&store, "Work laptop", "textScale", json!(130)).unwrap();
+        save_override(
+            &store,
+            "Work laptop",
+            "deskDisplays",
+            json!({"Code": "DELL"}),
+        )
+        .unwrap();
+        rename_computer(config.path(), &store, "Work laptop").unwrap();
+        assert_eq!(own(&store, "Work laptop", "keyboard"), Some(json!("iso")));
+        assert_eq!(own(&store, "Work laptop", "textScale"), Some(json!(110)));
+        assert_eq!(
+            own(&store, "Work laptop", "deskDisplays"),
+            Some(json!({"Code": "DELL"}))
+        );
+        assert_eq!(own(&store, &first, "keyboard"), None);
     }
 
     #[test]

@@ -3,70 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::tiling::{Move, Observed, Rect, Screen, WindowId, screen_for};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
-struct Named {
-    name: String,
-    #[serde(default)]
-    display: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub(super) struct Config {
-    named: Vec<Named>,
-    pub overlay: String,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            named: (1..=7)
-                .map(|i| Named {
-                    name: i.to_string(),
-                    display: if i < 6 { "HISENSE" } else { "built-in" }.into(),
-                })
-                .collect(),
-            overlay: "OpenWhispr".into(),
-        }
-    }
-}
+pub(super) use super::desk_config::{Config, Named};
 
 impl Config {
-    /// Uses this computer's displays for the desks it names, from its
-    /// `deskDisplays` override in computers.toml (desk name to display).
-    pub fn with_displays(mut self, displays: Option<&Value>) -> Self {
-        let Some(displays) = displays.and_then(Value::as_object) else {
-            return self;
-        };
-        for desk in &mut self.named {
-            if let Some(display) = displays.get(&desk.name).and_then(Value::as_str) {
-                desk.display = display.to_owned();
-            }
-        }
-        self
-    }
-
-    pub fn parse(value: Option<&Value>) -> Result<Self, String> {
-        let Some(value) = value else {
-            return Ok(Self::default());
-        };
-        let config: Self = serde_json::from_value(value.clone())
-            .map_err(|e| format!("Invalid desk settings: {e}"))?;
-        let mut names = BTreeSet::new();
-        if config.named.is_empty()
-            || config
-                .named
-                .iter()
-                .any(|d| d.name.trim().is_empty() || !names.insert(&d.name))
-        {
-            return Err("Each desk needs a unique, non-empty name.".into());
-        }
-        Ok(config)
-    }
-
     fn index(&self, name: &str) -> Option<usize> {
         self.named.iter().position(|desk| desk.name == name)
     }
@@ -372,19 +313,6 @@ fn move_to(window: &Observed, target: &Screen, screens: &[Screen]) -> Option<Mov
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn this_computer_s_displays_win_for_the_desks_it_names() {
-        let config = Config::parse(Some(&json!({"named": [
-            {"name": "Code", "display": "HISENSE"},
-            {"name": "Notes", "display": "built-in"}
-        ]})))
-        .unwrap()
-        .with_displays(Some(&json!({"Code": "DELL"})));
-        assert_eq!(config.named[0].display, "DELL");
-        assert_eq!(config.named[1].display, "built-in");
-        assert_eq!(Config::default().with_displays(None), Config::default());
-    }
 
     fn screens() -> Vec<Screen> {
         crate::tiling::screens(&json!([
