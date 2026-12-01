@@ -2,6 +2,12 @@
 
 Keep off-screen window parking disabled. Use visible tiling and focus-only desks. As of 1 December 2026, no controlled hardware session has established that Nimble can recover every parked window.
 
+## Preflight on 1 December 2026
+
+The test-window fixture and Accessibility probe built on the disposable local branch `feature/55-disposable-ax-probe`. The Mac ran macOS 27.0.1 (26A434) with System Integrity Protection enabled. Its only online display was the internal 3456 × 2234 panel, with mirroring off. AeroSpace and JankyBorders were running.
+
+The shell had both Accessibility and Screen Recording permission. The separately bundled probe had neither. The operator was asked to grant Accessibility to the probe while leaving Screen Recording disabled. Preflight ended before any windows moved. Window identity, restored bounds and minimised state therefore remain unverified.
+
 | Configuration or event | Recovery evidence |
 | --- | --- |
 | Single display, sleep and wake | Untested |
