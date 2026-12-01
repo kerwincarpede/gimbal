@@ -26,6 +26,7 @@ export interface Trigger {
 export interface Leader {
   id: string;
   name: string;
+  description?: string;
   trigger: Trigger;
   helpMode: HelpMode;
   helpDelayMs: number;
@@ -118,6 +119,20 @@ let counter = 0;
 export function newLeaderId(): string {
   counter += 1;
   return `leader-${Date.now().toString(36)}-${counter}`;
+}
+
+/** A leader with trimmed optional description in the backend's canonical field order. */
+export function canonicalLeader(leader: Leader): Leader {
+  const description = leader.description?.trim();
+  return {
+    id: leader.id,
+    name: leader.name,
+    ...(description ? { description } : {}),
+    trigger: { key: leader.trigger.key, mode: leader.trigger.mode, holdMs: leader.trigger.holdMs },
+    helpMode: leader.helpMode,
+    helpDelayMs: leader.helpDelayMs,
+    items: leader.items,
+  };
 }
 
 /** A new leader with no key yet and an empty menu. */

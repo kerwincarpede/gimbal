@@ -7,7 +7,7 @@ import { unavailableTargets, type Permissions } from "../runtime/types";
 import { mockCommands, type CommandHandlers } from "../test/mockCommands";
 import { forgetInstalledApps } from "../workspace/apps";
 import type { Profile } from "../workspace/api";
-import { ItemSettings, LeaderSettings, LeaderSummary } from "./Inspector";
+import { ItemSettings, LeaderSettings } from "./Inspector";
 import type { Leader, LeaderStatus, MenuItem } from "./types";
 
 const main: Leader = {
@@ -83,6 +83,22 @@ describe("LeaderSettings", () => {
     );
     expect(screen.getByText("Name this leader.")).toBeInTheDocument();
     expect(screen.getByLabelText("Leader name")).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("edits and clears the optional description", () => {
+    backend();
+    const { onChange, rerender } = showLeader();
+    const description = screen.getByLabelText("Description");
+    expect(description).toHaveValue("");
+    fireEvent.change(description, { target: { value: "Daily apps and links" } });
+    expect(onChange).toHaveBeenLastCalledWith({ ...main, description: "Daily apps and links" });
+    rerender(
+      <HostContext.Provider value={{ platform: "macos", wayland: false }}>
+        <LeaderSettings leader={{ ...main, description: "Daily apps and links" }} leaders={[main, code]} status={status} saved onChange={onChange} onRemove={() => {}} />
+      </HostContext.Provider>,
+    );
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "" } });
+    expect(onChange).toHaveBeenLastCalledWith(main);
   });
 
   it("records a tapped key, then stops listening", async () => {
@@ -400,41 +416,6 @@ describe("LeaderSettings", () => {
     showLeader({ status: null }, { platform: "windows", wayland: false });
     expect(screen.getByText("Windows running as administrator may ignore keys Gimbal passes back.")).toBeInTheDocument();
     expect(screen.getByText(/Tap and Hold aren't available on this desktop\. Choose Shortcut/)).toBeInTheDocument();
-  });
-});
-
-describe("LeaderSummary", () => {
-  function showSummary(leader: Leader, saved = true) {
-    const onEdit = vi.fn();
-    render(
-      <HostContext.Provider value={{ platform: "linux", wayland: false }}>
-        <ToastProvider>
-          <LeaderSummary leader={leader} saved={saved} onEdit={onEdit} />
-        </ToastProvider>
-      </HostContext.Provider>,
-    );
-    return onEdit;
-  }
-
-  it("says how the leader opens and edits it in the dialogue", async () => {
-    const calls = backend();
-    const onEdit = showSummary({ ...main, trigger: { key: "Tab", mode: "hold", holdMs: 300 } });
-    expect(screen.getByText("Main")).toBeInTheDocument();
-    expect(screen.getByText("Hold Tab for 0.3 s")).toBeInTheDocument();
-    expect(screen.getByText("After 2.0 s")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Edit leader" }));
-    expect(onEdit).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "Try it" }));
-    await waitFor(() => expect(calls).toContainEqual({ cmd: "leader_request", payload: { request: { kind: "open", leaderId: "main" } } }));
-  });
-
-  it("can't try a leader with edits or without a key", () => {
-    backend();
-    showSummary({ ...code, trigger: { ...code.trigger, key: "" }, helpMode: "never" }, false);
-    expect(screen.getByText("No key yet")).toBeInTheDocument();
-    expect(screen.getByText("Never")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Try it" })).toBeDisabled();
-    expect(screen.getByText("Save Leader Cuts to try your changes.")).toBeInTheDocument();
   });
 });
 

@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Fader, Segmented } from "../app/controls";
-import { seconds } from "../app/format";
 import { Icon } from "../app/icons";
 import { keyLabel } from "../app/keys";
 import { useOpenSettings } from "../app/openSettings";
@@ -117,6 +116,27 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
         <label htmlFor={`${ids}-name`}>Leader name</label>
         <input id={`${ids}-name`} type="text" data-autofocus={autoFocus === "name" || undefined} value={leader.name} maxLength={30} autoComplete="off" aria-invalid={!leader.name.trim()} onChange={(e) => onChange({ ...leader, name: e.target.value })} />
         {!leader.name.trim() && <p className="msg bad">Name this leader.</p>}
+      </div>
+      <div className="field">
+        <label htmlFor={`${ids}-description`}>Description</label>
+        <input
+          id={`${ids}-description`}
+          type="text"
+          value={leader.description ?? ""}
+          maxLength={120}
+          placeholder="Optional note about what this leader is for"
+          autoComplete="off"
+          onChange={(e) => {
+            const value = e.target.value;
+            if (value) {
+              onChange({ ...leader, description: value });
+            } else {
+              const { description: _removed, ...rest } = leader;
+              void _removed;
+              onChange(rest);
+            }
+          }}
+        />
       </div>
       <div className="trig-key">
         <button
@@ -241,41 +261,6 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
           <button type="button" className="btn sm ghost danger" onClick={() => setRemoving(true)}><Icon name="trash" />Remove leader</button>
         )}
       </div>}
-    </>
-  );
-}
-
-interface SummaryProps {
-  leader: Leader;
-  /** The leader is saved as shown, so Try it opens what you see. */
-  saved: boolean;
-  onEdit: () => void;
-}
-
-/** The selected leader in the inspector: how it opens, with Edit and Try it. Its settings live in the leader dialogue. */
-export function LeaderSummary({ leader, saved, onEdit }: SummaryProps) {
-  const { platform } = useHost();
-  const toast = useToast();
-  const hints = leader.helpMode === "always" ? "Always" : leader.helpMode === "never" ? "Never" : `After ${seconds(leader.helpDelayMs)}`;
-  return (
-    <>
-      <div className="trig-key">
-        <kbd className={`kc xl${leader.trigger.key ? "" : " empty"}`} aria-hidden="true">{leader.trigger.key ? keyLabel(leader.trigger.key, platform) : "—"}</kbd>
-        <p className="trig-note"><b>{leader.name || "Unnamed"}</b></p>
-      </div>
-      <dl className="ldr-facts">
-        <dt>How it opens</dt>
-        <dd>{triggerPhrase(leader.trigger, platform)}{leader.trigger.mode === "hold" && leader.trigger.key ? ` for ${seconds(leader.trigger.holdMs)}` : ""}</dd>
-        <dt>Key hints</dt>
-        <dd>{hints}</dd>
-      </dl>
-      <div className="row">
-        <button type="button" className="btn" onClick={onEdit}><Icon name="edit" />Edit leader</button>
-        <button type="button" className="btn ink" disabled={!saved || !leader.trigger.key} title={saved ? undefined : "Save Leader Cuts to try this leader."} onClick={() => request({ kind: "open", leaderId: leader.id }).catch((e: unknown) => toast(String(e), "warn"))}>
-          Try it
-        </button>
-      </div>
-      {!saved && <p className="msg">Save Leader Cuts to try your changes.</p>}
     </>
   );
 }

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Segmented } from "../app/controls";
+import { Segmented, Switch } from "../app/controls";
 import { reducedMotion } from "../app/motion";
 import { useHost } from "../app/platform";
 import { leader as request } from "./api";
 import { MAX_ROUNDNESS, MAX_SEE_THROUGH, SPOTS, STYLES, type MenuMotion, type MenuScreen, type MenuSettings, type MenuStyle } from "./menuSettings";
+import { useAutosave } from "./useAutosave";
 import "./menuSettings.css";
 
 const MOTIONS: { value: MenuMotion; label: string; text: string }[] = [
@@ -12,9 +13,10 @@ const MOTIONS: { value: MenuMotion; label: string; text: string }[] = [
   { value: "off", label: "Off", text: "The menu appears at once." },
 ];
 
-/** Settings › Leader menu: where the menu opens and how its glass looks on this computer. */
+/** Settings › Leader menu: where the menu opens, how its glass looks and how Leader Cuts saves on this computer. */
 export default function MenuSettingsSection() {
   const { wayland } = useHost();
+  const [autosave, setAutosave] = useAutosave();
   const [settings, setSettings] = useState<MenuSettings | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   // Dragging a slider changes the settings at every step. One save is in
@@ -71,7 +73,7 @@ export default function MenuSettingsSection() {
     <>
       <div>
         <h3>Leader menu</h3>
-        <p className="sub">Where the menu opens and how it looks. These stay on this computer.</p>
+        <p className="sub">Where the menu opens, how it looks and how Leader Cuts saves. These stay on this computer.</p>
       </div>
       {settings && (
         <section className="set-group">
@@ -177,6 +179,15 @@ export default function MenuSettingsSection() {
           </div>
         </section>
       )}
+      <section className="set-group">
+        <div className="set-row">
+          <div>
+            <b>Save changes automatically</b>
+            <p>Save Leader Cuts edits on their own, or turn this off to review and save them by hand.</p>
+          </div>
+          <Switch label="Save changes automatically" checked={autosave} onChange={setAutosave} />
+        </div>
+      </section>
       {settings?.motion === "lively" && reducedMotion() && <p className="msg warn">Your system asks for less motion, so the menu moves as Calm.</p>}
       {message && <p className="msg bad" role="alert">{message}</p>}
     </>
