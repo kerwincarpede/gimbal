@@ -96,6 +96,22 @@ describe("UpdateDialog", () => {
     expect(within(box).getByText("1.0 MB")).toBeInTheDocument();
   });
 
+  it("poses the mark for each state, filling its slot as the download goes", () => {
+    const pose = (overrides: Partial<Updates>) => {
+      const { unmount } = render(<UpdateDialog updates={updatesValue(overrides)} />);
+      const mark = screen.getByRole("dialog", { name: "Updates" }).querySelector("svg.mark");
+      const result = { pose: mark?.getAttribute("class"), fill: (mark?.querySelector(".mark-fill") as SVGElement | null)?.style.getPropertyValue("--fill") ?? null };
+      unmount();
+      return result;
+    };
+    expect(pose({ state: "checking" }).pose).toContain("pose-peek");
+    expect(pose({}).pose).toContain("pose-home");
+    expect(pose({ available: AVAILABLE }).pose).toContain("pose-float");
+    expect(pose({ available: AVAILABLE, installing: { downloaded: 7_100_000, total: 28_400_000 } })).toEqual({ pose: "mark pose-swap", fill: "0.25" });
+    expect(pose({ available: AVAILABLE, installing: { downloaded: 1_000_000, total: null } })).toEqual({ pose: "mark pose-swap", fill: null });
+    expect(pose({ available: AVAILABLE, installError: "bad signature" }).pose).toBeUndefined();
+  });
+
   it("says why an install failed and tries again", () => {
     const { updates, dialog: box } = dialog({ available: AVAILABLE, installError: "The update could not be installed: bad signature" });
     expect(within(box).getByText("Couldn't update Nimble")).toBeInTheDocument();

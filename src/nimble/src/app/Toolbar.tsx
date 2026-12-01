@@ -1,5 +1,5 @@
 import { Segmented } from "./controls";
-import NimbleMark from "./NimbleMark";
+import NimbleLogo from "./NimbleLogo";
 import HyperMark from "./HyperMark";
 import { Icon } from "./icons";
 import { keyLabel, settingsShortcut } from "./keys";
@@ -19,6 +19,8 @@ interface Props {
   updates: Pick<Updates, "version" | "channel" | "available" | "installing" | "openDialog">;
   /** Opens Settings › Updates. */
   onUpdates: () => void;
+  /** Counts finished workspace runs; the mark lands again on each one. */
+  landed?: number;
 }
 
 /** The update on offer, in place of the version: Update available, or how far it has installed. */
@@ -41,7 +43,7 @@ function UpdateChip({ updates }: { updates: Props["updates"] }) {
 }
 
 /** The mark, the two places, each leader's live key, Settings, and the version and channel (or update chip). */
-export default function Toolbar({ view, onView, onLeader, onSettings, updates, onUpdates }: Props) {
+export default function Toolbar({ view, onView, onLeader, onSettings, updates, onUpdates, landed = 0 }: Props) {
   const { platform } = useHost();
   const { saved, status } = useLeaders();
   const leaders = saved?.leaders ?? [];
@@ -50,8 +52,7 @@ export default function Toolbar({ view, onView, onLeader, onSettings, updates, o
   return (
     <header className="toolbar">
       <div className="tb-left">
-        <NimbleMark size={22} />
-        <span>Nimble</span>
+        <NimbleLogo size={18} enter cue={landed} />
       </div>
       <Segmented<View>
         role="nav"
