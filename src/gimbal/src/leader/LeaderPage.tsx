@@ -238,6 +238,9 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
                         {other.trigger.mode === "hyper" && !status?.hyper?.active && (
                           <span className="ldr-desc">{status?.hyper?.error ?? "Hyper is not active on this computer. Your shortcuts are kept."}</span>
                         )}
+                        {other.trigger.mode === "hyper" && status?.error && (
+                          <span className="ldr-err" role="alert">{status.error}</span>
+                        )}
                       </span>
                       {clashing.has(other.id) ? (
                         <span className="wi-warn" title="Another leader uses the same key" aria-label="Another leader uses the same key"><Icon name="warn" /></span>

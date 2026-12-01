@@ -187,6 +187,16 @@ describe("Hyper shortcuts", () => {
     show({ host, leaderStatus: hyperStatus, config: { leaders: [hyper] } });
     expect(rowOf("Hyper shortcuts")).not.toHaveTextContent("Hyper is not active");
   });
+
+  it("shows the leader error on the Hyper shortcuts row when Hyper is the only group", () => {
+    const error = "Hyper + Q is already used by another app.";
+    show({ host, leaderStatus: { ...hyperStatus, error }, config: { leaders: [{ ...hyper, items: [slack] }] } });
+    expect(within(rowOf("Hyper shortcuts")).getByRole("alert")).toHaveTextContent(error);
+    cleanup();
+
+    show({ host, leaderStatus: hyperStatus, config: { leaders: [hyper] } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 });
 
 const map = () => screen.getByRole("group", { name: "Keys in this menu" });
