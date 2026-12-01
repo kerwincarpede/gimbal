@@ -159,11 +159,11 @@ describe("Items", () => {
     expect(onRemove).toHaveBeenCalledWith(notes);
   });
 
-  it("edits this computer's target, with the other computers collapsed, and renames the item quietly", () => {
+  it("edits this computer's target and renames the item quietly", () => {
     const onChange = vi.fn();
     render(<Harness initial={[notes, docs]} onChange={onChange} />);
     fireEvent.click(screen.getByRole("button", { name: "Edit Notes" }));
-    expect(screen.getByRole("button", { name: "Other computers: set up on Windows and Linux" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: /Other computers/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Done editing Notes" }));
 
     const toggle = screen.getByRole("button", { name: "Edit Docs" });
@@ -180,18 +180,6 @@ describe("Items", () => {
 
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Team docs" } });
     expect(onChange).toHaveBeenLastCalledWith([notes, { ...docs, label: "Team docs" }], { quiet: true });
-
-    fireEvent.click(screen.getByRole("button", { name: "Other computers…" }));
-    expect(screen.getByText("Only needed when you sync or import this configuration onto a computer running Windows or Linux.")).toBeInTheDocument();
-    expect(screen.getByLabelText("Linux")).toHaveValue("unavailable");
-    fireEvent.change(screen.getByLabelText("Windows"), { target: { value: "url" } });
-    expect(onChange).toHaveBeenLastCalledWith(
-      [notes, { ...docs, label: "Team docs", targets: { ...docs.targets, windows: { type: "url", url: "" } } }],
-      { quiet: true },
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Hide other computers" }));
-    expect(screen.queryByLabelText("Windows")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Other computers: set up on Windows" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Done editing Team docs" }));
     expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
@@ -247,7 +235,7 @@ describe("Items", () => {
     expect(screen.getByText("Code isn't installed on this PC. Nimble skips it when you launch.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Edit Code" }));
     expect(screen.getByLabelText("Windows (this computer)")).toHaveValue("app");
-    expect(screen.getByRole("button", { name: "Other computers…" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Other computers/ })).not.toBeInTheDocument();
   });
 
   it("shows a command as ready to run, with nothing to trust", () => {

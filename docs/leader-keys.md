@@ -61,14 +61,14 @@ Select an item to edit it:
 
 - **Key:** click the keycap, then press a letter, number or symbol, a function key (`F1`–`F24`), `Tab`, `Space`, `Enter`, an arrow, `Insert`, `Delete`, `Home`, `End`, `Page Up`, `Page Down` or a numpad key. A numpad digit is a different key from the same digit above the letters, and a shifted key such as `!` is different from its unshifted one.
 - **Label.**
-- **Does:** **Open app**, **Open folder**, **Open website**, **Run command**, **Launch workspace**, **Rearrange windows** or **Open menu**, with the matching fields. These are the same pickers as [workspaces](workspaces.md#what-each-thing-opens), for this computer; **Other computers…**, collapsed until you open it, sets the same key up on the other platforms for a configuration you sync or import onto them.
+- **Does:** **Open app**, **Open folder**, **Open website**, **Run command**, **Launch workspace**, **Rearrange windows** or **Open menu**, with the matching fields. These are the same pickers as [workspaces](workspaces.md#what-each-thing-opens), for this computer.
 - The item's full key path, such as `Right ⌘` `a` `t`, and **Delete**.
 
-Each action has its own target per platform, so one key can open an app on macOS and a website on Windows. A key with nothing set up here does nothing on this computer.
+Each computer sets its own target for a key, and a configuration synced or imported between computers keeps them all, so one key can open an app on macOS and a website on Windows. A key with nothing set up here does nothing on this computer.
 
 When you choose an app on this computer, its name becomes the cut’s **Label**. If you enter an app ID, Nimble uses a matching installed app’s name, or falls back to the ID or executable name. Folders use the folder name, websites use the hostname (a list of websites adds how many more follow, such as "github.com and 2 more"), and commands use the program name. A shell expression with no single clear executable keeps **Run command**. Workspace cuts use **Launch** or **Rearrange** followed by the workspace name.
 
-Edit **Label** to keep your own name, even if you later change what the cut does; clear it to go back to automatic names. Otherwise, the name follows edits you make to its target on this computer. Loading a configuration or setting up another computer’s target does not rename a cut.
+Edit **Label** to keep your own name, even if you later change what the cut does; clear it to go back to automatic names. Otherwise, the name follows edits you make to its target on this computer. Loading a configuration does not rename a cut.
 
 ### Workspace keys
 

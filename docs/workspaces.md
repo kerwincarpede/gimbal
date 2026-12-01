@@ -29,7 +29,7 @@ The inspector is where you change a workspace. Changes save as you go, and the l
   - **Ready**.
   - **Not installed on this Mac** (or this PC, or this computer): the app ID doesn't resolve here. **Choose another app** swaps it in place; Nimble skips it when you launch.
   - **Skipped here**: the item has nothing set up for this platform.
-- **Edit** shows the item's name and what it opens on this computer. **Other computers…** underneath, collapsed until you open it, sets up the same item for the other platforms. You only need it when you sync or import the configuration onto a computer running another operating system; items are set up for this computer only until you add the others.
+- **Edit** shows the item's name and what it opens on this computer.
 - **Windows:** a thumbnail of each display setup. **Update from what's open** saves where this workspace's windows are right now into the setup for your connected displays. **Adjust…** opens the arrange canvas. With no layout yet, **Capture from what's open** and **Arrange by hand…** start one.
 - **Leader Cuts:** the keys that launch or rearrange this workspace. **Add to Leader Cuts** picks a leader and menu, then a free key on a small keyboard; it suggests the first free letter of the name. Leader Cuts saves the new key on its own; if something blocks saving, the save bar says why. With [**Save changes automatically**](leader-keys.md#saving) off, the key is saved when you choose **Save** in the save bar.
 - **Activity:** the last few launches and rearranges, such as "Today 09:12 · 4 of 4 opened". Activity is kept in Nimble's app data folder on this computer, never in the configuration folder, and is never sent anywhere.
