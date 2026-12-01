@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HostContext, type Host } from "../app/platform";
 import type { View } from "../app/Toolbar";
 import type { LeaderRequest } from "../leader/api";
@@ -9,6 +9,7 @@ import type { Permissions } from "../runtime/types";
 import { mockCommands, type CommandCall } from "../test/mockCommands";
 import type { WorkspaceConfig, WorkspaceSnapshot } from "../workspace/api";
 import { WorkspacesContext, useWorkspaceStore } from "../workspace/useWorkspaces";
+import { SETUP_DISMISSED_KEY, setupDismissed } from "./dismissed";
 import FirstRun from "./FirstRun";
 
 const MAC: Host = { platform: "macos", wayland: false };
@@ -33,6 +34,8 @@ interface Options {
   saveConfig?: (request: Extract<LeaderRequest, { kind: "saveConfig" }>) => void;
   recordTrigger?: () => void;
   openPermission?: () => void;
+  /** Throws to make a permission check fail. */
+  checkPermissions?: () => void;
   loadFails?: boolean;
 }
 
@@ -63,7 +66,10 @@ function backend(options: Options = {}) {
       }
     },
     runtime_request: ({ request }) => {
-      if (request.kind === "permissions") return permissions;
+      if (request.kind === "permissions") {
+        options.checkPermissions?.();
+        return permissions;
+      }
       if (request.kind === "openPermission") {
         options.openPermission?.();
         permissions = { ...permissions, [request.which]: "allowed" };
@@ -93,7 +99,7 @@ function backend(options: Options = {}) {
   return calls;
 }
 
-function Harness({ onDone }: { onDone: (next?: View) => void }) {
+function Harness({ onDone }: { onDone: (next: View) => void }) {
   const leaders = useLeaderStore();
   const workspaces = useWorkspaceStore();
   return (
@@ -106,7 +112,7 @@ function Harness({ onDone }: { onDone: (next?: View) => void }) {
 }
 
 async function show(host: Host = MAC) {
-  const onDone = vi.fn<(next?: View) => void>();
+  const onDone = vi.fn<(next: View) => void>();
   render(
     <HostContext.Provider value={host}>
       <Harness onDone={onDone} />
@@ -116,7 +122,7 @@ async function show(host: Host = MAC) {
   return onDone;
 }
 
-const sheet = () => screen.getByRole("region", { name: "Set up Nimble" });
+const sheet = () => screen.getByRole("dialog", { name: "Set up Nimble" });
 const rail = (text: string) => screen.getByLabelText(text);
 const requests = (calls: CommandCall[], kind: string) =>
   calls.map((call) => (call.payload as { request?: { kind: string } } | undefined)?.request).filter((request) => request?.kind === kind);
@@ -128,6 +134,8 @@ function next(name: RegExp | string = "Continue") {
 }
 
 describe("FirstRun", () => {
+  beforeEach(() => localStorage.clear());
+
   it("walks through every step and saves the chosen main leader", async () => {
     const calls = backend();
     const onDone = await show();
@@ -139,8 +147,12 @@ describe("FirstRun", () => {
     expect(rail("Step 2 of 5: Permissions")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Two permissions on macOS" })).toBeInTheDocument();
     expect(screen.getByText("Allowed")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Allow…" }));
+    expect(screen.getByText("Not allowed yet")).toBeInTheDocument();
+    // Nothing is asked for until the user clicks.
+    expect(requests(calls, "openPermission")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Open System Settings for Input Monitoring" }));
     await waitFor(() => expect(screen.getAllByText("Allowed")).toHaveLength(2));
+    expect(screen.getByText(/Nimble checks again when you return\./)).toBeInTheDocument();
     expect(requests(calls, "openPermission")).toEqual([{ kind: "openPermission", which: "inputMonitoring" }]);
 
     // Back and forward again.
@@ -180,16 +192,18 @@ describe("FirstRun", () => {
     expect(savedConfigs(calls)[1].basedOn).toBe("r2");
     expect(requests(calls, "open")).toEqual([{ kind: "open", leaderId }]);
 
+    expect(setupDismissed()).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Go to workspaces" }));
     await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
     expect(savedConfigs(calls)).toHaveLength(3);
+    expect(localStorage.getItem(SETUP_DISMISSED_KEY)).toBe("1");
   });
 
   it("saves the configuration as it is when setup is skipped early, inventing no key", async () => {
     const calls = backend();
     const onDone = await show();
     next("Skip setup");
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith(undefined));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
     expect(savedConfigs(calls)).toEqual([{ kind: "saveConfig", basedOn: "r1", config: { leaders: [] } }]);
   });
 
@@ -217,7 +231,7 @@ describe("FirstRun", () => {
     next();
     await waitFor(() => expect(rail("Step 4 of 5: First workspace")).toBeInTheDocument());
     next("Skip setup");
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith(undefined));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
     const held: LeaderConfig = { leaders: [{ ...existing, trigger: { key: "Space", mode: "hold", holdMs: 300 } }] };
     expect(savedConfigs(calls).map((request) => [request.basedOn, request.config])).toEqual([
       ["r1", held],
@@ -270,7 +284,7 @@ describe("FirstRun", () => {
         if (recordFails) throw new Error("Recording is busy");
       },
     });
-    await show();
+    const onDone = await show();
     next("Get started");
     next();
     const cap = () => screen.getByRole("button", { name: /^(Main leader|Listening)/ });
@@ -285,6 +299,9 @@ describe("FirstRun", () => {
     fireEvent.keyDown(cap(), { key: "Escape", code: "Escape" });
     expect(cap()).toHaveAccessibleName("Main leader: Tap Right ⌘. Click, then press a key.");
     await waitFor(() => expect(requests(calls, "recordTrigger")).toContainEqual({ kind: "recordTrigger", enabled: false }));
+    // That Esc doesn't close setup.
+    expect(sheet()).toBeInTheDocument();
+    expect(onDone).not.toHaveBeenCalled();
 
     // A tap leader takes only Tab, Space, F1–F12 or Right ⌘.
     fireEvent.click(cap());
@@ -350,27 +367,28 @@ describe("FirstRun", () => {
   it("needs a key before it continues when nothing is suggested", async () => {
     backend({ status: { nativeInput: false, suggestions: [] } });
     await show({ platform: "windows", wayland: false });
+    expect(rail("Step 1 of 4: Welcome")).toBeInTheDocument();
     next("Get started");
-    expect(screen.getByRole("heading", { name: "Nothing to allow" })).toBeInTheDocument();
-    expect(screen.getByText(/Windows doesn't need extra permissions/)).toBeInTheDocument();
-    next();
+    expect(rail("Step 2 of 4: Main leader")).toBeInTheDocument();
     const cap = screen.getByRole("button", { name: "Main leader: No key yet. Click, then press a key." });
     expect(cap).toHaveTextContent("—");
     expect(within(sheet()).getByRole("button", { name: "Continue" })).toBeDisabled();
   });
 
-  it("explains permissions on Linux", async () => {
+  it("explains shortcut approval on Wayland", async () => {
     backend();
     await show({ platform: "linux", wayland: true });
     next("Get started");
+    expect(rail("Step 2 of 5: Shortcuts")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Approve one shortcut" })).toBeInTheDocument();
   });
 
-  it("has nothing to allow on X11", async () => {
+  it("leaves out the permissions step on X11", async () => {
     backend();
     await show({ platform: "linux", wayland: false });
     next("Get started");
-    expect(screen.getByText(/X11 doesn't need extra permissions/)).toBeInTheDocument();
+    expect(rail("Step 2 of 4: Main leader")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /permission|shortcut/i })).not.toBeInTheDocument();
   });
 
   it("shows a permission that cannot be opened", async () => {
@@ -381,7 +399,7 @@ describe("FirstRun", () => {
     });
     await show();
     next("Get started");
-    fireEvent.click(screen.getByRole("button", { name: "Allow…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open System Settings for Accessibility" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("System Settings is not available");
   });
 
@@ -398,8 +416,9 @@ describe("FirstRun", () => {
     fireEvent.click(screen.getByRole("button", { name: /From what's open now/ }));
     expect(screen.getByRole("dialog", { name: "Keep what you have open" })).toBeInTheDocument();
     expect(await screen.findByText(/Capture needs Accessibility\./)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Keep what you have open" })).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Keep what you have open" })).not.toBeInTheDocument();
+    expect(sheet()).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Start blank/ }));
     const dialog = screen.getByRole("dialog", { name: "Untitled workspace" });
@@ -411,7 +430,7 @@ describe("FirstRun", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Add website" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Create workspace" }));
 
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("dialog")).toEqual([sheet()]);
     expect(rail("Step 5 of 5: Done")).toBeInTheDocument();
     await waitFor(() => expect(requests(calls, "save")).toHaveLength(1));
     expect(requests(calls, "save")[0]).toEqual({
@@ -426,7 +445,103 @@ describe("FirstRun", () => {
     const calls = backend({ loadFails: true });
     const onDone = await show();
     next("Skip setup");
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith(undefined));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
     expect(savedConfigs(calls)).toHaveLength(0);
+  });
+
+  it("remembers that setup was skipped even when the configuration can't be saved", async () => {
+    const calls = backend({
+      saveConfig: () => {
+        throw new Error("The disk is full");
+      },
+    });
+    const onDone = await show();
+    next("Skip setup");
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
+    expect(savedConfigs(calls)).toHaveLength(1);
+    expect(setupDismissed()).toBe(true);
+  });
+
+  it("skips setup from the close button or Esc, but not from a click outside", async () => {
+    backend();
+    const onDone = await show();
+    fireEvent.click(screen.getByTestId("scrim"));
+    expect(onDone).not.toHaveBeenCalled();
+    fireEvent.keyDown(sheet(), { key: "Escape" });
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
+    expect(setupDismissed()).toBe(true);
+  });
+
+  it("keeps Skip setup on every step before Done and goes to Workspaces without creating a workspace", async () => {
+    const calls = backend();
+    const onDone = await show();
+    for (const name of ["Get started", "Continue", "Continue"]) {
+      expect(within(sheet()).getByRole("button", { name: "Skip setup" })).toBeVisible();
+      next(name);
+      await waitFor(() => expect(within(sheet()).getByRole("button", { name: "Skip setup" })).toBeInTheDocument());
+    }
+    await waitFor(() => expect(rail("Step 4 of 5: First workspace")).toBeInTheDocument());
+    expect(screen.getByText(/This is optional\./)).toBeInTheDocument();
+    next("Skip setup");
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
+    expect(requests(calls, "save")).toHaveLength(0);
+  });
+
+  it("marks steps as current, completed or upcoming, reopens completed ones and moves focus to each step", async () => {
+    backend();
+    await show();
+    expect(screen.getByText(", current step").parentElement).toHaveAttribute("aria-current", "step");
+    expect(within(sheet()).getByRole("button", { name: "Get started" })).toHaveFocus();
+    expect(screen.getByText("Step 1 of 5")).toBeInTheDocument();
+    // Upcoming steps can't be opened yet.
+    expect(within(rail("Step 1 of 5: Welcome")).queryAllByRole("button")).toHaveLength(0);
+
+    next("Get started");
+    expect(screen.getByRole("heading", { name: "Two permissions on macOS" })).toHaveFocus();
+    next();
+    expect(screen.getByRole("heading", { name: "Choose your main leader" })).toHaveFocus();
+    const steps = rail("Step 3 of 5: Main leader");
+    expect(within(steps).getAllByRole("button").map((button) => button.textContent)).toEqual(["Welcome, completed", "Permissions, completed"]);
+
+    fireEvent.click(within(steps).getByRole("button", { name: /^Welcome/ }));
+    expect(rail("Step 1 of 5: Welcome")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Welcome to Nimble" })).toHaveFocus();
+    // The step it came from wasn't finished, so it stays ahead.
+    expect(within(rail("Step 1 of 5: Welcome")).getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(within(rail("Step 1 of 5: Welcome")).getByRole("button", { name: /^Permissions/ }));
+    expect(rail("Step 2 of 5: Permissions")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Two permissions on macOS" })).toHaveFocus();
+  });
+
+  it("checks permissions again on return and says when a check fails", async () => {
+    let fail = false;
+    const calls = backend({
+      permissions: { accessibility: "needed", inputMonitoring: "needed" },
+      checkPermissions: () => {
+        if (fail) throw new Error("Couldn't read permissions");
+      },
+    });
+    await show();
+    next("Get started");
+    expect(screen.getAllByText("Not allowed yet")).toHaveLength(2);
+    expect(screen.getByText(/allow them later in Settings → Permissions/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open System Settings for Accessibility" }));
+    await waitFor(() => expect(screen.getAllByText("Not allowed yet")).toHaveLength(1));
+
+    const before = requests(calls, "permissions").length;
+    fireEvent.focus(window);
+    await waitFor(() => expect(requests(calls, "permissions")).toHaveLength(before + 1));
+
+    fail = true;
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't read permissions");
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+
+    // Permissions can wait for Settings.
+    next();
+    expect(rail("Step 3 of 5: Main leader")).toBeInTheDocument();
   });
 });

@@ -12,6 +12,7 @@ import { useUpdates } from "./app/useUpdates";
 import LeaderPage, { type LeaderFocus } from "./leader/LeaderPage";
 import SaveBar from "./leader/SaveBar";
 import { LeadersContext, useLeaderStore } from "./leader/useLeaders";
+import { setupDismissed } from "./onboarding/dismissed";
 import FirstRun from "./onboarding/FirstRun";
 import { runtime } from "./runtime/api";
 import { workspace } from "./workspace/api";
@@ -35,7 +36,8 @@ function App() {
   useEffect(() => {
     runtime({ kind: "platform" }).then((platform) => setHost((current) => ({ ...current, platform }))).catch(() => {});
     workspace({ kind: "displays" }).then((displays) => setHost((current) => ({ ...current, wayland: displays.wayland }))).catch(() => {});
-    runtime({ kind: "firstRun" }).then(setFirstRun).catch(() => {});
+    // Setup opens while there is no configuration, unless it was finished or skipped here before.
+    runtime({ kind: "firstRun" }).then((first) => setFirstRun(first && !setupDismissed())).catch(() => {});
   }, []);
 
   // ⌘ , on macOS and Ctrl , elsewhere open Settings; with +, - and 0 they change the text size.
@@ -82,20 +84,17 @@ function App() {
           <OpenSettingsContext.Provider value={openSettings}>
           <div className={`app${leaders.dirty ? " dirty" : ""}`}>
             <ToastProvider>
-              {firstRun ? (
+              <Toolbar view={view} onView={go} onLeader={(leaderId) => showLeader({ leaderId })} onSettings={() => openSettings()} updates={updates} onUpdates={() => openSettings("updates")} />
+              <main className="content">
+                <div key={view} className="view enter" style={{ "--from": `${from}px` } as CSSProperties}>
+                  {view === "workspaces" ? <WorkspacePage onShowLeader={showLeader} /> : <LeaderPage key={focusCount} focus={focus} />}
+                </div>
+              </main>
+              {firstRun && (
                 <FirstRun onDone={(next) => {
                   setFirstRun(false);
-                  if (next) go(next);
+                  go(next);
                 }} />
-              ) : (
-                <>
-                  <Toolbar view={view} onView={go} onLeader={(leaderId) => showLeader({ leaderId })} onSettings={() => openSettings()} updates={updates} onUpdates={() => openSettings("updates")} />
-                  <main className="content">
-                    <div key={view} className="view enter" style={{ "--from": `${from}px` } as CSSProperties}>
-                      {view === "workspaces" ? <WorkspacePage onShowLeader={showLeader} /> : <LeaderPage key={focusCount} focus={focus} />}
-                    </div>
-                  </main>
-                </>
               )}
               <SaveBar />
               {settings && <Settings section={settings} onSection={setSettings} onClose={() => setSettings(null)} updates={updates} textSize={textSize} />}

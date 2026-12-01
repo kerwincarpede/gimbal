@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import Dialog from "../app/Dialog";
 import NimbleMark from "../app/NimbleMark";
 import { Icon } from "../app/icons";
 import { keyLabel } from "../app/keys";
@@ -13,33 +14,50 @@ import type { PermissionName, Permissions } from "../runtime/types";
 import { workspace, type Displays } from "../workspace/api";
 import NewWorkspace, { type Start } from "../workspace/NewWorkspace";
 import { useWorkspaces } from "../workspace/useWorkspaces";
+import { dismissSetup } from "./dismissed";
+import { setupSteps, type StepId } from "./steps";
 import "./onboarding.css";
 
-const STEPS = ["Welcome", "Permissions", "Main leader", "First workspace", "Done"];
-
 interface Props {
-  /** Setup is over; go to the page given, if any. */
-  onDone: (next?: View) => void;
+  /** Setup is over, finished or skipped; go to the page given. */
+  onDone: (next: View) => void;
 }
 
-/** First-run setup: Welcome, Permissions, Main leader, First workspace, Done. Skip setup is always there. */
+/**
+ * First-run setup in a dialog over the window: Welcome, Permissions (macOS
+ * and Wayland only), Main leader, First workspace, Done. Skip setup is on
+ * every step before Done, and finishing or skipping is remembered.
+ */
 export default function FirstRun({ onDone }: Props) {
   const { platform, wayland } = useHost();
   const { config, status, save } = useLeaders();
   const { profiles, change } = useWorkspaces();
   const [displays, setDisplays] = useState<Displays | null>(null);
-  const [step, setStep] = useState(0);
+  const steps = setupSteps(platform, wayland);
+  const [step, setStep] = useState<StepId>("welcome");
+  // Steps left with Continue; only these can be opened again from the step list.
+  const [passed, setPassed] = useState<ReadonlySet<StepId>>(new Set());
+  const [direction, setDirection] = useState(1);
   const [permissions, setPermissions] = useState<Permissions | null>(null);
+  const [opened, setOpened] = useState(false);
   const [trigger, setTrigger] = useState<Trigger | null>(null);
   const [listening, setListening] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [creating, setCreating] = useState<Start | null>(null);
+  const [closing, setClosing] = useState(false);
   const cap = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const moved = useRef(false);
   const main = config?.leaders[0] ?? null;
   const chosen: Trigger = trigger ?? main?.trigger ?? suggestedTriggers(platform, !!status?.nativeInput, status?.suggestions ?? [])[0] ?? { key: "", mode: "shortcut", holdMs: DEFAULT_HOLD_MS };
+  // The Permissions step can disappear once the platform is known.
+  const current = steps.some((s) => s.id === step) ? step : "welcome";
+  const index = steps.findIndex((s) => s.id === current);
+  const at = (id: StepId) => steps.findIndex((s) => s.id === id);
 
   useEffect(() => {
     workspace({ kind: "displays" }).then(setDisplays).catch(() => {});
+    // macOS grants permissions in System Settings; check again when the user comes back.
     const check = () => runtime({ kind: "permissions" }).then(setPermissions).catch(() => {});
     void check();
     window.addEventListener("focus", check);
@@ -52,6 +70,24 @@ export default function FirstRun({ onDone }: Props) {
     return () => void request({ kind: "recordTrigger", enabled: false }).catch(() => {});
   }, [listening]);
 
+  // A new step moves focus to its heading, so a screen reader reads it next.
+  useEffect(() => {
+    if (moved.current) heading.current?.focus();
+  }, [current]);
+
+  const go = (to: StepId) => {
+    moved.current = true;
+    setDirection(at(to) >= index ? 1 : -1);
+    setMessage(null);
+    setStep(to);
+  };
+
+  const advance = (to = steps[index + 1]?.id) => {
+    if (!to) return;
+    setPassed((list) => new Set(list).add(current));
+    go(to);
+  };
+
   /** Saves the main leader with the chosen key, which also writes the configuration file. Resolves to its ID. */
   const keep = async (): Promise<string | null> => {
     if (!config) return null;
@@ -61,10 +97,14 @@ export default function FirstRun({ onDone }: Props) {
     return ok ? first.id : null;
   };
 
-  const finish = async (next?: View) => {
-    // Saving makes the configuration exist, so setup doesn't show again. A
-    // key is only kept once the user chose one; skipping invents nothing.
-    if (!(step >= 3 && (await keep())) && config) await save(config);
+  const finish = async (next: View = "workspaces") => {
+    if (closing) return;
+    setClosing(true);
+    // Remembered first, so setup stays closed even when nothing can be saved.
+    dismissSetup();
+    // Saving makes the configuration exist. A key is only kept once the user
+    // chose one; skipping invents nothing and keeps what was saved.
+    if (!(index > at("leader") && (await keep())) && config) await save(config);
     onDone(next);
   };
 
@@ -72,6 +112,8 @@ export default function FirstRun({ onDone }: Props) {
     if (!listening || event.repeat) return;
     event.preventDefault();
     if (event.code === "Escape") {
+      // Esc stops listening; it doesn't close setup.
+      event.stopPropagation();
       setListening(false);
       return;
     }
@@ -87,60 +129,84 @@ export default function FirstRun({ onDone }: Props) {
     setListening(false);
   };
 
+  const check = () => {
+    runtime({ kind: "permissions" })
+      .then((next) => {
+        setPermissions(next);
+        setMessage(null);
+      })
+      .catch((e: unknown) => setMessage(String(e)));
+  };
+
   const allow = (which: PermissionName) => {
+    setOpened(true);
     runtime({ kind: "openPermission", which })
       .then(() => runtime({ kind: "permissions" }).then(setPermissions))
       .catch((e: unknown) => setMessage(String(e)));
   };
 
-  const permRow = (which: PermissionName, title: string, text: string) => (
-    <div className="perm">
-      <div>
-        <b>{title}</b>
-        <small>{text}</small>
+  const permRow = (which: PermissionName, title: string, text: string) => {
+    const state = permissions?.[which];
+    return (
+      <div className="perm">
+        <div>
+          <b>{title}</b>
+          <small>{text}</small>
+        </div>
+        {state === "allowed" || state === "notNeeded" ? (
+          <span className="pill ok"><Icon name="check" />Allowed</span>
+        ) : (
+          <div className="perm-act">
+            {state === "needed" && <span className="pill warn">Not allowed yet</span>}
+            <button type="button" className="btn sm" aria-label={`Open System Settings for ${title}`} onClick={() => allow(which)}>Open System Settings</button>
+          </div>
+        )}
       </div>
-      {permissions?.[which] === "allowed" ? <span className="pill ok"><Icon name="check" />Allowed</span> : <button type="button" className="btn sm" onClick={() => allow(which)}>Allow…</button>}
-    </div>
-  );
+    );
+  };
 
   const phrase = triggerPhrase(chosen, platform);
+  const title = (text: string) => <h3 ref={heading} tabIndex={-1}>{text}</h3>;
   let body;
-  switch (step) {
-    case 0:
+  switch (current) {
+    case "welcome":
       body = (
         <div className="ob-card center">
-          <div className="ob-mark"><NimbleMark size={132} /></div>
-          <h2>Welcome to Nimble</h2>
+          <div className="ob-mark"><NimbleMark size={120} /></div>
+          {title("Welcome to Nimble")}
           <p>Nimble opens the apps, folders and websites for each project, puts their windows where they belong, and gives you keys to reach all of it.</p>
-          <p className="faint small">Setup takes about a minute.</p>
+          <p className="faint small">Setup takes about a minute. Every step is optional: skip it now and set things up whenever you like.</p>
         </div>
       );
       break;
-    case 1:
+    case "permissions":
       body = platform === "macos" ? (
         <div className="ob-card">
-          <h2>Two permissions on macOS</h2>
-          <p>macOS asks you to allow these in System Settings. You can also do it later in Settings.</p>
-          {permRow("accessibility", "Accessibility", "Lets Nimble move and resize windows.")}
-          {permRow("inputMonitoring", "Input Monitoring", "Lets Nimble notice when you tap or hold a leader key.")}
+          {title("Two permissions on macOS")}
+          <p>Nimble asks for these only when you click. macOS then shows its prompt and opens the right page of System Settings, where you turn Nimble on.</p>
+          {permRow("accessibility", "Accessibility", "Lets Nimble move and resize windows when a workspace opens. Without it, workspaces still open their apps, folders and websites.")}
+          {permRow("inputMonitoring", "Input Monitoring", "Lets Nimble notice when you tap or hold a leader key, such as Right ⌘ or Hold Tab. Shortcut leaders work without it.")}
+          {opened && (
+            <div className="perm-back">
+              <p className="small" role="status">Come back here once you've turned Nimble on. Nimble checks again when you return.</p>
+              <button type="button" className="btn sm" onClick={check}>Check again</button>
+            </div>
+          )}
           {message && <p className="msg bad" role="alert">{message}</p>}
-        </div>
-      ) : platform === "linux" && wayland ? (
-        <div className="ob-card">
-          <h2>Approve one shortcut</h2>
-          <p>On Wayland, your desktop asks before Nimble registers a shortcut. Approve it when the prompt appears. Tap and Hold need an X11 session.</p>
+          <p className="faint small">Not now? Continue, and allow them later in Settings → Permissions.</p>
         </div>
       ) : (
         <div className="ob-card">
-          <h2>Nothing to allow</h2>
-          <p>{platform === "windows" ? "Windows doesn't need extra permissions. Windows running as administrator can't be moved, and Nimble tells you when that happens." : "X11 doesn't need extra permissions. Tap, Hold and shortcuts all work here."}</p>
+          {title("Approve one shortcut")}
+          <p>On Wayland, your desktop asks before Nimble registers a shortcut. Approve it when the prompt appears. Tap and Hold need an X11 session.</p>
+          <p className="faint small">You can check the shortcut later in Settings → Permissions.</p>
         </div>
       );
       break;
-    case 2:
+    case "leader":
       body = (
         <div className="ob-card">
-          <h2>Choose your main leader</h2>
+          {title("Choose your main leader")}
           <p>Press it anywhere to open your main menu. Pick a key you rarely use on its own.</p>
           <div className="trig-key">
             <button
@@ -176,10 +242,10 @@ export default function FirstRun({ onDone }: Props) {
         </div>
       );
       break;
-    case 3:
+    case "workspace":
       body = (
         <div className="ob-card">
-          <h2>Make your first workspace</h2>
+          {title("Make your first workspace")}
           <p>Start from the apps you have open right now, or start blank. You can change everything later.</p>
           <div className="sugg">
             <button type="button" className="tmpl" onClick={() => setCreating("capture")}>
@@ -191,6 +257,7 @@ export default function FirstRun({ onDone }: Props) {
               <small>Pick everything yourself</small>
             </button>
           </div>
+          <p className="faint small">This is optional. Choose Not now to make one later from Workspaces.</p>
         </div>
       );
       break;
@@ -198,48 +265,78 @@ export default function FirstRun({ onDone }: Props) {
       body = (
         <div className="ob-card center">
           <div className="ob-mark"><NimbleMark size={96} /></div>
-          <h2>You're set</h2>
+          {title("You're set")}
           <p>{chosen.key ? `${chosen.mode === "shortcut" ? `Press ${phrase}` : phrase} anywhere to open your menu.` : "Add a key in Leader Cuts to open your menu from anywhere."}</p>
           {message && <p className="msg bad" role="alert">{message}</p>}
           <div className="row">
             <button type="button" className="btn" disabled={!chosen.key} onClick={() => void keep().then((id) => {
               if (id) void request({ kind: "open", leaderId: id }).catch(() => {});
             })}>Try it now</button>
-            <button type="button" className="btn signal" onClick={() => void finish("workspaces")}>Go to workspaces</button>
+            <button type="button" className="btn signal" disabled={closing} onClick={() => void finish("workspaces")}>Go to workspaces</button>
           </div>
         </div>
       );
   }
 
+  const last = current === "done";
+  const rail = (
+    <ol className="ob-steps" aria-label={`Step ${index + 1} of ${steps.length}: ${steps[index].label}`}>
+      {steps.map((s, i) => {
+        const state = s.id === current ? "current" : passed.has(s.id) ? "done" : "next";
+        const inner = (
+          <>
+            <span className="ob-dot" aria-hidden="true">{state === "done" ? <Icon name="check" /> : i + 1}</span>
+            <span className="ob-label">{s.label}</span>
+            <span className="visually-hidden">{state === "current" ? ", current step" : state === "done" ? ", completed" : ", not yet"}</span>
+          </>
+        );
+        return (
+          <li key={s.id} className={`ob-step ${state}`}>
+            {state === "done" ? (
+              <button type="button" onClick={() => go(s.id)}>{inner}</button>
+            ) : (
+              <span aria-current={state === "current" ? "step" : undefined}>{inner}</span>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+
   return (
-    <section className="sheet" aria-label="Set up Nimble">
-      <div className="ob-rail" aria-label={`Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`}>
-        {STEPS.map((label, index) => (
-          <div key={label} className={index <= step ? "on" : undefined}>
-            <span className={`tick${index <= step ? " on" : ""}`}><i /></span>
-            <span>{label}</span>
-          </div>
-        ))}
-      </div>
-      <div className="ob-body" key={step}>{body}</div>
-      <div className="ob-foot">
-        {step < 4 ? <button type="button" className="link-btn" onClick={() => void finish()}>Skip setup</button> : <span />}
-        {step > 0 && step < 4 && <button type="button" className="btn" onClick={() => setStep(step - 1)}>Back</button>}
-        {step === 3 && <button type="button" className="btn ghost" onClick={() => setStep(4)}>Not now</button>}
-        {step < 3 && (
-          <button type="button" className="btn signal" disabled={step === 2 && !chosen.key} onClick={() => {
-            if (step === 2) {
-              void keep().then((id) => {
-                if (id) setStep(3);
-              });
-              return;
-            }
-            setStep(step + 1);
-          }}>
-            {step === 0 ? "Get started" : "Continue"}
-          </button>
-        )}
-      </div>
+    <>
+      <Dialog
+        title="Set up Nimble"
+        eyebrow={`Step ${index + 1} of ${steps.length}`}
+        className="ob"
+        onClose={() => void finish()}
+        scrimCloses={false}
+        below={rail}
+        footer={
+          <>
+            {last ? <span /> : <button type="button" className="link-btn" disabled={closing} onClick={() => void finish()}>Skip setup</button>}
+            {index > 0 && !last && <button type="button" className="btn" onClick={() => go(steps[index - 1].id)}>Back</button>}
+            {current === "workspace" && <button type="button" className="btn ghost" onClick={() => advance()}>Not now</button>}
+            {index < at("workspace") && (
+              <button type="button" className="btn signal" data-autofocus={index === 0 ? true : undefined} disabled={current === "leader" && !chosen.key} onClick={() => {
+                if (current === "leader") {
+                  void keep().then((id) => {
+                    if (id) advance();
+                  });
+                  return;
+                }
+                advance();
+              }}>
+                {index === 0 ? "Get started" : "Continue"}
+              </button>
+            )}
+          </>
+        }
+      >
+        <div className="dlg-body ob-body">
+          <div key={current} className="ob-pane" style={{ "--from": `${direction * 18}px` } as CSSProperties}>{body}</div>
+        </div>
+      </Dialog>
       {creating && (
         <NewWorkspace
           profiles={profiles}
@@ -249,10 +346,10 @@ export default function FirstRun({ onDone }: Props) {
           onCreate={(profile) => {
             change((list) => [...list, profile]);
             setCreating(null);
-            setStep(4);
+            advance("done");
           }}
         />
       )}
-    </section>
+    </>
   );
 }

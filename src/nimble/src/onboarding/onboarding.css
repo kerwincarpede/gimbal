@@ -1,14 +1,23 @@
-/* First-run setup: a full-window flow with a step rail. */
-.sheet { position: absolute; inset: 0; z-index: 15; background: var(--chrome); display: flex; flex-direction: column; animation: sheetIn var(--d3) var(--ease); }
-@keyframes sheetIn { from { opacity: 0; transform: translateY(14px); } }
-.ob-rail { flex: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; padding: 16px 24px 0; }
-.ob-rail div { display: grid; gap: 6px; }
-.ob-rail span:not(.tick) { font-size: 11px; font-weight: 600; color: var(--ink-3); font-stretch: 82%; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ob-rail .tick.on i { transform: scaleX(1); }
-.ob-rail .on span:not(.tick) { color: var(--ink); }
-.ob-body { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 24px; }
-.ob-card { width: min(560px, 100%); display: grid; gap: 16px; justify-items: start; animation: viewIn var(--d3) var(--ease); }
-.ob-card h2 { margin: 0; font-size: 30px; font-weight: 600; letter-spacing: -0.03em; font-stretch: 82%; line-height: 1.1; }
+/* First-run setup: a large dialog over the window with a step list. */
+.dlg.ob { width: min(880px, 100%); height: min(700px, 100%); }
+.ob-steps { flex: none; list-style: none; margin: 0; padding: 0 20px 12px; display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.ob-step { flex: 1 1 0; min-width: 0; }
+.ob-step > button, .ob-step > span { width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-3); font-size: 12.5px; font-weight: 550; text-align: left; position: relative; transition: background var(--d2) var(--ease), color var(--d2) var(--ease); }
+.ob-step > button:hover { background: var(--fill); color: var(--ink); }
+.ob-step > *::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -13px; height: 2px; border-radius: 1px; background: var(--ink); transform: scaleX(0); transform-origin: left; transition: transform var(--d3) var(--ease); }
+.ob-step.current > *::after { transform: scaleX(1); }
+.ob-step.current > span { color: var(--ink); }
+.ob-step.done > button { color: var(--ink-2); }
+.ob-dot { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid var(--line-2); font-size: 11px; font-variant-numeric: tabular-nums; transition: background var(--d2) var(--ease), border-color var(--d2) var(--ease), color var(--d2) var(--ease); }
+.ob-dot .i { width: 12px; height: 12px; }
+.ob-step.current .ob-dot { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.ob-step.done .ob-dot { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+.ob-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ob-body { padding: 28px 32px; overflow-x: hidden; }
+.ob-pane { margin: auto 0; display: grid; justify-items: center; animation: obIn var(--d3) var(--ease); }
+@keyframes obIn { from { opacity: 0; transform: translateX(var(--from, 18px)); } }
+.ob-card { width: min(580px, 100%); display: grid; gap: 16px; justify-items: start; }
+.dlg.ob .ob-card h3 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.03em; font-stretch: 82%; line-height: 1.1; outline: none; }
 .ob-card p { margin: 0; color: var(--ink-2); font-size: 15px; max-width: 52ch; }
 .ob-card p.small, .ob-card p.msg { font-size: 13px; }
 .ob-card.center { justify-items: center; text-align: center; }
@@ -21,13 +30,20 @@
 .perm { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .perm b { display: block; }
 .perm small { color: var(--ink-2); font-size: 13px; }
+.perm-act { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
+.perm-back { width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 14px; border-radius: 10px; background: var(--fill); animation: obIn var(--d3) var(--ease); --from: 0px; }
 .sugg { display: flex; flex-wrap: wrap; gap: 8px; }
 .tmpl { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--surface); box-shadow: 0 1px 0 var(--key-edge); min-width: 150px; transition: transform var(--d1) var(--ease); }
 .tmpl:hover { transform: translateY(-1px); }
 .tmpl small { color: var(--ink-3); font-size: 12px; }
 .tmpl[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
-.ob-foot { flex: none; display: flex; gap: 8px; justify-content: flex-end; align-items: center; padding: 14px 24px; border-top: 1px solid var(--line); }
-.ob-foot .link-btn { margin-right: auto; }
+.dlg.ob .dlg-foot .link-btn { margin-right: auto; }
 @media (max-width: 760px) {
-  .ob-rail span:not(.tick) { display: none; }
+  .ob-step:not(.current) .ob-label { display: none; }
+  .ob-step:not(.current) { flex: none; }
+  .ob-body { padding: 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ob-pane, .perm-back, .ob-mark .mark, .ob-mark .mark ellipse:first-of-type { animation: none; }
+  .ob-step > button, .ob-step > span, .ob-step > *::after, .ob-dot, .tmpl { transition: none; }
 }
