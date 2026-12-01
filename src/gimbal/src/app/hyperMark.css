@@ -4,12 +4,9 @@
 .hyper-mark .hm-orchid { stop-color: color-mix(in oklch, var(--accent) 62%, var(--signal)); }
 .hyper-mark .hm-rose { stop-color: color-mix(in oklch, var(--accent) 30%, var(--signal)); }
 .hyper-mark .hm-warm { stop-color: var(--signal); }
-.hyper-mark .hm-core { stop-color: var(--on-plate); }
 .kc.hyper-keycap {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  background: linear-gradient(135deg, color-mix(in oklab, var(--accent) 14%, var(--key-top)), color-mix(in oklab, color-mix(in oklch, var(--accent), var(--signal)) 9%, var(--key-top)), color-mix(in oklab, var(--signal) 14%, var(--key-top)));
-  border-color: var(--accent-edge);
 }

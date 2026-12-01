@@ -129,13 +129,12 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
     };
   }, [adding, onFree]);
 
-  const leaderBadges = (found: Mark[] | undefined, isHyper = false) =>
-    found?.length || isHyper ? (
+  const leaderBadges = (found: Mark[] | undefined) =>
+    found?.length ? (
       <span className="kk-lds" aria-hidden="true">
         {(found ?? []).map(({ leader: other, me, text }) => (
           <span key={other.id} className={`kk-ld${me ? " me" : ""}`}>{text}</span>
         ))}
-        {isHyper && <span className="kk-ld hyper"><HyperMark size={12} />Hyper</span>}
       </span>
     ) : null;
   const leaderWords = (found: Mark[] | undefined) =>
@@ -196,7 +195,8 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
       >
         <span className="kk-l">{cap}</span>
         {slot.reserved && <span className="kk-n">{slot.reserved}</span>}
-        {leaderBadges(found, isHyper)}
+        {isHyper && <span className="kk-n hyper-label" aria-hidden="true"><HyperMark size={12} /><span>Hyper</span></span>}
+        {leaderBadges(found)}
       </button>
     );
   };

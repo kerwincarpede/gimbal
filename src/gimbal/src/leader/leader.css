@@ -149,10 +149,9 @@
 /* A key menus can't use that opens a leader, or Caps Lock as Hyper: readable, not faded. */
 .kk.trig { cursor: default; }
 .kk.trig .kk-l { color: var(--ink); font-weight: 600; white-space: nowrap; }
-.kk-ld.hyper { display: inline-flex; align-items: center; gap: 3px; background: var(--surface); color: var(--ink); border-color: var(--accent-edge); }
-.kk.hyper-trigger, .kk.hyper-leader { background: linear-gradient(135deg, color-mix(in oklab, var(--accent) 14%, var(--key-top)), color-mix(in oklab, color-mix(in oklch, var(--accent), var(--signal)) 9%, var(--key-top)), color-mix(in oklab, var(--signal) 14%, var(--key-top))); border-color: var(--accent-edge); }
+.kk-n.hyper-label { display: flex; align-items: center; gap: 3px; color: var(--ink-2); }
+.hyper-label > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .kk.hyper-trigger:not(:disabled) { cursor: pointer; }
-.kk.hyper-leader.lead { box-shadow: 0 3px 0 var(--accent-edge); }
 .kk.hyper-leader .kk-l { display: inline-flex; align-items: center; gap: 5px; }
 /* A key that opens a leader: an amber ring and a tag naming the leader, over whatever the key holds. */
 .kk.leadk { border-color: var(--signal-2); border-style: solid; outline: 2px solid var(--signal); outline-offset: 1px; opacity: 1; }

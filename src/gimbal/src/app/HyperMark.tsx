@@ -18,14 +18,8 @@ export default function HyperMark({ size = 20 }: { size?: number }) {
           <stop offset=".68" className="hm-rose" />
           <stop offset="1" className="hm-warm" />
         </linearGradient>
-        <radialGradient id={`${id}-core`} gradientUnits="userSpaceOnUse" cx="12" cy="12" r="4.5">
-          <stop offset="0" className="hm-core" stopOpacity=".6" />
-          <stop offset=".4" className="hm-core" stopOpacity=".27" />
-          <stop offset="1" className="hm-core" stopOpacity="0" />
-        </radialGradient>
       </defs>
       <path d={SPARK} fill={`url(#${id}-fill)`} />
-      <path d={SPARK} fill={`url(#${id}-core)`} />
     </svg>
   );
 }

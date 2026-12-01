@@ -303,7 +303,11 @@ describe("KeyboardMap", () => {
     rerender(<KeyboardMap leader={caps} {...props} hyper />);
     expect(within(capsKey()).getByText("Hyper")).toBeInTheDocument();
     expect(capsKey()).toHaveClass("hyper-trigger");
-    expect(within(capsKey()).getByText("Hyper").querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    const hyperLabel = within(capsKey()).getByText("Hyper").closest(".hyper-label");
+    expect(hyperLabel).toHaveClass("kk-n");
+    expect(hyperLabel?.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    expect(capsKey().querySelector(".kk-l")?.nextElementSibling).toBe(hyperLabel);
+    expect(within(capsKey()).getByText("Hyper").closest(".kk-lds")).toBeNull();
     expect(within(capsKey()).getByText("Leader")).toBeInTheDocument();
     expect(capsKey()).toHaveAccessibleName(/Hyper/);
     // Other modifiers stay faded.
@@ -314,6 +318,7 @@ describe("KeyboardMap", () => {
     const rightOpt = document.querySelector<HTMLElement>('.kk[aria-label^="Right Option"]')!;
     expect(within(rightOpt).getByText("Hyper")).toBeInTheDocument();
     expect(rightOpt).toHaveAccessibleName(/⌃⌥⌘/);
+    expect(within(rightOpt).getByText("Hyper").closest(".hyper-label")).toHaveClass("kk-n");
     expect(within(capsKey()).queryByText("Hyper")).not.toBeInTheDocument();
     expect(capsKey()).not.toHaveClass("hyper-trigger");
   });
