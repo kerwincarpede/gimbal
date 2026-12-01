@@ -1,9 +1,15 @@
 .hyper-mark { display: inline-block; flex: none; vertical-align: middle; }
+/* The spark runs from the accent to the signal colour, mixed in OKLCH so the middle passes through orchid and rose rather than grey. */
+.hyper-mark .hm-cool { stop-color: var(--accent); }
+.hyper-mark .hm-orchid { stop-color: color-mix(in oklch, var(--accent) 62%, var(--signal)); }
+.hyper-mark .hm-rose { stop-color: color-mix(in oklch, var(--accent) 30%, var(--signal)); }
+.hyper-mark .hm-warm { stop-color: var(--signal); }
+.hyper-mark .hm-core { stop-color: var(--on-plate); }
 .kc.hyper-keycap {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  background: linear-gradient(135deg, color-mix(in oklab, var(--accent) 14%, var(--key-top)), color-mix(in oklab, var(--ty-url) 12%, var(--key-top)));
+  background: linear-gradient(135deg, color-mix(in oklab, var(--accent) 14%, var(--key-top)), color-mix(in oklab, color-mix(in oklch, var(--accent), var(--signal)) 9%, var(--key-top)), color-mix(in oklab, var(--signal) 14%, var(--key-top)));
   border-color: var(--accent-edge);
 }
