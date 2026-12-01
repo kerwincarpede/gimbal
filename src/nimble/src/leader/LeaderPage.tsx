@@ -45,7 +45,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const { profiles } = useWorkspaces();
   const toast = useToast();
   const [autosave] = useAutosave();
-  const [band, setBand] = useBand();
+  const band = useBand();
   const leaders = config?.leaders ?? [];
   const [leaderId, setLeaderId] = useState<string | null>(focus?.leaderId ?? null);
   const [selected, setSelected] = useState<string[] | "root">(focus?.keys ?? "root");
@@ -284,7 +284,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const hyperLine = (count: number) => `${hyperKey ? `${hyperKey.cap} · ` : ""}${count ? `${count} shortcut${count === 1 ? "" : "s"}` : "No shortcuts yet"}`;
 
   return (
-    <div className="lc" style={{ "--band": band } as CSSProperties}>
+    <div className="lc" style={{ "--band": band.value } as CSSProperties}>
       <PanelRow panel="leaders" first={
         <aside className="lc-left" aria-label="Leaders">
           <div className="lp-head"><h1>Leader Cuts</h1></div>
@@ -396,7 +396,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
           )}
         </section>
       } />
-      {leader && <BandSplit band={band} onBand={setBand} />}
+      {leader && <BandSplit band={band} />}
       {leader && (
         <PanelRow panel="inspector" first={
           <section className="lc-tree" aria-label="Menu tree">
