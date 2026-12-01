@@ -35,6 +35,7 @@ pub struct BackgroundStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
     Open,
+    Recover,
     Quit,
 }
 
@@ -42,6 +43,7 @@ pub enum TrayCommand {
 pub fn tray_command(id: &str) -> Option<TrayCommand> {
     match id {
         "open" => Some(TrayCommand::Open),
+        "bring-all-back" => Some(TrayCommand::Recover),
         "quit" => Some(TrayCommand::Quit),
         _ => None,
     }
@@ -123,6 +125,13 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
             app,
             &[
                 &MenuItem::with_id(app, "open", "Open Nimble", true, None::<&str>)?,
+                &MenuItem::with_id(
+                    app,
+                    "bring-all-back",
+                    "Bring all windows back",
+                    cfg!(target_os = "macos"),
+                    None::<&str>,
+                )?,
                 &MenuItem::with_id(app, "quit", "Quit Nimble", true, None::<&str>)?,
             ],
         )?;
@@ -131,6 +140,19 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
             .menu(&menu)
             .on_menu_event(|app, event| match tray_command(event.id.as_ref()) {
                 Some(TrayCommand::Open) => reopen(app),
+                Some(TrayCommand::Recover) => {
+                    let app = app.clone();
+                    std::thread::spawn(move || {
+                        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                        if let Err(error) = crate::manager::recover() {
+                            app.dialog()
+                                .message(error)
+                                .title("Bring all windows back")
+                                .kind(MessageDialogKind::Error)
+                                .show(|_| {});
+                        }
+                    });
+                }
                 Some(TrayCommand::Quit) => quit(app),
                 None => {}
             });
@@ -240,6 +262,7 @@ mod tests {
     #[test]
     fn tray_items_map_to_commands() {
         assert_eq!(tray_command("open"), Some(TrayCommand::Open));
+        assert_eq!(tray_command("bring-all-back"), Some(TrayCommand::Recover));
         assert_eq!(tray_command("quit"), Some(TrayCommand::Quit));
         assert_eq!(tray_command("other"), None);
     }

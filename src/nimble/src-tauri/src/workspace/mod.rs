@@ -463,12 +463,29 @@ pub(crate) fn manager_observation(app: &AppHandle) -> crate::manager::Observatio
     let (focused, conflict) = layout::manager_apps();
     #[cfg(not(target_os = "macos"))]
     let (focused, conflict) = (None, None);
+    let displays = info
+        .displays
+        .iter()
+        .map(|display| {
+            let value = serde_json::to_value(display).unwrap_or_default();
+            #[cfg(target_os = "macos")]
+            let value = {
+                let mut value = value;
+                if let Some((index, builtin)) = display.app_kit {
+                    value["appKitScreenIndex"] = serde_json::json!(index);
+                    value["builtIn"] = serde_json::json!(builtin);
+                }
+                value
+            };
+            value
+        })
+        .collect();
     crate::manager::Observation {
         supported: cfg!(target_os = "macos"),
         permission: info.unavailable.is_none(),
         focused,
         conflict,
-        displays: serde_json::to_value(info.displays).unwrap_or_default(),
+        displays,
     }
 }
 

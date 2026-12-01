@@ -99,7 +99,7 @@ pub fn revision(bytes: Option<&[u8]>) -> String {
 }
 
 /// The namespaces features may store. A feature adds its name here.
-pub const NAMESPACES: &[&str] = &["leader", "workspace", "settings", "tiling"];
+pub const NAMESPACES: &[&str] = &["leader", "workspace", "settings", "tiling", "desks"];
 
 fn check_namespace(name: &str) -> Result<(), ConfigError> {
     if NAMESPACES.contains(&name) {
@@ -394,6 +394,26 @@ mod tests {
         assert!(!dir.path().join(LAST_GOOD_FILE).exists());
         fs::write(dir.path().join(CONFIG_FILE), b"{").unwrap();
         assert!(store.peek().is_err());
+    }
+
+    #[test]
+    fn saving_another_namespace_keeps_the_desk_configuration() {
+        let (dir, store) = store();
+        fs::write(
+            dir.path().join(CONFIG_FILE),
+            br#"{"version":1,"namespaces":{"desks":{"named":[{"name":"1"}]}}}"#,
+        )
+        .unwrap();
+        let based_on = store.load().unwrap().revision;
+        store
+            .save_namespace("leader", json!({}), &based_on)
+            .unwrap();
+        let document = store.peek().unwrap();
+        assert_eq!(
+            document.namespaces["desks"],
+            json!({"named":[{"name":"1"}]})
+        );
+        assert_eq!(document.namespaces["leader"], json!({}));
     }
 
     #[test]

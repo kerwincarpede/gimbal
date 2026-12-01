@@ -1,6 +1,8 @@
 //! Per-login placement ownership and the versioned local command interface.
 
 #[cfg(unix)]
+mod desks;
+#[cfg(unix)]
 mod endpoint;
 #[cfg(unix)]
 mod install;
@@ -36,12 +38,15 @@ struct State {
     requested: bool,
     /// Tiling holds still while ownership is kept.
     paused: bool,
-    /// The loop should return tiled windows to where they were.
-    restore: bool,
+    desks: desks::Desks,
+    desk_error: Option<String>,
+    recovery_error: Option<String>,
     tiled: usize,
     tiling_error: Option<String>,
     shortcut_error: Option<String>,
     recipes: usize,
+    #[cfg(test)]
+    recipe_starts: usize,
     revision: u64,
 }
 
@@ -71,11 +76,12 @@ impl State {
     fn snapshot(&self) -> Value {
         let env = &self.observation;
         json!({"version":1,"revision":self.revision,"host":"running",
-            "capabilities":{"management":env.supported,"tiling":env.supported,"desks":false},
+            "capabilities":{"management":env.supported,"tiling":env.supported,"desks":env.supported},
             "permission":if env.supported {Some(env.permission)} else {None},
             "enabled":self.requested,"ownership":self.ownership(),"conflict":env.conflict,
             "shortcutError":self.shortcut_error,"paused":self.paused,"tiledWindows":self.tiled,"tilingError":self.tiling_error,
-            "focusedApp":env.focused,"desks":[],"displays":env.displays})
+            "recoveryError":self.recovery_error,
+            "focusedApp":env.focused,"deskError":self.desk_error,"desks":if env.supported { self.desks.snapshot(&crate::tiling::screens(&env.displays)) } else {json!([])},"displays":env.displays})
     }
 }
 
@@ -84,42 +90,74 @@ struct Manager {
     state: Mutex<State>,
     changed: Condvar,
     observe: Mutex<Box<dyn Fn() -> Observation + Send>>,
+    read_desks: Box<dyn Fn() -> Result<desks::Config, String> + Send + Sync>,
     events: std::sync::OnceLock<std::sync::mpsc::Sender<Event>>,
     subscribers: std::sync::atomic::AtomicUsize,
+    tiler: Mutex<crate::tiling::Tiler>,
 }
 
 #[cfg(unix)]
 impl Manager {
+    #[cfg(test)]
     fn new(observe: impl Fn() -> Observation + Send + 'static) -> Self {
+        Self::with_config(observe, || Ok(desks::Config::default()))
+    }
+
+    fn with_config(
+        observe: impl Fn() -> Observation + Send + 'static,
+        read_desks: impl Fn() -> Result<desks::Config, String> + Send + Sync + 'static,
+    ) -> Self {
         let observation = observe();
         Self {
             state: Mutex::new(State {
                 observation,
                 requested: false,
                 paused: false,
-                restore: false,
+                desks: Default::default(),
+                desk_error: None,
+                recovery_error: None,
                 tiled: 0,
                 tiling_error: None,
                 shortcut_error: None,
                 recipes: 0,
+                #[cfg(test)]
+                recipe_starts: 0,
                 revision: 0,
             }),
             changed: Condvar::new(),
             observe: Mutex::new(Box::new(observe)),
+            read_desks: Box::new(read_desks),
             subscribers: Default::default(),
             events: Default::default(),
+            tiler: Mutex::new(crate::tiling::Tiler::new(crate::tiling::system_desktop())),
         }
     }
     fn refresh(&self) {
         // Serialise desktop reads so an older sample cannot overwrite a newer one.
         let observe = self.observe.lock().unwrap();
         let next = observe();
+        let config = (self.read_desks)();
         self.update(|state| {
-            if next == state.observation {
-                return false;
-            }
+            let mut changed = next != state.observation;
+            let new_topology = next.displays != state.observation.displays;
             state.observation = next;
-            true
+            match config {
+                Ok(config) => {
+                    changed |= config != state.desks.config || state.desk_error.is_some();
+                    state.desks.config = config;
+                    state.desk_error = None;
+                }
+                Err(error) => {
+                    changed |= state.desk_error.as_ref() != Some(&error);
+                    state.desk_error = Some(error);
+                }
+            }
+            if new_topology {
+                state
+                    .desks
+                    .reconcile_selection(&crate::tiling::screens(&state.observation.displays));
+            }
+            changed
         });
     }
     fn recipe(&self, active: bool) {
@@ -127,6 +165,10 @@ impl Manager {
             let idle = state.recipes == 0;
             if active {
                 state.recipes += 1;
+                #[cfg(test)]
+                {
+                    state.recipe_starts += 1;
+                }
             } else {
                 state.recipes = state.recipes.saturating_sub(1);
             }
@@ -134,45 +176,164 @@ impl Manager {
         });
     }
 
-    /// Runs one tiling tick against the latest observation. Settings are read
-    /// only while tiling or restoring.
+    fn desk_command(&self, command: &str, target: Option<&str>) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap();
+        if state.ownership() != "manager" {
+            return Err(state.ownership().into());
+        }
+        let screens = crate::tiling::screens(&state.observation.displays);
+        let mut tiler = self.tiler.lock().unwrap();
+        tiler.set_overlay(&state.desks.config.overlay);
+        let focused = tiler.sample()?;
+        let mut desks = state.desks.clone();
+        desks.prune(tiler.known_ids());
+        desks.observe(&tiler.observed, focused, &screens);
+        let switch = desks.switch(command, target, &tiler.observed, focused, &screens)?;
+        let applied = tiler
+            .place(&switch.moves, &screens)
+            .and_then(|()| switch.focus.map_or(Ok(()), |id| tiler.focus(id)));
+        if let Err(error) = applied {
+            return match tiler.undo(&switch.moves) {
+                Ok(()) => Err(error),
+                Err(undo) => Err(format!(
+                    "{error} Could not undo the transfer: {undo} Choose Bring all windows back to retry recovery."
+                )),
+            };
+        }
+        state.desks = desks;
+        state.revision += 1;
+        self.changed.notify_all();
+        Ok(())
+    }
+
+    /// Returns windows to their saved frames. `sweep` also gathers windows
+    /// stranded off every display; without it, as on quit, a session that
+    /// never placed a window has nothing to do and needs no permission.
+    fn recover(&self, sweep: bool) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap();
+        if !state.observation.supported {
+            return Err("unsupported".into());
+        }
+        // Release ownership even on a partial failure. A later tick must not
+        // tile the windows again while the person restores permission.
+        state.requested = false;
+        state.paused = false;
+        // Held with the state lock, so no tick or desk command can place a
+        // window between this check and the restore.
+        let mut tiler = self.tiler.lock().unwrap();
+        if !sweep && !tiler.has_placements() {
+            state.revision += 1;
+            self.changed.notify_all();
+            return Ok(());
+        }
+        let result = (|| {
+            if !state.observation.permission {
+                return Err("Recovery needs Accessibility permission.".to_owned());
+            }
+            if state.recipes > 0 {
+                return Err("A workspace recipe is running.".into());
+            }
+            if state.observation.conflict.is_some() {
+                return Err("Another window manager owns placement.".into());
+            }
+            let screens = crate::tiling::screens(&state.observation.displays);
+            let config = crate::tiling::TilingConfig::default();
+            tiler.set_overlay(&state.desks.config.overlay);
+            if sweep {
+                tiler.collect_stranded(&screens)?;
+            }
+            tiler.run(crate::tiling::Command::Restore, &screens, &config)?;
+            Ok(())
+        })();
+        drop(tiler);
+        if result.is_ok() {
+            state.tiled = 0;
+            state.tiling_error = None;
+        }
+        state.recovery_error = result.as_ref().err().cloned();
+        state.revision += 1;
+        self.changed.notify_all();
+        result
+    }
+
+    /// Stops placement and restores this session's frames on quit. A session
+    /// that is unsupported or never placed a window has nothing to do.
+    fn exit(&self) -> Result<(), String> {
+        {
+            let mut state = self.state.lock().unwrap();
+            if !state.observation.supported {
+                return Ok(());
+            }
+            // Released under the state lock, so no tick or desk command can
+            // place a window after this check.
+            state.requested = false;
+            state.paused = false;
+            if !self.tiler.lock().unwrap().has_placements() {
+                return Ok(());
+            }
+        }
+        // Polling stops once placement is disabled, so read today's displays
+        // and permission instead of trusting the last sample.
+        self.refresh();
+        self.recover(false)
+    }
+
+    /// Samples desk membership and tiling while this process owns placement.
+    /// Settings are read only while tiling; invalid settings keep `config`.
     fn tile(
         &self,
-        tiler: &mut crate::tiling::Tiler,
         config: &mut crate::tiling::TilingConfig,
         settings: impl FnOnce() -> Result<crate::tiling::TilingConfig, String>,
     ) {
         use crate::tiling::{Command, screens};
-        let (command, displays) = {
-            let mut state = self.state.lock().unwrap();
-            let command = if std::mem::take(&mut state.restore) {
-                Command::Restore
-            } else {
-                Command::Tick {
-                    active: state.tiling(),
-                }
-            };
-            (command, state.observation.displays.clone())
-        };
-        let mut error = None;
-        if command != (Command::Tick { active: false }) {
-            match settings() {
-                Ok(next) => *config = next,
-                Err(failure) => error = Some(failure),
-            }
-        }
-        let tiled = match tiler.run(command, &screens(&displays), config) {
-            Ok(tiled) => Some(tiled),
-            Err(failure) => {
-                error = Some(failure);
-                None
-            }
-        };
         self.update(|state| {
-            let before = (state.tiled, state.tiling_error.clone());
-            state.tiled = tiled.unwrap_or(state.tiled);
+            let mut error = None;
+            if state.tiling() {
+                match settings() {
+                    Ok(next) => *config = next,
+                    Err(failure) => error = Some(failure),
+                }
+            }
+            let screens = screens(&state.observation.displays);
+            let mut tiler = self.tiler.lock().unwrap();
+            let before = (
+                state.tiled,
+                state.tiling_error.clone(),
+                state.desks.snapshot(&screens),
+            );
+            let overlay = &state.desks.config.overlay;
+            tiler.set_overlay(overlay);
+            let config = with_overlay(config, overlay);
+            let command = Command::Tick {
+                active: state.tiling(),
+            };
+            let result = tiler.run(command, &screens, &config).and_then(|tiled| {
+                if state.ownership() == "manager" {
+                    let focus = if state.paused {
+                        tiler.sample()?
+                    } else {
+                        tiler.focused()
+                    };
+                    state.desks.prune(tiler.known_ids());
+                    state.desks.observe(&tiler.observed, focus, &screens);
+                    if !state.paused {
+                        let moves = state.desks.follow(&screens, &tiler.observed);
+                        tiler.place(&moves, &screens)?;
+                    }
+                }
+                Ok(tiled)
+            });
+            match result {
+                Ok(tiled) => state.tiled = tiled,
+                Err(e) => error = Some(e),
+            }
             state.tiling_error = error;
-            before != (state.tiled, state.tiling_error.clone())
+            before
+                != (
+                    state.tiled,
+                    state.tiling_error.clone(),
+                    state.desks.snapshot(&screens),
+                )
         });
     }
 
@@ -185,12 +346,29 @@ impl Manager {
     }
 }
 
+/// The tiling settings with the configured desk overlay always floating.
+#[cfg(unix)]
+fn with_overlay(
+    config: &crate::tiling::TilingConfig,
+    overlay: &str,
+) -> crate::tiling::TilingConfig {
+    let mut config = config.clone();
+    if !overlay.is_empty() {
+        config.float.push(crate::tiling::rules::FloatRule {
+            app_name: Some(overlay.to_owned()),
+            bundle_id: Some(overlay.to_owned()),
+        });
+    }
+    config
+}
+
 #[cfg(unix)]
 static MANAGER: std::sync::OnceLock<std::sync::Arc<Manager>> = std::sync::OnceLock::new();
 
 pub(crate) fn start(app: tauri::AppHandle) {
     #[cfg(unix)]
     std::thread::spawn(move || {
+        let config_app = app.clone();
         let settings_app = app.clone();
         let settings = move || {
             use tauri::Manager as _;
@@ -199,10 +377,16 @@ pub(crate) fn start(app: tauri::AppHandle) {
             let document = store.peek().map_err(|error| error.to_string())?;
             crate::tiling::TilingConfig::from_namespace(document.namespaces.get("tiling"))
         };
+        let read_desks = move || {
+            use tauri::Manager as _;
+            let store = config_app.state::<crate::runtime::RuntimeState>().store();
+            let doc = store.peek().map_err(|e| e.to_string())?;
+            desks::Config::parse(doc.namespaces.get("desks"))
+        };
         let observe_app = app.clone();
         let observe = move || crate::workspace::manager_observation(&observe_app);
         let manager = MANAGER
-            .get_or_init(|| std::sync::Arc::new(Manager::new(observe)))
+            .get_or_init(|| std::sync::Arc::new(Manager::with_config(observe, read_desks)))
             .clone();
         let (tx, rx) = std::sync::mpsc::channel();
         if manager.events.set(tx.clone()).is_err() {
@@ -226,9 +410,8 @@ fn run_loop(
     tx: std::sync::mpsc::Sender<Event>,
     rx: std::sync::mpsc::Receiver<Event>,
 ) {
-    use crate::tiling::{Tiler, TilingConfig, screens};
+    use crate::tiling::{TilingConfig, screens};
     use std::time::{Duration, Instant};
-    let mut tiler = Tiler::new(crate::tiling::system_desktop());
     let mut config = TilingConfig::default();
     let mut keys = shortcuts::Shortcuts::default();
     let mut tick = Instant::now();
@@ -253,7 +436,7 @@ fn run_loop(
             {
                 manager.refresh();
             }
-            manager.tile(&mut tiler, &mut config, &settings);
+            manager.tile(&mut config, &settings);
             tick = Instant::now() + Duration::from_secs(1);
         }
         let active = manager.state.lock().unwrap().tiling();
@@ -306,7 +489,12 @@ fn run_loop(
                     }
                     Ok(())
                 }
-                _ => tiler.action(action, &displays, &config),
+                _ => {
+                    let overlay = &state.desks.config.overlay;
+                    let mut tiler = manager.tiler.lock().unwrap();
+                    tiler.set_overlay(overlay);
+                    tiler.action(action, &displays, &with_overlay(&config, overlay))
+                }
             }
         })();
         report(result.as_ref().err().cloned());
@@ -340,6 +528,26 @@ pub(crate) fn reserve_recipe() -> Recipe {
     Recipe
 }
 
+/// Returns windows to their original visible frames while their AX identities are live.
+pub(crate) fn recover() -> Result<(), String> {
+    #[cfg(unix)]
+    if let Some(manager) = MANAGER.get() {
+        manager.refresh();
+        return manager.recover(true);
+    }
+    Err("Window management is unavailable in this session.".into())
+}
+
+/// Restore live session frames before releasing the manager's AX identities.
+pub(crate) fn restore_on_exit() {
+    #[cfg(unix)]
+    if let Some(manager) = MANAGER.get()
+        && let Err(error) = manager.exit()
+    {
+        eprintln!("Could not recover Nimble's windows before quitting: {error}");
+    }
+}
+
 /// Dispatches recognised CLI commands before any GUI plugins start.
 pub fn dispatch() -> Option<i32> {
     let mut args = std::env::args_os().skip(1);
@@ -354,7 +562,7 @@ pub fn dispatch() -> Option<i32> {
             return Some(2);
         }
         #[cfg(unix)]
-        let result = endpoint::client(&text);
+        let result = endpoint::client(&text, None);
         #[cfg(not(unix))]
         let result: Result<(), String> =
             Err("Window management is unsupported in this session.".into());
@@ -376,20 +584,36 @@ pub fn dispatch() -> Option<i32> {
             | "pause"
             | "resume"
             | "restore"
+            | "bring-all-back"
+            | "desk-switch"
+            | "desk-next"
+            | "desk-previous"
+            | "desk-back"
+            | "desk-send-and-follow"
+            | "desk-move-all-then-switch"
             | "install-cli"
             | "uninstall-cli"
     ) {
         return None;
     }
-    if args.next().is_some() {
-        eprintln!("nimble {command} takes no arguments");
+    let needs_target = matches!(
+        command,
+        "desk-switch" | "desk-send-and-follow" | "desk-move-all-then-switch"
+    );
+    let argument = args.next();
+    let target = argument.as_deref().and_then(|s| s.to_str());
+    if needs_target != argument.is_some()
+        || (argument.is_some() && target.is_none())
+        || args.next().is_some()
+    {
+        eprintln!("Invalid arguments for nimble {command}.");
         return Some(2);
     }
     #[cfg(unix)]
     let result = match command {
         "install-cli" => install::change(true),
         "uninstall-cli" => install::change(false),
-        _ => endpoint::client(command),
+        _ => endpoint::client(command, target),
     };
     #[cfg(not(unix))]
     let result: Result<(), String> =
@@ -482,27 +706,27 @@ mod tests {
             ..observation()
         });
         let applied = Arc::new(Mutex::new(Vec::new()));
-        let mut tiler = crate::tiling::Tiler::new(Box::new(Fake(applied.clone())));
+        *manager.tiler.lock().unwrap() = crate::tiling::Tiler::new(Box::new(Fake(applied.clone())));
         let mut config = crate::tiling::TilingConfig::default();
         let settings = || {
             crate::tiling::TilingConfig::from_namespace(Some(
                 &json!({"inner":32,"shortcuts":{"direct":{"Alt+Q":"next"}}}),
             ))
         };
-        manager.tile(&mut tiler, &mut config, settings);
+        manager.tile(&mut config, settings);
         assert!(applied.lock().unwrap().is_empty());
         manager.update(|state| {
             state.requested = true;
             true
         });
-        manager.tile(&mut tiler, &mut config, settings);
+        manager.tile(&mut config, settings);
         assert_eq!(applied.lock().unwrap().len(), 1);
         assert_eq!(snapshot(&manager)["tiledWindows"], 1);
         manager.recipe(true);
-        manager.tile(&mut tiler, &mut config, || Err("unused".into()));
+        manager.tile(&mut config, || Err("unused".into()));
         assert_eq!(snapshot(&manager)["tilingError"], Value::Null);
         manager.recipe(false);
-        manager.tile(&mut tiler, &mut config, || {
+        manager.tile(&mut config, || {
             crate::tiling::TilingConfig::from_namespace(Some(&json!({"shortcuts":{"direct":[]}})))
         });
         assert!(
@@ -513,17 +737,236 @@ mod tests {
         );
         assert_eq!(config.inner, 32);
         assert_eq!(config.shortcuts.direct["Alt+Q"], "next");
-        manager.tile(&mut tiler, &mut config, || Ok(Default::default()));
+        manager.tile(&mut config, || Ok(Default::default()));
         assert_eq!(snapshot(&manager)["tilingError"], Value::Null);
         assert!(config.shortcuts.direct.is_empty());
-        manager.update(|state| {
-            state.restore = true;
-            true
-        });
-        manager.tile(&mut tiler, &mut config, settings);
+        manager.recover(false).unwrap();
         let last = *applied.lock().unwrap().last().unwrap();
         assert_eq!((last.frame.x, last.frame.width), (5, 50));
         assert_eq!(snapshot(&manager)["tiledWindows"], 0);
+    }
+
+    #[test]
+    fn quitting_without_placements_needs_no_permission_and_stops_placement() {
+        let manager = Manager::new(|| Observation {
+            permission: false,
+            ..observation()
+        });
+        manager.update(|state| {
+            state.requested = true;
+            true
+        });
+        assert_eq!(manager.recover(false), Ok(()));
+        assert_eq!(snapshot(&manager)["ownership"], "disabled");
+        assert!(manager.recover(true).is_err());
+    }
+
+    /// Moves windows as asked, optionally reporting every frame as cached.
+    struct Settling {
+        windows: Arc<Mutex<Vec<crate::tiling::Observed>>>,
+        applied: Arc<Mutex<Vec<crate::tiling::Move>>>,
+        busy: bool,
+    }
+
+    impl crate::tiling::Desktop for Settling {
+        fn windows(&mut self) -> Result<Vec<crate::tiling::Observed>, String> {
+            Ok(self.windows.lock().unwrap().clone())
+        }
+        fn stale(&self) -> std::collections::BTreeSet<crate::tiling::WindowId> {
+            if self.busy {
+                self.windows.lock().unwrap().iter().map(|w| w.id).collect()
+            } else {
+                Default::default()
+            }
+        }
+        fn focused(&self) -> Result<crate::tiling::WindowId, String> {
+            Ok(1)
+        }
+        fn focus(&self, _: crate::tiling::WindowId) -> Result<(), String> {
+            Ok(())
+        }
+        fn apply(&mut self, moves: &[crate::tiling::Move]) {
+            self.applied.lock().unwrap().extend_from_slice(moves);
+            if self.busy {
+                return;
+            }
+            for m in moves {
+                for w in self.windows.lock().unwrap().iter_mut() {
+                    if w.id == m.id {
+                        w.frame = m.frame;
+                    }
+                }
+            }
+        }
+    }
+
+    fn editor_at(x: i32) -> Arc<Mutex<Vec<crate::tiling::Observed>>> {
+        Arc::new(Mutex::new(vec![crate::tiling::Observed {
+            id: 1,
+            bundle_id: None,
+            app_name: "Editor".into(),
+            frame: crate::tiling::Rect {
+                x,
+                y: 5,
+                width: 50,
+                height: 50,
+            },
+        }]))
+    }
+
+    fn two_displays() -> Value {
+        json!([
+            {"id":"ext","name":"HISENSE","primary":true,
+             "workArea":{"x":0,"y":0,"width":1000,"height":500}},
+            {"id":"int","name":"Retina","primary":false,"builtIn":true,
+             "workArea":{"x":1000,"y":0,"width":800,"height":500}}
+        ])
+    }
+
+    #[test]
+    fn a_send_read_back_from_a_busy_app_is_not_undone() {
+        let manager = Manager::new(|| Observation {
+            displays: two_displays(),
+            ..observation()
+        });
+        let applied = Arc::new(Mutex::new(Vec::new()));
+        *manager.tiler.lock().unwrap() = crate::tiling::Tiler::new(Box::new(Settling {
+            windows: editor_at(5),
+            applied: applied.clone(),
+            busy: true,
+        }));
+        manager.update(|state| {
+            state.requested = true;
+            true
+        });
+        manager
+            .desk_command("desk-send-and-follow", Some("7"))
+            .unwrap();
+        let applied = applied.lock().unwrap();
+        assert_eq!(applied.len(), 1, "the send must not be undone");
+        assert_eq!(applied[0].frame.x, 1005);
+    }
+
+    #[test]
+    fn quitting_restores_onto_the_displays_connected_now() {
+        let displays = Arc::new(Mutex::new(two_displays()));
+        let observed = displays.clone();
+        let manager = Manager::new(move || Observation {
+            displays: observed.lock().unwrap().clone(),
+            ..observation()
+        });
+        let applied = Arc::new(Mutex::new(Vec::new()));
+        *manager.tiler.lock().unwrap() = crate::tiling::Tiler::new(Box::new(Settling {
+            windows: editor_at(1100),
+            applied: applied.clone(),
+            busy: false,
+        }));
+        manager.update(|state| {
+            state.requested = true;
+            true
+        });
+        manager.tile(&mut Default::default(), || Ok(Default::default()));
+        manager.update(|state| {
+            state.requested = false;
+            true
+        });
+        // The built-in display goes away after polling has stopped.
+        *displays.lock().unwrap() = json!([two_displays()[0]]);
+        manager.exit().unwrap();
+        let last = *applied.lock().unwrap().last().unwrap();
+        assert_eq!((last.frame.x, last.frame.y), (0, 0));
+    }
+
+    #[test]
+    fn quitting_an_unsupported_session_is_silent() {
+        let manager = Manager::new(|| Observation {
+            supported: false,
+            ..observation()
+        });
+        assert_eq!(manager.exit(), Ok(()));
+    }
+
+    #[test]
+    fn ten_desk_switches_focus_same_app_windows_without_starting_recipes() {
+        use crate::tiling::{Desktop, Move, Observed, Rect, Tiler, WindowId};
+
+        struct SameApp {
+            focused: Arc<Mutex<WindowId>>,
+        }
+
+        impl Desktop for SameApp {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                Ok([(1, 10), (2, 120), (3, 1010)]
+                    .into_iter()
+                    .map(|(id, x)| Observed {
+                        id,
+                        bundle_id: Some("test.editor".into()),
+                        app_name: "Editor".into(),
+                        frame: Rect {
+                            x,
+                            y: 20,
+                            width: 100,
+                            height: 100,
+                        },
+                    })
+                    .collect())
+            }
+
+            fn focused(&self) -> Result<WindowId, String> {
+                Ok(*self.focused.lock().unwrap())
+            }
+
+            fn focus(&self, id: WindowId) -> Result<(), String> {
+                *self.focused.lock().unwrap() = id;
+                Ok(())
+            }
+
+            fn apply(&mut self, moves: &[Move]) {
+                assert!(
+                    moves.is_empty(),
+                    "focus-only commands must leave frames alone"
+                );
+            }
+        }
+
+        let manager = Manager::new(|| Observation {
+            displays: json!([
+                {"id":"ext","name":"HISENSE","primary":true,"appKitScreenIndex":0,
+                 "workArea":{"x":0,"y":0,"width":1000,"height":800}},
+                {"id":"int","name":"Retina","primary":false,"builtIn":true,"appKitScreenIndex":1,
+                 "workArea":{"x":1000,"y":0,"width":800,"height":500}}
+            ]),
+            ..observation()
+        });
+        let focused = Arc::new(Mutex::new(2));
+        *manager.tiler.lock().unwrap() = Tiler::new(Box::new(SameApp {
+            focused: focused.clone(),
+        }));
+        manager.update(|state| {
+            state.requested = true;
+            true
+        });
+        manager.desk_command("desk-switch", Some("7")).unwrap();
+        manager
+            .desk_command("desk-send-and-follow", Some("2"))
+            .unwrap();
+        assert_eq!(*focused.lock().unwrap(), 2);
+
+        for (desk, window) in [("1", 1), ("2", 2)].into_iter().cycle().take(10) {
+            manager.desk_command("desk-switch", Some(desk)).unwrap();
+            assert_eq!(*focused.lock().unwrap(), window);
+            let state = snapshot(&manager);
+            let active = state["desks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|entry| entry["active"] == true)
+                .map(|entry| entry["name"].as_str().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(active, [desk, "7"]);
+            assert_eq!(state["desks"][6]["appKitScreenIndex"], 1);
+        }
+        assert_eq!(manager.state.lock().unwrap().recipe_starts, 0);
     }
 
     #[test]

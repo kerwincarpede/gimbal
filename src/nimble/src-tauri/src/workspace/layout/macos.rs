@@ -186,6 +186,10 @@ fn displays_on_main() -> Result<Vec<Display>, String> {
                 name: screen.localizedName().to_string(),
                 work_area,
                 primary: index == 0,
+                app_kit: Some((
+                    index,
+                    core_graphics::display::CGDisplay::new(raw_id).is_builtin(),
+                )),
             })
         })
         .collect();

@@ -1256,6 +1256,8 @@ mod tests {
                 height: 1000,
             },
             primary: true,
+            #[cfg(target_os = "macos")]
+            app_kit: None,
         }];
         let plan = plan_layout(&laid_out, Platform::Linux, false, || {
             Ok((desktop, displays))
@@ -1388,6 +1390,8 @@ mod tests {
                 height: 1440,
             },
             primary: true,
+            #[cfg(target_os = "macos")]
+            app_kit: None,
         }];
         let window = |handle, title: &str| Window {
             handle,
@@ -1517,6 +1521,8 @@ mod tests {
                     height: 1080,
                 },
                 primary: true,
+                #[cfg(target_os = "macos")]
+                app_kit: None,
             }],
             placements: &placements,
             exact_topology: true,
