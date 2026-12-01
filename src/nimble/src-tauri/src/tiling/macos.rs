@@ -87,6 +87,15 @@ pub(super) struct AxDesktop {
 // thread; the desktop is only used by the manager loop thread.
 unsafe impl Send for AxDesktop {}
 
+/// Bound each new element before its first IPC request.
+fn set_timeout(element: &CFType) -> Result<(), String> {
+    // SAFETY: Callers pass live AX elements obtained from AX create/copy APIs.
+    let result = unsafe { AXUIElementSetMessagingTimeout(element.as_CFTypeRef(), APP_TIMEOUT) };
+    (result == 0)
+        .then_some(())
+        .ok_or_else(|| format!("Could not set Accessibility timeout ({result})."))
+}
+
 fn attribute(element: &CFType, name: &str) -> Result<Option<CFType>, i32> {
     let name = CFString::new(name);
     let mut value = ptr::null();
@@ -344,10 +353,12 @@ impl Desktop for AxDesktop {
     fn focused(&self) -> Result<WindowId, String> {
         // SAFETY: Create returns an owned system-wide Accessibility element.
         let system = unsafe { CFType::wrap_under_create_rule(AXUIElementCreateSystemWide()) };
+        set_timeout(&system)?;
         let app = attribute(&system, "AXFocusedApplication")
             .ok()
             .flatten()
             .ok_or("No focused application.")?;
+        set_timeout(&app)?;
         let window = attribute(&app, "AXFocusedWindow")
             .ok()
             .flatten()
@@ -386,21 +397,35 @@ impl Desktop for AxDesktop {
             .then_some(())
             .ok_or_else(|| "The app refused to focus this window.".into())
     }
+    fn live_frame(&self, id: WindowId) -> Result<Rect, String> {
+        let known = self
+            .known
+            .iter()
+            .find(|k| k.id == id)
+            .ok_or("Window closed.")?;
+        let visible = autoreleasepool(|_| {
+            objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(known.pid)
+                .is_some_and(|app| !app.isHidden() && !app.isTerminated())
+        });
+        if !visible {
+            return Err("Window is no longer visible.".into());
+        }
+        eligible(&known.element)
+            .ok()
+            .flatten()
+            .ok_or("Could not confirm the window's current frame.".into())
+    }
     fn close(&self, id: WindowId) -> Result<(), String> {
         let known = self
             .known
             .iter()
             .find(|k| k.id == id)
             .ok_or("Window closed.")?;
-        // Recheck the window because a slow app may have supplied cached observations.
-        eligible(&known.element)
-            .ok()
-            .flatten()
-            .ok_or("Window is no longer eligible.")?;
         let button = attribute(&known.element, "AXCloseButton")
             .ok()
             .flatten()
             .ok_or("Window has no close button.")?;
+        set_timeout(&button)?;
         // SAFETY: The close button and action are live for the call.
         let result = unsafe {
             AXUIElementPerformAction(

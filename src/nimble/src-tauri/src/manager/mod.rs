@@ -139,9 +139,10 @@ impl Manager {
     fn tile(
         &self,
         tiler: &mut crate::tiling::Tiler,
+        config: &mut crate::tiling::TilingConfig,
         settings: impl FnOnce() -> Result<crate::tiling::TilingConfig, String>,
     ) {
-        use crate::tiling::{Command, TilingConfig, screens};
+        use crate::tiling::{Command, screens};
         let (command, displays) = {
             let mut state = self.state.lock().unwrap();
             let command = if std::mem::take(&mut state.restore) {
@@ -153,15 +154,14 @@ impl Manager {
             };
             (command, state.observation.displays.clone())
         };
-        let (config, mut error) = if command == (Command::Tick { active: false }) {
-            (TilingConfig::default(), None)
-        } else {
+        let mut error = None;
+        if command != (Command::Tick { active: false }) {
             match settings() {
-                Ok(config) => (config, None),
-                Err(error) => (TilingConfig::default(), Some(error)),
+                Ok(next) => *config = next,
+                Err(failure) => error = Some(failure),
             }
-        };
-        let tiled = match tiler.run(command, &screens(&displays), &config) {
+        }
+        let tiled = match tiler.run(command, &screens(&displays), config) {
             Ok(tiled) => Some(tiled),
             Err(failure) => {
                 error = Some(failure);
@@ -253,11 +253,7 @@ fn run_loop(
             {
                 manager.refresh();
             }
-            manager.tile(&mut tiler, || {
-                let latest = settings()?;
-                config = latest.clone();
-                Ok(latest)
-            });
+            manager.tile(&mut tiler, &mut config, &settings);
             tick = Instant::now() + Duration::from_secs(1);
         }
         let active = manager.state.lock().unwrap().tiling();
@@ -487,32 +483,44 @@ mod tests {
         });
         let applied = Arc::new(Mutex::new(Vec::new()));
         let mut tiler = crate::tiling::Tiler::new(Box::new(Fake(applied.clone())));
-        let settings = || Ok(crate::tiling::TilingConfig::default());
-        manager.tile(&mut tiler, settings);
+        let mut config = crate::tiling::TilingConfig::default();
+        let settings = || {
+            crate::tiling::TilingConfig::from_namespace(Some(
+                &json!({"inner":32,"shortcuts":{"direct":{"Alt+Q":"next"}}}),
+            ))
+        };
+        manager.tile(&mut tiler, &mut config, settings);
         assert!(applied.lock().unwrap().is_empty());
         manager.update(|state| {
             state.requested = true;
             true
         });
-        manager.tile(&mut tiler, settings);
+        manager.tile(&mut tiler, &mut config, settings);
         assert_eq!(applied.lock().unwrap().len(), 1);
         assert_eq!(snapshot(&manager)["tiledWindows"], 1);
         manager.recipe(true);
-        manager.tile(&mut tiler, || Err("unused".into()));
+        manager.tile(&mut tiler, &mut config, || Err("unused".into()));
         assert_eq!(snapshot(&manager)["tilingError"], Value::Null);
         manager.recipe(false);
-        manager.tile(&mut tiler, || {
-            Err("The tiling settings are not valid".into())
+        manager.tile(&mut tiler, &mut config, || {
+            crate::tiling::TilingConfig::from_namespace(Some(&json!({"shortcuts":{"direct":[]}})))
         });
-        assert_eq!(
-            snapshot(&manager)["tilingError"],
-            "The tiling settings are not valid"
+        assert!(
+            snapshot(&manager)["tilingError"]
+                .as_str()
+                .unwrap()
+                .contains("tiling settings")
         );
+        assert_eq!(config.inner, 32);
+        assert_eq!(config.shortcuts.direct["Alt+Q"], "next");
+        manager.tile(&mut tiler, &mut config, || Ok(Default::default()));
+        assert_eq!(snapshot(&manager)["tilingError"], Value::Null);
+        assert!(config.shortcuts.direct.is_empty());
         manager.update(|state| {
             state.restore = true;
             true
         });
-        manager.tile(&mut tiler, settings);
+        manager.tile(&mut tiler, &mut config, settings);
         let last = *applied.lock().unwrap().last().unwrap();
         assert_eq!((last.frame.x, last.frame.width), (5, 50));
         assert_eq!(snapshot(&manager)["tiledWindows"], 0);

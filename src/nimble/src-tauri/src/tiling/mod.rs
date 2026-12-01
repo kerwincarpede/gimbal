@@ -325,6 +325,10 @@ pub trait Desktop: Send {
     fn focused(&self) -> Result<WindowId, String> {
         Err("No eligible focused window.".into())
     }
+    /// Read the live eligible frame without using a previous observation.
+    fn live_frame(&self, _: WindowId) -> Result<Rect, String> {
+        Err("Window frame is unavailable.".into())
+    }
     fn focus(&self, _: WindowId) -> Result<(), String> {
         Err("Focus is unavailable.".into())
     }
@@ -390,7 +394,7 @@ impl Tiler {
         screens: &[Screen],
         config: &TilingConfig,
     ) -> Result<(), String> {
-        use actions::Action::*;
+        use actions::Action::{CloseOthers, Float, Fullscreen};
         if screens.is_empty() {
             return Err("No displays available.".into());
         }
@@ -398,6 +402,47 @@ impl Tiler {
         let id = self.desktop.focused()?;
         if !observed.iter().any(|window| window.id == id) {
             return Err("Focus an eligible visible window first.".into());
+        }
+        if action == CloseOthers {
+            // A drag changes the physical display before the next settled tiling tick.
+            // Closing must never reflow a window first or rely on its saved display.
+            if self
+                .engine
+                .windows
+                .get(&id)
+                .is_none_or(|w| w.display.is_none())
+            {
+                return Err("Focus a tiled window first.".into());
+            }
+            let focused = self.desktop.live_frame(id)?.centre();
+            let area = screens
+                .iter()
+                .map(|s| s.work_area)
+                .find(|r| r.contains(focused.0, focused.1))
+                .ok_or("Focused window is outside the connected displays.")?;
+            for candidate in &observed {
+                if candidate.id == id
+                    || self
+                        .engine
+                        .windows
+                        .get(&candidate.id)
+                        .is_none_or(|w| w.display.is_none())
+                {
+                    continue;
+                }
+                if self.desktop.focused()? != id {
+                    return Err("Focus changed while closing windows.".into());
+                }
+                let (x, y) = self.desktop.live_frame(id)?.centre();
+                if !area.contains(x, y) {
+                    return Err("Focused window changed display.".into());
+                }
+                let (x, y) = self.desktop.live_frame(candidate.id)?.centre();
+                if area.contains(x, y) {
+                    self.desktop.close(candidate.id)?;
+                }
+            }
+            return Ok(());
         }
         let moves = self.engine.step(screens, &observed, config);
         self.desktop.apply(&moves);
@@ -409,7 +454,27 @@ impl Tiler {
                     self.engine.fullscreen.remove(&display);
                 }
                 if let Some(frame) = self.engine.originals.get(&id) {
-                    self.desktop.apply(&[Move { id, frame: *frame }]);
+                    let (x, y) = frame.centre();
+                    let screen = screens
+                        .iter()
+                        .find(|s| s.work_area.contains(x, y))
+                        .or_else(|| screens.iter().find(|s| s.id == display))
+                        .unwrap_or(&screens[0]);
+                    let area = screen.work_area;
+                    if area.width > 0 && area.height > 0 {
+                        let width = frame.width.min(area.width);
+                        let height = frame.height.min(area.height);
+                        let reachable = Rect {
+                            x: frame.x.clamp(area.x, area.x + (area.width - width)),
+                            y: frame.y.clamp(area.y, area.y + (area.height - height)),
+                            width,
+                            height,
+                        };
+                        self.desktop.apply(&[Move {
+                            id,
+                            frame: reachable,
+                        }]);
+                    }
                 }
             }
         } else {
@@ -420,12 +485,6 @@ impl Tiler {
                 .get_mut(&display)
                 .ok_or("No layout on this display.")?;
             match action {
-                CloseOthers => {
-                    for other in tree.windows().into_iter().filter(|other| *other != id) {
-                        self.desktop.close(other)?;
-                    }
-                    return Ok(());
-                }
                 Fullscreen => {
                     if self.engine.fullscreen.remove(&display) != Some(id) {
                         self.engine.fullscreen.insert(display.clone(), id);
@@ -954,6 +1013,15 @@ mod tests {
             fn focused(&self) -> Result<WindowId, String> {
                 Ok(self.focused)
             }
+            fn live_frame(&self, id: WindowId) -> Result<Rect, String> {
+                self.windows
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|w| w.id == id)
+                    .map(|w| w.frame)
+                    .ok_or("Frame unavailable.".into())
+            }
             fn close(&self, id: WindowId) -> Result<(), String> {
                 self.closed.lock().unwrap().push(id);
                 Ok(())
@@ -993,6 +1061,34 @@ mod tests {
             .action(Action::CloseOthers, &screens, &config)
             .unwrap();
         assert_eq!(*closed.lock().unwrap(), vec![2]);
+        closed.lock().unwrap().clear();
+        // The candidate moves before the manager has observed its new display.
+        windows.lock().unwrap()[1].frame = rect(1200, 30, 200, 150);
+        tiler
+            .action(Action::CloseOthers, &screens, &config)
+            .unwrap();
+        assert!(closed.lock().unwrap().is_empty());
+        // The focused window moves too; the old tree still lists it on A.
+        windows.lock().unwrap()[0].frame = rect(1300, 30, 200, 150);
+        tiler
+            .action(Action::CloseOthers, &screens, &config)
+            .unwrap();
+        assert_eq!(*closed.lock().unwrap(), vec![2, 3]);
+
+        // Disconnect the display containing the focused window's original frame.
+        tiler
+            .run(Command::Tick { active: true }, &screens[1..], &config)
+            .unwrap();
+        tiler.action(Action::Float, &screens[1..], &config).unwrap();
+        assert!(
+            screens[1]
+                .work_area
+                .contains(frame().centre().0, frame().centre().1)
+        );
+        assert_eq!(
+            (frame().width, frame().height),
+            (initial.width, initial.height)
+        );
     }
     #[test]
     fn screens_parse_from_the_manager_observation() {

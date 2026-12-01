@@ -73,7 +73,7 @@ Tiling reads the `tiling` namespace of `nimble.json` on every tick without rewri
 | `displays` | Per-display `inner` and `outer` sides. A rule with `id` matches the display UUID that `nimble snapshot` reports; otherwise `name` matches the display name, ignoring case. An `id` match wins. Sides a rule leaves out keep `outer`. | None |
 | `float` | Apps whose windows are never tiled, by exact `bundleId` or by `appName`, ignoring case. | None |
 
-The visible area excludes the menu bar and Dock. Outer gaps on one axis never take more than half of it, so large overrides shrink in proportion on a small display. Invalid settings are reported in `tilingError` and the defaults are used.
+The visible area excludes the menu bar and Dock. Outer gaps on one axis never take more than half of it, so large overrides shrink in proportion on a small display. If Nimble cannot read the tiling settings, it reports the error in `tilingError`. Tiling, commands and shortcuts keep using the last readable settings until the file is fixed. On first start they use the defaults.
 
 Version 1 emits newline-delimited JSON. Each record includes the host state, a revision, capabilities, permission, requested state and current ownership. The snapshot includes `paused`, the number of `tiledWindows`, any `tilingError`, the focused bundle ID on macOS, display IDs and work areas where available, and an empty desk list. `capabilities.tiling` is true on macOS. A null value means the information is unavailable. Nimble samples the desktop once per second. Revisions increase within one process lifetime. Slow subscribers can skip intermediate revisions because every message carries the full state. On disconnect, reconnect and replace your state with the first snapshot, even if its revision is lower.
 
@@ -116,7 +116,7 @@ Every shortcut value is also a CLI command. In a Leader Key shell action, use th
 | Shrink or grow the focused tile by 50 points along its split | `resize shrink`, `resize grow` |
 | Balance sizes or flatten the display's groups | `balance`, `flatten` |
 | Switch the focused group between tiles and accordion | `toggle-layout` |
-| Float the window at its original frame or tile it again | `toggle-float` |
+| Float the window at its original frame, fitted to a connected display, or tile it again | `toggle-float` |
 | Fill the display's work area or return to the tile | `toggle-fullscreen` |
 | Press the close buttons of all other tiled windows on this display | `close-others` |
 | Reread settings and register the direct keys | `reload` |
