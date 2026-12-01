@@ -751,7 +751,8 @@ fn save_config<R: Runtime>(
     if leaders_changed(&revision, based_on) {
         return Err(runtime::config::ConfigError::Conflict { on_disk: revision }.to_string());
     }
-    let include_shift = hyper::status(app).include_shift;
+    let hyper_status = hyper::status(app);
+    let include_shift = hyper_status.include_shift;
     let triggers = config.bindings(include_shift);
     let (old, old_error, was_recording) = {
         let mut bindings = lock(&state.bindings);
@@ -760,16 +761,7 @@ fn save_config<R: Runtime>(
             bindings.error.as_deref(),
             include_shift,
         );
-        for trigger in &triggers {
-            if !old.iter().any(|previous| {
-                previous.path == trigger.path
-                    && previous.key == trigger.key
-                    && previous.mode == trigger.mode
-            }) && let Some(problem) = hyper::trigger_problem(&state, trigger)
-            {
-                return Err(problem);
-            }
-        }
+        hyper::validate_trigger_changes(&state, hyper_status.supported, &old, &triggers)?;
         let was_recording = bindings.recording.take().is_some();
         (old, old_error, was_recording)
     };

@@ -661,7 +661,7 @@ impl Keyboard {
 
     fn hyper_modifiers(&self, include_shift: bool) -> Result<Vec<u8>> {
         let keys = self.connection.query_keymap()?.reply()?.keys;
-        let down = |key| keys[usize::from(key / 8)] & (1 << (key % 8)) != 0;
+        let down = |key: u8| keys[usize::from(key / 8)] & (1_u8 << (key % 8)) != 0;
         let mut modifiers = Vec::new();
         for alternatives in &X11_HYPER_MODIFIERS[..if include_shift { 4 } else { 3 }] {
             let mapped: Vec<_> = alternatives

@@ -54,16 +54,7 @@ pub(super) fn start(driver: Driver) {
 }
 
 fn run(driver: &Driver) -> windows::core::Result<()> {
-    HOOK.with_borrow_mut(|slot| {
-        *slot = Some(Hook {
-            driver: driver.clone(),
-            gate: InputGate::default(),
-            hyper: Hyper::default(),
-            generation: 0,
-            deferred: None,
-            altgr_control_swallowed: false,
-        })
-    });
+    HOOK.with_borrow_mut(|slot| *slot = Some(Hook::new(driver.clone())));
     // SAFETY: This module owns the installing thread and its message loop.
     // The callback only accesses the state stored on that thread.
     unsafe {
@@ -355,13 +346,10 @@ impl Hyper {
         releases
     }
 
-    fn sent(&mut self, event: KBDLLHOOKSTRUCT, down: bool, delivered: bool) {
+    fn track_chord(&mut self, event: KBDLLHOOKSTRUCT) {
         let key = encoded(event);
-        let tracked = self.chords.iter().position(|press| encoded(*press) == key);
-        if down && delivered && tracked.is_none() {
+        if !self.chords.iter().any(|press| encoded(*press) == key) {
             self.chords.push(event);
-        } else if !down && let Some(index) = tracked {
-            self.chords.remove(index);
         }
     }
 }
@@ -392,6 +380,17 @@ enum Output {
 }
 
 impl Hook {
+    fn new(driver: Driver) -> Self {
+        Self {
+            driver,
+            gate: InputGate::default(),
+            hyper: Hyper::default(),
+            generation: 0,
+            deferred: None,
+            altgr_control_swallowed: false,
+        }
+    }
+
     fn sync(&mut self) -> (u64, Vec<KBDLLHOOKSTRUCT>) {
         let (version, generation) = {
             let rules = super::lock(&self.driver.input.rules);
@@ -427,11 +426,11 @@ impl Hook {
         (version, releases)
     }
 
-    fn altgr_control(&mut self, down: bool) -> bool {
+    fn altgr_control(&mut self, down: bool, is_down: impl Fn(u32) -> bool) -> bool {
         if !down {
             return std::mem::take(&mut self.altgr_control_swallowed);
         }
-        if !self.altgr_control_swallowed && !key_is_down(u32::from(VK_RMENU.0)) {
+        if !self.altgr_control_swallowed && !is_down(u32::from(VK_RMENU.0)) {
             let rules = super::lock(&self.driver.input.rules);
             self.altgr_control_swallowed = rules
                 .hyper
@@ -443,7 +442,8 @@ impl Hook {
         self.altgr_control_swallowed
     }
 
-    fn event(&mut self, event: KBDLLHOOKSTRUCT, down: bool) -> Output {
+    fn event(&mut self, event: KBDLLHOOKSTRUCT, is_down: impl Fn(u32) -> bool) -> Output {
+        let down = !event.flags.contains(LLKHF_UP);
         let key = encoded(event);
         if self.hyper.swallowed.contains(&key) {
             if !down {
@@ -451,10 +451,13 @@ impl Hook {
             }
             return Output::Consume(Vec::new());
         }
+        if !down {
+            self.hyper.chords.retain(|press| encoded(*press) != key);
+        }
         if let Some(config) = self.driver.hyper_config() {
             let hyper_vk = hyper_key(config.key);
             let source = self.hyper.source == Some(key)
-                || (down && event.vkCode == u32::from(hyper_vk.0) && !key_is_down(key));
+                || (down && event.vkCode == u32::from(hyper_vk.0) && !is_down(key));
             if source || self.hyper.source.is_some() {
                 let (response, generation) = self.driver.hyper_event(
                     &mut self.hyper.gate,
@@ -492,12 +495,12 @@ impl Hook {
                         return Output::Consume(replay);
                     }
                     HyperResponse::Chord { include_shift, .. }
-                        if !MODIFIER_PAIRS.iter().any(|&(left, right)| {
-                            [left, right]
-                                .into_iter()
-                                .any(|key| u32::from(key.0) == event.vkCode)
-                        }) && (down
-                            || self.hyper.chords.iter().any(|press| encoded(*press) == key)) =>
+                        if down
+                            && !MODIFIER_PAIRS.iter().any(|&(left, right)| {
+                                [left, right]
+                                    .into_iter()
+                                    .any(|key| u32::from(key.0) == event.vkCode)
+                            }) =>
                     {
                         return Output::Chord {
                             include_shift,
@@ -505,19 +508,16 @@ impl Hook {
                         };
                     }
                     HyperResponse::Chord { .. } => {
-                        // Physical modifiers keep their normal state. An up
-                        // edge without a Hyper press also passes unchanged.
+                        // Release the chord through the physical up edge.
+                        // A modifier-only replay can open Office or Start.
                         return Output::Native(Decision::Pass, None);
                     }
                     HyperResponse::Pass => {}
                 }
             }
         }
-        if !down {
-            self.hyper.sent(event, false, false);
-        }
         if down {
-            self.gate.reconcile_down(key_is_down);
+            self.gate.reconcile_down(is_down);
         }
         let text = (down && (self.gate.pending.is_some() || self.gate.holding.is_some()))
             .then(|| typed(event))
@@ -554,17 +554,18 @@ unsafe extern "system" fn callback(action: i32, message: WPARAM, details: LPARAM
         if event.dwExtraInfo != REPLAY_TAG && event.scanCode == ALTGR_CONTROL_SCAN {
             // Capture the companion edge with Right Alt so it cannot prevent
             // the native gate from recognising Right Alt on its own.
-            if HOOK
-                .with_borrow_mut(|slot| slot.as_mut().is_some_and(|hook| hook.altgr_control(down)))
-            {
+            if HOOK.with_borrow_mut(|slot| {
+                slot.as_mut()
+                    .is_some_and(|hook| hook.altgr_control(down, key_is_down))
+            }) {
                 return LRESULT(1);
             }
         } else if !event.flags.contains(LLKHF_INJECTED) && event.dwExtraInfo != REPLAY_TAG {
             let (_, releases) =
                 HOOK.with_borrow_mut(|slot| slot.as_mut().map(Hook::sync).unwrap_or_default());
             release_chords(&releases);
-            let output =
-                HOOK.with_borrow_mut(|slot| slot.as_mut().map(|hook| hook.event(event, down)));
+            let output = HOOK
+                .with_borrow_mut(|slot| slot.as_mut().map(|hook| hook.event(event, key_is_down)));
             match output {
                 Some(Output::Consume(replay)) => {
                     send(&replay);
@@ -577,13 +578,12 @@ unsafe extern "system" fn callback(action: i32, message: WPARAM, details: LPARAM
                     let modifiers = modifier_keys(include_shift, |key| {
                         key != u32::from(source.0) && key_is_down(key)
                     });
-                    let delivered = send_chord(event, &modifiers);
-                    HOOK.with_borrow_mut(|slot| {
-                        if let Some(hook) = slot.as_mut() {
-                            hook.hyper.sent(event, down, delivered);
-                        }
-                    });
-                    if delivered {
+                    if send_chord(event, &modifiers) {
+                        HOOK.with_borrow_mut(|slot| {
+                            if let Some(hook) = slot.as_mut() {
+                                hook.hyper.track_chord(event);
+                            }
+                        });
                         return LRESULT(1);
                     }
                 }
@@ -606,6 +606,211 @@ unsafe extern "system" fn callback(action: i32, message: WPARAM, details: LPARAM
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::leader::hyper::QuickPress;
+    use crate::leader::input::{HyperRuntime, NativeInput};
+    use crate::leader::model::{LeaderTrigger, TriggerMode};
+    use std::sync::{Arc, mpsc};
+
+    fn test_hook(
+        hyper: Option<HyperRuntime>,
+        triggers: &[LeaderTrigger],
+    ) -> (Hook, mpsc::Receiver<Vec<String>>) {
+        let input = NativeInput::default();
+        input.configure(triggers);
+        input.set_hyper(hyper);
+        let (send, receive) = mpsc::channel();
+        let mut hook = Hook::new(Driver {
+            input,
+            activate: Arc::new(move |path, _| {
+                let _ = send.send(path);
+            }),
+            choose: Arc::new(|_, _, _| {}),
+            notify: Arc::new(|| {}),
+        });
+        hook.sync();
+        (hook, receive)
+    }
+
+    fn hyper_config(key: HyperKey, quick_press: QuickPress) -> Option<HyperRuntime> {
+        Some(HyperRuntime {
+            key,
+            quick_press,
+            include_shift: true,
+            secure_input: false,
+        })
+    }
+
+    fn key_press(key: VIRTUAL_KEY, scan_code: u32) -> KBDLLHOOKSTRUCT {
+        KBDLLHOOKSTRUCT {
+            vkCode: u32::from(key.0),
+            scanCode: scan_code,
+            ..KBDLLHOOKSTRUCT::default()
+        }
+    }
+
+    fn key_release(mut event: KBDLLHOOKSTRUCT) -> KBDLLHOOKSTRUCT {
+        event.flags |= LLKHF_UP;
+        event
+    }
+
+    fn tap_trigger(path: &str, key: &str) -> LeaderTrigger {
+        LeaderTrigger {
+            path: vec![path.into()],
+            key: key.into(),
+            mode: TriggerMode::Tap,
+            hold_ms: 0,
+        }
+    }
+
+    fn assert_swallowed(output: Output) {
+        assert!(matches!(output, Output::Consume(replay) if replay.is_empty()));
+    }
+
+    #[test]
+    fn hook_captures_a_new_hyper_press_and_consumes_its_repeats() {
+        let (mut hook, _) = test_hook(hyper_config(HyperKey::CapsLock, QuickPress::None), &[]);
+        let caps = key_press(VK_CAPITAL, 0x3a);
+        assert!(matches!(
+            hook.event(caps, |_| true),
+            Output::Native(Decision::Pass, None)
+        ));
+        assert_eq!(hook.hyper.source, None);
+        assert!(matches!(
+            hook.event(key_release(caps), |_| false),
+            Output::Native(Decision::Pass, None)
+        ));
+
+        assert_swallowed(hook.event(caps, |_| false));
+        assert_eq!(hook.hyper.source, Some(encoded(caps)));
+        let pressed_at = hook.hyper.gate.pressed_at;
+        assert!(pressed_at.is_some());
+        assert_swallowed(hook.event(caps, |_| true));
+        assert_eq!(hook.hyper.gate.pressed_at, pressed_at);
+        assert_swallowed(hook.event(key_release(caps), |_| false));
+        assert_eq!(hook.hyper.source, None);
+    }
+
+    #[test]
+    fn hook_replays_the_quick_press_key_and_leaves_the_caps_lock_leader_closed() {
+        for (quick_press, replay_key) in [
+            (QuickPress::Escape, VK_ESCAPE),
+            (QuickPress::CapsLock, VK_CAPITAL),
+        ] {
+            let (mut hook, activated) = test_hook(
+                hyper_config(HyperKey::CapsLock, quick_press),
+                &[tap_trigger("caps", "CapsLock")],
+            );
+            let caps = key_press(VK_CAPITAL, 0x3a);
+            assert_swallowed(hook.event(caps, |_| false));
+            let Output::Consume(replay) = hook.event(key_release(caps), |_| false) else {
+                panic!("a Hyper tap should consume the physical release");
+            };
+            assert_eq!(replay.len(), 2);
+            for (event, flags) in replay
+                .iter()
+                .zip([KEYBD_EVENT_FLAGS::default(), KEYEVENTF_KEYUP])
+            {
+                assert_eq!(event.r#type, INPUT_KEYBOARD);
+                // SAFETY: These INPUTs are tagged as keyboard events.
+                let key = unsafe { event.Anonymous.ki };
+                assert_eq!(key.wVk, replay_key);
+                assert_eq!(key.dwFlags, flags);
+                assert_eq!(key.dwExtraInfo, REPLAY_TAG);
+            }
+            assert_eq!(activated.try_recv(), Err(mpsc::TryRecvError::Empty));
+        }
+    }
+
+    #[test]
+    fn hook_opens_a_caps_lock_tap_leader_on_solo_hyper_release() {
+        let (mut hook, activated) = test_hook(
+            hyper_config(HyperKey::CapsLock, QuickPress::None),
+            &[tap_trigger("caps", "CapsLock")],
+        );
+        let caps = key_press(VK_CAPITAL, 0x3a);
+        assert_swallowed(hook.event(caps, |_| false));
+        assert_eq!(activated.try_recv(), Err(mpsc::TryRecvError::Empty));
+        assert_swallowed(hook.event(key_release(caps), |_| false));
+        assert_eq!(activated.try_recv().unwrap(), ["caps".to_string()]);
+    }
+
+    #[test]
+    fn hook_passes_the_chord_release_without_hyper_modifiers() {
+        let (mut hook, activated) = test_hook(
+            hyper_config(HyperKey::CapsLock, QuickPress::None),
+            &[tap_trigger("caps", "CapsLock")],
+        );
+        let caps = key_press(VK_CAPITAL, 0x3a);
+        let chord = key_press(VIRTUAL_KEY(0x4b), 0x25);
+        assert_swallowed(hook.event(caps, |_| false));
+        assert!(matches!(
+            hook.event(chord, |_| false),
+            Output::Chord {
+                include_shift: true,
+                source: VK_CAPITAL
+            }
+        ));
+        hook.hyper.track_chord(chord);
+        assert!(matches!(
+            hook.event(key_release(chord), |_| false),
+            Output::Native(Decision::Pass, None)
+        ));
+        assert!(hook.hyper.chords.is_empty());
+        assert_swallowed(hook.event(key_release(caps), |_| false));
+        assert_eq!(activated.try_recv(), Err(mpsc::TryRecvError::Empty));
+    }
+
+    #[test]
+    fn hook_swallows_cancelled_keys_until_their_physical_releases() {
+        let (mut hook, activated) =
+            test_hook(hyper_config(HyperKey::CapsLock, QuickPress::Escape), &[]);
+        let caps = key_press(VK_CAPITAL, 0x3a);
+        let chord = key_press(VIRTUAL_KEY(0x4b), 0x25);
+        assert_swallowed(hook.event(caps, |_| false));
+        assert!(matches!(hook.event(chord, |_| false), Output::Chord { .. }));
+        hook.hyper.track_chord(chord);
+        hook.driver.input.set_hyper(None);
+        let (_, releases) = hook.sync();
+        assert_eq!(
+            releases.into_iter().map(encoded).collect::<Vec<_>>(),
+            [encoded(chord)]
+        );
+
+        assert_swallowed(hook.event(chord, |_| true));
+        assert_swallowed(hook.event(key_release(caps), |_| false));
+        assert_swallowed(hook.event(key_release(chord), |_| false));
+        assert!(hook.hyper.swallowed.is_empty());
+        assert_eq!(activated.try_recv(), Err(mpsc::TryRecvError::Empty));
+        assert!(matches!(
+            hook.event(chord, |_| false),
+            Output::Native(Decision::Pass, None)
+        ));
+    }
+
+    #[test]
+    fn altgr_companion_tracks_the_right_alt_capture_through_release() {
+        let right_alt = || {
+            let mut press = key_press(VK_RMENU, 0x38);
+            press.flags |= LLKHF_EXTENDED;
+            press
+        };
+        let (mut hyper, _) = test_hook(hyper_config(HyperKey::RightOption, QuickPress::None), &[]);
+        assert!(!hyper.altgr_control(true, |key| key == u32::from(VK_RMENU.0)));
+        assert!(hyper.altgr_control(true, |_| false));
+        assert_swallowed(hyper.event(right_alt(), |_| false));
+        assert!(hyper.altgr_control(true, |_| true));
+        hyper.driver.input.set_hyper(None);
+        hyper.sync();
+        assert!(hyper.altgr_control(false, |_| false));
+        assert_swallowed(hyper.event(key_release(right_alt()), |_| false));
+        assert!(!hyper.altgr_control(true, |_| false));
+
+        let (mut leader, _) = test_hook(None, &[tap_trigger("alt", "AltRight")]);
+        assert!(leader.altgr_control(true, |_| false));
+        assert!(leader.altgr_control(false, |_| false));
+        leader.driver.input.pause(true);
+        assert!(!leader.altgr_control(true, |_| false));
+    }
 
     #[test]
     fn key_table_covers_all_non_macos_native_keys() {
@@ -693,9 +898,9 @@ mod tests {
             source: Some(u32::from(VK_CAPITAL.0)),
             ..Hyper::default()
         };
-        hyper.sent(first, true, true);
-        hyper.sent(first, true, true);
-        hyper.sent(second, true, true);
+        hyper.track_chord(first);
+        hyper.track_chord(first);
+        hyper.track_chord(second);
         let releases = hyper.cancel();
         assert_eq!(
             releases.iter().copied().map(encoded).collect::<Vec<_>>(),
