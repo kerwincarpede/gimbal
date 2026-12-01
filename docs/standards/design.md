@@ -33,7 +33,7 @@ The logo is the mark beside the wordmark **nimble**: lowercase Instrument Sans a
 
 ### App icon
 
-The app icon is the mark on a rounded accent tile, white windows and an amber stray tile: `src-tauri/icons/source/app-icon.svg`. Sizes of 44 px and under come from `app-icon-small.svg`, which leaves out the slot and window buttons. The docs site uses the same tile for its logo and favicon. See the [icon README](../../src/nimble/src-tauri/icons/source/README.md) to regenerate.
+The app icon is the mark on a rounded accent tile, white windows and an amber stray tile: `src-tauri/icons/source/app-icon.svg`. Sizes of 44 px and under come from `app-icon-small.svg`, which leaves out the slot and window buttons. The docs site uses the same tile for its logo and favicon. On macOS the menu bar shows the small mark alone, without the tile, in outline to match the system's menu bar icons (the stray tile stays filled), as a black template image that the menu bar tints to match its other icons: `tray-icon.svg`. Windows and Linux show the app icon in the tray. See the [icon README](../../src/nimble/src-tauri/icons/source/README.md) to regenerate.
 
 ## Colour
 

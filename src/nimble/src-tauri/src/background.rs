@@ -39,6 +39,25 @@ pub enum TrayCommand {
     Quit,
 }
 
+/// The menu bar icon on macOS: the small mark in black outline, which the menu bar
+/// tints as a template image. Drawn from `icons/source/tray-icon.svg` at
+/// 44 px, which macOS shows at 22 pt: one pixel per Retina pixel.
+pub const MENU_BAR_ICON: &[u8] = include_bytes!("../icons/tray-icon.png");
+
+/// Gives the tray its icon: on macOS the template mark, so it matches the
+/// other menu bar icons; elsewhere the app icon.
+fn with_tray_icon<R: Runtime>(app: &AppHandle<R>, tray: TrayIconBuilder<R>) -> TrayIconBuilder<R> {
+    if cfg!(target_os = "macos")
+        && let Ok(icon) = tauri::image::Image::from_bytes(MENU_BAR_ICON)
+    {
+        return tray.icon_templated(icon);
+    }
+    match app.default_window_icon() {
+        Some(icon) => tray.icon(icon.clone()),
+        None => tray,
+    }
+}
+
 /// The tray item with `id`, if it is one of Nimble's.
 pub fn tray_command(id: &str) -> Option<TrayCommand> {
     match id {
@@ -156,9 +175,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
                 Some(TrayCommand::Quit) => quit(app),
                 None => {}
             });
-        if let Some(icon) = app.default_window_icon() {
-            tray = tray.icon(icon.clone());
-        }
+        tray = with_tray_icon(app, tray);
         tray.build(app)?;
         Ok(())
     })()
@@ -258,6 +275,12 @@ pub fn set_start_at_login<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_bar_icon_decodes() {
+        let icon = tauri::image::Image::from_bytes(MENU_BAR_ICON).expect("a PNG");
+        assert_eq!((icon.width(), icon.height()), (44, 44));
+    }
 
     #[test]
     fn tray_items_map_to_commands() {

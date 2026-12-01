@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -11 132 132" width="44" height="44">
+  <title>Nimble</title>
+  <!-- The macOS menu bar icon: the small mark in outline, on a 120 grid as in src/app/NimbleMark.tsx.
+       Each outline sits inside its shape's edge, so the mark keeps its size. macOS draws it as a
+       template image, tinted to match the menu bar. -->
+  <g fill="none" stroke="#000000" stroke-width="7.5">
+    <!-- The main window -->
+    <rect x="17.75" y="19.75" width="34.5" height="80.5" rx="7.25"/>
+    <!-- A second window, settled -->
+    <rect x="67.75" y="67.75" width="34.5" height="32.5" rx="7.25" stroke-opacity="0.5"/>
+    <!-- The stray tile, filled and tilted just above its slot -->
+    <rect x="67.75" y="19.75" width="34.5" height="32.5" rx="7.25" fill="#000000" transform="translate(6 -7) rotate(-13 85 36)"/>
+  </g>
+</svg>
