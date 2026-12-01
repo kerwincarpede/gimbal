@@ -13,15 +13,18 @@ interface Props {
   /** Rows between the head and the body, such as step tabs. */
   below?: ReactNode;
   top?: boolean;
+  /** Whether a click outside closes it. Defaults to true. */
+  scrimCloses?: boolean;
 }
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
  * A modal over a scrim. It traps focus, closes with Esc, the close button or
- * a click outside, and gives focus back to where it was.
+ * a click outside (unless `scrimCloses` is false), and gives focus back to
+ * where it was.
  */
-export default function Dialog({ title, eyebrow, onClose, children, footer, className = "", below, top }: Props) {
+export default function Dialog({ title, eyebrow, onClose, children, footer, className = "", below, top, scrimCloses = true }: Props) {
   const panel = useRef<HTMLDivElement>(null);
   // Each dialog's own, since one can open over another.
   const titleId = useId();
@@ -59,7 +62,9 @@ export default function Dialog({ title, eyebrow, onClose, children, footer, clas
 
   return (
     <div className={`dlg-layer${top ? " top" : ""}`} onKeyDown={onKeyDown}>
-      <div className="dlg-scrim" data-testid="scrim" onClick={() => close.current()} />
+      <div className="dlg-scrim" data-testid="scrim" onClick={() => {
+        if (scrimCloses) close.current();
+      }} />
       <div ref={panel} className={`dlg ${className}`.trim()} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
         <header className="dlg-head">
           <div>

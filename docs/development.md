@@ -40,7 +40,7 @@ npm run tauri dev
 
 This starts Vite on port 1420 and opens the Nimble window. Frontend changes reload at once; Rust changes rebuild and restart the app.
 
-The window opens on first-run setup while the configuration folder has no `nimble.json` (the runtime `firstRun` request), then shows **Workspaces** and **Leader Cuts**, with **Settings** in a dialog. To try first-run setup without touching your own configuration on Linux, point `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at empty folders for that run. The frontend tests fake the backend with `mockCommands`, so no test needs the Rust side running.
+The window shows **Workspaces** and **Leader Cuts**, with **Settings** in a dialog. While the configuration folder has no `nimble.json` (the runtime `firstRun` request), the welcome dialog opens over Workspaces. Finishing or skipping it is remembered in the webview's local storage (`nimble.setupDismissed`), apart from the configuration, so it stays closed at the next launch even when nothing was saved. Windows and X11 have no permissions step. To try first-run setup without touching your own configuration on Linux, point `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at empty folders for that run; they also give the webview fresh storage. The frontend tests fake the backend with `mockCommands`, so no test needs the Rust side running.
 
 ### Fake updates
 

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { UpdateInfo } from "./app/updates";
 import App from "./App";
 import type { LeaderRequest } from "./leader/api";
@@ -27,6 +27,8 @@ interface Backend {
   update?: string | null;
   leaders?: LeaderConfig;
   textScale?: number;
+  /** Makes every leader save fail. */
+  saveFails?: boolean;
 }
 
 function offer(version: string): UpdateInfo {
@@ -34,7 +36,7 @@ function offer(version: string): UpdateInfo {
 }
 
 /** A whole backend: an empty set of workspaces and the given leaders. */
-function backend({ platform = "linux", firstRun = false, update = null, leaders = { leaders: [MAIN, DEV] }, textScale = 110 }: Backend = {}): CommandCall[] {
+function backend({ platform = "linux", firstRun = false, update = null, leaders = { leaders: [MAIN, DEV] }, textScale = 110, saveFails = false }: Backend = {}): CommandCall[] {
   let revision = 1;
   let scale = textScale;
   return mockCommands({
@@ -85,6 +87,7 @@ function backend({ platform = "linux", firstRun = false, update = null, leaders 
         case "status":
           return { error: null, suggestions: [], nativeInput: true, portal: { state: "notUsed" } };
         case "saveConfig":
+          if (saveFails) throw new Error("The disk is full");
           revision += 1;
           return { revision: `r${revision}` };
         case "recordTrigger":
@@ -113,6 +116,8 @@ async function ready(shortcut: string) {
 }
 
 describe("App", () => {
+  beforeEach(() => localStorage.clear());
+
   it("opens on Workspaces and moves between the two places", async () => {
     backend();
     render(<App />);
@@ -185,29 +190,56 @@ describe("App", () => {
     expect(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("heading", { name: "Updates" })).toBeInTheDocument();
   });
 
-  it("shows first-run setup instead of the pages, and Skip setup saves the leaders and finishes", async () => {
+  it("shows first-run setup over Workspaces, and Skip setup saves the leaders and is remembered", async () => {
     const calls = backend({ firstRun: true });
-    render(<App />);
-    expect(await screen.findByRole("heading", { name: "Welcome to Nimble" })).toBeInTheDocument();
-    expect(screen.queryByRole("navigation", { name: "Sections" })).not.toBeInTheDocument();
+    const { unmount } = render(<App />);
+    const setup = await screen.findByRole("dialog", { name: "Set up Nimble" });
+    expect(within(setup).getByRole("heading", { name: "Welcome to Nimble" })).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Sections" })).toBeInTheDocument();
     await waitFor(() => expect(leaderRequests(calls, "load")).toHaveLength(1));
     await waitFor(() => expect(leaderRequests(calls, "status")).toHaveLength(1));
-    fireEvent.click(screen.getByRole("button", { name: "Skip setup" }));
-    expect(await screen.findByRole("navigation", { name: "Sections" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Welcome to Nimble" })).not.toBeInTheDocument();
+    fireEvent.click(within(setup).getByRole("button", { name: "Skip setup" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Set up Nimble" })).not.toBeInTheDocument());
+    expect(screen.getByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
+    expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
     expect(leaderRequests(calls, "saveConfig").length).toBeGreaterThan(0);
+
+    // The next launch doesn't open setup again, even while the backend still reports a first run.
+    unmount();
+    backend({ firstRun: true });
+    render(<App />);
+    await ready("Ctrl ,");
+    expect(await screen.findByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Set up Nimble" })).not.toBeInTheDocument();
+  });
+
+  it("remembers skipping setup when the configuration can't be saved", async () => {
+    backend({ firstRun: true, saveFails: true });
+    const { unmount } = render(<App />);
+    const setup = await screen.findByRole("dialog", { name: "Set up Nimble" });
+    await ready("Ctrl ,");
+    fireEvent.click(within(setup).getByRole("button", { name: "Skip setup" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Set up Nimble" })).not.toBeInTheDocument());
+
+    unmount();
+    backend({ firstRun: true, saveFails: true });
+    render(<App />);
+    await ready("Ctrl ,");
+    expect(screen.queryByRole("dialog", { name: "Set up Nimble" })).not.toBeInTheDocument();
   });
 
   it("goes to the page first-run setup ends on", async () => {
     backend({ firstRun: true });
     render(<App />);
+    await ready("Ctrl ,");
     fireEvent.click(await screen.findByRole("button", { name: "Get started" }));
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    // X11 has nothing to allow, so the leader comes next.
     expect(await screen.findByRole("heading", { name: "Choose your main leader" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
     fireEvent.click(await screen.findByRole("button", { name: "Go to workspaces" }));
-    expect(await screen.findByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Set up Nimble" })).not.toBeInTheDocument());
+    expect(screen.getByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
     expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
   });
 
