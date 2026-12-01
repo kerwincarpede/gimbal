@@ -18,9 +18,44 @@ Put the PATH line in your shell profile if needed. The link follows app upgrades
 | `nimble pause` | Keeps ownership but stops moving windows. |
 | `nimble resume` | Tiles again, putting every window back into its tile. |
 | `nimble restore` | Returns each tiled window to where it was before Nimble first tiled it, then releases ownership. |
+| `nimble desk-switch NAME` | Focuses the last eligible window on a named desk. Empty desks can be selected. |
+| `nimble desk-next`, `nimble desk-previous` | Steps through the configured order and wraps at either end. |
+| `nimble desk-back` | Returns to the previous focused desk. Repeat to alternate between two desks. |
+| `nimble desk-send-and-follow NAME` | Sends the focused window to a desk and follows it. |
+| `nimble desk-move-all-then-switch NAME` | Sends the current desk’s eligible windows together and switches to their destination. |
+| `nimble bring-all-back` | Restores session frames, brings stranded eligible windows onto a connected display and releases ownership. |
 | `nimble disable` | Releases ownership and ends a pause. Windows stay where they are. |
 
 Management starts disabled. Workspace activations and layout restores temporarily take precedence. While another detected tiler runs, Nimble yields ownership. Linux hosts expose inspection and report unsupported management. Windows returns an unsupported-session error for CLI commands.
+
+## Persistent desks on macOS
+
+Run `nimble enable` and then `nimble desk-switch 2`. A desk stays in the list when empty. Switching to it leaves the current windows visible. New windows join the active desk on their display. Clicking a member window makes its desk current. Each display keeps its own active desk when you switch on another display. Switching desks runs no workspace recipe.
+
+Desks 1–5 prefer HISENSE. Desks 6 and 7 prefer the built-in display. Each falls back to the primary display when its preferred display is absent. Sending a window across displays keeps it inside the destination work area. OpenWhispr floats and follows the current desk across displays without taking focus. `nimble pause` suspends automatic placement while you use the desk commands.
+
+To name desks or change their order, monitor or overlay app, set the `desks` namespace in `nimble.json`:
+
+```json
+{
+  "version": 1,
+  "namespaces": {
+    "desks": {
+      "named": [
+        { "name": "Code", "display": "HISENSE" },
+        { "name": "Notes", "display": "built-in" }
+      ],
+      "overlay": "OpenWhispr"
+    }
+  }
+}
+```
+
+Use a display UUID from `nimble snapshot`, a display name, or `built-in`. Omit `display` to prefer the primary display. The overlay matches an app name or bundle ID. Set it to an empty string to turn following off. Invalid desk settings leave the last valid list in use and appear in `deskError`.
+
+Choose **Bring all windows back** from the menu bar or run `nimble bring-all-back` to restore the frames Nimble recorded for this session. An original frame whose centre is outside every connected work area goes onto the primary display. If Accessibility access was revoked, recovery reports the problem and keeps the frames for another attempt. Restore access in **System Settings → Privacy & Security → Accessibility** and run the command again.
+
+Nimble also attempts to restore its placements on a normal quit. After a forced quit, the next session reads the configured desks and assigns live eligible windows from their current displays when you enable management. It never reuses window identities from a previous process. You can run **Bring all windows back** after a restart to bring eligible windows whose centres lie outside all connected work areas back into view. Desk switching uses focus only. The [recovery experiment](desk-recovery.md) describes the limits of off-screen parking.
 
 ## Tiling on macOS
 
@@ -75,7 +110,7 @@ Tiling reads the `tiling` namespace of `nimble.json` on every tick without rewri
 
 The visible area excludes the menu bar and Dock. Outer gaps on one axis never take more than half of it, so large overrides shrink in proportion on a small display. If Nimble cannot read the tiling settings, it reports the error in `tilingError`. Tiling, commands and shortcuts keep using the last readable settings until the file is fixed. On first start they use the defaults.
 
-Version 1 emits newline-delimited JSON. Each record includes the host state, a revision, capabilities, permission, requested state and current ownership. The snapshot includes `paused`, the number of `tiledWindows`, any `tilingError`, the focused bundle ID on macOS, display IDs and work areas where available, and an empty desk list. `capabilities.tiling` is true on macOS. A null value means the information is unavailable. Nimble samples the desktop once per second. Revisions increase within one process lifetime. Slow subscribers can skip intermediate revisions because every message carries the full state. On disconnect, reconnect and replace your state with the first snapshot, even if its revision is lower.
+Version 1 emits newline-delimited JSON. Each record includes the host state, a revision, capabilities, permission, requested state and current ownership. The snapshot includes `paused`, the number of `tiledWindows`, any `tilingError`, the focused bundle ID on macOS, display IDs and work areas where available, and the configured desks on macOS. Each desk includes its name, resolved `displayId`, zero-based `appKitScreenIndex`, active and focused flags, and the session ID of its last focused window. A missing display produces null display and index values. Display topology changes refresh subscribers. A failed recovery is reported in `recoveryError`. `capabilities.tiling` is true on macOS. A null value means the information is unavailable. Nimble samples the desktop once per second. Revisions increase within one process lifetime. Slow subscribers can skip intermediate revisions because every message carries the full state. On disconnect, reconnect and replace your state with the first snapshot, even if its revision is lower.
 
 A stopped host, refused request or lost subscription produces a non-zero exit status. Start the desktop app to establish a new session. The Unix endpoint lives in a private directory at `~/.nimble-ipc/v1.sock`. A client sends a single newline-terminated request such as `{"version":1,"command":"snapshot"}`.
 

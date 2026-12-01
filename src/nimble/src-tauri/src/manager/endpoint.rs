@@ -89,6 +89,7 @@ pub(super) fn host(manager: Arc<Manager>) -> io::Result<()> {
 struct Request {
     version: u64,
     command: String,
+    target: Option<String>,
 }
 
 fn write_json(output: &mut impl Write, value: &Value) -> io::Result<()> {
@@ -125,6 +126,18 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
         Subscription(&manager.subscribers)
     });
     manager.refresh();
+    let action = match req.command.as_str() {
+        "restore" | "bring-all-back" => Some(manager.recover(req.command == "bring-all-back")),
+        "desk-switch"
+        | "desk-next"
+        | "desk-previous"
+        | "desk-back"
+        | "desk-send-and-follow"
+        | "desk-move-all-then-switch" => {
+            Some(manager.desk_command(&req.command, req.target.as_deref()))
+        }
+        _ => None,
+    };
     let mut state = manager.state.lock().unwrap();
     if let Some(action) = crate::tiling::actions::Action::parse(&req.command) {
         drop(state);
@@ -142,6 +155,14 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
         if let Err(e) = result {
             reply["error"] = json!(e);
         }
+        return write_json(&mut stream, &reply);
+    }
+    if let Some(result) = action {
+        let mut reply = state.snapshot();
+        if let Err(error) = result {
+            reply["error"] = json!(error);
+        }
+        drop(state);
         return write_json(&mut stream, &reply);
     }
     match req.command.as_str() {
@@ -179,14 +200,6 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
                 state.revision += 1;
                 manager.changed.notify_all();
             }
-        }
-        "restore" => {
-            // The manager loop moves the windows back on its next tick.
-            state.restore = true;
-            state.requested = false;
-            state.paused = false;
-            state.revision += 1;
-            manager.changed.notify_all();
         }
         _ => {
             drop(state);
@@ -228,7 +241,7 @@ fn stopped(error: io::Error) -> String {
     }
 }
 
-pub(super) fn client(command: &str) -> Result<(), String> {
+pub(super) fn client(command: &str, target: Option<&str>) -> Result<(), String> {
     let dir = directory().map_err(stopped)?;
     private(&dir).map_err(stopped)?;
     let mut stream = UnixStream::connect(dir.join("v1.sock")).map_err(stopped)?;
@@ -236,7 +249,11 @@ pub(super) fn client(command: &str) -> Result<(), String> {
     stream
         .set_read_timeout(Some(Duration::from_secs(45)))
         .map_err(io_error)?;
-    write_json(&mut stream, &json!({"version":1,"command":command})).map_err(io_error)?;
+    write_json(
+        &mut stream,
+        &json!({"version":1,"command":command,"target":target}),
+    )
+    .map_err(io_error)?;
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     loop {
@@ -276,6 +293,14 @@ mod tests {
         }))
     }
     fn request(manager: Arc<Manager>, version: u64, command: &str) -> BufReader<UnixStream> {
+        target_request(manager, version, command, None)
+    }
+    fn target_request(
+        manager: Arc<Manager>,
+        version: u64,
+        command: &str,
+        target: Option<&str>,
+    ) -> BufReader<UnixStream> {
         let (mut client, server) = UnixStream::pair().unwrap();
         client
             .set_read_timeout(Some(Duration::from_secs(2)))
@@ -283,7 +308,11 @@ mod tests {
         thread::spawn(move || {
             let _ = serve(server, &manager);
         });
-        write_json(&mut client, &json!({"version":version,"command":command})).unwrap();
+        write_json(
+            &mut client,
+            &json!({"version":version,"command":command,"target":target}),
+        )
+        .unwrap();
         BufReader::new(client)
     }
     fn response(client: &mut BufReader<UnixStream>) -> Value {
@@ -358,10 +387,102 @@ mod tests {
         let restored = response(&mut request(manager.clone(), 1, "restore"));
         assert_eq!(restored["enabled"], false);
         assert_eq!(restored["ownership"], "disabled");
-        assert!(manager.state.lock().unwrap().restore);
+        assert_eq!(restored["tiledWindows"], 0);
         response(&mut request(manager.clone(), 1, "pause"));
         let disabled = response(&mut request(manager, 1, "disable"));
         assert_eq!(disabled["paused"], false);
+    }
+
+    fn displays() -> Value {
+        json!([
+            {"id":"a","name":"HISENSE","primary":true,"appKitScreenIndex":0,
+              "workArea":{"x":0,"y":0,"width":800,"height":500}},
+            {"id":"b","name":"Laptop","builtIn":true,"primary":false,"appKitScreenIndex":1,
+              "workArea":{"x":800,"y":0,"width":800,"height":500}}
+        ])
+    }
+
+    #[test]
+    fn subscriber_receives_new_appkit_indices_even_when_names_and_focus_are_unchanged() {
+        let display_list = Arc::new(std::sync::Mutex::new(displays()));
+        let observed = display_list.clone();
+        let manager = Arc::new(Manager::new(move || Observation {
+            supported: true,
+            permission: true,
+            conflict: None,
+            focused: None,
+            displays: observed.lock().unwrap().clone(),
+        }));
+        let mut reader = request(manager.clone(), 1, "subscribe");
+        let before = response(&mut reader);
+        assert_eq!(before["desks"][5]["appKitScreenIndex"], 1);
+        {
+            let mut list = display_list.lock().unwrap();
+            list[0]["appKitScreenIndex"] = json!(1);
+            list[1]["appKitScreenIndex"] = json!(0);
+        }
+        manager.refresh();
+        let after = response(&mut reader);
+        assert_eq!(after["revision"], 1);
+        assert_eq!(after["desks"][5]["displayId"], "b");
+        assert_eq!(after["desks"][5]["appKitScreenIndex"], 0);
+    }
+
+    #[test]
+    fn ten_cli_switches_focus_distinct_same_app_windows_with_zero_recipe_starts() {
+        use crate::tiling::{Desktop, Move, Observed, Rect, Tiler, WindowId};
+        struct SameApp(Arc<AtomicUsize>);
+        impl Desktop for SameApp {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                Ok((1..=3)
+                    .map(|id| Observed {
+                        id,
+                        app_name: "Editor".into(),
+                        bundle_id: Some("app.editor".into()),
+                        frame: Rect {
+                            x: if id == 3 { 820 } else { 20 },
+                            y: 20,
+                            width: 100,
+                            height: 50,
+                        },
+                    })
+                    .collect())
+            }
+            fn apply(&mut self, moves: &[Move]) {
+                assert!(moves.is_empty());
+            }
+            fn focused(&self) -> Result<WindowId, String> {
+                Ok(self.0.load(Ordering::SeqCst) as WindowId)
+            }
+            fn focus(&self, id: WindowId) -> Result<(), String> {
+                self.0.store(id as usize, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+        let focused = Arc::new(AtomicUsize::new(1));
+        let manager = Arc::new(Manager::new(|| Observation {
+            supported: true,
+            permission: true,
+            conflict: None,
+            focused: Some("app.editor".into()),
+            displays: displays(),
+        }));
+        *manager.tiler.lock().unwrap() = Tiler::new(Box::new(SameApp(focused.clone())));
+        let command =
+            |name, target| response(&mut target_request(manager.clone(), 1, name, target));
+        assert_eq!(command("desk-next", None)["error"], "disabled");
+        command("enable", None);
+        let sent = command("desk-send-and-follow", Some("2"));
+        assert_eq!(sent["desks"][1]["lastFocusedWindow"], 1);
+        for i in 0..10 {
+            let (desk, id) = if i % 2 == 0 { ("1", 2) } else { ("2", 1) };
+            let snap = command("desk-switch", Some(desk));
+            assert!(snap.get("error").is_none());
+            assert_eq!(focused.load(Ordering::SeqCst), id);
+            assert_eq!(snap["desks"][5]["active"], true);
+            assert_eq!(snap["desks"][5]["displayId"], "b");
+        }
+        assert_eq!(manager.state.lock().unwrap().recipe_starts, 0);
     }
 
     #[test]

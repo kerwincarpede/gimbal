@@ -6,7 +6,8 @@
 //! messaging timeout and each read has an overall deadline, checked between
 //! windows; an app that does not answer in time keeps its last known windows
 //! instead of looking closed.
-//! Only explicit commands change focus or press a close button.
+//! Only explicit commands, such as a desk switch, change focus or press a
+//! close button.
 
 use std::{
     collections::HashMap,
@@ -78,6 +79,7 @@ pub(super) struct AxDesktop {
     /// Every window seen while its app runs, including ones hidden or
     /// minimised now, so they keep their IDs.
     known: Vec<Known>,
+    overlay: String,
     next: WindowId,
     /// Each app's windows at its last complete read.
     last: HashMap<i32, Vec<Observed>>,
@@ -176,13 +178,13 @@ fn set_geometry<T>(element: &CFType, name: &str, kind: u32, data: &T) -> i32 {
 
 /// Whether a window can be tiled: a standard, visible, movable window.
 /// Sheets, dialogs, panels, overlays and other subroles are left out.
-fn eligible(window: &CFType) -> Result<Option<Rect>, i32> {
+fn eligible(window: &CFType, overlay: bool) -> Result<Option<Rect>, i32> {
     if string(window, "AXRole")?.as_deref() != Some("AXWindow")
-        || string(window, "AXSubrole")?.as_deref() != Some("AXStandardWindow")
+        || (!overlay && string(window, "AXSubrole")?.as_deref() != Some("AXStandardWindow"))
         || flag(window, "AXMinimized")?
         || flag(window, "AXFullScreen")?
         || !settable(window, "AXPosition")
-        || !settable(window, "AXSize")
+        || (!overlay && !settable(window, "AXSize"))
     {
         return Ok(None);
     }
@@ -201,32 +203,39 @@ struct App {
     bundle_id: Option<String>,
     name: String,
     hidden: bool,
+    overlay: bool,
 }
 
 /// Regular apps that are running, other than Nimble.
-fn running_apps() -> Vec<App> {
+fn running_apps(overlay: &str) -> Vec<App> {
     autoreleasepool(|_| {
         NSWorkspace::sharedWorkspace()
             .runningApplications()
             .iter()
-            .filter(|app| {
-                app.activationPolicy() == NSApplicationActivationPolicy::Regular
-                    && !app.isTerminated()
-                    && app.processIdentifier() > 0
-                    && app.processIdentifier() as u32 != std::process::id()
-            })
-            .map(|app| {
-                let bundle_id = app.bundleIdentifier().map(|id| id.to_string());
-                App {
-                    pid: app.processIdentifier(),
-                    hidden: app.isHidden(),
-                    name: app
-                        .localizedName()
-                        .map(|name| name.to_string())
-                        .or_else(|| bundle_id.clone())
-                        .unwrap_or_default(),
-                    bundle_id,
+            .filter_map(|app| {
+                let pid = app.processIdentifier();
+                if app.isTerminated() || pid <= 0 || pid as u32 == std::process::id() {
+                    return None;
                 }
+                let bundle_id = app.bundleIdentifier().map(|id| id.to_string());
+                let name = app
+                    .localizedName()
+                    .map(|name| name.to_string())
+                    .or_else(|| bundle_id.clone())
+                    .unwrap_or_default();
+                let overlay = !overlay.is_empty()
+                    && (name.eq_ignore_ascii_case(overlay)
+                        || bundle_id.as_deref() == Some(overlay));
+                if !overlay && app.activationPolicy() != NSApplicationActivationPolicy::Regular {
+                    return None;
+                }
+                Some(App {
+                    pid,
+                    name,
+                    bundle_id,
+                    hidden: app.isHidden(),
+                    overlay,
+                })
             })
             .collect()
     })
@@ -290,7 +299,7 @@ impl AxDesktop {
                 value
             };
             listed.push(window.clone());
-            match eligible(&window) {
+            match eligible(&window, app.overlay) {
                 Ok(Some(frame)) => identified.push((window, frame)),
                 Ok(None) => {}
                 // The window closed while it was read.
@@ -325,7 +334,7 @@ impl Desktop for AxDesktop {
             return Err(ACCESSIBILITY.into());
         }
         let deadline = Instant::now() + READ_TIME;
-        let apps = running_apps();
+        let apps = running_apps(&self.overlay);
         // Keep identities only for apps still running.
         self.known
             .retain(|known| apps.iter().any(|app| app.pid == known.pid));
@@ -350,6 +359,58 @@ impl Desktop for AxDesktop {
         Ok(out)
     }
 
+    fn known_ids(&self) -> Option<std::collections::BTreeSet<WindowId>> {
+        Some(self.known.iter().map(|w| w.id).collect())
+    }
+
+    fn set_overlay(&mut self, overlay: &str) {
+        if self.overlay != overlay {
+            self.overlay = overlay.to_owned();
+            self.last.clear();
+        }
+    }
+
+    fn focus(&self, id: WindowId) -> Result<(), String> {
+        use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+        let known = self
+            .known
+            .iter()
+            .find(|k| k.id == id)
+            .ok_or("The window has closed.")?;
+        autoreleasepool(|_| {
+            let app = NSRunningApplication::runningApplicationWithProcessIdentifier(known.pid)
+                .ok_or("The application has closed.")?;
+            // SAFETY: The cached AX element and CF arguments live throughout these calls.
+            let raised = unsafe {
+                AXUIElementSetAttributeValue(
+                    known.element.as_CFTypeRef(),
+                    CFString::new("AXMain").as_concrete_TypeRef(),
+                    CFBoolean::true_value().as_CFTypeRef(),
+                );
+                AXUIElementPerformAction(
+                    known.element.as_CFTypeRef(),
+                    CFString::new("AXRaise").as_concrete_TypeRef(),
+                )
+            };
+            if raised == API_DISABLED {
+                return Err(ACCESSIBILITY.into());
+            }
+            if raised != 0 || !app.activateWithOptions(NSApplicationActivationOptions::empty()) {
+                return Err("The application declined to focus this window.".into());
+            }
+            // Activation is asynchronous. Confirm the specific window before
+            // publishing the switch, including when both windows share an app.
+            let deadline = Instant::now() + Duration::from_millis(350);
+            while self.focused().ok() != Some(id) {
+                if Instant::now() >= deadline {
+                    return Err("The requested window did not receive focus.".into());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Ok(())
+        })
+    }
+
     fn focused(&self) -> Result<WindowId, String> {
         // SAFETY: Create returns an owned system-wide Accessibility element.
         let system = unsafe { CFType::wrap_under_create_rule(AXUIElementCreateSystemWide()) };
@@ -368,34 +429,6 @@ impl Desktop for AxDesktop {
             .find(|k| k.element == window)
             .map(|k| k.id)
             .ok_or_else(|| "Focus an eligible visible window first.".into())
-    }
-    fn focus(&self, id: WindowId) -> Result<(), String> {
-        use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
-        let known = self
-            .known
-            .iter()
-            .find(|k| k.id == id)
-            .ok_or("Window closed.")?;
-        let raised = autoreleasepool(|_| {
-            let Some(app) =
-                NSRunningApplication::runningApplicationWithProcessIdentifier(known.pid)
-            else {
-                return false;
-            };
-            if !app.activateWithOptions(NSApplicationActivationOptions::empty()) {
-                return false;
-            }
-            // SAFETY: The borrowed element and action live through the call.
-            unsafe {
-                AXUIElementPerformAction(
-                    known.element.as_CFTypeRef(),
-                    CFString::new("AXRaise").as_concrete_TypeRef(),
-                ) == 0
-            }
-        });
-        raised
-            .then_some(())
-            .ok_or_else(|| "The app refused to focus this window.".into())
     }
     fn live_frame(&self, id: WindowId) -> Result<Rect, String> {
         let known = self
@@ -438,6 +471,11 @@ impl Desktop for AxDesktop {
             .ok_or_else(|| "Window refused to close.".into())
     }
     fn apply(&mut self, moves: &[Move]) {
+        let _ = self.place(moves);
+    }
+
+    fn place(&mut self, moves: &[Move]) -> Result<(), String> {
+        let mut error = None;
         for m in moves {
             let Some(known) = self.known.iter().find(|known| known.id == m.id) else {
                 continue;
@@ -447,8 +485,24 @@ impl Desktop for AxDesktop {
             // Moving first puts the window under the target display's size
             // limits. A refusal is noticed by the engine on the next read.
             set_geometry(&known.element, "AXPosition", POSITION, &position);
-            set_geometry(&known.element, "AXSize", SIZE, &size);
-            set_geometry(&known.element, "AXPosition", POSITION, &position);
+            let resize = if settable(&known.element, "AXSize") {
+                set_geometry(&known.element, "AXSize", SIZE, &size)
+            } else {
+                0
+            };
+            let reposition = set_geometry(&known.element, "AXPosition", POSITION, &position);
+            for code in [resize, reposition] {
+                match code {
+                    0 | INVALID_ELEMENT => {}
+                    API_DISABLED => return Err(ACCESSIBILITY.into()),
+                    _ => {
+                        error = Some(format!(
+                            "An application declined window placement (AX {code})."
+                        ))
+                    }
+                }
+            }
         }
+        error.map_or(Ok(()), Err)
     }
 }

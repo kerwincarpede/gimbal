@@ -4,7 +4,7 @@ The recovery spike is complete. The disposable prototype recovered two same-app,
 
 These results establish journalled recovery for the tested fixtures on the built-in display. They do not establish isolated desks for arbitrary apps. The prototype's off-screen move was clamped, and its window lookup failed during native fullscreen. These are limits of this prototype, not evidence that macOS desk management is impossible.
 
-Production parking remains disabled. Use visible tiling and focus-only desks. This documentation change does not add or enable window-management behaviour.
+Production parking remains disabled. Nimble supports visible tiling and [focus-only desks](window-manager-cli.md#persistent-desks-on-macos).
 
 ## Environment
 

@@ -93,6 +93,9 @@ pub(super) struct Display {
     pub(super) name: String,
     pub(super) work_area: Rect,
     pub(super) primary: bool,
+    #[cfg(target_os = "macos")]
+    #[serde(skip)]
+    pub(super) app_kit: Option<(usize, bool)>,
 }
 
 /// Mirrors `Displays` in `src/workspace/api.ts`.
@@ -732,6 +735,8 @@ mod tests {
                 height,
             },
             primary,
+            #[cfg(target_os = "macos")]
+            app_kit: None,
         }
     }
 

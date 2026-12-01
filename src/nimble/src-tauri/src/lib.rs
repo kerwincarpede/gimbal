@@ -100,6 +100,7 @@ pub fn run() {
             }
             // Give Caps Lock back before Nimble goes.
             if let tauri::RunEvent::Exit = event {
+                manager::restore_on_exit();
                 leader::hyper::restore(app);
             }
         });

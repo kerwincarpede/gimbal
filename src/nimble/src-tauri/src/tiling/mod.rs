@@ -33,6 +33,10 @@ pub struct Screen {
     pub name: String,
     pub work_area: Rect,
     pub primary: bool,
+    #[serde(default)]
+    pub built_in: bool,
+    #[serde(default)]
+    pub app_kit_screen_index: Option<usize>,
 }
 
 /// An eligible window: visible, standard, not minimised or full screen, and
@@ -285,11 +289,8 @@ impl Engine {
         self.areas.clear();
     }
 
-    /// The moves that return each tiled window to where it was before Nimble
-    /// first tiled it, forgetting all tiling state.
-    pub fn restore(&mut self) -> Vec<Move> {
-        let moves = self
-            .placed
+    fn original_moves(&self) -> Vec<Move> {
+        self.placed
             .iter()
             .filter_map(|id| {
                 Some(Move {
@@ -297,9 +298,31 @@ impl Engine {
                     frame: *self.originals.get(id)?,
                 })
             })
-            .collect();
+            .collect()
+    }
+
+    /// The moves that return each tiled window to its original frame.
+    pub fn restore(&mut self) -> Vec<Move> {
+        let moves = self.original_moves();
         *self = Self::default();
         moves
+    }
+
+    /// A desk command moved this window explicitly. Enrol it on the screen
+    /// where it actually landed on the next tick, even between tiling ticks.
+    #[cfg(unix)]
+    fn moved_between_desks(&mut self, id: WindowId) {
+        if let Some(display) = self.windows.remove(&id).and_then(|w| w.display)
+            && let Some(tree) = self.trees.get_mut(&display)
+        {
+            let orientation = self
+                .areas
+                .remove(&display)
+                .map_or(Orientation::Horizontal, |(area, _)| {
+                    Orientation::automatic(area)
+                });
+            tree.remove(id, orientation);
+        }
     }
 
     /// How many windows are tiled now.
@@ -309,7 +332,7 @@ impl Engine {
 }
 
 /// The display holding a frame's centre, else the primary display.
-fn screen_for(screens: &[Screen], frame: Rect) -> &Screen {
+pub(crate) fn screen_for(screens: &[Screen], frame: Rect) -> &Screen {
     let (x, y) = frame.centre();
     screens
         .iter()
@@ -334,6 +357,20 @@ pub trait Desktop: Send {
     }
     fn close(&self, _: WindowId) -> Result<(), String> {
         Err("Close is unavailable.".into())
+    }
+    /// Live OS identities, including hidden and minimised windows.
+    #[cfg(unix)]
+    fn known_ids(&self) -> Option<BTreeSet<WindowId>> {
+        None
+    }
+
+    /// Includes a configured floating overlay in the desk observation.
+    #[cfg(unix)]
+    fn set_overlay(&mut self, _: &str) {}
+    /// Returns placement failures to explicit desk and recovery requests.
+    fn place(&mut self, moves: &[Move]) -> Result<(), String> {
+        self.apply(moves);
+        Ok(())
     }
     /// Applies moves without raising or focusing any window.
     fn apply(&mut self, moves: &[Move]);
@@ -376,6 +413,7 @@ pub struct Tiler {
     engine: Engine,
     desktop: Box<dyn Desktop>,
     active: bool,
+    pub(crate) observed: Vec<Observed>,
 }
 
 impl Tiler {
@@ -384,7 +422,84 @@ impl Tiler {
             engine: Engine::default(),
             desktop,
             active: false,
+            observed: Vec::new(),
         }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn known_ids(&self) -> Option<BTreeSet<WindowId>> {
+        self.desktop.known_ids()
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn set_overlay(&mut self, overlay: &str) {
+        self.desktop.set_overlay(overlay);
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn has_placements(&self) -> bool {
+        !self.engine.placed.is_empty()
+    }
+
+    /// After a host restart there are no AX identities to replay. An explicit
+    /// recovery request also gathers live, stranded windows from this sample.
+    #[cfg(unix)]
+    pub(crate) fn collect_stranded(&mut self, screens: &[Screen]) -> Result<(), String> {
+        if screens.is_empty() {
+            return Err("No display is available for recovery.".into());
+        }
+        for w in self.desktop.windows()? {
+            let (x, y) = w.frame.centre();
+            if !screens.iter().any(|s| s.work_area.contains(x, y)) {
+                self.engine.originals.entry(w.id).or_insert(w.frame);
+                self.engine.placed.insert(w.id);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn sample(&mut self) -> Result<Option<WindowId>, String> {
+        self.observed = self.desktop.windows()?;
+        Ok(self.desktop.focused().ok())
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn focused(&self) -> Option<WindowId> {
+        self.desktop.focused().ok()
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn focus(&self, id: WindowId) -> Result<(), String> {
+        self.desktop.focus(id)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn place(&mut self, moves: &[Move]) -> Result<(), String> {
+        for m in moves {
+            if let Some(w) = self.observed.iter().find(|w| w.id == m.id) {
+                self.engine.originals.entry(w.id).or_insert(w.frame);
+                self.engine.placed.insert(w.id);
+                self.engine.moved_between_desks(w.id);
+            }
+        }
+        self.desktop.place(moves)
+    }
+
+    /// Undo a partial explicit transfer from the same observation. Session
+    /// recovery frames stay intact even if the application refuses the undo.
+    #[cfg(unix)]
+    pub(crate) fn undo(&mut self, moves: &[Move]) -> Result<(), String> {
+        let old = moves
+            .iter()
+            .filter_map(|m| {
+                self.observed.iter().find(|w| w.id == m.id).map(|w| Move {
+                    id: w.id,
+                    frame: w.frame,
+                })
+            })
+            .collect::<Vec<_>>();
+        self.desktop.place(&old)
     }
 
     /// Apply an explicit command to the frontmost eligible window on its display.
@@ -515,8 +630,27 @@ impl Tiler {
     ) -> Result<usize, String> {
         match command {
             Command::Restore => {
-                let moves = self.engine.restore();
-                self.desktop.apply(&moves);
+                if !self.engine.placed.is_empty() {
+                    // Confirm permission before consuming recovery state. If a write
+                    // fails midway the next request can safely replay the frames.
+                    self.desktop.windows()?;
+                    if screens.is_empty() {
+                        return Err("No display is available for recovery.".into());
+                    }
+                    let mut moves = self.engine.original_moves();
+                    for m in &mut moves {
+                        let (x, y) = m.frame.centre();
+                        if !screens.iter().any(|s| s.work_area.contains(x, y)) {
+                            let area = screen_for(screens, m.frame).work_area;
+                            m.frame.width = m.frame.width.min(area.width);
+                            m.frame.height = m.frame.height.min(area.height);
+                            m.frame.x = area.x;
+                            m.frame.y = area.y;
+                        }
+                    }
+                    self.desktop.place(&moves)?;
+                }
+                self.engine = Engine::default();
                 self.active = false;
                 Ok(0)
             }
@@ -537,6 +671,7 @@ impl Tiler {
                     .inspect_err(|_| self.active = false)?;
                 let moves = self.engine.step(screens, &windows, config);
                 self.desktop.apply(&moves);
+                self.observed = windows;
                 Ok(self.engine.tiled())
             }
         }
@@ -568,6 +703,8 @@ mod tests {
             name: name.into(),
             work_area: area,
             primary,
+            built_in: false,
+            app_kit_screen_index: None,
         }
     }
 
