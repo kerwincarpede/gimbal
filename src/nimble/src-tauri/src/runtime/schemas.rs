@@ -293,6 +293,7 @@ mod tests {
         let settings = schema("settings");
         for field in [
             "textScale",
+            "theme",
             "menu",
             "hyper",
             "updateChannel",

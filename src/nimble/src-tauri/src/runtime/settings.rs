@@ -30,6 +30,8 @@ pub const COMPUTER_FILE: &str = "computer.json";
 pub struct SharedSettings {
     /// The text size, as a percentage from 85 to 130.
     pub text_scale: Option<u8>,
+    /// Light, dark, or following the computer (`system`).
+    pub theme: Option<crate::appearance::Theme>,
     /// How the leader menu looks.
     pub menu: Option<crate::leader::menu::MenuSettings>,
     /// The Hyper key.
@@ -291,6 +293,8 @@ mod tests {
     fn settings_and_overrides_are_checked_by_type() {
         assert!(check_settings(&json!({"textScale": 110, "updateChannel": "edge"})).is_ok());
         assert!(check_settings(&json!({"hyper": 3})).is_err());
+        assert!(check_settings(&json!({"theme": "dark"})).is_ok());
+        assert!(check_settings(&json!({"theme": "neon"})).is_err());
         assert!(check_settings(&json!({"updateChannel": "nightly"})).is_err());
         assert!(check_computers(&json!({"mac": {"keyboard": "iso", "textScale": 120}})).is_ok());
         assert!(check_computers(&json!({"mac": {"deskDisplays": 1}})).is_err());

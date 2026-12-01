@@ -191,7 +191,7 @@ A configuration saved before Leader Cuts had one menu and several triggers. Nimb
 
 - **Short forms:** a chord can just open a link, run a script, open an app or a folder: `b = { url = "https://example.com" }`, `r = { run = "make", label = "Build" }`, `a = { app = "com.apple.Safari" }` or `f = { folder = "~/Projects" }`. Nimble fills in the rest, and an action needs no `id`; saving keeps them as you wrote them.
 - **Comments survive:** saving in Leader Cuts changes only the values you changed, so your comments, order and layout stay.
-- **Settings and computers:** the menu look, Hyper key, update channel, Start at login, autosave and text size live in `settings.toml`, shared by every computer that uses the folder. To keep a setting for one computer only, put it under that computer's name in `computers.toml` (the name is in **Settings → General**); the keyboard and each desk's display (`deskDisplays`) always live there:
+- **Settings and computers:** the menu look, Hyper key, update channel, Start at login, autosave, theme and text size live in `settings.toml`, shared by every computer that uses the folder. To keep a setting for one computer only, put it under that computer's name in `computers.toml` (the name is in **Settings → General**); the keyboard and each desk's display (`deskDisplays`) always live there:
 
   ```toml
   ["Work laptop"]
