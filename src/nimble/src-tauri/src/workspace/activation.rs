@@ -2149,4 +2149,54 @@ mod tests {
                     && message.contains("Landing workspace 'code' is not supported")
         ));
     }
+
+    #[test]
+    fn superseding_in_flight_switch_skips_remaining_items_and_finish_layout() {
+        let activations = Activations::default();
+        let mut bench_a = profile();
+        bench_a.id = "a".into();
+        bench_a.name = "Bench A".into();
+        bench_a.items = vec![
+            action("First", app("org.example.First")),
+            action("Second", app("org.example.Second")),
+        ];
+        let mut bench_b = profile();
+        bench_b.id = "b".into();
+        bench_b.name = "Bench B".into();
+        bench_b.items = vec![action("Other", app("org.example.Other"))];
+
+        let (switch_a, gen_a) = activations.start_switch_run(&bench_a).unwrap();
+        let mut seen = Vec::new();
+        let finish_called = Cell::new(false);
+        let outcome = activations.execute_run_with_layout(
+            switch_a.id,
+            gen_a,
+            &bench_a.items,
+            |item| {
+                seen.push(item.id.clone());
+                if item.id == "First" {
+                    activations.start_switch_run(&bench_b).unwrap();
+                }
+                (ItemResult::HandedOff, Vec::new())
+            },
+            |_, _| {
+                finish_called.set(true);
+                None
+            },
+        );
+        assert!(outcome.is_none());
+        assert_eq!(seen, ["First"]);
+        assert!(
+            !finish_called.get(),
+            "superseded switch must not run finish_layout or focus windows"
+        );
+        let active = activations.current().unwrap();
+        assert_eq!(active.profile_name, "Bench B");
+        assert_eq!(active.mode, ActivationMode::Switch);
+        assert_eq!(active.state, ActivationState::Running);
+        assert_eq!(active.items.len(), 1);
+        assert_eq!(active.items[0].id, "Other");
+        assert_eq!(activations.current_bench().as_deref(), Some("b"));
+        assert_eq!(activations.previous_bench().as_deref(), Some("a"));
+    }
 }

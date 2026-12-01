@@ -203,7 +203,7 @@ pub fn schema(name: &str) -> Value {
             if let Some(fields) = desks.as_object_mut() {
                 fields.insert(
                     "description".into(),
-                    json!("Persistent workspaces, in order."),
+                    json!("Persistent workspaces on macOS, in order."),
                 );
             }
             if let Some(properties) = body

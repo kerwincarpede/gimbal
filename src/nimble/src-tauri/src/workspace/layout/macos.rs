@@ -452,7 +452,7 @@ impl WindowAccess for Desktop {
                 AXUIElementSetAttributeValue(
                     window.as_CFTypeRef(),
                     CFString::new("AXMain").as_concrete_TypeRef(),
-                    CFBoolean::true_value().as_concrete_TypeRef(),
+                    CFBoolean::true_value().as_CFTypeRef(),
                 );
                 AXUIElementPerformAction(
                     window.as_CFTypeRef(),

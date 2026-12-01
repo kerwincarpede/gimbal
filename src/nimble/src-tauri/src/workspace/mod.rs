@@ -334,6 +334,23 @@ fn begin_activate(
     Ok(progress)
 }
 
+fn focus_switch_target<D: WindowAccess>(
+    activations: &Activations,
+    plan: &LayoutPlan<'_, D>,
+    run_id: u32,
+    generation: u64,
+    cancelled: bool,
+    target: Option<&(AppId, D::Handle)>,
+) {
+    if !cancelled
+        && activations.is_current_run(run_id, generation)
+        && let Some((app_id, handle)) = target
+        && let LayoutPlan::Selected { desktop, .. } = plan
+    {
+        let _ = desktop.focus(handle, app_id);
+    }
+}
+
 /// Reserves a warm switch to `profile`: opens only missing apps (in the
 /// background when supported), preserves open windows, reruns only opted-in
 /// non-app items, and focuses a window only if this switch is not superseded.
@@ -386,13 +403,14 @@ fn begin_switch(
                 (result, placements)
             },
             |cancelled, collected| {
-                if !cancelled
-                    && ACTIVATIONS.is_current_run(run_id, generation)
-                    && let Some((ref app_id, ref handle)) = *focus_target.borrow()
-                    && let LayoutPlan::Selected { desktop, .. } = &plan
-                {
-                    let _ = desktop.focus(handle, app_id);
-                }
+                focus_switch_target(
+                    &ACTIVATIONS,
+                    &plan,
+                    run_id,
+                    generation,
+                    cancelled,
+                    focus_target.borrow().as_ref(),
+                );
                 let state = app.state::<RuntimeState>();
                 finalize_layout(
                     &plan,
@@ -510,6 +528,28 @@ pub async fn run_saved(
     Ok(json!(progress))
 }
 
+fn resolve_bench_action(
+    activations: &Activations,
+    snapshot: WorkspaceSnapshot,
+    action: BenchAction,
+) -> Result<Profile, String> {
+    let (target_id, missing) = match action {
+        BenchAction::Back => (
+            activations
+                .previous_bench()
+                .ok_or("No previous bench in this session.")?,
+            REMOVED_PREVIOUS,
+        ),
+        BenchAction::Reapply => (
+            activations
+                .current_bench()
+                .ok_or("No current bench in this session. Switch to or launch a bench first.")?,
+            REMOVED_CURRENT,
+        ),
+    };
+    resolve(snapshot, &target_id, missing)
+}
+
 /// Runs a session bench action (`back` or `reapply`) from Leader Cuts.
 pub async fn run_bench(
     app: &AppHandle,
@@ -517,23 +557,14 @@ pub async fn run_bench(
     started: impl FnOnce() + Send + 'static,
     finished: impl FnOnce(Option<String>) + Send + 'static,
 ) -> Result<Value, String> {
-    let target_id = match action {
-        BenchAction::Back => ACTIVATIONS
-            .previous_bench()
-            .ok_or("No previous bench in this session.")?,
-        BenchAction::Reapply => ACTIVATIONS
-            .current_bench()
-            .ok_or("No current bench in this session. Switch to or launch a bench first.")?,
-    };
-    let missing = match action {
-        BenchAction::Back => REMOVED_PREVIOUS,
-        BenchAction::Reapply => REMOVED_CURRENT,
-    };
     let handle = app.clone();
     let (profile, folder) = blocking(move || {
         let snapshot = profiles::load(&handle.state::<RuntimeState>().store())?;
         let folder = snapshot.folder.clone();
-        Ok((resolve(snapshot, &target_id, missing)?, folder))
+        Ok((
+            resolve_bench_action(&ACTIVATIONS, snapshot, action)?,
+            folder,
+        ))
     })
     .await?;
     ensure_folder(&app.state::<RuntimeState>().store(), &folder)?;
@@ -564,18 +595,12 @@ pub fn run_cli(app: &AppHandle, command: &str, target: Option<&str>) -> Result<(
             Ok(())
         }
         "bench-back" => {
-            let previous = ACTIVATIONS
-                .previous_bench()
-                .ok_or("No previous bench in this session.")?;
-            let profile = resolve(snapshot, &previous, REMOVED_PREVIOUS)?;
+            let profile = resolve_bench_action(&ACTIVATIONS, snapshot, BenchAction::Back)?;
             begin_switch(app.clone(), profile, folder, Hooks::none())?;
             Ok(())
         }
         "bench-reapply" => {
-            let current = ACTIVATIONS
-                .current_bench()
-                .ok_or("No current bench in this session. Switch to or launch a bench first.")?;
-            let profile = resolve(snapshot, &current, REMOVED_CURRENT)?;
+            let profile = resolve_bench_action(&ACTIVATIONS, snapshot, BenchAction::Reapply)?;
             tauri::async_runtime::block_on(begin_restore(
                 app.clone(),
                 profile,
@@ -872,6 +897,168 @@ mod tests {
             )
             .unwrap_err()
             .contains("More than one bench")
+        );
+    }
+
+    #[test]
+    fn focus_switch_target_skips_cancelled_and_superseded_runs() {
+        use std::cell::RefCell;
+
+        use crate::runtime::action::{Action, PlatformTargets, Target};
+
+        struct FocusDesktop(RefCell<Vec<u32>>);
+        impl WindowAccess for FocusDesktop {
+            type Handle = u32;
+
+            fn windows(&self, _: &AppId) -> Result<Vec<layout::Window<Self::Handle>>, String> {
+                Ok(Vec::new())
+            }
+
+            fn place(&self, _: &Self::Handle, _: &AppId, _: layout::Rect) -> Result<(), String> {
+                Ok(())
+            }
+
+            fn focus(&self, window: &Self::Handle, _: &AppId) -> Result<(), String> {
+                self.0.borrow_mut().push(*window);
+                Ok(())
+            }
+        }
+
+        let app_id = AppId::DesktopId {
+            id: "org.example.Editor".into(),
+        };
+        let mut bench_a = profile("a", "Bench A");
+        bench_a.items.push(Action {
+            id: "ed".into(),
+            label: "Editor".into(),
+            targets: PlatformTargets {
+                linux: Target::App {
+                    app: app_id.clone(),
+                },
+                ..PlatformTargets::default()
+            },
+        });
+        let mut bench_b = profile("b", "Bench B");
+        bench_b.items = bench_a.items.clone();
+
+        let activations = Activations::default();
+        let (run_a, gen_a) = activations.start_switch_run(&bench_a).unwrap();
+        let desktop = FocusDesktop(RefCell::new(Vec::new()));
+        let plan = LayoutPlan::Selected {
+            desktop,
+            displays: Vec::new(),
+            placements: &[],
+            exact_topology: true,
+        };
+        let target = (app_id, 42);
+
+        // Cancelled switch does not focus.
+        focus_switch_target(&activations, &plan, run_a.id, gen_a, true, Some(&target));
+        let LayoutPlan::Selected { desktop, .. } = &plan else {
+            unreachable!()
+        };
+        assert!(desktop.0.borrow().is_empty());
+
+        // Active uncancelled switch focuses.
+        focus_switch_target(&activations, &plan, run_a.id, gen_a, false, Some(&target));
+        assert_eq!(*desktop.0.borrow(), [42]);
+
+        // Once superseded by Bench B, stale focus calls from Bench A are ignored.
+        let (run_b, gen_b) = activations.start_switch_run(&bench_b).unwrap();
+        focus_switch_target(&activations, &plan, run_a.id, gen_a, false, Some(&target));
+        assert_eq!(*desktop.0.borrow(), [42]);
+
+        // Bench B itself can focus.
+        focus_switch_target(
+            &activations,
+            &plan,
+            run_b.id,
+            gen_b,
+            false,
+            Some(&(target.0, 99)),
+        );
+        assert_eq!(*desktop.0.borrow(), [42, 99]);
+    }
+
+    #[test]
+    fn resolve_bench_action_handles_missing_removed_and_present_session_benches() {
+        use crate::runtime::action::{Action, PlatformTargets, Target};
+
+        let mut bench_a = profile("a", "Alpha");
+        bench_a.items.push(Action {
+            id: "docs".into(),
+            label: "Docs".into(),
+            targets: PlatformTargets {
+                linux: Target::Url {
+                    url: "https://example.com".into(),
+                },
+                ..PlatformTargets::default()
+            },
+        });
+        let mut bench_b = profile("b", "Beta");
+        bench_b.items = bench_a.items.clone();
+
+        let activations = Activations::default();
+        assert_eq!(
+            resolve_bench_action(
+                &activations,
+                snapshot(vec![bench_a.clone()], &[]),
+                BenchAction::Back
+            )
+            .unwrap_err(),
+            "No previous bench in this session."
+        );
+        assert_eq!(
+            resolve_bench_action(
+                &activations,
+                snapshot(vec![bench_a.clone()], &[]),
+                BenchAction::Reapply
+            )
+            .unwrap_err(),
+            "No current bench in this session. Switch to or launch a bench first."
+        );
+
+        activations.start_switch_run(&bench_a).unwrap();
+        activations.start_switch_run(&bench_b).unwrap();
+
+        assert_eq!(
+            resolve_bench_action(
+                &activations,
+                snapshot(vec![bench_a.clone(), bench_b.clone()], &[]),
+                BenchAction::Back
+            )
+            .unwrap()
+            .id,
+            "a"
+        );
+        assert_eq!(
+            resolve_bench_action(
+                &activations,
+                snapshot(vec![bench_a.clone(), bench_b.clone()], &[]),
+                BenchAction::Reapply
+            )
+            .unwrap()
+            .id,
+            "b"
+        );
+
+        assert_eq!(
+            resolve_bench_action(
+                &activations,
+                snapshot(vec![bench_b], &[]),
+                BenchAction::Back
+            )
+            .unwrap_err(),
+            REMOVED_PREVIOUS
+        );
+        assert_eq!(
+            resolve_bench_action(
+                &activations,
+                snapshot(vec![bench_a], &[]),
+                BenchAction::Reapply
+            )
+            .unwrap_err(),
+            REMOVED_CURRENT
         );
     }
 }

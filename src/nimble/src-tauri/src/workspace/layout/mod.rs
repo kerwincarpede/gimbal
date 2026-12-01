@@ -798,8 +798,12 @@ pub(super) fn summarize_placements(
         });
     }
     if fallback == 0 && skipped == 0 && exact_topology {
+        let new_noun = if restored == 1 { "window" } else { "windows" };
+        let kept_noun = if preserved == 1 { "window" } else { "windows" };
         return Some(LayoutOutcome::Restored {
-            message: format!("Placed {restored} new and kept {preserved} existing windows."),
+            message: format!(
+                "Placed {restored} new {new_noun} and kept {preserved} existing {kept_noun}."
+            ),
         });
     }
     if restored == 0 && preserved == 0 && fallback == 0 {
@@ -1796,6 +1800,47 @@ mod tests {
         );
         assert!(matches!(placed_res[0], PlacementResult::Restored { .. }));
         assert_eq!(placed_focus, Some(11));
+        assert_eq!(
+            summarize_placements(
+                &[
+                    PlacementResult::Restored {
+                        message: "ok".into()
+                    },
+                    PlacementResult::Preserved {
+                        message: "kept".into()
+                    },
+                ],
+                true
+            ),
+            Some(LayoutOutcome::Restored {
+                message: "Placed 1 new window and kept 1 existing window.".into()
+            })
+        );
+        assert_eq!(
+            summarize_placements(
+                &[
+                    PlacementResult::Restored {
+                        message: "ok".into()
+                    },
+                    PlacementResult::Restored {
+                        message: "ok2".into()
+                    },
+                    PlacementResult::Preserved {
+                        message: "k1".into()
+                    },
+                    PlacementResult::Preserved {
+                        message: "k2".into()
+                    },
+                    PlacementResult::Preserved {
+                        message: "k3".into()
+                    },
+                ],
+                true
+            ),
+            Some(LayoutOutcome::Restored {
+                message: "Placed 2 new windows and kept 3 existing windows.".into()
+            })
+        );
         assert!(matches!(
             summarize_placements(&inspected, true),
             Some(LayoutOutcome::Partial { message })
