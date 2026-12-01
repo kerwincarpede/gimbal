@@ -265,6 +265,21 @@ mod tests {
         assert_eq!(enabled, response(&mut request(manager, 1, "subscribe")));
     }
     #[test]
+    fn disable_releases_ownership_and_notifies_subscribers_once() {
+        let manager = manager();
+        let mut subscriber = request(manager.clone(), 1, "subscribe");
+        assert_eq!(response(&mut subscriber)["ownership"], "disabled");
+        let enabled = response(&mut request(manager.clone(), 1, "enable"));
+        assert_eq!(enabled["ownership"], "manager");
+        assert_eq!(response(&mut subscriber), enabled);
+        let disabled = response(&mut request(manager.clone(), 1, "disable"));
+        assert_eq!(disabled["ownership"], "disabled");
+        assert_eq!(disabled["enabled"], false);
+        assert_eq!(disabled["revision"], 2);
+        assert_eq!(response(&mut subscriber), disabled);
+        assert_eq!(response(&mut request(manager, 1, "disable")), disabled);
+    }
+    #[test]
     fn clients_receive_version_conflict_and_unsupported_errors() {
         let environment = Arc::new(std::sync::Mutex::new(
             manager().state.lock().unwrap().observation.clone(),

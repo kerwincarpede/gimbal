@@ -92,6 +92,18 @@ impl Manager {
             true
         });
     }
+    fn recipe(&self, active: bool) {
+        self.update(|state| {
+            let idle = state.recipes == 0;
+            if active {
+                state.recipes += 1;
+            } else {
+                state.recipes = state.recipes.saturating_sub(1);
+            }
+            idle != (state.recipes == 0)
+        });
+    }
+
     fn update(&self, change: impl FnOnce(&mut State) -> bool) {
         let mut state = self.state.lock().unwrap();
         if change(&mut state) {
@@ -141,15 +153,7 @@ impl Drop for Recipe {
 fn recipe(active: bool) {
     #[cfg(unix)]
     if let Some(manager) = MANAGER.get() {
-        manager.update(|s| {
-            let idle = s.recipes == 0;
-            if active {
-                s.recipes += 1
-            } else {
-                s.recipes = s.recipes.saturating_sub(1)
-            }
-            idle != (s.recipes == 0)
-        });
+        manager.recipe(active);
     }
     #[cfg(not(unix))]
     let _ = active;
@@ -197,4 +201,93 @@ pub fn dispatch() -> Option<i32> {
             1
         }
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{sync::Arc, time::Duration};
+
+    fn observation() -> Observation {
+        Observation {
+            supported: true,
+            permission: true,
+            conflict: None,
+            focused: None,
+            displays: json!([]),
+        }
+    }
+
+    fn snapshot(manager: &Manager) -> Value {
+        manager.state.lock().unwrap().snapshot()
+    }
+
+    #[test]
+    fn environment_changes_yield_and_restore_requested_ownership() {
+        let environment = Arc::new(Mutex::new(observation()));
+        let observed = environment.clone();
+        let manager = Manager::new(move || observed.lock().unwrap().clone());
+        assert_eq!(snapshot(&manager)["ownership"], "disabled");
+        manager.update(|state| {
+            state.requested = true;
+            true
+        });
+        assert_eq!(snapshot(&manager)["ownership"], "manager");
+        environment.lock().unwrap().permission = false;
+        manager.refresh();
+        assert_eq!(snapshot(&manager)["ownership"], "permissionRequired");
+        assert_eq!(snapshot(&manager)["enabled"], true);
+        assert_eq!(snapshot(&manager)["revision"], 2);
+        environment.lock().unwrap().permission = true;
+        manager.refresh();
+        assert_eq!(snapshot(&manager)["ownership"], "manager");
+        environment.lock().unwrap().conflict = Some("AeroSpace".into());
+        manager.refresh();
+        assert_eq!(snapshot(&manager)["ownership"], "conflict");
+        assert_eq!(snapshot(&manager)["revision"], 4);
+        environment.lock().unwrap().conflict = None;
+        manager.refresh();
+        assert_eq!(snapshot(&manager)["ownership"], "manager");
+        assert_eq!(snapshot(&manager)["revision"], 5);
+        manager.refresh();
+        assert_eq!(snapshot(&manager)["revision"], 5);
+    }
+
+    #[test]
+    fn nested_recipes_notify_and_yield_until_the_last_reservation_finishes() {
+        let manager = Arc::new(Manager::new(observation));
+        manager.update(|state| {
+            state.requested = true;
+            true
+        });
+        let (ready, waiting) = std::sync::mpsc::channel();
+        let watching = manager.clone();
+        let waiter = std::thread::spawn(move || {
+            let state = watching.state.lock().unwrap();
+            let revision = state.revision;
+            ready.send(()).unwrap();
+            let (state, timeout) = watching
+                .changed
+                .wait_timeout_while(state, Duration::from_secs(2), |state| {
+                    state.revision == revision
+                })
+                .unwrap();
+            assert!(!timeout.timed_out());
+            assert_eq!(state.ownership(), "workspaceRecipe");
+            assert_eq!(state.revision, revision + 1);
+        });
+        waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+        manager.recipe(true);
+        waiter.join().unwrap();
+        manager.recipe(true);
+        assert_eq!(snapshot(&manager)["revision"], 2);
+        manager.recipe(false);
+        assert_eq!(snapshot(&manager)["ownership"], "workspaceRecipe");
+        assert_eq!(snapshot(&manager)["revision"], 2);
+        manager.recipe(false);
+        assert_eq!(snapshot(&manager)["ownership"], "manager");
+        assert_eq!(snapshot(&manager)["revision"], 3);
+        manager.recipe(false);
+        assert_eq!(snapshot(&manager)["revision"], 3);
+    }
 }
