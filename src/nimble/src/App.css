@@ -253,6 +253,7 @@
 [hidden] { display: none !important; }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
+#root { overflow: clip; }
 html, body { background: var(--bg); }
 body { color: var(--ink); font-family: var(--ui); font-size: 13.5px; line-height: 1.45; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -468,7 +469,8 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .confirm p { margin: 0; flex: 1 1 220px; }
 
 /* ---------- the window ---------- */
-.app { position: relative; display: flex; flex-direction: column; height: 100%; background: var(--bg); overflow: hidden; isolation: isolate; }
+/* clip, not hidden: the parked savebar sits below the edge, and a hidden box still scrolls when focus or scrollIntoView reaches past it, sliding the toolbar under the title bar. */
+.app { position: relative; display: flex; flex-direction: column; height: 100%; background: var(--bg); overflow: hidden; overflow: clip; isolation: isolate; }
 .toolbar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px 8px 16px; background: var(--chrome); border-bottom: 1px solid var(--line); }
 .tb-left { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 13.5px; color: var(--ink); min-width: 0; white-space: nowrap; }
 .tb-ver { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-3); font-size: 12px; font-weight: 400; white-space: nowrap; transition: color var(--d1), background var(--d1); }
