@@ -454,7 +454,7 @@ impl Desktop for AxDesktop {
         if !visible {
             return Err("Window is no longer visible.".into());
         }
-        eligible(&known.element)
+        eligible(&known.element, false)
             .ok()
             .flatten()
             .ok_or("Could not confirm the window's current frame.".into())
