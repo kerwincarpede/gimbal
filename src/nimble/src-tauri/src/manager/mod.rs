@@ -181,8 +181,9 @@ pub(crate) fn start(app: tauri::AppHandle) {
         let settings = move || {
             use tauri::Manager as _;
             let store = settings_app.state::<crate::runtime::RuntimeState>().store();
-            let snapshot = store.load().map_err(|error| error.to_string())?;
-            crate::tiling::TilingConfig::from_namespace(snapshot.document.namespaces.get("tiling"))
+            // Polled every second, so read without refreshing the backup.
+            let document = store.peek().map_err(|error| error.to_string())?;
+            crate::tiling::TilingConfig::from_namespace(document.namespaces.get("tiling"))
         };
         let observe = move || crate::workspace::manager_observation(&app);
         let manager = MANAGER

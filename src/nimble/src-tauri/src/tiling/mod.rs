@@ -55,7 +55,9 @@ pub struct Move {
 #[derive(Clone, Debug)]
 struct Tracked {
     display: Option<String>,
-    original: Rect,
+    /// The frame at the previous tick, to tell a moving window from one
+    /// that has come to rest.
+    last: Rect,
     target: Option<Rect>,
     settled: bool,
 }
@@ -68,6 +70,11 @@ pub struct Engine {
     windows: BTreeMap<WindowId, Tracked>,
     areas: BTreeMap<String, (Rect, i32)>,
     config: Option<TilingConfig>,
+    /// Each window's frame when Nimble first saw it, kept for the session so
+    /// a window that is hidden or minimised for a while still restores.
+    originals: BTreeMap<WindowId, Rect>,
+    /// Windows Nimble has tiled, which a restore puts back.
+    placed: BTreeSet<WindowId>,
 }
 
 impl Engine {
@@ -83,15 +90,24 @@ impl Engine {
         }
         let mut dirty = BTreeSet::new();
         if self.config.as_ref() != Some(config) {
-            // New settings can change float rules, so start the trees again
-            // in the same order.
-            self.config = Some(config.clone());
-            self.trees.clear();
-            self.areas.clear();
-            for tracked in self.windows.values_mut() {
-                tracked.display = None;
-                tracked.target = None;
+            let previous = self.config.replace(config.clone());
+            if previous
+                .as_ref()
+                .is_none_or(|p| p.float != config.float || p.layout != config.layout)
+            {
+                // Float rules or the layout mode change which windows tile
+                // and how, so start the trees again in the same order.
+                self.trees.clear();
+                self.areas.clear();
+                for tracked in self.windows.values_mut() {
+                    tracked.display = None;
+                    tracked.target = None;
+                }
+            } else if previous.is_some_and(|p| p.accordion_padding != config.accordion_padding) {
+                self.areas.clear();
             }
+            // Gap changes reach only the displays whose area or inner gap
+            // changed, through the area check below.
         }
         let orientation = |screens: &[Screen], id: &str| {
             screens
@@ -145,12 +161,14 @@ impl Engine {
         ordered.sort_by_key(|w| w.id);
         for window in ordered {
             let here = screen_for(screens, window.frame).id.clone();
+            self.originals.entry(window.id).or_insert(window.frame);
             let tracked = self.windows.entry(window.id).or_insert_with(|| Tracked {
                 display: None,
-                original: window.frame,
+                last: window.frame,
                 target: None,
                 settled: false,
             });
+            let still = std::mem::replace(&mut tracked.last, window.frame) == window.frame;
             if config.floats(window.bundle_id.as_deref(), &window.app_name) {
                 if let Some(display) = tracked.display.take()
                     && let Some(tree) = self.trees.get_mut(&display)
@@ -178,9 +196,12 @@ impl Engine {
                     };
                     if window.frame.near(target, TOLERANCE) {
                         tracked.settled = true;
+                    } else if !still {
+                        // Still moving, such as mid-drag: wait for it to stop.
                     } else if tracked.settled {
-                        // Moved by hand after it was placed: follow it to its
-                        // new display, then put it back into a tile once.
+                        // Moved by hand after it was placed and now at rest:
+                        // follow it to its new display, then put it back into
+                        // a tile once.
                         tracked.settled = false;
                         tracked.target = None;
                         if display != here {
@@ -199,7 +220,8 @@ impl Engine {
                         }
                         dirty.insert(display);
                     }
-                    // Otherwise the window refused its tile; leave it.
+                    // Otherwise the window came to rest short of its tile,
+                    // so it refused it; leave it.
                 }
             }
         }
@@ -228,6 +250,7 @@ impl Engine {
                 if tracked.target != Some(frame) {
                     tracked.target = Some(frame);
                     tracked.settled = false;
+                    self.placed.insert(id);
                     moves.push(Move { id, frame });
                 }
             }
@@ -251,12 +274,13 @@ impl Engine {
     /// first tiled it, forgetting all tiling state.
     pub fn restore(&mut self) -> Vec<Move> {
         let moves = self
-            .windows
+            .placed
             .iter()
-            .filter(|(_, tracked)| tracked.display.is_some() || tracked.target.is_some())
-            .map(|(&id, tracked)| Move {
-                id,
-                frame: tracked.original,
+            .filter_map(|id| {
+                Some(Move {
+                    id: *id,
+                    frame: *self.originals.get(id)?,
+                })
             })
             .collect();
         *self = Self::default();
@@ -577,8 +601,12 @@ mod tests {
         let moves = engine.step(&screens, &windows, &config);
         settle(&mut windows, &moves);
         assert!(engine.step(&screens, &windows, &config).is_empty());
-        // Dragged to display B: it follows, and A closes the gap.
+        // Dragged over several ticks: nothing moves until it comes to rest.
+        windows[1].frame = rect(400, 50, 400, 300);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
         windows[1].frame = rect(1300, 50, 400, 300);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        // At rest on display B: it follows, and A closes the gap.
         assert_eq!(
             engine.step(&screens, &windows, &config),
             vec![
@@ -598,6 +626,125 @@ mod tests {
         for _ in 0..3 {
             assert!(engine.step(&screens, &windows, &config).is_empty());
         }
+    }
+
+    #[test]
+    fn a_window_dragged_within_its_display_returns_to_its_tile_once() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let mut windows = vec![
+            window(1, "Editor", rect(0, 0, 100, 100)),
+            window(2, "Editor", rect(0, 0, 100, 100)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        windows[0].frame = rect(200, 100, 300, 200);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![Move {
+                id: 1,
+                frame: rect(0, 0, 500, 500)
+            }]
+        );
+        // It keeps a size it prefers: left there, not retried.
+        windows[0].frame = rect(0, 0, 600, 500);
+        for _ in 0..3 {
+            assert!(engine.step(&screens, &windows, &config).is_empty());
+        }
+    }
+
+    #[test]
+    fn windows_that_leave_for_a_while_still_restore_to_their_first_frame() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let mut windows = vec![
+            window(1, "Safari", rect(40, 40, 300, 200)),
+            window(2, "Notes", rect(60, 60, 200, 300)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        // Safari is hidden, then shown again at its tiled frame.
+        let hidden = windows.remove(0);
+        engine.step(&screens, &windows, &config);
+        windows.insert(0, hidden);
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert_eq!(
+            engine.restore(),
+            vec![
+                Move {
+                    id: 1,
+                    frame: rect(40, 40, 300, 200)
+                },
+                Move {
+                    id: 2,
+                    frame: rect(60, 60, 200, 300)
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_gap_change_on_one_display_moves_only_its_windows() {
+        let screens = [
+            screen("A", "Built-in", rect(0, 0, 1000, 500), true),
+            screen("B", "HISENSE", rect(1000, 0, 1000, 500), false),
+        ];
+        let mut windows = vec![
+            window(1, "Editor", rect(0, 0, 100, 100)),
+            window(5, "Browser", rect(1100, 0, 100, 100)),
+            window(6, "Mail", rect(1200, 0, 100, 100)),
+        ];
+        let mut config = no_gaps();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        // Window 1 is dragged to B and joins the end of its layout.
+        windows[0].frame = rect(1500, 100, 200, 200);
+        engine.step(&screens, &windows, &config);
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        let before: Vec<Rect> = windows.iter().map(|w| w.frame).collect();
+        assert_eq!(before[0], rect(1667, 0, 333, 500));
+        config.displays = vec![rules::DisplayRule {
+            name: Some("HISENSE".into()),
+            outer: rules::EdgeOverrides {
+                top: Some(50),
+                ..Default::default()
+            },
+            ..Default::default()
+        }];
+        let moves = engine.step(&screens, &windows, &config);
+        // The order on B is kept, and only B's windows move.
+        assert_eq!(
+            moves,
+            vec![
+                Move {
+                    id: 1,
+                    frame: rect(1667, 50, 333, 450)
+                },
+                Move {
+                    id: 5,
+                    frame: rect(1000, 50, 333, 450)
+                },
+                Move {
+                    id: 6,
+                    frame: rect(1333, 50, 334, 450)
+                },
+            ]
+        );
+        // Changing the float rules starts the trees again.
+        config.float = vec![rules::FloatRule {
+            app_name: Some("Mail".into()),
+            ..Default::default()
+        }];
+        settle(&mut windows, &moves);
+        assert_eq!(engine.step(&screens, &windows, &config).len(), 2);
     }
 
     #[test]

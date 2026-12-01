@@ -247,6 +247,15 @@ impl ConfigStore {
         }
     }
 
+    /// Reads the document without refreshing the last good copy, for callers
+    /// that poll often. A missing file is an empty document.
+    pub fn peek(&self) -> Result<ConfigDocument, ConfigError> {
+        match self.read()? {
+            None => Ok(ConfigDocument::default()),
+            Some(bytes) => parse(&bytes),
+        }
+    }
+
     /// Writes the whole document if the file is still at `based_on`.
     pub fn save(&self, document: &ConfigDocument, based_on: &str) -> Result<String, ConfigError> {
         self.save_with(based_on, false, |current| {
@@ -367,6 +376,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = ConfigStore::new(dir.path());
         (dir, store)
+    }
+
+    #[test]
+    fn peeking_reads_the_file_without_writing_a_backup() {
+        let (dir, store) = store();
+        assert_eq!(store.peek().unwrap(), ConfigDocument::default());
+        fs::write(
+            dir.path().join(CONFIG_FILE),
+            br#"{"version":1,"namespaces":{"tiling":{"inner":4}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            store.peek().unwrap().namespaces["tiling"],
+            json!({"inner": 4})
+        );
+        assert!(!dir.path().join(LAST_GOOD_FILE).exists());
+        fs::write(dir.path().join(CONFIG_FILE), b"{").unwrap();
+        assert!(store.peek().is_err());
     }
 
     #[test]

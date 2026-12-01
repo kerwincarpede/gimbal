@@ -1,9 +1,11 @@
 //! Reads and moves visible windows through Accessibility.
 //!
 //! Each window gets a session-local ID by Accessibility element equality, so
-//! windows that share a title stay distinct. Every app gets a short
-//! messaging timeout and each read has an overall deadline; an app that does
-//! not answer in time keeps its last known windows instead of looking closed.
+//! windows that share a title stay distinct, and the ID survives while the
+//! window is hidden or minimised. Every app and window element gets a short
+//! messaging timeout and each read has an overall deadline, checked between
+//! windows; an app that does not answer in time keeps its last known windows
+//! instead of looking closed.
 //! Nothing here raises, activates or focuses a window.
 
 use std::{
@@ -54,6 +56,8 @@ unsafe extern "C" {
 const POSITION: u32 = 1;
 const SIZE: u32 = 2;
 const API_DISABLED: i32 = -25211;
+const INVALID_ELEMENT: i32 = -25202;
+const CANNOT_COMPLETE: i32 = -25204;
 /// The longest one app may take to answer one request.
 const APP_TIMEOUT: f32 = 0.1;
 /// The longest one full read may take.
@@ -69,6 +73,8 @@ struct Known {
 /// The Accessibility desktop and its session-local window identities.
 #[derive(Default)]
 pub(super) struct AxDesktop {
+    /// Every window seen while its app runs, including ones hidden or
+    /// minimised now, so they keep their IDs.
     known: Vec<Known>,
     next: WindowId,
     /// Each app's windows at its last complete read.
@@ -183,10 +189,11 @@ struct App {
     pid: i32,
     bundle_id: Option<String>,
     name: String,
+    hidden: bool,
 }
 
-/// Regular apps that are running and not hidden, other than Nimble.
-fn visible_apps() -> Vec<App> {
+/// Regular apps that are running, other than Nimble.
+fn running_apps() -> Vec<App> {
     autoreleasepool(|_| {
         NSWorkspace::sharedWorkspace()
             .runningApplications()
@@ -194,7 +201,6 @@ fn visible_apps() -> Vec<App> {
             .filter(|app| {
                 app.activationPolicy() == NSApplicationActivationPolicy::Regular
                     && !app.isTerminated()
-                    && !app.isHidden()
                     && app.processIdentifier() > 0
                     && app.processIdentifier() as u32 != std::process::id()
             })
@@ -202,6 +208,7 @@ fn visible_apps() -> Vec<App> {
                 let bundle_id = app.bundleIdentifier().map(|id| id.to_string());
                 App {
                     pid: app.processIdentifier(),
+                    hidden: app.isHidden(),
                     name: app
                         .localizedName()
                         .map(|name| name.to_string())
@@ -215,29 +222,26 @@ fn visible_apps() -> Vec<App> {
 }
 
 impl AxDesktop {
-    fn identify(&mut self, pid: i32, element: CFType, seen: &mut Vec<Known>) -> WindowId {
-        let found = self
+    fn identify(&mut self, pid: i32, element: CFType) -> WindowId {
+        if let Some(known) = self
             .known
             .iter()
-            .position(|known| known.pid == pid && known.element == element);
-        let known = match found {
-            Some(index) => self.known.swap_remove(index),
-            None => {
-                self.next += 1;
-                Known {
-                    pid,
-                    element,
-                    id: self.next,
-                }
-            }
-        };
-        let id = known.id;
-        seen.push(known);
-        id
+            .find(|known| known.pid == pid && known.element == element)
+        {
+            return known.id;
+        }
+        self.next += 1;
+        self.known.push(Known {
+            pid,
+            element,
+            id: self.next,
+        });
+        self.next
     }
 
     /// One app's eligible windows, or the error code that stopped the read.
-    fn read_app(&mut self, app: &App, seen: &mut Vec<Known>) -> Result<Vec<Observed>, i32> {
+    /// Stops with a timeout code once `deadline` passes.
+    fn read_app(&mut self, app: &App, deadline: Instant) -> Result<Vec<Observed>, i32> {
         // SAFETY: The PID comes from NSRunningApplication. The create returns
         // an owned reference; the timeout bounds every request to it.
         let element = unsafe {
@@ -256,7 +260,11 @@ impl AxDesktop {
         };
         let mut found = Vec::new();
         let mut identified = Vec::new();
+        let mut listed = Vec::new();
         for window in windows.get_all_values() {
+            if Instant::now() >= deadline {
+                return Err(CANNOT_COMPLETE);
+            }
             // SAFETY: The array keeps each non-null element alive.
             let window = unsafe {
                 if window.is_null() {
@@ -266,18 +274,28 @@ impl AxDesktop {
                 if value.type_of() != AXUIElementGetTypeID() {
                     continue;
                 }
+                // A timeout set on the app element does not reach its windows.
+                AXUIElementSetMessagingTimeout(value.as_CFTypeRef(), APP_TIMEOUT);
                 value
             };
+            listed.push(window.clone());
             match eligible(&window) {
                 Ok(Some(frame)) => identified.push((window, frame)),
                 Ok(None) => {}
                 // The window closed while it was read.
-                Err(-25202) => {}
+                Err(INVALID_ELEMENT) => {}
                 Err(code) => return Err(code),
             }
         }
+        // Forget windows of this app that are gone for good: no longer listed
+        // and no longer valid. Minimised windows stay listed and are kept.
+        self.known.retain(|known| {
+            known.pid != app.pid
+                || listed.contains(&known.element)
+                || !matches!(attribute(&known.element, "AXRole"), Err(INVALID_ELEMENT))
+        });
         for (window, frame) in identified {
-            let id = self.identify(app.pid, window, seen);
+            let id = self.identify(app.pid, window);
             found.push(Observed {
                 id,
                 bundle_id: app.bundle_id.clone(),
@@ -296,33 +314,27 @@ impl Desktop for AxDesktop {
             return Err(ACCESSIBILITY.into());
         }
         let deadline = Instant::now() + READ_TIME;
-        let apps = visible_apps();
-        let mut seen = Vec::new();
+        let apps = running_apps();
+        // Keep identities only for apps still running.
+        self.known
+            .retain(|known| apps.iter().any(|app| app.pid == known.pid));
         let mut last = HashMap::new();
         let mut out = Vec::new();
-        for app in &apps {
+        for app in apps.iter().filter(|app| !app.hidden) {
             let read = if Instant::now() < deadline {
-                self.read_app(app, &mut seen)
+                self.read_app(app, deadline)
             } else {
-                Err(-25204)
+                Err(CANNOT_COMPLETE)
             };
             let windows = match read {
                 Ok(windows) => windows,
                 Err(API_DISABLED) => return Err(ACCESSIBILITY.into()),
                 // A slow or busy app keeps the windows it had.
-                Err(_) => {
-                    let kept = self.last.get(&app.pid).cloned().unwrap_or_default();
-                    seen.extend(
-                        self.known
-                            .extract_if(.., |known| kept.iter().any(|w| w.id == known.id)),
-                    );
-                    kept
-                }
+                Err(_) => self.last.get(&app.pid).cloned().unwrap_or_default(),
             };
             out.extend(windows.iter().cloned());
             last.insert(app.pid, windows);
         }
-        self.known = seen;
         self.last = last;
         Ok(out)
     }

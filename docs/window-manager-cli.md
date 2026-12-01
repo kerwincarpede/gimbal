@@ -27,19 +27,19 @@ Management starts disabled. Workspace activations and layout restores temporaril
 While Nimble owns placement and is not paused, it tiles the visible windows of every display once per second:
 
 - **Eligible windows** are standard windows of regular, unhidden apps that are not minimised, not full screen, and allow Accessibility to move and resize them. Sheets, dialogs, panels, overlays and Nimble's own windows are left alone.
-- **Identity** lasts for the session and comes from the Accessibility element, never the title, so windows that share a title keep separate tiles.
+- **Identity** lasts while the app runs and comes from the Accessibility element, never the title, so windows that share a title keep separate tiles. A window that is hidden, minimised or full screen for a while leaves its tile and rejoins the end of the layout when it returns.
 - **Layout.** Each display has its own root. It lays windows side by side on a landscape area and stacks them on a portrait one. New windows join the end of the root with an equal share. When a window closes, single-window groups collapse and groups running the same way as their parent merge into it. With `"layout": "accordion"`, windows overlap, each offset by the accordion padding.
-- **Reflow** touches only the displays whose windows, visible area or settings changed, and moves only windows whose tile changed.
-- **Manual moves.** Dragging a tiled window to another display moves it into that display's layout; dragging it within a display puts it back into its tile once. A window that will not take its tile, such as one with a larger minimum size, is left where it settled and is not retried.
+- **Reflow** touches only the displays whose windows, visible area or gaps changed, and moves only windows whose tile changed. Changing `float` or `layout` lays every display out again.
+- **Manual moves.** Nimble waits until a moved window has stayed put for a second. A tiled window dropped on another display joins that display's layout; one dropped on its own display goes back into its tile once. A window that comes to rest short of its tile, such as one with a larger minimum size, is left there and is not retried.
 - **Displays.** When a display is removed, its windows join the display they now sit on, or the primary display.
 - **Permission loss.** If Accessibility access is revoked, Nimble moves nothing and reports `permissionRequired`. When access returns, it places every window again.
 - **Focus.** Tiling never raises, activates or focuses a window.
 
-Nimble never parks windows off screen. Each app gets a 100 ms Accessibility timeout and each read stops after 500 ms; an app that does not answer in time keeps its last known windows.
+Nimble never parks windows off screen. Each Accessibility request to an app or window times out after 100 ms, and a read of the desktop stops starting new windows after 500 ms; an app that does not answer in time keeps its last known windows. `nimble restore` returns windows to the frame they had when Nimble first saw them, even if they were hidden or minimised in between.
 
 ### Settings
 
-Tiling reads the `tiling` namespace of `nimble.json` on every tick, so edits apply within a second. All fields are optional; gaps are in points.
+Tiling reads the `tiling` namespace of `nimble.json` on every tick without rewriting any file, so edits apply within a second. All fields are optional; gaps are in points.
 
 ```json
 {
