@@ -3,6 +3,7 @@ import { Icon } from "../app/icons";
 import { keyLabel, keyName } from "../app/keys";
 import { useHost } from "../app/platform";
 import GimbalMark from "../app/GimbalMark";
+import HyperMark from "../app/HyperMark";
 import type { Platform } from "../runtime/types";
 import { hyperKeySlotCode, hyperModifiersGlyph } from "./hyperOptions";
 import { KINDS, KIND_ICONS, duplicateKeys, kindOf, labelOf, type Kind } from "./keymap";
@@ -134,7 +135,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
         {(found ?? []).map(({ leader: other, me, text }) => (
           <span key={other.id} className={`kk-ld${me ? " me" : ""}`}>{text}</span>
         ))}
-        {isHyper && <span className="kk-ld hyper">Hyper ✦</span>}
+        {isHyper && <span className="kk-ld hyper"><HyperMark size={12} />Hyper</span>}
       </span>
     ) : null;
   const leaderWords = (found: Mark[] | undefined) =>
@@ -188,7 +189,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
         type="button"
         disabled={!isHyper || !onHyper}
         onClick={isHyper ? onHyper : undefined}
-        className={`kk ${slot.reserved ? "rsv" : trigger ? "trig" : "na"}${markClass(found)}${sized(slot, cap)}`}
+        className={`kk ${slot.reserved ? "rsv" : trigger ? "trig" : "na"}${isHyper ? " hyper-trigger" : ""}${markClass(found)}${sized(slot, cap)}`}
         style={place(slot)}
         aria-label={`${slot.name}, ${why}${isHyper ? `, Hyper: hold it with a key for ${hyperMods}` : ""}${leaderWords(found)}`}
         title={isHyper ? `Hyper: hold it with another key for ${hyperMods}. Click to assign shortcuts.` : slot.reserved ? `${slot.reserved}: kept in every menu` : "Menus can't use this key"}
@@ -210,7 +211,7 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
               <span key={i} className="crumb-wrap">
                 {i > 0 && <span className="sep">›</span>}
                 <button type="button" className="crumb" aria-current={i === crumbs.length - 1 ? "location" : undefined} onClick={() => onPath(path.slice(0, i))}>
-                  {i === 0 && <GimbalMark size={12} />}
+                  {i === 0 && (leader.trigger.mode === "hyper" ? <HyperMark size={14} /> : <GimbalMark size={12} />)}
                   {crumb}
                 </button>
               </span>
@@ -243,8 +244,8 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
             {leaders.map((other) => {
               const me = other.id === leader.id;
               return (
-                <button key={other.id} type="button" className={`kk wide ${me ? "lead" : "olead"}`} title={`${other.name} leader · ${triggerPhrase(other.trigger, platform)}`} aria-label={`${other.name} leader, ${triggerPhrase(other.trigger, platform)}${me ? ", this leader" : ""}`} onClick={() => onLeader(other.id)}>
-                  <span className="kk-l">{other.trigger.key ? keyLabel(other.trigger.key, platform) : "—"}</span>
+                <button key={other.id} type="button" className={`kk wide ${me ? "lead" : "olead"}${other.trigger.mode === "hyper" ? " hyper-leader" : ""}`} title={`${other.name} leader · ${triggerPhrase(other.trigger, platform)}`} aria-label={`${other.name} leader, ${triggerPhrase(other.trigger, platform)}${me ? ", this leader" : ""}`} onClick={() => onLeader(other.id)}>
+                  <span className="kk-l">{other.trigger.mode === "hyper" && <HyperMark size={16} />}{other.trigger.key ? keyLabel(other.trigger.key, platform) : "—"}</span>
                   <span className="kk-n">{me ? "This leader" : other.name}</span>
                 </button>
               );

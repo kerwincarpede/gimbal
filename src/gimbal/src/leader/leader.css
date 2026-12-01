@@ -21,6 +21,7 @@
 .lc-insp { flex: 1; min-height: 0; overflow: auto; padding: 12px 20px 28px; display: flex; flex-direction: column; gap: 14px; min-width: 0; transition: padding-bottom var(--d3) var(--ease); }
 .lc-insp > * { flex: none; }
 .hyper-summary { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+.hyper-summary h2, .hyper-heading { display: inline-flex; align-items: center; gap: 8px; }
 .hyper-summary p { color: var(--ink-2); font-size: 13px; line-height: 1.6; }
 .hyper-summary .msg.bad { color: var(--bad); }
 .app.dirty:has(.savebar.show) .lc-tree, .app.dirty:has(.savebar.show) .lc-insp { padding-bottom: 92px; }
@@ -148,7 +149,11 @@
 /* A key menus can't use that opens a leader, or Caps Lock as Hyper: readable, not faded. */
 .kk.trig { cursor: default; }
 .kk.trig .kk-l { color: var(--ink); font-weight: 600; white-space: nowrap; }
-.kk-ld.hyper { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.kk-ld.hyper { display: inline-flex; align-items: center; gap: 3px; background: var(--surface); color: var(--ink); border-color: var(--accent-edge); }
+.kk.hyper-trigger, .kk.hyper-leader { background: linear-gradient(135deg, color-mix(in oklab, var(--accent) 14%, var(--key-top)), color-mix(in oklab, var(--ty-url) 12%, var(--key-top))); border-color: var(--accent-edge); }
+.kk.hyper-trigger:not(:disabled) { cursor: pointer; }
+.kk.hyper-leader.lead { box-shadow: 0 3px 0 var(--accent-edge); }
+.kk.hyper-leader .kk-l { display: inline-flex; align-items: center; gap: 5px; }
 /* A key that opens a leader: an amber ring and a tag naming the leader, over whatever the key holds. */
 .kk.leadk { border-color: var(--signal-2); border-style: solid; outline: 2px solid var(--signal); outline-offset: 1px; opacity: 1; }
 .kk.oleadk { border-color: var(--ink-3); border-style: solid; outline: 1.5px dashed var(--ink-3); outline-offset: 1px; opacity: 1; }

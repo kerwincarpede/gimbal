@@ -1,0 +1,9 @@
+.hyper-mark { display: inline-block; flex: none; vertical-align: middle; }
+.kc.hyper-keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: linear-gradient(135deg, color-mix(in oklab, var(--accent) 14%, var(--key-top)), color-mix(in oklab, var(--ty-url) 12%, var(--key-top)));
+  border-color: var(--accent-edge);
+}

@@ -289,7 +289,7 @@ describe("KeyboardMap", () => {
     const capsKey = () => document.querySelector<HTMLElement>('.kk[aria-label^="Caps Lock"]')!;
     const { rerender, ...handlers } = show();
     expect(capsKey()).toHaveClass("na");
-    expect(within(capsKey()).queryByText("Hyper ✦")).not.toBeInTheDocument();
+    expect(within(capsKey()).queryByText("Hyper")).not.toBeInTheDocument();
 
     const caps: Leader = { ...main, trigger: { key: "CapsLock", mode: "tap", holdMs: 300 } };
     const props = { leaders: [caps, other], path: [], selectedKey: null, adding: null, direction: 0, ...handlers };
@@ -298,10 +298,12 @@ describe("KeyboardMap", () => {
     expect(capsKey()).not.toHaveClass("na");
     expect(within(capsKey()).getByText("⇪ Caps Lock")).toBeInTheDocument();
     expect(within(capsKey()).getByText("Leader")).toBeInTheDocument();
-    expect(within(capsKey()).queryByText("Hyper ✦")).not.toBeInTheDocument();
+    expect(within(capsKey()).queryByText("Hyper")).not.toBeInTheDocument();
 
     rerender(<KeyboardMap leader={caps} {...props} hyper />);
-    expect(within(capsKey()).getByText("Hyper ✦")).toBeInTheDocument();
+    expect(within(capsKey()).getByText("Hyper")).toBeInTheDocument();
+    expect(capsKey()).toHaveClass("hyper-trigger");
+    expect(within(capsKey()).getByText("Hyper").querySelector("svg")).toHaveAttribute("aria-hidden", "true");
     expect(within(capsKey()).getByText("Leader")).toBeInTheDocument();
     expect(capsKey()).toHaveAccessibleName(/Hyper/);
     // Other modifiers stay faded.
@@ -310,9 +312,10 @@ describe("KeyboardMap", () => {
     // When another key is chosen as Hyper, that key gets the Hyper badge instead.
     rerender(<KeyboardMap leader={main} {...props} hyper="rightOption" hyperIncludeShift={false} />);
     const rightOpt = document.querySelector<HTMLElement>('.kk[aria-label^="Right Option"]')!;
-    expect(within(rightOpt).getByText("Hyper ✦")).toBeInTheDocument();
+    expect(within(rightOpt).getByText("Hyper")).toBeInTheDocument();
     expect(rightOpt).toHaveAccessibleName(/⌃⌥⌘/);
-    expect(within(capsKey()).queryByText("Hyper ✦")).not.toBeInTheDocument();
+    expect(within(capsKey()).queryByText("Hyper")).not.toBeInTheDocument();
+    expect(capsKey()).not.toHaveClass("hyper-trigger");
   });
 });
 

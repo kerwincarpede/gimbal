@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Switch } from "../app/controls";
 import { Icon } from "../app/icons";
+import HyperMark from "../app/HyperMark";
 import { keyLabel } from "../app/keys";
 import { useHost } from "../app/platform";
 import { useToast } from "../app/toast";
@@ -212,7 +213,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
             {leaders.map((other, i) => (
               <li key={other.id} className={`ldr-row${other.id === leader?.id ? " on" : ""}`} style={{ "--i": i } as CSSProperties}>
                 <button type="button" className={`ldr${other.id === leader?.id ? " sel" : ""}`} aria-current={other.id === leader?.id} onClick={() => chooseLeader(other.id)}>
-                  <kbd className={`kc sm${other.trigger.key ? "" : " empty"}`}>{other.trigger.mode === "hyper" ? "✦" : other.trigger.key ? keyLabel(other.trigger.key, platform) : "—"}</kbd>
+                  <kbd className={`kc sm${other.trigger.mode === "hyper" ? " hyper-keycap" : other.trigger.key ? "" : " empty"}`}>{other.trigger.mode === "hyper" ? <HyperMark size={24} /> : other.trigger.key ? keyLabel(other.trigger.key, platform) : "—"}</kbd>
                   <span className="ldr-txt">
                     <b>{other.name || "Unnamed"}</b>
                     <small>{other.trigger.key ? leaderSummary(other) : `No key yet · ${countItems(other.items) ? `${countItems(other.items)} items` : "empty"}`}</small>
@@ -231,7 +232,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
             {status?.hyper?.enabled && status.hyper.supported && !hyperLeader && (
               <li className="ldr-row">
                 <button type="button" className="ldr" aria-label="Hyper shortcuts, no shortcuts yet. Click to assign keys." onClick={chooseHyper}>
-                  <kbd className="kc sm">✦</kbd>
+                  <kbd className="kc sm hyper-keycap"><HyperMark size={24} /></kbd>
                   <span className="ldr-txt"><b>Hyper shortcuts</b><small>No shortcuts yet · click to assign keys</small></span>
                 </button>
               </li>
@@ -339,7 +340,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
           <aside className="lc-insp" aria-label="Inspector">
             {selected === "root" ? isHyper ? (
               <div className="hyper-summary">
-                <h2>Hyper shortcuts</h2>
+                <h2><HyperMark size={24} />Hyper shortcuts</h2>
                 <p>Hold Hyper and press an assigned key to run its action. For a menu, release Hyper, then press the next key.</p>
                 <p>Click a dashed key on the map or choose Add to assign a shortcut. Choose an existing key to change it.</p>
                 {!status?.hyper?.active && <p className="msg bad">{status?.hyper?.error ?? "Hyper is not active on this computer. Your shortcuts are kept."}</p>}

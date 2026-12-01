@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { Switch } from "../app/controls";
 import { Icon } from "../app/icons";
+import HyperMark from "../app/HyperMark";
 import { useOpenSettings } from "../app/openSettings";
 import Dialog from "../app/Dialog";
 import { leader } from "./api";
@@ -75,7 +76,7 @@ export default function HyperDialog({ hyper, nativeInput, onClose, onShortcuts }
           <div className="hyper-row">
             <div className="hyper-row-head">
               <label htmlFor={`${ids}-key`} className="hyper-title">
-                <span>Hyper Key</span>
+                <span className="hyper-heading"><HyperMark />Hyper Key</span>
                 {draft.enabled && (
                   <span
                     className={`live${current.active && !dirty ? "" : " off"}`}
