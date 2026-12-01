@@ -165,6 +165,8 @@ export default function FirstRun({ onDone }: Props) {
     );
   };
 
+  // The notice to come back is only useful while a permission is still needed.
+  const waiting = opened && (permissions?.accessibility === "needed" || permissions?.inputMonitoring === "needed");
   const phrase = triggerPhrase(chosen, platform);
   const title = (text: string) => <h3 ref={heading} tabIndex={-1}>{text}</h3>;
   let body;
@@ -186,7 +188,7 @@ export default function FirstRun({ onDone }: Props) {
           <p>Nimble asks for these only when you click. macOS then shows its prompt and opens the right page of System Settings, where you turn Nimble on.</p>
           {permRow("accessibility", "Accessibility", "Lets Nimble move and resize windows when a workspace opens. Without it, workspaces still open their apps, folders and websites.")}
           {permRow("inputMonitoring", "Input Monitoring", "Lets Nimble notice when you tap or hold a leader key, such as Right ⌘ or Hold Tab. Shortcut leaders work without it.")}
-          {opened && (
+          {waiting && (
             <div className="perm-back">
               <p className="small" role="status">Come back here once you've turned Nimble on. Nimble checks again when you return.</p>
               <button type="button" className="btn sm" onClick={check}>Check again</button>

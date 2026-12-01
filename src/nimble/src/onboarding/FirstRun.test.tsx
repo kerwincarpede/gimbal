@@ -152,7 +152,8 @@ describe("FirstRun", () => {
     expect(requests(calls, "openPermission")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Open System Settings for Input Monitoring" }));
     await waitFor(() => expect(screen.getAllByText("Allowed")).toHaveLength(2));
-    expect(screen.getByText(/Nimble checks again when you return\./)).toBeInTheDocument();
+    // Nothing is still needed, so there's no notice to come back.
+    expect(screen.queryByText(/Nimble checks again when you return\./)).not.toBeInTheDocument();
     expect(requests(calls, "openPermission")).toEqual([{ kind: "openPermission", which: "inputMonitoring" }]);
 
     // Back and forward again.
@@ -539,6 +540,14 @@ describe("FirstRun", () => {
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+
+    // Once nothing is still needed, the notice to come back goes away.
+    expect(screen.getByText(/Nimble checks again when you return\./)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open System Settings for Input Monitoring" }));
+    await waitFor(() => expect(screen.getAllByText("Allowed")).toHaveLength(2));
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByText(/Nimble checks again when you return\./)).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
 
     // Permissions can wait for Settings.
     next();
