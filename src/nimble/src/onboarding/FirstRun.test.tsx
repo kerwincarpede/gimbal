@@ -399,7 +399,7 @@ describe("FirstRun", () => {
     });
     await show();
     next("Get started");
-    fireEvent.click(screen.getByRole("button", { name: "Open System Settings for Accessibility" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open System Settings for Input Monitoring" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("System Settings is not available");
   });
 
