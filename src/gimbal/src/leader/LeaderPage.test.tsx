@@ -165,7 +165,7 @@ describe("Hyper shortcuts", () => {
 
   it("keeps assignments in the sidebar and preserves them when closing Hyper settings", () => {
     const { edits } = show({ host, leaderStatus: hyperStatus, config: { leaders: [main, hyper] } });
-    fireEvent.click(screen.getByRole("button", { name: "Configure Hyper key" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Hyper key,/ }));
     expect(screen.queryByRole("button", { name: "Assign shortcuts" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
