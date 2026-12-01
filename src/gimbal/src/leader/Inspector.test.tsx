@@ -5,6 +5,7 @@ import { HostContext, type Host } from "../app/platform";
 import { ToastProvider } from "../app/toasts";
 import { unavailableTargets, type Permissions } from "../runtime/types";
 import { mockCommands, type CommandHandlers } from "../test/mockCommands";
+import { forgetInstalledApps } from "../workspace/apps";
 import type { Profile } from "../workspace/api";
 import { ItemSettings, LeaderSettings, LeaderSummary } from "./Inspector";
 import type { Leader, LeaderStatus, MenuItem } from "./types";
@@ -465,6 +466,41 @@ function showItem(props: Partial<ItemProps> = {}, host: Host = { platform: "linu
 }
 
 describe("ItemSettings", () => {
+  it("uses installed names for a picker choice and a typed local ID", async () => {
+    forgetInstalledApps();
+    const app = { kind: "desktopId", id: "com.example.Password" } as const;
+    mockCommands({ workspace_request: () => [{ name: "1Password", app }] });
+    const item: MenuItem = { ...slack, action: { ...slack.action, label: "Open app", targets: { ...unavailableTargets(), linux: { type: "app", app: { kind: "desktopId", id: "" } } } } };
+    const { onChange } = showItem({ item });
+    fireEvent.click(screen.getByRole("button", { name: /Choose from your apps/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "1Password" }));
+    fireEvent.change(screen.getByLabelText("Desktop entry ID on Linux (this computer)"), { target: { value: app.id } });
+    expect(onChange.mock.calls).toHaveLength(2);
+    for (const [next] of onChange.mock.calls) expect(next).toMatchObject({ autoLabel: true, action: { label: "1Password" } });
+    forgetInstalledApps();
+  });
+
+  it.each([
+    [undefined, "Open website", "next.example", true],
+    [undefined, "My site", "My site", false],
+    [undefined, "Open app", "next.example", true],
+    [undefined, "New menu", "next.example", true],
+    [false, "Open website", "Open website", false],
+    [true, "prior.example", "next.example", true],
+  ] as const)("preserves ownership %s of %s across reload until a local edit", (autoLabel, label, expected, follows) => {
+    const persisted = JSON.stringify({ ...slack, autoLabel, action: { ...slack.action, label } });
+    const { onChange } = showItem({ item: JSON.parse(persisted) as MenuItem });
+    expect(screen.getByLabelText("Label")).toHaveValue(label);
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Other computers…" }));
+    fireEvent.change(screen.getByLabelText("macOS"), { target: { value: "url" } });
+    expect(onChange.mock.lastCall?.[0].action.label).toBe(label);
+    fireEvent.change(screen.getByLabelText("Address on Linux (this computer)"), { target: { value: "https://next.example/?secret" } });
+    expect(onChange.mock.lastCall?.[0]).toMatchObject({ autoLabel: follows, action: { label: expected } });
+    fireEvent.change(screen.getByLabelText("Does"), { target: { value: "menu" } });
+    expect(onChange.mock.lastCall?.[0]).toMatchObject({ autoLabel: follows, label: follows ? "New menu" : label });
+  });
+
   it("records a new key and refuses the reserved ones", () => {
     const { onChange } = showItem();
     const key = screen.getByRole("button", { name: "Key a. Click, then press a new key." });
@@ -528,9 +564,9 @@ describe("ItemSettings", () => {
   it("edits an action's label and its target here and on other computers", () => {
     const { onChange } = showItem();
     fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Chat" } });
-    expect(onChange).toHaveBeenLastCalledWith({ ...slack, action: { ...slack.action, label: "Chat" } });
+    expect(onChange).toHaveBeenLastCalledWith({ ...slack, autoLabel: false, action: { ...slack.action, label: "Chat" } });
     fireEvent.change(screen.getByLabelText("Address on Linux (this computer)"), { target: { value: "https://chat.example" } });
-    expect(onChange).toHaveBeenLastCalledWith({ ...slack, action: { ...slack.action, targets: { ...slack.action.targets, linux: { type: "url", url: "https://chat.example" } } } });
+    expect(onChange).toHaveBeenLastCalledWith({ ...slack, autoLabel: false, action: { ...slack.action, targets: { ...slack.action.targets, linux: { type: "url", url: "https://chat.example" } } } });
 
     expect(screen.queryByLabelText("macOS")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Other computers…" }));
@@ -547,7 +583,62 @@ describe("ItemSettings", () => {
     const does = screen.getByLabelText("Does");
     expect(does).toHaveValue("url");
     fireEvent.change(does, { target: { value: "menu" } });
-    expect(onChange).toHaveBeenLastCalledWith({ type: "submenu", key: "a", label: "Slack", items: [] });
+    expect(onChange).toHaveBeenLastCalledWith({ type: "submenu", key: "a", autoLabel: false, label: "Slack", items: [] });
+  });
+
+  it("renames an auto-labelled workspace item when Does switches between launch and rearrange", () => {
+    const launchWrite: MenuItem = { type: "workspace", key: "w", autoLabel: true, label: "Launch Writing", profileId: "write", mode: "activate" };
+    const rearrangeWrite: MenuItem = { ...launchWrite, mode: "restore", label: "Rearrange Writing" };
+    const { onChange, rerender } = showItem({ item: launchWrite, path: ["w"] });
+    fireEvent.change(screen.getByLabelText("Does"), { target: { value: "rearrange" } });
+    expect(onChange).toHaveBeenLastCalledWith(rearrangeWrite);
+
+    rerender(
+      <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+        <ItemSettings item={rearrangeWrite} path={["w"]} leader={owner} siblings={owner.items} profiles={profiles} onChange={onChange} onDelete={() => {}} onOpen={() => {}} />
+      </HostContext.Provider>,
+    );
+    fireEvent.change(screen.getByLabelText("Does"), { target: { value: "launch" } });
+    expect(onChange).toHaveBeenLastCalledWith(launchWrite);
+
+    const unassigned: MenuItem = { ...desk, autoLabel: true };
+    rerender(
+      <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+        <ItemSettings item={unassigned} path={["d"]} leader={owner} siblings={owner.items} profiles={profiles} onChange={onChange} onDelete={() => {}} onOpen={() => {}} />
+      </HostContext.Provider>,
+    );
+    fireEvent.change(screen.getByLabelText("Does"), { target: { value: "rearrange" } });
+    expect(onChange).toHaveBeenLastCalledWith({ ...unassigned, mode: "restore", label: "Rearrange windows" });
+
+    const custom: MenuItem = { ...launchWrite, autoLabel: false, label: "Focus" };
+    rerender(
+      <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+        <ItemSettings item={custom} path={["w"]} leader={owner} siblings={owner.items} profiles={profiles} onChange={onChange} onDelete={() => {}} onOpen={() => {}} />
+      </HostContext.Provider>,
+    );
+    fireEvent.change(screen.getByLabelText("Does"), { target: { value: "rearrange" } });
+    expect(onChange).toHaveBeenLastCalledWith({ ...custom, mode: "restore" });
+  });
+
+  it("hands a cleared label back to automatic naming", () => {
+    const { onChange, rerender } = showItem({ item: { ...slack, autoLabel: false } });
+    fireEvent.change(screen.getByLabelText("Label"), { target: { value: " " } });
+    const cleared = onChange.mock.lastCall?.[0] as MenuItem;
+    expect(cleared).toMatchObject({ autoLabel: true, action: { label: " " } });
+    const show = (item: MenuItem) =>
+      rerender(
+        <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+          <ItemSettings item={item} path={["a"]} leader={owner} siblings={owner.items} profiles={profiles} onChange={onChange} onDelete={() => {}} onOpen={() => {}} />
+        </HostContext.Provider>,
+      );
+    show(cleared);
+    fireEvent.change(screen.getByLabelText("Address on Linux (this computer)"), { target: { value: "https://chat.example/x" } });
+    expect(onChange.mock.lastCall?.[0]).toMatchObject({ autoLabel: true, action: { label: "chat.example" } });
+
+    // A blank label saved as the user's own still follows the next pick.
+    show({ ...desk, autoLabel: false, label: "" });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "write" } });
+    expect(onChange).toHaveBeenLastCalledWith({ ...desk, autoLabel: true, profileId: "write", label: "Launch Writing" });
   });
 
   it("chooses a workspace and names the item after it", () => {
@@ -556,7 +647,7 @@ describe("ItemSettings", () => {
     expect(select).toHaveValue("");
     expect(within(select).getByRole("option", { name: "Choose a workspace…" })).toBeInTheDocument();
     fireEvent.change(select, { target: { value: "write" } });
-    expect(onChange).toHaveBeenLastCalledWith({ ...desk, profileId: "write", label: "Launch Writing" });
+    expect(onChange).toHaveBeenLastCalledWith({ ...desk, autoLabel: true, profileId: "write", label: "Launch Writing" });
 
     // A label the user wrote stays.
     const named: MenuItem = { ...desk, label: "Focus", profileId: "desk" };
@@ -566,13 +657,13 @@ describe("ItemSettings", () => {
       </HostContext.Provider>,
     );
     fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "write" } });
-    expect(onChange).toHaveBeenLastCalledWith({ ...named, profileId: "write" });
+    expect(onChange).toHaveBeenLastCalledWith({ ...named, autoLabel: false, profileId: "write" });
     fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Deep work" } });
-    expect(onChange).toHaveBeenLastCalledWith({ ...named, label: "Deep work" });
+    expect(onChange).toHaveBeenLastCalledWith({ ...named, autoLabel: false, label: "Deep work" });
   });
 
   it("renames a rearrange item that followed its old workspace, and flags workspaces without a layout", () => {
-    const item: MenuItem = { type: "workspace", key: "r", label: "Rearrange Desk", profileId: "desk", mode: "restore" };
+    const item: MenuItem = { type: "workspace", autoLabel: true, key: "r", label: "Rearrange Desk", profileId: "desk", mode: "restore" };
     const { onChange } = showItem({ item, path: ["r"] }, { platform: "linux", wayland: true });
     expect(screen.getByRole("option", { name: "Desk (no layout)" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Writing" })).toBeInTheDocument();

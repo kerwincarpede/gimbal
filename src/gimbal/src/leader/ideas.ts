@@ -29,8 +29,8 @@ function urlEverywhere(url: string): PlatformTargets {
   return { macos: { type: "url", url }, windows: { type: "url", url }, linux: { type: "url", url } };
 }
 
-function action(key: string, label: string, targets: PlatformTargets): MenuItem {
-  return { type: "action", key, action: { id: newActionId(), label, targets } };
+function action(key: string, label: string, targets: PlatformTargets, autoLabel = false): MenuItem {
+  return { type: "action", key, autoLabel, action: { id: newActionId(), label, targets } };
 }
 
 /**
@@ -43,18 +43,19 @@ export function ideaItems(idea: IdeaName, profiles: Profile[], platform: Platfor
     return profiles.flatMap((profile) => {
       const key = keyFor(profile.name, used);
       if (!key) return [];
-      const launch: MenuItem = { type: "workspace", key, label: `Launch ${profile.name}`, profileId: profile.id, mode: "activate" };
+      const launch: MenuItem = { type: "workspace", key, autoLabel: true, label: `Launch ${profile.name}`, profileId: profile.id, mode: "activate" };
       if (!profileHasLayoutForPlatform(profile, platform, wayland)) return [launch];
-      return [launch, { type: "workspace", key: key.toUpperCase(), label: `Rearrange ${profile.name}`, profileId: profile.id, mode: "restore" }];
+      return [launch, { type: "workspace", autoLabel: true, key: key.toUpperCase(), label: `Rearrange ${profile.name}`, profileId: profile.id, mode: "restore" }];
     });
   }
   if (idea === "projects") {
     const here = (type: "folder" | "app" | "command"): PlatformTargets => ({ ...unavailableTargets(), [platform]: blankTarget(type, platform) });
     return [{
       type: "submenu",
+      autoLabel: false,
       key: "p",
       label: "My project",
-      items: [action("o", "Open folder", here("folder")), action("e", "Open in editor", here("app")), action("d", "Dev server", here("command"))],
+      items: [action("o", "Open folder", here("folder"), true), action("e", "Open in editor", here("app")), action("d", "Dev server", here("command"))],
     }];
   }
   const links = [

@@ -11,7 +11,10 @@ import { OtherComputers, TargetFields } from "../runtime/TargetFields";
 import type { Permissions } from "../runtime/types";
 import type { Profile } from "../workspace/api";
 import { leader as request } from "./api";
-import { KINDS, convertItem, kindOf, labelOf, type Kind } from "./keymap";
+import { useInstalledApps } from "../workspace/apps";
+import { sameAppIdentity } from "../workspace/layouts";
+import { targetLabel } from "./targetLabel";
+import { KINDS, convertItem, followsTarget, kindOf, labelOf, namedItem, workspaceLabel, type Kind } from "./keymap";
 import { isNamedKey, isReservedKey, keySpoken, keyText, menuKeyOf } from "./menuKeys";
 import { isModifierKey, restorable } from "./navigation";
 import { CAPS_LOCK, HINT_RANGE, HOLD_RANGE, MODE_HELP, conflicts, quickKeys, recordedKey, triggerPhrase, triggerProblem } from "./triggers";
@@ -295,6 +298,7 @@ export function ItemSettings({ item, path, leader, siblings, profiles, onChange,
   const [listening, setListening] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const apps = useInstalledApps();
   const kind = kindOf(item, platform);
   const duplicate = siblings.filter((sibling) => sibling.key === item.key).length > 1;
 
@@ -331,17 +335,21 @@ export function ItemSettings({ item, path, leader, siblings, profiles, onChange,
       {message && <p className="msg bad" role="alert">{message}</p>}
       <div className="field">
         <label htmlFor={`${ids}-label`}>Label</label>
-        <input id={`${ids}-label`} type="text" value={labelOf(item)} autoComplete="off" aria-invalid={!labelOf(item).trim()} onChange={(e) => onChange(item.type === "action" ? { ...item, action: { ...item.action, label: e.target.value } } : { ...item, label: e.target.value })} />
+        <input id={`${ids}-label`} type="text" value={labelOf(item)} autoComplete="off" aria-invalid={!labelOf(item).trim()} onChange={(e) => onChange(namedItem(item, e.target.value, !e.target.value.trim()))} />
       </div>
       <div className="field">
         <label htmlFor={`${ids}-does`}>Does</label>
-        <select id={`${ids}-does`} value={kind} onChange={(e) => onChange(convertItem(item, e.target.value as Kind, platform))}>
+        <select id={`${ids}-does`} value={kind} onChange={(e) => onChange(convertItem(item, e.target.value as Kind, platform, item.type === "workspace" ? profiles.find((p) => p.id === item.profileId)?.name : undefined))}>
           {KINDS.map(({ kind: value, does }) => <option key={value} value={value}>{does}</option>)}
         </select>
       </div>
       {item.type === "action" && (
         <>
-          <TargetFields target={item.action.targets[platform]} platform={platform} here typeChoice={false} onChange={(target) => onChange({ ...item, action: { ...item.action, targets: { ...item.action.targets, [platform]: target } } })} />
+          <TargetFields target={item.action.targets[platform]} platform={platform} here typeChoice={false} onChange={(target, pickedName) => {
+            const next = { ...item, action: { ...item.action, targets: { ...item.action.targets, [platform]: target } } };
+            const known = target.type === "app" ? apps?.find((entry) => sameAppIdentity(entry.app, target.app))?.name : undefined;
+            onChange(followsTarget(item) ? namedItem(next, targetLabel(target, pickedName ?? known), true) : { ...next, autoLabel: false });
+          }} />
           <OtherComputers targets={item.action.targets} platform={platform} onChange={(p, target) => onChange({ ...item, action: { ...item.action, targets: { ...item.action.targets, [p]: target } } })} />
         </>
       )}
@@ -350,10 +358,8 @@ export function ItemSettings({ item, path, leader, siblings, profiles, onChange,
           <label htmlFor={`${ids}-ws`}>Workspace</label>
           <select id={`${ids}-ws`} value={profiles.some(({ id }) => id === item.profileId) ? item.profileId : ""} onChange={(e) => {
             const profile = profiles.find(({ id }) => id === e.target.value);
-            const previous = profiles.find(({ id }) => id === item.profileId)?.name;
-            const verb = item.mode === "restore" ? "Rearrange" : "Launch";
-            const generic = !item.label.trim() || KINDS.some(({ does }) => does === item.label) || (previous && item.label === `${verb} ${previous}`);
-            onChange({ ...item, profileId: e.target.value, label: generic && profile ? `${verb} ${profile.name}` : item.label });
+            const autoLabel = followsTarget(item);
+            onChange({ ...item, profileId: e.target.value, autoLabel, label: autoLabel ? workspaceLabel(item.mode, profile?.name) : item.label });
           }}>
             <option value="">{item.profileId ? "Missing workspace" : "Choose a workspace…"}</option>
             {profiles.map((profile) => (

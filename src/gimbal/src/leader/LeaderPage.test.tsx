@@ -400,7 +400,7 @@ describe("LeaderPage", () => {
 
     fireEvent.click(add());
     fireEvent.click(screen.getByRole("menuitem", { name: /^Menu/ }));
-    expect(latest()[0].items[3]).toEqual({ type: "submenu", key: "b", label: "New menu", items: [] });
+    expect(latest()[0].items[3]).toEqual({ type: "submenu", key: "b", autoLabel: true, label: "New menu", items: [] });
     expect(within(inspector()).getByLabelText("Label")).toHaveValue("New menu");
 
     fireEvent.click(screen.getByRole("button", { name: "Add to New menu" }));

@@ -63,6 +63,10 @@ Select an item to edit it:
 
 Each action has its own target per platform, so one key can open an app on macOS and a website on Windows. A key with nothing set up here does nothing on this computer.
 
+When you choose an app on this computer, its name becomes the cut’s **Label**. If you enter an app ID, Gimbal uses a matching installed app’s name, or falls back to the ID or executable name. Folders use the folder name, websites use the hostname, and commands use the program name. A shell expression with no single clear executable keeps **Run command**. Workspace cuts use **Launch** or **Rearrange** followed by the workspace name.
+
+Edit **Label** to keep your own name, even if you later change what the cut does; clear it to go back to automatic names. Otherwise, the name follows edits you make to its target on this computer. Loading a configuration or setting up another computer’s target does not rename a cut.
+
 ### Workspace keys
 
 **Launch workspace** opens a saved workspace's items and restores its layout, as **Launch** does. **Rearrange windows** moves windows that are already open into its layout and launches nothing; the picker marks workspaces with no layout. The key stores only the workspace's ID, so renaming the workspace keeps it working, and a removed workspace is flagged in the menu and blocks saving until you choose another.

@@ -43,34 +43,55 @@ export function labelOf(item: MenuItem): string {
   return item.type === "action" ? item.action.label : item.label;
 }
 
+function defaultLabel(kind: Kind): string {
+  return kind === "menu" ? "New menu" : KINDS.find((k) => k.kind === kind)!.does;
+}
+
+/** Every default label an older version could have left on an item of any kind. */
+const GENERIC_LABELS = new Set([...KINDS.map((k) => k.does), defaultLabel("menu")]);
+
+/** Whether an edit may rename `item`. A blank label follows; missing ownership is a legacy item, which follows only with a generic default. Consult it only in edit handlers. */
+export function followsTarget(item: MenuItem): boolean {
+  const label = labelOf(item);
+  return !label.trim() || (item.autoLabel ?? GENERIC_LABELS.has(label));
+}
+
+export function namedItem(item: MenuItem, label: string, autoLabel: boolean): MenuItem {
+  return item.type === "action" ? { ...item, autoLabel, action: { ...item.action, label } } : { ...item, autoLabel, label };
+}
+
+export function workspaceLabel(mode: "activate" | "restore", name?: string): string {
+  return name ? `${mode === "restore" ? "Rearrange" : "Launch"} ${name}` : defaultLabel(mode === "restore" ? "rearrange" : "launch");
+}
+
 /** A new item of `kind` on `key`, set up for this computer. */
 export function newItem(kind: Kind, key: string, platform: Platform, label?: string): MenuItem {
-  const name = label ?? KINDS.find((k) => k.kind === kind)?.does ?? "New item";
+  const name = label ?? defaultLabel(kind);
+  const autoLabel = label === undefined;
   switch (kind) {
     case "menu":
-      return { type: "submenu", key, label: label ?? "New menu", items: [] };
+      return { type: "submenu", key, autoLabel, label: name, items: [] };
     case "launch":
     case "rearrange":
-      return { type: "workspace", key, label: name, profileId: "", mode: kind === "rearrange" ? "restore" : "activate" };
+      return { type: "workspace", key, autoLabel, label: name, profileId: "", mode: kind === "rearrange" ? "restore" : "activate" };
     default: {
       const type = kind === "cmd" ? "command" : kind;
-      return { type: "action", key, action: { id: newActionId(), label: name, targets: { ...unavailableTargets(), [platform]: blankTarget(type, platform) } } };
+      return { type: "action", key, autoLabel, action: { id: newActionId(), label: name, targets: { ...unavailableTargets(), [platform]: blankTarget(type, platform) } } };
     }
   }
 }
 
-/** `item` changed to do `kind`, keeping its key and label. */
-export function convertItem(item: MenuItem, kind: Kind, platform: Platform): MenuItem {
+/** Change kind without dropping an explicit name or another computer's target. */
+export function convertItem(item: MenuItem, kind: Kind, platform: Platform, workspaceName?: string): MenuItem {
   if (kindOf(item, platform) === kind) return item;
-  const label = labelOf(item);
-  if (kind === "launch" || kind === "rearrange") {
-    if (item.type === "workspace") return { ...item, mode: kind === "rearrange" ? "restore" : "activate" };
-    return newItem(kind, item.key, platform, label);
+  const auto = followsTarget(item);
+  if (item.type === "workspace" && (kind === "launch" || kind === "rearrange")) {
+    const mode = kind === "rearrange" ? "restore" : "activate";
+    return { ...item, mode, autoLabel: auto, label: auto ? workspaceLabel(mode, workspaceName) : item.label };
   }
-  if (kind === "menu") return { type: "submenu", key: item.key, label, items: [] };
-  const fresh = newItem(kind, item.key, platform, label);
+  const fresh = newItem(kind, item.key, platform, auto ? undefined : labelOf(item));
   if (item.type === "action" && fresh.type === "action") {
-    return { ...item, action: { ...item.action, targets: { ...item.action.targets, [platform]: fresh.action.targets[platform] } } };
+    return { ...fresh, action: { ...fresh.action, id: item.action.id, targets: { ...item.action.targets, [platform]: fresh.action.targets[platform] } } };
   }
   return fresh;
 }
