@@ -2,7 +2,7 @@ import { useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "
 import { Grip, Icon, type IconName } from "../app/icons";
 import { useFlip } from "../app/motion";
 import { hereName, useHost } from "../app/platform";
-import { AppPicker, AppTile, OtherComputers, TargetFields } from "../runtime/TargetFields";
+import { AppPicker, AppTile, TargetFields } from "../runtime/TargetFields";
 import { PLATFORM_NAMES, type Action, type Target } from "../runtime/types";
 import type { Health } from "./health";
 import { moveItem, targetSummary } from "./profile";
@@ -178,16 +178,9 @@ function ItemRow({ item, health, open, dragging, onToggle, onKey, onPointerDown,
             <TargetFields
               target={target}
               platform={platform}
-              here
               onChange={(next) => onChange({ ...item, targets: { ...item.targets, [platform]: next } })}
             />
           </div>
-          <OtherComputers
-            className="wide"
-            targets={item.targets}
-            platform={platform}
-            onChange={(p, next) => onChange({ ...item, targets: { ...item.targets, [p]: next } })}
-          />
         </div>
       )}
     </li>

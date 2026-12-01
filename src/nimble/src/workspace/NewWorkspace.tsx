@@ -261,7 +261,7 @@ export default function NewWorkspace({ profiles, displays, start = "start", onCr
           <>
             <div>
               <h3>What should open?</h3>
-              <p className="sub">Things open in this order; drag a handle to change it. You're setting up this computer. Other computers are optional.</p>
+              <p className="sub">Things open in this order; drag a handle to change it.</p>
             </div>
             <div className="types">
               {addKinds(fileManager(platform)).map(({ kind, label, text, icon }) => (

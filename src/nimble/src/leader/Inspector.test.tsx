@@ -473,9 +473,6 @@ describe("ItemSettings", () => {
     const { onChange } = showItem({ item: JSON.parse(persisted) as MenuItem });
     expect(screen.getByLabelText("Label")).toHaveValue(label);
     expect(onChange).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Other computers…" }));
-    fireEvent.change(screen.getByLabelText("macOS"), { target: { value: "url" } });
-    expect(onChange.mock.lastCall?.[0].action.label).toBe(label);
     fireEvent.change(screen.getByLabelText("Address on Linux (this computer)"), { target: { value: "https://next.example/?secret" } });
     expect(onChange.mock.lastCall?.[0]).toMatchObject({ autoLabel: follows, action: { label: expected } });
     fireEvent.change(screen.getByLabelText("Does"), { target: { value: "menu" } });
@@ -542,21 +539,14 @@ describe("ItemSettings", () => {
     expect(screen.getByRole("button", { name: /^Key a/ })).toHaveClass("bad");
   });
 
-  it("edits an action's label and its target here and on other computers", () => {
+  it("edits an action's label and its target on this computer", () => {
     const { onChange } = showItem();
     fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Chat" } });
     expect(onChange).toHaveBeenLastCalledWith({ ...slack, autoLabel: false, action: { ...slack.action, label: "Chat" } });
     fireEvent.change(screen.getByLabelText("Address on Linux (this computer)"), { target: { value: "https://chat.example" } });
     expect(onChange).toHaveBeenLastCalledWith({ ...slack, autoLabel: false, action: { ...slack.action, targets: { ...slack.action.targets, linux: { type: "url", url: "https://chat.example" } } } });
-
     expect(screen.queryByLabelText("macOS")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Other computers…" }));
-    const macos = screen.getByLabelText("macOS");
-    fireEvent.change(macos, { target: { value: "url" } });
-    expect(onChange).toHaveBeenLastCalledWith({ ...slack, action: { ...slack.action, targets: { ...slack.action.targets, macos: { type: "url", url: "" } } } });
-    expect(screen.getByLabelText("Windows")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Hide other computers" }));
-    expect(screen.queryByLabelText("macOS")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Other computers/ })).not.toBeInTheDocument();
   });
 
   it("converts the item when Does changes", () => {

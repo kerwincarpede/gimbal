@@ -138,10 +138,9 @@ describe("AppPicker", () => {
 });
 
 /** TargetFields with its own state, so typing changes what it shows. */
-function Editable({ start, platform = "macos", here = true, typeChoice, onChange = () => {} }: {
+function Editable({ start, platform = "macos", typeChoice, onChange = () => {} }: {
   start: Target;
   platform?: Platform;
-  here?: boolean;
   typeChoice?: boolean;
   onChange?: (target: Target, pickedName?: string) => void;
 }) {
@@ -150,7 +149,6 @@ function Editable({ start, platform = "macos", here = true, typeChoice, onChange
     <TargetFields
       target={target}
       platform={platform}
-      here={here}
       typeChoice={typeChoice}
       onChange={(next, ...rest) => {
         onChange(next, ...rest);
@@ -212,10 +210,10 @@ describe("TargetFields", () => {
     expect(screen.queryByRole("button", { name: /Remove address/ })).not.toBeInTheDocument();
   });
 
-  it("names the platform on each field when the type is fixed", () => {
-    render(<Editable start={{ type: "url", url: "" }} platform="linux" here={false} typeChoice={false} />);
+  it("names this computer on each field when the type is fixed", () => {
+    render(<Editable start={{ type: "url", url: "" }} platform="linux" typeChoice={false} />);
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Address on Linux")).toBeInTheDocument();
+    expect(screen.getByLabelText("Address on Linux (this computer)")).toBeInTheDocument();
   });
 
   it("edits an app ID and picks from the installed apps on this computer", async () => {
@@ -241,8 +239,7 @@ describe("TargetFields", () => {
 
   it("chooses how a Windows app is identified, keeping the text", () => {
     const onChange = vi.fn();
-    render(<Editable start={{ type: "app", app: { kind: "aumid", id: "Microsoft.WindowsTerminal" } }} platform="windows" here={false} onChange={onChange} />);
-    expect(screen.queryByRole("button", { name: "Choose from your apps…" })).not.toBeInTheDocument();
+    render(<Editable start={{ type: "app", app: { kind: "aumid", id: "Microsoft.WindowsTerminal" } }} platform="windows" onChange={onChange} />);
     const kind = screen.getByRole("combobox", { name: "Identify by" });
     fireEvent.change(kind, { target: { value: "exe" } });
     expect(onChange).toHaveBeenLastCalledWith({ type: "app", app: { kind: "exe", path: "Microsoft.WindowsTerminal" } });
@@ -285,13 +282,6 @@ describe("TargetFields", () => {
     await waitFor(() => expect(calls).toHaveLength(2));
     await act(async () => {});
     expect(onChange).not.toHaveBeenCalled();
-  });
-
-  it("offers no folder picker for another computer", () => {
-    render(<Editable start={{ type: "folder", path: "~/x" }} platform="linux" here={false} typeChoice={false} />);
-    expect(screen.getByLabelText("Folder on Linux")).toHaveValue("~/x");
-    expect(screen.queryByRole("button", { name: "Choose folder…" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/It opens in/)).not.toBeInTheDocument();
   });
 
   it("edits a command target", async () => {
