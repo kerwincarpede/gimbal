@@ -40,6 +40,6 @@
   .ob-body { padding: 20px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ob-pane, .perm-back, .ob-mark .mark, .ob-mark .mark ellipse:first-of-type { animation: none; }
+  .ob-pane, .perm-back { animation: none; }
   .ob-step > button, .ob-step > span, .ob-step > *::after, .ob-dot, .tmpl { transition: none; }
 }

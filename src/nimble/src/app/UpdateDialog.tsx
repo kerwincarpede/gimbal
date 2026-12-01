@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Dialog from "./Dialog";
 import { Icon } from "./icons";
+import NimbleMark, { type MarkPose } from "./NimbleMark";
 import { progressLabel, progressPercent, releaseDay, type UpdateInfo } from "./updates";
 import type { Updates } from "./useUpdates";
 
@@ -28,17 +29,24 @@ function Changes({ info }: { info: UpdateInfo }) {
   );
 }
 
-function Head({ title, lead, icon }: { title: string; lead: string; icon: ReactNode }) {
+/** The heading of each state: Nimble's mark in a pose for the state, or an icon when something went wrong. */
+function Head({ title, lead, icon }: { title: string; lead?: string; icon: ReactNode }) {
   return (
     <div className="upd-head">
-      <span className="upd-icon" aria-hidden="true">{icon}</span>
+      {icon}
       <div>
         <p className="upd-title">{title}</p>
-        <p className="upd-lead">{lead}</p>
+        {lead && <p className="upd-lead">{lead}</p>}
       </div>
     </div>
   );
 }
+
+/** The mark in a pose, at a size that shows its slot. */
+const mark = (pose: MarkPose, fill: number | null = null) => <NimbleMark size={44} pose={pose} fill={fill} />;
+
+/** An icon in a soft square, for when something went wrong. */
+const warn = <span className="upd-icon" aria-hidden="true"><Icon name="warn" /></span>;
 
 /**
  * What the updater is doing, and the choices it needs from the user:
@@ -54,7 +62,7 @@ export default function UpdateDialog({ updates }: { updates: Updates }) {
     const percent = progressPercent(installing);
     body = (
       <>
-        <Head icon={<Icon name="update" />} title={`Installing Nimble ${available.info.version}`} lead="Nimble restarts by itself when it's done." />
+        <Head icon={mark("swap", percent === null ? null : percent / 100)} title={`Installing Nimble ${available.info.version}`} lead="Nimble restarts by itself when it's done." />
         <div
           className="upd-progress"
           role="progressbar"
@@ -74,7 +82,7 @@ export default function UpdateDialog({ updates }: { updates: Updates }) {
   } else if (installError && available) {
     body = (
       <>
-        <Head icon={<Icon name="warn" />} title="Couldn't update Nimble" lead={`Nimble ${available.info.version} did not install. You still have ${current}.`} />
+        <Head icon={warn} title="Couldn't update Nimble" lead={`Nimble ${available.info.version} did not install. You still have ${current}.`} />
         <p className="msg bad" role="alert">{installError}</p>
       </>
     );
@@ -85,20 +93,12 @@ export default function UpdateDialog({ updates }: { updates: Updates }) {
       </>
     );
   } else if (state === "checking") {
-    body = (
-      <div className="upd-head">
-        <span className="spin" aria-hidden="true" />
-        <div>
-          <p className="upd-title">Checking for updates…</p>
-          {current && <p className="upd-lead">You have {current}.</p>}
-        </div>
-      </div>
-    );
+    body = <Head icon={mark("peek")} title="Checking for updates…" lead={current ? `You have ${current}.` : undefined} />;
     footer = <button type="button" className="btn" onClick={closeDialog}>Close</button>;
   } else if (state === "failed") {
     body = (
       <>
-        <Head icon={<Icon name="warn" />} title="Couldn't check for updates" lead="Check your connection and try again." />
+        <Head icon={warn} title="Couldn't check for updates" lead="Check your connection and try again." />
         {error && <p className="msg bad" role="alert">{error}</p>}
       </>
     );
@@ -113,7 +113,7 @@ export default function UpdateDialog({ updates }: { updates: Updates }) {
     body = (
       <>
         <Head
-          icon={<Icon name="update" />}
+          icon={mark("float")}
           title={`Nimble ${available.info.version} is available`}
           lead={`You have ${available.info.current}.${day ? ` Released ${day}.` : ""}`}
         />
@@ -128,7 +128,7 @@ export default function UpdateDialog({ updates }: { updates: Updates }) {
       </>
     );
   } else {
-    body = <Head icon={<Icon name="check" />} title="Nimble is up to date" lead={`${current} is the newest version.`} />;
+    body = <Head icon={mark("home")} title="Nimble is up to date" lead={`${current} is the newest version.`} />;
     footer = <button type="button" className="btn signal" data-autofocus onClick={closeDialog}>OK</button>;
   }
   return (

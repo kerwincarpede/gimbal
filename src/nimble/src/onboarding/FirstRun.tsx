@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import Dialog from "../app/Dialog";
+import NimbleLogo from "../app/NimbleLogo";
 import NimbleMark from "../app/NimbleMark";
 import { Icon } from "../app/icons";
 import { keyLabel } from "../app/keys";
@@ -174,7 +175,7 @@ export default function FirstRun({ onDone }: Props) {
     case "welcome":
       body = (
         <div className="ob-card center">
-          <div className="ob-mark"><NimbleMark size={120} enter /></div>
+          <div className="ob-mark"><NimbleLogo size={64} enter /></div>
           {title("Welcome to Nimble")}
           <p>Nimble opens the apps, folders and websites for each project, puts their windows where they belong, and gives you keys to reach all of it.</p>
           <p className="faint small">Setup takes about a minute. Every step is optional: skip it now and set things up whenever you like.</p>

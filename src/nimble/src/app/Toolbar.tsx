@@ -1,5 +1,5 @@
 import { Segmented } from "./controls";
-import NimbleMark from "./NimbleMark";
+import NimbleLogo from "./NimbleLogo";
 import HyperMark from "./HyperMark";
 import { Icon } from "./icons";
 import { keyLabel, settingsShortcut } from "./keys";
@@ -52,8 +52,7 @@ export default function Toolbar({ view, onView, onLeader, onSettings, updates, o
   return (
     <header className="toolbar">
       <div className="tb-left">
-        <NimbleMark size={22} enter cue={landed} />
-        <span>Nimble</span>
+        <NimbleLogo size={18} enter cue={landed} />
       </div>
       <Segmented<View>
         role="nav"

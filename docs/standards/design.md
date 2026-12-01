@@ -23,7 +23,13 @@ It is drawn on a 120 grid in `src/app/NimbleMark.tsx`:
 - **Sizes.** At 40 px and above the mark shows the slot and window buttons. Below that it drops them and keeps the three shapes; it reads down to 12 px.
 - **Theme.** In the app the mark takes the theme's tokens, so it follows light and dark on its own. Never give it fixed colours.
 - **Keep the tilt.** The stray tile is always tilted at rest. Don't straighten it, recolour one window, add a fourth, or put the mark in a box of its own.
-- **Wordmark.** "Nimble" in Instrument Sans at weight 600, beside the mark, as in the toolbar.
+
+### The logo
+
+The logo is the mark beside the wordmark **nimble**: lowercase Instrument Sans at weight 650, tracked in to `-0.035em`, set at 0.92 of the mark's height with a gap of 0.3 of it. The i is dotless (`ı`) and dotted with its own stray tile: a small accent square, tilted like the one in the mark. `src/app/NimbleLogo.tsx` draws it as one image named "Nimble", so screen readers never spell out the wordmark.
+
+- The toolbar shows the logo with an 18 px mark; the first-run welcome shows it with a 64 px mark.
+- Where the name is part of a sentence, write "Nimble" in plain text. The lowercase wordmark is only ever the logo.
 
 ### App icon
 
@@ -70,6 +76,19 @@ Motion answers something you did, then stops. At rest, nothing moves.
 | --- | --- |
 | Nimble's window first opens, and on the first-run welcome | **Lands**: the windows appear, the stray tile flies into its slot, holds a beat, then pops back to its tilt (1.25 s). |
 | A workspace launch or rearrange finishes, wherever it started | The toolbar mark lands again: the windows are where they belong. |
-| You hover it | The stray tile leans toward its slot and thinks better of it. |
+| You hover it | The stray tile leans toward its slot and thinks better of it. The wordmark's tittle leans with it. |
 
-Landing is passed in as a prop (`enter`, `cue`); the mark never animates on a timer.
+The logo's tittle lands with the mark. Landing is passed in as a prop (`enter`, `cue`); the mark never animates on a timer.
+
+### Poses, while Nimble waits
+
+The update dialog is the one place the mark loops, and only while Nimble is waiting on something. Each state has a pose (`pose` on `NimbleMark`), drawn at 44 px so the slot shows:
+
+| State | Pose | What it does |
+| --- | --- | --- |
+| Checking for updates | `peek` | The stray tile rocks on its corner, looking around. |
+| An update is available | `float` | The tile hovers above its slot, about to drop in. |
+| Installing | `swap` | The old tile is flicked away and a fresh one drops into place, over and over. The slot fills from the bottom with the download's progress (`fill`), or stays empty when the size is unknown. |
+| Up to date | `home` | The tile settles into its slot and stays: the only time it sits straight. |
+| Something went wrong | none | A warning icon instead; the mark doesn't joke about failures. |
+
