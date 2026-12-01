@@ -49,7 +49,7 @@ name = "Notes"
 display = "built-in"
 ```
 
-Use a display UUID from `nimble snapshot`, a display name, or `built-in`. Omit `display` to prefer the primary display. The overlay matches an app name or bundle ID. Set it to an empty string to turn following off. Invalid desk settings leave the last valid list in use and appear in `deskError`.
+Use a display UUID from `nimble snapshot`, a display name, or `built-in`. Displays differ between computers, so a computer can name its own in `computers.toml`, for example `deskDisplays = { Code = "DELL U2720Q" }` under its name. Omit `display` to prefer the primary display. The overlay matches an app name or bundle ID. Set it to an empty string to turn following off. Invalid desk settings leave the last valid list in use and appear in `deskError`.
 
 Choose **Bring all windows back** from the menu bar or run `nimble bring-all-back` to restore the frames Nimble recorded for this session. An original frame whose centre is outside every connected work area goes onto the primary display. Nimble reads each window back after moving it. A window that macOS leaves short of its frame is reported in `recoveryError` and kept for another attempt. If Accessibility access was revoked, recovery reports the problem and keeps the frames for another attempt. Restore access in **System Settings → Privacy & Security → Accessibility** and run the command again.
 

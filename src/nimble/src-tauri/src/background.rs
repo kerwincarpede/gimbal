@@ -120,6 +120,7 @@ pub fn on_second_launch<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
 /// Creates the tray icon. A desktop without a tray leaves the other reopen
 /// routes, and the page says so.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
+    apply_start_at_login(app);
     let created = (|| -> tauri::Result<()> {
         let menu = Menu::with_items(
             app,
@@ -252,7 +253,39 @@ pub fn set_start_at_login<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Resu
         manager.disable()
     };
     result.map_err(|e| format!("Could not change Start at login: {e}"))?;
-    start_at_login(app)
+    let now = start_at_login(app)?;
+    if let Some(runtime) = app.try_state::<crate::runtime::RuntimeState>() {
+        runtime.set_setting(START_AT_LOGIN, serde_json::Value::Bool(now))?;
+    }
+    Ok(now)
+}
+
+/// The setting holding Start at login, in settings.toml or this computer's
+/// override.
+pub const START_AT_LOGIN: &str = "startAtLogin";
+
+/// Brings the system's login item in line with the settings, at start and
+/// after an outside edit. An unset setting leaves the system as it is.
+pub fn apply_start_at_login<R: Runtime>(app: &AppHandle<R>) {
+    let Some(wanted) = app
+        .try_state::<crate::runtime::RuntimeState>()
+        .and_then(|runtime| runtime.setting(START_AT_LOGIN))
+        .and_then(|value| value.as_bool())
+    else {
+        return;
+    };
+    if start_at_login(app).ok() == Some(wanted) {
+        return;
+    }
+    let manager = app.autolaunch();
+    let result = if wanted {
+        manager.enable()
+    } else {
+        manager.disable()
+    };
+    if let Err(error) = result {
+        eprintln!("Nimble could not change Start at login: {error}");
+    }
 }
 
 #[cfg(test)]

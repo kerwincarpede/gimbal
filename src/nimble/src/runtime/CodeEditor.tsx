@@ -89,6 +89,8 @@ export default function CodeEditor({ file, onClose }: Props) {
       }
     } catch (e) {
       setMessage(String(e));
+      // A save the file moved past: offer its new text.
+      if (String(e).includes("changed outside Nimble")) setOutside(true);
     } finally {
       setSaving(false);
     }

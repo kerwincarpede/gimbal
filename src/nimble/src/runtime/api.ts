@@ -17,6 +17,11 @@ export type RuntimeRequest =
   | { kind: "export" }
   | { kind: "files" }
   | { kind: "openFile"; file: string }
+  | { kind: "computer" }
+  | { kind: "renameComputer"; name: string }
+  | { kind: "setting"; key: string }
+  | { kind: "setSetting"; key: string; value: unknown }
+  | { kind: "setOverride"; key: string; value: unknown }
   | { kind: "readFile"; file: string }
   | { kind: "checkFile"; file: string; text: string }
   | { kind: "saveFile"; file: string; text: string; basedOn: string }
@@ -42,6 +47,11 @@ export interface RuntimeResults {
   export: boolean;
   files: ConfigFile[];
   openFile: null;
+  computer: string;
+  renameComputer: string;
+  setting: unknown;
+  setSetting: { revision: string };
+  setOverride: { revision: string };
   readFile: { text: string; revision: string };
   checkFile: TextError[];
   saveFile: { saved: boolean; revision?: string; errors: TextError[] };

@@ -35,10 +35,18 @@ pub const FILES: &[(&str, &[&str])] = &[
     ("workspaces", &["workspace"]),
     ("tiling", &["tiling", "desks"]),
     ("settings", &["settings"]),
+    ("computers", &["computers"]),
 ];
 
 /// The namespaces features may store. A feature adds its name to [`FILES`].
-pub const NAMESPACES: &[&str] = &["leader", "workspace", "settings", "tiling", "desks"];
+pub const NAMESPACES: &[&str] = &[
+    "leader",
+    "workspace",
+    "settings",
+    "tiling",
+    "desks",
+    "computers",
+];
 
 /// A configuration file's name inside the folder, such as `leaders.toml`.
 pub fn file_name(name: &str) -> String {
@@ -247,7 +255,11 @@ pub fn to_toml(value: &Value) -> Option<toml::Value> {
 }
 
 /// The top-level table a file's namespaces are written as.
-fn join(name: &str, namespaces: &BTreeMap<String, Value>) -> toml::Table {
+fn join(
+    name: &str,
+    namespaces: &BTreeMap<String, Value>,
+    existing: Option<&toml::Table>,
+) -> toml::Table {
     let mut root = toml::Table::new();
     root.insert(
         "version".into(),
@@ -258,7 +270,7 @@ fn join(name: &str, namespaces: &BTreeMap<String, Value>) -> toml::Table {
             continue;
         };
         let fields = if index == 0 && *namespace == "leader" {
-            Some(super::leaders_file::to_file(value))
+            Some(super::leaders_file::to_file(value, existing))
         } else if index == 0 {
             match to_toml(value) {
                 Some(toml::Value::Table(fields)) => Some(fields),
@@ -308,7 +320,12 @@ pub fn render(
                 .parse::<DocumentMut>()
                 .expect("the new file template parses")
         });
-    merge_table(document.as_table_mut(), &join(name, namespaces), 1);
+    let before = existing.and_then(|text| toml::from_str::<toml::Table>(text).ok());
+    merge_table(
+        document.as_table_mut(),
+        &join(name, namespaces, before.as_ref()),
+        1,
+    );
     Ok(document.to_string())
 }
 
@@ -489,8 +506,33 @@ fn line_column(text: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
+/// Whether a namespace's value reads as its feature reads it.
+fn check_value(namespace: &str, value: &Value) -> Result<(), String> {
+    match namespace {
+        "leader" => crate::leader::read_config(Some(value))?.validate(),
+        "workspace" => crate::workspace::check_namespace(value),
+        "tiling" => crate::tiling::TilingConfig::from_namespace(Some(value)).map(|_| ()),
+        "desks" => crate::manager::check_desks(value),
+        _ => Ok(()),
+    }
+}
+
+/// The 1-based line of the first table header or key in `text` that
+/// mentions `word`, or of the first line that is not a comment.
+fn line_of(text: &str, word: &str) -> usize {
+    let meaningful = |line: &str| {
+        let line = line.trim_start();
+        !line.is_empty() && !line.starts_with('#')
+    };
+    text.lines()
+        .position(|line| meaningful(line) && line.contains(word))
+        .or_else(|| text.lines().position(meaningful))
+        .map_or(1, |index| index + 1)
+}
+
 /// What is wrong with `text` as the configuration file `name`: its TOML
-/// syntax, then its version. Empty when it can be saved.
+/// syntax, its version, then whether each feature can read it. Empty when it
+/// can be saved.
 pub fn check_text(name: &str, text: &str) -> Vec<TextError> {
     match toml::from_str::<toml::Table>(text) {
         Err(error) => {
@@ -504,7 +546,25 @@ pub fn check_text(name: &str, text: &str) -> Vec<TextError> {
             }]
         }
         Ok(_) => match parse(name, text.as_bytes()) {
-            Ok(_) => Vec::new(),
+            Ok(namespaces) => namespaces
+                .iter()
+                .filter_map(|(namespace, value)| {
+                    check_value(namespace, value).err().map(|e| (namespace, e))
+                })
+                .map(|(namespace, message)| TextError {
+                    // A secondary namespace sits under its own table.
+                    line: line_of(
+                        text,
+                        if held(name).first() == Some(&namespace.as_str()) {
+                            ""
+                        } else {
+                            namespace
+                        },
+                    ),
+                    column: 1,
+                    message,
+                })
+                .collect(),
             Err(error) => {
                 let offset = text
                     .lines()
@@ -710,6 +770,18 @@ impl ConfigStore {
         Ok(document)
     }
 
+    /// Reads one namespace from its own file only, without refreshing the
+    /// last good copy, for callers that poll often: a broken file elsewhere
+    /// never stops it. A missing file or namespace is `None`.
+    pub fn peek_namespace(&self, namespace: &str) -> Result<Option<Value>, ConfigError> {
+        let file =
+            file_of(namespace).ok_or_else(|| ConfigError::UnknownNamespace(namespace.into()))?;
+        Ok(match self.read(file)? {
+            None => None,
+            Some(bytes) => parse(file, &bytes)?.remove(namespace),
+        })
+    }
+
     /// Writes one file's namespaces onto its current text. The caller holds
     /// the write lock and has checked the revision.
     fn write_file(
@@ -883,10 +955,24 @@ impl ConfigStore {
                     combined = with_revision_part(&combined, name, &written);
                 }
                 None => {
-                    if file.exists() {
-                        fs::remove_file(&file).map_err(io)?;
+                    let linked =
+                        fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink());
+                    if linked {
+                        // Keep a link as given: empty the file it points to.
+                        let bytes = new_file(name).into_bytes();
+                        let written = revision(Some(bytes.as_slice()));
+                        LAST_WRITTEN
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .insert(file.clone(), written.clone());
+                        write_atomic(&file, &bytes)?;
+                        combined = with_revision_part(&combined, name, &written);
+                    } else {
+                        if file.exists() {
+                            fs::remove_file(&file).map_err(io)?;
+                        }
+                        combined = with_revision_part(&combined, name, "none");
                     }
-                    combined = with_revision_part(&combined, name, "none");
                 }
             }
         }
@@ -1347,11 +1433,66 @@ mod tests {
     }
 
     #[test]
+    fn text_that_its_feature_cannot_read_is_a_problem() {
+        let missing_action = "version = 1\n[leaders.main]\nname = \"Main\"\n[leaders.main.keys]\n\"o b\" = { type = \"action\" }\n";
+        let errors = check_text("leaders", missing_action);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].line, 1);
+        let (dir, store) = store();
+        let (_, rev) = store.read_text("leaders").unwrap();
+        assert!(
+            store
+                .save_text("leaders", missing_action, &rev)
+                .unwrap()
+                .is_err()
+        );
+        assert!(!dir.path().join(last_good_name("leaders")).exists());
+        let errors = check_text("tiling", "version = 1\ninner = 4\n[desks]\nnamed = 3\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].line, 3);
+    }
+
+    #[test]
+    fn a_broken_file_does_not_stop_peeking_another() {
+        let (dir, store) = store();
+        fs::write(dir.path().join("tiling.toml"), "version = 1\ninner = 4\n").unwrap();
+        fs::write(dir.path().join("leaders.toml"), "broken = ").unwrap();
+        assert_eq!(
+            store.peek_namespace("tiling").unwrap(),
+            Some(json!({"inner": 4}))
+        );
+        assert_eq!(store.peek_namespace("desks").unwrap(), None);
+        assert!(store.peek_namespace("leader").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn importing_without_a_linked_file_keeps_its_link() {
+        let (dir, store) = store();
+        let dotfiles = tempfile::tempdir().unwrap();
+        let real = dotfiles.path().join("workspaces.toml");
+        fs::write(&real, "version = 1\nprofiles = []\n").unwrap();
+        let link = dir.path().join("workspaces.toml");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let source = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("leaders.toml"), "version = 1\n").unwrap();
+        let rev = store.current_revision().unwrap();
+        store.import_folder(source.path(), &rev).unwrap();
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(&real).unwrap(), new_file("workspaces"));
+    }
+
+    #[test]
     fn revisions_name_every_file() {
         let combined = with_revision_part("", "tiling", "abc");
         assert_eq!(
             combined,
-            "leaders=none;workspaces=none;tiling=abc;settings=none"
+            "leaders=none;workspaces=none;tiling=abc;settings=none;computers=none"
         );
         assert_eq!(revision_part(&combined, "tiling"), "abc");
         assert_eq!(revision_part("none", "tiling"), "none");

@@ -45,7 +45,7 @@ const CAPTURE_TIME: Duration = Duration::from_secs(5);
 const MAX_CAPTURED_APPS: usize = 100;
 
 /// Mirrors `SavedLayout` in `src/workspace/api.ts`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedLayout {
     pub(super) platform: Platform,
@@ -56,7 +56,7 @@ pub struct SavedLayout {
 }
 
 /// Mirrors `Placement` in `src/workspace/api.ts`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Placement {
     pub(super) id: String,
@@ -67,7 +67,7 @@ pub(super) struct Placement {
 }
 
 /// Mirrors `RelativeRect` in `src/workspace/api.ts`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub(super) struct RelativeRect {
     pub(super) x: u8,
     pub(super) y: u8,

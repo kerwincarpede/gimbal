@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { resetSettings } from "../runtime/settingStore";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HostContext, type Host } from "../app/platform";
@@ -134,7 +135,7 @@ describe("Hyper shortcuts", () => {
 
   it("shares the selected keyboard between leaders and Hyper, including explicit changes and reopening", () => {
     const config = { leaders: [main, hyper] };
-    localStorage.setItem("nimble.leaderCuts.keyboard", "macbook");
+    resetSettings({ keyboard: "macbook" });
     show({ host, leaderStatus: hyperStatus, config });
     expect(screen.getByRole("button", { name: "Keyboard: MacBook keyboard" })).toBeInTheDocument();
 
@@ -218,8 +219,8 @@ const expectLeader = (name: string) => {
 };
 
 beforeEach(() => {
-  localStorage.removeItem("nimble.leaderCuts.autosave");
-  localStorage.removeItem("nimble.leaderCuts.keyboard");
+  resetSettings();
+  resetSettings();
 });
 
 describe("LeaderPage", () => {
@@ -838,7 +839,7 @@ it("keeps autosave out of the leaders column, stays quiet when clean and respect
   expect(screen.queryByText("Saving…")).not.toBeInTheDocument();
   cleanup();
 
-  localStorage.setItem("nimble.leaderCuts.autosave", "off");
+  resetSettings({ autosave: false });
   show();
   fireEvent.click(screen.getByRole("button", { name: "Add leader" }));
   fireEvent.click(within(dialog()).getByRole("button", { name: "Add leader" }));

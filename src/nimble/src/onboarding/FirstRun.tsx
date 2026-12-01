@@ -16,10 +16,12 @@ import { workspace, type Displays } from "../workspace/api";
 import NewWorkspace, { type Start } from "../workspace/NewWorkspace";
 import { useWorkspaces } from "../workspace/useWorkspaces";
 import { dismissSetup } from "./dismissed";
-import { setupSteps, type StepId } from "./steps";
+import { setupSteps, type SetupExisting, type StepId } from "./steps";
 import "./onboarding.css";
 
 interface Props {
+  /** What existed when setup opened; its steps are skipped. */
+  existing?: SetupExisting;
   /** Setup is over, finished or skipped; go to the page given. */
   onDone: (next: View) => void;
 }
@@ -29,12 +31,12 @@ interface Props {
  * and Wayland only), Main leader, First workspace, Done. Skip setup is on
  * every step before Done, and finishing or skipping is remembered.
  */
-export default function FirstRun({ onDone }: Props) {
+export default function FirstRun({ existing, onDone }: Props) {
   const { platform, wayland } = useHost();
   const { config, status, save } = useLeaders();
   const { profiles, change } = useWorkspaces();
   const [displays, setDisplays] = useState<Displays | null>(null);
-  const steps = setupSteps(platform, wayland);
+  const steps = setupSteps(platform, wayland, existing);
   const [step, setStep] = useState<StepId>("welcome");
   // Steps left with Continue; only these can be opened again from the step list.
   const [passed, setPassed] = useState<ReadonlySet<StepId>>(new Set());

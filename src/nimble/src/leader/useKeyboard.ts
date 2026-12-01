@@ -1,16 +1,15 @@
-import { useState } from "react";
+import { useSyncExternalStore } from "react";
+import { saveSetting, setting, subscribeSettings } from "../runtime/settingStore";
 import type { Platform } from "../runtime/types";
 import { keyboardFor, type Keyboard } from "./layout";
-import { remember, remembered } from "./storage";
 
-const STORAGE_KEY = "nimble.leaderCuts.keyboard";
+function stored(): string | null {
+  const value = setting("keyboard");
+  return typeof value === "string" ? value : null;
+}
 
-/** One keyboard preference shared by leaders and Hyper shortcuts on this computer. Full size until someone picks another. */
+/** One keyboard preference shared by leaders and Hyper shortcuts, kept as this computer's own in computers.toml. Full size until someone picks another. */
 export function useKeyboard(platform: Platform): [Keyboard, (keyboard: Keyboard) => void] {
-  const [keyboard, setKeyboard] = useState(() => keyboardFor(platform, remembered(STORAGE_KEY)));
-  const choose = (next: Keyboard) => {
-    setKeyboard(next);
-    remember(STORAGE_KEY, next);
-  };
-  return [keyboardFor(platform, keyboard), choose];
+  const keyboard = useSyncExternalStore(subscribeSettings, stored);
+  return [keyboardFor(platform, keyboard), (next: Keyboard) => saveSetting("keyboard", next, true)];
 }

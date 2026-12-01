@@ -706,6 +706,18 @@ pub struct HyperState {
     error: Option<String>,
 }
 
+/// The setting holding the Hyper choice, in settings.toml or this
+/// computer's override.
+pub const SETTING: &str = "hyper";
+
+/// The Hyper choice the settings hold, if any.
+fn saved_config<R: Runtime>(app: &AppHandle<R>) -> Option<HyperConfig> {
+    let value = app
+        .try_state::<crate::runtime::RuntimeState>()?
+        .setting(SETTING)?;
+    serde_json::from_value(value).ok()
+}
+
 fn folder<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path().app_data_dir().ok()
 }
@@ -713,7 +725,12 @@ fn folder<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
 /// Loads the choice and undoes or re-applies any remap a crash or reboot left behind.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
     let folder = folder(app);
-    let settings = folder.as_deref().map(Settings::load).unwrap_or_default();
+    // The crash state stays in the app data folder; the choice itself lives
+    // in settings.toml (or this computer's override).
+    let mut settings = folder.as_deref().map(Settings::load).unwrap_or_default();
+    if let Some(config) = saved_config(app) {
+        settings.config = config;
+    }
     {
         let state = app.state::<LeaderState>();
         let mut hyper = lock(&state.hyper);
@@ -722,6 +739,23 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
         hyper.folder = folder;
     }
     sync(app);
+}
+
+/// Applies the Hyper choice from the settings after they changed outside
+/// Nimble.
+pub fn reapply<R: Runtime>(app: &AppHandle<R>) {
+    let Some(config) = saved_config(app) else {
+        return;
+    };
+    let current = lock(&app.state::<LeaderState>().hyper)
+        .settings
+        .config
+        .clone();
+    if current != config
+        && let Err(error) = set_config(app, config)
+    {
+        eprintln!("Nimble could not apply the Hyper settings: {error}");
+    }
 }
 
 /// Records the user's Hyper key settings and applies them.
@@ -739,6 +773,10 @@ pub fn set_config<R: Runtime>(
         next.config = config;
         if let Some(folder) = &hyper.folder {
             next.save(folder)?;
+        }
+        if let Some(runtime) = app.try_state::<crate::runtime::RuntimeState>() {
+            let value = serde_json::to_value(&next.config).map_err(|e| e.to_string())?;
+            runtime.set_setting(SETTING, value)?;
         }
         hyper.settings = next;
     }

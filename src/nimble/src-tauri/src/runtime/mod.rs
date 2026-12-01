@@ -13,6 +13,7 @@ pub mod executor;
 pub mod leaders_file;
 pub mod permissions;
 pub mod schemas;
+pub mod settings;
 pub mod watch;
 
 use std::path::{Path, PathBuf};
@@ -63,6 +64,12 @@ pub fn start_watch<R: Runtime>(app: &AppHandle<R>) {
     }
     let handle = app.clone();
     let started = watch::start(folder, move |file, revision| {
+        if file == "settings" || file == "computers" {
+            crate::appearance::reapply(&handle);
+            crate::leader::menu::reapply(&handle);
+            crate::background::apply_start_at_login(&handle);
+            crate::leader::hyper::reapply(&handle);
+        }
         let _ = handle.emit(
             CONFIG_CHANGED_EVENT,
             json!({ "revision": revision, "file": file }),
@@ -98,6 +105,32 @@ impl RuntimeState {
             app_config,
             app_data,
         }
+    }
+
+    /// This computer's name, for its overrides in `computers.toml`.
+    pub fn computer(&self) -> String {
+        settings::computer_name(&self.app_config)
+    }
+
+    /// The setting `key` as this computer sees it; `None` is the default.
+    pub fn setting(&self, key: &str) -> Option<Value> {
+        settings::resolve(&self.store(), &self.computer(), key)
+    }
+
+    /// This computer's own override for `key`, ignoring settings.toml.
+    pub fn own_setting(&self, key: &str) -> Option<Value> {
+        settings::own(&self.store(), &self.computer(), key)
+    }
+
+    /// Saves the setting `key` where this computer reads it from.
+    pub fn set_setting(&self, key: &str, value: Value) -> Result<String, String> {
+        settings::save(&self.store(), &self.computer(), key, value).map_err(|e| e.to_string())
+    }
+
+    /// Saves `key` as this computer's own override.
+    pub fn set_override(&self, key: &str, value: Value) -> Result<String, String> {
+        settings::save_override(&self.store(), &self.computer(), key, value)
+            .map_err(|e| e.to_string())
     }
 
     /// The app's own data folder, for state that belongs to this computer
@@ -168,6 +201,16 @@ pub enum RuntimeRequest {
     Files,
     /// Opens one configuration file (such as `leaders`) in the text editor.
     OpenFile { file: String },
+    /// This computer's name.
+    Computer,
+    /// Renames this computer, keeping its overrides.
+    RenameComputer { name: String },
+    /// A setting as this computer sees it, or null for its default.
+    Setting { key: String },
+    /// Saves a setting where this computer reads it from.
+    SetSetting { key: String, value: Value },
+    /// Saves a setting as this computer's own override.
+    SetOverride { key: String, value: Value },
     /// One configuration file's text and its revision, for editing as code.
     ReadFile { file: String },
     /// The problems in `text` as the configuration file `file`.
@@ -324,6 +367,33 @@ pub async fn handle<R: Runtime>(
             Ok(Value::Bool(true))
         }
         RuntimeRequest::Files => to_value(files(&state.store())),
+        RuntimeRequest::Computer => Ok(Value::String(state.computer())),
+        RuntimeRequest::RenameComputer { name } => {
+            let store = state.store();
+            let app_config = state.app_config.clone();
+            let name = blocking(move || settings::rename_computer(&app_config, &store, &name))
+                .await?
+                .map_err(|e| e.to_string())?;
+            announce_change(
+                app,
+                &state
+                    .store()
+                    .current_revision()
+                    .map_err(|e| e.to_string())?,
+            );
+            Ok(Value::String(name))
+        }
+        RuntimeRequest::Setting { key } => Ok(state.setting(&key).unwrap_or(Value::Null)),
+        RuntimeRequest::SetSetting { key, value } => {
+            let revision = state.set_setting(&key, value)?;
+            announce_change(app, &revision);
+            Ok(json!({ "revision": revision }))
+        }
+        RuntimeRequest::SetOverride { key, value } => {
+            let revision = state.set_override(&key, value)?;
+            announce_change(app, &revision);
+            Ok(json!({ "revision": revision }))
+        }
         RuntimeRequest::ReadFile { file } => {
             let store = state.store();
             let (text, revision) = blocking(move || store.read_text(&file))
@@ -351,8 +421,12 @@ pub async fn handle<R: Runtime>(
         }
         RuntimeRequest::OpenFile { file } => {
             let store = state.store();
-            blocking(move || open_file(&store, &file, Platform::current(), &SystemLauncher))
-                .await??;
+            let created =
+                blocking(move || open_file(&store, &file, Platform::current(), &SystemLauncher))
+                    .await??;
+            if let Some(revision) = created {
+                announce_change(app, &revision);
+            }
             Ok(Value::Null)
         }
         RuntimeRequest::StartAtLogin => to_value(crate::background::start_at_login(app)?),
@@ -425,12 +499,13 @@ pub fn editor(platform: Platform, path: &str) -> (String, Vec<String>) {
 
 /// Opens the configuration file `name` (such as `leaders`) in the text
 /// editor, creating it first so a file nothing was saved in can be edited.
+/// Returns the configuration's new revision when it created the file.
 fn open_file(
     store: &ConfigStore,
     name: &str,
     platform: Platform,
     launcher: &dyn Launcher,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let Some(namespace) = config::FILES
         .iter()
         .find(|(file, _)| *file == name)
@@ -439,16 +514,21 @@ fn open_file(
         return Err(format!("There is no {name} configuration file."));
     };
     let path = store.file(name);
-    if !path.exists() {
+    let created = if path.exists() {
+        None
+    } else {
         let based_on = store.current_revision().map_err(|e| e.to_string())?;
-        store
-            .save_namespace(namespace, json!({}), &based_on)
-            .map_err(|e| e.to_string())?;
-    }
+        Some(
+            store
+                .save_namespace(namespace, json!({}), &based_on)
+                .map_err(|e| e.to_string())?,
+        )
+    };
     let (program, args) = editor(platform, &path.to_string_lossy());
     launcher
         .spawn_detached(&program, &args)
-        .map_err(|e| format!("The file could not be opened. {e}"))
+        .map_err(|e| format!("The file could not be opened. {e}"))?;
+    Ok(created)
 }
 
 /// Opens `folder` in the file manager, creating it first so a folder
@@ -543,7 +623,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = ConfigStore::new(dir.path());
         let launcher = Recorder(Mutex::new(Vec::new()));
-        open_file(&store, "settings", Platform::Macos, &launcher).unwrap();
+        assert!(
+            open_file(&store, "settings", Platform::Macos, &launcher)
+                .unwrap()
+                .is_some()
+        );
         let path = store.file("settings");
         assert!(path.exists());
         assert_eq!(

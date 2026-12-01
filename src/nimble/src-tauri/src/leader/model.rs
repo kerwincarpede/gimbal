@@ -11,7 +11,9 @@ use crate::runtime::action::{Action, Platform, Target};
 /// When the overlay lists the current options.
 ///
 /// Mirrored by `HelpMode` in `src/leader/types.ts`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum HelpMode {
     #[default]
@@ -23,7 +25,9 @@ pub enum HelpMode {
 /// What a workspace item does with its saved profile.
 ///
 /// Mirrored by `WorkspaceMode` in `src/leader/types.ts`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkspaceMode {
     /// Launches the profile's items and restores its layout, as the
@@ -39,7 +43,7 @@ pub enum WorkspaceMode {
 /// under one key.
 ///
 /// Mirrored by `MenuItem` in `src/leader/types.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -89,7 +93,9 @@ impl MenuItem {
 pub const DEFAULT_HOLD_MS: u64 = 300;
 
 /// How a saved trigger opens its menu. Mirrors `TriggerMode` in `src/leader/types.ts`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum TriggerMode {
     #[default]
@@ -107,7 +113,7 @@ pub enum TriggerMode {
 /// Older files stored a list of these, with `path` naming a submenu. It also
 /// reaches the page as `LeaderStatus.defaultTrigger`, mirrored by
 /// `LeaderTrigger` in `src/leader/types.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LeaderTrigger {
     pub key: String,
@@ -169,7 +175,7 @@ pub fn default_trigger() -> Option<LeaderTrigger> {
 /// has been recorded yet, and the leader is simply not bound.
 ///
 /// Mirrored by `Trigger` in `src/leader/types.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Trigger {
     #[serde(default)]
@@ -193,7 +199,7 @@ impl Default for Trigger {
 /// One leader: a named menu with its own trigger and help settings.
 ///
 /// Mirrored by `Leader` in `src/leader/types.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Leader {
     pub id: String,
@@ -214,7 +220,7 @@ pub struct Leader {
 /// editor lists them. The first one is what `nimble --leader` opens.
 ///
 /// Mirrored by `LeaderConfig` in `src/leader/types.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LeaderConfig {
     pub leaders: Vec<Leader>,
@@ -373,7 +379,7 @@ fn shortcut_key(key: &str) -> String {
 
 /// The `leader` namespace as releases before several leaders saved it: one
 /// menu tree, opened by a list of triggers or by one root shortcut.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct LegacyConfig {
     #[serde(default)]

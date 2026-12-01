@@ -189,7 +189,18 @@ A configuration saved before Leader Cuts had one menu and several triggers. Nimb
   "o w" = { type = "workspace", label = "Work", profileId = "work", mode = "launch" }
   ```
 
+- **Short forms:** a chord can just open a link, run a script, open an app or a folder: `b = { url = "https://example.com" }`, `r = { run = "make", label = "Build" }`, `a = { app = "com.apple.Safari" }` or `f = { folder = "~/Projects" }`. Nimble fills in the rest, and an action needs no `id`; saving keeps them as you wrote them.
 - **Comments survive:** saving in Leader Cuts changes only the values you changed, so your comments, order and layout stay.
+- **Settings and computers:** the menu look, Hyper key, update channel, Start at login, autosave and text size live in `settings.toml`, shared by every computer that uses the folder. To keep a setting for one computer only, put it under that computer's name in `computers.toml` (the name is in **Settings → General**); the keyboard and each desk's display (`deskDisplays`) always live there:
+
+  ```toml
+  ["Work laptop"]
+  textScale = 125
+  keyboard = "macbook"
+  deskDisplays = { Code = "DELL U2720Q" }
+  ```
+
+- **Dotfiles:** link `~/.config/nimble` to a folder in your dotfiles repository and add `*.last-good.toml` to its `.gitignore`. Nimble keeps the link and writes through it.
 - **Atomic saves and recovery:** saves are atomic, and Nimble keeps the last clean copy as `leaders.last-good.toml` and opens it if `leaders.toml` can't be read.
 - **Outside edits:** Nimble watches the configuration folder, reloads a file when it changes and checks it when you save and when the window comes back to the front.
 - **Edit as code:** **Edit as code** in Leader Cuts opens `leaders.toml` with highlighting. Nimble marks each problem on its line and column, and **Save** waits until there are none. If the file changes outside Nimble meanwhile, **Reload** shows the new text.

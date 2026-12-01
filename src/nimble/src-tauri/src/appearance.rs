@@ -347,14 +347,48 @@ fn windows<R: Runtime>(app: &AppHandle<R>) -> Vec<WebviewWindow<R>> {
 /// Reads the saved theme and text size and draws the windows with them
 /// straight away.
 pub fn start(app: &AppHandle) {
-    let folder = app.path().app_config_dir().ok();
-    app.manage(Appearance::open(folder));
+    // The text size lives in settings.toml (or this computer's override).
+    app.manage(Appearance::open(None));
     let state = app.state::<Appearance>();
     app.set_theme(state.theme().native());
+    if let Some(scale) = saved_scale(app) {
+        let _ = state.save(scale);
+    }
     let zoom = state.zoom();
     for window in windows(app) {
         set_zoom_now(&state, &window, zoom);
     }
+}
+
+/// The text size the settings hold, if any.
+fn saved_scale<R: Runtime>(app: &AppHandle<R>) -> Option<u8> {
+    let value = app
+        .try_state::<crate::runtime::RuntimeState>()?
+        .setting(SETTING)?;
+    Some(clamp_scale(
+        u8::try_from(value.as_u64()?).unwrap_or(u8::MAX),
+    ))
+}
+
+/// The setting holding the text size.
+pub const SETTING: &str = "textScale";
+
+/// Applies the text size from the settings after they changed outside
+/// Nimble.
+pub fn reapply<R: Runtime>(app: &AppHandle<R>) {
+    let Some(state) = app.try_state::<Appearance>() else {
+        return;
+    };
+    let scale = saved_scale(app).unwrap_or(DEFAULT_SCALE);
+    if scale == state.scale() {
+        return;
+    }
+    let _ = state.save(scale);
+    let zoom = zoom_for(scale);
+    for window in windows(app) {
+        ease_to(app, window, zoom);
+    }
+    crate::leader::menu::reglaze(app);
 }
 
 /// Saves `scale` and eases the windows to it. The leader menu's window is
@@ -362,6 +396,11 @@ pub fn start(app: &AppHandle) {
 fn apply<R: Runtime>(app: &AppHandle<R>, scale: u8) -> Result<u8, String> {
     let state = app.state::<Appearance>();
     let scale = state.save(scale)?;
+    if let Some(runtime) = app.try_state::<crate::runtime::RuntimeState>() {
+        runtime
+            .set_setting(SETTING, serde_json::json!(scale))
+            .map_err(|err| format!("Could not save the text size: {err}"))?;
+    }
     let zoom = zoom_for(scale);
     for window in windows(app) {
         ease_to(app, window, zoom);

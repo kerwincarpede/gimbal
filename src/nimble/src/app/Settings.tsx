@@ -1,8 +1,10 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import { runtime } from "../runtime/api";
+import { listen } from "@tauri-apps/api/event";
+import { CONFIG_CHANGED_EVENT, runtime } from "../runtime/api";
 import type { BackgroundStatus, ConfigFile, PermissionName, Permissions } from "../runtime/types";
 import MenuSettingsSection from "../leader/MenuSettingsSection";
 import { useLeaders } from "../leader/useLeaders";
+import { useWorkspaces } from "../workspace/useWorkspaces";
 import { appInfo } from "./api";
 import { Segmented, Switch } from "./controls";
 import Dialog from "./Dialog";
@@ -205,6 +207,46 @@ function Appearance({ textSize }: { textSize: TextSize }) {
   );
 }
 
+/** This computer's name, under which computers.toml keeps its own settings. */
+function ComputerRow() {
+  const toast = useToast();
+  const [name, setName] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  useEffect(() => {
+    runtime({ kind: "computer" })
+      .then((current) => {
+        setName(current);
+        setDraft(current);
+      })
+      .catch(() => setName(null));
+  }, []);
+  const rename = () =>
+    runtime({ kind: "renameComputer", name: draft })
+      .then((next) => {
+        setName(next);
+        setDraft(next);
+        setMessage(null);
+        toast("Computer renamed");
+      })
+      .catch((e: unknown) => setMessage(String(e)));
+  return (
+    <div className="set-row">
+      <div>
+        <b>Computer name</b>
+        <p>Settings you keep for this computer only are saved under this name in computers.toml.</p>
+        {message && <p className="msg bad" role="alert">{message}</p>}
+      </div>
+      <div className="row">
+        <input aria-label="Computer name" value={draft} disabled={name === null} onChange={(e) => setDraft(e.target.value)} />
+        <button type="button" className="btn sm" disabled={name === null || !draft.trim() || draft.trim() === name} onClick={() => void rename()}>
+          Rename
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function General() {
   const { platform } = useHost();
   const [startAtLogin, setStartAtLogin] = useState(false);
@@ -221,6 +263,9 @@ function General() {
         <h3>General</h3>
         <p className="sub">How Nimble runs on this computer. Its theme and text size are under Appearance.</p>
       </div>
+      <section className="set-group">
+        <ComputerRow />
+      </section>
       <section className="set-group">
         <div className="set-row">
           <div>
@@ -343,7 +388,10 @@ function PermissionsSection({ permissions, onChange }: { permissions: Permission
 
 function Configuration() {
   const { platform } = useHost();
-  const { dirty } = useLeaders();
+  const { dirty: leadersDirty } = useLeaders();
+  const { save: workspaceSave } = useWorkspaces();
+  // Drafts must settle before a file is replaced or edited as code.
+  const dirty = leadersDirty || workspaceSave.state !== "saved";
   const toast = useToast();
   const [folder, setFolder] = useState<string | null>(null);
   const [revision, setRevision] = useState<string | null>(null);
@@ -358,6 +406,9 @@ function Configuration() {
   });
   useEffect(() => {
     load().catch((e: unknown) => setMessage(String(e)));
+    // Any change, from Nimble or outside it, moves the revision imports use.
+    const stop = listen(CONFIG_CHANGED_EVENT, () => void load().catch((e: unknown) => setMessage(String(e))));
+    return () => void stop.then((unlisten) => unlisten()).catch(() => {});
   }, []);
   const fail = (e: unknown) => setMessage(String(e));
   const replaced = (next: { folder: string; revision: string } | null, text: string) => {
@@ -402,7 +453,7 @@ function Configuration() {
                     <button type="button" className="btn sm" aria-label={`Edit ${file.name} as code`} disabled={dirty} onClick={() => setAsCode(file.name.replace(/\.toml$/, ""))}>
                       Edit as code
                     </button>
-                    <button type="button" className="btn sm" aria-label={`Open ${file.name} in editor`} disabled={dirty} onClick={() => runtime({ kind: "openFile", file: file.name.replace(/\.toml$/, "") }).then(listFiles).catch(fail)}>
+                    <button type="button" className="btn sm" aria-label={`Open ${file.name} in editor`} disabled={dirty} onClick={() => runtime({ kind: "openFile", file: file.name.replace(/\.toml$/, "") }).then(load).catch(fail)}>
                       Open in editor
                     </button>
                   </span>
@@ -429,7 +480,7 @@ function Configuration() {
           </div>
         </div>
       </section>
-      {asCode && <CodeEditor file={asCode} onClose={() => { setAsCode(null); listFiles().catch(fail); }} />}
+      {asCode && <CodeEditor file={asCode} onClose={() => { setAsCode(null); load().catch(fail); }} />}
       {dirty && <p className="msg warn">Save or discard your Leader Cuts changes before importing or changing the folder.</p>}
       {message && <p className="msg bad" role="alert">{message}</p>}
     </>

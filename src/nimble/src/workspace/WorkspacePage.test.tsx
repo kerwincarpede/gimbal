@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { resetSettings } from "../runtime/settingStore";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HostContext, type Host } from "../app/platform";
 import { ToastProvider } from "../app/toasts";
@@ -604,7 +605,7 @@ describe("WorkspacePage", () => {
   });
 
   it("shows the Leader Cuts keys and adds one at a free key", async () => {
-    localStorage.setItem("nimble.leaderCuts.autosave", "off");
+    resetSettings({ autosave: false });
     backend();
     const { onShowLeader } = renderPage();
     const cuts = await screen.findByRole("region", { name: "Leader Cuts" });
@@ -622,11 +623,11 @@ describe("WorkspacePage", () => {
     expect(await screen.findByRole("region", { name: "Unsaved changes" })).toHaveTextContent("Unsaved changes to Leader Cuts");
     expect(within(toasts()).getByText("⌃Space then l launches Client work. Save Leader Cuts to keep it.")).toBeInTheDocument();
     expect(within(cuts).getAllByText("launches it")).toHaveLength(2);
-    localStorage.removeItem("nimble.leaderCuts.autosave");
+    resetSettings();
   });
 
   it("saves a key added with autosave on, without the save bar", async () => {
-    localStorage.removeItem("nimble.leaderCuts.autosave");
+    resetSettings();
     const calls = backend();
     renderPage();
     const cuts = await screen.findByRole("region", { name: "Leader Cuts" });
@@ -642,7 +643,7 @@ describe("WorkspacePage", () => {
   });
 
   it("shows what blocks autosave in the save bar", async () => {
-    localStorage.removeItem("nimble.leaderCuts.autosave");
+    resetSettings();
     const stale: Leader = { ...mainLeader, items: [...mainLeader.items, { type: "workspace", key: "g", label: "Launch Gone", profileId: "gone", mode: "activate" }] };
     const calls = backend({ leaders: [stale] });
     renderPage();

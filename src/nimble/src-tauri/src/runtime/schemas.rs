@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::config::{self, CONFIG_VERSION, ConfigError, FILES};
 
@@ -13,10 +13,33 @@ pub fn schema_name(name: &str) -> String {
     format!("{name}.schema.json")
 }
 
-fn file_schema(name: &str, title: &str, properties: Value) -> Value {
-    let mut properties = properties;
-    if let Some(fields) = properties.as_object_mut() {
-        fields.insert(
+/// Collects schemas derived from the model types into one file schema,
+/// moving their shared definitions to its top so every `$ref` resolves.
+struct Builder {
+    defs: Map<String, Value>,
+}
+
+impl Builder {
+    fn part(&mut self, schema: schemars::Schema) -> Value {
+        let mut value = serde_json::to_value(schema).unwrap_or_default();
+        if let Some(fields) = value.as_object_mut() {
+            if let Some(Value::Object(defs)) = fields.remove("$defs") {
+                self.defs.extend(defs);
+            }
+            fields.remove("$schema");
+            fields.remove("title");
+        }
+        value
+    }
+
+    fn finish(self, name: &str, title: &str, mut body: Value) -> Value {
+        let fields = body.as_object_mut().expect("a file schema is an object");
+        let properties = fields
+            .entry("properties")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .expect("properties is an object");
+        properties.insert(
             "version".into(),
             json!({
                 "description": "The file format version. Nimble refuses files from a newer version.",
@@ -25,22 +48,52 @@ fn file_schema(name: &str, title: &str, properties: Value) -> Value {
                 "maximum": CONFIG_VERSION,
             }),
         );
+        fields.insert(
+            "$schema".into(),
+            json!("https://json-schema.org/draft/2020-12/schema"),
+        );
+        fields.insert("title".into(), json!(title));
+        fields.insert(
+            "description".into(),
+            json!(format!("Nimble's {}.", config::file_name(name))),
+        );
+        if !self.defs.is_empty() {
+            fields.insert("$defs".into(), Value::Object(self.defs));
+        }
+        body
     }
-    json!({
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": title,
-        "description": format!("Nimble's {}.", config::file_name(name)),
-        "type": "object",
-        "properties": properties,
-    })
 }
 
 fn leaders() -> Value {
+    use crate::leader::model::{HelpMode, Trigger, WorkspaceMode};
+    use crate::runtime::action::Action;
+    let mut builder = Builder { defs: Map::new() };
+    let mut action = builder.part(schemars::schema_for!(Action));
+    // An action written by hand may leave out its id and label.
+    if let Some(fields) = action.as_object_mut() {
+        fields.insert("required".into(), json!(["targets"]));
+    }
+    let trigger = builder.part(schemars::schema_for!(Trigger));
+    let help = builder.part(schemars::schema_for!(HelpMode));
+    let mode = builder.part(schemars::schema_for!(WorkspaceMode));
     let chord = "^\\S+( \\S+)*$";
-    file_schema(
-        "leaders",
-        "Nimble leaders",
+    let text = json!({ "type": "string" });
+    let short = |field: &str, description: &str| {
         json!({
+            "type": "object",
+            "description": description,
+            "required": [field],
+            "properties": {
+                field: text,
+                "label": text,
+                "id": text,
+                "autoLabel": { "type": "boolean" }
+            }
+        })
+    };
+    let body = json!({
+        "type": "object",
+        "properties": {
             "leaders": {
                 "description": "Each leader by ID, in the order they are listed.",
                 "type": "object",
@@ -48,17 +101,10 @@ fn leaders() -> Value {
                     "type": "object",
                     "required": ["name"],
                     "properties": {
-                        "name": { "type": "string" },
-                        "description": { "type": "string" },
-                        "trigger": {
-                            "type": "object",
-                            "properties": {
-                                "key": { "type": "string" },
-                                "mode": { "type": "string" },
-                                "holdMs": { "type": "integer", "minimum": 0 }
-                            }
-                        },
-                        "helpMode": { "type": "string" },
+                        "name": text,
+                        "description": text,
+                        "trigger": trigger,
+                        "helpMode": help,
                         "helpDelayMs": { "type": "integer", "minimum": 0 },
                         "menus": {
                             "description": "Submenus by chord: the keys that open them, separated by spaces, and their labels.",
@@ -66,12 +112,12 @@ fn leaders() -> Value {
                             "propertyNames": { "pattern": chord },
                             "additionalProperties": {
                                 "oneOf": [
-                                    { "type": "string" },
+                                    text,
                                     {
                                         "type": "object",
                                         "required": ["label"],
                                         "properties": {
-                                            "label": { "type": "string" },
+                                            "label": text,
                                             "autoLabel": { "type": "boolean" }
                                         }
                                     }
@@ -79,59 +125,98 @@ fn leaders() -> Value {
                             }
                         },
                         "keys": {
-                            "description": "What each chord does: an action or a workspace.",
+                            "description": "What each chord does.",
                             "type": "object",
                             "propertyNames": { "pattern": chord },
                             "additionalProperties": {
-                                "type": "object",
-                                "required": ["type"],
-                                "properties": {
-                                    "type": { "enum": ["action", "workspace"] },
-                                    "autoLabel": { "type": "boolean" },
-                                    "action": { "type": "object" },
-                                    "label": { "type": "string" },
-                                    "profileId": { "type": "string" },
-                                    "mode": { "type": "string" }
-                                }
+                                "anyOf": [
+                                    {
+                                        "type": "object",
+                                        "required": ["type", "action"],
+                                        "properties": {
+                                            "type": { "const": "action" },
+                                            "autoLabel": { "type": "boolean" },
+                                            "action": action
+                                        }
+                                    },
+                                    {
+                                        "type": "object",
+                                        "required": ["type", "profileId"],
+                                        "properties": {
+                                            "type": { "const": "workspace" },
+                                            "autoLabel": { "type": "boolean" },
+                                            "label": text,
+                                            "profileId": text,
+                                            "mode": mode
+                                        }
+                                    },
+                                    {
+                                        "type": "object",
+                                        "description": "A submenu with nothing in it yet.",
+                                        "required": ["type"],
+                                        "properties": {
+                                            "type": { "const": "submenu" },
+                                            "label": text,
+                                            "autoLabel": { "type": "boolean" }
+                                        }
+                                    },
+                                    short("url", "Opens a link on every system."),
+                                    short("run", "Runs a shell script on every system."),
+                                    short("app", "Opens an app: a bundle ID on macOS, an executable on Windows, a desktop entry on Linux."),
+                                    short("folder", "Opens a folder on every system.")
+                                ]
                             }
                         }
                     }
                 }
             }
-        }),
-    )
+        }
+    });
+    builder.finish("leaders", "Nimble leaders", body)
 }
 
 /// The schema for the configuration file `name`.
 pub fn schema(name: &str) -> Value {
     match name {
         "leaders" => leaders(),
-        "workspaces" => file_schema(
+        "workspaces" => {
+            let mut builder = Builder { defs: Map::new() };
+            let body = builder.part(crate::workspace::namespace_schema());
+            builder.finish(name, "Nimble workspaces", body)
+        }
+        "tiling" => {
+            let mut builder = Builder { defs: Map::new() };
+            let mut body = builder.part(schemars::schema_for!(crate::tiling::TilingConfig));
+            let mut desks = builder.part(crate::manager::desks_schema());
+            if let Some(fields) = desks.as_object_mut() {
+                fields.insert(
+                    "description".into(),
+                    json!("Persistent desks on macOS, in order."),
+                );
+            }
+            if let Some(properties) = body
+                .as_object_mut()
+                .and_then(|b| b.get_mut("properties"))
+                .and_then(Value::as_object_mut)
+            {
+                properties.insert("desks".into(), desks);
+            }
+            builder.finish(name, "Nimble tiling", body)
+        }
+        "computers" => Builder { defs: Map::new() }.finish(
             name,
-            "Nimble workspaces",
+            "Nimble computers",
             json!({
-                "profiles": {
-                    "description": "Workspace profiles, matched by their id.",
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "required": ["id"],
-                        "properties": { "id": { "type": "string" }, "name": { "type": "string" } }
-                    }
-                }
+                "type": "object",
+                "description": "Each computer's own settings, by its name. They win over settings.toml on that computer only.",
+                "additionalProperties": { "type": "object" }
             }),
         ),
-        "tiling" => file_schema(
+        _ => Builder { defs: Map::new() }.finish(
             name,
-            "Nimble tiling",
-            json!({
-                "desks": {
-                    "description": "Persistent desks. Their display names live in computers.toml.",
-                    "type": "object"
-                }
-            }),
+            "Nimble settings",
+            json!({ "type": "object" }),
         ),
-        _ => file_schema(name, "Nimble settings", json!({})),
     }
 }
 
@@ -170,6 +255,33 @@ mod tests {
         for (name, _) in FILES {
             assert!(dir.path().join(schema_name(name)).exists());
         }
+    }
+
+    #[test]
+    fn schemas_are_derived_from_the_model() {
+        let tiling = schema("tiling");
+        for field in [
+            "inner",
+            "outer",
+            "layout",
+            "accordionPadding",
+            "displays",
+            "float",
+            "desks",
+        ] {
+            assert!(tiling["properties"].get(field).is_some(), "{field}");
+        }
+        assert!(
+            tiling["properties"]["desks"]["properties"]
+                .get("named")
+                .is_some()
+        );
+        let workspaces = schema("workspaces");
+        assert!(workspaces["properties"].get("profiles").is_some());
+        assert!(workspaces["$defs"].get("Profile").is_some());
+        let leaders = schema("leaders").to_string();
+        assert!(leaders.contains("\"targets\""));
+        assert!(leaders.contains("bundleId"));
     }
 
     #[test]

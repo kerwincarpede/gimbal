@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { emit } from "@tauri-apps/api/event";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { LeadersContext, type Leaders } from "../leader/useLeaders";
 import type { LeaderConfig, LeaderStatus, PortalStatus } from "../leader/types";
-import type { RuntimeRequest } from "../runtime/api";
+import { CONFIG_CHANGED_EVENT, type RuntimeRequest } from "../runtime/api";
 import type { ConfigSnapshot, Permissions, Platform } from "../runtime/types";
 import { mockCommands, type CommandCall } from "../test/mockCommands";
 import type { SettingsSection } from "./openSettings";
@@ -59,6 +60,10 @@ function backend(options: Backend = {}): CommandCall[] {
           return options.importConfig ? options.importConfig() : null;
         case "files":
           return FILES;
+        case "computer":
+          return "studio";
+        case "renameComputer":
+          return request.name.trim();
         case "openFile":
           return null;
         case "export":
@@ -371,6 +376,31 @@ describe("Settings", () => {
       fireEvent.click(screen.getByRole("button", { name: "Import…" }));
       await waitFor(() => expect(requests(calls, "import")).toHaveLength(2));
       expect(requests(calls, "import")).toEqual([{ kind: "import", basedOn: "r1" }, { kind: "import", basedOn: "r2" }]);
+    });
+
+    it("renames this computer", async () => {
+      const calls = backend();
+      settings({ section: "general" });
+      const input = await screen.findByRole("textbox", { name: "Computer name" });
+      await waitFor(() => expect(input).toHaveValue("studio"));
+      expect(screen.getByRole("button", { name: "Rename" })).toBeDisabled();
+      fireEvent.change(input, { target: { value: "Work laptop " } });
+      fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+      expect(await screen.findByText("Computer renamed")).toBeInTheDocument();
+      expect(requests(calls, "renameComputer")).toEqual([{ kind: "renameComputer", name: "Work laptop " }]);
+      expect(input).toHaveValue("Work laptop");
+    });
+
+    it("imports on the revision after a change, such as an Edit as code save", async () => {
+      let revision = "r1";
+      const calls = backend({ load: () => ({ ...SNAPSHOT, revision }), importConfig: () => ({ ...SNAPSHOT, revision: "r3" }) });
+      settings({ section: "configuration" });
+      await screen.findByText("/home/me/.config/nimble");
+      revision = "r2";
+      await act(() => emit(CONFIG_CHANGED_EVENT, { revision: "r2", file: "tiling" }));
+      await waitFor(() => expect(requests(calls, "load")).toHaveLength(2));
+      fireEvent.click(screen.getByRole("button", { name: "Import…" }));
+      await waitFor(() => expect(requests(calls, "import")).toEqual([{ kind: "import", basedOn: "r2" }]));
     });
 
     it("imports a folder and opens a file in the editor", async () => {

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { resetSettings, setting } from "../runtime/settingStore";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HostContext } from "../app/platform";
 import { unavailableTargets } from "../runtime/types";
@@ -370,7 +371,7 @@ describe("KeyboardMap's keyboard picker", () => {
     expect(cols()).toBe("15");
     expect(rows()).toBe("5.95");
     expect(screen.getByRole("button", { name: "Keyboard: MacBook keyboard" })).toHaveTextContent(/^MacBook keyboard$/);
-    expect(localStorage.getItem("nimble.leaderCuts.keyboard")).toBe("macbook");
+    expect(setting("keyboard")).toBe("macbook");
     const keys = screen.getByRole("group", { name: "Keys in this menu" });
     expect(within(keys).getByRole("button", { name: /^Touch ID,/ })).toBeDisabled();
     expect(within(keys).getByRole("button", { name: "Up Arrow, free" })).toHaveClass("short");
@@ -378,7 +379,7 @@ describe("KeyboardMap's keyboard picker", () => {
   });
 
   it("reads the remembered keyboard, and lists a key the keyboard lacks under Other keys", () => {
-    localStorage.setItem("nimble.leaderCuts.keyboard", "magic");
+    resetSettings({ keyboard: "magic" });
     show({ leader: { ...main, items: [named("Numpad5", "Numpad five")] } });
     expect(screen.getByRole("button", { name: "Keyboard: Magic Keyboard" })).toBeInTheDocument();
     expect(cols()).toBe("18.25");
@@ -387,7 +388,7 @@ describe("KeyboardMap's keyboard picker", () => {
   });
 
   it("falls back to full size for a keyboard another platform offers", () => {
-    localStorage.setItem("nimble.leaderCuts.keyboard", "macbook");
+    resetSettings({ keyboard: "macbook" });
     render(
       <HostContext.Provider value={{ platform: "linux", wayland: false }}>
         <KeyboardMap leader={main} leaders={[main]} path={[]} selectedKey={null} adding={null} direction={0} onPath={vi.fn()} onSelect={vi.fn()} onOpen={vi.fn()} onFree={vi.fn()} onAdd={vi.fn()} onLeader={vi.fn()} />
@@ -424,7 +425,7 @@ describe("KeyboardMap's keyboard picker", () => {
     expect(screen.getByRole("menu", { name: "Keyboard" })).toBeInTheDocument();
     fireEvent.pointerDown(document.body);
     expect(screen.queryByRole("menu", { name: "Keyboard" })).not.toBeInTheDocument();
-    expect(localStorage.getItem("nimble.leaderCuts.keyboard")).toBeNull();
+    expect(setting("keyboard")).toBeUndefined();
   });
 
   it("drags a key onto a free key or another key, and lets a drop not select", () => {

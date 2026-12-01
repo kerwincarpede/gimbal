@@ -2,6 +2,20 @@
 
 #[cfg(unix)]
 mod desks;
+
+/// This computer's override naming the display each desk prefers, by desk
+/// name. Displays differ between computers, so they live in computers.toml.
+pub const DESK_DISPLAYS: &str = "deskDisplays";
+
+/// The JSON Schema of the `desks` namespace.
+pub fn desks_schema() -> schemars::Schema {
+    schemars::schema_for!(desks::Config)
+}
+
+/// Whether `value` is a readable `desks` namespace, for Edit as code.
+pub fn check_desks(value: &serde_json::Value) -> Result<(), String> {
+    desks::Config::parse(Some(value)).map(|_| ())
+}
 #[cfg(unix)]
 mod endpoint;
 #[cfg(unix)]
@@ -373,15 +387,20 @@ pub(crate) fn start(app: tauri::AppHandle) {
         let settings = move || {
             use tauri::Manager as _;
             let store = settings_app.state::<crate::runtime::RuntimeState>().store();
-            // Polled every second, so read without refreshing the backup.
-            let document = store.peek().map_err(|error| error.to_string())?;
-            crate::tiling::TilingConfig::from_namespace(document.namespaces.get("tiling"))
+            // Polled every second, so read only tiling.toml, without
+            // refreshing the backup.
+            let tiling = store
+                .peek_namespace("tiling")
+                .map_err(|error| error.to_string())?;
+            crate::tiling::TilingConfig::from_namespace(tiling.as_ref())
         };
         let read_desks = move || {
             use tauri::Manager as _;
             let store = config_app.state::<crate::runtime::RuntimeState>().store();
-            let doc = store.peek().map_err(|e| e.to_string())?;
-            desks::Config::parse(doc.namespaces.get("desks"))
+            let value = store.peek_namespace("desks").map_err(|e| e.to_string())?;
+            let runtime = config_app.state::<crate::runtime::RuntimeState>();
+            let displays = runtime.own_setting(DESK_DISPLAYS);
+            Ok(desks::Config::parse(value.as_ref())?.with_displays(displays.as_ref()))
         };
         let observe_app = app.clone();
         let observe = move || crate::workspace::manager_observation(&observe_app);

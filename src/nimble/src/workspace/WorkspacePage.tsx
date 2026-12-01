@@ -148,7 +148,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
         <div className="lp-head">
           <h1>Workspaces</h1>
           <div className="row">
-            <button type="button" className="btn sm" onClick={() => setAsCode(true)}>Edit as code</button>
+            <button type="button" className="btn sm" disabled={save.state !== "saved"} title={save.state !== "saved" ? "Wait for your changes to save first" : undefined} onClick={() => setAsCode(true)}>Edit as code</button>
             <button type="button" className="btn signal sm" onClick={() => setCreating("start")}><Icon name="plus" />New</button>
           </div>
         </div>

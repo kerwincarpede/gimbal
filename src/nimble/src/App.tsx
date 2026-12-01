@@ -14,6 +14,7 @@ import SaveBar from "./leader/SaveBar";
 import { LeadersContext, useLeaderStore } from "./leader/useLeaders";
 import { setupDismissed } from "./onboarding/dismissed";
 import FirstRun from "./onboarding/FirstRun";
+import type { SetupExisting } from "./onboarding/steps";
 import { runtime } from "./runtime/api";
 import { workspace } from "./workspace/api";
 import { useLanded } from "./workspace/useLanded";
@@ -29,7 +30,15 @@ function App() {
   const [view, setView] = useState<View>("workspaces");
   const [from, setFrom] = useState(0);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
-  const [firstRun, setFirstRun] = useState(false);
+  // Setup opens on a computer that has not finished or skipped it, even when
+  // the folder already has files (a linked dotfiles folder is not new). What
+  // exists is noted once, when it opens, so a step never vanishes mid-setup.
+  const [setup, setSetup] = useState<SetupExisting | null>(null);
+  const [setupDecided, setSetupDecided] = useState(false);
+  if (!setupDecided && leaders.config !== null && workspaces.snapshot !== null) {
+    setSetupDecided(true);
+    if (!setupDismissed()) setSetup({ leader: leaders.config.leaders.length > 0, workspace: workspaces.profiles.length > 0 });
+  }
   const updates = useUpdates();
   const textSize = useTextSize();
   const [focus, setFocus] = useState<LeaderFocus | null>(null);
@@ -38,8 +47,6 @@ function App() {
   useEffect(() => {
     runtime({ kind: "platform" }).then((platform) => setHost((current) => ({ ...current, platform }))).catch(() => {});
     workspace({ kind: "displays" }).then((displays) => setHost((current) => ({ ...current, wayland: displays.wayland }))).catch(() => {});
-    // Setup opens while there is no configuration, unless it was finished or skipped here before.
-    runtime({ kind: "firstRun" }).then((first) => setFirstRun(first && !setupDismissed())).catch(() => {});
   }, []);
 
   // ⌘ , on macOS and Ctrl , elsewhere open Settings; with +, - and 0 they change the text size.
@@ -92,9 +99,9 @@ function App() {
                   {view === "workspaces" ? <WorkspacePage onShowLeader={showLeader} /> : <LeaderPage key={focusCount} focus={focus} />}
                 </div>
               </main>
-              {firstRun && (
-                <FirstRun onDone={(next) => {
-                  setFirstRun(false);
+              {setup && (
+                <FirstRun existing={setup} onDone={(next) => {
+                  setSetup(null);
                   go(next);
                 }} />
               )}

@@ -82,6 +82,30 @@ describe("CodeEditor", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("checks the text with Rust as it loads and blocks Save on a problem", async () => {
+    const calls = backend(() => [{ line: 1, column: 11, message: "expected a value" }]);
+    editor();
+    await waitFor(() => expect(requests(calls, "checkFile")).toContainEqual({ kind: "checkFile", file: "leaders", text: "version = 1\n" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("line 1, column 11: expected a value");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(requests(calls, "saveFile")).toEqual([]);
+  });
+
+  it("offers Reload when a save conflicts with an edit the watcher missed", async () => {
+    mockCommands({
+      runtime_request: ({ request }) => {
+        if (request.kind === "readFile") return { text: "version = 1\n", revision: "f1" };
+        if (request.kind === "checkFile") return [];
+        throw new Error("The configuration changed outside Nimble. Reload it before saving.");
+      },
+    });
+    editor();
+    const save = await screen.findByRole("button", { name: "Save" });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    expect(await screen.findByRole("button", { name: "Reload" })).toBeInTheDocument();
+  });
+
   it("offers Reload when the file changes outside Nimble", async () => {
     const calls = backend(() => []);
     editor();

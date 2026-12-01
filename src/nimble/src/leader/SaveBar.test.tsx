@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { resetSettings } from "../runtime/settingStore";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ToastProvider } from "../app/toasts";
 import { mockCommands } from "../test/mockCommands";
@@ -67,10 +68,9 @@ async function rename(name: string) {
   fireEvent.change(input, { target: { value: name } });
 }
 
-const AUTOSAVE = "nimble.leaderCuts.autosave";
 
 describe("SaveBar with autosave off", () => {
-  beforeEach(() => localStorage.setItem(AUTOSAVE, "off"));
+  beforeEach(() => resetSettings({ autosave: false }));
 
   it("stays hidden until an edit, then saves it against the loaded revision", async () => {
     const { requests } = start(() => ({ revision: "rev-2" }));
@@ -139,7 +139,7 @@ describe("SaveBar with autosave off", () => {
 });
 
 describe("SaveBar with autosave on", () => {
-  beforeEach(() => localStorage.removeItem(AUTOSAVE));
+  beforeEach(() => resetSettings());
 
   const saves = (requests: () => LeaderRequest[]) => requests().filter(({ kind }) => kind === "saveConfig");
   /** The autosave warning, when something blocks saving; hidden when clean or saving normally. */

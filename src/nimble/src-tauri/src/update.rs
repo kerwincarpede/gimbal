@@ -23,9 +23,6 @@
 //! instead, whose install only pretends to download for a few seconds, so
 //! the dialog can be seen without a newer release.
 
-use std::fs;
-use std::io;
-use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -48,9 +45,6 @@ const RELEASE_PAGE_SIZE: usize = 100;
 const MAX_RELEASE_PAGES: usize = 20;
 /// How long finding the newest Edge release may take, per request.
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// The file in the app's config folder that keeps the channel.
-const CHANNEL_FILE: &str = "updates.json";
 
 /// The longest a change is shown, in characters.
 const MAX_CHANGE_CHARS: usize = 100;
@@ -104,27 +98,6 @@ pub enum UpdateChannel {
     Stable,
     /// Every merge to main, as soon as it is released.
     Edge,
-}
-
-#[derive(Serialize, Deserialize)]
-struct ChannelFile {
-    channel: UpdateChannel,
-}
-
-/// The channel saved in `dir`. A missing or unreadable file is Stable.
-pub fn read_channel(dir: &Path) -> UpdateChannel {
-    fs::read_to_string(dir.join(CHANNEL_FILE))
-        .ok()
-        .and_then(|text| serde_json::from_str::<ChannelFile>(&text).ok())
-        .map(|file| file.channel)
-        .unwrap_or_default()
-}
-
-/// Saves `channel` in `dir`, creating the folder if needed.
-pub fn write_channel(dir: &Path, channel: UpdateChannel) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    let text = serde_json::to_string_pretty(&ChannelFile { channel })?;
-    fs::write(dir.join(CHANNEL_FILE), text + "\n")
 }
 
 /// A release as the GitHub releases API lists it.
@@ -279,23 +252,26 @@ impl<T> Pending<T> {
 /// The pending update as the app manages it.
 pub type PendingUpdate = Pending<Update>;
 
-fn config_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
-    app.path().app_config_dir().map_err(|err| err.to_string())
-}
-
 /// The channel this copy updates from.
 #[tauri::command]
 pub fn update_channel(app: AppHandle) -> UpdateChannel {
-    config_dir(&app)
-        .map(|dir| read_channel(&dir))
+    app.state::<crate::runtime::RuntimeState>()
+        .setting(CHANNEL_SETTING)
+        .and_then(|value| serde_json::from_value(value).ok())
         .unwrap_or_default()
 }
+
+/// The setting holding the update channel, in settings.toml or this
+/// computer's override.
+pub const CHANNEL_SETTING: &str = "updateChannel";
 
 /// Saves the channel and forgets the update the old one offered. The page
 /// checks the new channel straight after.
 #[tauri::command]
 pub fn set_update_channel(app: AppHandle, channel: UpdateChannel) -> Result<(), String> {
-    write_channel(&config_dir(&app)?, channel)
+    let value = serde_json::to_value(channel).map_err(|err| err.to_string())?;
+    app.state::<crate::runtime::RuntimeState>()
+        .set_setting(CHANNEL_SETTING, value)
         .map_err(|err| format!("Could not save the update channel: {err}"))?;
     app.state::<PendingUpdate>().forget();
     Ok(())
@@ -784,23 +760,12 @@ mod tests {
     }
 
     #[test]
-    fn the_channel_is_stable_until_edge_is_saved() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(read_channel(dir.path()), UpdateChannel::Stable);
-        let nested = dir.path().join("config");
-        write_channel(&nested, UpdateChannel::Edge).unwrap();
-        assert_eq!(read_channel(&nested), UpdateChannel::Edge);
-        write_channel(&nested, UpdateChannel::Stable).unwrap();
-        assert_eq!(read_channel(&nested), UpdateChannel::Stable);
-    }
-
-    #[test]
-    fn an_unreadable_channel_file_is_stable() {
-        let dir = tempfile::tempdir().unwrap();
-        for text in ["", "not json", r#"{"channel":"nightly"}"#, r#"{}"#] {
-            fs::write(dir.path().join(CHANNEL_FILE), text).unwrap();
-            assert_eq!(read_channel(dir.path()), UpdateChannel::Stable, "{text}");
-        }
+    fn the_channel_reads_as_the_settings_store_it() {
+        assert_eq!(
+            serde_json::from_value::<UpdateChannel>(serde_json::json!("edge")).unwrap(),
+            UpdateChannel::Edge
+        );
+        assert_eq!(UpdateChannel::default(), UpdateChannel::Stable);
     }
 
     #[test]
