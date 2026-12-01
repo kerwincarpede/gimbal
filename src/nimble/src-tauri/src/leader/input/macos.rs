@@ -124,6 +124,8 @@ pub(super) fn start(driver: Driver) {
 fn code(key: u16) -> Option<Code> {
     Some(match key {
         KeyCode::RIGHT_COMMAND => Code::MetaRight,
+        KeyCode::RIGHT_OPTION => Code::AltRight,
+        KeyCode::RIGHT_CONTROL => Code::ControlRight,
         KeyCode::TAB => Code::Tab,
         KeyCode::SPACE => Code::Space,
         KeyCode::F1 => Code::F1,
@@ -138,6 +140,13 @@ fn code(key: u16) -> Option<Code> {
         KeyCode::F10 => Code::F10,
         KeyCode::F11 => Code::F11,
         KeyCode::F12 => Code::F12,
+        KeyCode::F13 => Code::F13,
+        KeyCode::F14 => Code::F14,
+        KeyCode::F15 => Code::F15,
+        KeyCode::F16 => Code::F16,
+        KeyCode::F17 => Code::F17,
+        KeyCode::F18 => Code::F18,
+        KeyCode::F19 => Code::F19,
         _ => return None,
     })
 }
@@ -163,15 +172,24 @@ fn modifier_down(key: u16, flags: CGEventFlags) -> bool {
 }
 
 fn modified(key: u16, flags: CGEventFlags) -> bool {
-    let others = CGEventFlags::CGEventFlagShift
+    let mut modifiers = CGEventFlags::CGEventFlagShift
         | CGEventFlags::CGEventFlagControl
-        | CGEventFlags::CGEventFlagAlternate;
-    flags.intersects(others)
-        || if key == KeyCode::RIGHT_COMMAND {
-            flags.bits() & LEFT_COMMAND_FLAG != 0
-        } else {
-            flags.contains(CGEventFlags::CGEventFlagCommand)
+        | CGEventFlags::CGEventFlagAlternate
+        | CGEventFlags::CGEventFlagCommand;
+    let own = match key {
+        KeyCode::RIGHT_COMMAND if flags.bits() & LEFT_COMMAND_FLAG == 0 => {
+            CGEventFlags::CGEventFlagCommand
         }
+        KeyCode::RIGHT_OPTION if flags.bits() & LEFT_OPTION_FLAG == 0 => {
+            CGEventFlags::CGEventFlagAlternate
+        }
+        KeyCode::RIGHT_CONTROL if flags.bits() & LEFT_CONTROL_FLAG == 0 => {
+            CGEventFlags::CGEventFlagControl
+        }
+        _ => CGEventFlags::empty(),
+    };
+    modifiers.remove(own);
+    flags.intersects(modifiers)
 }
 
 fn replay(proxy: CGEventTapProxy, event: &CGEvent) {
@@ -253,8 +271,13 @@ fn run(driver: &Driver) {
                         };
                         hyper.borrow_mut().reconcile_held(still_down);
                     }
-                    let (hyper_response, generation) =
-                        driver.hyper_event(&mut hyper.borrow_mut(), is_hyper_key, down, repeat);
+                    let (hyper_response, generation) = driver.hyper_event(
+                        &mut hyper.borrow_mut(),
+                        is_hyper_key,
+                        down,
+                        repeat,
+                        None,
+                    );
                     match hyper_response {
                         HyperResponse::Pass => {}
                         HyperResponse::Consume { tap } => {
@@ -351,17 +374,22 @@ mod tests {
     #[test]
     fn maps_supported_keycodes_and_modifier_flags() {
         assert_eq!(code(KeyCode::RIGHT_COMMAND), Some(Code::MetaRight));
+        assert_eq!(code(KeyCode::RIGHT_CONTROL), Some(Code::ControlRight));
+        assert_eq!(code(KeyCode::RIGHT_OPTION), Some(Code::AltRight));
+        assert_eq!(code(KeyCode::F19), Some(Code::F19));
         assert_eq!(code(KeyCode::TAB), Some(Code::Tab));
         assert_eq!(code(KeyCode::SPACE), Some(Code::Space));
         assert_eq!(code(KeyCode::F12), Some(Code::F12));
         assert_eq!(code(KeyCode::RETURN), None);
 
-        let right_cmd = CGEventFlags::from_bits_retain(RIGHT_COMMAND_FLAG);
-        let left_cmd = CGEventFlags::from_bits_retain(LEFT_COMMAND_FLAG);
+        let command = CGEventFlags::CGEventFlagCommand;
+        let right_cmd = command | CGEventFlags::from_bits_retain(RIGHT_COMMAND_FLAG);
+        let left_cmd = command | CGEventFlags::from_bits_retain(LEFT_COMMAND_FLAG);
         assert!(modifier_down(KeyCode::RIGHT_COMMAND, right_cmd));
         assert!(!modifier_down(KeyCode::RIGHT_COMMAND, left_cmd));
         assert!(!modified(KeyCode::RIGHT_COMMAND, right_cmd));
         assert!(modified(KeyCode::RIGHT_COMMAND, right_cmd | left_cmd));
+        assert!(modified(KeyCode::RIGHT_COMMAND, left_cmd));
         assert!(modified(KeyCode::TAB, CGEventFlags::CGEventFlagShift));
         assert!(!modified(KeyCode::TAB, CGEventFlags::empty()));
 

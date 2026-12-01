@@ -177,6 +177,18 @@ describe("Overlay", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["linux", "S", false, "s"],
+    ["linux", "s", true, "S"],
+    ["windows", "S", false, "s"],
+    ["windows", "s", true, "S"],
+  ] as const)("runs the %s overlay item for %s with Shift %s and Caps Lock on", (platform, key, shiftKey, expected) => {
+    const { menu, requests } = open(leaderWith("always", { items: [slack, { ...slack, key: "S" }] }), { platform });
+    fireEvent.keyDown(menu, { key, code: "KeyS", shiftKey, modifierCapsLock: true });
+    act(() => vi.advanceTimersByTime(150));
+    expect(requests()).toEqual([{ kind: "run", leaderId: "main", keys: [expected] }]);
+  });
+
   it("runs items on named keys, telling numpad digits from the top row", async () => {
     const named = (key: string, label: string): MenuItem => ({ ...slack, key, action: { ...slack.action, id: key, label } } as MenuItem);
     const items = [named("F5", "Refresh"), named("Numpad5", "Numpad five"), named("5", "Five"), named("Tab", "Switch"), named("Space", "Spacer"), named("/", "Search")];

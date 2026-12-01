@@ -65,12 +65,21 @@ export function menuKeyProblem(key: string): string | null {
  * numpad key. Escape and Backspace come back as is so menus can use them.
  * Null for keys a menu ignores, such as modifiers and dead keys.
  */
-export function menuKeyOf(event: { key: string; code?: string }): string | null {
+export function menuKeyOf(
+  event: { key: string; code?: string; shiftKey?: boolean; getModifierState?: (key: "CapsLock") => boolean },
+  platform: Platform = "macos",
+): string | null {
   if (event.code && NUMPAD.has(event.code)) return event.code;
-  if (event.key === " ") return "Space";
-  if (NAMED.has(event.key) || event.key === "Escape" || event.key === "Backspace") return event.key;
-  if ([...event.key].length === 1 && event.key.trim()) return event.key;
-  return null;
+  const { key } = event;
+  if (key === " ") return "Space";
+  if (NAMED.has(key) || key === "Escape" || key === "Backspace") return key;
+  if ([...key].length !== 1 || !key.trim()) return null;
+  // Match native held-leader selection on Windows and X11: Shift picks case.
+  if (platform !== "macos" && event.getModifierState?.("CapsLock")) {
+    const letter = event.shiftKey ? key.toUpperCase() : key.toLowerCase();
+    if ([...letter].length === 1) return letter;
+  }
+  return key;
 }
 
 const NUMPAD_SIGNS: Record<string, string> = {

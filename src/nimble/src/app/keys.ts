@@ -19,12 +19,18 @@ const ALIASES: Record<string, keyof (typeof MODIFIERS)["macos"]> = {
   hyper: "hyper",
 };
 
-/** Hyper is all four modifiers together, as Caps Lock sends them on a Mac. */
+/** The shortcut spelling Hyper stands for all four modifiers. */
 export const HYPER_PARTS = ["Control", "Alt", "Shift", "Super"] as const;
 
 /** One physical key as it is engraved on this platform's keyboard. */
 export function keyName(code: string, platform: Platform): string {
-  if (code === "MetaRight") return { macos: "Right ⌘", windows: "Right Win", linux: "Right Super" }[platform];
+  const sided = /^(Meta|Alt|Control|Shift)(Left|Right)$/.exec(code);
+  if (sided) {
+    const modifier = sided[1].toLowerCase() as "meta" | "alt" | "control" | "shift";
+    return `${sided[2]} ${MODIFIERS[platform][modifier]}`;
+  }
+  if (code === "ContextMenu") return "Menu";
+  if (code === "ScrollLock") return "Scroll Lock";
   if (code === "CapsLock") return platform === "macos" ? "⇪ Caps Lock" : "Caps Lock";
   const letter = /^Key([A-Z])$/.exec(code);
   if (letter) return letter[1];

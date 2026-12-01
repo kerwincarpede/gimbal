@@ -4,14 +4,35 @@ import { seconds } from "../app/format";
 import type { Platform } from "../runtime/types";
 import type { Profile } from "../workspace/api";
 import { menuProblem } from "./navigation";
+import { capsLockTapAvailable, hyperAttentionReason, hyperConfigFromStatus, hyperTakesKey } from "./hyperOptions";
 import { hyperShortcutKey } from "./hyperShortcuts";
-import { DEFAULT_HOLD_MS, type Leader, type MenuItem, type Trigger, type TriggerMode } from "./types";
-
-export const NATIVE_KEYS = /^(Tab|Space|MetaRight|CapsLock|F([1-9]|1[0-2]))$/;
+import { DEFAULT_HOLD_MS, type HyperStatus, type Leader, type LeaderStatus, type MenuItem, type Trigger, type TriggerMode } from "./types";
 
 /** The trigger key a leader uses to open on a Caps Lock tap. Mirrors `CAPS_LOCK` in leader/hyper.rs. */
 export const CAPS_LOCK = "CapsLock";
 const MODIFIERS = /^(Shift|Control|Alt|Meta)(Left|Right)$/;
+const FUNCTION_KEYS = Array.from({ length: 24 }, (_, index) => `F${index + 1}`);
+const COMMON_NATIVE_KEYS = ["Tab", "Space", "MetaRight", "AltRight", "ControlRight"];
+const MAC_NATIVE_KEYS = [...COMMON_NATIVE_KEYS, ...FUNCTION_KEYS.slice(0, 19)];
+const PC_NATIVE_KEYS = [...COMMON_NATIVE_KEYS, "ContextMenu", "Insert", "Pause", "ScrollLock", ...FUNCTION_KEYS];
+const NATIVE_KEYS: Record<Platform, readonly string[]> = {
+  macos: MAC_NATIVE_KEYS,
+  windows: PC_NATIVE_KEYS,
+  linux: PC_NATIVE_KEYS,
+};
+const NATIVE_ONLY = new Set(["MetaRight", "AltRight", "ControlRight", "ContextMenu", CAPS_LOCK]);
+
+/** Keys that Tap or Hold can record but that cannot be global shortcuts. */
+export function nativeOnly(key: string): boolean {
+  return NATIVE_ONLY.has(key);
+}
+
+/** The key choices available to a native recorder on this desktop. */
+export function nativeKeyHelp(platform: Platform): string {
+  const [meta, alt, control] = ["MetaRight", "AltRight", "ControlRight"].map((key) => keyLabel(key, platform));
+  if (platform === "macos") return `Use Tab, Space, F1 to F19, ${meta}, ${alt} or ${control}.`;
+  return `Use Tab, Space, F1 to F24, ${meta}, ${alt}, ${control}, Menu, Insert, Pause or Scroll Lock.`;
+}
 
 /** The hold slider's range and the fader for hints, in milliseconds. */
 export const HOLD_RANGE = { min: 100, max: 1000, step: 50 } as const;
@@ -20,8 +41,10 @@ export const HINT_RANGE = { min: 500, max: 5000, step: 100 } as const;
 /** The physical key names shared by the shortcut and native backends. */
 export function recordedKey(event: KeyboardEvent, mode: TriggerMode): string | null {
   if (mode !== "shortcut") {
-    return !event.ctrlKey && !event.altKey && !event.shiftKey && (!event.metaKey || event.code === "MetaRight")
-      && NATIVE_KEYS.test(event.code) ? event.code : null;
+    const ownControl = event.code === "ControlRight" || (event.code === "AltRight" && event.key === "AltGraph");
+    const bare = (!event.ctrlKey || ownControl) && (!event.altKey || event.code === "AltRight")
+      && !event.shiftKey && (!event.metaKey || event.code === "MetaRight");
+    return bare && (PC_NATIVE_KEYS.includes(event.code) || event.code === CAPS_LOCK) ? event.code : null;
   }
   if (!event.code || event.code === "Unidentified" || MODIFIERS.test(event.code)) return null;
   const modifiers = [
@@ -30,14 +53,14 @@ export function recordedKey(event: KeyboardEvent, mode: TriggerMode): string | n
     event.shiftKey && "Shift",
     event.metaKey && "Super",
   ];
-  // Caps Lock as Hyper sends all four: keep the short spelling.
+  // Keep the short spelling when the shortcut contains all four Hyper modifiers.
   if (modifiers.every(Boolean)) return `Hyper+${event.code}`;
   return [...modifiers.filter(Boolean), event.code].join("+");
 }
 
 /** The keys Tap and Hold offer in one click, without recording. */
 export function quickKeys(platform: Platform, hyper = false): string[] {
-  return ["Tab", "Space", "F12", ...(platform === "macos" ? ["MetaRight"] : []), ...(hyper ? [CAPS_LOCK] : [])];
+  return [...NATIVE_KEYS[platform], ...(hyper ? [CAPS_LOCK] : [])];
 }
 
 /** "Tap Right ⌘", "Hold Tab", "⌃⌥Space": how a trigger is pressed. */
@@ -119,16 +142,40 @@ export function conflicts(leaders: Leader[]): Set<string> {
   return new Set([...byKey.values()].filter((ids) => ids.length > 1).flat());
 }
 
-/** Why one leader's key cannot be used, or null. Mirrors `validate` in leader/model.rs. */
-export function triggerProblem(trigger: Trigger, platform: Platform): string | null {
+/** Why one leader's key cannot be used on this desktop, or null. */
+export function triggerProblem(trigger: Trigger, platform: Platform, wayland = false, hyper?: HyperStatus): string | null {
+  const problem = portableTriggerProblem(trigger, platform);
+  if (problem || !trigger.key || trigger.mode === "shortcut" || trigger.mode === "hyper") return problem;
+  if (wayland) return "Tap and Hold need X11. Choose Shortcut on Wayland.";
+  if (trigger.key === CAPS_LOCK && !capsLockTapAvailable(hyper)) {
+    return "To tap Caps Lock for a leader, choose Caps Lock as the Hyper Key and set Quick Press to Does Nothing.";
+  }
+  if (hyper?.supported && hyperTakesKey(hyperConfigFromStatus(hyper), trigger, platform)) {
+    return `${keyLabel(trigger.key, platform)} is reserved for Hyper. Choose another key for this leader.`;
+  }
+  if (trigger.key !== CAPS_LOCK && !NATIVE_KEYS[platform].includes(trigger.key)) {
+    return `${keyLabel(trigger.key, platform)} cannot be captured for Tap or Hold on this desktop. ${nativeKeyHelp(platform)}`;
+  }
+  return null;
+}
+
+/** Why a saved Caps Lock Tap leader cannot open on this computer, if known. */
+export function capsLockTapStatusProblem(trigger: Trigger, platform: Platform, wayland: boolean, status: LeaderStatus | null): string | null {
+  if (trigger.key !== CAPS_LOCK || trigger.mode !== "tap" || !status) return null;
+  return triggerProblem(trigger, platform, wayland, status.hyper)
+    ?? (status.hyper ? hyperAttentionReason(status.hyper, status.nativeInput, platform) : null);
+}
+
+// Leader settings can be shared across computers with different capture support.
+function portableTriggerProblem(trigger: Trigger, platform: Platform): string | null {
   if (trigger.mode === "hyper") return null;
   if (!trigger.key) return null;
   const parts = identity(trigger.key).split("+");
   if (parts.some((part) => ["escape", "esc", "backspace", "?"].includes(part))) {
     return `${keyLabel(trigger.key, platform)} is kept for closing and going back in menus.`;
   }
-  if (trigger.mode !== "shortcut" && !NATIVE_KEYS.test(trigger.key)) {
-    return "Tap and Hold work with Tab, Space, F1 to F12, Right ⌘ and Caps Lock. Choose Shortcut for other keys.";
+  if (trigger.mode !== "shortcut" && trigger.key !== CAPS_LOCK && !PC_NATIVE_KEYS.includes(trigger.key)) {
+    return `Tap and Hold work with keys this desktop can capture. ${nativeKeyHelp(platform)} Choose Shortcut for other keys.`;
   }
   if (trigger.key === CAPS_LOCK && trigger.mode !== "tap") {
     return "Caps Lock opens a leader with Tap. Held with another key, it is Hyper.";
@@ -149,7 +196,7 @@ export function leadersProblem(leaders: Leader[], platform: Platform, profiles?:
     if (!leader.id || ids.has(leader.id)) return "Each leader needs its own ID.";
     ids.add(leader.id);
     if (!leader.name.trim()) return "Name each leader.";
-    const trigger = triggerProblem(leader.trigger, platform);
+    const trigger = portableTriggerProblem(leader.trigger, platform);
     if (trigger) return `${leader.name}: ${trigger}`;
     if (leader.trigger.mode === "hyper" && leader.items.some((item) => !hyperShortcutKey(item.key))) {
       return `${leader.name}: use a letter, number, unshifted punctuation or a named key for a Hyper shortcut.`;
@@ -200,10 +247,10 @@ export function suggestKey(name: string, taken: Iterable<string>): string | null
 }
 
 /** Leaders that suit this computer, in the order they are offered. */
-export function suggestedTriggers(platform: Platform, native: boolean, shortcuts: string[]): Trigger[] {
+export function suggestedTriggers(platform: Platform, native: boolean, shortcuts: string[], hyper?: HyperStatus): Trigger[] {
   const nativeOnes: Trigger[] = platform === "macos"
     ? [{ key: "MetaRight", mode: "tap", holdMs: DEFAULT_HOLD_MS }, { key: "Space", mode: "hold", holdMs: DEFAULT_HOLD_MS }, { key: "F12", mode: "tap", holdMs: DEFAULT_HOLD_MS }]
-    : [{ key: "Space", mode: "hold", holdMs: DEFAULT_HOLD_MS }, { key: "F12", mode: "tap", holdMs: DEFAULT_HOLD_MS }];
+    : [{ key: "Space", mode: "hold", holdMs: DEFAULT_HOLD_MS }, { key: "F12", mode: "tap", holdMs: DEFAULT_HOLD_MS }, { key: "MetaRight", mode: "tap", holdMs: DEFAULT_HOLD_MS }];
   const combos: Trigger[] = shortcuts.slice(0, 3).map((key) => ({ key, mode: "shortcut", holdMs: DEFAULT_HOLD_MS }));
-  return [...(native ? nativeOnes : []), ...combos];
+  return [...(native ? nativeOnes.filter((trigger) => !triggerProblem(trigger, platform, false, hyper)) : []), ...combos];
 }

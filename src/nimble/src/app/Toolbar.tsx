@@ -5,7 +5,7 @@ import { Icon } from "./icons";
 import { keyLabel, settingsShortcut } from "./keys";
 import { useHost } from "./platform";
 import { useLeaders } from "../leader/useLeaders";
-import { conflicts, triggerPhrase } from "../leader/triggers";
+import { capsLockTapStatusProblem, conflicts, triggerPhrase } from "../leader/triggers";
 import { progressPercent } from "./updates";
 import { channelName, type Updates } from "./useUpdates";
 
@@ -44,7 +44,7 @@ function UpdateChip({ updates }: { updates: Props["updates"] }) {
 
 /** The mark, the two places, each leader's live key, Settings, and the version and channel (or update chip). */
 export default function Toolbar({ view, onView, onLeader, onSettings, updates, onUpdates, landed = 0 }: Props) {
-  const { platform } = useHost();
+  const { platform, wayland } = useHost();
   const { saved, status } = useLeaders();
   const leaders = saved?.leaders ?? [];
   const clashing = conflicts(leaders);
@@ -70,18 +70,20 @@ export default function Toolbar({ view, onView, onLeader, onSettings, updates, o
             <span className="tb-label">Leaders</span>
             {leaders.map((leader) => {
               const unbound = !leader.trigger.key;
-              const warn = clashing.has(leader.id) || failed;
+              const problem = capsLockTapStatusProblem(leader.trigger, platform, wayland, status);
+              const warn = clashing.has(leader.id) || failed || !!problem;
               const phrase = triggerPhrase(leader.trigger, platform);
               return (
                 <button
                   key={leader.id}
                   type="button"
                   className="tb-lead"
-                  title={`${leader.name} · ${phrase}`}
+                  title={problem ?? `${leader.name} · ${phrase}`}
+                  aria-description={problem ?? undefined}
                   aria-label={`${leader.name} leader, ${phrase}${warn ? ", needs attention" : ""}`}
                   onClick={() => onLeader(leader.id)}
                 >
-                  <span className={`live${unbound ? " off" : warn ? " warn" : ""}`} />
+                  <span className={`live${(unbound || problem) ? " off" : warn ? " warn" : ""}`} />
                   <kbd className={`kc xs${leader.trigger.mode === "hyper" ? " hyper-keycap" : ""}`}>{leader.trigger.mode === "hyper" && <HyperMark size={12} />}{unbound ? "—" : keyLabel(leader.trigger.key, platform)}</kbd>
                 </button>
               );

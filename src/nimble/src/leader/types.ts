@@ -62,7 +62,7 @@ export interface Activation {
 /** Mirrors `PortalStatus` in src-tauri/src/leader/portal.rs. */
 export type PortalStatus = { state: "notUsed" } | { state: "pending" } | { state: "bound" } | { state: "unavailable"; reason: string };
 
-/** Which physical key acts as Hyper on macOS. Mirrors `HyperKey` in src-tauri/src/leader/hyper.rs. */
+/** Which physical key acts as Hyper on this computer. Mirrors `HyperKey` in src-tauri/src/leader/hyper.rs. */
 export type HyperKey =
   | "capsLock"
   | "rightCommand"
@@ -88,7 +88,7 @@ export interface HyperConfig {
 
 /** Hyper key state on this computer. Mirrors `HyperStatus` in src-tauri/src/leader/hyper.rs. */
 export interface HyperStatus {
-  /** Only macOS can remap a key to Hyper. */
+  /** This desktop can provide a Hyper key. */
   supported: boolean;
   /** Turned on for this computer. */
   enabled: boolean;
@@ -100,7 +100,7 @@ export interface HyperStatus {
   includeShift?: boolean;
   /** Whether Secure Input Compatibility (via Right Control) is enabled. */
   secureInput?: boolean;
-  /** Hyper is remapped and active right now. */
+  /** Hyper is active right now. */
   active: boolean;
   error: string | null;
 }

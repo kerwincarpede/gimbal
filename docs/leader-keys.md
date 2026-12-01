@@ -6,7 +6,7 @@ Everything is set up in **Leader Cuts** in the toolbar. The toolbar's **Leaders*
 
 ## The Leader Cuts page
 
-- **Leaders**, top left: one card per leader with its key, name, optional description, how it opens and how many items it has, such as "Tap · 14 items" or "Hold 0.3 s · empty". Click a card to switch to that leader; its **Edit** control opens the leader's settings. On macOS, once the Hyper key is enabled, **Hyper shortcuts** is one card among them, naming the Hyper key and its shortcut count, such as "⇪ Caps Lock · 3 shortcuts", with a green dot when it is active or a warning and the reason when it needs attention. Its gear opens **Configure Hyper key** without switching menus (until Hyper is set up, **Configure Hyper key** sits below **Add leader**). **Add leader** adds a leader.
+- **Leaders**, top left: one card per leader with its key, name, optional description, how it opens and how many items it has, such as "Tap · 14 items" or "Hold 0.3 s · empty". Click a card to switch to that leader; its **Edit** control opens the leader's settings. Once the Hyper key is enabled, **Hyper shortcuts** is one card among them, naming the Hyper key and its shortcut count, such as "⇪ Caps Lock · 3 shortcuts", with a green dot when it is active or a warning and the reason when it needs attention. Its gear opens **Configure Hyper key** without switching menus (until Hyper is set up, **Configure Hyper key** sits below **Add leader**). **Add leader** adds a leader.
   Drag either vertical divider to resize its panel. With a divider focused, use the arrow keys to resize it. Double-click the top divider to restore its default width, or the bottom divider to centre it again.
 - **Keyboard map**, top right: the current menu level on your keyboard, with its keys where they sit on your desk, engraved as your platform labels them. The keyboard button in the map's header picks the keyboard, and Nimble remembers it on this computer:
   - On macOS: **MacBook keyboard**, with a short function row ending in Touch ID and half-height arrows; **Magic Keyboard**, with the function row, `F13`–`F15`, the navigation keys and arrows; or **Magic Keyboard with Numeric Keypad**, which adds the numpad, with `clear` `=` `/` `*` across the top and `F16`–`F19` above it.
@@ -36,11 +36,11 @@ A leader's settings open in a dialogue from **Add leader**, a row's **Edit** con
 - **Leader name**. A leader needs one before you can add it.
 - **Description**. Optional note shown below the leader's name in the **Leaders** list; it is never shown in the overlay menu.
 - **The key:** click the large keycap (or **Change key**) and press the key you want; `Esc` stops recording without changing it or closing the dialogue. While recording, `Tab` is recorded like any other key; otherwise it moves between controls as usual. Recording pauses every leader until you finish, and closing the dialogue ends it.
-- **Or choose a key:** for Tap and Hold, `Tab`, `Space`, `F12` and, on macOS, `Right ⌘` in one click, plus `⇪ Caps Lock` for Tap once **Caps Lock as Hyper** is on.
+- Pick a **Tap** or **Hold** key in one click under **Or choose a key**. The choices follow your desktop. **Tap** also offers `Caps Lock` when it is the Hyper key and **Quick Press** is **Does Nothing**.
 - **How it opens:**
-  - **Tap:** press and release the key on its own. Used with other keys, it types as normal. Works with `Tab`, `Space`, `F1`–`F12`, and `Right ⌘` on macOS. On macOS you can also hold it and press a key from its menu, such as `Right ⌘` + `1`: that chooses the item straight away, and more of the menu's keys choose again while you hold it. A key the menu doesn't have, such as `Right ⌘` + `C`, works as usual.
-  - **Hold:** hold the key to open the menu. A short press still types it. **Hold for** sets how long, from 0.1 s to 1 s (0.3 s at first).
-  - **Shortcut:** a key combination, such as `Ctrl+Alt+Space`. Works on every desktop, including Wayland. With **Caps Lock as Hyper** on, hold `Caps Lock` and press a key to record a Hyper shortcut, written `✦K`.
+  - With **Tap**, press and release the key on its own. You can also hold it and press a letter, number or symbol from its menu to choose the item straight away. For example, if `f` is a cut on a `Space` leader, hold `Space` and press `f`. You can choose more items while the leader stays held. Unassigned combinations pass through to the app.
+  - With **Hold**, hold the key to open the menu or press a key from its menu to choose the item before it opens. A short press still types the leader key. **Hold for** sets the delay from 0.1 s to 1 s (0.3 s at first).
+  - **Shortcut** uses a combination such as `Ctrl+Alt+Space`. It works on every desktop, including Wayland. With Hyper on, hold the Hyper key and press another key to record the combination.
 - **Try it** opens the overlay for this leader, once it is saved as you see it.
 - **Key hints in this menu:** **After a pause** (with **Show after**, 0.5 s to 5 s, 2 s at first), **Always** or **Never**.
 - **Remove leader** asks you to confirm. Your only leader can't be removed.
@@ -124,21 +124,24 @@ On Wayland, the desktop decides where windows open, so **Where it opens** and **
 
 | Platform | Tap and Hold | When they aren't available |
 | --- | --- | --- |
-| macOS | `Right ⌘`, `Tab`, `Space`, `F1`–`F12` and, with [Caps Lock as Hyper](#caps-lock-as-hyper), a tap of `Caps Lock`, through a Quartz event tap. Allow Nimble in **Accessibility** and **Input Monitoring**; **Settings → Permissions** opens them. | Choose **Shortcut**. |
-| Windows | `Tab`, `Space` and `F1`–`F12`, through a low-level keyboard hook. Administrator windows may ignore keys Nimble passes back. | Choose **Shortcut**. |
-| Linux (X11) | `Tab`, `Space` and `F1`–`F12`, through passive root-window grabs (needs the XTest extension and XKB detectable auto-repeat). | If another desktop binding already claims the key, Nimble reports the conflict; pick another key or choose **Shortcut**. |
+| macOS | `Tab`, `Space`, `Right ⌘`, `Right ⌥`, `Right ⌃` and `F1`–`F19`. Allow **Accessibility** and **Input Monitoring** under **Settings → Permissions**. | Choose **Shortcut**. |
+| Windows | `Tab`, `Space`, `Right Win`, `Right Alt`, `Right Ctrl`, `Menu`, `F1`–`F24`, `Insert`, `Pause` and `Scroll Lock`. | Apps running as administrator may refuse replayed keys. |
+| Linux (X11) | `Tab`, `Space`, `Right Super`, `Right Alt`, `Right Ctrl`, `Menu`, `F1`–`F24`, `Insert`, `Pause` and `Scroll Lock`. The X server needs XTest and XKB detectable auto-repeat. | If another desktop binding claims the key, pick another key or choose **Shortcut**. |
 | Linux (Wayland) | Not available: Wayland doesn't let apps watch for a tapped or held key, so **Tap** and **Hold** are disabled. | Shortcuts are registered through the desktop's GlobalShortcuts portal; approve them in your desktop's prompt and manage them in its keyboard settings. Without a portal, add a desktop shortcut that runs `nimble --leader` to open your first leader. |
 
 On macOS a new configuration starts with one leader, **Main**, on a tap of `Right ⌘`. Elsewhere there is no leader until you add one, or choose one in first-run setup.
 
 A **Tap** or **Hold** leader imported onto a desktop that can't capture it is kept as it is, and its settings say to choose **Shortcut** there.
 
+On macOS, Windows and X11, [Caps Lock as Hyper](#caps-lock-as-hyper) can open a **Tap** leader when **Quick Press** is **Does Nothing**. Assigning `Right Alt` can interfere with AltGr on layouts that use it.
+
 On X11, the core keyboard stream marks events sent with SendEvent but can't identify outside XTest events as synthetic, so desktop automation that uses XTest can activate a leader.
 
 ### Caps Lock as Hyper
 
-On macOS Nimble can turn a key into a Hyper key. It is **Disabled** until you pick a key under **Leader Cuts → Configure Hyper key** and choose **Done**; **Cancel** leaves it as it was. Once enabled, the **Hyper shortcuts** card in the leaders list names the Hyper key and shows whether it is active or needs attention, with its chord and quick press action when you point at it; its gear reopens **Configure Hyper key** without switching menus. It takes effect straight away, without **Save**. The settings belong to this Mac: they are kept in Nimble's app data folder, not in the configuration, so importing or syncing a configuration never turns Hyper on.
+On macOS, Windows and X11, choose **Leader Cuts → Configure Hyper key**, pick a key and choose **Done**. Hyper starts **Disabled**. Once enabled, the **Hyper shortcuts** row shows the key and whether it is active or needs attention. Its gear reopens the settings without switching menus.
 
+Changes take effect straight away. The Hyper setting lives in shared `settings.toml`. Use `computers.toml` to keep a different setting for one computer.
 #### Assign Hyper shortcuts
 
 1. In **Configure Hyper key**, choose your Hyper key, then **Done**. Choose **Hyper shortcuts** in the leaders list, or click the **Hyper** key on the map. Its coloured, four-point mark also identifies Hyper in the leaders list and toolbar.
@@ -147,28 +150,40 @@ On macOS Nimble can turn a key into a Hyper key. It is **Disabled** until you pi
 
 Hyper shortcuts uses the same keyboard map and selected layout as your leaders, with ordinary key labels. Changing the keyboard in either view updates the shared choice. Inside a menu, keys work as ordinary leader-menu keys. Use letters, numbers, unshifted punctuation or named keys at the top level. Uppercase and lowercase letters refer to the same physical Hyper shortcut. Nimble checks for clashes with other leaders using either Hyper modifier set.
 
-The shortcuts follow **Include Shift** automatically. They are saved with your leaders and travel with an exported or synced configuration; the physical Hyper key and its remap stay on this Mac. Disabling Hyper keeps your assignments, and while Hyper isn't active the **Hyper shortcuts** row in the leaders list says so. Like any leader, selecting the group leaves **Details** on **Pick a key** until you choose a shortcut. On Windows and Linux, you can use the corresponding modifier combination, but Nimble does not remap a key to Hyper.
+The shortcuts follow **Include Shift** automatically and travel with your leaders in an exported or synced configuration. Disabling Hyper keeps your assignments.
 
-Under **Configure Hyper key** you can set:
+Under **Configure Hyper key** you can set the following.
 
-- **Hyper Key:** **Disabled**, `Caps Lock (⇪)`, or any left or right modifier key (`⌘`, `⌥`, `⌃`, `⇧`). A green dot next to the heading shows when the Hyper key is active.
-- **Quick Press:** what happens when you tap the Hyper key quickly on its own: **Does Nothing** (a leader set to **Tap** `⇪ Caps Lock` still opens when **Hyper Key** is `Caps Lock (⇪)`), **Escape (`⎋`)**, or **Caps Lock (`⇪`)** to toggle capitals.
-- **Include Shift (`⇧`):** on at first, sending left `⌃⌥⇧⌘` when held with another key. Turn it off to send left `⌃⌥⌘` instead so you can combine Hyper with `⇧`.
-- **Secure Input Compatibility:** off at first. Turn it on to route the Hyper key through `Right Control (⌃)` so Nimble's Hyper shortcuts keep working inside password fields and other Secure Input contexts (other apps' Hyper shortcuts still pause there, `Right Control (⌃)` is reserved for Hyper, and while Secure Input is active `Left Control` combined with a Nimble Hyper shortcut's key is also absorbed rather than forwarded).
+- **Hyper Key** offers `Caps Lock` and either side of the four modifier keys. Windows calls them `Ctrl`, `Alt`, `Shift` and `Win`. Linux uses `Super` in place of `Win`. The selected key is reserved for Hyper while enabled.
+- **Quick Press** runs on a short tap of the Hyper key on its own. Choose **Does Nothing**, **Escape** or **Caps Lock**. With **Does Nothing** and `Caps Lock` selected as Hyper, a **Tap** `Caps Lock` leader opens instead. A chord runs without a Quick Press action.
+- **Include Shift** is on at first. With it on, Hyper sends `⌃⌥⇧⌘` on macOS, `Ctrl+Alt+Shift+Win` on Windows and `Ctrl+Alt+Shift+Super` on X11. Turn it off to leave Shift available as a separate modifier.
+- On macOS, **Secure Input Compatibility** keeps Nimble's Hyper shortcuts working in password fields and other Secure Input contexts. It reserves `Right Control` for Hyper. Other apps' Hyper shortcuts pause while Secure Input is active. During Secure Input, Nimble also absorbs `Left Control` combined with one of its Hyper shortcut keys.
 
-While it is on and Nimble is running:
+Windows reserves four-modifier Hyper shortcuts with `W`, `T`, `O`, `P`, `D`, `L`, `X`, `Y` and `N` for Office. Use other keys or turn off **Include Shift**. Windows also limits replay into apps running as administrator. [Microsoft Office shortcuts](https://support.microsoft.com/en-us/office/using-the-office-key) · [Windows input injection limits](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput)
 
-- Hold the chosen key and press another key to press that key with left `⌃⌥⇧⌘` (or `⌃⌥⌘` with **Include Shift** off) in any app. Releasing the Hyper key after a chord triggers no Quick Press action and opens no leader.
-- A leader's shortcut can be a Hyper shortcut, such as `✦K`. Nimble treats `Hyper+K` and `Control+Alt+Shift+Super+K` as the same shortcut when it checks for clashes.
-- When `Caps Lock` is the Hyper key, Nimble turns Caps Lock off so its light stays dark unless you choose **Caps Lock (`⇪`)** as the **Quick Press** action.
+Windows and X11 capture the Hyper key while Nimble runs and preserve the current Caps Lock state. X11 reports a conflict if another client has already grabbed the key. macOS uses an IOKit remap to `F20` (or `Right Control` with **Secure Input Compatibility**) and a Quartz event tap. It turns Caps Lock off when it remaps that key.
 
-How it works: Nimble remaps the chosen key on every connected keyboard (including USB and Bluetooth keyboards plugged in later) directly through macOS's IOKit HID API (`UserKeyMapping` to `F20`, or to `Right Control` with **Secure Input Compatibility** on) and verifies that macOS applied the remap. Its Quartz event tap then turns that key into Hyper. Keys other apps send are never treated as Hyper. The remap needs **Accessibility** and **Input Monitoring**; until Nimble has both, the key stays as it is and the setting says so.
+Set **Hyper Key** to **Disabled** or quit Nimble to give the key back. macOS removes Nimble's mapping and leaves other mappings in place. If Nimble stops without quitting on macOS, starting it again or restarting the Mac clears the leftover mapping.
 
-Only one app should control the Hyper key. Turn off Hyper key control in any other app before enabling it in Nimble. Nimble does not change other apps' settings.
+#### Hyper on Wayland with keyd
 
-To undo it, set **Hyper Key** to **Disabled** or quit Nimble: Nimble removes only its own mapping from each keyboard, leaving any other key remappings intact. If Nimble stops without quitting, it removes its mapping the next time it starts, and restarting the Mac always clears it.
+Wayland leaves keyboard capture to the compositor. You can use [keyd](https://github.com/rvaiya/keyd) to make `Caps Lock` send Hyper at the keyboard level and use the resulting combination in a Nimble **Shortcut** leader.
 
-A **Caps Lock** leader imported onto Windows or Linux is kept, and does nothing there.
+1. Set up keyd for your distribution and start its service. If you already have a keyd file for the keyboard, back it up and add the `[main]` binding and Hyper layer to that file. Otherwise create `/etc/keyd/nimble-hyper.conf` with the example below. The wildcard matches all keyboards. To limit it to one, replace `*` with the device ID shown by `sudo keyd monitor`.
+2. Run `sudo keyd reload`. A tap of `Caps Lock` sends `Escape`. Holding it with another key sends `Ctrl+Alt+Shift+Super` with that key. For a quiet tap change `esc` to `noop`. To omit Shift remove `-S` from the layer.
+3. In Nimble, set **How it opens** to **Shortcut**, record the combination by holding `Caps Lock` and pressing your chosen key, then approve the shortcut in your desktop's prompt.
+
+```ini
+[ids]
+*
+
+[main]
+capslock = overload(hyper, esc)
+
+[hyper:C-A-S-M]
+```
+
+To undo this, rename `nimble-hyper.conf` to `nimble-hyper.conf.disabled`, or restore the backup if you edited an existing configuration. Run `sudo keyd reload` again. [keyd configuration reference](https://github.com/rvaiya/keyd/blob/master/docs/keyd.scdoc)
 
 ### Hold behaviour and safety
 

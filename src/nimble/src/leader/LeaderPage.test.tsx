@@ -709,6 +709,39 @@ describe("LeaderPage", () => {
   });
 });
 
+it.each([
+  { key: "capsLock", quickPress: "escape" },
+  { key: "rightControl", quickPress: "none" },
+] as const)("shows a saved Caps Lock Tap leader as inactive with Hyper on $key and Quick Press $quickPress", (config) => {
+  const caps: Leader = { ...main, trigger: { key: "CapsLock", mode: "tap", holdMs: 300 } };
+  show({ config: { leaders: [caps] }, leaderStatus: {
+    ...status, hyper: { supported: true, enabled: true, active: true, error: null, ...config },
+  } });
+  const row = rowOf("Main");
+  const reason = "To tap Caps Lock for a leader, choose Caps Lock as the Hyper Key and set Quick Press to Does Nothing.";
+  expect(row).toHaveTextContent(reason);
+  expect(within(row).getByTitle(reason)).toHaveClass("off");
+});
+
+it.each(["windows", "linux"] as const)("shows Hyper configuration on %s when the native backend supports it", (platform) => {
+  show({ host: { platform, wayland: false }, leaderStatus: {
+    ...status, hyper: { supported: true, enabled: false, active: false, error: null },
+  } });
+  fireEvent.click(screen.getByRole("button", { name: "Configure Hyper key" }));
+  expect(within(screen.getByRole("dialog", { name: "Configure Hyper key" })).getByRole("option", {
+    name: platform === "windows" ? "Right Win" : "Right Super",
+  })).toBeInTheDocument();
+});
+
+it("keeps shared Hyper assignments while hiding key setup on Wayland", () => {
+  const hyper: Leader = { ...main, id: "hyper", name: "Hyper shortcuts", trigger: { mode: "hyper", key: "Hyper", holdMs: 300 } };
+  show({ host: { platform: "linux", wayland: true }, config: { leaders: [hyper] }, leaderStatus: {
+    ...status, hyper: { supported: false, enabled: true, active: false, error: null },
+  } });
+  expect(rowOf("Hyper shortcuts")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Configure Hyper key" })).not.toBeInTheDocument();
+});
+
 it("opens Hyper settings independently of adding a leader, hides it when unsupported, and shows a keycap row when configured", () => {
   // Unsupported platform: neither Hyper row nor Configure Hyper key button shows.
   show({ host: { platform: "linux", wayland: false } });

@@ -1,26 +1,16 @@
-//! Hyper key on macOS, opt in on each computer.
-//!
-//! While it is on and Nimble is running, the chosen key (Caps Lock by default)
-//! is remapped on every keyboard through IOKit's `IOHIDServiceClientSetProperty`
-//! (`UserKeyMapping`) to F20 (or Right Control with Secure Input Compatibility).
-//! The native event tap then treats that key as Hyper: holding it with another
-//! key adds left Control, Option, Command (and Shift when enabled), while a
-//! quick press on its own performs the chosen Quick Press action or opens a
-//! Caps Lock Tap leader. Turning it off, losing native capture or quitting
-//! restores only Nimble's mapping without disturbing other key remappings.
-//!
-//! The choice lives in the app data folder, not the configuration, so an
-//! imported or synced configuration never turns it on. A leader bound to
-//! `CapsLock` stays valid everywhere and is simply inactive where this is
-//! unsupported or off.
+//! Hyper configuration is shared through settings.toml. macOS remaps the
+//! selected key through IOKit and records the mapping so it can be restored.
+//! Windows and X11 intercept the physical key without a persistent remap.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri_plugin_global_shortcut::Code;
 
-use super::input::HyperRuntime;
+use super::input::{self, HyperRuntime, Session};
+use super::model::{LeaderTrigger, TriggerMode, native_code};
 use super::{LeaderState, TRIGGER_STATUS_EVENT, lock};
 use crate::runtime::config::write_atomic;
 
@@ -46,16 +36,24 @@ pub const LEGACY_F18_USAGE: u64 = 0x7_0000_006D;
 /// most, so F20 never collides with a physical function key.
 pub const F20_USAGE: u64 = 0x7_0000_006F;
 
-/// Whether this desktop can remap a key to Hyper.
-pub const fn supported() -> bool {
-    cfg!(target_os = "macos")
+fn supported_session(session: Session) -> bool {
+    matches!(session, Session::Macos | Session::Windows | Session::X11)
+}
+
+/// Whether Nimble can provide a Hyper key in the current desktop session.
+pub fn supported() -> bool {
+    cfg!(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "linux"
+    )) && supported_session(input::session())
 }
 
 fn default_true() -> bool {
     true
 }
 
-/// Which physical key acts as Hyper on this Mac.
+/// Which physical key acts as Hyper on this computer.
 /// Mirrored by `HyperKey` in `src/leader/types.ts`.
 #[derive(
     Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
@@ -75,6 +73,21 @@ pub enum HyperKey {
 }
 
 impl HyperKey {
+    /// The physical key name shared by the native leader adapters.
+    pub(super) const fn code(self) -> Code {
+        match self {
+            Self::CapsLock => Code::CapsLock,
+            Self::RightCommand => Code::MetaRight,
+            Self::RightOption => Code::AltRight,
+            Self::RightControl => Code::ControlRight,
+            Self::RightShift => Code::ShiftRight,
+            Self::LeftControl => Code::ControlLeft,
+            Self::LeftOption => Code::AltLeft,
+            Self::LeftCommand => Code::MetaLeft,
+            Self::LeftShift => Code::ShiftLeft,
+        }
+    }
+
     /// USB HID Keyboard/Keypad usage (page 7) for this physical key.
     pub const fn hid_usage(self) -> u64 {
         match self {
@@ -104,7 +117,7 @@ pub enum QuickPress {
     CapsLock,
 }
 
-/// The Hyper key settings chosen on this Mac.
+/// The Hyper key settings chosen on this computer.
 /// Mirrored by `HyperConfig` in `src/leader/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -131,6 +144,61 @@ impl Default for HyperConfig {
             secure_input: false,
         }
     }
+}
+
+impl HyperConfig {
+    fn reserves_native(&self, key: Code) -> bool {
+        self.enabled
+            && key != Code::CapsLock
+            && (key == self.key.code()
+                || (cfg!(target_os = "macos") && self.secure_input && key == Code::ControlRight))
+    }
+}
+
+fn trigger_problem(
+    config: &HyperConfig,
+    supported: bool,
+    trigger: &LeaderTrigger,
+) -> Option<String> {
+    if !matches!(trigger.mode, TriggerMode::Tap | TriggerMode::Hold) {
+        return None;
+    }
+    let key = native_code(&trigger.key)?;
+    if key == Code::CapsLock
+        && !(supported
+            && config.enabled
+            && config.key == HyperKey::CapsLock
+            && config.quick_press == QuickPress::None
+            && trigger.mode == TriggerMode::Tap)
+    {
+        return Some("To tap Caps Lock for a leader, choose Caps Lock as the Hyper Key and set Quick Press to Does Nothing.".into());
+    }
+    (supported && config.reserves_native(key)).then(|| {
+        format!(
+            "{} is reserved for Hyper. Choose another key for this leader.",
+            trigger.key
+        )
+    })
+}
+
+/// Validates newly assigned native triggers against this computer's Hyper setting.
+/// An existing shared leader can stay saved when its key is unavailable here.
+pub(super) fn validate_trigger_changes(
+    state: &LeaderState,
+    supported: bool,
+    previous: &[LeaderTrigger],
+    updated: &[LeaderTrigger],
+) -> Result<(), String> {
+    let hyper = lock(&state.hyper);
+    for trigger in updated {
+        if !previous.iter().any(|old| {
+            old.path == trigger.path && old.key == trigger.key && old.mode == trigger.mode
+        }) && let Some(problem) = trigger_problem(&hyper.settings.config, supported, trigger)
+        {
+            return Err(problem);
+        }
+    }
+    Ok(())
 }
 
 /// One HID source-to-destination mapping Nimble installed on keyboards.
@@ -684,14 +752,6 @@ fn apply_remap(remove: Option<AppliedRemap>, install: Option<AppliedRemap>) -> R
     macos::apply_remap(remove, install)
 }
 
-#[cfg(not(target_os = "macos"))]
-fn apply_remap(
-    _remove: Option<AppliedRemap>,
-    _install: Option<AppliedRemap>,
-) -> Result<(), String> {
-    Err("The Hyper key needs macOS.".into())
-}
-
 /// Toggles macOS Caps Lock state for a Quick Press action.
 #[cfg(target_os = "macos")]
 pub(super) fn toggle_caps_lock() {
@@ -705,7 +765,9 @@ pub struct HyperState {
     active: bool,
     /// Set at startup so a remap recorded before a crash or reboot is verified
     /// and re-applied on keyboards rather than trusted from disk alone.
+    #[cfg(target_os = "macos")]
     needs_verify: bool,
+    stopping: bool,
     folder: Option<PathBuf>,
     error: Option<String>,
 }
@@ -738,8 +800,14 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
     {
         let state = app.state::<LeaderState>();
         let mut hyper = lock(&state.hyper);
+        if hyper.stopping {
+            return;
+        }
         hyper.settings = settings;
-        hyper.needs_verify = true;
+        #[cfg(target_os = "macos")]
+        {
+            hyper.needs_verify = true;
+        }
         hyper.folder = folder;
     }
     sync(app);
@@ -751,15 +819,37 @@ pub fn reapply<R: Runtime>(app: &AppHandle<R>) {
     let Some(config) = saved_config(app) else {
         return;
     };
-    let current = lock(&app.state::<LeaderState>().hyper)
-        .settings
-        .config
-        .clone();
-    if current != config
-        && let Err(error) = set_config(app, config)
+    let state = app.state::<LeaderState>();
     {
-        eprintln!("Nimble could not apply the Hyper settings: {error}");
+        let mut hyper = lock(&state.hyper);
+        if hyper.stopping || hyper.settings.config == config {
+            return;
+        }
+        hyper.settings.config = config;
+        hyper.active = false;
     }
+    sync_and_announce(app, true);
+}
+
+fn validate_config(
+    config: &HyperConfig,
+    supported: bool,
+    native: &input::NativeInput,
+) -> Result<(), String> {
+    if config.enabled && !supported {
+        return Err("The Hyper key needs macOS, Windows or an X11 session.".into());
+    }
+    if let Some(trigger) = native
+        .triggers()
+        .into_iter()
+        .find(|trigger| native_code(&trigger.key).is_some_and(|key| config.reserves_native(key)))
+    {
+        return Err(format!(
+            "{} is assigned to a leader. Change that leader's key or choose a different Hyper setup.",
+            trigger.key
+        ));
+    }
+    Ok(())
 }
 
 /// Records the user's Hyper key settings and applies them.
@@ -767,12 +857,14 @@ pub fn set_config<R: Runtime>(
     app: &AppHandle<R>,
     config: HyperConfig,
 ) -> Result<HyperStatus, String> {
-    if config.enabled && !supported() {
-        return Err("The Hyper key needs macOS.".into());
-    }
     {
         let state = app.state::<LeaderState>();
+        let _update = lock(&state.update);
+        validate_config(&config, supported(), &state.native)?;
         let mut hyper = lock(&state.hyper);
+        if hyper.stopping {
+            return Err("Nimble is quitting.".into());
+        }
         let mut next = hyper.settings.clone();
         next.config = config;
         if let Some(folder) = &hyper.folder {
@@ -785,6 +877,9 @@ pub fn set_config<R: Runtime>(
         {
             let value = serde_json::to_value(&next.config).map_err(|e| e.to_string())?;
             runtime.set_setting(SETTING, value)?;
+        }
+        if hyper.settings.config != next.config {
+            hyper.active = false;
         }
         hyper.settings = next;
     }
@@ -800,40 +895,75 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>) {
     sync_and_announce(app, false);
 }
 
+fn runtime_config(config: &HyperConfig) -> HyperRuntime {
+    HyperRuntime {
+        key: config.key,
+        quick_press: config.quick_press,
+        include_shift: config.include_shift,
+        secure_input: cfg!(target_os = "macos") && config.secure_input,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn sync_capture(state: &LeaderState, hyper: &mut HyperState) -> bool {
+    let capture = state.native.capability().available;
+    let step = transition(
+        &hyper.settings,
+        hyper.active,
+        hyper.error.as_deref(),
+        supported(),
+        capture,
+        hyper.needs_verify,
+        apply_remap,
+    );
+    if step.save
+        && let Some(folder) = &hyper.folder
+    {
+        let _ = step.settings.save(folder);
+    }
+    hyper.settings = step.settings;
+    hyper.active = step.active;
+    hyper.error = step.error;
+    if hyper.error.is_none() && (capture || !hyper.settings.config.enabled) {
+        hyper.needs_verify = false;
+    }
+    state
+        .native
+        .set_hyper(hyper.active.then(|| runtime_config(&hyper.settings.config)));
+    step.emit
+}
+
+#[cfg(not(target_os = "macos"))]
+fn sync_capture(state: &LeaderState, hyper: &mut HyperState) -> bool {
+    let capability = state.native.capability();
+    let config = &hyper.settings.config;
+    let runtime =
+        wanted(supported(), config.enabled, capability.available).then(|| runtime_config(config));
+    let capture_error = if config.enabled && !capability.available {
+        capability.error
+    } else {
+        None
+    };
+    let error = state.native.apply_hyper(runtime).err().or(capture_error);
+    let active = runtime.is_some() && error.is_none();
+    let changed = hyper.active != active || hyper.error != error;
+    hyper.active = active;
+    hyper.error = error;
+    changed
+}
+
 fn sync_and_announce<R: Runtime>(app: &AppHandle<R>, always: bool) {
     let state = app.state::<LeaderState>();
-    let capture = state.native.capability().available;
     let (emit, runtime) = {
         let mut hyper = lock(&state.hyper);
-        let force = hyper.needs_verify;
-        let step = transition(
-            &hyper.settings,
-            hyper.active,
-            hyper.error.as_deref(),
-            supported(),
-            capture,
-            force,
-            apply_remap,
-        );
-        if step.save
-            && let Some(folder) = &hyper.folder
-        {
-            let _ = step.settings.save(folder);
+        if hyper.stopping {
+            return;
         }
-        hyper.settings = step.settings;
-        hyper.active = step.active;
-        hyper.error = step.error;
-        if hyper.error.is_none() && (capture || !hyper.settings.config.enabled) {
-            hyper.needs_verify = false;
-        }
-        let runtime = hyper.active.then_some(HyperRuntime {
-            key: hyper.settings.config.key,
-            quick_press: hyper.settings.config.quick_press,
-            include_shift: hyper.settings.config.include_shift,
-            secure_input: hyper.settings.config.secure_input,
-        });
-        state.native.set_hyper(runtime);
-        (step.emit, runtime)
+        let emit = sync_capture(&state, &mut hyper);
+        (
+            emit,
+            hyper.active.then(|| runtime_config(&hyper.settings.config)),
+        )
     };
     super::sync_secure_input(app, runtime);
     let include_shift = status(app).include_shift;
@@ -845,34 +975,38 @@ fn sync_and_announce<R: Runtime>(app: &AppHandle<R>, always: bool) {
     }
 }
 
-/// Gives the remapped key back as Nimble quits. The choice itself is kept.
+/// Gives the Hyper key back as Nimble quits. The choice itself is kept.
 pub fn restore<R: Runtime>(app: &AppHandle<R>) {
     let Some(state) = app.try_state::<LeaderState>() else {
         return;
     };
-    state.native.set_hyper(None);
-    super::sync_secure_input(app, None);
-    let mut hyper = lock(&state.hyper);
-    hyper.active = false;
-    let next = released(&hyper.settings, apply_remap);
-    if next != hyper.settings
-        && let Some(folder) = &hyper.folder
     {
-        let _ = next.save(folder);
+        let mut hyper = lock(&state.hyper);
+        hyper.stopping = true;
+        hyper.active = false;
+        state.native.pause(true);
+        #[cfg(not(target_os = "macos"))]
+        let _ = state.native.apply_hyper(None);
+        #[cfg(target_os = "macos")]
+        {
+            state.native.set_hyper(None);
+            let next = released(&hyper.settings, apply_remap);
+            if next != hyper.settings
+                && let Some(folder) = &hyper.folder
+            {
+                let _ = next.save(folder);
+            }
+            hyper.settings = next;
+        }
     }
-    hyper.settings = next;
+    super::sync_secure_input(app, None);
 }
 
 /// The active Hyper runtime state, if Hyper is live right now.
 pub fn active_runtime<R: Runtime>(app: &AppHandle<R>) -> Option<HyperRuntime> {
     let state = app.state::<LeaderState>();
     let hyper = lock(&state.hyper);
-    hyper.active.then_some(HyperRuntime {
-        key: hyper.settings.config.key,
-        quick_press: hyper.settings.config.quick_press,
-        include_shift: hyper.settings.config.include_shift,
-        secure_input: hyper.settings.config.secure_input,
-    })
+    hyper.active.then(|| runtime_config(&hyper.settings.config))
 }
 
 pub fn status<R: Runtime>(app: &AppHandle<R>) -> HyperStatus {
@@ -893,6 +1027,101 @@ pub fn status<R: Runtime>(app: &AppHandle<R>) -> HyperStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn trigger(key: &str, mode: TriggerMode) -> LeaderTrigger {
+        LeaderTrigger {
+            key: key.into(),
+            mode,
+            path: vec!["leader".into()],
+            hold_ms: 200,
+        }
+    }
+
+    #[test]
+    fn saving_leaders_rejects_a_new_reserved_key_and_keeps_an_existing_binding() {
+        let state = LeaderState::default();
+        lock(&state.hyper).settings.config = HyperConfig {
+            enabled: true,
+            key: HyperKey::RightOption,
+            ..HyperConfig::default()
+        };
+        let tap = trigger("AltRight", TriggerMode::Tap);
+        let hold = trigger("AltRight", TriggerMode::Hold);
+        let existing = std::slice::from_ref(&tap);
+        assert_eq!(
+            validate_trigger_changes(&state, true, &[], existing).unwrap_err(),
+            "AltRight is reserved for Hyper. Choose another key for this leader."
+        );
+        assert!(validate_trigger_changes(&state, true, existing, existing).is_ok());
+        assert!(validate_trigger_changes(&state, true, existing, &[hold]).is_err());
+        let moved = LeaderTrigger {
+            path: vec!["other-leader".into()],
+            ..tap.clone()
+        };
+        assert!(validate_trigger_changes(&state, true, existing, &[moved]).is_err());
+        assert!(validate_trigger_changes(&state, false, &[], existing).is_ok());
+    }
+
+    #[test]
+    fn saving_a_new_caps_lock_leader_requires_a_solo_hyper_tap() {
+        let state = LeaderState::default();
+        let tap = [trigger(CAPS_LOCK, TriggerMode::Tap)];
+        let hold = [trigger(CAPS_LOCK, TriggerMode::Hold)];
+        assert!(validate_trigger_changes(&state, true, &[], &tap).is_err());
+
+        lock(&state.hyper).settings.config.enabled = true;
+        assert!(validate_trigger_changes(&state, true, &[], &tap).is_ok());
+        assert!(
+            validate_trigger_changes(&state, true, &[], &hold)
+                .unwrap_err()
+                .contains("To tap Caps Lock for a leader")
+        );
+        assert!(validate_trigger_changes(&state, false, &[], &tap).is_err());
+
+        lock(&state.hyper).settings.config.quick_press = QuickPress::Escape;
+        assert!(validate_trigger_changes(&state, true, &[], &tap).is_err());
+        lock(&state.hyper).settings.config.quick_press = QuickPress::None;
+        lock(&state.hyper).settings.config.key = HyperKey::RightOption;
+        assert!(validate_trigger_changes(&state, true, &[], &tap).is_err());
+    }
+
+    #[test]
+    fn saving_hyper_rejects_a_key_already_installed_as_a_native_leader() {
+        let native = input::NativeInput::default();
+        native.configure(&[trigger("MetaRight", TriggerMode::Hold)]);
+        let mut config = HyperConfig {
+            enabled: true,
+            key: HyperKey::RightCommand,
+            ..HyperConfig::default()
+        };
+        assert_eq!(
+            validate_config(&config, true, &native).unwrap_err(),
+            "MetaRight is assigned to a leader. Change that leader's key or choose a different Hyper setup."
+        );
+        config.enabled = false;
+        assert!(validate_config(&config, true, &native).is_ok());
+        config.enabled = true;
+        config.key = HyperKey::CapsLock;
+        native.configure(&[trigger(CAPS_LOCK, TriggerMode::Tap)]);
+        assert!(validate_config(&config, true, &native).is_ok());
+    }
+
+    #[test]
+    fn secure_input_reserves_right_control_on_macos() {
+        let native = input::NativeInput::default();
+        native.configure(&[trigger("ControlRight", TriggerMode::Tap)]);
+        let config = HyperConfig {
+            enabled: true,
+            secure_input: true,
+            ..HyperConfig::default()
+        };
+        let result = validate_config(&config, true, &native);
+        if cfg!(target_os = "macos") {
+            assert!(result.unwrap_err().contains("ControlRight is assigned"));
+        } else {
+            assert!(result.is_ok());
+        }
+    }
 
     #[test]
     fn the_remap_needs_macos_the_choice_and_capture() {
@@ -1262,10 +1491,11 @@ mod tests {
         assert_eq!(usages.len(), keys.len());
     }
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
-    fn other_desktops_refuse_the_remap() {
-        assert!(!supported());
-        assert!(apply_remap(None, None).is_err());
+    fn hyper_support_follows_the_capture_session() {
+        assert!(supported_session(Session::Macos));
+        assert!(supported_session(Session::Windows));
+        assert!(supported_session(Session::X11));
+        assert!(!supported_session(Session::Wayland));
     }
 }
