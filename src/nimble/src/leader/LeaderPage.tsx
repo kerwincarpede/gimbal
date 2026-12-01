@@ -422,6 +422,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
             </div>
             <MenuTree
               leader={leader}
+              hyperKey={hyperKey?.cap}
               profiles={profiles}
               selected={selected}
               collapsed={collapsed}

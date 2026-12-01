@@ -15,6 +15,7 @@ import {
   recordedKey,
   suggestKey,
   suggestedTriggers,
+  triggerHelp,
   triggerPhrase,
   triggerProblem,
   workspacePaths,
@@ -69,6 +70,16 @@ describe("triggerPhrase and modeWord", () => {
     expect(triggerPhrase(trigger("Tab", "hold"), "linux")).toBe("Hold Tab");
     expect(triggerPhrase(trigger("Control+Alt+Space"), "macos")).toBe("⌃⌥Space");
     expect(triggerPhrase(trigger("Control+Alt+Space"), "windows")).toBe("Ctrl+Alt+Space");
+  });
+
+  it("says in a sentence how to use each kind of trigger", () => {
+    expect(triggerHelp(trigger(""), "macos")).toBe("Give this leader a key to open its menu.");
+    expect(triggerHelp(trigger("MetaRight", "tap"), "macos")).toBe("Tap Right ⌘ on its own to open this menu, then press a key below.");
+    expect(triggerHelp(trigger("Tab", "hold", 300), "linux")).toBe("Hold Tab for 0.3 s to open this menu, then press a key below.");
+    expect(triggerHelp(trigger("Control+Alt+Space"), "windows")).toBe("Press Ctrl+Alt+Space to open this menu, then press a key below.");
+    const hyper = { ...trigger("", "tap"), mode: "hyper" as const };
+    expect(triggerHelp(hyper, "macos")).toBe("Hold Hyper and press a key below to run its shortcut or open its menu.");
+    expect(triggerHelp(hyper, "macos", "⇪ Caps Lock")).toMatch(/^Hold ⇪ Caps Lock and press/);
   });
 
   it("names the mode for a leader's row", () => {

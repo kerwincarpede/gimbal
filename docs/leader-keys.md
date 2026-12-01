@@ -18,7 +18,7 @@ Everything is set up in **Leader Cuts** in the toolbar. The toolbar's **Leaders*
   - Double-click a menu key, or choose **Open menu**, to go into it; `⌫` or a crumb goes back up.
   - Drag a filled key onto a dashed key to move it there, or onto another filled key to swap the two. `Esc` cancels a drag.
   - Right-click a filled key for **Copy**, **Cut**, **Paste** and **Delete** (and **Open menu** on a menu key). **Paste** on a filled key replaces it with the copied key; to paste on a free key, click or right-click a dashed key and choose **Paste** with the copied key's label. `⌘ C`, `⌘ X` and `⌘ V` (`Ctrl+C`, `Ctrl+X` and `Ctrl+V` on Windows and Linux) also copy and cut the selected key and paste on the chosen dashed key, else on the same key when it is free, else on a free key from its label. Copied keys keep everything in them, and can be pasted into another menu or leader while Nimble runs.
-- **Menu tree**, bottom left: the whole menu with full labels. The first row, **How it opens**, opens the leader's settings. Drag a handle to reorder an item, or drop it on a menu to move it inside; the arrow keys on a handle move it up and down. A key used twice in one menu turns both keycaps red and says so beside them.
+- **Menu tree**, bottom left: the whole menu with full labels. The first row shows the leader's key, then **Leader key** (or **Hyper key**) and how to use it; click it to open the leader's settings. Drag a handle to reorder an item, or drop it on a menu to move it inside; the arrow keys on a handle move it up and down. A key used twice in one menu turns both keycaps red and says so beside them.
 - **Details**, a column down the bottom right: the selected cut, or **Pick a key** when no cut is selected. The divider starts centred; drag it to resize, double-click to centre it again, or use **Hide details** to fold it to a thin rail and the rail to bring it back. Nimble remembers an intentional width and whether it is folded on this computer.
 
 The tree, the map and the details column always show the same selection.
@@ -31,7 +31,7 @@ To save by hand instead, turn off **Save changes automatically** in **Settings �
 
 ## A leader's settings
 
-A leader's settings open in a dialogue from **Add leader**, a row's **Edit** control, or **How it opens** in the tree. **Add leader** or **Done** puts your changes into Leader Cuts, which saves them on its own, or keeps them for **Save** when **Save changes automatically** is off. **Cancel**, `Esc`, the close button or a click outside the dialogue changes nothing.
+A leader's settings open in a dialogue from **Add leader**, a row's **Edit** control, or the **Leader key** row at the top of the tree. **Add leader** or **Done** puts your changes into Leader Cuts, which saves them on its own, or keeps them for **Save** when **Save changes automatically** is off. **Cancel**, `Esc`, the close button or a click outside the dialogue changes nothing.
 
 - **Leader name**. A leader needs one before you can add it.
 - **Description**. Optional note shown below the leader's name in the **Leaders** list; it is never shown in the overlay menu.

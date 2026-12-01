@@ -2,6 +2,7 @@ import type { Channel, InvokeArgs } from "@tauri-apps/api/core";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { AppInfo } from "../app/api";
 import type { TextSizeStep } from "../app/textSize";
+import type { Theme } from "../app/theme";
 import type { InstallProgress, UpdateChannel, UpdateInfo } from "../app/updates";
 import type { LeaderRequest, LeaderResults } from "../leader/api";
 import type { RuntimeRequest, RuntimeResults } from "../runtime/api";
@@ -18,6 +19,8 @@ type Commands = {
   text_scale: () => number;
   set_text_scale: (args: { scale: number }) => number;
   step_text_scale: (args: { step: TextSizeStep }) => number;
+  theme: () => Theme;
+  set_theme: (args: { theme: Theme }) => Theme;
   fake_update: () => UpdateInfo | null;
   check_update: () => UpdateInfo | null;
   /** `onProgress` is the page's Channel: call its `onmessage` to report progress. */

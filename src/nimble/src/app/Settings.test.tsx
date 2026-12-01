@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { LeadersContext, type Leaders } from "../leader/useLeaders";
@@ -11,6 +11,7 @@ import { HostContext } from "./platform";
 import Settings from "./Settings";
 import { ToastProvider } from "./toasts";
 import type { Updates } from "./useUpdates";
+import type { Theme } from "./theme";
 import type { TextSize } from "./useTextSize";
 
 const SNAPSHOT: ConfigSnapshot = { folder: "/home/me/.config/nimble", revision: "r1", document: { version: 1, namespaces: {} }, recoveredFrom: null };
@@ -156,11 +157,12 @@ function nav() {
 }
 
 describe("Settings", () => {
-  it("opens on General with the version, moves between sections and closes", async () => {
+  it("opens on General, moves between sections and closes", async () => {
     backend();
     const { onClose } = settings();
     const dialog = screen.getByRole("dialog", { name: "Settings" });
-    expect(await within(dialog).findByText("Nimble 0.4.0")).toBeInTheDocument();
+    // The version is under About, not in the header.
+    expect(dialog.querySelector(".eyebrow")).toBeNull();
     expect(within(nav()).getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("heading", { name: "General" })).toBeInTheDocument();
     fireEvent.click(within(nav()).getByRole("button", { name: "Updates" }));
@@ -170,7 +172,7 @@ describe("Settings", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("shows just Nimble when the version is unknown", () => {
+  it("shows the version from the updates in About when the app's own is unknown", async () => {
     mockCommands({
       app_info: () => {
         throw new Error("no info");
@@ -182,8 +184,8 @@ describe("Settings", () => {
         throw new Error(`Unexpected ${request.kind}`);
       },
     });
-    settings();
-    expect(screen.getByText("Nimble", { selector: ".eyebrow" })).toBeInTheDocument();
+    settings({ section: "about" });
+    expect(await screen.findByText("0.4.0", { selector: ".about-ver" })).toBeInTheDocument();
   });
 
   describe("General", () => {
@@ -196,36 +198,6 @@ describe("Settings", () => {
       fireEvent.click(toggle);
       await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
       expect(requests(calls, "setStartAtLogin")).toEqual([{ kind: "setStartAtLogin", enabled: false }]);
-    });
-
-    it("shows the text size and saves a new one only when the slider is let go", async () => {
-      backend();
-      const { textSize } = settings({ platform: "macos" });
-      const slider = screen.getByRole("slider", { name: "Text size" });
-      expect(slider).toHaveValue("110");
-      expect(slider).toHaveAttribute("min", "85");
-      expect(slider).toHaveAttribute("max", "130");
-      expect(slider).toHaveAttribute("step", "5");
-      expect(screen.getByText(/⌘ \+, ⌘ - and ⌘ 0 change it too/)).toBeInTheDocument();
-      fireEvent.change(slider, { target: { value: "125" } });
-      expect(slider).toHaveAttribute("aria-valuetext", "125%");
-      expect(textSize.set).not.toHaveBeenCalled();
-      fireEvent.pointerUp(slider);
-      expect(textSize.set).toHaveBeenCalledWith(125);
-    });
-
-    it("goes back to the saved size when a new one cannot be saved", async () => {
-      backend();
-      const { textSize } = settings({ textSize: { set: vi.fn(async () => false) } });
-      const slider = screen.getByRole("slider", { name: "Text size" });
-      fireEvent.change(slider, { target: { value: "90" } });
-      fireEvent.keyUp(slider);
-      expect(textSize.set).toHaveBeenCalledWith(90);
-      await waitFor(() => expect(slider).toHaveValue("110"));
-      // Letting go without a change saves nothing.
-      fireEvent.blur(slider);
-      expect(textSize.set).toHaveBeenCalledOnce();
-      expect(screen.getByText(/Ctrl \+, Ctrl - and Ctrl 0/)).toBeInTheDocument();
     });
 
     it("says why Start at login could not change", async () => {
@@ -252,20 +224,10 @@ describe("Settings", () => {
       expect(await screen.findByText("Nimble keeps running in the menu bar so your leaders keep working.")).toBeInTheDocument();
     });
 
-    it("quits, and says why when it cannot", async () => {
-      let fail = false;
-      const calls = backend({
-        quit: () => {
-          if (fail) throw new Error("Busy restoring windows");
-          return null;
-        },
-      });
+    it("leaves quitting to the tray or menu bar", () => {
+      backend();
       settings();
-      fireEvent.click(screen.getByRole("button", { name: "Quit Nimble" }));
-      await waitFor(() => expect(requests(calls, "quit")).toHaveLength(1));
-      fail = true;
-      fireEvent.click(screen.getByRole("button", { name: "Quit Nimble" }));
-      expect(await screen.findByRole("alert")).toHaveTextContent("Busy restoring windows");
+      expect(screen.queryByRole("button", { name: "Quit Nimble" })).not.toBeInTheDocument();
     });
   });
 
@@ -512,6 +474,129 @@ describe("Settings", () => {
       fireEvent.click(screen.getByRole("radio", { name: "Edge" }));
       expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the update channel: read-only");
     });
+  });
+});
+
+describe("Settings › Appearance", () => {
+  function themed(options: { saved?: Theme; fail?: boolean } = {}) {
+    const calls = mockCommands({
+      app_info: () => ({ name: "Nimble", version: "0.4.0" }),
+      runtime_request: ({ request }) => {
+        if (request.kind === "permissions") return { accessibility: "notNeeded", inputMonitoring: "notNeeded" };
+        throw new Error(`Unexpected ${request.kind}`);
+      },
+      theme: () => options.saved ?? "system",
+      set_theme: ({ theme }) => {
+        if (options.fail) throw new Error("Could not save the theme: disk full");
+        return theme;
+      },
+    });
+    return calls;
+  }
+
+  it("lives in its own section", async () => {
+    themed();
+    settings();
+    fireEvent.click(within(nav()).getByRole("button", { name: "Appearance" }));
+    expect(screen.getByRole("heading", { name: "Appearance" })).toBeInTheDocument();
+    expect(await screen.findByRole("radiogroup", { name: "Theme" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Text size" })).toBeInTheDocument();
+  });
+
+  it("switches between Auto, Light and Dark and shows the choice at once", async () => {
+    const calls = themed({ saved: "dark" });
+    settings({ section: "appearance" });
+    const dark = await screen.findByRole("radio", { name: "Dark" });
+    expect(dark).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("Always dark.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    await waitFor(() => expect(calls.some((call) => call.cmd === "set_theme" && (call.payload as { theme: Theme }).theme === "light")).toBe(true));
+    fireEvent.click(screen.getByRole("radio", { name: "Auto" }));
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(screen.getByText("Follows your computer's light or dark setting.")).toBeInTheDocument();
+    // Choosing the current theme again saves nothing.
+    const saves = calls.filter((call) => call.cmd === "set_theme").length;
+    fireEvent.click(screen.getByRole("radio", { name: "Auto" }));
+    expect(calls.filter((call) => call.cmd === "set_theme")).toHaveLength(saves);
+  });
+
+  it("goes back and says why when the theme cannot be saved", async () => {
+    themed({ fail: true });
+    settings({ section: "appearance" });
+    fireEvent.click(await screen.findByRole("radio", { name: "Dark" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the theme: disk full");
+    expect(screen.getByRole("radio", { name: "Auto" })).toHaveAttribute("aria-checked", "true");
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+  });
+
+    it("shows the text size and saves a new one only when the slider is let go", async () => {
+      themed();
+      const { textSize } = settings({ section: "appearance", platform: "macos" });
+      const slider = screen.getByRole("slider", { name: "Text size" });
+      expect(slider).toHaveValue("110");
+      expect(slider).toHaveAttribute("min", "85");
+      expect(slider).toHaveAttribute("max", "130");
+      expect(slider).toHaveAttribute("step", "5");
+      expect(screen.getByText(/⌘ \+, ⌘ - and ⌘ 0 change it too/)).toBeInTheDocument();
+      fireEvent.change(slider, { target: { value: "125" } });
+      expect(slider).toHaveAttribute("aria-valuetext", "125%");
+      expect(textSize.set).not.toHaveBeenCalled();
+      fireEvent.pointerUp(slider);
+      expect(textSize.set).toHaveBeenCalledWith(125);
+    });
+
+    it("goes back to the saved size when a new one cannot be saved", async () => {
+      themed();
+      const { textSize } = settings({ section: "appearance", textSize: { set: vi.fn(async () => false) } });
+      const slider = screen.getByRole("slider", { name: "Text size" });
+      fireEvent.change(slider, { target: { value: "90" } });
+      fireEvent.keyUp(slider);
+      expect(textSize.set).toHaveBeenCalledWith(90);
+      await waitFor(() => expect(slider).toHaveValue("110"));
+      // Letting go without a change saves nothing.
+      fireEvent.blur(slider);
+      expect(textSize.set).toHaveBeenCalledOnce();
+      expect(screen.getByText(/Ctrl \+, Ctrl - and Ctrl 0/)).toBeInTheDocument();
+    });
+
+});
+
+describe("Settings › About", () => {
+  it("sits last and shows the version, channel and system", async () => {
+    backend();
+    settings({ platform: "linux", wayland: true });
+    const sections = within(nav()).getAllByRole("button").map((button) => button.textContent);
+    expect(sections[sections.length - 1]).toBe("About");
+    fireEvent.click(within(nav()).getByRole("button", { name: "About" }));
+    expect(screen.getByRole("img", { name: "Nimble" })).toBeInTheDocument();
+    expect(await screen.findByText("0.4.0", { selector: ".about-ver" })).toBeInTheDocument();
+    expect(screen.getByText("Linux · Wayland")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Updates…" }));
+    expect(screen.getByRole("heading", { name: "Updates" })).toBeInTheDocument();
+  });
+
+  it("names macOS, Windows and X11", () => {
+    backend();
+    settings({ section: "about", platform: "macos" });
+    expect(screen.getByText("macOS")).toBeInTheDocument();
+    cleanup();
+    settings({ section: "about", platform: "windows" });
+    expect(screen.getByText("Windows")).toBeInTheDocument();
+  });
+
+  it("copies a link instead of opening it", async () => {
+    backend();
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    settings({ section: "about", platform: "linux" });
+    expect(screen.getByText("Linux · X11")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Copy the source code link" }));
+    expect(writeText).toHaveBeenCalledWith("https://github.com/kerwincarpede/nimble");
+    expect(await screen.findByText("Link copied")).toBeInTheDocument();
+    writeText.mockRejectedValueOnce(new Error("denied"));
+    fireEvent.click(screen.getByRole("button", { name: "Copy the documentation link" }));
+    expect(await screen.findByText("Couldn't copy the link")).toBeInTheDocument();
   });
 });
 

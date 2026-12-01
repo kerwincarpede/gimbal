@@ -50,6 +50,21 @@ export function triggerPhrase(trigger: Trigger, platform: Platform): string {
   return label;
 }
 
+/**
+ * How to use a leader's key, in a sentence: "Tap Right ⌘ on its own to open
+ * this menu, then press a key below." `hyperKey` is the Hyper key's cap, when
+ * this computer has one.
+ */
+export function triggerHelp(trigger: Trigger, platform: Platform, hyperKey?: string): string {
+  if (trigger.mode === "hyper") return `Hold ${hyperKey ?? "Hyper"} and press a key below to run its shortcut or open its menu.`;
+  if (!trigger.key) return "Give this leader a key to open its menu.";
+  const label = keyLabel(trigger.key, platform);
+  const then = "to open this menu, then press a key below.";
+  if (trigger.mode === "tap") return `Tap ${label} on its own ${then}`;
+  if (trigger.mode === "hold") return `Hold ${label} for ${seconds(trigger.holdMs)} ${then}`;
+  return `Press ${label} ${then}`;
+}
+
 /** "Tap", "Hold 0.3 s" or "Shortcut", for a leader's row. */
 export function modeWord(trigger: Trigger): string {
   if (trigger.mode === "hyper") return "Hold Hyper + key";

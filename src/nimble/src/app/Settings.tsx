@@ -6,12 +6,14 @@ import { useLeaders } from "../leader/useLeaders";
 import { appInfo } from "./api";
 import { Segmented, Switch } from "./controls";
 import Dialog from "./Dialog";
+import NimbleLogo from "./NimbleLogo";
 import { Icon, type IconName } from "./icons";
 import { keyLabel, settingsShortcut } from "./keys";
 import { fileManager, trayName, useHost } from "./platform";
 import { useToast } from "./toast";
 import type { SettingsSection } from "./openSettings";
 import { TEXT_SCALE } from "./textSize";
+import { setTheme, showTheme, theme as savedTheme, type Theme } from "./theme";
 import type { TextSize } from "./useTextSize";
 import type { UpdateChannel } from "./updates";
 import { channelName, type Updates } from "./useUpdates";
@@ -19,10 +21,19 @@ import "./settings.css";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "general", label: "General", icon: "gear" },
+  { id: "appearance", label: "Appearance", icon: "palette" },
   { id: "leaderMenu", label: "Leader menu", icon: "menu" },
   { id: "permissions", label: "Permissions", icon: "lock" },
   { id: "configuration", label: "Configuration", icon: "config" },
   { id: "updates", label: "Updates", icon: "update" },
+  { id: "about", label: "About", icon: "info" },
+];
+
+/** Where Nimble lives online. Shown to copy, never opened from here. */
+const LINKS = [
+  { label: "Documentation", text: "Guides for workspaces, Leader Cuts and the Hyper key.", url: "https://kerwincarpede.github.io/nimble/" },
+  { label: "Source code", text: "Nimble's code, issues and discussions on GitHub.", url: "https://github.com/kerwincarpede/nimble" },
+  { label: "Releases", text: "What changed in each version, Stable and Edge.", url: "https://github.com/kerwincarpede/nimble/releases" },
 ];
 
 interface Props {
@@ -35,7 +46,7 @@ interface Props {
   textSize: TextSize;
 }
 
-/** Settings, in a dialog: General, Leader menu, Permissions, Configuration and Updates. */
+/** Settings, in a dialog: General, Appearance, Leader menu, Permissions, Configuration, Updates and About. */
 export default function Settings({ section, onSection, onClose, updates, textSize }: Props) {
   const [version, setVersion] = useState<string | null>(null);
   const [permissions, setPermissions] = useState<Permissions | null>(null);
@@ -51,7 +62,7 @@ export default function Settings({ section, onSection, onClose, updates, textSiz
   const needs = permissions && (permissions.accessibility === "needed" || permissions.inputMonitoring === "needed");
 
   return (
-    <Dialog title="Settings" eyebrow={version ? `Nimble ${version}` : "Nimble"} onClose={onClose} className="set" top>
+    <Dialog title="Settings" onClose={onClose} className="set" top>
       <div className="set-grid">
         <nav className="set-nav" aria-label="Settings sections">
           {SECTIONS.map(({ id, label, icon }) => (
@@ -63,11 +74,13 @@ export default function Settings({ section, onSection, onClose, updates, textSiz
           ))}
         </nav>
         <div className="set-body enter" key={section}>
-          {section === "general" && <General textSize={textSize} />}
+          {section === "general" && <General />}
+          {section === "appearance" && <Appearance textSize={textSize} />}
           {section === "leaderMenu" && <MenuSettingsSection />}
           {section === "permissions" && <PermissionsSection permissions={permissions} onChange={setPermissions} />}
           {section === "configuration" && <Configuration />}
           {section === "updates" && <UpdatesSection updates={updates} />}
+          {section === "about" && <About version={version} updates={updates} onUpdates={() => onSection("updates")} />}
         </div>
       </div>
     </Dialog>
@@ -125,7 +138,73 @@ function TextSizeRow({ textSize }: { textSize: TextSize }) {
   );
 }
 
-function General({ textSize }: { textSize: TextSize }) {
+const THEMES: { value: Theme; label: string; icon: IconName; text: string }[] = [
+  { value: "system", label: "Auto", icon: "auto", text: "Follows your computer's light or dark setting." },
+  { value: "light", label: "Light", icon: "sun", text: "Always light." },
+  { value: "dark", label: "Dark", icon: "moon", text: "Always dark." },
+];
+
+/** Light, Dark or Auto, saved on this computer and shown in every window at once. */
+function ThemeRow() {
+  const [theme, setChoice] = useState<Theme | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  useEffect(() => {
+    savedTheme().then(setChoice).catch(() => setChoice("system"));
+  }, []);
+  const choose = (next: Theme) => {
+    if (next === theme) return;
+    const before = theme;
+    setChoice(next);
+    setMessage(null);
+    // Shown here at once; the backend tells the other windows.
+    showTheme(next);
+    setTheme(next).catch((e: unknown) => {
+      setChoice(before);
+      if (before) showTheme(before);
+      setMessage(String(e));
+    });
+  };
+  const current = THEMES.find((option) => option.value === (theme ?? "system")) ?? THEMES[0];
+  return (
+    <>
+      <div className="set-row">
+        <div>
+          <b>Theme</b>
+          <p>{current.text}</p>
+        </div>
+        {theme && (
+          <Segmented<Theme>
+            label="Theme"
+            size="sm"
+            value={theme}
+            onChange={choose}
+            options={THEMES.map((option) => ({ value: option.value, label: <span className="theme-opt"><Icon name={option.icon} />{option.label}</span> }))}
+          />
+        )}
+      </div>
+      {message && <p className="msg bad" role="alert">{message}</p>}
+    </>
+  );
+}
+
+function Appearance({ textSize }: { textSize: TextSize }) {
+  return (
+    <>
+      <div>
+        <h3>Appearance</h3>
+        <p className="sub">How Nimble looks on this computer. The leader menu's own look is under Leader menu.</p>
+      </div>
+      <section className="set-group">
+        <ThemeRow />
+      </section>
+      <section className="set-group">
+        <TextSizeRow textSize={textSize} />
+      </section>
+    </>
+  );
+}
+
+function General() {
   const { platform } = useHost();
   const [startAtLogin, setStartAtLogin] = useState(false);
   const [background, setBackground] = useState<BackgroundStatus | null>(null);
@@ -139,11 +218,8 @@ function General({ textSize }: { textSize: TextSize }) {
     <>
       <div>
         <h3>General</h3>
-        <p className="sub">Your workspaces and Leader Cuts have their own pages. Everything else is here.</p>
+        <p className="sub">How Nimble runs on this computer. Its theme and text size are under Appearance.</p>
       </div>
-      <section className="set-group">
-        <TextSizeRow textSize={textSize} />
-      </section>
       <section className="set-group">
         <div className="set-row">
           <div>
@@ -165,18 +241,6 @@ function General({ textSize }: { textSize: TextSize }) {
                 : `Nimble keeps running in the ${tray} so your leaders keep working.`}
             </p>
           </div>
-        </div>
-      </section>
-      <section className="set-group">
-        <div className="set-row">
-          <div>
-            <b>Quit Nimble</b>
-            <p>Your leaders stop working until you open Nimble again.</p>
-          </div>
-          <button type="button" className="btn sm danger" onClick={() => void runtime({ kind: "quit" }).catch((e: unknown) => setMessage(String(e)))}>
-            <Icon name="power" />
-            Quit Nimble
-          </button>
         </div>
       </section>
       {message && <p className="msg bad" role="alert">{message}</p>}
@@ -414,6 +478,70 @@ function UpdatesSection({ updates }: { updates: Updates }) {
       <p className="privacy">
         <Icon name="shield" />
         <span>Nimble goes online only to check GitHub for updates. No account, no analytics.</span>
+      </p>
+    </>
+  );
+}
+
+/** Which system this copy runs on, as people call it. */
+function systemName(platform: string, wayland: boolean): string {
+  if (platform === "macos") return "macOS";
+  if (platform === "windows") return "Windows";
+  return wayland ? "Linux · Wayland" : "Linux · X11";
+}
+
+/** About: the logo, this copy's version and system, where Nimble lives online, and what it never sends. */
+function About({ version, updates, onUpdates }: { version: string | null; updates: Updates; onUpdates: () => void }) {
+  const { platform, wayland } = useHost();
+  const toast = useToast();
+  const shown = version ?? updates.version;
+  const copy = (url: string) => {
+    void navigator.clipboard?.writeText(url).then(() => toast("Link copied"), () => toast("Couldn't copy the link"));
+  };
+  return (
+    <>
+      <div className="about-hero">
+        <NimbleLogo size={44} />
+        <p>Workspaces and leader keys for Windows, macOS and Linux. Put every window where it belongs, and reach anything in a key or two.</p>
+      </div>
+      <section className="set-group">
+        <div className="set-row">
+          <div>
+            <b>Version</b>
+            <p>{updates.available ? `Nimble ${updates.available.info.version} is available.` : "Nimble checks for updates when it starts and every few hours."}</p>
+          </div>
+          <span className="row">
+            <span className="mono about-ver">{shown ?? "…"}</span>
+            {updates.channel && <span className={`chan ${updates.channel}`}>{channelName(updates.channel)}</span>}
+            <button type="button" className="btn sm" onClick={onUpdates}>Updates…</button>
+          </span>
+        </div>
+        <div className="set-row">
+          <div>
+            <b>Running on</b>
+            <p>Nimble works the same on Windows, macOS and Linux, on X11 and Wayland.</p>
+          </div>
+          <span className="pill">{systemName(platform, wayland)}</span>
+        </div>
+      </section>
+      <section className="set-group" aria-label="Links">
+        {LINKS.map((link) => (
+          <div key={link.url} className="set-row">
+            <div>
+              <b>{link.label}</b>
+              <p>{link.text}</p>
+              <code className="path about-url">{link.url}</code>
+            </div>
+            <button type="button" className="btn sm" aria-label={`Copy the ${link.label.toLowerCase()} link`} onClick={() => copy(link.url)}>
+              <Icon name="copy" />
+              Copy link
+            </button>
+          </div>
+        ))}
+      </section>
+      <p className="privacy">
+        <Icon name="shield" />
+        <span>Nimble goes online only to check GitHub for updates. No account, no analytics, and your setup stays on this computer.</span>
       </p>
     </>
   );
