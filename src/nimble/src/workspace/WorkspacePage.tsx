@@ -18,6 +18,7 @@ import { settledCount } from "./run";
 import { useActivation } from "./useActivation";
 import { useWorkspaces } from "./useWorkspaces";
 import CodeEditor from "../runtime/CodeEditor";
+import FileText from "../app/FileText";
 import "./workspace.css";
 
 interface Props {
@@ -160,7 +161,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
             {plural(attention.length, "workspace")} {attention.length === 1 ? "needs" : "need"} attention
           </button>
         )}
-        {snapshot.recoveredFrom && <p className="notice warn" role="status"><Icon name="warn" />Opened the last good copy of your configuration. {snapshot.recoveredFrom}</p>}
+        {snapshot.recoveredFrom && <p className="notice warn file-notice" role="status"><Icon name="warn" /><span>Opened the last good copy of your configuration. <FileText text={snapshot.recoveredFrom} /></span></p>}
         <ul className="wsl" aria-label="Workspace list">
           {profiles.map((profile) => {
             const keys = workspacePaths(config?.leaders ?? [], profile.id).find((path) => path.mode === "activate");

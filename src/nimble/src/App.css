@@ -450,6 +450,10 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .notice .i { color: var(--info); margin-top: 1px; }
 .notice p { margin: 2px 0 0; color: var(--ink-2); }
 .notice.warn { background: var(--warn-soft); }
+/* A notice about a file: long messages wrap in view, and file names keep their dots. */
+.notice.file-notice { flex: none; min-width: 0; }
+.notice.file-notice > span { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+.notice code, .save-why code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 0.95em; }
 .notice.warn .i { color: var(--warn); }
 .notice.bad { background: var(--bad-soft); }
 .notice.bad .i { color: var(--bad); }

@@ -281,9 +281,11 @@ describe("WorkspacePage", () => {
   });
 
   it("shows a recovered copy and a workspace that needs fixing", async () => {
-    backend({ snapshot: { recoveredFrom: "config.json was damaged.", profileErrors: { work: "Client work could not be read." } } });
+    backend({ snapshot: { recoveredFrom: "workspaces.toml was damaged.", profileErrors: { work: "Client work could not be read." } } });
     renderPage();
-    expect(await screen.findByText(/Opened the last good copy of your configuration\. config\.json was damaged\./)).toBeInTheDocument();
+    const notice = await screen.findByText(/Opened the last good copy of your configuration\./);
+    expect(notice).toHaveTextContent("Opened the last good copy of your configuration. workspaces.toml was damaged.");
+    expect(within(notice).getByText("workspaces.toml", { selector: "code" })).toBeInTheDocument();
     expect(row("Client work")).toHaveTextContent("Needs fixing");
     expect(within(inspector()).getByRole("alert")).toHaveTextContent("Client work could not be read.");
     expect(screen.getByRole("button", { name: "Launch Client work" })).toBeDisabled();

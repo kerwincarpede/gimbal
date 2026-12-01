@@ -25,6 +25,7 @@ import SaveStatus from "./SaveStatus";
 import { useAutosave } from "./useAutosave";
 import { useLeaders } from "./useLeaders";
 import CodeEditor from "../runtime/CodeEditor";
+import FileText from "../app/FileText";
 import "./leader.css";
 
 /** Where to open Leader Cuts: a leader, and optionally an item by its keys. */
@@ -42,7 +43,10 @@ const ADD_KINDS: { kind: Kind; title: string; text: string; icon: "app" | "launc
 /** Leader Cuts: leaders and the keyboard map on top, the menu tree and the inspector below. */
 export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const { platform, wayland } = useHost();
-  const { config, saved, status, edit, dirty, recoveredFrom } = useLeaders();
+  const { config, saved, status, edit, dirty, recoveredFrom, error } = useLeaders();
+  // A broken leaders.toml refuses every save, so drafts cannot settle; fixing
+  // the file as code is the way out.
+  const broken = !!recoveredFrom || !!error?.includes("Nimble saves nothing");
   const [asCode, setAsCode] = useState(false);
   const { profiles } = useWorkspaces();
   const toast = useToast();
@@ -291,11 +295,11 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
         <aside className="lc-left" aria-label="Leaders">
           <div className="lp-head">
             <h1>Leader Cuts</h1>
-            <button type="button" className="btn sm" disabled={dirty} title={dirty ? "Wait for your changes to save first" : undefined} onClick={() => setAsCode(true)}>Edit as code</button>
+            <button type="button" className="btn sm" disabled={dirty && !broken} title={dirty && !broken ? "Wait for your changes to save first" : undefined} onClick={() => setAsCode(true)}>Edit as code</button>
           </div>
           {asCode && <CodeEditor file="leaders" onClose={() => setAsCode(false)} />}
           <p className="lp-sub">Each leader is a key that opens its own menu. {status?.hyper?.supported && "Hold Hyper with a key to run a shortcut."}</p>
-          {recoveredFrom && <p className="notice warn" role="status"><Icon name="warn" />Opened the last good copy of your configuration. {recoveredFrom}</p>}
+          {recoveredFrom && <p className="notice warn file-notice" role="status"><Icon name="warn" /><span>Opened the last good copy of your configuration. <FileText text={recoveredFrom} /></span></p>}
           {(leaders.length > 0 || hyperConfigured) && (
             <div className="leaders-stack">
               <ul className="leaders" aria-label="Leaders">

@@ -49,10 +49,12 @@ interface Options {
   outside?: LeaderConfig;
   /** Why the last good copy was loaded, as when leaders.toml is broken. */
   recoveredFrom?: string | null;
+  /** Starts with a draft that differs from what is saved. */
+  unsaved?: boolean;
 }
 
 /** Leader Cuts with a draft held in state, as the real store holds it. */
-function show({ config = { leaders: [main, code] }, focus = null, profiles = [deskProfile], host = { platform: "linux", wayland: false }, leaderStatus = status, outside, recoveredFrom = null }: Options = {}) {
+function show({ config = { leaders: [main, code] }, focus = null, profiles = [deskProfile], host = { platform: "linux", wayland: false }, leaderStatus = status, outside, recoveredFrom = null, unsaved = false }: Options = {}) {
   const calls = mockCommands({
     leader_request: () => null,
     runtime_request: ({ request }) => {
@@ -65,7 +67,7 @@ function show({ config = { leaders: [main, code] }, focus = null, profiles = [de
 
   function Harness() {
     const [base, setBase] = useState(config);
-    const [draft, setDraft] = useState(config);
+    const [draft, setDraft] = useState(unsaved && config ? { ...config } : config);
     const leaders: Leaders = {
       config: draft,
       saved: base,
@@ -234,6 +236,17 @@ describe("LeaderPage", () => {
   it("says when leaders.toml is broken and its last good copy is shown", () => {
     show({ recoveredFrom: "leaders.toml has a mistake on line 9, column 10: invalid string." });
     expect(screen.getByText(/Opened the last good copy of your configuration/)).toHaveTextContent("leaders.toml has a mistake on line 9");
+  });
+
+  it("shows file names as code and keeps Edit as code open to a broken file with unsaved edits", () => {
+    show({ recoveredFrom: "leaders.toml has a mistake on line 9, column 10: invalid string.", unsaved: true });
+    expect(screen.getByText("leaders.toml", { selector: "code" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit as code" })).toBeEnabled();
+  });
+
+  it("waits for unsaved edits to save before Edit as code while the file is fine", () => {
+    show({ unsaved: true });
+    expect(screen.getByRole("button", { name: "Edit as code" })).toBeDisabled();
   });
 
   it("starts with no leaders, adds one and fills it from an idea", async () => {

@@ -751,6 +751,17 @@ fn write_guard() -> MutexGuard<'static, ()> {
     WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+/// Records that the watcher has seen `file` at `revision`, so the same
+/// bytes are not announced twice, while a later change back to bytes Nimble
+/// wrote earlier (such as a broken file repaired to its last good copy) still
+/// is.
+pub fn note_seen(file: &Path, revision: &str) {
+    LAST_WRITTEN
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(file.to_path_buf(), revision.to_owned());
+}
+
 /// The revision of the last file Nimble itself wrote at `file`, if any.
 pub fn last_written(file: &Path) -> Option<String> {
     LAST_WRITTEN

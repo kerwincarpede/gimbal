@@ -56,6 +56,16 @@ pub fn outside_revision(on_disk: String, written: Option<&str>) -> Option<String
     (written != Some(on_disk.as_str())).then_some(on_disk)
 }
 
+/// The configuration's revision to announce when the file `name` changed
+/// since Nimble last wrote or saw it, remembering what it saw.
+pub fn outside_change(store: &ConfigStore, name: &str) -> Option<String> {
+    let file = store.file(name);
+    let on_disk = store.file_revision(name).ok()?;
+    let seen = outside_revision(on_disk, config::last_written(&file).as_deref())?;
+    config::note_seen(&file, &seen);
+    store.current_revision().ok()
+}
+
 /// Starts watching `folder`. `changed` gets the name of each file edited
 /// outside Nimble and the configuration's revision after it.
 pub fn start(
@@ -67,13 +77,7 @@ pub fn start(
     let mut debouncer = new_debouncer(DEBOUNCE, move |result: DebounceEventResult| {
         let Ok(batch) = result else { return };
         for name in touched_files(&batch, &watched) {
-            let Ok(on_disk) = store.file_revision(name) else {
-                continue;
-            };
-            let written = config::last_written(&store.file(name));
-            if outside_revision(on_disk, written.as_deref()).is_some()
-                && let Ok(revision) = store.current_revision()
-            {
+            if let Some(revision) = outside_change(&store, name) {
                 changed(name, revision);
             }
         }
@@ -130,6 +134,30 @@ mod tests {
             &batch(resolved.join("other.json")),
             &linked
         ));
+    }
+
+    #[test]
+    fn a_broken_file_repaired_to_what_nimble_wrote_is_announced() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        store
+            .save_namespace("leader", json!({"a": 1}), "none")
+            .unwrap();
+        let file = store.file("leaders");
+        let good = std::fs::read(&file).unwrap();
+        assert_eq!(outside_change(&store, "leaders"), None);
+        let mut broken = good.clone();
+        broken.extend_from_slice(b"broken = = \n");
+        std::fs::write(&file, &broken).unwrap();
+        let first = outside_change(&store, "leaders");
+        assert!(first.is_some());
+        // Seen once, not announced again.
+        assert_eq!(outside_change(&store, "leaders"), None);
+        std::fs::write(&file, &good).unwrap();
+        let repaired = outside_change(&store, "leaders");
+        assert!(repaired.is_some());
+        assert_ne!(repaired, first);
+        assert!(store.load().unwrap().recovered_from.is_none());
     }
 
     #[test]

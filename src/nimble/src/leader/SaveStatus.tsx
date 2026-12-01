@@ -1,3 +1,4 @@
+import FileText from "../app/FileText";
 import { Icon } from "../app/icons";
 import { useAutosave, useSaveBlock, useShowsStatus } from "./useAutosave";
 import { useLeaders } from "./useLeaders";
@@ -15,7 +16,7 @@ export default function SaveStatus() {
     <span className="save-state warn" role="status">
       <Icon name="warn" />
       <span className="save-why">
-        Not saved: {blocker}
+        Not saved: <FileText text={blocker} />
         {changedOutside && <> <button type="button" className="link-btn" onClick={reload}>Reload</button></>}
       </span>
     </span>
