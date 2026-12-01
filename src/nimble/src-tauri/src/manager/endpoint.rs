@@ -126,6 +126,24 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
     });
     manager.refresh();
     let mut state = manager.state.lock().unwrap();
+    if let Some(action) = crate::tiling::actions::Action::parse(&req.command) {
+        drop(state);
+        let (response, rx) = std::sync::mpsc::channel();
+        let result = manager
+            .events
+            .get()
+            .ok_or("Manager is starting.".to_string())
+            .and_then(|tx| {
+                tx.send(super::Event::Command(action, response))
+                    .map_err(|_| "Manager stopped.".to_string())?;
+                rx.recv().map_err(|_| "Manager stopped.".to_string())?
+            });
+        let mut reply = manager.state.lock().unwrap().snapshot();
+        if let Err(e) = result {
+            reply["error"] = json!(e);
+        }
+        return write_json(&mut stream, &reply);
+    }
     match req.command.as_str() {
         "status" | "snapshot" | "subscribe" => {}
         "enable" | "disable" => {
@@ -174,6 +192,11 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
             drop(state);
             return write_json(&mut stream, &json!({"version":1,"error":"unknownCommand"}));
         }
+    }
+    if !matches!(req.command.as_str(), "status" | "snapshot" | "subscribe")
+        && let Some(tx) = manager.events.get()
+    {
+        let _ = tx.send(super::Event::Wake);
     }
     loop {
         let revision = state.revision;

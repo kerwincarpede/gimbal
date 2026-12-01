@@ -90,6 +90,14 @@ pub struct FloatRule {
     pub app_name: Option<String>,
 }
 
+/// Direct chords and the temporary bindings active in one-shot service mode.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ShortcutConfig {
+    pub direct: std::collections::BTreeMap<String, String>,
+    pub service: std::collections::BTreeMap<String, String>,
+}
+
 /// The whole `tiling` namespace.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -100,6 +108,7 @@ pub struct TilingConfig {
     pub accordion_padding: i32,
     pub displays: Vec<DisplayRule>,
     pub float: Vec<FloatRule>,
+    pub shortcuts: ShortcutConfig,
 }
 
 impl Default for TilingConfig {
@@ -111,6 +120,7 @@ impl Default for TilingConfig {
             accordion_padding: 30,
             displays: Vec::new(),
             float: Vec::new(),
+            shortcuts: ShortcutConfig::default(),
         }
     }
 }

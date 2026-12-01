@@ -5,9 +5,9 @@
 //! tiles. Only displays whose windows, area or settings changed are laid out
 //! again, and only windows whose tile changed are moved. A window that does
 //! not take its tile is left where it settled instead of being retried, so a
-//! minimum size can never cause a move loop. Nothing here raises or focuses
-//! a window.
+//! minimum size can never cause a move loop. Automatic ticks preserve focus.
 
+pub mod actions;
 pub mod rules;
 pub mod tree;
 
@@ -75,6 +75,8 @@ pub struct Engine {
     originals: BTreeMap<WindowId, Rect>,
     /// Windows Nimble has tiled, which a restore puts back.
     placed: BTreeSet<WindowId>,
+    float_overrides: BTreeMap<WindowId, bool>,
+    fullscreen: BTreeMap<String, WindowId>,
 }
 
 impl Engine {
@@ -169,7 +171,12 @@ impl Engine {
                 settled: false,
             });
             let still = std::mem::replace(&mut tracked.last, window.frame) == window.frame;
-            if config.floats(window.bundle_id.as_deref(), &window.app_name) {
+            if self
+                .float_overrides
+                .get(&window.id)
+                .copied()
+                .unwrap_or_else(|| config.floats(window.bundle_id.as_deref(), &window.app_name))
+            {
                 if let Some(display) = tracked.display.take()
                     && let Some(tree) = self.trees.get_mut(&display)
                 {
@@ -247,6 +254,14 @@ impl Engine {
                 let Some(tracked) = self.windows.get_mut(&id) else {
                     continue;
                 };
+                let frame = if self.fullscreen.get(&display) == Some(&id) {
+                    screens
+                        .iter()
+                        .find(|s| s.id == display)
+                        .map_or(frame, |s| s.work_area)
+                } else {
+                    frame
+                };
                 if tracked.target != Some(frame) {
                     tracked.target = Some(frame);
                     tracked.settled = false;
@@ -307,6 +322,19 @@ fn screen_for(screens: &[Screen], frame: Rect) -> &Screen {
 pub trait Desktop: Send {
     /// The eligible windows now, or why they cannot be read.
     fn windows(&mut self) -> Result<Vec<Observed>, String>;
+    fn focused(&self) -> Result<WindowId, String> {
+        Err("No eligible focused window.".into())
+    }
+    /// Read the live eligible frame without using a previous observation.
+    fn live_frame(&self, _: WindowId) -> Result<Rect, String> {
+        Err("Window frame is unavailable.".into())
+    }
+    fn focus(&self, _: WindowId) -> Result<(), String> {
+        Err("Focus is unavailable.".into())
+    }
+    fn close(&self, _: WindowId) -> Result<(), String> {
+        Err("Close is unavailable.".into())
+    }
     /// Applies moves without raising or focusing any window.
     fn apply(&mut self, moves: &[Move]);
 }
@@ -359,6 +387,124 @@ impl Tiler {
         }
     }
 
+    /// Apply an explicit command to the frontmost eligible window on its display.
+    pub fn action(
+        &mut self,
+        action: actions::Action,
+        screens: &[Screen],
+        config: &TilingConfig,
+    ) -> Result<(), String> {
+        use actions::Action::{CloseOthers, Float, Fullscreen};
+        if screens.is_empty() {
+            return Err("No displays available.".into());
+        }
+        let observed = self.desktop.windows()?;
+        let id = self.desktop.focused()?;
+        if !observed.iter().any(|window| window.id == id) {
+            return Err("Focus an eligible visible window first.".into());
+        }
+        if action == CloseOthers {
+            // A drag changes the physical display before the next settled tiling tick.
+            // Closing must never reflow a window first or rely on its saved display.
+            if self
+                .engine
+                .windows
+                .get(&id)
+                .is_none_or(|w| w.display.is_none())
+            {
+                return Err("Focus a tiled window first.".into());
+            }
+            let focused = self.desktop.live_frame(id)?.centre();
+            let area = screens
+                .iter()
+                .map(|s| s.work_area)
+                .find(|r| r.contains(focused.0, focused.1))
+                .ok_or("Focused window is outside the connected displays.")?;
+            for candidate in &observed {
+                if candidate.id == id
+                    || self
+                        .engine
+                        .windows
+                        .get(&candidate.id)
+                        .is_none_or(|w| w.display.is_none())
+                {
+                    continue;
+                }
+                if self.desktop.focused()? != id {
+                    return Err("Focus changed while closing windows.".into());
+                }
+                let (x, y) = self.desktop.live_frame(id)?.centre();
+                if !area.contains(x, y) {
+                    return Err("Focused window changed display.".into());
+                }
+                let (x, y) = self.desktop.live_frame(candidate.id)?.centre();
+                if area.contains(x, y) {
+                    self.desktop.close(candidate.id)?;
+                }
+            }
+            return Ok(());
+        }
+        let moves = self.engine.step(screens, &observed, config);
+        self.desktop.apply(&moves);
+        let display = self.engine.windows[&id].display.clone();
+        if action == Float {
+            self.engine.float_overrides.insert(id, display.is_some());
+            if let Some(display) = display {
+                if self.engine.fullscreen.get(&display) == Some(&id) {
+                    self.engine.fullscreen.remove(&display);
+                }
+                if let Some(frame) = self.engine.originals.get(&id) {
+                    let (x, y) = frame.centre();
+                    let screen = screens
+                        .iter()
+                        .find(|s| s.work_area.contains(x, y))
+                        .or_else(|| screens.iter().find(|s| s.id == display))
+                        .unwrap_or(&screens[0]);
+                    let area = screen.work_area;
+                    if area.width > 0 && area.height > 0 {
+                        let width = frame.width.min(area.width);
+                        let height = frame.height.min(area.height);
+                        let reachable = Rect {
+                            x: frame.x.clamp(area.x, area.x + (area.width - width)),
+                            y: frame.y.clamp(area.y, area.y + (area.height - height)),
+                            width,
+                            height,
+                        };
+                        self.desktop.apply(&[Move {
+                            id,
+                            frame: reachable,
+                        }]);
+                    }
+                }
+            }
+        } else {
+            let display = display.ok_or("Focus a tiled window first.")?;
+            let tree = self
+                .engine
+                .trees
+                .get_mut(&display)
+                .ok_or("No layout on this display.")?;
+            match action {
+                Fullscreen => {
+                    if self.engine.fullscreen.remove(&display) != Some(id) {
+                        self.engine.fullscreen.insert(display.clone(), id);
+                    }
+                }
+                _ => {
+                    let (area, gap) = self.engine.areas[&display];
+                    if let Some(target) =
+                        tree.edit(action, id, area, gap, config.accordion_padding)?
+                    {
+                        return self.desktop.focus(target);
+                    }
+                }
+            }
+            self.engine.areas.remove(&display);
+        }
+        let moves = self.engine.step(screens, &observed, config);
+        self.desktop.apply(&moves);
+        Ok(())
+    }
     /// Runs one tick. Returns the number of tiled windows, or why tiling
     /// could not read the desktop.
     pub fn run(
@@ -849,6 +995,101 @@ mod tests {
         );
     }
 
+    #[test]
+    fn window_actions_share_the_engine_and_limit_closing_to_the_display() {
+        use actions::Action;
+        struct FocusedDesktop {
+            windows: Arc<Mutex<Vec<Observed>>>,
+            focused: WindowId,
+            closed: Arc<Mutex<Vec<WindowId>>>,
+        }
+        impl Desktop for FocusedDesktop {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                Ok(self.windows.lock().unwrap().clone())
+            }
+            fn apply(&mut self, moves: &[Move]) {
+                settle(&mut self.windows.lock().unwrap(), moves);
+            }
+            fn focused(&self) -> Result<WindowId, String> {
+                Ok(self.focused)
+            }
+            fn live_frame(&self, id: WindowId) -> Result<Rect, String> {
+                self.windows
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|w| w.id == id)
+                    .map(|w| w.frame)
+                    .ok_or("Frame unavailable.".into())
+            }
+            fn close(&self, id: WindowId) -> Result<(), String> {
+                self.closed.lock().unwrap().push(id);
+                Ok(())
+            }
+        }
+        let initial = rect(20, 30, 200, 150);
+        let screens = [
+            screen("A", "Built-in", rect(0, 20, 1000, 600), true),
+            screen("B", "External", rect(1000, 0, 1000, 600), false),
+        ];
+        let windows = Arc::new(Mutex::new(vec![
+            window(1, "Editor", initial),
+            window(2, "Notes", rect(40, 40, 60, 60)),
+            window(3, "Mail", rect(1100, 25, 100, 100)),
+        ]));
+        let closed = Arc::new(Mutex::new(Vec::new()));
+        let mut tiler = Tiler::new(Box::new(FocusedDesktop {
+            windows: windows.clone(),
+            focused: 1,
+            closed: closed.clone(),
+        }));
+        let config = TilingConfig::default();
+        let frame = || windows.lock().unwrap()[0].frame;
+        tiler
+            .run(Command::Tick { active: true }, &screens, &config)
+            .unwrap();
+        let tiled = frame();
+        tiler.action(Action::Fullscreen, &screens, &config).unwrap();
+        assert_eq!(frame(), screens[0].work_area);
+        tiler.action(Action::Fullscreen, &screens, &config).unwrap();
+        assert_eq!(frame(), tiled);
+        tiler.action(Action::Float, &screens, &config).unwrap();
+        assert_eq!(frame(), initial);
+        tiler.action(Action::Float, &screens, &config).unwrap();
+        assert_eq!(tiler.engine.tiled(), 3);
+        tiler
+            .action(Action::CloseOthers, &screens, &config)
+            .unwrap();
+        assert_eq!(*closed.lock().unwrap(), vec![2]);
+        closed.lock().unwrap().clear();
+        // The candidate moves before the manager has observed its new display.
+        windows.lock().unwrap()[1].frame = rect(1200, 30, 200, 150);
+        tiler
+            .action(Action::CloseOthers, &screens, &config)
+            .unwrap();
+        assert!(closed.lock().unwrap().is_empty());
+        // The focused window moves too; the old tree still lists it on A.
+        windows.lock().unwrap()[0].frame = rect(1300, 30, 200, 150);
+        tiler
+            .action(Action::CloseOthers, &screens, &config)
+            .unwrap();
+        assert_eq!(*closed.lock().unwrap(), vec![2, 3]);
+
+        // Disconnect the display containing the focused window's original frame.
+        tiler
+            .run(Command::Tick { active: true }, &screens[1..], &config)
+            .unwrap();
+        tiler.action(Action::Float, &screens[1..], &config).unwrap();
+        assert!(
+            screens[1]
+                .work_area
+                .contains(frame().centre().0, frame().centre().1)
+        );
+        assert_eq!(
+            (frame().width, frame().height),
+            (initial.width, initial.height)
+        );
+    }
     #[test]
     fn screens_parse_from_the_manager_observation() {
         let parsed = screens(&serde_json::json!([{
