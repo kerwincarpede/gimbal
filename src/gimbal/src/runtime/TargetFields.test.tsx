@@ -133,7 +133,7 @@ function Editable({ start, platform = "macos", here = true, typeChoice, onChange
   platform?: Platform;
   here?: boolean;
   typeChoice?: boolean;
-  onChange?: (target: Target) => void;
+  onChange?: (target: Target, pickedName?: string) => void;
 }) {
   const [target, setTarget] = useState(start);
   return (
@@ -142,8 +142,8 @@ function Editable({ start, platform = "macos", here = true, typeChoice, onChange
       platform={platform}
       here={here}
       typeChoice={typeChoice}
-      onChange={(next) => {
-        onChange(next);
+      onChange={(next, ...rest) => {
+        onChange(next, ...rest);
         setTarget(next);
       }}
     />

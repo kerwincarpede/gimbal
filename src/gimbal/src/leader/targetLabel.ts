@@ -9,7 +9,8 @@ export function targetLabel(target: Target, appName?: string): string {
       if (appName?.trim()) return appName.trim();
       if (target.app.kind === "exe") return basename(target.app.path) || "Open app";
       // Keep an unknown identifier intact: Desktop or App alone rarely distinguishes it.
-      return target.app.id.trim().replace(/\.desktop$/i, "") || "Open app";
+      const id = target.app.id.trim();
+      return (target.app.kind === "desktopId" ? id.replace(/\.desktop$/i, "") : id) || "Open app";
     }
     case "folder": return basename(target.path) || "Open folder";
     case "url": {
