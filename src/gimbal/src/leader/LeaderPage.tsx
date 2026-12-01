@@ -379,7 +379,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
           </aside>
         } />
       )}
-      {hyperOpen && status?.hyper && <HyperDialog hyper={status.hyper} nativeInput={status.nativeInput} onClose={() => setHyperOpen(false)} onShortcuts={chooseHyper} />}
+      {hyperOpen && status?.hyper && <HyperDialog hyper={status.hyper} nativeInput={status.nativeInput} onClose={() => setHyperOpen(false)} />}
       {dialog && (
         <LeaderDialog
           key={`${dialog.mode}-${dialog.leader.id}`}

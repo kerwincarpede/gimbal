@@ -15,11 +15,10 @@ import {
 } from "./hyperOptions";
 import type { HyperConfig, HyperKey, HyperQuickPress, HyperStatus } from "./types";
 
-export default function HyperDialog({ hyper, nativeInput, onClose, onShortcuts }: {
+export default function HyperDialog({ hyper, nativeInput, onClose }: {
   hyper: HyperStatus;
   nativeInput: boolean;
   onClose: () => void;
-  onShortcuts?: () => void;
 }) {
   const openSettings = useOpenSettings();
   const ids = useId();
@@ -37,10 +36,9 @@ export default function HyperDialog({ hyper, nativeInput, onClose, onShortcuts }
     setPending({ ...draft, ...patch });
   };
 
-  const apply = async (assign = false) => {
-    const finish = () => assign && onShortcuts ? onShortcuts() : onClose();
+  const apply = async () => {
     if (!dirty) {
-      finish();
+      onClose();
       return;
     }
     setApplying(true);
@@ -49,7 +47,7 @@ export default function HyperDialog({ hyper, nativeInput, onClose, onShortcuts }
       const result = await leader({ kind: "setHyper", ...draft });
       setReported(result);
       setPending(null);
-      if (!result.error) finish();
+      if (!result.error) onClose();
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -68,7 +66,6 @@ export default function HyperDialog({ hyper, nativeInput, onClose, onShortcuts }
       <>
         <button type="button" className="btn ghost" disabled={applying} onClick={onClose}>Cancel</button>
         <button type="button" className="btn ink" disabled={applying} onClick={() => apply()}>Done</button>
-        {draft.enabled && onShortcuts && <button type="button" className="btn ink" disabled={applying} onClick={() => apply(true)}>Assign shortcuts</button>}
       </>
     }>
       <div className="dlg-body ldr-dlg-body">
@@ -105,7 +102,7 @@ export default function HyperDialog({ hyper, nativeInput, onClose, onShortcuts }
             </div>
             <p className="hyper-help">
               {draft.enabled
-                ? `Hold ${keyText} and press another key to use Hyper (${mods}). Choose Assign shortcuts to give each key an action or menu. Your shortcuts appear under Hyper shortcuts in Leader Cuts.`
+                ? `Hold ${keyText} and press another key to use Hyper (${mods}).`
                 : `Choose a key to act as Hyper on this Mac. While Gimbal runs, holding it with another key sends left ${mods}.`}
             </p>
           </div>
@@ -164,7 +161,7 @@ export default function HyperDialog({ hyper, nativeInput, onClose, onShortcuts }
         </div>
 
         {draft.enabled && (
-          <div className="chip-note"><Icon name="info" /><span>If Raycast's Hyper Key is on, turn it off in Raycast's settings first. Gimbal does not change them.</span></div>
+          <div className="chip-note"><Icon name="info" /><span>Only one app should control the Hyper key. Turn off Hyper key control in any other app before enabling it here.</span></div>
         )}
         {draft.enabled && !current.active && !problem && !nativeInput && (
           <div className="chip-note warn"><Icon name="warn" /><span>{keyText} stays as it is until Gimbal can watch keys. <button type="button" className="link-btn" onClick={() => openSettings("permissions")}>Allow Accessibility and Input Monitoring</button></span></div>

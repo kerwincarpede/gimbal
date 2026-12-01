@@ -122,11 +122,11 @@ On X11, the core keyboard stream marks events sent with SendEvent but can't iden
 
 ### Caps Lock as Hyper
 
-On macOS Gimbal can turn a key into a Hyper key, as Raycast's Hyper Key does. It is **Disabled** until you pick a key under **Leader Cuts → Configure Hyper key** and choose **Done**; **Cancel** leaves it as it was. It takes effect straight away, without **Save**. The settings belong to this Mac: they are kept in Gimbal's app data folder, not in the configuration, so importing or syncing a configuration never turns Hyper on.
+On macOS Gimbal can turn a key into a Hyper key. It is **Disabled** until you pick a key under **Leader Cuts → Configure Hyper key** and choose **Done**; **Cancel** leaves it as it was. It takes effect straight away, without **Save**. The settings belong to this Mac: they are kept in Gimbal's app data folder, not in the configuration, so importing or syncing a configuration never turns Hyper on.
 
 #### Assign Hyper shortcuts
 
-1. In **Configure Hyper key**, choose your Hyper key, then **Assign shortcuts**. If Hyper is already on, choose **Hyper shortcuts** in the leaders list, or click the **Hyper** key on the map. Its coloured, four-point mark also identifies Hyper in the leaders list and toolbar.
+1. In **Configure Hyper key**, choose your Hyper key, then **Done**. Choose **Hyper shortcuts** in the leaders list, or click the **Hyper** key on the map. Its coloured, four-point mark also identifies Hyper in the leaders list and toolbar.
 2. Click a dashed key on the map and choose what it does: open an app, folder or website, run a command, use a workspace, or open a menu. Fill in its target in the details column. Changes follow the same [saving settings](#saving) as leaders.
 3. Hold Hyper and press that key. For example, assign a browser to `b`, then hold `Caps Lock` and press `B` to open it directly, without a second menu key. For a menu, release Hyper after the chord, then press a key inside the menu.
 
@@ -149,7 +149,7 @@ While it is on and Gimbal is running:
 
 How it works: Gimbal remaps the chosen key on every connected keyboard (including USB and Bluetooth keyboards plugged in later) directly through macOS's IOKit HID API (`UserKeyMapping` to `F20`, or to `Right Control` with **Secure Input Compatibility** on) and verifies that macOS applied the remap. Its Quartz event tap then turns that key into Hyper. Keys other apps send are never treated as Hyper. The remap needs **Accessibility** and **Input Monitoring**; until Gimbal has both, the key stays as it is and the setting says so.
 
-If Raycast's Hyper Key is on, turn it off in Raycast's settings first. Gimbal doesn't change Raycast's settings.
+Only one app should control the Hyper key. Turn off Hyper key control in any other app before enabling it in Gimbal. Gimbal does not change other apps' settings.
 
 To undo it, set **Hyper Key** to **Disabled** or quit Gimbal: Gimbal removes only its own mapping from each keyboard, leaving any other key remappings intact. If Gimbal stops without quitting, it removes its mapping the next time it starts, and restarting the Mac always clears it.
 

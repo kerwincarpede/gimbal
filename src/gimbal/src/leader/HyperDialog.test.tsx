@@ -35,17 +35,16 @@ function open(
     },
   });
   const onClose = vi.fn();
-  const onShortcuts = vi.fn();
   render(
     <HostContext.Provider value={{ platform: "macos", wayland: false }}>
       <OpenSettingsContext.Provider value={vi.fn()}>
         <ToastProvider>
-          <HyperDialog hyper={initial} nativeInput={nativeInput} onClose={onClose} onShortcuts={onShortcuts} />
+          <HyperDialog hyper={initial} nativeInput={nativeInput} onClose={onClose} />
         </ToastProvider>
       </OpenSettingsContext.Provider>
     </HostContext.Provider>,
   );
-  return { requests, onClose, onShortcuts };
+  return { requests, onClose };
 }
 
 describe("HyperDialog", () => {
@@ -89,29 +88,14 @@ describe("HyperDialog", () => {
     ]);
   });
 
-  it("applies changes before opening shortcut assignments", async () => {
-    const { requests, onClose, onShortcuts } = open((config) => ({ ...off, ...config, active: true }));
+  it("keeps configuration separate from assignments and warns about any competing app", () => {
+    open(() => off, { initial: { ...off, enabled: true, active: true } });
     expect(screen.queryByRole("button", { name: "Assign shortcuts" })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "capsLock" } });
-    fireEvent.click(screen.getByRole("button", { name: "Assign shortcuts" }));
-    await waitFor(() => expect(onShortcuts).toHaveBeenCalledOnce());
-    expect(requests[0]).toMatchObject({ enabled: true });
-    expect(onClose).not.toHaveBeenCalled();
-  });
-
-  it("opens shortcut assignments without saving unchanged settings", () => {
-    const { requests, onShortcuts } = open(() => off, { initial: { ...off, enabled: true, active: true } });
-    fireEvent.click(screen.getByRole("button", { name: "Assign shortcuts" }));
-    expect(onShortcuts).toHaveBeenCalledOnce();
-    expect(requests).toEqual([]);
-  });
-
-  it("does not open assignments if applying the remap fails", async () => {
-    const { onShortcuts } = open(() => ({ ...off, enabled: true, error: "Remap refused" }));
-    fireEvent.change(screen.getByLabelText("Hyper Key"), { target: { value: "capsLock" } });
-    fireEvent.click(screen.getByRole("button", { name: "Assign shortcuts" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Remap refused");
-    expect(onShortcuts).not.toHaveBeenCalled();
+    expect(screen.queryByText(/give each key an action|Your shortcuts appear/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Raycast/)).not.toBeInTheDocument();
+    expect(screen.getByText("Only one app should control the Hyper key. Turn off Hyper key control in any other app before enabling it here.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
   });
 
   it("can disable an active Hyper key", async () => {

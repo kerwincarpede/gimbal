@@ -163,11 +163,14 @@ describe("Hyper shortcuts", () => {
     expect(edits).not.toHaveBeenCalled();
   });
 
-  it("offers assignments directly from Hyper settings and reuses the saved group", () => {
+  it("keeps assignments in the sidebar and preserves them when closing Hyper settings", () => {
     const { edits } = show({ host, leaderStatus: hyperStatus, config: { leaders: [main, hyper] } });
     fireEvent.click(screen.getByRole("button", { name: "Configure Hyper key" }));
-    fireEvent.click(screen.getByRole("button", { name: "Assign shortcuts" }));
+    expect(screen.queryByRole("button", { name: "Assign shortcuts" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expectLeader("Main");
+    fireEvent.click(rowOf("Hyper shortcuts"));
     expect(within(inspector()).getByRole("heading", { name: "Hyper shortcuts" })).toBeInTheDocument();
     expect(edits).not.toHaveBeenCalled();
   });
