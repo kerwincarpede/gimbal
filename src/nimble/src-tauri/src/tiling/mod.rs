@@ -56,23 +56,90 @@ pub struct Move {
     pub frame: Rect,
 }
 
+/// What the desk manager tells the tiler: the desk each window belongs to,
+/// the display each desk resolves to now and the desk each display shows.
+/// Empty when desks are off, so each display keeps one tree of its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeskView {
+    pub members: BTreeMap<WindowId, String>,
+    /// Desk name to display ID.
+    pub displays: BTreeMap<String, String>,
+    /// Display ID to the desk it shows.
+    pub selected: BTreeMap<String, String>,
+}
+
+impl DeskView {
+    fn is_desk(&self, key: &str) -> bool {
+        self.displays.contains_key(key)
+    }
+
+    /// The display a tree is laid out on: its desk's display, or the
+    /// display a display tree is named after.
+    fn display<'a>(&'a self, key: &'a str) -> &'a str {
+        self.displays.get(key).map_or(key, String::as_str)
+    }
+
+    /// Whether a tree is tiled now. A desk is tiled only while its display
+    /// shows it; a display tree always is.
+    fn shown(&self, key: &str) -> bool {
+        self.displays
+            .get(key)
+            .is_none_or(|display| self.selected.get(display).is_some_and(|desk| desk == key))
+    }
+
+    /// The tree a window joins on `here`. A window keeps its own desk, even
+    /// while it sits on another display, unless that display shows no desk
+    /// at all. A window without a desk joins the desk this display shows,
+    /// else the display's own tree.
+    fn tree_for(&self, member: Option<&String>, here: &str) -> String {
+        if let Some(desk) = member
+            && self
+                .displays
+                .get(desk)
+                .is_some_and(|d| d == here || self.selected.contains_key(here))
+        {
+            return desk.clone();
+        }
+        self.selected
+            .get(here)
+            .cloned()
+            .unwrap_or_else(|| here.to_owned())
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Tracked {
-    display: Option<String>,
+    /// The tree holding the window: a desk name, or a display ID when no
+    /// desk is shown on its display.
+    tree: Option<String>,
+    /// The desk membership last seen for the window, so a desk command
+    /// that moves it to another desk is noticed.
+    member: Option<String>,
     /// The frame at the previous tick, to tell a moving window from one
     /// that has come to rest.
     last: Rect,
     target: Option<Rect>,
     settled: bool,
+    /// How many times the current tile was asked for again after the window
+    /// came to rest elsewhere.
+    retries: u8,
 }
 
-/// The tiling state for one session: a tree per display and what Nimble
-/// last asked of each window.
+/// How many times a tile is asked for again when a window comes to rest
+/// elsewhere, such as one whose size was clamped while it crossed displays.
+/// A window that still refuses, such as one with a larger minimum size, is
+/// then left where it settled, so it never causes a move loop.
+const RETRIES: u8 = 2;
+
+/// The tiling state for one session: a tree per desk, or per display when
+/// desks are off, and what Nimble last asked of each window.
 #[derive(Default)]
 pub struct Engine {
     trees: BTreeMap<String, Container>,
     windows: BTreeMap<WindowId, Tracked>,
-    areas: BTreeMap<String, (Rect, i32)>,
+    /// Where each shown tree was last laid out: its display, tiling area
+    /// and inner gap.
+    areas: BTreeMap<String, (String, Rect, i32)>,
     config: Option<TilingConfig>,
     /// Each window's frame when Nimble first saw it, kept for the session so
     /// a window that is hidden or minimised for a while still restores.
@@ -81,9 +148,61 @@ pub struct Engine {
     placed: BTreeSet<WindowId>,
     float_overrides: BTreeMap<WindowId, bool>,
     fullscreen: BTreeMap<String, WindowId>,
+    desks: DeskView,
+    /// Windows the engine put on another desk, such as one dropped on
+    /// another display, for the desk manager to record.
+    reassigned: BTreeMap<WindowId, String>,
+}
+
+fn join(trees: &mut BTreeMap<String, Container>, key: &str, id: WindowId, layout: tree::Mode) {
+    trees
+        .entry(key.to_owned())
+        .or_insert_with(|| Container {
+            mode: layout,
+            ..Container::default()
+        })
+        .insert(id);
 }
 
 impl Engine {
+    fn orientation(&self, screens: &[Screen], key: &str) -> Orientation {
+        let display = self.desks.display(key);
+        screens
+            .iter()
+            .find(|s| s.id == display)
+            .map_or(Orientation::Horizontal, |s| {
+                Orientation::automatic(s.work_area)
+            })
+    }
+
+    /// Takes a window out of its tree, if it is in one.
+    fn leave(&mut self, screens: &[Screen], id: WindowId, key: &str) {
+        let orientation = self.orientation(screens, key);
+        if let Some(tree) = self.trees.get_mut(key) {
+            tree.remove(id, orientation);
+        }
+    }
+
+    /// Records a window's tree. A window without a desk, or one `dropped`
+    /// on another display, moves to the desk of a desk tree.
+    fn enrol(
+        &mut self,
+        id: WindowId,
+        key: &str,
+        member: Option<&String>,
+        dropped: bool,
+    ) -> Option<String> {
+        if self.desks.is_desk(key) {
+            if member.is_none_or(|m| m != key && (dropped || !self.desks.is_desk(m))) {
+                self.reassigned.insert(id, key.to_owned());
+                self.desks.members.insert(id, key.to_owned());
+            }
+            Some(key.to_owned())
+        } else {
+            member.cloned()
+        }
+    }
+
     /// The moves this tick needs.
     pub fn step(
         &mut self,
@@ -106,41 +225,40 @@ impl Engine {
                 self.trees.clear();
                 self.areas.clear();
                 for tracked in self.windows.values_mut() {
-                    tracked.display = None;
+                    tracked.tree = None;
+                    tracked.member = None;
                     tracked.target = None;
                 }
             } else if previous.is_some_and(|p| p.accordion_padding != config.accordion_padding) {
                 self.areas.clear();
             }
-            // Gap changes reach only the displays whose area or inner gap
+            // Gap changes reach only the trees whose area or inner gap
             // changed, through the area check below.
         }
-        let orientation = |screens: &[Screen], id: &str| {
-            screens
-                .iter()
-                .find(|s| s.id == id)
-                .map_or(Orientation::Horizontal, |s| {
-                    Orientation::automatic(s.work_area)
-                })
-        };
 
-        // A removed display hands its windows to the display they now sit on.
+        // A display tree whose display is gone, or now shows a desk, hands
+        // its windows to the tree of the display they now sit on. Desk trees
+        // stay, so a desk keeps its layout while its display is unplugged.
         let gone: Vec<String> = self
             .trees
             .keys()
-            .filter(|id| !screens.iter().any(|s| &s.id == *id))
+            .filter(|key| {
+                !self.desks.is_desk(key)
+                    && (!screens.iter().any(|s| &s.id == *key)
+                        || self.desks.selected.contains_key(*key))
+            })
             .cloned()
             .collect();
-        for id in gone {
-            if let Some(tree) = self.trees.remove(&id) {
+        for key in gone {
+            if let Some(tree) = self.trees.remove(&key) {
                 for window in tree.windows() {
                     if let Some(tracked) = self.windows.get_mut(&window) {
-                        tracked.display = None;
+                        tracked.tree = None;
                         tracked.target = None;
                     }
                 }
             }
-            self.areas.remove(&id);
+            self.areas.remove(&key);
         }
 
         // Closed windows leave their trees.
@@ -153,115 +271,182 @@ impl Engine {
             .collect();
         for id in closed {
             if let Some(Tracked {
-                display: Some(display),
-                ..
+                tree: Some(key), ..
             }) = self.windows.remove(&id)
-                && let Some(tree) = self.trees.get_mut(&display)
             {
-                tree.remove(id, orientation(screens, &display));
-                dirty.insert(display);
+                self.leave(screens, id, &key);
+                dirty.insert(key);
             }
         }
 
+        // Each window's place in its tree before this step, so windows moved
+        // to another desk together join it in the order they had.
+        let order: BTreeMap<WindowId, (String, usize)> = self
+            .trees
+            .iter()
+            .flat_map(|(key, tree)| {
+                tree.windows()
+                    .into_iter()
+                    .enumerate()
+                    .map(move |(index, id)| (id, (key.clone(), index)))
+            })
+            .collect();
+        let mut merges = Vec::new();
+        let mut again = Vec::new();
         let mut ordered: Vec<&Observed> = observed.iter().collect();
         ordered.sort_by_key(|w| w.id);
         for window in ordered {
+            let id = window.id;
             let here = screen_for(screens, window.frame).id.clone();
-            self.originals.entry(window.id).or_insert(window.frame);
-            let tracked = self.windows.entry(window.id).or_insert_with(|| Tracked {
-                display: None,
+            self.originals.entry(id).or_insert(window.frame);
+            let tracked = self.windows.entry(id).or_insert_with(|| Tracked {
+                tree: None,
+                member: None,
                 last: window.frame,
                 target: None,
                 settled: false,
+                retries: 0,
             });
             let still = std::mem::replace(&mut tracked.last, window.frame) == window.frame;
+            let current = tracked.tree.clone();
+            let member = self.desks.members.get(&id).cloned();
             if self
                 .float_overrides
-                .get(&window.id)
+                .get(&id)
                 .copied()
                 .unwrap_or_else(|| config.floats(window.bundle_id.as_deref(), &window.app_name))
             {
-                if let Some(display) = tracked.display.take()
-                    && let Some(tree) = self.trees.get_mut(&display)
-                {
-                    tree.remove(window.id, orientation(screens, &display));
-                    dirty.insert(display);
-                }
+                tracked.tree = None;
                 tracked.target = None;
+                if let Some(key) = current {
+                    self.leave(screens, id, &key);
+                    dirty.insert(key);
+                }
                 continue;
             }
-            match tracked.display.clone() {
-                None => {
-                    let tree = self.trees.entry(here.clone()).or_insert_with(|| Container {
-                        mode: config.layout,
-                        ..Container::default()
-                    });
-                    tree.insert(window.id);
-                    tracked.display = Some(here.clone());
-                    dirty.insert(here);
+            let Some(key) = current else {
+                let key = self.desks.tree_for(member.as_ref(), &here);
+                join(&mut self.trees, &key, id, config.layout);
+                let member = self.enrol(id, &key, member.as_ref(), false);
+                let tracked = self.windows.get_mut(&id).expect("tracked above");
+                tracked.tree = Some(key.clone());
+                tracked.member = member;
+                dirty.insert(key);
+                continue;
+            };
+            // A window in a display's own tree that the desk manager moved
+            // onto its desk's display, so it has no tile to keep. A window
+            // dragged there by hand is a drop, handled below.
+            let rehomed = tracked.target.is_none()
+                && !self.desks.is_desk(&key)
+                && member
+                    .as_ref()
+                    .is_some_and(|m| self.desks.is_desk(m) && self.desks.display(m) == here);
+            if member != tracked.member || rehomed {
+                // A desk command moved it to another desk, or the desk
+                // manager brought it to its desk's display: it joins the end
+                // of that desk's tree.
+                tracked.member = member.clone();
+                let next = self.desks.tree_for(member.as_ref(), &here);
+                if next != key {
+                    tracked.tree = Some(next.clone());
+                    tracked.target = None;
+                    tracked.settled = false;
+                    self.leave(screens, id, &key);
+                    let member = self.enrol(id, &next, member.as_ref(), false);
+                    self.windows.get_mut(&id).expect("tracked above").member = member;
+                    merges.push((order.get(&id).cloned(), id, next.clone()));
+                    dirty.insert(next);
                 }
-                Some(display) => {
-                    let Some(target) = tracked.target else {
-                        dirty.insert(display);
-                        continue;
-                    };
-                    if window.frame.near(target, TOLERANCE) {
-                        tracked.settled = true;
-                    } else if !still {
-                        // Still moving, such as mid-drag: wait for it to stop.
-                    } else if tracked.settled {
-                        // Moved by hand after it was placed and now at rest:
-                        // follow it to its new display, then put it back into
-                        // a tile once.
-                        tracked.settled = false;
-                        tracked.target = None;
-                        if display != here {
-                            if let Some(tree) = self.trees.get_mut(&display) {
-                                tree.remove(window.id, orientation(screens, &display));
-                            }
-                            self.trees
-                                .entry(here.clone())
-                                .or_insert_with(|| Container {
-                                    mode: config.layout,
-                                    ..Container::default()
-                                })
-                                .insert(window.id);
-                            tracked.display = Some(here.clone());
-                            dirty.insert(here);
-                        }
-                        dirty.insert(display);
-                    }
-                    // Otherwise the window came to rest short of its tile,
-                    // so it refused it; leave it.
-                }
+                dirty.insert(key);
+                continue;
             }
+            let Some(target) = tracked.target else {
+                dirty.insert(key);
+                continue;
+            };
+            if window.frame.near(target, TOLERANCE) {
+                tracked.settled = true;
+            } else if !still {
+                // Still moving, such as mid-drag: wait for it to stop.
+            } else if tracked.settled {
+                // Moved by hand after it was placed and now at rest: a window
+                // dropped on another display joins the desk shown there, then
+                // goes into a tile once.
+                tracked.settled = false;
+                tracked.target = None;
+                if self.desks.display(&key) != here {
+                    let next = self.desks.tree_for(None, &here);
+                    tracked.tree = Some(next.clone());
+                    self.leave(screens, id, &key);
+                    join(&mut self.trees, &next, id, config.layout);
+                    let member = self.enrol(id, &next, member.as_ref(), true);
+                    self.windows.get_mut(&id).expect("tracked above").member = member;
+                    dirty.insert(next);
+                }
+                dirty.insert(key);
+            } else if tracked.retries < RETRIES {
+                // It came to rest short of its tile, as when a size is
+                // clamped while crossing displays: ask again.
+                tracked.retries += 1;
+                again.push(Move { id, frame: target });
+            }
+            // Otherwise it refused the tile; leave it.
+        }
+        merges.sort();
+        for (_, id, next) in merges {
+            join(&mut self.trees, &next, id, config.layout);
         }
 
-        for screen in screens {
-            let area = config.tiling_area(&screen.id, &screen.name, screen.work_area);
-            let inner = config.inner_for(&screen.id, &screen.name);
-            if self.areas.get(&screen.id) != Some(&(area, inner)) {
-                self.areas.insert(screen.id.clone(), (area, inner));
-                dirty.insert(screen.id.clone());
+        // Only the trees their displays show are laid out. The windows of
+        // other desks keep their frames and their place in their tree, and
+        // are placed again when their desk is shown.
+        let keys: Vec<String> = self.trees.keys().cloned().collect();
+        for key in keys {
+            let display = self.desks.display(&key).to_owned();
+            match screens
+                .iter()
+                .find(|s| s.id == display)
+                .filter(|_| self.desks.shown(&key))
+            {
+                Some(screen) => {
+                    let area = config.tiling_area(&screen.id, &screen.name, screen.work_area);
+                    let inner = config.inner_for(&screen.id, &screen.name);
+                    let placed = (display, area, inner);
+                    if self.areas.get(&key) != Some(&placed) {
+                        self.areas.insert(key.clone(), placed);
+                        dirty.insert(key);
+                    }
+                }
+                None => {
+                    self.areas.remove(&key);
+                    dirty.remove(&key);
+                    for id in self.trees[&key].windows() {
+                        if let Some(tracked) = self.windows.get_mut(&id) {
+                            tracked.target = None;
+                            tracked.settled = false;
+                        }
+                    }
+                }
             }
         }
 
         let mut moves = Vec::new();
-        for display in dirty {
-            let Some(tree) = self.trees.get(&display) else {
+        for key in dirty {
+            let Some(tree) = self.trees.get(&key) else {
                 continue;
             };
-            let Some(&(area, inner)) = self.areas.get(&display) else {
+            let Some((display, area, inner)) = self.areas.get(&key) else {
                 continue;
             };
-            for (id, frame) in tree.frames(area, inner, config.accordion_padding) {
+            for (id, frame) in tree.frames(*area, *inner, config.accordion_padding) {
                 let Some(tracked) = self.windows.get_mut(&id) else {
                     continue;
                 };
-                let frame = if self.fullscreen.get(&display) == Some(&id) {
+                let frame = if self.fullscreen.get(&key) == Some(&id) {
                     screens
                         .iter()
-                        .find(|s| s.id == display)
+                        .find(|s| &s.id == display)
                         .map_or(frame, |s| s.work_area)
                 } else {
                     frame
@@ -269,12 +454,21 @@ impl Engine {
                 if tracked.target != Some(frame) {
                     tracked.target = Some(frame);
                     tracked.settled = false;
+                    tracked.retries = 0;
                     self.placed.insert(id);
                     moves.push(Move { id, frame });
                 }
             }
         }
+        // Ask again only for tiles still wanted: a desk this step stopped
+        // showing has cleared its windows' targets, and they stay put.
+        again.retain(|m: &Move| {
+            !moves.iter().any(|n| n.id == m.id)
+                && self.windows.get(&m.id).and_then(|t| t.target) == Some(m.frame)
+        });
+        moves.extend(again);
         self.trees.retain(|_, tree| !tree.children.is_empty());
+        self.areas.retain(|key, _| self.trees.contains_key(key));
         moves.sort_by_key(|m| m.id);
         moves
     }
@@ -308,26 +502,25 @@ impl Engine {
         moves
     }
 
-    /// A desk command moved this window explicitly. Enrol it on the screen
-    /// where it actually landed on the next tick, even between tiling ticks.
+    /// A desk command moved this window explicitly. It keeps its place in
+    /// its desk's tree and is placed again on the next step, instead of
+    /// counting as a window dragged by hand.
     #[cfg(unix)]
     fn moved_between_desks(&mut self, id: WindowId) {
-        if let Some(display) = self.windows.remove(&id).and_then(|w| w.display)
-            && let Some(tree) = self.trees.get_mut(&display)
-        {
-            let orientation = self
-                .areas
-                .remove(&display)
-                .map_or(Orientation::Horizontal, |(area, _)| {
-                    Orientation::automatic(area)
-                });
-            tree.remove(id, orientation);
+        if let Some(tracked) = self.windows.get_mut(&id) {
+            tracked.target = None;
+            tracked.settled = false;
         }
     }
 
-    /// How many windows are tiled now.
+    /// How many windows are tiled now: those in the trees their displays
+    /// show.
     pub fn tiled(&self) -> usize {
-        self.trees.values().map(|tree| tree.windows().len()).sum()
+        self.trees
+            .iter()
+            .filter(|(key, _)| self.desks.shown(key))
+            .map(|(_, tree)| tree.windows().len())
+            .sum()
     }
 }
 
@@ -394,6 +587,11 @@ pub trait Desktop: Send {
     fn focus(&self, _: WindowId) -> Result<(), String> {
         Err("Focus is unavailable.".into())
     }
+    /// Brings a window to the front of the windows on its display without
+    /// focusing it.
+    fn raise(&self, _: WindowId) -> Result<(), String> {
+        Ok(())
+    }
     fn close(&self, _: WindowId) -> Result<(), String> {
         Err("Close is unavailable.".into())
     }
@@ -458,6 +656,8 @@ pub struct Tiler {
     desktop: Box<dyn Desktop>,
     active: bool,
     pub(crate) observed: Vec<Observed>,
+    /// The windows the latest tiling step moved.
+    tiled_now: BTreeSet<WindowId>,
 }
 
 impl Tiler {
@@ -467,7 +667,53 @@ impl Tiler {
             desktop,
             active: false,
             observed: Vec::new(),
+            tiled_now: BTreeSet::new(),
         }
+    }
+
+    /// Gives the engine the desks to tile. Desk changes the engine made and
+    /// the manager has not taken yet stay in force.
+    #[cfg(unix)]
+    pub(crate) fn set_desks(&mut self, mut desks: DeskView) {
+        for (id, desk) in &self.engine.reassigned {
+            desks.members.insert(*id, desk.clone());
+        }
+        self.engine.desks = desks;
+    }
+
+    /// The windows the engine put on another desk since the last call, such
+    /// as one dropped on another display, by desk name.
+    #[cfg(unix)]
+    pub(crate) fn take_reassigned(&mut self) -> BTreeMap<WindowId, String> {
+        std::mem::take(&mut self.engine.reassigned)
+    }
+
+    /// Whether the latest tiling step moved this window.
+    #[cfg(unix)]
+    pub(crate) fn just_tiled(&self, id: WindowId) -> bool {
+        self.tiled_now.contains(&id)
+    }
+
+    /// How many windows are tiled now.
+    #[cfg(unix)]
+    pub(crate) fn tiled(&self) -> usize {
+        self.engine.tiled()
+    }
+
+    /// Lays out the desks again straight after a desk command, so a desk it
+    /// selects is tiled without waiting for the next tick. Does nothing
+    /// unless tiling is running.
+    #[cfg(unix)]
+    pub(crate) fn retile(&mut self, screens: &[Screen]) -> Result<(), String> {
+        let Some(config) = self.engine.config.clone().filter(|_| self.active) else {
+            return Ok(());
+        };
+        let windows = self.desktop.windows()?;
+        let moves = self.engine.step(screens, &windows, &config);
+        self.desktop.apply(&moves);
+        self.tiled_now = moves.iter().map(|m| m.id).collect();
+        self.observed = windows;
+        Ok(())
     }
 
     #[cfg(unix)]
@@ -518,6 +764,15 @@ impl Tiler {
         self.desktop.focus(id)
     }
 
+    /// Brings windows to the front in order, so the last ends on top. A
+    /// window that will not rise is skipped.
+    #[cfg(unix)]
+    pub(crate) fn raise(&self, ids: &[WindowId]) {
+        for id in ids {
+            let _ = self.desktop.raise(*id);
+        }
+    }
+
     /// Places windows for an explicit desk request and reads them back, so a
     /// frame the system clamped onto another display is reported as a failure.
     /// Ordinary tiling stays best effort and does not come through here.
@@ -558,7 +813,8 @@ impl Tiler {
         self.desktop.place(&old)
     }
 
-    /// Apply an explicit command to the frontmost eligible window on its display.
+    /// Apply an explicit command to the focused eligible window, within its
+    /// desk's tree.
     pub fn action(
         &mut self,
         action: actions::Action,
@@ -577,14 +833,12 @@ impl Tiler {
         if action == CloseOthers {
             // A drag changes the physical display before the next settled tiling tick.
             // Closing must never reflow a window first or rely on its saved display.
-            if self
-                .engine
-                .windows
-                .get(&id)
-                .is_none_or(|w| w.display.is_none())
-            {
+            let Some(own) = self.engine.windows.get(&id).and_then(|w| w.tree.clone()) else {
                 return Err("Focus a tiled window first.".into());
-            }
+            };
+            // Only the focused window's desk; without desks, every display
+            // tree, narrowed below to the display the window is on now.
+            let desk = self.engine.desks.is_desk(&own);
             let focused = self.desktop.live_frame(id)?.centre();
             let area = screens
                 .iter()
@@ -592,13 +846,14 @@ impl Tiler {
                 .find(|r| r.contains(focused.0, focused.1))
                 .ok_or("Focused window is outside the connected displays.")?;
             for candidate in &observed {
-                if candidate.id == id
-                    || self
-                        .engine
-                        .windows
-                        .get(&candidate.id)
-                        .is_none_or(|w| w.display.is_none())
-                {
+                let Some(tree) = (candidate.id != id)
+                    .then(|| self.engine.windows.get(&candidate.id))
+                    .flatten()
+                    .and_then(|w| w.tree.as_ref())
+                else {
+                    continue;
+                };
+                if desk != self.engine.desks.is_desk(tree) || (desk && *tree != own) {
                     continue;
                 }
                 if self.desktop.focused()? != id {
@@ -617,13 +872,14 @@ impl Tiler {
         }
         let moves = self.engine.step(screens, &observed, config);
         self.desktop.apply(&moves);
-        let display = self.engine.windows[&id].display.clone();
+        let tree = self.engine.windows[&id].tree.clone();
         if action == Float {
-            self.engine.float_overrides.insert(id, display.is_some());
-            if let Some(display) = display {
-                if self.engine.fullscreen.get(&display) == Some(&id) {
-                    self.engine.fullscreen.remove(&display);
+            self.engine.float_overrides.insert(id, tree.is_some());
+            if let Some(tree) = tree {
+                if self.engine.fullscreen.get(&tree) == Some(&id) {
+                    self.engine.fullscreen.remove(&tree);
                 }
+                let display = self.engine.desks.display(&tree);
                 if let Some(frame) = self.engine.originals.get(&id) {
                     let (x, y) = frame.centre();
                     let screen = screens
@@ -649,20 +905,25 @@ impl Tiler {
                 }
             }
         } else {
-            let display = display.ok_or("Focus a tiled window first.")?;
+            let key = tree.ok_or("Focus a tiled window first.")?;
+            let (_, area, gap) = self
+                .engine
+                .areas
+                .get(&key)
+                .cloned()
+                .ok_or("Focus a tiled window first.")?;
             let tree = self
                 .engine
                 .trees
-                .get_mut(&display)
+                .get_mut(&key)
                 .ok_or("No layout on this display.")?;
             match action {
                 Fullscreen => {
-                    if self.engine.fullscreen.remove(&display) != Some(id) {
-                        self.engine.fullscreen.insert(display.clone(), id);
+                    if self.engine.fullscreen.remove(&key) != Some(id) {
+                        self.engine.fullscreen.insert(key.clone(), id);
                     }
                 }
                 _ => {
-                    let (area, gap) = self.engine.areas[&display];
                     if let Some(target) =
                         tree.edit(action, id, area, gap, config.accordion_padding)?
                     {
@@ -670,7 +931,7 @@ impl Tiler {
                     }
                 }
             }
-            self.engine.areas.remove(&display);
+            self.engine.areas.remove(&key);
         }
         let moves = self.engine.step(screens, &observed, config);
         self.desktop.apply(&moves);
@@ -731,6 +992,7 @@ impl Tiler {
             }
             Command::Tick { active: false } => {
                 self.active = false;
+                self.tiled_now.clear();
                 Ok(self.engine.tiled())
             }
             Command::Tick { active: true } => {
@@ -746,6 +1008,7 @@ impl Tiler {
                     .inspect_err(|_| self.active = false)?;
                 let moves = self.engine.step(screens, &windows, config);
                 self.desktop.apply(&moves);
+                self.tiled_now = moves.iter().map(|m| m.id).collect();
                 self.observed = windows;
                 Ok(self.engine.tiled())
             }
@@ -945,7 +1208,7 @@ mod tests {
     }
 
     #[test]
-    fn manual_drags_retile_once_and_refused_tiles_are_not_retried() {
+    fn manual_drags_retile_once_and_refused_tiles_are_retried_a_few_times() {
         let screens = [
             screen("A", "Built-in", rect(0, 0, 1000, 500), true),
             screen("B", "HISENSE", rect(1000, 0, 1000, 500), false),
@@ -978,9 +1241,20 @@ mod tests {
                 },
             ]
         );
-        // Window 2 keeps a minimum size and never reaches its tile.
+        // Window 2 keeps a minimum size and never reaches its tile: it is
+        // asked again a few times once at rest, then left there.
         windows[0].frame = rect(0, 0, 1000, 500);
         windows[1].frame = rect(1000, 0, 1000, 700);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        for _ in 0..RETRIES {
+            assert_eq!(
+                engine.step(&screens, &windows, &config),
+                vec![Move {
+                    id: 2,
+                    frame: rect(1000, 0, 1000, 500)
+                }]
+            );
+        }
         for _ in 0..3 {
             assert!(engine.step(&screens, &windows, &config).is_empty());
         }
@@ -1007,8 +1281,12 @@ mod tests {
                 frame: rect(0, 0, 500, 500)
             }]
         );
-        // It keeps a size it prefers: left there, not retried.
+        // It keeps a size it prefers: asked again a few times, then left.
         windows[0].frame = rect(0, 0, 600, 500);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        for _ in 0..RETRIES {
+            assert_eq!(engine.step(&screens, &windows, &config).len(), 1);
+        }
         for _ in 0..3 {
             assert!(engine.step(&screens, &windows, &config).is_empty());
         }
@@ -1371,6 +1649,551 @@ mod tests {
             (initial.width, initial.height)
         );
     }
+    fn desks(
+        members: &[(WindowId, &str)],
+        displays: &[(&str, &str)],
+        selected: &[(&str, &str)],
+    ) -> DeskView {
+        let owned = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+                .collect()
+        };
+        DeskView {
+            members: members
+                .iter()
+                .map(|(id, desk)| (*id, (*desk).to_owned()))
+                .collect(),
+            displays: owned(displays),
+            selected: owned(selected),
+        }
+    }
+
+    #[test]
+    fn each_desk_keeps_its_tree_and_only_the_shown_desk_is_tiled() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let mut windows = vec![
+            window(1, "Editor", rect(10, 10, 100, 100)),
+            window(2, "Editor", rect(20, 20, 100, 100)),
+            window(3, "Mail", rect(30, 30, 100, 100)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine {
+            desks: desks(
+                &[(1, "1"), (2, "1"), (3, "2")],
+                &[("1", "A"), ("2", "A")],
+                &[("A", "1")],
+            ),
+            ..Engine::default()
+        };
+        let moves = engine.step(&screens, &windows, &config);
+        assert_eq!(
+            moves,
+            vec![
+                Move {
+                    id: 1,
+                    frame: rect(0, 0, 500, 500)
+                },
+                Move {
+                    id: 2,
+                    frame: rect(500, 0, 500, 500)
+                },
+            ]
+        );
+        assert_eq!(engine.tiled(), 2);
+        assert!(engine.reassigned.is_empty());
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+
+        // Switching to desk 2 tiles only its window; desk 1's stay put.
+        engine.desks.selected.insert("A".into(), "2".into());
+        let moves = engine.step(&screens, &windows, &config);
+        assert_eq!(
+            moves,
+            vec![Move {
+                id: 3,
+                frame: rect(0, 0, 1000, 500)
+            }]
+        );
+        assert_eq!(engine.tiled(), 1);
+        settle(&mut windows, &moves);
+
+        // A window sent to desk 2 joins the end of its tree.
+        engine.desks.members.insert(2, "2".into());
+        let moves = engine.step(&screens, &windows, &config);
+        assert_eq!(
+            moves,
+            vec![
+                Move {
+                    id: 2,
+                    frame: rect(500, 0, 500, 500)
+                },
+                Move {
+                    id: 3,
+                    frame: rect(0, 0, 500, 500)
+                },
+            ]
+        );
+        settle(&mut windows, &moves);
+        // Window 1, on the desk not shown, was never moved.
+        assert_eq!(windows[0].frame, rect(0, 0, 500, 500));
+
+        // Desk 1 lost window 2, so its remaining window fills the display.
+        engine.desks.selected.insert("A".into(), "1".into());
+        let moves = engine.step(&screens, &windows, &config);
+        assert_eq!(
+            moves,
+            vec![Move {
+                id: 1,
+                frame: rect(0, 0, 1000, 500)
+            }]
+        );
+        settle(&mut windows, &moves);
+
+        // Back on desk 2, its windows return to the tiles they kept.
+        engine.desks.selected.insert("A".into(), "2".into());
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![
+                Move {
+                    id: 2,
+                    frame: rect(500, 0, 500, 500)
+                },
+                Move {
+                    id: 3,
+                    frame: rect(0, 0, 500, 500)
+                },
+            ]
+        );
+
+        // A new window joins the desk its display shows, and the desk
+        // manager is told.
+        windows.push(window(4, "Notes", rect(40, 40, 100, 100)));
+        engine.step(&screens, &windows, &config);
+        assert_eq!(engine.reassigned.get(&4).map(String::as_str), Some("2"));
+        assert_eq!(engine.tiled(), 3);
+    }
+
+    #[test]
+    fn a_window_dropped_on_another_display_joins_the_desk_shown_there() {
+        let screens = [
+            screen("A", "Built-in", rect(0, 0, 1000, 500), true),
+            screen("B", "HISENSE", rect(1000, 0, 1000, 500), false),
+        ];
+        let mut windows = vec![
+            window(1, "Editor", rect(0, 0, 100, 100)),
+            window(2, "Editor", rect(0, 0, 100, 100)),
+            window(3, "Mail", rect(1100, 0, 100, 100)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine {
+            desks: desks(
+                &[(1, "1"), (2, "1"), (3, "6")],
+                &[("1", "A"), ("6", "B")],
+                &[("A", "1"), ("B", "6")],
+            ),
+            ..Engine::default()
+        };
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        windows[1].frame = rect(1300, 50, 400, 300);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![
+                Move {
+                    id: 1,
+                    frame: rect(0, 0, 1000, 500)
+                },
+                Move {
+                    id: 2,
+                    frame: rect(1500, 0, 500, 500)
+                },
+                Move {
+                    id: 3,
+                    frame: rect(1000, 0, 500, 500)
+                },
+            ]
+        );
+        assert_eq!(engine.reassigned.get(&2).map(String::as_str), Some("6"));
+        assert_eq!(engine.desks.members[&2], "6");
+    }
+
+    #[test]
+    fn an_unplugged_desk_keeps_its_tree_untiled_until_selected_on_the_fallback() {
+        let both = [
+            screen("A", "Built-in", rect(0, 0, 1000, 500), true),
+            screen("B", "HISENSE", rect(1000, 0, 1000, 500), false),
+        ];
+        let mut windows = vec![
+            window(1, "Editor", rect(0, 0, 100, 100)),
+            window(2, "Mail", rect(1100, 0, 100, 100)),
+            window(3, "Notes", rect(1200, 0, 100, 100)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        let members = [(1, "1"), (2, "6"), (3, "6")];
+        engine.desks = desks(
+            &members,
+            &[("1", "A"), ("6", "B")],
+            &[("A", "1"), ("B", "6")],
+        );
+        let tiled = engine.step(&both, &windows, &config);
+        settle(&mut windows, &tiled);
+
+        // Display B goes away: desk 6 falls back to A, whose desk stays.
+        let only = [both[0].clone()];
+        engine.desks = desks(&members, &[("1", "A"), ("6", "A")], &[("A", "1")]);
+        assert!(engine.step(&only, &windows, &config).is_empty());
+        assert_eq!(engine.tiled(), 1);
+        // Brought onto A by the desk manager, its windows stay untiled.
+        windows[1].frame = rect(100, 0, 500, 500);
+        windows[2].frame = rect(600, 0, 400, 500);
+        assert!(engine.step(&only, &windows, &config).is_empty());
+
+        // Selected on A, desk 6 uses A's area in its own order.
+        engine.desks.selected.insert("A".into(), "6".into());
+        let moves = engine.step(&only, &windows, &config);
+        assert_eq!(
+            moves,
+            vec![
+                Move {
+                    id: 2,
+                    frame: rect(0, 0, 500, 500)
+                },
+                Move {
+                    id: 3,
+                    frame: rect(500, 0, 500, 500)
+                },
+            ]
+        );
+        settle(&mut windows, &moves);
+
+        // B returns: each desk goes back to its own display and tree.
+        engine.desks = desks(
+            &members,
+            &[("1", "A"), ("6", "B")],
+            &[("A", "1"), ("B", "6")],
+        );
+        assert_eq!(engine.step(&both, &windows, &config), tiled);
+    }
+
+    #[test]
+    fn a_desk_member_that_reappears_on_another_display_keeps_its_desk() {
+        let screens = [
+            screen("A", "Built-in", rect(0, 0, 1000, 500), true),
+            screen("B", "HISENSE", rect(1000, 0, 1000, 500), false),
+        ];
+        let mut windows = vec![
+            window(1, "Editor", rect(0, 0, 100, 100)),
+            window(2, "Mail", rect(1100, 0, 100, 100)),
+            window(3, "Notes", rect(1200, 0, 100, 100)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine {
+            desks: desks(
+                &[(1, "1"), (2, "3"), (3, "3")],
+                &[("1", "A"), ("3", "B"), ("4", "B")],
+                &[("A", "1"), ("B", "4")],
+            ),
+            ..Engine::default()
+        };
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        // Window 2 is minimised, then restored on A, where desk 1 is shown.
+        let hidden = windows.remove(1);
+        engine.step(&screens, &windows, &config);
+        windows.insert(
+            1,
+            Observed {
+                frame: rect(300, 0, 100, 100),
+                ..hidden
+            },
+        );
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        assert!(engine.reassigned.is_empty());
+        assert_eq!(engine.desks.members[&2], "3");
+        assert_eq!(engine.tiled(), 1);
+        // Desk 3 is shown on B: window 2 returns there, after window 3.
+        engine.desks.selected.insert("B".into(), "3".into());
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![
+                Move {
+                    id: 2,
+                    frame: rect(1500, 0, 500, 500)
+                },
+                Move {
+                    id: 3,
+                    frame: rect(1000, 0, 500, 500)
+                },
+            ]
+        );
+    }
+
+    /// Displays A and B show desks 1 and 3; C shows none. Window 1 belongs
+    /// to desk 3 but sits on C, in C's own tree; window 2 is on desk 3.
+    fn third_display() -> ([Screen; 3], Vec<Observed>, Engine) {
+        let screens = [
+            screen("A", "Built-in", rect(0, 0, 1000, 500), true),
+            screen("B", "HISENSE", rect(1000, 0, 1000, 500), false),
+            screen("C", "SAMSUNG", rect(2000, 0, 1000, 500), false),
+        ];
+        let windows = vec![
+            window(1, "Editor", rect(2100, 0, 100, 100)),
+            window(2, "Mail", rect(1100, 0, 100, 100)),
+        ];
+        let engine = Engine {
+            desks: desks(
+                &[(1, "3"), (2, "3")],
+                &[("1", "A"), ("3", "B")],
+                &[("A", "1"), ("B", "3")],
+            ),
+            ..Engine::default()
+        };
+        (screens, windows, engine)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_display_tree_window_brought_to_its_desk_s_display_joins_its_desk() {
+        let (screens, mut windows, mut engine) = third_display();
+        let config = no_gaps();
+        let moves = engine.step(&screens, &windows, &config);
+        assert_eq!(
+            moves,
+            vec![
+                Move {
+                    id: 1,
+                    frame: rect(2000, 0, 1000, 500)
+                },
+                Move {
+                    id: 2,
+                    frame: rect(1000, 0, 1000, 500)
+                },
+            ]
+        );
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        // The desk manager rehomes window 1 onto desk 3's display.
+        windows[0].frame = rect(1200, 0, 100, 100);
+        engine.moved_between_desks(1);
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![
+                Move {
+                    id: 1,
+                    frame: rect(1500, 0, 500, 500)
+                },
+                Move {
+                    id: 2,
+                    frame: rect(1000, 0, 500, 500)
+                },
+            ]
+        );
+        assert!(engine.reassigned.is_empty());
+        assert_eq!(engine.desks.members[&1], "3");
+    }
+
+    #[test]
+    fn a_display_tree_window_dropped_on_a_desk_display_joins_the_desk_shown_there() {
+        let (screens, mut windows, mut engine) = third_display();
+        let config = no_gaps();
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        // Dragged from C onto A, which shows desk 1.
+        windows[0].frame = rect(300, 50, 400, 300);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![Move {
+                id: 1,
+                frame: rect(0, 0, 1000, 500)
+            }]
+        );
+        assert_eq!(engine.reassigned.get(&1).map(String::as_str), Some("1"));
+        assert_eq!(engine.desks.members[&1], "1");
+    }
+
+    #[test]
+    fn windows_moved_to_another_desk_together_keep_their_layout_order() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 900, 500), true)];
+        let config = no_gaps();
+        let mut engine = Engine {
+            desks: desks(
+                &[(1, "4"), (2, "4"), (3, "5")],
+                &[("4", "A"), ("5", "A")],
+                &[("A", "4")],
+            ),
+            ..Engine::default()
+        };
+        // Window 2 opens first, so desk 4 reads 2 then 1.
+        let mut windows = vec![window(2, "Editor", rect(0, 0, 100, 100))];
+        engine.step(&screens, &windows, &config);
+        windows.push(window(1, "Editor", rect(0, 0, 100, 100)));
+        windows.push(window(3, "Mail", rect(0, 0, 100, 100)));
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert_eq!(engine.trees["4"].windows(), [2, 1]);
+        // Both move to desk 5, which is then shown.
+        engine.desks.members.insert(1, "5".into());
+        engine.desks.members.insert(2, "5".into());
+        engine.desks.selected.insert("A".into(), "5".into());
+        engine.step(&screens, &windows, &config);
+        assert_eq!(engine.trees["5"].windows(), [3, 2, 1]);
+    }
+
+    #[test]
+    fn a_refused_tile_is_not_asked_for_again_once_its_desk_is_hidden() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let mut windows = vec![
+            window(1, "Edge", rect(0, 0, 100, 100)),
+            window(2, "Mail", rect(0, 0, 100, 100)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine {
+            desks: desks(
+                &[(1, "1"), (2, "2")],
+                &[("1", "A"), ("2", "A")],
+                &[("A", "1")],
+            ),
+            ..Engine::default()
+        };
+        // Edge keeps a larger minimum width and comes to rest short of its tile.
+        engine.step(&screens, &windows, &config);
+        windows[0].frame = rect(0, 0, 1200, 500);
+        engine.step(&screens, &windows, &config);
+        // Desk 2 is shown while Edge still has retries left.
+        engine.desks.selected.insert("A".into(), "2".into());
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![Move {
+                id: 2,
+                frame: rect(0, 0, 1000, 500)
+            }]
+        );
+    }
+
+    #[test]
+    fn a_tile_clamped_while_crossing_displays_is_applied_again() {
+        /// Shrinks nothing but keeps the first frame it is given too large,
+        /// as macOS can when a window lands on a display with another scale.
+        struct Oversize {
+            windows: Vec<Observed>,
+            writes: Arc<Mutex<usize>>,
+        }
+        impl Desktop for Oversize {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                Ok(self.windows.clone())
+            }
+            fn apply(&mut self, moves: &[Move]) {
+                let mut writes = self.writes.lock().unwrap();
+                for m in moves {
+                    *writes += 1;
+                    let mut frame = m.frame;
+                    if *writes == 1 {
+                        frame.width += 34;
+                        frame.height += 20;
+                    }
+                    settle(&mut self.windows, &[Move { id: m.id, frame }]);
+                }
+            }
+        }
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let writes = Arc::new(Mutex::new(0));
+        let mut tiler = Tiler::new(Box::new(Oversize {
+            windows: vec![window(1, "TextEdit", rect(5, 5, 50, 50))],
+            writes: writes.clone(),
+        }));
+        let config = no_gaps();
+        for _ in 0..4 {
+            tiler
+                .run(Command::Tick { active: true }, &screens, &config)
+                .unwrap();
+        }
+        assert_eq!(*writes.lock().unwrap(), 2);
+        assert_eq!(
+            tiler.desktop.windows().unwrap()[0].frame,
+            rect(0, 0, 1000, 500)
+        );
+    }
+
+    #[test]
+    fn window_actions_stay_within_the_focused_window_s_desk() {
+        use actions::Action;
+        struct Desk {
+            windows: Arc<Mutex<Vec<Observed>>>,
+            focused: Arc<Mutex<WindowId>>,
+            closed: Arc<Mutex<Vec<WindowId>>>,
+        }
+        impl Desktop for Desk {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                Ok(self.windows.lock().unwrap().clone())
+            }
+            fn apply(&mut self, moves: &[Move]) {
+                settle(&mut self.windows.lock().unwrap(), moves);
+            }
+            fn focused(&self) -> Result<WindowId, String> {
+                Ok(*self.focused.lock().unwrap())
+            }
+            fn focus(&self, id: WindowId) -> Result<(), String> {
+                *self.focused.lock().unwrap() = id;
+                Ok(())
+            }
+            fn live_frame(&self, id: WindowId) -> Result<Rect, String> {
+                self.windows
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|w| w.id == id)
+                    .map(|w| w.frame)
+                    .ok_or("Frame unavailable.".into())
+            }
+            fn close(&self, id: WindowId) -> Result<(), String> {
+                self.closed.lock().unwrap().push(id);
+                Ok(())
+            }
+        }
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let windows = Arc::new(Mutex::new(vec![
+            window(1, "Editor", rect(10, 10, 100, 100)),
+            window(2, "Editor", rect(20, 20, 100, 100)),
+            window(3, "Mail", rect(30, 30, 100, 100)),
+        ]));
+        let focused = Arc::new(Mutex::new(2));
+        let closed = Arc::new(Mutex::new(Vec::new()));
+        let mut tiler = Tiler::new(Box::new(Desk {
+            windows: windows.clone(),
+            focused: focused.clone(),
+            closed: closed.clone(),
+        }));
+        tiler.engine.desks = desks(
+            &[(1, "1"), (2, "1"), (3, "2")],
+            &[("1", "A"), ("2", "A")],
+            &[("A", "1")],
+        );
+        let config = no_gaps();
+        tiler
+            .run(Command::Tick { active: true }, &screens, &config)
+            .unwrap();
+        // Desk 2's window sits on the same display but is not a neighbour.
+        tiler.action(Action::Next, &screens, &config).unwrap();
+        assert_eq!(*focused.lock().unwrap(), 1);
+        tiler.action(Action::Next, &screens, &config).unwrap();
+        assert_eq!(*focused.lock().unwrap(), 2);
+        tiler
+            .action(Action::CloseOthers, &screens, &config)
+            .unwrap();
+        assert_eq!(*closed.lock().unwrap(), vec![1]);
+        // A window of the desk not shown is not tiled, so it has no layout.
+        *focused.lock().unwrap() = 3;
+        assert!(tiler.action(Action::Balance, &screens, &config).is_err());
+        assert_eq!(windows.lock().unwrap()[2].frame, rect(30, 30, 100, 100));
+    }
+
     #[test]
     fn screens_parse_from_the_manager_observation() {
         let parsed = screens(&serde_json::json!([{
