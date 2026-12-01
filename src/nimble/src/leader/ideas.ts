@@ -14,7 +14,7 @@ export interface Idea {
 }
 
 export const IDEAS: Idea[] = [
-  { name: "workspaces", title: "Workspaces", text: "One key per workspace. Shift and the same key rearranges its windows.", icon: "launch" },
+  { name: "workspaces", title: "Benches", text: "One key per bench. Shift and the same key rearranges its windows.", icon: "launch" },
   { name: "projects", title: "Projects", text: "A menu per project: open its folder and editor, and start its dev server.", icon: "folder" },
   { name: "links", title: "Links", text: "Bookmarks and raycast:// deep links you reach for every day.", icon: "url" },
 ];

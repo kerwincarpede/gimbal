@@ -1,5 +1,6 @@
-//! Serialises profile activations and layout restores, reporting only what was observed.
+//! Serialises bench runs and layout restores, reporting only what was observed.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -7,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::runtime::{
     action::{Action, AppId, CommandSpec, Platform, PlatformTargets, Target},
-    executor::{Launcher, RunOutcome, SystemLauncher, run},
+    executor::{Launcher, RunOutcome, SystemLauncher, run, run_background},
 };
 
 use super::{
@@ -15,7 +16,8 @@ use super::{
     apps,
     layout::{
         Display, LayoutOutcome, Placement, PlacementResult, WAYLAND_GUIDANCE, WindowAccess,
-        restore_on, select, summarize_placements,
+        inspect_existing_on, restore_on_with_focus, select, summarize_placements,
+        unsupported_desk_note,
     },
     profiles::Profile,
 };
@@ -25,6 +27,7 @@ use super::{
 #[serde(rename_all = "camelCase")]
 pub(super) enum ActivationMode {
     Activate,
+    Switch,
     Restore,
 }
 
@@ -32,7 +35,7 @@ pub(super) enum ActivationMode {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Activation {
-    id: u32,
+    pub(super) id: u32,
     profile_name: String,
     mode: ActivationMode,
     state: ActivationState,
@@ -70,6 +73,7 @@ pub(super) enum ItemResult {
     Cancelled,
     HandedOff,
     Reused,
+    Skipped,
     AlreadyRequested,
     Completed,
     Unavailable,
@@ -80,7 +84,7 @@ impl Activation {
     /// A short account of what did not fully succeed, or `None` when every
     /// item ran and any layout was restored. A leader-started activation
     /// shows it in the overlay, so a partial result is never reported as
-    /// success just because nobody was watching the workspace page.
+    /// success just because nobody was watching the benches page.
     pub(super) fn shortfall(&self) -> Option<String> {
         let mut parts = Vec::new();
         let total = self.items.len();
@@ -101,13 +105,14 @@ impl Activation {
             .filter(|item| item.result == ItemResult::Unavailable)
             .collect();
         match self.mode {
-            // An activation marks an item unavailable when it has no
+            // Activate and Switch mark an item unavailable when it has no
             // target on this platform.
-            ActivationMode::Activate if !unavailable.is_empty() => parts.push(format!(
-                "{} {} unavailable on this platform.",
-                of_items(unavailable.len(), total),
-                is_are(unavailable.len())
-            )),
+            ActivationMode::Activate | ActivationMode::Switch if !unavailable.is_empty() => parts
+                .push(format!(
+                    "{} {} unavailable on this platform.",
+                    of_items(unavailable.len(), total),
+                    is_are(unavailable.len())
+                )),
             // A restore marks an item unavailable when none of its windows
             // could be placed; each placement says why.
             ActivationMode::Restore => {
@@ -125,7 +130,20 @@ impl Activation {
                     });
                 }
             }
-            ActivationMode::Activate => {}
+            ActivationMode::Activate | ActivationMode::Switch => {}
+        }
+        if self.mode == ActivationMode::Switch {
+            for item in &self.items {
+                let mut seen = Vec::new();
+                for placement in &item.placements {
+                    if let PlacementResult::Skipped { message } = placement
+                        && !seen.contains(&message.as_str())
+                    {
+                        seen.push(message.as_str());
+                        parts.push(format!("{}: {message}", item.label));
+                    }
+                }
+            }
         }
         if self.state == ActivationState::Cancelled {
             let skipped = self
@@ -153,6 +171,7 @@ impl Activation {
         }
         let verb = match self.mode {
             ActivationMode::Activate => "activated",
+            ActivationMode::Switch => "switched to",
             ActivationMode::Restore => "restored",
         };
         (!parts.is_empty()).then(|| {
@@ -183,6 +202,7 @@ impl Activation {
                     item.result,
                     ItemResult::HandedOff
                         | ItemResult::Reused
+                        | ItemResult::Skipped
                         | ItemResult::AlreadyRequested
                         | ItemResult::Completed
                 )
@@ -242,54 +262,131 @@ fn sentence(text: &str) -> String {
 }
 
 #[derive(Default)]
-pub(super) struct Activations(Mutex<Option<Activation>>);
+struct SessionState {
+    active: Option<Activation>,
+    generation: u64,
+    current_bench: Option<String>,
+    previous_bench: Option<String>,
+}
+
+#[derive(Default)]
+pub(super) struct Activations(Mutex<SessionState>);
 
 impl Activations {
-    fn update<T>(&self, f: impl FnOnce(&mut Option<Activation>) -> T) -> T {
+    fn update<T>(&self, f: impl FnOnce(&mut SessionState) -> T) -> T {
         f(&mut self.0.lock().unwrap_or_else(|error| error.into_inner()))
     }
 
     pub(super) fn current(&self) -> Option<Activation> {
-        self.update(|active| active.clone())
+        self.update(|state| state.active.clone())
     }
 
+    pub(super) fn current_bench(&self) -> Option<String> {
+        self.update(|state| state.current_bench.clone())
+    }
+
+    pub(super) fn previous_bench(&self) -> Option<String> {
+        self.update(|state| state.previous_bench.clone())
+    }
+
+    pub(super) fn is_current_run(&self, run_id: u32, generation: u64) -> bool {
+        self.update(|state| {
+            state.generation == generation && state.active.as_ref().is_some_and(|p| p.id == run_id)
+        })
+    }
+
+    #[cfg(test)]
     pub(super) fn start(&self, profile: &Profile) -> Result<Activation, String> {
+        self.start_activate_run(profile).map(|(run, _)| run)
+    }
+
+    pub(super) fn start_activate_run(
+        &self,
+        profile: &Profile,
+    ) -> Result<(Activation, u64), String> {
         if profile.items.is_empty() {
-            return Err("Add an item before activating this profile.".into());
+            return Err("Add an item before activating this bench.".into());
         }
-        self.reserve(
+        self.reserve_run(
+            &profile.id,
             profile.name.clone(),
             ActivationMode::Activate,
             &profile.items,
+            false,
+        )
+    }
+
+    pub(super) fn start_switch_run(&self, profile: &Profile) -> Result<(Activation, u64), String> {
+        if profile.items.is_empty() {
+            return Err("Add an item before switching to this bench.".into());
+        }
+        self.reserve_run(
+            &profile.id,
+            profile.name.clone(),
+            ActivationMode::Switch,
+            &profile.items,
+            true,
         )
     }
 
     /// Reserves a layout restore that reports only the given items.
+    #[cfg(test)]
     pub(super) fn start_restore(
         &self,
         profile: &Profile,
         items: &[Action],
     ) -> Result<Activation, String> {
-        self.reserve(profile.name.clone(), ActivationMode::Restore, items)
+        self.start_restore_run(profile, items).map(|(run, _)| run)
     }
 
-    fn reserve(
+    pub(super) fn start_restore_run(
         &self,
+        profile: &Profile,
+        items: &[Action],
+    ) -> Result<(Activation, u64), String> {
+        self.reserve_run(
+            &profile.id,
+            profile.name.clone(),
+            ActivationMode::Restore,
+            items,
+            false,
+        )
+    }
+
+    fn record_bench(state: &mut SessionState, profile_id: &str) {
+        if state.current_bench.as_deref() != Some(profile_id)
+            && let Some(prev) = state.current_bench.replace(profile_id.to_owned())
+        {
+            state.previous_bench = Some(prev);
+        }
+    }
+
+    fn reserve_run(
+        &self,
+        profile_id: &str,
         profile_name: String,
         mode: ActivationMode,
         items: &[Action],
-    ) -> Result<Activation, String> {
-        self.update(|active| {
-            if active.as_ref().is_some_and(|plan| {
-                matches!(
+        supersede_switch: bool,
+    ) -> Result<(Activation, u64), String> {
+        self.update(|state| {
+            if let Some(plan) = state.active.as_ref()
+                && matches!(
                     plan.state,
                     ActivationState::Running | ActivationState::Cancelling
                 )
-            }) {
-                return Err("A workspace profile is already activating.".into());
+                && !(supersede_switch && plan.mode == ActivationMode::Switch)
+            {
+                return Err("A bench is already activating.".into());
             }
+            state.generation = state.generation.wrapping_add(1);
+            let generation = state.generation;
+            Self::record_bench(state, profile_id);
             let next = Activation {
-                id: active.as_ref().map_or(1, |plan| plan.id.wrapping_add(1)),
+                id: state
+                    .active
+                    .as_ref()
+                    .map_or(1, |plan| plan.id.wrapping_add(1)),
                 profile_name,
                 mode,
                 state: ActivationState::Running,
@@ -304,73 +401,130 @@ impl Activations {
                     .collect(),
                 layout: None,
             };
-            *active = Some(next.clone());
-            Ok(next)
+            state.active = Some(next.clone());
+            Ok((next, generation))
         })
     }
 
     pub(super) fn cancel(&self, id: u32) -> Option<Activation> {
-        self.update(|active| {
-            if let Some(plan) = active.as_mut()
+        self.update(|state| {
+            if let Some(plan) = state.active.as_mut()
                 && plan.id == id
                 && plan.state == ActivationState::Running
             {
                 plan.state = ActivationState::Cancelling;
             }
-            active.clone()
+            state.active.clone()
         })
     }
 
-    pub(super) fn cancelling(&self) -> bool {
-        self.update(|active| {
-            active
-                .as_ref()
-                .is_some_and(|plan| plan.state == ActivationState::Cancelling)
+    pub(super) fn cancelling_run(&self, run_id: u32, generation: u64) -> bool {
+        self.update(|state| {
+            state.generation == generation
+                && state.active.as_ref().is_some_and(|plan| {
+                    plan.id == run_id && plan.state == ActivationState::Cancelling
+                })
         })
     }
 
     #[cfg(test)]
     fn execute(&self, profile: Profile, mut run_item: impl FnMut(&Action) -> ItemResult) {
-        self.execute_with_layout(
+        let (run_id, generation) = self.update(|state| {
+            let id = state.active.as_ref().map_or(1, |plan| plan.id);
+            (id, state.generation)
+        });
+        let _ = self.execute_run_with_layout(
+            run_id,
+            generation,
             &profile.items,
             |action| (run_item(action), Vec::new()),
             |_, _| None,
         );
     }
 
+    #[cfg(test)]
     pub(super) fn execute_with_layout(
         &self,
         items: &[Action],
-        mut run_item: impl FnMut(&Action) -> (ItemResult, Vec<PlacementResult>),
+        run_item: impl FnMut(&Action) -> (ItemResult, Vec<PlacementResult>),
         finish_layout: impl FnOnce(bool, &[PlacementResult]) -> Option<LayoutOutcome>,
     ) {
+        let (run_id, generation) = self.update(|state| {
+            let id = state.active.as_ref().map_or(1, |plan| plan.id);
+            (id, state.generation)
+        });
+        let _ = self.execute_run_with_layout(run_id, generation, items, run_item, finish_layout);
+    }
+
+    /// Executes `items` only while `(run_id, generation)` remains the active
+    /// run. Returns `None` without modifying shared state if superseded.
+    pub(super) fn execute_run_with_layout(
+        &self,
+        run_id: u32,
+        generation: u64,
+        items: &[Action],
+        mut run_item: impl FnMut(&Action) -> (ItemResult, Vec<PlacementResult>),
+        finish_layout: impl FnOnce(bool, &[PlacementResult]) -> Option<LayoutOutcome>,
+    ) -> Option<Activation> {
         let mut collected = Vec::new();
         for (index, action) in items.iter().enumerate() {
-            let go = self.update(|active| {
-                let plan = active
-                    .as_mut()
-                    .expect("activation reserved before execution");
+            let step = self.update(|state| {
+                if state.generation != generation {
+                    return Step::Superseded;
+                }
+                let Some(plan) = state.active.as_mut() else {
+                    return Step::Superseded;
+                };
+                if plan.id != run_id {
+                    return Step::Superseded;
+                }
                 if plan.state == ActivationState::Cancelling {
-                    return false;
+                    return Step::Cancelled;
                 }
                 plan.items[index].result = ItemResult::Running;
-                true
+                Step::Go
             });
-            if !go {
-                break;
+            match step {
+                Step::Superseded => return None,
+                Step::Cancelled => break,
+                Step::Go => {}
             }
             let (result, placements) = run_item(action);
             collected.extend(placements.iter().cloned());
-            self.update(|active| {
-                let item = &mut active.as_mut().expect("activation remains reserved").items[index];
-                item.result = result;
-                item.placements = placements;
+            let still_current = self.update(|state| {
+                if state.generation != generation {
+                    return false;
+                }
+                let Some(plan) = state.active.as_mut() else {
+                    return false;
+                };
+                if plan.id != run_id {
+                    return false;
+                }
+                plan.items[index].result = result;
+                plan.items[index].placements = placements;
+                true
             });
+            if !still_current {
+                return None;
+            }
         }
-        let cancelled = self.cancelling();
+        let cancelled = self.update(|state| {
+            if state.generation != generation {
+                return None;
+            }
+            state
+                .active
+                .as_ref()
+                .filter(|plan| plan.id == run_id)
+                .map(|plan| plan.state == ActivationState::Cancelling)
+        })?;
         let layout = finish_layout(cancelled, &collected);
-        self.update(|active| {
-            let plan = active.as_mut().expect("activation remains reserved");
+        self.update(|state| {
+            if state.generation != generation {
+                return None;
+            }
+            let plan = state.active.as_mut().filter(|plan| plan.id == run_id)?;
             plan.layout = layout;
             plan.state = if plan.state == ActivationState::Cancelling {
                 ActivationState::Cancelled
@@ -383,8 +537,15 @@ impl Activations {
                     plan.state = ActivationState::Cancelled;
                 }
             }
-        });
+            Some(plan.clone())
+        })
     }
+}
+
+enum Step {
+    Go,
+    Cancelled,
+    Superseded,
 }
 
 pub(super) fn execute_action(
@@ -395,28 +556,86 @@ pub(super) fn execute_action(
     before_launch: impl FnOnce() -> Result<(), String>,
     requested_apps: &mut Vec<AppId>,
 ) -> ItemResult {
+    execute_item(
+        action,
+        platform,
+        launcher,
+        is_running,
+        before_launch,
+        requested_apps,
+        false,
+        None,
+    )
+}
+
+pub(super) fn execute_switch_action(
+    action: &Action,
+    platform: Platform,
+    launcher: &dyn Launcher,
+    is_running: impl FnOnce(&AppId) -> bool,
+    before_launch: impl FnOnce() -> Result<(), String>,
+    requested_apps: &mut Vec<AppId>,
+    rerun_ids: &[String],
+) -> ItemResult {
+    execute_item(
+        action,
+        platform,
+        launcher,
+        is_running,
+        before_launch,
+        requested_apps,
+        true,
+        Some(rerun_ids),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_item(
+    action: &Action,
+    platform: Platform,
+    launcher: &dyn Launcher,
+    is_running: impl FnOnce(&AppId) -> bool,
+    before_launch: impl FnOnce() -> Result<(), String>,
+    requested_apps: &mut Vec<AppId>,
+    background_launch: bool,
+    rerun_ids: Option<&[String]>,
+) -> ItemResult {
     let target = action.targets.for_platform(platform);
-    if let Target::App { app } = target {
-        if is_running(app) {
-            return ItemResult::Reused;
-        }
-        if requested_apps.iter().any(|id| apps::same_identity(id, app)) {
-            return ItemResult::AlreadyRequested;
-        }
-    }
     match target {
         Target::Unavailable => return ItemResult::Unavailable,
-        Target::Folder { path } if !Path::new(path).is_dir() => {
-            return ItemResult::Failed {
-                reason: "The folder could not be found or opened.".into(),
-            };
+        Target::App { app } => {
+            if is_running(app) {
+                return ItemResult::Reused;
+            }
+            if requested_apps.iter().any(|id| apps::same_identity(id, app)) {
+                return ItemResult::AlreadyRequested;
+            }
         }
-        _ => {}
+        Target::Folder { path } => {
+            if rerun_ids.is_some_and(|ids| !ids.iter().any(|id| id == &action.id)) {
+                return ItemResult::Skipped;
+            }
+            if !Path::new(path).is_dir() {
+                return ItemResult::Failed {
+                    reason: "The folder could not be found or opened.".into(),
+                };
+            }
+        }
+        Target::Url { .. } | Target::Urls { .. } | Target::Command { .. } => {
+            if rerun_ids.is_some_and(|ids| !ids.iter().any(|id| id == &action.id)) {
+                return ItemResult::Skipped;
+            }
+        }
     }
     if let Err(reason) = before_launch() {
         return ItemResult::Failed { reason };
     }
-    match run(action, platform, launcher) {
+    let outcome = if background_launch {
+        run_background(action, platform, launcher)
+    } else {
+        run(action, platform, launcher)
+    };
+    match outcome {
         Ok(RunOutcome::HandedOff) => {
             if let Target::App { app } = target {
                 requested_apps.push(app.clone());
@@ -623,15 +842,74 @@ pub(super) fn restore_item_placements<D: WindowAccess>(
     }
     match (item.targets.for_platform(platform), item_result) {
         (Target::App { app }, ItemResult::Reused) => {
-            restore_on(desktop, displays, app, &matching, false, check)
+            restore_on_with_focus(desktop, displays, app, &matching, false, check).0
         }
         (Target::App { app }, ItemResult::HandedOff | ItemResult::AlreadyRequested) => {
-            restore_on(desktop, displays, app, &matching, waiting, check)
+            restore_on_with_focus(desktop, displays, app, &matching, waiting, check).0
         }
         _ => matching
             .iter()
             .map(|_| PlacementResult::skipped("Skipped because the application did not start."))
             .collect(),
+    }
+}
+
+/// Inspects existing apps' open windows without moving them and places only
+/// newly launched windows during a warm bench switch. Returns the placement
+/// results and an optional `(app, window)` candidate to focus once the switch
+/// completes without being superseded.
+pub(super) fn switch_item_placements<D: WindowAccess>(
+    plan: &LayoutPlan<'_, D>,
+    item: &Action,
+    platform: Platform,
+    item_result: &ItemResult,
+    waiting: bool,
+    check: impl Fn() -> Result<(), String>,
+) -> (Vec<PlacementResult>, Option<(AppId, D::Handle)>) {
+    let LayoutPlan::Selected {
+        desktop,
+        displays,
+        placements,
+        ..
+    } = plan
+    else {
+        return (Vec::new(), None);
+    };
+    let Target::App { app } = item.targets.for_platform(platform) else {
+        return (Vec::new(), None);
+    };
+    let matching: Vec<&Placement> = placements
+        .iter()
+        .filter(|placement| placement.item_id == item.id)
+        .collect();
+    if matching.is_empty() {
+        let handle = (*item_result == ItemResult::Reused)
+            .then(|| {
+                desktop
+                    .windows(app)
+                    .ok()
+                    .and_then(|mut list| (!list.is_empty()).then(|| list.swap_remove(0).handle))
+            })
+            .flatten();
+        return (Vec::new(), handle.map(|h| (app.clone(), h)));
+    }
+    match item_result {
+        ItemResult::Reused => {
+            let (results, focus) = inspect_existing_on(desktop, app, &matching, check);
+            (results, focus.map(|h| (app.clone(), h)))
+        }
+        ItemResult::HandedOff | ItemResult::AlreadyRequested => {
+            let (results, focus) =
+                restore_on_with_focus(desktop, displays, app, &matching, waiting, check);
+            (results, focus.map(|h| (app.clone(), h)))
+        }
+        _ => (
+            matching
+                .iter()
+                .map(|_| PlacementResult::skipped("Skipped because the application did not start."))
+                .collect(),
+            None,
+        ),
     }
 }
 
@@ -676,9 +954,10 @@ pub(super) fn finalize_layout<D>(
     collected: &[PlacementResult],
     cancelled: bool,
     mode: ActivationMode,
+    landing_desk: Option<&str>,
     before_launch: impl FnOnce() -> Result<(), String>,
 ) -> Option<LayoutOutcome> {
-    match plan {
+    let base = match plan {
         LayoutPlan::None => None,
         LayoutPlan::Unavailable(reason) => Some(LayoutOutcome::Unavailable {
             message: reason.clone(),
@@ -700,7 +979,7 @@ pub(super) fn finalize_layout<D>(
             has_linux_layouts: true,
         } => Some(LayoutOutcome::Unavailable {
             message: match mode {
-                ActivationMode::Activate => {
+                ActivationMode::Activate | ActivationMode::Switch => {
                     format!("Applications were opened without placing windows. {WAYLAND_GUIDANCE}")
                 }
                 ActivationMode::Restore => WAYLAND_GUIDANCE.into(),
@@ -719,7 +998,50 @@ pub(super) fn finalize_layout<D>(
                 None => None,
             }
         }
+    };
+    if cancelled {
+        return base;
     }
+    let mut notes = Vec::new();
+    if let LayoutPlan::Selected { placements, .. } = plan {
+        let mut seen = BTreeSet::new();
+        for placement in *placements {
+            if let Some(desk) = placement
+                .desk
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                && seen.insert(desk.to_owned())
+                && let Some(note) = unsupported_desk_note(Some(desk))
+            {
+                notes.push(note);
+            }
+        }
+    }
+    if let Some(desk) = landing_desk.map(str::trim).filter(|name| !name.is_empty()) {
+        notes.push(format!(
+            "Landing workspace '{desk}' is not supported on this platform."
+        ));
+    }
+    if notes.is_empty() {
+        return base;
+    }
+    let suffix = notes.join(" ");
+    Some(match base {
+        None => LayoutOutcome::Partial { message: suffix },
+        Some(LayoutOutcome::Restored { message }) => LayoutOutcome::Partial {
+            message: format!("{message} {suffix}"),
+        },
+        Some(LayoutOutcome::Partial { message }) => LayoutOutcome::Partial {
+            message: format!("{message} {suffix}"),
+        },
+        Some(LayoutOutcome::Unavailable { message }) => LayoutOutcome::Unavailable {
+            message: format!("{message} {suffix}"),
+        },
+        Some(LayoutOutcome::Failed { message }) => LayoutOutcome::Failed {
+            message: format!("{message} {suffix}"),
+        },
+    })
 }
 
 #[cfg(test)]
@@ -792,6 +1114,8 @@ mod tests {
             wayland_command: None,
             color: None,
             glyph: None,
+            landing_desk: None,
+            rerun_on_switch: Vec::new(),
             items: vec![
                 action("Browser", app("org.example.Browser")),
                 action("Editor", app("org.example.Editor.desktop")),
@@ -1229,6 +1553,7 @@ mod tests {
                     width: 50,
                     height: 100,
                 },
+                desk: None,
             }],
         });
 
@@ -1272,9 +1597,14 @@ mod tests {
             &items,
             |item| restore_existing_item(&plan, item, Platform::Linux, || Ok(())),
             |cancelled, collected| {
-                finalize_layout(&plan, collected, cancelled, ActivationMode::Restore, || {
-                    Ok(())
-                })
+                finalize_layout(
+                    &plan,
+                    collected,
+                    cancelled,
+                    ActivationMode::Restore,
+                    None,
+                    || Ok(()),
+                )
             },
         );
         let done = activations.current().unwrap();
@@ -1302,7 +1632,9 @@ mod tests {
         assert!(denied_placements.is_empty());
         assert_eq!(restore_items(&laid_out, Platform::Linux, &denied).len(), 1);
         assert_eq!(
-            finalize_layout(&denied, &[], false, ActivationMode::Activate, || Ok(()),),
+            finalize_layout(&denied, &[], false, ActivationMode::Activate, None, || Ok(
+                ()
+            ),),
             Some(LayoutOutcome::Unavailable {
                 message: "Permission denied.".into()
             })
@@ -1330,6 +1662,7 @@ mod tests {
                 &[],
                 false,
                 ActivationMode::Restore,
+                None,
                 || Ok(()),
             ),
             Some(LayoutOutcome::Unavailable { message }) if message.contains("no window placements")
@@ -1345,6 +1678,7 @@ mod tests {
                 &[],
                 false,
                 ActivationMode::Activate,
+                None,
                 || Ok(()),
             ),
             Some(LayoutOutcome::Unavailable { message }) if message.contains("without placing windows")
@@ -1364,6 +1698,7 @@ mod tests {
                 width: 100,
                 height: 100,
             },
+            desk: None,
         };
         let mut profile = profile();
         profile.layouts = vec![
@@ -1424,9 +1759,14 @@ mod tests {
             &items,
             |item| restore_existing_item(&plan, item, Platform::Linux, || Ok(())),
             |cancelled, collected| {
-                finalize_layout(&plan, collected, cancelled, ActivationMode::Restore, || {
-                    Ok(())
-                })
+                finalize_layout(
+                    &plan,
+                    collected,
+                    cancelled,
+                    ActivationMode::Restore,
+                    None,
+                    || Ok(()),
+                )
             },
         );
         let done = activations.current().unwrap();
@@ -1504,6 +1844,7 @@ mod tests {
                 width: 100,
                 height: 100,
             },
+            desk: None,
         }];
         let plan = |ready_on| LayoutPlan::Selected {
             desktop: StartingDesktop {
@@ -1590,7 +1931,7 @@ mod tests {
             has_linux_layouts: true,
         };
         let launched = Cell::new(false);
-        let outcome = finalize_layout(&plan, &[], true, ActivationMode::Activate, || {
+        let outcome = finalize_layout(&plan, &[], true, ActivationMode::Activate, None, || {
             launched.set(true);
             Ok(())
         });
@@ -1635,5 +1976,234 @@ mod tests {
             run_wayland_command(&ok_cmd, || Err("Folder switched.".into())),
             LayoutOutcome::Failed { message } if message == "Folder switched."
         ));
+    }
+
+    #[test]
+    fn switch_tracks_history_supersedes_switches_preserves_windows_and_reruns_opted_in() {
+        let activations = Activations::default();
+        let launcher = FakeLauncher::default();
+        let mut bench_a = profile();
+        bench_a.id = "a".into();
+        bench_a.name = "Bench A".into();
+        let mut bench_b = profile();
+        bench_b.id = "b".into();
+        bench_b.name = "Bench B".into();
+        let mut bench_c = profile();
+        bench_c.id = "c".into();
+        bench_c.name = "Bench C".into();
+
+        // Launch run cannot be superseded by Switch, and records current_bench.
+        let (launch_run, launch_gen) = activations.start_activate_run(&bench_a).unwrap();
+        assert!(activations.is_current_run(launch_run.id, launch_gen));
+        assert!(activations.start_switch_run(&bench_b).is_err());
+        assert_eq!(activations.current_bench().as_deref(), Some("a"));
+        assert_eq!(activations.previous_bench(), None);
+        activations.execute_run_with_layout(
+            launch_run.id,
+            launch_gen,
+            &bench_a.items,
+            |_| (ItemResult::HandedOff, Vec::new()),
+            |_, _| None,
+        );
+
+        // Switching to Bench B updates history; a second switch to Bench C supersedes B.
+        let (switch_b, gen_b) = activations.start_switch_run(&bench_b).unwrap();
+        assert_eq!(activations.current_bench().as_deref(), Some("b"));
+        assert_eq!(activations.previous_bench().as_deref(), Some("a"));
+        let (switch_c, gen_c) = activations.start_switch_run(&bench_c).unwrap();
+        assert!(!activations.is_current_run(switch_b.id, gen_b));
+        assert!(activations.is_current_run(switch_c.id, gen_c));
+        assert_eq!(activations.current_bench().as_deref(), Some("c"));
+        assert_eq!(activations.previous_bench().as_deref(), Some("b"));
+        // Superseded switch exits cleanly without overwriting state.
+        assert!(
+            activations
+                .execute_run_with_layout(
+                    switch_b.id,
+                    gen_b,
+                    &bench_b.items,
+                    |_| (ItemResult::HandedOff, Vec::new()),
+                    |_, _| None,
+                )
+                .is_none()
+        );
+
+        // Non-app items skip during warm switch unless listed in rerun_on_switch.
+        let docs = action(
+            "Docs",
+            Target::Url {
+                url: "https://example.com".into(),
+            },
+        );
+        let opted = Action {
+            id: "notes".into(),
+            label: "Notes".into(),
+            targets: PlatformTargets {
+                linux: Target::Url {
+                    url: "https://notes.example".into(),
+                },
+                ..PlatformTargets::default()
+            },
+        };
+        let mut requested = Vec::new();
+        assert_eq!(
+            execute_switch_action(
+                &docs,
+                Platform::Linux,
+                &launcher,
+                |_| false,
+                || Ok(()),
+                &mut requested,
+                &["notes".into()],
+            ),
+            ItemResult::Skipped
+        );
+        assert_eq!(
+            execute_switch_action(
+                &opted,
+                Platform::Linux,
+                &launcher,
+                |_| false,
+                || Ok(()),
+                &mut requested,
+                &["notes".into()],
+            ),
+            ItemResult::HandedOff
+        );
+        assert_eq!(launcher.0.get(), 1);
+
+        // Warm switch preserves already-open app windows without calling desktop.place,
+        // and finalize_layout notes unsupported desk targets.
+        let desktop = FakeDesktop {
+            windows: vec![Window {
+                handle: 77,
+                title: "Main".into(),
+                frame: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 400,
+                    height: 300,
+                },
+            }],
+            placed: RefCell::new(Vec::new()),
+        };
+        let displays = vec![crate::workspace::layout::Display {
+            id: "DP-1".into(),
+            name: "Main".into(),
+            work_area: Rect {
+                x: 0,
+                y: 0,
+                width: 1000,
+                height: 800,
+            },
+            primary: true,
+            #[cfg(target_os = "macos")]
+            app_kit: None,
+        }];
+        let placements = vec![crate::workspace::layout::Placement {
+            id: "p1".into(),
+            item_id: "Editor".into(),
+            title: String::new(),
+            display_id: "DP-1".into(),
+            rect: RelativeRect {
+                x: 0,
+                y: 0,
+                width: 50,
+                height: 100,
+            },
+            desk: Some("dev".into()),
+        }];
+        let plan = LayoutPlan::Selected {
+            desktop,
+            displays,
+            placements: &placements,
+            exact_topology: true,
+        };
+        let editor = action("Editor", app("org.example.Editor"));
+        let (results, focus) = switch_item_placements(
+            &plan,
+            &editor,
+            Platform::Linux,
+            &ItemResult::Reused,
+            false,
+            || Ok(()),
+        );
+        let LayoutPlan::Selected { desktop, .. } = &plan else {
+            unreachable!()
+        };
+        assert!(desktop.placed.borrow().is_empty());
+        assert!(matches!(results[0], PlacementResult::Preserved { .. }));
+        assert_eq!(focus.map(|(_, handle)| handle), Some(77));
+        let finalized = finalize_layout(
+            &plan,
+            &results,
+            false,
+            ActivationMode::Switch,
+            Some("code"),
+            || Ok(()),
+        );
+        assert!(matches!(
+            finalized,
+            Some(LayoutOutcome::Partial { message })
+                if message.contains("Workspace target 'dev' is not supported")
+                    && message.contains("Landing workspace 'code' is not supported")
+        ));
+    }
+
+    #[test]
+    fn superseding_in_flight_switch_skips_remaining_items_and_finish_layout() {
+        let activations = Activations::default();
+        let mut bench_a = profile();
+        bench_a.id = "a".into();
+        bench_a.name = "Bench A".into();
+        bench_a.items = vec![
+            action("First", app("org.example.First")),
+            action("Second", app("org.example.Second")),
+        ];
+        let mut bench_b = profile();
+        bench_b.id = "b".into();
+        bench_b.name = "Bench B".into();
+        bench_b.items = vec![action("Other", app("org.example.Other"))];
+
+        let (switch_a, gen_a) = activations.start_switch_run(&bench_a).unwrap();
+        let mut seen = Vec::new();
+        let finish_called = Cell::new(false);
+        let outcome = activations.execute_run_with_layout(
+            switch_a.id,
+            gen_a,
+            &bench_a.items,
+            |item| {
+                seen.push(item.id.clone());
+                if item.id == "First" {
+                    activations.start_switch_run(&bench_b).unwrap();
+                }
+                (
+                    ItemResult::HandedOff,
+                    vec![PlacementResult::Restored {
+                        message: "late".into(),
+                    }],
+                )
+            },
+            |_, _| {
+                finish_called.set(true);
+                None
+            },
+        );
+        assert!(outcome.is_none());
+        assert_eq!(seen, ["First"]);
+        assert!(
+            !finish_called.get(),
+            "superseded switch must not run finish_layout or focus windows"
+        );
+        let active = activations.current().unwrap();
+        assert_eq!(active.profile_name, "Bench B");
+        assert_eq!(active.mode, ActivationMode::Switch);
+        assert_eq!(active.state, ActivationState::Running);
+        assert_eq!(active.items.len(), 1);
+        assert_eq!(active.items[0].id, "Other");
+        assert_eq!(active.items[0].result, ItemResult::Pending);
+        assert!(active.items[0].placements.is_empty());
+        assert_eq!(activations.current_bench().as_deref(), Some("b"));
+        assert_eq!(activations.previous_bench().as_deref(), Some("a"));
     }
 }

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::runtime::{
-    action::{Action, CommandSpec},
+    action::{Action, CommandSpec, Target},
     config::ConfigStore,
 };
 
@@ -27,16 +27,30 @@ pub struct Profile {
         rename = "waylandCommand"
     )]
     pub wayland_command: Option<CommandSpec>,
-    /// The plate colour, 1 to 6, so the profile is recognisable in lists
+    /// The plate colour, 1 to 6, so the bench is recognisable in lists
     /// and leader menus.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<i64>,
     /// The plate shape, one of [`GLYPHS`], so colour is never the only cue.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glyph: Option<String>,
+    /// Named workspace (`[desks]` in `tiling.toml`) to switch to when this bench finishes.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "landingDesk"
+    )]
+    pub landing_desk: Option<String>,
+    /// Item IDs (folders, websites or commands) to run again on a warm bench switch.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        rename = "rerunOnSwitch"
+    )]
+    pub rerun_on_switch: Vec<String>,
 }
 
-/// The glyph shapes a profile can show. Mirrors `GlyphShape` in
+/// The glyph shapes a bench can show. Mirrors `GlyphShape` in
 /// `src/workspace/api.ts`.
 pub const GLYPHS: &[&str] = &["ring", "square", "tri", "diamond", "bars", "cross"];
 
@@ -65,13 +79,13 @@ impl WorkspaceConfig {
         for profile in &self.profiles {
             let name = profile.name.trim();
             if name.is_empty() {
-                return Err("Enter a profile name.".into());
+                return Err("Enter a bench name.".into());
             }
             if !names.insert(name.to_lowercase()) {
-                return Err(format!("A profile named {name} already exists."));
+                return Err(format!("A bench named {name} already exists."));
             }
             if profile.id.trim().is_empty() || !ids.insert(&profile.id) {
-                return Err("Each profile needs a unique ID.".into());
+                return Err("Each bench needs a unique ID.".into());
             }
         }
         Ok(())
@@ -89,6 +103,40 @@ impl Profile {
             .is_some_and(|glyph| !GLYPHS.contains(&glyph))
         {
             return Err("Choose one of the glyph shapes.".into());
+        }
+        if self
+            .landing_desk
+            .as_deref()
+            .is_some_and(|desk| desk.trim().is_empty())
+        {
+            return Err("Choose a landing workspace, or leave it unset.".into());
+        }
+        let mut rerun = HashSet::new();
+        for id in &self.rerun_on_switch {
+            if !rerun.insert(id) {
+                return Err("List each rerun item at most once.".into());
+            }
+            let Some(item) = self.items.iter().find(|item| &item.id == id) else {
+                return Err("Each rerun item must belong to this bench.".into());
+            };
+            let has_non_app = [
+                &item.targets.windows,
+                &item.targets.macos,
+                &item.targets.linux,
+            ]
+            .into_iter()
+            .any(|target| {
+                matches!(
+                    target,
+                    Target::Folder { .. }
+                        | Target::Url { .. }
+                        | Target::Urls { .. }
+                        | Target::Command { .. }
+                )
+            });
+            if !has_non_app {
+                return Err("Only folders, websites and commands can rerun on switch.".into());
+            }
         }
         let mut ids = HashSet::new();
         for item in &self.items {
@@ -115,10 +163,10 @@ impl WorkspaceConfig {
     }
 }
 
-/// Whether `value` reads as workspace profiles with unique IDs and names.
+/// Whether `value` reads as benches with unique IDs and names.
 pub(super) fn check_namespace(value: &serde_json::Value) -> Result<(), String> {
     serde_json::from_value::<WorkspaceConfig>(value.clone())
-        .map_err(|error| format!("Workspace profiles could not be read. {error}"))?
+        .map_err(|error| format!("Benches could not be read. {error}"))?
         .validate_structure()
 }
 
@@ -131,7 +179,7 @@ pub(super) fn load(store: &ConfigStore) -> Result<WorkspaceSnapshot, String> {
         .cloned()
         .map(serde_json::from_value::<WorkspaceConfig>)
         .transpose()
-        .map_err(|error| format!("Workspace profiles could not be read. {error}"))?
+        .map_err(|error| format!("Benches could not be read. {error}"))?
         .unwrap_or_default();
     // IDs must resolve to a single stored profile and render as stable keys.
     config.validate_structure()?;
@@ -152,9 +200,7 @@ pub(super) fn save(
     based_on: &str,
 ) -> Result<WorkspaceSnapshot, String> {
     if store.folder().to_string_lossy() != folder {
-        return Err(
-            "The configuration folder changed. Reload workspace profiles before saving.".into(),
-        );
+        return Err("The configuration folder changed. Reload benches before saving.".into());
     }
     config.validate_structure()?;
     let profile_errors = config.profile_errors();
@@ -198,6 +244,8 @@ mod tests {
                 wayland_command: None,
                 color: None,
                 glyph: None,
+                landing_desk: None,
+                rerun_on_switch: Vec::new(),
                 items: vec![Action {
                     id: "site".into(),
                     label: "Docs".into(),
@@ -369,5 +417,54 @@ mod tests {
         let loaded = load(&store).unwrap();
         assert!(loaded.config.profiles[0].layouts.is_empty());
         assert!(loaded.config.profiles[0].wayland_command.is_none());
+        assert!(loaded.config.profiles[0].landing_desk.is_none());
+        assert!(loaded.config.profiles[0].rerun_on_switch.is_empty());
+    }
+
+    #[test]
+    fn landing_desk_and_rerun_on_switch_are_validated_and_round_tripped() {
+        let mut bad_desk = config();
+        bad_desk.profiles[0].landing_desk = Some("   ".into());
+        assert!(bad_desk.profiles[0].validate_items().is_err());
+
+        let mut dup_rerun = config();
+        dup_rerun.profiles[0].rerun_on_switch = vec!["site".into(), "site".into()];
+        assert!(dup_rerun.profiles[0].validate_items().is_err());
+
+        let mut unknown_rerun = config();
+        unknown_rerun.profiles[0].rerun_on_switch = vec!["missing".into()];
+        assert!(unknown_rerun.profiles[0].validate_items().is_err());
+
+        let mut app_rerun = config();
+        app_rerun.profiles[0].items.push(Action {
+            id: "editor".into(),
+            label: "Editor".into(),
+            targets: PlatformTargets {
+                linux: Target::App {
+                    app: crate::runtime::action::AppId::DesktopId {
+                        id: "org.example.Editor".into(),
+                    },
+                },
+                ..PlatformTargets::default()
+            },
+        });
+        app_rerun.profiles[0].rerun_on_switch = vec!["editor".into()];
+        assert!(app_rerun.profiles[0].validate_items().is_err());
+
+        let home = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(home.path());
+        let empty = load(&store).unwrap();
+        let mut valid = config();
+        valid.profiles[0].landing_desk = Some("dev".into());
+        valid.profiles[0].rerun_on_switch = vec!["site".into()];
+        let saved = save(&store, valid, empty.folder, &empty.revision).unwrap();
+        assert_eq!(
+            saved.config.profiles[0].landing_desk.as_deref(),
+            Some("dev")
+        );
+        assert_eq!(saved.config.profiles[0].rerun_on_switch, ["site"]);
+        let raw = serde_json::to_value(&saved.config.profiles[0]).unwrap();
+        assert_eq!(raw["landingDesk"], "dev");
+        assert_eq!(raw["rerunOnSwitch"], json!(["site"]));
     }
 }

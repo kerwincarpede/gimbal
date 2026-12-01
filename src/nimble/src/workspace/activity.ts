@@ -15,7 +15,7 @@ export function when(at: number, now = Date.now()): string {
 export function activityText(entry: ActivityEntry): { text: string; tone: "" | "warn" | "info" } {
   if (entry.state === "cancelled") return { text: `Cancelled after ${entry.done} opened`, tone: "warn" };
   if (entry.mode === "restore") return { text: entry.note ?? "Windows rearranged", tone: entry.note ? "warn" : "" };
-  const base = `${entry.done} of ${entry.total} opened`;
+  const base = entry.mode === "switch" ? `Switched · ${entry.done} of ${entry.total} ready` : `${entry.done} of ${entry.total} opened`;
   if (!entry.note) return { text: base, tone: "" };
   return { text: `${base} · ${entry.note}`, tone: entry.done < entry.total ? "warn" : "info" };
 }

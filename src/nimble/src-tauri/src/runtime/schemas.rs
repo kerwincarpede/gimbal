@@ -65,7 +65,7 @@ impl Builder {
 }
 
 fn leaders() -> Value {
-    use crate::leader::model::{HelpMode, Trigger, WorkspaceMode};
+    use crate::leader::model::{BenchRun, HelpMode, Trigger, WorkspaceMode};
     use crate::runtime::action::Action;
     let mut builder = Builder { defs: Map::new() };
     let mut action = builder.part(schemars::schema_for!(Action));
@@ -76,6 +76,7 @@ fn leaders() -> Value {
     let trigger = builder.part(schemars::schema_for!(Trigger));
     let help = builder.part(schemars::schema_for!(HelpMode));
     let mode = builder.part(schemars::schema_for!(WorkspaceMode));
+    let bench_run = builder.part(schemars::schema_for!(BenchRun));
     let chord = "^\\S+( \\S+)*$";
     let text = json!({ "type": "string" });
     let short = |field: &str, description: &str| {
@@ -152,6 +153,17 @@ fn leaders() -> Value {
                                     },
                                     {
                                         "type": "object",
+                                        "required": ["type", "run"],
+                                        "additionalProperties": false,
+                                        "properties": {
+                                            "type": { "const": "bench" },
+                                            "autoLabel": { "type": "boolean" },
+                                            "label": text,
+                                            "run": bench_run
+                                        }
+                                    },
+                                    {
+                                        "type": "object",
                                         "description": "A submenu with nothing in it yet.",
                                         "required": ["type"],
                                         "properties": {
@@ -182,7 +194,7 @@ pub fn schema(name: &str) -> Value {
         "workspaces" => {
             let mut builder = Builder { defs: Map::new() };
             let body = builder.part(crate::workspace::namespace_schema());
-            builder.finish(name, "Nimble workspaces", body)
+            builder.finish(name, "Nimble benches", body)
         }
         "tiling" => {
             let mut builder = Builder { defs: Map::new() };
@@ -191,7 +203,7 @@ pub fn schema(name: &str) -> Value {
             if let Some(fields) = desks.as_object_mut() {
                 fields.insert(
                     "description".into(),
-                    json!("Persistent desks on macOS, in order."),
+                    json!("Persistent workspaces on macOS, in order."),
                 );
             }
             if let Some(properties) = body
@@ -286,6 +298,13 @@ mod tests {
         let leaders = schema("leaders").to_string();
         assert!(leaders.contains("\"targets\""));
         assert!(leaders.contains("bundleId"));
+        assert!(leaders.contains("\"bench\""));
+        assert!(leaders.contains("\"switch\""));
+        assert!(leaders.contains("\"back\""));
+        assert!(leaders.contains("\"reapply\""));
+        assert!(workspaces.to_string().contains("\"landingDesk\""));
+        assert!(workspaces.to_string().contains("\"rerunOnSwitch\""));
+        assert!(workspaces.to_string().contains("\"desk\""));
     }
 
     #[test]

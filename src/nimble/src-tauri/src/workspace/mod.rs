@@ -21,16 +21,34 @@ use crate::runtime::{
 };
 
 use activation::{
-    ActivationMode, Activations, ItemResult, check_restore, execute_action, finalize_layout,
-    plan_layout, restore_existing_item, restore_item_placements, restore_items,
+    ActivationMode, Activations, ItemResult, LayoutPlan, check_restore, execute_action,
+    execute_switch_action, finalize_layout, plan_layout, restore_existing_item,
+    restore_item_placements, restore_items, switch_item_placements,
 };
-use layout::Desktop;
+use layout::{Desktop, WindowAccess};
 use profiles::{Profile, WorkspaceConfig, WorkspaceSnapshot};
 
-const MOVED: &str =
-    "The configuration folder changed. Reload workspace profiles before continuing.";
+const MOVED: &str = "The configuration folder changed. Reload benches before continuing.";
 const CANCELLED: &str = "Activation was cancelled.";
-const REMOVED: &str = "The workspace profile this item opens was removed. Choose another profile for it in the leader menu.";
+const REMOVED: &str =
+    "The bench this item opens was removed. Choose another bench for it in the leader menu.";
+const REMOVED_PREVIOUS: &str = "The previous bench in this session was removed.";
+const REMOVED_CURRENT: &str = "The current bench in this session was removed.";
+
+/// What a saved bench trigger runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SavedMode {
+    Activate,
+    Switch,
+    Restore,
+}
+
+/// What a session-level bench trigger runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BenchAction {
+    Back,
+    Reapply,
+}
 
 /// Announced whenever an activation or layout restore starts or ends, so
 /// the workspace page follows runs started from a leader menu.
@@ -56,6 +74,12 @@ pub enum WorkspaceRequest {
     Displays,
     /// Starts the selected saved profile, if the page still shows the current configuration.
     Activate {
+        profile_id: String,
+        folder: String,
+        based_on: String,
+    },
+    /// Warm-switches to the selected saved bench: opens missing apps and keeps open windows untouched.
+    Switch {
         profile_id: String,
         folder: String,
         based_on: String,
@@ -111,6 +135,14 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
         } => {
             let profile = load_profile(&app, profile_id, folder.clone(), based_on).await?;
             Ok(json!(begin_activate(app, profile, folder, Hooks::none())?))
+        }
+        WorkspaceRequest::Switch {
+            profile_id,
+            folder,
+            based_on,
+        } => {
+            let profile = load_profile(&app, profile_id, folder.clone(), based_on).await?;
+            Ok(json!(begin_switch(app, profile, folder, Hooks::none())?))
         }
         WorkspaceRequest::Restore {
             profile_id,
@@ -168,10 +200,10 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
     }
 }
 
-/// Refuses a profile ID no saved profile could have.
+/// Refuses a bench ID no saved bench could have.
 fn check_profile_id(profile_id: &str) -> Result<(), String> {
     if profile_id.trim().is_empty() || profile_id.len() > activity::MAX_PROFILE_ID {
-        Err("Choose a saved workspace profile.".into())
+        Err("Choose a saved bench.".into())
     } else {
         Ok(())
     }
@@ -200,30 +232,53 @@ fn announce(app: &AppHandle) {
     let _ = app.emit(ACTIVATION_EVENT, ());
 }
 
-/// Ends a run: records it in the profile's activity, then tells the page
-/// and the caller. Runs on the run's worker, so the file write never blocks
-/// the main thread.
-fn finish(app: &AppHandle, profile_id: &str, finished: Box<dyn FnOnce(Option<String>) + Send>) {
-    let ended = ACTIVATIONS.current();
-    if let Some(entry) = ended.as_ref().and_then(|run| run.activity(activity::now())) {
+/// Ends a run: records it in the bench's activity, then tells the page
+/// and the caller. Superseded switches skip shared announcements and activity
+/// overwrite so they do not clobber the newer run.
+fn finish_run(
+    app: &AppHandle,
+    profile_id: &str,
+    ended: Option<activation::Activation>,
+    finished: Box<dyn FnOnce(Option<String>) + Send>,
+) {
+    let Some(ended) = ended else {
+        finished(None);
+        return;
+    };
+    if let Some(entry) = ended.activity(activity::now()) {
         let folder = app.state::<RuntimeState>().data_folder().to_path_buf();
         if let Err(error) = activity::record(&folder, profile_id, entry) {
             eprintln!("Nimble could not record workspace activity: {error}");
         }
     }
     announce(app);
-    finished(ended.and_then(|done| done.shortfall()));
+    finished(ended.shortfall());
+}
+
+fn check_active_folder(
+    app: &AppHandle,
+    folder: &str,
+    run_id: u32,
+    generation: u64,
+) -> Result<(), String> {
+    if !ACTIVATIONS.is_current_run(run_id, generation)
+        || ACTIVATIONS.cancelling_run(run_id, generation)
+    {
+        return Err(CANCELLED.into());
+    }
+    ensure_folder(&app.state::<RuntimeState>().store(), folder)
 }
 
 /// Reserves an activation of `profile` and runs it on a worker: the one path
-/// for the workspace page and leader menus alike.
+/// for the benches page and leader menus alike.
 fn begin_activate(
     app: AppHandle,
     profile: Profile,
     folder: String,
     hooks: Hooks,
 ) -> Result<activation::Activation, String> {
-    let progress = ACTIVATIONS.start(&profile)?;
+    let (progress, generation) = ACTIVATIONS.start_activate_run(&profile)?;
+    let run_id = progress.id;
     announce(&app);
     (hooks.started)();
     // Keep the job alive if the page reloads, and check the folder before
@@ -239,13 +294,10 @@ fn begin_activate(
         });
         let _placement = crate::manager::reserve_recipe();
         let mut requested_apps = Vec::new();
-        let check = || {
-            if ACTIVATIONS.cancelling() {
-                return Err(CANCELLED.into());
-            }
-            ensure_folder(&app.state::<RuntimeState>().store(), &folder)
-        };
-        ACTIVATIONS.execute_with_layout(
+        let check = || check_active_folder(&app, &folder, run_id, generation);
+        let done = ACTIVATIONS.execute_run_with_layout(
+            run_id,
+            generation,
             &profile.items,
             |item| {
                 let state = app.state::<RuntimeState>();
@@ -257,7 +309,7 @@ fn begin_activate(
                     platform,
                     &SystemLauncher,
                     apps::is_running,
-                    || ensure_folder(&state.store(), &folder),
+                    check,
                     &mut requested_apps,
                 );
                 let placements =
@@ -271,11 +323,107 @@ fn begin_activate(
                     collected,
                     cancelled,
                     ActivationMode::Activate,
+                    profile.landing_desk.as_deref(),
                     || ensure_folder(&state.store(), &folder),
                 )
             },
         );
-        finish(&app, &profile.id, hooks.finished);
+        drop(_placement);
+        finish_run(&app, &profile.id, done, hooks.finished);
+    }));
+    Ok(progress)
+}
+
+fn focus_switch_target<D: WindowAccess>(
+    activations: &Activations,
+    plan: &LayoutPlan<'_, D>,
+    run_id: u32,
+    generation: u64,
+    cancelled: bool,
+    target: Option<&(AppId, D::Handle)>,
+) {
+    if !cancelled
+        && activations.is_current_run(run_id, generation)
+        && let Some((app_id, handle)) = target
+        && let LayoutPlan::Selected { desktop, .. } = plan
+    {
+        let _ = desktop.focus(handle, app_id);
+    }
+}
+
+/// Reserves a warm switch to `profile`: opens only missing apps (in the
+/// background when supported), preserves open windows, reruns only opted-in
+/// non-app items, and focuses a window only if this switch is not superseded.
+fn begin_switch(
+    app: AppHandle,
+    profile: Profile,
+    folder: String,
+    hooks: Hooks,
+) -> Result<activation::Activation, String> {
+    let (progress, generation) = ACTIVATIONS.start_switch_run(&profile)?;
+    let run_id = progress.id;
+    announce(&app);
+    (hooks.started)();
+    drop(tauri::async_runtime::spawn_blocking(move || {
+        let platform = Platform::current();
+        let wayland = layout::wayland();
+        let plan = plan_layout(&profile, platform, wayland, || {
+            let desktop = Desktop::open(&app)?;
+            desktop.check_access()?;
+            let displays = desktop.displays()?;
+            Ok((desktop, displays))
+        });
+        let _placement = crate::manager::reserve_recipe();
+        let mut requested_apps = Vec::new();
+        let focus_target = std::cell::RefCell::new(None);
+        let check = || check_active_folder(&app, &folder, run_id, generation);
+        let done = ACTIVATIONS.execute_run_with_layout(
+            run_id,
+            generation,
+            &profile.items,
+            |item| {
+                let state = app.state::<RuntimeState>();
+                if let Err(reason) = ensure_folder(&state.store(), &folder) {
+                    return (ItemResult::Failed { reason }, Vec::new());
+                }
+                let result = execute_switch_action(
+                    item,
+                    platform,
+                    &SystemLauncher,
+                    apps::is_running,
+                    check,
+                    &mut requested_apps,
+                    &profile.rerun_on_switch,
+                );
+                let (placements, candidate) =
+                    switch_item_placements(&plan, item, platform, &result, true, check);
+                if focus_target.borrow().is_none() {
+                    *focus_target.borrow_mut() = candidate;
+                }
+                (result, placements)
+            },
+            |cancelled, collected| {
+                focus_switch_target(
+                    &ACTIVATIONS,
+                    &plan,
+                    run_id,
+                    generation,
+                    cancelled,
+                    focus_target.borrow().as_ref(),
+                );
+                let state = app.state::<RuntimeState>();
+                finalize_layout(
+                    &plan,
+                    collected,
+                    cancelled,
+                    ActivationMode::Switch,
+                    profile.landing_desk.as_deref(),
+                    || ensure_folder(&state.store(), &folder),
+                )
+            },
+        );
+        drop(_placement);
+        finish_run(&app, &profile.id, done, hooks.finished);
     }));
     Ok(progress)
 }
@@ -302,24 +450,25 @@ async fn begin_restore(
             Ok((desktop, displays))
         });
         let items = restore_items(&profile, platform, &plan);
-        let progress = ACTIVATIONS.start_restore(&profile, &items);
-        let ready = progress.is_ok();
-        // Run a reserved restore even if the page stopped waiting, so
-        // it finishes and releases the reservation.
-        let _ = reserved.blocking_send(progress);
-        if !ready {
-            return;
-        }
+        let started_run = ACTIVATIONS.start_restore_run(&profile, &items);
+        let (progress, generation) = match started_run {
+            Ok((progress, generation)) => {
+                let _ = reserved.blocking_send(Ok(progress.clone()));
+                (progress, generation)
+            }
+            Err(error) => {
+                let _ = reserved.blocking_send(Err(error));
+                return;
+            }
+        };
+        let run_id = progress.id;
         let _placement = crate::manager::reserve_recipe();
         announce(&app);
         (hooks.started)();
-        let check = || {
-            if ACTIVATIONS.cancelling() {
-                return Err(CANCELLED.into());
-            }
-            ensure_folder(&app.state::<RuntimeState>().store(), &folder)
-        };
-        ACTIVATIONS.execute_with_layout(
+        let check = || check_active_folder(&app, &folder, run_id, generation);
+        let done = ACTIVATIONS.execute_run_with_layout(
+            run_id,
+            generation,
             &items,
             |item| {
                 let state = app.state::<RuntimeState>();
@@ -330,12 +479,18 @@ async fn begin_restore(
             },
             |cancelled, collected| {
                 let state = app.state::<RuntimeState>();
-                finalize_layout(&plan, collected, cancelled, ActivationMode::Restore, || {
-                    ensure_folder(&state.store(), &folder)
-                })
+                finalize_layout(
+                    &plan,
+                    collected,
+                    cancelled,
+                    ActivationMode::Restore,
+                    profile.landing_desk.as_deref(),
+                    || ensure_folder(&state.store(), &folder),
+                )
             },
         );
-        finish(&app, &profile.id, hooks.finished);
+        drop(_placement);
+        finish_run(&app, &profile.id, done, hooks.finished);
     }));
     started
         .recv()
@@ -343,18 +498,12 @@ async fn begin_restore(
         .ok_or("The layout restore stopped before it started.")?
 }
 
-/// Starts the saved profile `profile_id` from the configuration as it is
-/// now, through the same path as the workspace page, and returns the
-/// reserved progress. A leader menu stores only the ID, so a removed,
-/// damaged or re-imported profile is refused here rather than replaced by
-/// a guess, and an activation already running is never doubled.
-///
-/// `started` runs once the run is reserved and before anything launches;
-/// `finished` gets a summary of anything that did not fully succeed.
+/// Runs a saved bench from Leader Cuts through the shared workspace path,
+/// reserving the run before returning.
 pub async fn run_saved(
     app: &AppHandle,
     profile_id: &str,
-    restore: bool,
+    mode: SavedMode,
     started: impl FnOnce() + Send + 'static,
     finished: impl FnOnce(Option<String>) + Send + 'static,
 ) -> Result<Value, String> {
@@ -371,12 +520,123 @@ pub async fn run_saved(
         started: Box::new(started),
         finished: Box::new(finished),
     };
-    let progress = if restore {
-        begin_restore(app.clone(), profile, folder, hooks).await?
-    } else {
-        begin_activate(app.clone(), profile, folder, hooks)?
+    let progress = match mode {
+        SavedMode::Activate => begin_activate(app.clone(), profile, folder, hooks)?,
+        SavedMode::Switch => begin_switch(app.clone(), profile, folder, hooks)?,
+        SavedMode::Restore => begin_restore(app.clone(), profile, folder, hooks).await?,
     };
     Ok(json!(progress))
+}
+
+fn resolve_bench_action(
+    activations: &Activations,
+    snapshot: WorkspaceSnapshot,
+    action: BenchAction,
+) -> Result<Profile, String> {
+    let (target_id, missing) = match action {
+        BenchAction::Back => (
+            activations
+                .previous_bench()
+                .ok_or("No previous bench in this session.")?,
+            REMOVED_PREVIOUS,
+        ),
+        BenchAction::Reapply => (
+            activations
+                .current_bench()
+                .ok_or("No current bench in this session. Switch to or launch a bench first.")?,
+            REMOVED_CURRENT,
+        ),
+    };
+    resolve(snapshot, &target_id, missing)
+}
+
+/// Runs a session bench action (`back` or `reapply`) from Leader Cuts.
+pub async fn run_bench(
+    app: &AppHandle,
+    action: BenchAction,
+    started: impl FnOnce() + Send + 'static,
+    finished: impl FnOnce(Option<String>) + Send + 'static,
+) -> Result<Value, String> {
+    let handle = app.clone();
+    let (profile, folder) = blocking(move || {
+        let snapshot = profiles::load(&handle.state::<RuntimeState>().store())?;
+        let folder = snapshot.folder.clone();
+        Ok((
+            resolve_bench_action(&ACTIVATIONS, snapshot, action)?,
+            folder,
+        ))
+    })
+    .await?;
+    ensure_folder(&app.state::<RuntimeState>().store(), &folder)?;
+    let hooks = Hooks {
+        started: Box::new(started),
+        finished: Box::new(finished),
+    };
+    let progress = match action {
+        BenchAction::Back => begin_switch(app.clone(), profile, folder, hooks)?,
+        BenchAction::Reapply => begin_restore(app.clone(), profile, folder, hooks).await?,
+    };
+    Ok(json!(progress))
+}
+
+/// Runs a CLI bench command on the local socket server thread, reserving the
+/// bench run synchronously before the endpoint acknowledges the request.
+#[cfg(unix)]
+pub fn run_cli(app: &AppHandle, command: &str, target: Option<&str>) -> Result<(), String> {
+    let store = app.state::<RuntimeState>().store();
+    let snapshot = profiles::load(&store)?;
+    let folder = snapshot.folder.clone();
+    ensure_folder(&store, &folder)?;
+    match command {
+        "bench-switch" => {
+            let name = target.ok_or("Pass the name of a bench to switch to.")?;
+            let profile = resolve_by_name(snapshot, name)?;
+            begin_switch(app.clone(), profile, folder, Hooks::none())?;
+            Ok(())
+        }
+        "bench-back" => {
+            let profile = resolve_bench_action(&ACTIVATIONS, snapshot, BenchAction::Back)?;
+            begin_switch(app.clone(), profile, folder, Hooks::none())?;
+            Ok(())
+        }
+        "bench-reapply" => {
+            let profile = resolve_bench_action(&ACTIVATIONS, snapshot, BenchAction::Reapply)?;
+            tauri::async_runtime::block_on(begin_restore(
+                app.clone(),
+                profile,
+                folder,
+                Hooks::none(),
+            ))?;
+            Ok(())
+        }
+        _ => Err(format!("Unknown bench command: {command}")),
+    }
+}
+
+/// Resolves a bench name case-insensitively, rejecting missing, ambiguous or
+/// damaged benches.
+fn resolve_by_name(snapshot: WorkspaceSnapshot, name: &str) -> Result<Profile, String> {
+    let wanted = name.trim().to_lowercase();
+    if wanted.is_empty() {
+        return Err("Name the bench to switch to.".into());
+    }
+    let mut matches = snapshot
+        .config
+        .profiles
+        .iter()
+        .filter(|profile| profile.name.trim().to_lowercase() == wanted);
+    let Some(first) = matches.next() else {
+        return Err(format!("No bench is called \"{}\".", name.trim()));
+    };
+    if matches.next().is_some() {
+        return Err(format!(
+            "More than one bench is called \"{}\".",
+            name.trim()
+        ));
+    }
+    let id = first.id.clone();
+    let missing = format!("No bench is called \"{}\".", name.trim());
+    resolve(snapshot, &id, &missing)
 }
 
 /// The stored profile `profile_id`, unless it is missing or damaged.
@@ -412,14 +672,10 @@ async fn load_profile(
                 let snapshot = profiles::load(store)?;
                 if snapshot.revision != based_on {
                     return Err(
-                        "The configuration changed. Reload the profiles before activating.".into(),
+                        "The configuration changed. Reload the benches before activating.".into(),
                     );
                 }
-                resolve(
-                    snapshot,
-                    &profile_id,
-                    "This workspace profile could not be found.",
-                )
+                resolve(snapshot, &profile_id, "This bench could not be found.")
             },
         )
     })
@@ -548,6 +804,8 @@ mod tests {
             wayland_command: None,
             color: None,
             glyph: None,
+            landing_desk: None,
+            rerun_on_switch: Vec::new(),
         }
     }
 
@@ -601,5 +859,206 @@ mod tests {
             REMOVED,
         );
         assert_eq!(damaged.unwrap_err(), "Each item in Work needs a unique ID.");
+    }
+
+    #[test]
+    fn switch_requests_bench_actions_and_resolve_by_name_work() {
+        let req: WorkspaceRequest = serde_json::from_value(json!({
+            "kind": "switch",
+            "profileId": "work",
+            "folder": "/config",
+            "basedOn": "r1",
+        }))
+        .unwrap();
+        assert!(matches!(
+            req,
+            WorkspaceRequest::Switch { profile_id, .. } if profile_id == "work"
+        ));
+        assert!(matches!(BenchAction::Back, BenchAction::Back));
+        assert!(matches!(BenchAction::Reapply, BenchAction::Reapply));
+
+        let found = resolve_by_name(
+            snapshot(vec![profile("a", "Work"), profile("b", "Home")], &[]),
+            " work ",
+        )
+        .unwrap();
+        assert_eq!(found.id, "a");
+
+        assert!(resolve_by_name(snapshot(vec![profile("a", "Work")], &[]), "  ").is_err());
+        assert!(
+            resolve_by_name(snapshot(vec![profile("a", "Work")], &[]), "Focus")
+                .unwrap_err()
+                .contains("No bench is called \"Focus\"")
+        );
+        assert!(
+            resolve_by_name(
+                snapshot(vec![profile("a", "Work"), profile("b", "work")], &[]),
+                "Work"
+            )
+            .unwrap_err()
+            .contains("More than one bench")
+        );
+    }
+
+    #[test]
+    fn focus_switch_target_skips_cancelled_and_superseded_runs() {
+        use std::cell::RefCell;
+
+        use crate::runtime::action::{Action, PlatformTargets, Target};
+
+        struct FocusDesktop(RefCell<Vec<u32>>);
+        impl WindowAccess for FocusDesktop {
+            type Handle = u32;
+
+            fn windows(&self, _: &AppId) -> Result<Vec<layout::Window<Self::Handle>>, String> {
+                Ok(Vec::new())
+            }
+
+            fn place(&self, _: &Self::Handle, _: &AppId, _: layout::Rect) -> Result<(), String> {
+                Ok(())
+            }
+
+            fn focus(&self, window: &Self::Handle, _: &AppId) -> Result<(), String> {
+                self.0.borrow_mut().push(*window);
+                Ok(())
+            }
+        }
+
+        let app_id = AppId::DesktopId {
+            id: "org.example.Editor".into(),
+        };
+        let mut bench_a = profile("a", "Bench A");
+        bench_a.items.push(Action {
+            id: "ed".into(),
+            label: "Editor".into(),
+            targets: PlatformTargets {
+                linux: Target::App {
+                    app: app_id.clone(),
+                },
+                ..PlatformTargets::default()
+            },
+        });
+        let mut bench_b = profile("b", "Bench B");
+        bench_b.items = bench_a.items.clone();
+
+        let activations = Activations::default();
+        let (run_a, gen_a) = activations.start_switch_run(&bench_a).unwrap();
+        let desktop = FocusDesktop(RefCell::new(Vec::new()));
+        let plan = LayoutPlan::Selected {
+            desktop,
+            displays: Vec::new(),
+            placements: &[],
+            exact_topology: true,
+        };
+        let target = (app_id, 42);
+
+        // Cancelled switch does not focus.
+        focus_switch_target(&activations, &plan, run_a.id, gen_a, true, Some(&target));
+        let LayoutPlan::Selected { desktop, .. } = &plan else {
+            unreachable!()
+        };
+        assert!(desktop.0.borrow().is_empty());
+
+        // Active uncancelled switch focuses.
+        focus_switch_target(&activations, &plan, run_a.id, gen_a, false, Some(&target));
+        assert_eq!(*desktop.0.borrow(), [42]);
+
+        // Once superseded by Bench B, stale focus calls from Bench A are ignored.
+        let (run_b, gen_b) = activations.start_switch_run(&bench_b).unwrap();
+        focus_switch_target(&activations, &plan, run_a.id, gen_a, false, Some(&target));
+        assert_eq!(*desktop.0.borrow(), [42]);
+
+        // Bench B itself can focus.
+        focus_switch_target(
+            &activations,
+            &plan,
+            run_b.id,
+            gen_b,
+            false,
+            Some(&(target.0, 99)),
+        );
+        assert_eq!(*desktop.0.borrow(), [42, 99]);
+    }
+
+    #[test]
+    fn resolve_bench_action_handles_missing_removed_and_present_session_benches() {
+        use crate::runtime::action::{Action, PlatformTargets, Target};
+
+        let mut bench_a = profile("a", "Alpha");
+        bench_a.items.push(Action {
+            id: "docs".into(),
+            label: "Docs".into(),
+            targets: PlatformTargets {
+                linux: Target::Url {
+                    url: "https://example.com".into(),
+                },
+                ..PlatformTargets::default()
+            },
+        });
+        let mut bench_b = profile("b", "Beta");
+        bench_b.items = bench_a.items.clone();
+
+        let activations = Activations::default();
+        assert_eq!(
+            resolve_bench_action(
+                &activations,
+                snapshot(vec![bench_a.clone()], &[]),
+                BenchAction::Back
+            )
+            .unwrap_err(),
+            "No previous bench in this session."
+        );
+        assert_eq!(
+            resolve_bench_action(
+                &activations,
+                snapshot(vec![bench_a.clone()], &[]),
+                BenchAction::Reapply
+            )
+            .unwrap_err(),
+            "No current bench in this session. Switch to or launch a bench first."
+        );
+
+        activations.start_switch_run(&bench_a).unwrap();
+        activations.start_switch_run(&bench_b).unwrap();
+
+        assert_eq!(
+            resolve_bench_action(
+                &activations,
+                snapshot(vec![bench_a.clone(), bench_b.clone()], &[]),
+                BenchAction::Back
+            )
+            .unwrap()
+            .id,
+            "a"
+        );
+        assert_eq!(
+            resolve_bench_action(
+                &activations,
+                snapshot(vec![bench_a.clone(), bench_b.clone()], &[]),
+                BenchAction::Reapply
+            )
+            .unwrap()
+            .id,
+            "b"
+        );
+
+        assert_eq!(
+            resolve_bench_action(
+                &activations,
+                snapshot(vec![bench_b], &[]),
+                BenchAction::Back
+            )
+            .unwrap_err(),
+            REMOVED_PREVIOUS
+        );
+        assert_eq!(
+            resolve_bench_action(
+                &activations,
+                snapshot(vec![bench_a], &[]),
+                BenchAction::Reapply
+            )
+            .unwrap_err(),
+            REMOVED_CURRENT
+        );
     }
 }

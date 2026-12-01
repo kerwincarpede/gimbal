@@ -27,7 +27,7 @@ export function setupSteps(platform: Platform, wayland: boolean, existing: Setup
     { id: "welcome", label: "Welcome" },
     ...permissions,
     ...(existing.leader ? [] : [{ id: "leader" as const, label: "Main leader" }]),
-    ...(existing.workspace ? [] : [{ id: "workspace" as const, label: "First workspace" }]),
+    ...(existing.workspace ? [] : [{ id: "workspace" as const, label: "First bench" }]),
     { id: "done", label: "Done" },
   ];
 }

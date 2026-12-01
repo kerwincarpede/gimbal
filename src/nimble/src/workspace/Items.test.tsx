@@ -29,11 +29,13 @@ interface HarnessProps {
   host?: Host;
   onChange?: (items: Action[], options?: { quiet?: boolean }) => void;
   onRemove?: (item: Action) => void;
+  rerunOnSwitch?: string[];
+  onToggleRerun?: (itemId: string, enabled: boolean) => void;
   empty?: string;
 }
 
 /** Holds the items the way the inspector does, so edits show up. */
-function Harness({ initial, health = () => ready, host = { platform: "macos", wayland: false }, onChange, onRemove = () => {}, empty }: HarnessProps) {
+function Harness({ initial, health = () => ready, host = { platform: "macos", wayland: false }, onChange, onRemove = () => {}, rerunOnSwitch, onToggleRerun, empty }: HarnessProps) {
   const [items, setItems] = useState(initial);
   return (
     <HostContext.Provider value={host}>
@@ -42,6 +44,8 @@ function Harness({ initial, health = () => ready, host = { platform: "macos", wa
         health={health}
         empty={empty}
         onRemove={onRemove}
+        rerunOnSwitch={rerunOnSwitch}
+        onToggleRerun={onToggleRerun}
         onChange={(next, options) => {
           setItems(next);
           onChange?.(next, options);
@@ -246,5 +250,20 @@ describe("Items", () => {
     expect(screen.getByText("Ready")).toBeInTheDocument();
     expect(screen.queryByRole("switch", { name: "Trust this command" })).not.toBeInTheDocument();
     expect(calls).toEqual([]);
+  });
+
+  it("shows the switch rerun toggle and badge for non-app items only", () => {
+    const onToggleRerun = vi.fn();
+    render(<Harness initial={[figma, docs]} rerunOnSwitch={["docs"]} onToggleRerun={onToggleRerun} />);
+    expect(screen.getByText("Reruns on switch")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit Figma" }));
+    expect(screen.queryByRole("checkbox", { name: "Rerun when switching to this bench" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit Docs" }));
+    const checkbox = screen.getByRole("checkbox", { name: "Rerun when switching to this bench" });
+    expect(checkbox).toBeChecked();
+    fireEvent.click(checkbox);
+    expect(onToggleRerun).toHaveBeenCalledWith("docs", false);
   });
 });

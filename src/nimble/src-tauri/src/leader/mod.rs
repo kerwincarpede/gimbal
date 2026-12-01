@@ -329,6 +329,7 @@ async fn run_item(app: &AppHandle, item: MenuItem, close_menu: bool) -> Result<V
         MenuItem::Workspace {
             profile_id, mode, ..
         } => return run_workspace(app, &profile_id, mode, close_menu).await,
+        MenuItem::Bench(item) => return run_bench(app, item.run, close_menu).await,
         MenuItem::Submenu { .. } => {
             return Err("That key does not lead to an action.".into());
         }
@@ -1033,10 +1034,43 @@ async fn run_workspace(
 ) -> Result<Value, String> {
     let overlay = app.clone();
     let report = app.clone();
+    let mode = match mode {
+        model::WorkspaceMode::Activate => crate::workspace::SavedMode::Activate,
+        model::WorkspaceMode::Switch => crate::workspace::SavedMode::Switch,
+        model::WorkspaceMode::Restore => crate::workspace::SavedMode::Restore,
+    };
     crate::workspace::run_saved(
         app,
         profile_id,
-        mode == model::WorkspaceMode::Restore,
+        mode,
+        move || {
+            if close_menu {
+                dismiss(&overlay);
+            }
+        },
+        move |shortfall| {
+            if let Some(message) = shortfall {
+                show_error(&report, &message);
+            }
+        },
+    )
+    .await
+}
+
+async fn run_bench(
+    app: &AppHandle,
+    run: model::BenchRun,
+    close_menu: bool,
+) -> Result<Value, String> {
+    let overlay = app.clone();
+    let report = app.clone();
+    let action = match run {
+        model::BenchRun::Back => crate::workspace::BenchAction::Back,
+        model::BenchRun::Reapply => crate::workspace::BenchAction::Reapply,
+    };
+    crate::workspace::run_bench(
+        app,
+        action,
         move || {
             if close_menu {
                 dismiss(&overlay);

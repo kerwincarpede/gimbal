@@ -500,4 +500,30 @@ mod tests {
         let legacy = json!({"items": []});
         assert_eq!(from_file(to_file(&legacy, None)), legacy);
     }
+
+    #[test]
+    fn switch_and_bench_items_round_trip_through_leaders_toml() {
+        let namespace = json!({"leaders": [{
+            "id": "main",
+            "name": "Main",
+            "items": [
+                {"type": "workspace", "key": "s", "label": "Work", "profileId": "p1", "mode": "switch"},
+                {"type": "bench", "key": "p", "label": "Previous bench", "run": "back"},
+                {"type": "bench", "key": "r", "label": "Reapply bench", "run": "reapply"}
+            ]
+        }]});
+        let file = to_file(&namespace, None);
+        let keys = file["leaders"]["main"]["keys"].as_table().unwrap();
+        assert_eq!(keys["s"]["mode"].as_str(), Some("switch"));
+        assert_eq!(keys["p"]["type"].as_str(), Some("bench"));
+        assert_eq!(keys["p"]["run"].as_str(), Some("back"));
+        assert_eq!(keys["r"]["run"].as_str(), Some("reapply"));
+        assert_eq!(from_file(file), namespace);
+        assert!(
+            crate::leader::read_config(Some(&namespace))
+                .unwrap()
+                .validate()
+                .is_ok()
+        );
+    }
 }

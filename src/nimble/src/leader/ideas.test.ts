@@ -12,7 +12,7 @@ function labels(items: MenuItem[]): string[] {
 
 describe("leader ideas", () => {
   it("offers three ideas", () => {
-    expect(IDEAS.map((idea) => idea.title)).toEqual(["Workspaces", "Projects", "Links"]);
+    expect(IDEAS.map((idea) => idea.title)).toEqual(["Benches", "Projects", "Links"]);
   });
 
   it("gives each workspace a key from its name, and Shift rearranges one with a layout here", () => {

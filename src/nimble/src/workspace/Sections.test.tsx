@@ -100,7 +100,7 @@ describe("Activity", () => {
       },
     });
     render(<Activity profileId="work" version={0} />);
-    expect(await screen.findByText("Not launched yet. Launches and rearranges show up here.")).toBeInTheDocument();
+    expect(await screen.findByText("Not launched yet. Launches, switches and rearranges show up here.")).toBeInTheDocument();
   });
 });
 
@@ -207,6 +207,20 @@ describe("LeaderCutsSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use c" }));
     const added = edit.mock.lastCall?.[0] as LeaderConfig;
     expect(added.leaders[1].items).toEqual([{ type: "workspace", key: "c", autoLabel: true, label: "Launch Client work", profileId: "work", mode: "activate" }]);
+
+    // Also add a warm Switch key for the bench.
+    fireEvent.click(screen.getByRole("button", { name: "Add to Leader Cuts" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Switch" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use s" }));
+    const switched = edit.mock.lastCall?.[0] as LeaderConfig;
+    expect(switched.leaders[1].items[switched.leaders[1].items.length - 1]).toEqual({
+      type: "workspace",
+      key: "s",
+      autoLabel: true,
+      label: "Switch Client work",
+      profileId: "work",
+      mode: "switch",
+    });
   });
 
   it("cancels, and sends you to Leader Cuts when there are no leaders", () => {
@@ -220,7 +234,7 @@ describe("LeaderCutsSection", () => {
     unmount();
 
     render(wrap(<LeaderCutsSection profile={{ ...work, layouts: [] }} onShowLeader={onShowLeader} />, { value: leaders({ leaders: [] }) }));
-    expect(screen.getByText("No key reaches this workspace yet.")).toBeInTheDocument();
+    expect(screen.getByText("No key reaches this bench yet.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Add to Leader Cuts" }));
     expect(screen.getByText(/You have no leaders yet/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Go to Leader Cuts" }));

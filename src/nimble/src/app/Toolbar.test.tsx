@@ -49,10 +49,10 @@ function toolbar({ platform = "linux", saved = null, status = null, view = "work
 const STATUS: LeaderStatus = { error: null, suggestions: [], nativeInput: true, portal: { state: "notUsed" } };
 
 describe("Toolbar", () => {
-  it("marks the current place and moves between Workspaces and Leader Cuts", () => {
+  it("marks the current place and moves between Benches and Leader Cuts", () => {
     const { onView } = toolbar({ view: "workspaces" });
     const nav = screen.getByRole("navigation", { name: "Sections" });
-    expect(within(nav).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("button", { name: "Benches" })).toHaveAttribute("aria-current", "page");
     expect(within(nav).getByRole("button", { name: "Leader Cuts" })).not.toHaveAttribute("aria-current");
     fireEvent.click(within(nav).getByRole("button", { name: "Leader Cuts" }));
     expect(onView).toHaveBeenCalledWith("leaders");

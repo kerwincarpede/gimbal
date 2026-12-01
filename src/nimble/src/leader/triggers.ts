@@ -163,11 +163,11 @@ export function leadersProblem(leaders: Leader[], platform: Platform, profiles?:
   return null;
 }
 
-/** A key path from a leader to a workspace item. */
+/** A key path from a leader to a bench item. */
 export interface WorkspacePath {
   leader: Leader;
   keys: string[];
-  mode: "activate" | "restore";
+  mode: "activate" | "switch" | "restore";
 }
 
 /** Every key path that launches or rearranges `profileId`. */

@@ -1,7 +1,7 @@
 import { PLATFORMS, PLATFORM_NAMES, targetProblem, type Action, type AppId, type Platform, type Target } from "../runtime/types";
 import type { IconName } from "../app/icons";
 import type { GlyphShape, Profile } from "./api";
-import { layoutProblem, profileHasLayoutForPlatform } from "./layouts";
+import { layoutProblem, profileHasLayoutForPlatform, pruneLayoutsForRemovedItem } from "./layouts";
 
 export const GLYPHS: { shape: GlyphShape; name: string }[] = [
   { shape: "ring", name: "Ring" },
@@ -15,8 +15,8 @@ export const GLYPHS: { shape: GlyphShape; name: string }[] = [
 export const COLOURS = ["Slate", "Teal", "Moss", "Ochre", "Brick", "Heather"];
 
 /** A plural phrase: `1 thing`, `4 things`. */
-export function plural(count: number, word: string): string {
-  return `${count} ${word}${count === 1 ? "" : "s"}`;
+export function plural(count: number, word: string, many = `${word}s`): string {
+  return `${count} ${count === 1 ? word : many}`;
 }
 
 /** The plate colour, 1–6. Profiles made before plates get one from their ID. */
@@ -80,7 +80,22 @@ export function canRearrange(profile: Profile, platform: Platform, wayland: bool
 
 /** Why `profile` cannot be saved yet, or null. Mirrors the checks Rust makes. */
 export function profileProblem(profile: Profile): string | null {
-  if (!profile.name.trim()) return "Give the workspace a name.";
+  if (!profile.name.trim()) return "Give the bench a name.";
+  if (profile.landingDesk !== undefined && profile.landingDesk !== null && !profile.landingDesk.trim()) {
+    return "Choose a landing workspace, or leave it unset.";
+  }
+  const rerun = new Set<string>();
+  for (const id of profile.rerunOnSwitch ?? []) {
+    if (rerun.has(id)) return "List each rerun item at most once.";
+    rerun.add(id);
+    const item = profile.items.find((entry) => entry.id === id);
+    if (!item) return "Each rerun item must belong to this bench.";
+    const nonApp = PLATFORMS.some((platform) => {
+      const type = item.targets[platform].type;
+      return type === "folder" || type === "url" || type === "urls" || type === "command";
+    });
+    if (!nonApp) return "Only folders, websites and commands can rerun on switch.";
+  }
   for (const item of profile.items) {
     if (!item.label.trim()) return "Give each thing a name.";
     for (const platform of PLATFORMS) {
@@ -106,7 +121,27 @@ export function uniqueName(profiles: Profile[], name: string): string {
   }
 }
 
-/** A copy with fresh IDs, its layouts pointing at the copied items. */
+/** Removes an item and any placement or rerun reference pointing at it. */
+export function removeProfileItem(profile: Profile, itemId: string): Profile {
+  const rerun = profile.rerunOnSwitch?.filter((id) => id !== itemId);
+  return {
+    ...profile,
+    items: profile.items.filter(({ id }) => id !== itemId),
+    layouts: pruneLayoutsForRemovedItem(profile.layouts ?? [], itemId),
+    ...(profile.rerunOnSwitch !== undefined ? { rerunOnSwitch: rerun } : {}),
+  };
+}
+
+/** Toggles whether a non-app item reruns when switching to `profile`. */
+export function toggleProfileRerun(profile: Profile, itemId: string, enabled: boolean): Profile {
+  const current = profile.rerunOnSwitch ?? [];
+  const rerunOnSwitch = enabled
+    ? (current.includes(itemId) ? current : [...current, itemId])
+    : current.filter((id) => id !== itemId);
+  return { ...profile, rerunOnSwitch };
+}
+
+/** A copy with fresh IDs, its layouts and rerun IDs pointing at the copied items. */
 export function duplicateProfile(profile: Profile, profiles: Profile[]): Profile {
   const ids = new Map(profile.items.map((item) => [item.id, crypto.randomUUID()]));
   return {
@@ -122,6 +157,7 @@ export function duplicateProfile(profile: Profile, profiles: Profile[]): Profile
         itemId: ids.get(placement.itemId) ?? placement.itemId,
       })),
     })),
+    ...(profile.rerunOnSwitch !== undefined ? { rerunOnSwitch: profile.rerunOnSwitch.map((id) => ids.get(id) ?? id) } : {}),
   };
 }
 

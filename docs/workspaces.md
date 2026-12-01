@@ -1,38 +1,38 @@
-# Workspaces
+# Benches
 
-A workspace opens the apps, folders, websites and commands you need for a project, runs its startup commands and puts each window where it belongs.
+A bench opens the apps, folders, websites and commands you need for a project, runs its startup commands and puts each window where it belongs.
 
-**Workspaces** in the toolbar shows your workspaces on the left and the selected one's inspector on the right. A workspace row shows its plate, what it opens, the leader keys that launch it and a dot when something needs attention. A banner above the list says how many workspaces need attention. Hover a row and press the play button to launch it without opening it.
+**Benches** in the toolbar shows your benches on the left and the selected one's inspector on the right. A bench row shows its plate, what it opens, the leader keys that reach it and a dot when something needs attention. A banner above the list says how many benches need attention. Hover a row and press the play button to launch it without opening it.
 
-## Making a workspace
+## Making a bench
 
-Choose **New**. The dialog asks **How do you want to start?**
+Choose **New**. The dialogue asks **How do you want to start?**
 
-- **From what's open now** lists the windows of the apps you have open, with the display each sits on. Tick what to keep. Nimble adds each app and saves where its windows are for the displays you have now. Linux Wayland sessions and macOS without the **Accessibility** permission can't see other apps' windows, so the dialog says why and offers **Start blank**.
+- **From what's open now** lists the windows of the apps you have open, with the display each sits on. Tick what to keep. Nimble adds each app and saves where its windows are for the displays you have now. Linux Wayland sessions and macOS without the **Accessibility** permission can't see other apps' windows, so the dialogue says why and offers **Start blank**.
 - **Blank** goes straight to the steps.
 
 Then three steps, which you can jump between:
 
-1. **Name:** the name (another workspace can't share it), one of six colours and a mark.
+1. **Name:** the name (another bench can't share it), one of six colours and a mark.
 2. **What opens:** choose **App**, **Folder**, **Website** or **Command** to add things, then drag a handle, or press the arrow keys on it, to set the order.
 3. **Arrange windows** (optional): see [Arranging windows](#arranging-windows).
 
-The footer says what still blocks **Create workspace**, such as "Add something to open first." The new workspace is selected in the list and its inspector opens.
+The footer says what still blocks **Create bench**, such as "Add something to open first." The new bench is selected in the list and its inspector opens.
 
-## Maintaining a workspace
+## Maintaining a bench
 
-The inspector is where you change a workspace. Changes save as you go, and the line under its name says so, or says what is wrong when a change can't be saved yet, such as a website without a full address.
+The inspector is where you change a bench. Changes save as you go, and the line under its name says so, or says what is wrong when a change can't be saved yet, such as a website without a full address.
 
-- **Rename:** click the name. Another workspace can't share it.
-- **Launch** opens everything; **Rearrange windows** appears when the workspace has a layout for this computer. The **…** menu has **Duplicate** and **Delete**, which asks you to confirm in place.
+- **Rename:** click the name. Another bench can't share it.
+- **Launch** opens everything; **Switch** opens missing apps and keeps already-open windows in place; **Rearrange windows** appears when the bench has a layout for this computer. The **…** menu has **Duplicate** and **Delete**, which asks you to confirm in place.
 - **What opens:** each row shows its name, what it opens and whether it is ready on this computer:
   - **Ready**.
   - **Not installed on this Mac** (or this PC, or this computer): the app ID doesn't resolve here. **Choose another app** swaps it in place; Nimble skips it when you launch.
   - **Skipped here**: the item has nothing set up for this platform.
-- **Edit** shows the item's name and what it opens on this computer.
-- **Windows:** a thumbnail of each display setup. **Update from what's open** saves where this workspace's windows are right now into the setup for your connected displays. **Adjust…** opens the arrange canvas. With no layout yet, **Capture from what's open** and **Arrange by hand…** start one.
-- **Leader Cuts:** the keys that launch or rearrange this workspace. **Add to Leader Cuts** picks a leader and menu, then a free key on a small keyboard; it suggests the first free letter of the name. Leader Cuts saves the new key on its own; if something blocks saving, the save bar says why. With [**Save changes automatically**](leader-keys.md#saving) off, the key is saved when you choose **Save** in the save bar.
-- **Activity:** the last few launches and rearranges, such as "Today 09:12 · 4 of 4 opened". Activity is kept in Nimble's app data folder on this computer, never in the configuration folder, and is never sent anywhere.
+- **Edit** shows the item's name and what it opens on this computer. Non-app items (folders, websites and commands) also show **Rerun when switching to this bench** (`rerunOnSwitch` in `workspaces.toml`), which defaults to off so warm switches skip reopening tabs or running scripts unless you tick it.
+- **Windows:** a thumbnail of each display setup. **Update from what's open** saves where this bench's windows are right now into the setup for your connected displays. **Adjust…** opens the arrange canvas. With no layout yet, **Capture from what's open** and **Arrange by hand…** start one.
+- **Leader Cuts:** the keys that launch, switch or rearrange this bench. **Add to Leader Cuts** picks a leader and menu, whether the key triggers **Launch**, **Switch** or **Rearrange**, and a free key on a small keyboard (suggesting the first free letter of the name). Leader Cuts saves the new key on its own; if something blocks saving, the save bar says why. With [**Save changes automatically**](leader-keys.md#saving) off, the key is saved when you choose **Save** in the save bar.
+- **Activity:** the last few launches, switches and rearranges, such as "Today 09:12 · 4 of 4 opened" or "Today 09:15 · Switched · 4 of 4 ready". Activity is kept in Nimble's app data folder on this computer, never in the configuration folder, and is never sent anywhere.
 
 ## What each thing opens
 
@@ -43,26 +43,28 @@ The inspector is where you change a workspace. Changes save as you go, and the l
 | **Website** | A full address, such as `https://example.com`. Nimble hands it to your browser, or to the app that owns it, such as `raycast://` links with their arguments unchanged. **Add another website** turns it into a list of up to 50 addresses, opened one after another in the order shown, as tabs in your browser: reorder them with the arrows, or paste several addresses at once, one per line. |
 | **Command** | A shell script, with an optional folder to run it in. Under **Advanced**, how long it may run (up to an hour), how much output to keep (up to 1 MB) and its environment. |
 
-Commands run exactly as written whenever you launch the workspace or press their key. Importing a configuration never runs anything by itself.
+Commands run as written when you launch the bench, press their key, or tick **Rerun when switching to this bench**. Importing a configuration never runs anything by itself.
 
-Workspaces live in `workspaces.toml` in the configuration folder shown in **Settings → Configuration** (`~/.config/nimble` unless you choose another). Each workspace is a `[[profiles]]` table, matched by its `id`, so saving one keeps the comments on the others. **Edit as code** on the Workspaces page opens the file with highlighting and line-by-line problems. Workspaces are included when you change the folder, import or export, or open the last good copy. A workspace that can't be read is marked in the list so you can fix or delete it; the others keep working.
+Benches live in `workspaces.toml` in the configuration folder shown in **Settings → Configuration** (`~/.config/nimble` unless you choose another). Each bench is a `[[profiles]]` table, matched by its `id`, so saving one keeps the comments on the others. Optional config-only fields include `landingDesk` and per-placement `desk`, which Nimble validates and preserves in `workspaces.toml` and currently reports as unsupported on this platform until workspace routing is added, plus `rerunOnSwitch` (non-app item IDs to rerun on switch). **Edit as code** on the Benches page opens the file with highlighting and line-by-line problems. Benches are included when you change the folder, import or export, or open the last good copy. A bench that can't be read is marked in the list so you can fix or delete it; the others keep working.
 
 ## Arranging windows
 
-Each workspace can store one display setup per set of displays, per platform, such as a laptop on its own and a laptop with a monitor.
+Each bench can store one display setup per set of displays, per platform, such as a laptop on its own and a laptop with a monitor.
 
-- **Display setups:** the tabs above the canvas. **Use connected displays** adds a setup for the displays you have now. Nimble identifies displays by stable IDs (the macOS display UUID, the Windows display device ID, or the X11 RandR output name). When you launch, an exact match for the connected displays wins; otherwise Nimble chooses the closest saved setup and reports a tie instead of moving windows at random.
+- **Display setups:** the tabs above the canvas. **Use connected displays** adds a setup for the displays you have now. Nimble identifies displays by stable IDs (the macOS display UUID, the Windows display device ID, or the X11 RandR output name). When you launch or switch, an exact match for the connected displays wins; otherwise Nimble chooses the closest saved setup and reports a tie instead of moving windows at random.
 - **The canvas** draws the setup's displays to scale and in position. Pick an app, then a preset: **Full**, **Left half**, **Right half**, **Left third**, **Centre third**, **Right third** and the four quarters. Click a display to move the window there.
-- **Exact position** holds the precise rectangle as percentages of the display's usable work area (offset `0–100%`, size `1–100%`), which keeps windows inside the visible area across scaling changes, and an optional exact **Window title**. Leave the title empty for apps with one window; if several windows match, Nimble reports it and moves none of them.
+- **Exact position** holds the precise rectangle as percentages of the display's usable work area (offset `0–100%`, size `1–100%`), which keeps windows inside the visible area across scaling changes, and an optional exact **Window title** (config-only target `desk` is preserved in `workspaces.toml` and not edited in the arrange canvas). Leave the title empty for apps with one window; if several windows match, Nimble reports it and moves none of them.
 - **Missing displays:** if a window's saved display is disconnected, Nimble places it on the window's current display (or the primary display) and reports **Fallback display**.
 
-## Launching and rearranging
+## Launching, switching and rearranging
 
-- **Launch** opens or reuses each item in order and restores the matching layout. **Rearrange windows** moves windows that are already open into the layout and launches nothing. Only one launch or rearrange runs at a time.
-- Progress shows in the inspector, and as a thin bar on the list row: a tick rail fills item by item, and each item names its result: **Waiting**, **Opening…**, **✓ Opened**, **✓ Already running**, **↗ Handed to the system** (the request was accepted; it can be too early to tell whether it finished opening), **placed on** a display, **fallback display**, or **! Failed** with the reason.
+- **Launch** opens or reuses each item in order and restores the matching layout.
+- **Switch** switches warmly to the bench: apps that already have open windows stay in place (**✓ Already running · kept in place**), missing apps launch and are placed into the saved layout, and non-app items stay as they are (**Skipped · stays as is**) unless ticked with **Rerun when switching to this bench**. Nimble tracks the session's current and previous bench for **Previous bench** (`nimble bench-back`) and **Reapply bench** (`nimble bench-reapply`). Switching again supersedes an in-flight switch cleanly without stealing focus back from the newer bench.
+- **Rearrange windows** moves windows that are already open into the layout and launches nothing. An active **Launch** or **Rearrange** refuses overlapping runs until finished or cancelled.
+- Progress shows in the inspector, and as a thin bar on the list row: a tick rail fills item by item, and each item names its result: **Waiting**, **Opening…**, **✓ Opened**, **✓ Already running**, **↗ Handed to the system** (the request was accepted; it can be too early to tell whether it finished opening), **Skipped · stays as is**, **placed on** a display, **kept in place**, **fallback display**, or **! Failed** with the reason.
 - For newly launched apps with a placement, Nimble waits up to 4 seconds for the window to appear. Items and placements that fail are reported one by one; Nimble carries on and never retries a command on its own.
 - **Cancel** lets the current step finish, skips the rest and leaves anything already open running.
-- A [leader key](leader-keys.md#workspace-keys) launches or rearranges a workspace through the same path, so its progress shows here too.
+- A [leader key](leader-keys.md#bench-keys) launches, switches, goes back, reapplies or rearranges through the same path, so its progress shows here too.
 
 ## Platform capabilities and permissions
 

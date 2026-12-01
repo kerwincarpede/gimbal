@@ -620,15 +620,15 @@ describe("ItemSettings", () => {
 
     // A blank label saved as the user's own still follows the next pick.
     show({ ...desk, autoLabel: false, label: "" });
-    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "write" } });
+    fireEvent.change(screen.getByLabelText("Bench"), { target: { value: "write" } });
     expect(onChange).toHaveBeenLastCalledWith({ ...desk, autoLabel: true, profileId: "write", label: "Launch Writing" });
   });
 
-  it("chooses a workspace and names the item after it", () => {
+  it("chooses a bench and names the item after it", () => {
     const { onChange, rerender } = showItem({ item: desk, path: ["d"] });
-    const select = screen.getByLabelText("Workspace");
+    const select = screen.getByLabelText("Bench");
     expect(select).toHaveValue("");
-    expect(within(select).getByRole("option", { name: "Choose a workspace…" })).toBeInTheDocument();
+    expect(within(select).getByRole("option", { name: "Choose a bench…" })).toBeInTheDocument();
     fireEvent.change(select, { target: { value: "write" } });
     expect(onChange).toHaveBeenLastCalledWith({ ...desk, autoLabel: true, profileId: "write", label: "Launch Writing" });
 
@@ -639,29 +639,54 @@ describe("ItemSettings", () => {
         <ItemSettings item={named} path={["d"]} leader={owner} siblings={owner.items} profiles={profiles} onChange={onChange} onDelete={() => {}} onOpen={() => {}} />
       </HostContext.Provider>,
     );
-    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "write" } });
+    fireEvent.change(screen.getByLabelText("Bench"), { target: { value: "write" } });
     expect(onChange).toHaveBeenLastCalledWith({ ...named, autoLabel: false, profileId: "write" });
     fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Deep work" } });
     expect(onChange).toHaveBeenLastCalledWith({ ...named, autoLabel: false, label: "Deep work" });
   });
 
-  it("renames a rearrange item that followed its old workspace, and flags workspaces without a layout", () => {
+  it("supports Switch bench, Previous bench and Reapply bench items", () => {
+    const switchItem: MenuItem = { type: "workspace", autoLabel: true, key: "s", label: "Switch Desk", profileId: "desk", mode: "switch" };
+    const { rerender } = showItem({ item: switchItem, path: ["s"] });
+    expect(screen.getByText("Opens missing apps and keeps open windows in place.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Bench")).toHaveValue("desk");
+
+    const back: MenuItem = { type: "bench", autoLabel: true, key: "p", label: "Previous bench", run: "back" };
+    rerender(
+      <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+        <ItemSettings item={back} path={["p"]} leader={owner} siblings={owner.items} profiles={profiles} onChange={vi.fn()} onDelete={() => {}} onOpen={() => {}} />
+      </HostContext.Provider>,
+    );
+    expect(screen.queryByLabelText("Bench")).not.toBeInTheDocument();
+    expect(screen.getByText(/switches back/i)).toBeInTheDocument();
+
+    const reapply: MenuItem = { type: "bench", autoLabel: true, key: "y", label: "Reapply bench", run: "reapply" };
+    rerender(
+      <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+        <ItemSettings item={reapply} path={["y"]} leader={owner} siblings={owner.items} profiles={profiles} onChange={vi.fn()} onDelete={() => {}} onOpen={() => {}} />
+      </HostContext.Provider>,
+    );
+    expect(screen.queryByLabelText("Bench")).not.toBeInTheDocument();
+    expect(screen.getByText(/current bench/i)).toBeInTheDocument();
+  });
+
+  it("renames a rearrange item that followed its old bench, and flags benches without a layout", () => {
     const item: MenuItem = { type: "workspace", autoLabel: true, key: "r", label: "Rearrange Desk", profileId: "desk", mode: "restore" };
     const { onChange } = showItem({ item, path: ["r"] }, { platform: "linux", wayland: true });
     expect(screen.getByRole("option", { name: "Desk (no layout)" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Writing" })).toBeInTheDocument();
     expect(screen.getByText("Moves windows that are already open. Nothing new opens.")).toBeInTheDocument();
-    expect(screen.getByText("On Wayland this runs the workspace's compositor command.")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "write" } });
+    expect(screen.getByText("On Wayland this runs the bench's compositor command.")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Bench"), { target: { value: "write" } });
     expect(onChange).toHaveBeenLastCalledWith({ ...item, profileId: "write", label: "Rearrange Writing" });
   });
 
-  it("says when a workspace is missing or none exist", () => {
+  it("says when a bench is missing or none exist", () => {
     const lost: MenuItem = { ...desk, profileId: "gone" };
     showItem({ item: lost, path: ["d"], profiles: [] });
-    expect(screen.getByLabelText("Workspace")).toHaveValue("");
-    expect(screen.getByRole("option", { name: "Missing workspace" })).toBeInTheDocument();
-    expect(screen.getByText("Make a workspace first, then choose it here.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Bench")).toHaveValue("");
+    expect(screen.getByRole("option", { name: "Missing bench" })).toBeInTheDocument();
+    expect(screen.getByText("Make a bench first, then choose it here.")).toBeInTheDocument();
   });
 
   it("opens a menu and deletes it with its items after you confirm", () => {

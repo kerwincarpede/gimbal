@@ -46,7 +46,7 @@ export function useActivation() {
     };
   }, [busy, running, announced]);
 
-  const send = async (request: Parameters<typeof workspace<"activate" | "restore" | "cancel">>[0]) => {
+  const send = async (request: Parameters<typeof workspace<"activate" | "switch" | "restore" | "cancel">>[0]) => {
     setBusy(true);
     setRequestError(null);
     try {
@@ -66,6 +66,13 @@ export function useActivation() {
     activate: (profileId: string, snapshot: WorkspaceSnapshot) =>
       send({
         kind: "activate",
+        profileId,
+        folder: snapshot.folder,
+        basedOn: snapshot.revision,
+      }),
+    switchBench: (profileId: string, snapshot: WorkspaceSnapshot) =>
+      send({
+        kind: "switch",
         profileId,
         folder: snapshot.folder,
         basedOn: snapshot.revision,

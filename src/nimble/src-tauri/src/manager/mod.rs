@@ -101,11 +101,15 @@ impl State {
 }
 
 #[cfg(unix)]
+type BenchRunner = Box<dyn Fn(&str, Option<&str>) -> Result<(), String> + Send + Sync>;
+
+#[cfg(unix)]
 struct Manager {
     state: Mutex<State>,
     changed: Condvar,
     observe: Mutex<Box<dyn Fn() -> Observation + Send>>,
     read_desks: Box<dyn Fn() -> Result<desks::Config, String> + Send + Sync>,
+    run_bench: BenchRunner,
     events: std::sync::OnceLock<std::sync::mpsc::Sender<Event>>,
     subscribers: std::sync::atomic::AtomicUsize,
     tiler: Mutex<crate::tiling::Tiler>,
@@ -142,10 +146,25 @@ impl Manager {
             changed: Condvar::new(),
             observe: Mutex::new(Box::new(observe)),
             read_desks: Box::new(read_desks),
+            run_bench: Box::new(
+                |_, _| Err("Bench actions are unavailable in this session.".into()),
+            ),
             subscribers: Default::default(),
             events: Default::default(),
             tiler: Mutex::new(crate::tiling::Tiler::new(crate::tiling::system_desktop())),
         }
+    }
+
+    fn with_bench(
+        mut self,
+        run_bench: impl Fn(&str, Option<&str>) -> Result<(), String> + Send + Sync + 'static,
+    ) -> Self {
+        self.run_bench = Box::new(run_bench);
+        self
+    }
+
+    fn bench_command(&self, command: &str, target: Option<&str>) -> Result<(), String> {
+        (self.run_bench)(command, target)
     }
     fn refresh(&self) {
         // Serialise desktop reads so an older sample cannot overwrite a newer one.
@@ -405,8 +424,14 @@ pub(crate) fn start(app: tauri::AppHandle) {
         };
         let observe_app = app.clone();
         let observe = move || crate::workspace::manager_observation(&observe_app);
+        let bench_app = app.clone();
+        let run_bench = move |command: &str, target: Option<&str>| {
+            crate::workspace::run_cli(&bench_app, command, target)
+        };
         let manager = MANAGER
-            .get_or_init(|| std::sync::Arc::new(Manager::with_config(observe, read_desks)))
+            .get_or_init(|| {
+                std::sync::Arc::new(Manager::with_config(observe, read_desks).with_bench(run_bench))
+            })
             .clone();
         let (tx, rx) = std::sync::mpsc::channel();
         if manager.events.set(tx.clone()).is_err() {
@@ -605,6 +630,9 @@ pub fn dispatch() -> Option<i32> {
             | "resume"
             | "restore"
             | "bring-all-back"
+            | "bench-switch"
+            | "bench-back"
+            | "bench-reapply"
             | "desk-switch"
             | "desk-next"
             | "desk-previous"
@@ -618,7 +646,7 @@ pub fn dispatch() -> Option<i32> {
     }
     let needs_target = matches!(
         command,
-        "desk-switch" | "desk-send-and-follow" | "desk-move-all-then-switch"
+        "bench-switch" | "desk-switch" | "desk-send-and-follow" | "desk-move-all-then-switch"
     );
     let argument = args.next();
     let target = argument.as_deref().and_then(|s| s.to_str());

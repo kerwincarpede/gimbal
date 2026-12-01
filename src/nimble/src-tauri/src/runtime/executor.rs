@@ -185,12 +185,48 @@ pub fn opener(platform: Platform, target: &Target) -> Option<(String, Vec<String
     }
 }
 
+/// Launches an app in the background when the platform supports it, so a bench
+/// switch superseded mid-flight does not steal focus when the app finishes
+/// starting.
+pub fn opener_background(platform: Platform, target: &Target) -> Option<(String, Vec<String>)> {
+    match (platform, target) {
+        (
+            Platform::Macos,
+            Target::App {
+                app: AppId::BundleId { id },
+            },
+        ) => Some(("open".into(), vec!["-g".into(), "-b".into(), id.clone()])),
+        _ => opener(platform, target),
+    }
+}
+
 /// Runs `action` on `platform`. Blocks until a command exits, so call it
 /// from a worker thread.
 pub fn run(
     action: &Action,
     platform: Platform,
     launcher: &dyn Launcher,
+) -> Result<RunOutcome, RunError> {
+    run_with(action, platform, launcher, opener)
+}
+
+/// Runs `action` on `platform`, opening macOS apps in the background so a
+/// superseded switch does not hand focus to a late window.
+pub fn run_background(
+    action: &Action,
+    platform: Platform,
+    launcher: &dyn Launcher,
+) -> Result<RunOutcome, RunError> {
+    run_with(action, platform, launcher, opener_background)
+}
+
+type Opener = fn(Platform, &Target) -> Option<(String, Vec<String>)>;
+
+fn run_with(
+    action: &Action,
+    platform: Platform,
+    launcher: &dyn Launcher,
+    resolve_opener: Opener,
 ) -> Result<RunOutcome, RunError> {
     let target = action.targets.for_platform(platform);
     target
@@ -201,7 +237,7 @@ pub fn run(
         Target::Command { command } => run_command(command, platform),
         Target::Urls { urls } => open_in_order(urls, platform, launcher),
         other => {
-            let (program, args) = opener(platform, other)
+            let (program, args) = resolve_opener(platform, other)
                 .ok_or_else(|| RunError::Invalid("That target does not work here.".into()))?;
             launcher
                 .spawn_detached(&program, &args)
@@ -702,5 +738,49 @@ mod tests {
             panic!("the command did not run");
         };
         assert!(stdout.contains("/opt/homebrew/bin"), "{stdout}");
+    }
+
+    #[test]
+    fn background_opener_uses_open_g_for_macos_bundles_and_preserves_other_targets() {
+        let bundle = Target::App {
+            app: AppId::BundleId {
+                id: "com.example.App".into(),
+            },
+        };
+        assert_eq!(
+            opener_background(Platform::Macos, &bundle),
+            Some((
+                "open".into(),
+                vec!["-g".into(), "-b".into(), "com.example.App".into()]
+            ))
+        );
+        let url = Target::Url {
+            url: "https://example.com".into(),
+        };
+        assert_eq!(
+            opener_background(Platform::Macos, &url),
+            opener(Platform::Macos, &url)
+        );
+
+        let launcher = FakeLauncher::default();
+        let mac_action = Action {
+            id: "bg".into(),
+            label: "BG".into(),
+            targets: PlatformTargets {
+                macos: bundle,
+                ..PlatformTargets::default()
+            },
+        };
+        assert_eq!(
+            run_background(&mac_action, Platform::Macos, &launcher),
+            Ok(RunOutcome::HandedOff)
+        );
+        assert_eq!(
+            launcher.0.borrow()[0],
+            (
+                "open".into(),
+                vec!["-g".into(), "-b".into(), "com.example.App".into()]
+            )
+        );
     }
 }

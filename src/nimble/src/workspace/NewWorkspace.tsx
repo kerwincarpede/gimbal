@@ -8,9 +8,9 @@ import { Adder } from "./AddItem";
 import Arrange, { Canvas } from "./Arrange";
 import { healthOf, useHealthChecks } from "./health";
 import Items from "./Items";
-import { captureItems, pruneLayoutsForRemovedItem } from "./layouts";
+import { captureItems } from "./layouts";
 import { Glyph } from "./Plate";
-import { COLOURS, GLYPHS, addKinds, appsOf, duplicateName, plural, profileProblem, type AddKind } from "./profile";
+import { COLOURS, GLYPHS, addKinds, appsOf, duplicateName, plural, profileProblem, removeProfileItem, toggleProfileRerun, type AddKind } from "./profile";
 
 export type Start = "start" | "capture" | "blank";
 
@@ -59,7 +59,7 @@ export default function NewWorkspace({ profiles, displays, start = "start", onCr
   }, [phase]);
 
   const name = profile.name.trim();
-  const nameProblem = !name ? "Name this workspace to create it." : duplicateName(profiles, name) ? `Another workspace is already called “${name}”.` : null;
+  const nameProblem = !name ? "Name this bench to create it." : duplicateName(profiles, name) ? `Another bench is already called “${name}”.` : null;
   const problems = [
     nameProblem && { step: 0, text: nameProblem },
     !profile.items.length && { step: 1, text: "Add something to open first." },
@@ -86,7 +86,7 @@ export default function NewWorkspace({ profiles, displays, start = "start", onCr
   if (phase === "start") {
     const count = open?.windows.length ?? 0;
     return (
-      <Dialog title="How do you want to start?" eyebrow="New workspace" onClose={onClose} footer={
+      <Dialog title="How do you want to start?" eyebrow="New bench" onClose={onClose} footer={
         <>
           <span className="why"><Icon name="info" />You can change everything afterwards.</span>
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
@@ -147,7 +147,7 @@ export default function NewWorkspace({ profiles, displays, start = "start", onCr
           )}
           {open?.available && (
             <>
-              <p className="sub" style={{ margin: 0 }}>Tick what this workspace should open. Nimble saves where each window is, for the displays you have now.</p>
+              <p className="sub" style={{ margin: 0 }}>Tick what this bench should open. Nimble saves where each window is, for the displays you have now.</p>
               <div className="cap-grid">
                 <ul className="cap-list" aria-label="Open now">
                   {!shown.length && <li className="faint">No windows are open.</li>}
@@ -185,8 +185,8 @@ export default function NewWorkspace({ profiles, displays, start = "start", onCr
 
   return (
     <Dialog
-      title={name || "Untitled workspace"}
-      eyebrow="New workspace"
+      title={name || "Untitled bench"}
+      eyebrow="New bench"
       onClose={onClose}
       below={
         <nav className="steptabs" aria-label="Steps">
@@ -206,7 +206,7 @@ export default function NewWorkspace({ profiles, displays, start = "start", onCr
           </span>
           {(step > 0 || start !== "blank") && <button type="button" className="btn" onClick={back}><Icon name="back" />Back</button>}
           {step < 2 && <button type="button" className="btn" onClick={() => setStep(step + 1)}>Next<Icon name="chev" /></button>}
-          <button type="button" className="btn signal" disabled={problems.length > 0} title={problems[0]?.text} onClick={create}>Create workspace</button>
+          <button type="button" className="btn signal" disabled={problems.length > 0} title={problems[0]?.text} onClick={create}>Create bench</button>
         </>
       }
     >
@@ -214,7 +214,7 @@ export default function NewWorkspace({ profiles, displays, start = "start", onCr
         {step === 0 && (
           <>
             <div>
-              <h3>Name your workspace</h3>
+              <h3>Name your bench</h3>
               <p className="sub">Use the name you'd say out loud. It shows in the list and in Leader Cuts.</p>
             </div>
             <div className="field">
@@ -287,8 +287,10 @@ export default function NewWorkspace({ profiles, displays, start = "start", onCr
               items={profile.items}
               empty="Nothing here yet. Choose App, Folder, Website or Command above to add the first thing."
               health={(item) => healthOf(item, platform, checks.installed)}
+              rerunOnSwitch={profile.rerunOnSwitch}
               onChange={(items) => setProfile({ ...profile, items })}
-              onRemove={(item) => setProfile({ ...profile, items: profile.items.filter(({ id }) => id !== item.id), layouts: pruneLayoutsForRemovedItem(profile.layouts ?? [], item.id) })}
+              onToggleRerun={(itemId, enabled) => setProfile(toggleProfileRerun(profile, itemId, enabled))}
+              onRemove={(item) => setProfile(removeProfileItem(profile, item.id))}
             />
           </>
         )}

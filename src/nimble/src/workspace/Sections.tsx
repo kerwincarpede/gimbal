@@ -48,7 +48,7 @@ export function Activity({ profileId, version }: { profileId: string; version: n
           })}
         </ul>
       ) : (
-        <p className="faint small">Not launched yet. Launches and rearranges show up here.</p>
+        <p className="faint small">Not launched yet. Launches, switches and rearranges show up here.</p>
       )}
     </section>
   );
@@ -177,7 +177,7 @@ export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
   const [giving, setGiving] = useState(false);
   const [leaderId, setLeaderId] = useState<string | null>(null);
   const [menu, setMenu] = useState("[]");
-  const [mode, setMode] = useState<"activate" | "restore">("activate");
+  const [mode, setMode] = useState<"activate" | "switch" | "restore">("activate");
   const leaders = config?.leaders ?? [];
   const paths = workspacePaths(leaders, profile.id);
   const leader = leaders.find(({ id }) => id === leaderId) ?? leaders[0];
@@ -189,10 +189,12 @@ export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
 
   const give = (key: string) => {
     if (!config || !leader) return;
-    const item = { type: "workspace" as const, key, autoLabel: true, label: `${mode === "restore" ? "Rearrange" : "Launch"} ${profile.name}`, profileId: profile.id, mode };
+    const prefix = mode === "restore" ? "Rearrange" : mode === "switch" ? "Switch" : "Launch";
+    const verb = mode === "restore" ? "rearranges" : mode === "switch" ? "switches to" : "launches";
+    const item = { type: "workspace" as const, key, autoLabel: true, label: `${prefix} ${profile.name}`, profileId: profile.id, mode };
     edit({ leaders: leaders.map((l) => (l.id === leader.id ? { ...l, items: replaceAt(l.items, path, [...level, item]) } : l)) });
     setGiving(false);
-    toast(`${keyLabel(leader.trigger.key, platform)} then ${[...path, key].map((k) => keyText(k, platform)).join(" ")} ${mode === "restore" ? "rearranges" : "launches"} ${profile.name}.${autosave ? "" : " Save Leader Cuts to keep it."}`, "info");
+    toast(`${keyLabel(leader.trigger.key, platform)} then ${[...path, key].map((k) => keyText(k, platform)).join(" ")} ${verb} ${profile.name}.${autosave ? "" : " Save Leader Cuts to keep it."}`, "info");
   };
 
   return (
@@ -200,7 +202,7 @@ export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
       <div className="wi-sec-head">
         <div>
           <p className="engrave">Leader Cuts</p>
-          <p className="sub">{paths.length ? "Keys that reach this workspace." : "No key reaches this workspace yet."}</p>
+          <p className="sub">{paths.length ? "Keys that reach this bench." : "No key reaches this bench yet."}</p>
         </div>
         {!giving && (
           <button type="button" className="btn sm" disabled={!config} onClick={() => {
@@ -221,7 +223,7 @@ export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
               <kbd className="kc sm">{keyLabel(found.leader.trigger.key, platform)}</kbd>
               <span className="faint">then</span>
               {found.keys.map((key, i) => <kbd key={i} className="kc sm">{keyText(key, platform)}</kbd>)}
-              <span>{found.mode === "restore" ? "rearranges its windows" : "launches it"}</span>
+              <span>{found.mode === "restore" ? "rearranges its windows" : found.mode === "switch" ? "switches to it" : "launches it"}</span>
               <button type="button" className="link-btn" onClick={() => onShowLeader({ leaderId: found.leader.id, keys: found.keys })}>Show</button>
             </div>
           ))}
@@ -229,7 +231,7 @@ export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
       )}
       {giving && !leader && (
         <div className="give">
-          <p className="small">You have no leaders yet. Add one in Leader Cuts, then give this workspace a key.</p>
+          <p className="small">You have no leaders yet. Add one in Leader Cuts, then give this bench a key.</p>
           <div className="row">
             <button type="button" className="btn sm" onClick={() => onShowLeader({ leaderId: null })}>Go to Leader Cuts</button>
             <button type="button" className="btn sm ghost" onClick={() => setGiving(false)}>Cancel</button>
@@ -258,12 +260,20 @@ export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
                 {menusOf(leader.items).map((m) => <option key={JSON.stringify(m.path)} value={JSON.stringify(m.path)}>{m.label}</option>)}
               </select>
             </div>
-            {rearrange && (
-              <div className="field">
-                <span className="label">Key does</span>
-                <Segmented label="Key does" size="sm" value={mode} onChange={setMode} options={[{ value: "activate", label: "Launch" }, { value: "restore", label: "Rearrange" }]} />
-              </div>
-            )}
+            <div className="field">
+              <span className="label">Key does</span>
+              <Segmented
+                label="Key does"
+                size="sm"
+                value={mode}
+                onChange={setMode}
+                options={[
+                  { value: "activate", label: "Launch" },
+                  { value: "switch", label: "Switch" },
+                  ...(rearrange ? [{ value: "restore" as const, label: "Rearrange" }] : []),
+                ]}
+              />
+            </div>
           </div>
           <div className="field">
             <span className="label">Pick a free key{suggestion ? ` · ${suggestion} is suggested` : ""}</span>

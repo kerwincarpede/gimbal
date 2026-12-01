@@ -13,10 +13,11 @@ interface Props {
 /** A launch or rearrange in place: a tick rail filling item by item, and each item's result. */
 export default function RunProgress({ activation, busy, onCancel, onDone }: Props) {
   const restore = activation.mode === "restore";
+  const switching = activation.mode === "switch";
   const running = activation.state === "running" || activation.state === "cancelling";
   const summary = runSummary(activation);
   return (
-    <section className="wi-sec run" aria-label={restore ? "Rearranging windows" : "Launch progress"}>
+    <section className="wi-sec run" aria-label={restore ? "Rearranging windows" : switching ? "Switching bench" : "Launch progress"}>
       {activation.items.length > 0 && (
         <div className="rail" style={{ "--n": activation.items.length } as CSSProperties} aria-hidden="true">
           {activation.items.map((item) => <span key={item.id} className={`tick ${itemState(item, restore).tone}`}><i /></span>)}
@@ -39,7 +40,7 @@ export default function RunProgress({ activation, busy, onCancel, onDone }: Prop
           <>
             <p className="run-sum" role="status">
               <span className="spin" />
-              {activation.state === "cancelling" ? "Finishing this step…" : restore ? `Rearranging ${activation.profileName}…` : `Launching ${activation.profileName}…`}
+              {activation.state === "cancelling" ? "Finishing this step…" : restore ? `Rearranging ${activation.profileName}…` : switching ? `Switching to ${activation.profileName}…` : `Launching ${activation.profileName}…`}
             </p>
             <button type="button" className="btn sm" disabled={busy || activation.state === "cancelling"} onClick={onCancel}>
               {activation.state === "cancelling" ? "Finishing this step…" : "Cancel"}

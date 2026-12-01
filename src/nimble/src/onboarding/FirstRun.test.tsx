@@ -177,7 +177,7 @@ describe("FirstRun", () => {
     expect(screen.getAllByRole("status").some((status) => status.textContent === "Hold Space · click the key to choose another")).toBe(true);
 
     next();
-    await waitFor(() => expect(rail("Step 4 of 5: First workspace")).toBeInTheDocument());
+    await waitFor(() => expect(rail("Step 4 of 5: First bench")).toBeInTheDocument());
     const [first] = savedConfigs(calls);
     expect(first.basedOn).toBe("r1");
     expect(first.config.leaders).toEqual([expect.objectContaining({ name: "Main", trigger: { key: "Space", mode: "hold", holdMs: 300 }, items: [] })]);
@@ -194,7 +194,7 @@ describe("FirstRun", () => {
     expect(requests(calls, "open")).toEqual([{ kind: "open", leaderId }]);
 
     expect(setupDismissed()).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Go to workspaces" }));
+    fireEvent.click(screen.getByRole("button", { name: "Go to benches" }));
     await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
     expect(savedConfigs(calls)).toHaveLength(3);
     expect(localStorage.getItem(SETUP_DISMISSED_KEY)).toBe("1");
@@ -230,7 +230,7 @@ describe("FirstRun", () => {
     next();
     fireEvent.click(screen.getByRole("button", { name: /^Hold Space/ }));
     next();
-    await waitFor(() => expect(rail("Step 4 of 5: First workspace")).toBeInTheDocument());
+    await waitFor(() => expect(rail("Step 4 of 5: First bench")).toBeInTheDocument());
     next("Skip setup");
     await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
     const held: LeaderConfig = { leaders: [{ ...existing, trigger: { key: "Space", mode: "hold", holdMs: 300 } }] };
@@ -267,7 +267,7 @@ describe("FirstRun", () => {
 
     fail = false;
     next();
-    await waitFor(() => expect(rail("Step 4 of 5: First workspace")).toBeInTheDocument());
+    await waitFor(() => expect(rail("Step 4 of 5: First bench")).toBeInTheDocument());
     expect(savedConfigs(calls).slice(-1)[0]?.config.leaders[0]).toEqual(existing);
     next("Not now");
     expect(screen.getByText("Press ⌃K anywhere to open your menu.")).toBeInTheDocument();
@@ -411,7 +411,7 @@ describe("FirstRun", () => {
     next("Get started");
     next();
     next();
-    await waitFor(() => expect(rail("Step 4 of 5: First workspace")).toBeInTheDocument());
+    await waitFor(() => expect(rail("Step 4 of 5: First bench")).toBeInTheDocument());
 
     // From what's open now opens the dialog on the capture screen; closing it comes back here.
     fireEvent.click(screen.getByRole("button", { name: /From what's open now/ }));
@@ -422,14 +422,14 @@ describe("FirstRun", () => {
     expect(sheet()).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Start blank/ }));
-    const dialog = screen.getByRole("dialog", { name: "Untitled workspace" });
+    const dialog = screen.getByRole("dialog", { name: "Untitled bench" });
     expect(within(dialog).queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Writing" } });
     fireEvent.click(within(dialog).getByRole("button", { name: /Next/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: /Website/ }));
     fireEvent.change(within(dialog).getByLabelText("Address"), { target: { value: "https://docs.example.com" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add website" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create workspace" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create bench" }));
 
     expect(screen.getAllByRole("dialog")).toEqual([sheet()]);
     expect(rail("Step 5 of 5: Done")).toBeInTheDocument();
@@ -481,7 +481,7 @@ describe("FirstRun", () => {
       next(name);
       await waitFor(() => expect(within(sheet()).getByRole("button", { name: "Skip setup" })).toBeInTheDocument());
     }
-    await waitFor(() => expect(rail("Step 4 of 5: First workspace")).toBeInTheDocument());
+    await waitFor(() => expect(rail("Step 4 of 5: First bench")).toBeInTheDocument());
     expect(screen.getByText(/This is optional\./)).toBeInTheDocument();
     next("Skip setup");
     await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));

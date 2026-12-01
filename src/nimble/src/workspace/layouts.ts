@@ -138,7 +138,7 @@ export function layoutProblem(profile: Profile): string | null {
       const item = profile.items.find(({ id }) => id === placement.itemId);
       const target = item?.targets[layout.platform];
       if (!target || target.type !== "app") {
-        return "Each placement needs a profile application on its platform.";
+        return "Each placement needs a bench application on its platform.";
       }
       const title = placement.title.trim();
       if (
@@ -153,6 +153,9 @@ export function layoutProblem(profile: Profile): string | null {
       selectors.push({ app: target.app, title });
       if (!layout.displays.includes(placement.displayId)) {
         return "Choose a display from this setup for each placement.";
+      }
+      if (placement.desk !== undefined && placement.desk !== null && !placement.desk.trim()) {
+        return "Enter a workspace name for the placement, or omit it.";
       }
       const { x, y, width, height } = placement.rect;
       if (

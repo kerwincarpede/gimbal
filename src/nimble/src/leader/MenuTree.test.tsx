@@ -56,8 +56,24 @@ describe("MenuTree", () => {
     expect(row("Tools")).toHaveTextContent("2 items");
     expect(row("One")).toHaveTextContent("1 item");
     expect(row("Desk")).toHaveTextContent("Desk work");
-    expect(row("Lost")).toHaveTextContent("Missing workspace");
+    expect(row("Lost")).toHaveTextContent("Missing bench");
     expect(row("Empty")).toHaveTextContent("0 items");
+  });
+
+  it("shows switch, back and reapply bench rows", () => {
+    show({
+      leader: {
+        ...leader,
+        items: [
+          { type: "workspace", key: "s", label: "Warm", profileId: "desk", mode: "switch" },
+          { type: "bench", key: "b", label: "Back", run: "back" },
+          { type: "bench", key: "r", label: "Reapply", run: "reapply" },
+        ],
+      },
+    });
+    expect(row("Warm")).toHaveTextContent("Desk work");
+    expect(row("Back")).toHaveTextContent("Previous bench");
+    expect(row("Reapply")).toHaveTextContent("Current bench");
   });
 
   it("selects the root or an item from its label or its row", () => {

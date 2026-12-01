@@ -14,11 +14,13 @@ interface Props {
   health: (item: Action) => Health;
   onChange: (items: Action[], options?: { quiet?: boolean }) => void;
   onRemove: (item: Action) => void;
+  rerunOnSwitch?: string[];
+  onToggleRerun?: (itemId: string, enabled: boolean) => void;
   empty?: string;
 }
 
-/** The things a workspace opens, in launch order, reordered by drag or the arrow keys. */
-export default function Items({ items, health, onChange, onRemove, empty }: Props) {
+/** The things a bench opens, in launch order, reordered by drag or the arrow keys. */
+export default function Items({ items, health, onChange, onRemove, rerunOnSwitch, onToggleRerun, empty }: Props) {
   const list = useRef<HTMLUListElement>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [drag, setDrag] = useState<{ id: string; order: Action[] } | null>(null);
@@ -69,6 +71,7 @@ export default function Items({ items, health, onChange, onRemove, empty }: Prop
             health={health(item)}
             open={open.has(item.id)}
             dragging={drag?.id === item.id}
+            rerun={rerunOnSwitch?.includes(item.id) ?? false}
             onToggle={() => setOpen((current) => {
               const next = new Set(current);
               if (!next.delete(item.id)) next.add(item.id);
@@ -84,6 +87,7 @@ export default function Items({ items, health, onChange, onRemove, empty }: Prop
             onPointerMove={moveDrag}
             onPointerUp={endDrag}
             onChange={replace}
+            onToggleRerun={onToggleRerun ? (enabled) => onToggleRerun(item.id, enabled) : undefined}
             onRemove={() => onRemove(item)}
           />
         ))}
@@ -98,20 +102,23 @@ interface RowProps {
   health: Health;
   open: boolean;
   dragging: boolean;
+  rerun: boolean;
   onToggle: () => void;
   onKey: (event: KeyboardEvent) => void;
   onPointerDown: (event: PointerEvent<HTMLButtonElement>) => void;
   onPointerMove: (event: PointerEvent<HTMLButtonElement>) => void;
   onPointerUp: () => void;
   onChange: (item: Action, quiet?: boolean) => void;
+  onToggleRerun?: (enabled: boolean) => void;
   onRemove: () => void;
 }
 
-function ItemRow({ item, health, open, dragging, onToggle, onKey, onPointerDown, onPointerMove, onPointerUp, onChange, onRemove }: RowProps) {
+function ItemRow({ item, health, open, dragging, rerun, onToggle, onKey, onPointerDown, onPointerMove, onPointerUp, onChange, onToggleRerun, onRemove }: RowProps) {
   const { platform } = useHost();
   const ids = useId();
   const [choosing, setChoosing] = useState(false);
   const target = item.targets[platform];
+  const canRerun = target.type === "folder" || target.type === "url" || target.type === "urls" || target.type === "command";
   const summary = target.type === "unavailable" ? `Not set up on ${PLATFORM_NAMES[platform]}` : targetSummary(target);
   const healthIcon: IconName | null = health.kind === "ok" ? "check" : health.kind === "missing" ? "warn" : null;
   return (
@@ -131,7 +138,7 @@ function ItemRow({ item, health, open, dragging, onToggle, onKey, onPointerDown,
         </button>
         {target.type === "app" ? <AppTile name={item.label} /> : <span className="item-ic"><Icon name={target.type === "unavailable" ? "info" : TYPE_ICONS[target.type]} /></span>}
         <div className="item-txt">
-          <b>{item.label}</b>
+          <b>{item.label}{target.type !== "app" && rerun && <span className="item-pill">Reruns on switch</span>}</b>
           <span>{summary}</span>
         </div>
         <span className={`hc ${health.kind === "ok" ? "ok" : health.kind === "off" ? "off" : "warn"}`}>
@@ -181,6 +188,16 @@ function ItemRow({ item, health, open, dragging, onToggle, onKey, onPointerDown,
               onChange={(next) => onChange({ ...item, targets: { ...item.targets, [platform]: next } })}
             />
           </div>
+          {onToggleRerun && canRerun && (
+            <label className="item-rerun">
+              <input
+                type="checkbox"
+                checked={rerun}
+                onChange={(e) => onToggleRerun(e.target.checked)}
+              />
+              <span>Rerun when switching to this bench</span>
+            </label>
+          )}
         </div>
       )}
     </li>

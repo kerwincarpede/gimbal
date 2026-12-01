@@ -62,6 +62,7 @@ export function itemLabel(item: MenuItem): string {
     case "action":
       return item.action.label;
     case "workspace":
+    case "bench":
       return item.label;
     case "submenu":
       return `${item.label} …`;
@@ -90,14 +91,16 @@ export function menuProblem(items: MenuItem[], profiles?: readonly Profile[]): s
       if (!item.label.trim()) return "Give the menu a label.";
       const nested = menuProblem(item.items, profiles);
       if (nested) return nested;
+    } else if (item.type === "bench") {
+      if (!item.label.trim()) return "Give the action a label.";
     } else if (item.type === "workspace") {
       if (!item.label.trim()) return "Give the action a label.";
-      if (!item.profileId.trim()) return `${item.label}: choose a workspace.`;
+      if (!item.profileId.trim()) return `${item.label}: choose a bench.`;
       if (profiles) {
         const profile = profiles.find(({ id }) => id === item.profileId);
-        if (!profile) return `${item.label}: its workspace was removed. Choose another one.`;
+        if (!profile) return `${item.label}: its bench was removed. Choose another one.`;
         if (item.mode === "restore" && !restorable(profile)) {
-          return `${item.label}: ${profile.name} has no window layout to rearrange. Add one in Workspaces, or choose Launch.`;
+          return `${item.label}: ${profile.name} has no window layout to rearrange. Add one in Benches, or choose Launch.`;
         }
       }
     } else if (!item.action.label.trim()) {

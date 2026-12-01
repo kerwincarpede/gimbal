@@ -151,7 +151,32 @@ describe("layout helpers", () => {
           },
         ],
       }),
-    ).toContain("profile application");
+    ).toContain("bench application");
+
+    expect(
+      layoutProblem({
+        ...base,
+        layouts: [
+          {
+            platform: "linux",
+            displays: ["DP-1"],
+            placements: [{ id: "p1", itemId: "editor", title: "", displayId: "DP-1", rect: { x: 0, y: 0, width: 50, height: 100 }, desk: "  " }],
+          },
+        ],
+      }),
+    ).toContain("workspace name");
+    expect(
+      layoutProblem({
+        ...base,
+        layouts: [
+          {
+            platform: "linux",
+            displays: ["DP-1"],
+            placements: [{ id: "p1", itemId: "editor", title: "", displayId: "DP-1", rect: { x: 0, y: 0, width: 50, height: 100 }, desk: "dev" }],
+          },
+        ],
+      }),
+    ).toBeNull();
 
     expect(
       layoutProblem({
@@ -298,7 +323,7 @@ describe("more layout validation", () => {
       layoutProblem(withLayouts([{ platform: "linux", displays: ["DP-1"], placements: [placement(), placement({ title: "Docs" })] }])),
     ).toContain("unique ID");
     expect(layoutProblem(withLayouts([{ platform: "linux", displays: ["DP-1"], placements: [placement({ itemId: "gone" })] }]))).toContain(
-      "profile application",
+      "bench application",
     );
   });
 

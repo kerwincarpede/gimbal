@@ -36,7 +36,7 @@ export interface LeaderFocus {
 
 const ADD_KINDS: { kind: Kind; title: string; text: string; icon: "app" | "launch" | "menu" }[] = [
   { kind: "app", title: "Action", text: "Opens an app, folder or website, or runs a command", icon: "app" },
-  { kind: "launch", title: "Workspace", text: "Launches a workspace or rearranges its windows", icon: "launch" },
+  { kind: "launch", title: "Bench", text: "Launches, switches, goes back or rearranges windows", icon: "launch" },
   { kind: "menu", title: "Menu", text: "Holds more items behind one key", icon: "menu" },
 ];
 
@@ -459,7 +459,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
                   {IDEAS.map((idea) => (
                     <button key={idea.name} type="button" className="idea" disabled={idea.name === "workspaces" && !profiles.length} onClick={() => fill(idea.name)}>
                       <span className="ihd"><span className={`tyb ty-${idea.icon === "launch" ? "launch" : idea.icon === "folder" ? "folder" : "url"}`}><Icon name={idea.icon} /></span><b>{idea.title}</b></span>
-                      <small>{idea.name === "workspaces" && !profiles.length ? "Make a workspace first, then give each one a key here." : idea.text}</small>
+                      <small>{idea.name === "workspaces" && !profiles.length ? "Make a bench first, then give each one a key here." : idea.text}</small>
                       <span className="ikeys">{ideaKeys(idea.name, profiles, platform, wayland).map((key, i) => <kbd key={i} className="kc xs">{key}</kbd>)}</span>
                     </button>
                   ))}
