@@ -83,6 +83,8 @@ pub(super) struct AxDesktop {
     next: WindowId,
     /// Each app's windows at its last complete read.
     last: HashMap<i32, Vec<Observed>>,
+    /// Windows the latest read served from `last` because their app was slow.
+    stale: std::collections::BTreeSet<WindowId>,
 }
 
 // SAFETY: Accessibility elements are CF objects that may be used from any
@@ -340,6 +342,7 @@ impl Desktop for AxDesktop {
             .retain(|known| apps.iter().any(|app| app.pid == known.pid));
         let mut last = HashMap::new();
         let mut out = Vec::new();
+        self.stale.clear();
         for app in apps.iter().filter(|app| !app.hidden) {
             let read = if Instant::now() < deadline {
                 self.read_app(app, deadline)
@@ -350,13 +353,21 @@ impl Desktop for AxDesktop {
                 Ok(windows) => windows,
                 Err(API_DISABLED) => return Err(ACCESSIBILITY.into()),
                 // A slow or busy app keeps the windows it had.
-                Err(_) => self.last.get(&app.pid).cloned().unwrap_or_default(),
+                Err(_) => {
+                    let cached = self.last.get(&app.pid).cloned().unwrap_or_default();
+                    self.stale.extend(cached.iter().map(|w| w.id));
+                    cached
+                }
             };
             out.extend(windows.iter().cloned());
             last.insert(app.pid, windows);
         }
         self.last = last;
         Ok(out)
+    }
+
+    fn stale(&self) -> std::collections::BTreeSet<WindowId> {
+        self.stale.clone()
     }
 
     fn known_ids(&self) -> Option<std::collections::BTreeSet<WindowId>> {

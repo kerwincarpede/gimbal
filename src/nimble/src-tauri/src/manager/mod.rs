@@ -256,6 +256,28 @@ impl Manager {
         result
     }
 
+    /// Stops placement and restores this session's frames on quit. A session
+    /// that is unsupported or never placed a window has nothing to do.
+    fn exit(&self) -> Result<(), String> {
+        {
+            let mut state = self.state.lock().unwrap();
+            if !state.observation.supported {
+                return Ok(());
+            }
+            // Released under the state lock, so no tick or desk command can
+            // place a window after this check.
+            state.requested = false;
+            state.paused = false;
+            if !self.tiler.lock().unwrap().has_placements() {
+                return Ok(());
+            }
+        }
+        // Polling stops once placement is disabled, so read today's displays
+        // and permission instead of trusting the last sample.
+        self.refresh();
+        self.recover(false)
+    }
+
     /// Samples desk membership and tiling while this process owns placement.
     /// Settings are read only while tiling; invalid settings keep `config`.
     fn tile(
@@ -519,13 +541,10 @@ pub(crate) fn recover() -> Result<(), String> {
 /// Restore live session frames before releasing the manager's AX identities.
 pub(crate) fn restore_on_exit() {
     #[cfg(unix)]
-    if let Some(manager) = MANAGER.get() {
-        // Polling stops once placement is disabled, so read today's displays
-        // and permission instead of trusting the last sample.
-        manager.refresh();
-        if let Err(error) = manager.recover(false) {
-            eprintln!("Could not recover Nimble's windows before quitting: {error}");
-        }
+    if let Some(manager) = MANAGER.get()
+        && let Err(error) = manager.exit()
+    {
+        eprintln!("Could not recover Nimble's windows before quitting: {error}");
     }
 }
 
@@ -740,6 +759,131 @@ mod tests {
         assert_eq!(manager.recover(false), Ok(()));
         assert_eq!(snapshot(&manager)["ownership"], "disabled");
         assert!(manager.recover(true).is_err());
+    }
+
+    /// Moves windows as asked, optionally reporting every frame as cached.
+    struct Settling {
+        windows: Arc<Mutex<Vec<crate::tiling::Observed>>>,
+        applied: Arc<Mutex<Vec<crate::tiling::Move>>>,
+        busy: bool,
+    }
+
+    impl crate::tiling::Desktop for Settling {
+        fn windows(&mut self) -> Result<Vec<crate::tiling::Observed>, String> {
+            Ok(self.windows.lock().unwrap().clone())
+        }
+        fn stale(&self) -> std::collections::BTreeSet<crate::tiling::WindowId> {
+            if self.busy {
+                self.windows.lock().unwrap().iter().map(|w| w.id).collect()
+            } else {
+                Default::default()
+            }
+        }
+        fn focused(&self) -> Result<crate::tiling::WindowId, String> {
+            Ok(1)
+        }
+        fn focus(&self, _: crate::tiling::WindowId) -> Result<(), String> {
+            Ok(())
+        }
+        fn apply(&mut self, moves: &[crate::tiling::Move]) {
+            self.applied.lock().unwrap().extend_from_slice(moves);
+            if self.busy {
+                return;
+            }
+            for m in moves {
+                for w in self.windows.lock().unwrap().iter_mut() {
+                    if w.id == m.id {
+                        w.frame = m.frame;
+                    }
+                }
+            }
+        }
+    }
+
+    fn editor_at(x: i32) -> Arc<Mutex<Vec<crate::tiling::Observed>>> {
+        Arc::new(Mutex::new(vec![crate::tiling::Observed {
+            id: 1,
+            bundle_id: None,
+            app_name: "Editor".into(),
+            frame: crate::tiling::Rect {
+                x,
+                y: 5,
+                width: 50,
+                height: 50,
+            },
+        }]))
+    }
+
+    fn two_displays() -> Value {
+        json!([
+            {"id":"ext","name":"HISENSE","primary":true,
+             "workArea":{"x":0,"y":0,"width":1000,"height":500}},
+            {"id":"int","name":"Retina","primary":false,"builtIn":true,
+             "workArea":{"x":1000,"y":0,"width":800,"height":500}}
+        ])
+    }
+
+    #[test]
+    fn a_send_read_back_from_a_busy_app_is_not_undone() {
+        let manager = Manager::new(|| Observation {
+            displays: two_displays(),
+            ..observation()
+        });
+        let applied = Arc::new(Mutex::new(Vec::new()));
+        *manager.tiler.lock().unwrap() = crate::tiling::Tiler::new(Box::new(Settling {
+            windows: editor_at(5),
+            applied: applied.clone(),
+            busy: true,
+        }));
+        manager.update(|state| {
+            state.requested = true;
+            true
+        });
+        manager
+            .desk_command("desk-send-and-follow", Some("7"))
+            .unwrap();
+        let applied = applied.lock().unwrap();
+        assert_eq!(applied.len(), 1, "the send must not be undone");
+        assert_eq!(applied[0].frame.x, 1005);
+    }
+
+    #[test]
+    fn quitting_restores_onto_the_displays_connected_now() {
+        let displays = Arc::new(Mutex::new(two_displays()));
+        let observed = displays.clone();
+        let manager = Manager::new(move || Observation {
+            displays: observed.lock().unwrap().clone(),
+            ..observation()
+        });
+        let applied = Arc::new(Mutex::new(Vec::new()));
+        *manager.tiler.lock().unwrap() = crate::tiling::Tiler::new(Box::new(Settling {
+            windows: editor_at(1100),
+            applied: applied.clone(),
+            busy: false,
+        }));
+        manager.update(|state| {
+            state.requested = true;
+            true
+        });
+        manager.tile(&mut Default::default(), || Ok(Default::default()));
+        manager.update(|state| {
+            state.requested = false;
+            true
+        });
+        // The built-in display goes away after polling has stopped.
+        *displays.lock().unwrap() = json!([two_displays()[0]]);
+        manager.exit().unwrap();
+        let last = *applied.lock().unwrap().last().unwrap();
+        assert_eq!((last.frame.x, last.frame.y), (0, 0));
+    }
+
+    #[test]
+    fn quitting_an_unsupported_session_is_silent() {
+        let manager = Manager::new(|| Observation {
+            supported: false,
+            ..observation()
+        });
+        assert_eq!(manager.exit(), Ok(()));
     }
 
     #[test]

@@ -358,16 +358,23 @@ fn landed(screens: &[Screen], target: Rect, actual: Rect) -> bool {
     }
 }
 
-/// The moves whose window is still observed somewhere other than where it was
-/// sent. A window that closed or was minimised meanwhile cannot be checked.
-fn unplaced(screens: &[Screen], moves: &[Move], after: &[Observed]) -> BTreeSet<WindowId> {
+/// The moves whose window is freshly observed somewhere other than where it
+/// was sent. A window that closed or was minimised meanwhile, or whose busy
+/// app was served from an earlier read, cannot be checked.
+fn unplaced(
+    screens: &[Screen],
+    moves: &[Move],
+    after: &[Observed],
+    stale: &BTreeSet<WindowId>,
+) -> BTreeSet<WindowId> {
     moves
         .iter()
         .filter(|m| {
-            after
-                .iter()
-                .find(|w| w.id == m.id)
-                .is_some_and(|w| !landed(screens, m.frame, w.frame))
+            !stale.contains(&m.id)
+                && after
+                    .iter()
+                    .find(|w| w.id == m.id)
+                    .is_some_and(|w| !landed(screens, m.frame, w.frame))
         })
         .map(|m| m.id)
         .collect()
@@ -399,6 +406,11 @@ pub trait Desktop: Send {
     /// Includes a configured floating overlay in the desk observation.
     #[cfg(unix)]
     fn set_overlay(&mut self, _: &str) {}
+    /// Windows the latest read repeated from an earlier one, such as those of
+    /// an app too busy to answer. Their frames are not proof of a placement.
+    fn stale(&self) -> BTreeSet<WindowId> {
+        BTreeSet::new()
+    }
     /// Returns placement failures to explicit desk and recovery requests.
     fn place(&mut self, moves: &[Move]) -> Result<(), String> {
         self.apply(moves);
@@ -523,7 +535,7 @@ impl Tiler {
         }
         self.desktop.place(moves)?;
         let after = self.desktop.windows()?;
-        match unplaced(screens, moves, &after).len() {
+        match unplaced(screens, moves, &after, &self.desktop.stale()).len() {
             0 => Ok(()),
             1 => Err("A window did not reach its display.".into()),
             n => Err(format!("{n} windows did not reach their display.")),
@@ -694,7 +706,7 @@ impl Tiler {
                     }
                     self.desktop.place(&moves)?;
                     let after = self.desktop.windows()?;
-                    let stranded = unplaced(screens, &moves, &after);
+                    let stranded = unplaced(screens, &moves, &after, &self.desktop.stale());
                     if !stranded.is_empty() {
                         // Keep only the windows that did not return, so the
                         // next recovery request, or quitting, retries them.
