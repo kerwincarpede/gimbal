@@ -45,7 +45,7 @@ The inspector is where you change a workspace. Changes save as you go, and the l
 
 Commands run exactly as written whenever you launch the workspace or press their key. Importing a configuration never runs anything by itself.
 
-Workspaces live in the configuration folder shown in **Settings → Configuration**. They are included when you change the folder, import or export, or open the last good copy. A workspace that can't be read is marked in the list so you can fix or delete it; the others keep working.
+Workspaces live in `workspaces.toml` in the configuration folder shown in **Settings → Configuration** (`~/.config/nimble` unless you choose another). Each workspace is a `[[profiles]]` table, matched by its `id`, so saving one keeps the comments on the others. **Edit as code** on the Workspaces page opens the file with highlighting and line-by-line problems. Workspaces are included when you change the folder, import or export, or open the last good copy. A workspace that can't be read is marked in the list so you can fix or delete it; the others keep working.
 
 ## Arranging windows
 

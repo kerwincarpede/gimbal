@@ -10,7 +10,9 @@
 pub mod action;
 pub mod config;
 pub mod executor;
+pub mod leaders_file;
 pub mod permissions;
+pub mod schemas;
 pub mod watch;
 
 use std::path::{Path, PathBuf};
@@ -27,7 +29,8 @@ use executor::{Launcher, RunOutcome, SystemLauncher};
 use permissions::Permission;
 
 /// Announced, with `{ revision }`, whenever the configuration is replaced
-/// by an import, a new folder or an edit made outside Nimble. The page and
+/// by an import, a new folder or an edit made outside Nimble; an outside
+/// edit also names the `file` that changed (such as `leaders`). The page and
 /// leader-owned Rust listen for it.
 pub const CONFIG_CHANGED_EVENT: &str = "runtime://config-changed";
 
@@ -47,14 +50,24 @@ pub fn announce_change<R: Runtime>(app: &AppHandle<R>, revision: &str) {
     let _ = app.emit(CONFIG_CHANGED_EVENT, json!({ "revision": revision }));
 }
 
-/// Watches the current configuration folder, replacing any earlier watch.
+/// Writes the schemas into the current configuration folder and watches it,
+/// replacing any earlier watch.
 /// A watcher that cannot start leaves the page's focus check as the only
 /// way outside edits are noticed.
 pub fn start_watch<R: Runtime>(app: &AppHandle<R>) {
     let state = app.state::<RuntimeState>();
     let folder = state.store().folder().to_path_buf();
+    // Best effort: a folder that cannot take the schemas still loads.
+    if let Err(error) = schemas::write_schemas(&folder) {
+        eprintln!("Nimble could not write the configuration schemas: {error}");
+    }
     let handle = app.clone();
-    let started = watch::start(folder, move |revision| announce_change(&handle, &revision));
+    let started = watch::start(folder, move |file, revision| {
+        let _ = handle.emit(
+            CONFIG_CHANGED_EVENT,
+            json!({ "revision": revision, "file": file }),
+        );
+    });
     let mut slot = state.watch.lock().unwrap_or_else(|p| p.into_inner());
     match started {
         Ok(watch) => *slot = Some(watch),
@@ -66,10 +79,17 @@ pub fn start_watch<R: Runtime>(app: &AppHandle<R>) {
 }
 
 impl RuntimeState {
-    /// Opens the configuration in the folder the user chose (the app's
-    /// config folder by default).
+    /// Opens the configuration in the folder the user chose, or
+    /// `~/.config/nimble` (the app's config folder when there is no home).
     pub fn open(app_config: PathBuf, app_data: PathBuf) -> Self {
-        let folder = config::read_location(&app_config, &app_config);
+        let default = config::home_folder()
+            .map_or_else(|| app_config.clone(), |home| config::default_folder(&home));
+        Self::open_in(app_config, app_data, &default)
+    }
+
+    /// Opens the configuration in the folder the user chose, or `default`.
+    pub fn open_in(app_config: PathBuf, app_data: PathBuf, default: &Path) -> Self {
+        let folder = config::read_location(&app_config, default);
         // Commands no longer need trusting; drop the list earlier versions kept.
         let _ = std::fs::remove_file(app_data.join(RETIRED_TRUST_FILE));
         Self {
@@ -138,10 +158,27 @@ pub enum RuntimeRequest {
     Revision,
     /// Asks for a folder and moves the configuration there.
     ChooseFolder,
-    /// Asks for a file and replaces every namespace with it.
+    /// Asks for a zip and replaces every configuration file with its files.
     Import { based_on: String },
-    /// Asks where to save, and writes every namespace there.
+    /// Asks for a folder and replaces every configuration file with its files.
+    ImportFolder { based_on: String },
+    /// Asks where to save, and writes every configuration file into a zip.
     Export,
+    /// The configuration files, whether each exists yet.
+    Files,
+    /// Opens one configuration file (such as `leaders`) in the text editor.
+    OpenFile { file: String },
+    /// One configuration file's text and its revision, for editing as code.
+    ReadFile { file: String },
+    /// The problems in `text` as the configuration file `file`.
+    CheckFile { file: String, text: String },
+    /// Saves `text` as the configuration file `file` if it has no problems
+    /// and the file is still at `based_on`.
+    SaveFile {
+        file: String,
+        text: String,
+        based_on: String,
+    },
     /// Whether Nimble starts at login.
     StartAtLogin,
     /// Turns starting at login on or off.
@@ -232,7 +269,7 @@ pub async fn handle<R: Runtime>(
             let picked = blocking(move || {
                 dialog
                     .file()
-                    .add_filter("Nimble configuration", &["json"])
+                    .add_filter("Nimble configuration", &["zip"])
                     .blocking_pick_file()
             })
             .await?;
@@ -250,13 +287,29 @@ pub async fn handle<R: Runtime>(
             announce_change(app, &snapshot.revision);
             to_value(snapshot)
         }
+        RuntimeRequest::ImportFolder { based_on } => {
+            let dialog = app.dialog().clone();
+            let Some(picked) = blocking(move || dialog.file().blocking_pick_folder()).await? else {
+                return Ok(Value::Null);
+            };
+            let path = picked.into_path().map_err(|e| e.to_string())?;
+            let store = state.store();
+            let snapshot = blocking(move || {
+                store.import_folder(&path, &based_on)?;
+                store.load()
+            })
+            .await?
+            .map_err(|e| e.to_string())?;
+            announce_change(app, &snapshot.revision);
+            to_value(snapshot)
+        }
         RuntimeRequest::Export => {
             let dialog = app.dialog().clone();
             let picked = blocking(move || {
                 dialog
                     .file()
-                    .set_file_name("nimble.json")
-                    .add_filter("Nimble configuration", &["json"])
+                    .set_file_name("nimble-configuration.zip")
+                    .add_filter("Nimble configuration", &["zip"])
                     .blocking_save_file()
             })
             .await?;
@@ -269,6 +322,38 @@ pub async fn handle<R: Runtime>(
                 .await?
                 .map_err(|e| e.to_string())?;
             Ok(Value::Bool(true))
+        }
+        RuntimeRequest::Files => to_value(files(&state.store())),
+        RuntimeRequest::ReadFile { file } => {
+            let store = state.store();
+            let (text, revision) = blocking(move || store.read_text(&file))
+                .await?
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "text": text, "revision": revision }))
+        }
+        RuntimeRequest::CheckFile { file, text } => to_value(config::check_text(&file, &text)),
+        RuntimeRequest::SaveFile {
+            file,
+            text,
+            based_on,
+        } => {
+            let store = state.store();
+            let saved = blocking(move || store.save_text(&file, &text, &based_on))
+                .await?
+                .map_err(|e| e.to_string())?;
+            match saved {
+                Ok(revision) => {
+                    announce_change(app, &revision);
+                    Ok(json!({ "saved": true, "revision": revision, "errors": [] }))
+                }
+                Err(errors) => Ok(json!({ "saved": false, "errors": errors })),
+            }
+        }
+        RuntimeRequest::OpenFile { file } => {
+            let store = state.store();
+            blocking(move || open_file(&store, &file, Platform::current(), &SystemLauncher))
+                .await??;
+            Ok(Value::Null)
         }
         RuntimeRequest::StartAtLogin => to_value(crate::background::start_at_login(app)?),
         RuntimeRequest::SetStartAtLogin { enabled } => {
@@ -302,6 +387,68 @@ pub async fn handle<R: Runtime>(
             Ok(Value::Null)
         }
     }
+}
+
+/// One configuration file as Settings lists it.
+///
+/// Mirrored by `ConfigFile` in `src/runtime/types.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigFileInfo {
+    pub name: String,
+    pub path: String,
+    pub exists: bool,
+}
+
+fn files(store: &ConfigStore) -> Vec<ConfigFileInfo> {
+    config::FILES
+        .iter()
+        .map(|(name, _)| {
+            let path = store.file(name);
+            ConfigFileInfo {
+                name: config::file_name(name),
+                path: path.to_string_lossy().into_owned(),
+                exists: path.exists(),
+            }
+        })
+        .collect()
+}
+
+/// The program and arguments that open `path` in a text editor.
+pub fn editor(platform: Platform, path: &str) -> (String, Vec<String>) {
+    match platform {
+        Platform::Macos => ("open".into(), vec!["-t".into(), path.into()]),
+        Platform::Windows => ("notepad.exe".into(), vec![path.into()]),
+        Platform::Linux => ("xdg-open".into(), vec![path.into()]),
+    }
+}
+
+/// Opens the configuration file `name` (such as `leaders`) in the text
+/// editor, creating it first so a file nothing was saved in can be edited.
+fn open_file(
+    store: &ConfigStore,
+    name: &str,
+    platform: Platform,
+    launcher: &dyn Launcher,
+) -> Result<(), String> {
+    let Some(namespace) = config::FILES
+        .iter()
+        .find(|(file, _)| *file == name)
+        .and_then(|(_, held)| held.first())
+    else {
+        return Err(format!("There is no {name} configuration file."));
+    };
+    let path = store.file(name);
+    if !path.exists() {
+        let based_on = store.current_revision().map_err(|e| e.to_string())?;
+        store
+            .save_namespace(namespace, json!({}), &based_on)
+            .map_err(|e| e.to_string())?;
+    }
+    let (program, args) = editor(platform, &path.to_string_lossy());
+    launcher
+        .spawn_detached(&program, &args)
+        .map_err(|e| format!("The file could not be opened. {e}"))
 }
 
 /// Opens `folder` in the file manager, creating it first so a folder
@@ -392,6 +539,47 @@ mod tests {
     }
 
     #[test]
+    fn opening_a_file_creates_it_and_hands_it_to_the_editor() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let launcher = Recorder(Mutex::new(Vec::new()));
+        open_file(&store, "settings", Platform::Macos, &launcher).unwrap();
+        let path = store.file("settings");
+        assert!(path.exists());
+        assert_eq!(
+            launcher.0.lock().unwrap().as_slice(),
+            [(
+                "open".to_string(),
+                vec!["-t".to_string(), path.to_string_lossy().into_owned()]
+            )]
+        );
+        assert!(open_file(&store, "nimble", Platform::Linux, &launcher).is_err());
+        assert_eq!(editor(Platform::Windows, "f").0, "notepad.exe");
+        assert_eq!(editor(Platform::Linux, "f").0, "xdg-open");
+        let listed = files(&store);
+        assert_eq!(listed.len(), config::FILES.len());
+        assert!(listed.iter().any(|f| f.name == "settings.toml" && f.exists));
+    }
+
+    #[test]
+    fn file_requests_parse() {
+        let request: RuntimeRequest = serde_json::from_value(json!({
+            "kind": "saveFile", "file": "leaders", "text": "version = 1", "basedOn": "none"
+        }))
+        .unwrap();
+        assert!(matches!(request, RuntimeRequest::SaveFile { based_on, .. } if based_on == "none"));
+        for request in [
+            json!({ "kind": "readFile", "file": "leaders" }),
+            json!({ "kind": "checkFile", "file": "leaders", "text": "" }),
+            json!({ "kind": "importFolder", "basedOn": "none" }),
+            json!({ "kind": "files" }),
+            json!({ "kind": "openFile", "file": "settings" }),
+        ] {
+            assert!(serde_json::from_value::<RuntimeRequest>(request).is_ok());
+        }
+    }
+
+    #[test]
     fn unknown_requests_are_refused() {
         assert!(serde_json::from_value::<RuntimeRequest>(json!({ "kind": "runShell" })).is_err());
     }
@@ -402,13 +590,15 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let retired = data.path().join(RETIRED_TRUST_FILE);
         std::fs::write(&retired, "[]").unwrap();
-        let state = RuntimeState::open(config.path().into(), data.path().into());
+        let home = tempfile::tempdir().unwrap();
+        let default = config::default_folder(home.path());
+        let state = RuntimeState::open_in(config.path().into(), data.path().into(), &default);
         assert!(!retired.exists());
-        assert_eq!(state.store().folder(), config.path());
+        assert_eq!(state.store().folder(), default);
         assert_eq!(state.data_folder(), data.path());
         let elsewhere = tempfile::tempdir().unwrap();
         state.relocate(elsewhere.path()).unwrap();
-        let reopened = RuntimeState::open(config.path().into(), data.path().into());
+        let reopened = RuntimeState::open_in(config.path().into(), data.path().into(), &default);
         assert_eq!(reopened.store().folder(), elsewhere.path());
     }
 }

@@ -69,6 +69,21 @@ export interface ConfigSnapshot {
   recoveredFrom: string | null;
 }
 
+/** Mirrors `ConfigFileInfo` in src-tauri/src/runtime/mod.rs. */
+export interface ConfigFile {
+  /** The file's name, such as `leaders.toml`. */
+  name: string;
+  path: string;
+  exists: boolean;
+}
+
+/** Mirrors `TextError` in src-tauri/src/runtime/config.rs: a problem at a 1-based line and column. */
+export interface TextError {
+  line: number;
+  column: number;
+  message: string;
+}
+
 /** Mirrors `RunOutcome` in src-tauri/src/runtime/executor.rs. */
 export type RunOutcome =
   | { status: "handedOff" }

@@ -29,6 +29,8 @@ interface Backend {
   load?: () => ConfigSnapshot;
 }
 
+const FILES = ["leaders", "workspaces", "tiling", "settings"].map((name) => ({ name: `${name}.toml`, path: `/home/me/.config/nimble/${name}.toml`, exists: name !== "tiling" }));
+
 function backend(options: Backend = {}): CommandCall[] {
   return mockCommands({
     app_info: () => ({ name: "Nimble", version: "0.4.0" }),
@@ -53,7 +55,12 @@ function backend(options: Backend = {}): CommandCall[] {
         case "chooseFolder":
           return options.chooseFolder ? options.chooseFolder() : null;
         case "import":
+        case "importFolder":
           return options.importConfig ? options.importConfig() : null;
+        case "files":
+          return FILES;
+        case "openFile":
+          return null;
         case "export":
           return options.exported ? options.exported() : true;
         case "revealFolder":
@@ -364,6 +371,17 @@ describe("Settings", () => {
       fireEvent.click(screen.getByRole("button", { name: "Import…" }));
       await waitFor(() => expect(requests(calls, "import")).toHaveLength(2));
       expect(requests(calls, "import")).toEqual([{ kind: "import", basedOn: "r1" }, { kind: "import", basedOn: "r2" }]);
+    });
+
+    it("imports a folder and opens a file in the editor", async () => {
+      const calls = backend({ importConfig: () => ({ ...SNAPSHOT, revision: "r2" }) });
+      settings({ section: "configuration" });
+      fireEvent.click(await screen.findByRole("button", { name: "Open leaders.toml in editor" }));
+      await waitFor(() => expect(requests(calls, "openFile")).toEqual([{ kind: "openFile", file: "leaders" }]));
+      fireEvent.click(screen.getByRole("button", { name: "Import folder…" }));
+      expect(await screen.findByText("Configuration imported")).toBeInTheDocument();
+      expect(requests(calls, "importFolder")).toEqual([{ kind: "importFolder", basedOn: "r1" }]);
+      expect(screen.getByText("settings.toml")).toBeInTheDocument();
     });
 
     it("exports, saying so only when a file was written", async () => {

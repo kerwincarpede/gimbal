@@ -17,6 +17,7 @@ import { duplicateProfile, metaLine, plural } from "./profile";
 import { settledCount } from "./run";
 import { useActivation } from "./useActivation";
 import { useWorkspaces } from "./useWorkspaces";
+import CodeEditor from "../runtime/CodeEditor";
 import "./workspace.css";
 
 interface Props {
@@ -29,6 +30,7 @@ interface Props {
 export default function WorkspacePage({ onShowLeader, initialStart = null }: Props) {
   const { platform, wayland } = useHost();
   const { snapshot, profiles, error, save, change, reload } = useWorkspaces();
+  const [asCode, setAsCode] = useState(false);
   const { config } = useLeaders();
   const toast = useToast();
   const activation = useActivation();
@@ -145,8 +147,12 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
       <aside className="list-pane" aria-label="Workspaces">
         <div className="lp-head">
           <h1>Workspaces</h1>
-          <button type="button" className="btn signal sm" onClick={() => setCreating("start")}><Icon name="plus" />New</button>
+          <div className="row">
+            <button type="button" className="btn sm" onClick={() => setAsCode(true)}>Edit as code</button>
+            <button type="button" className="btn signal sm" onClick={() => setCreating("start")}><Icon name="plus" />New</button>
+          </div>
         </div>
+        {asCode && <CodeEditor file="workspaces" onClose={() => setAsCode(false)} />}
         <p className="lp-sub">{plural(profiles.length, "workspace")}</p>
         {attention.length > 0 && (
           <button type="button" className="health-sum" onClick={() => setSelected(attention[0].id)}>

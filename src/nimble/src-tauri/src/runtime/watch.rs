@@ -13,7 +13,7 @@ use std::time::Duration;
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer};
 
-use super::config::{self, CONFIG_FILE, ConfigStore};
+use super::config::{self, ConfigStore, FILES};
 
 /// How long changes settle before one announcement.
 pub const DEBOUNCE: Duration = Duration::from_millis(250);
@@ -23,13 +23,32 @@ pub struct ConfigWatch {
     _debouncer: Debouncer<RecommendedWatcher>,
 }
 
-/// Whether a batch touched the configuration file in `folder`.
+/// The configuration files a batch touched in `folder`, by name (such as
+/// `leaders`). inotify reports paths as watched (through a symlinked
+/// folder); FSEvents reports resolved ones, so either form counts. A batch
+/// the watcher could not describe touches every file.
+pub fn touched_files(batch: &DebouncedEventBatch, folder: &Path) -> Vec<&'static str> {
+    let resolved = std::fs::canonicalize(folder).ok();
+    FILES
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| match batch {
+            DebouncedEventBatch::Events(events) => {
+                let file = config::file_name(name);
+                let given = folder.join(&file);
+                let resolved = resolved.as_ref().map(|f| f.join(&file));
+                events
+                    .iter()
+                    .any(|e| e.path == given || resolved.as_ref() == Some(&e.path))
+            }
+            _ => true,
+        })
+        .collect()
+}
+
+/// Whether a batch touched any configuration file in `folder`.
 pub fn touches_config(batch: &DebouncedEventBatch, folder: &Path) -> bool {
-    let file = folder.join(CONFIG_FILE);
-    match batch {
-        DebouncedEventBatch::Events(events) => events.iter().any(|e| e.path == file),
-        _ => true,
-    }
+    !touched_files(batch, folder).is_empty()
 }
 
 /// The revision to announce, unless it is the one Nimble just wrote.
@@ -37,24 +56,26 @@ pub fn outside_revision(on_disk: String, written: Option<&str>) -> Option<String
     (written != Some(on_disk.as_str())).then_some(on_disk)
 }
 
-/// Starts watching `folder`. `changed` gets each outside revision.
+/// Starts watching `folder`. `changed` gets the name of each file edited
+/// outside Nimble and the configuration's revision after it.
 pub fn start(
     folder: PathBuf,
-    changed: impl Fn(String) + Send + 'static,
+    changed: impl Fn(&str, String) + Send + 'static,
 ) -> Result<ConfigWatch, String> {
     let store = ConfigStore::new(&folder);
     let watched = folder.clone();
     let mut debouncer = new_debouncer(DEBOUNCE, move |result: DebounceEventResult| {
         let Ok(batch) = result else { return };
-        if !touches_config(&batch, &watched) {
-            return;
-        }
-        let Ok(on_disk) = store.current_revision() else {
-            return;
-        };
-        if let Some(revision) = outside_revision(on_disk, config::last_written(&watched).as_deref())
-        {
-            changed(revision);
+        for name in touched_files(&batch, &watched) {
+            let Ok(on_disk) = store.file_revision(name) else {
+                continue;
+            };
+            let written = config::last_written(&store.file(name));
+            if outside_revision(on_disk, written.as_deref()).is_some()
+                && let Ok(revision) = store.current_revision()
+            {
+                changed(name, revision);
+            }
         }
     })
     .map_err(|e| e.to_string())?;
@@ -79,12 +100,35 @@ mod tests {
     }
 
     #[test]
-    fn only_the_configuration_file_counts() {
+    fn only_the_configuration_files_count() {
         let folder = Path::new("/c");
-        assert!(touches_config(&batch(folder.join(CONFIG_FILE)), folder));
+        assert_eq!(
+            touched_files(&batch(folder.join("tiling.toml")), folder),
+            ["tiling"]
+        );
         assert!(!touches_config(
-            &batch(folder.join("nimble.last-good.json")),
+            &batch(folder.join("tiling.last-good.toml")),
             folder
+        ));
+        assert!(!touches_config(&batch(folder.join("nimble.json")), folder));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_folder_matches_as_given_or_resolved_paths() {
+        let real = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let linked = home.path().join("nimble");
+        std::os::unix::fs::symlink(real.path(), &linked).unwrap();
+        let resolved = std::fs::canonicalize(real.path()).unwrap();
+        assert!(touches_config(&batch(linked.join("leaders.toml")), &linked));
+        assert!(touches_config(
+            &batch(resolved.join("leaders.toml")),
+            &linked
+        ));
+        assert!(!touches_config(
+            &batch(resolved.join("other.json")),
+            &linked
         ));
     }
 
@@ -92,20 +136,20 @@ mod tests {
     fn a_store_save_is_filtered_but_an_outside_write_is_not() {
         let dir = tempfile::tempdir().unwrap();
         let store = ConfigStore::new(dir.path());
-        let rev = store.save_namespace("leader", json!(1), "none").unwrap();
-        assert_eq!(config::last_written(dir.path()), Some(rev.clone()));
+        store
+            .save_namespace("leader", json!({"a": 1}), "none")
+            .unwrap();
+        let file = store.file("leaders");
+        let rev = store.file_revision("leaders").unwrap();
+        assert_eq!(config::last_written(&file), Some(rev.clone()));
         let seen = |store: &ConfigStore| {
             outside_revision(
-                store.current_revision().unwrap(),
-                config::last_written(dir.path()).as_deref(),
+                store.file_revision("leaders").unwrap(),
+                config::last_written(&file).as_deref(),
             )
         };
         assert_eq!(seen(&store), None);
-        std::fs::write(
-            dir.path().join(CONFIG_FILE),
-            br#"{"version":1,"namespaces":{}}"#,
-        )
-        .unwrap();
+        std::fs::write(&file, "version = 1\n").unwrap();
         let outside = seen(&store);
         assert!(outside.is_some());
         assert_ne!(outside, Some(rev));

@@ -24,6 +24,7 @@ import { canonicalLeader, newLeader, type Leader, type MenuItem } from "./types"
 import SaveStatus from "./SaveStatus";
 import { useAutosave } from "./useAutosave";
 import { useLeaders } from "./useLeaders";
+import CodeEditor from "../runtime/CodeEditor";
 import "./leader.css";
 
 /** Where to open Leader Cuts: a leader, and optionally an item by its keys. */
@@ -41,7 +42,8 @@ const ADD_KINDS: { kind: Kind; title: string; text: string; icon: "app" | "launc
 /** Leader Cuts: leaders and the keyboard map on top, the menu tree and the inspector below. */
 export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const { platform, wayland } = useHost();
-  const { config, saved, status, edit } = useLeaders();
+  const { config, saved, status, edit, dirty } = useLeaders();
+  const [asCode, setAsCode] = useState(false);
   const { profiles } = useWorkspaces();
   const toast = useToast();
   const [autosave] = useAutosave();
@@ -287,7 +289,11 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
     <div className="lc" style={{ "--band": band.value } as CSSProperties}>
       <PanelRow panel="leaders" first={
         <aside className="lc-left" aria-label="Leaders">
-          <div className="lp-head"><h1>Leader Cuts</h1></div>
+          <div className="lp-head">
+            <h1>Leader Cuts</h1>
+            <button type="button" className="btn sm" disabled={dirty} title={dirty ? "Wait for your changes to save first" : undefined} onClick={() => setAsCode(true)}>Edit as code</button>
+          </div>
+          {asCode && <CodeEditor file="leaders" onClose={() => setAsCode(false)} />}
           <p className="lp-sub">Each leader is a key that opens its own menu. {status?.hyper?.supported && "Hold Hyper with a key to run a shortcut."}</p>
           {(leaders.length > 0 || hyperConfigured) && (
             <div className="leaders-stack">

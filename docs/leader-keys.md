@@ -176,7 +176,22 @@ A configuration saved before Leader Cuts had one menu and several triggers. Nimb
 
 ## Configuration safety
 
-- **Atomic saves and recovery:** saves are atomic, and Nimble keeps the last clean file as `nimble.last-good.json` and opens it if `nimble.json` can't be read.
-- **Outside edits:** Nimble watches the configuration folder and checks the file when you save and when the window comes back to the front.
-- **Folder, import and export:** **Settings → Configuration** has **Change…**, **Show in Finder** (or File Explorer, or Files), **Import…** and **Export…**. Save or discard Leader Cuts changes before importing or changing the folder.
+- **Files:** leaders live in `~/.config/nimble/leaders.toml` (`%USERPROFILE%\.config\nimble` on Windows). Each leader is a `[leaders.<id>]` table; `[leaders.<id>.menus]` gives each submenu's label by its chord, and `[leaders.<id>.keys]` says what each chord does. A chord is the keys you press, separated by spaces:
+
+  ```toml
+  [leaders.main]
+  name = "Main"
+
+  [leaders.main.menus]
+  o = "Open"
+
+  [leaders.main.keys]
+  "o w" = { type = "workspace", label = "Work", profileId = "work", mode = "launch" }
+  ```
+
+- **Comments survive:** saving in Leader Cuts changes only the values you changed, so your comments, order and layout stay.
+- **Atomic saves and recovery:** saves are atomic, and Nimble keeps the last clean copy as `leaders.last-good.toml` and opens it if `leaders.toml` can't be read.
+- **Outside edits:** Nimble watches the configuration folder, reloads a file when it changes and checks it when you save and when the window comes back to the front.
+- **Edit as code:** **Edit as code** in Leader Cuts opens `leaders.toml` with highlighting. Nimble marks each problem on its line and column, and **Save** waits until there are none. If the file changes outside Nimble meanwhile, **Reload** shows the new text.
+- **Folder, import and export:** **Settings → Configuration** lists the files, with **Edit as code** and **Open in editor**, and has **Change…**, **Show in Finder** (or File Explorer, or Files), **Import…** (a zip), **Import folder…** and **Export…** (a zip of every file). Save or discard Leader Cuts changes before importing or changing the folder.
 - **Commands:** a command runs exactly as written when you press its key. Importing a configuration never runs anything by itself.

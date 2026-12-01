@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { runtime } from "../runtime/api";
-import type { BackgroundStatus, PermissionName, Permissions } from "../runtime/types";
+import type { BackgroundStatus, ConfigFile, PermissionName, Permissions } from "../runtime/types";
 import MenuSettingsSection from "../leader/MenuSettingsSection";
 import { useLeaders } from "../leader/useLeaders";
 import { appInfo } from "./api";
@@ -10,6 +10,7 @@ import NimbleLogo from "./NimbleLogo";
 import { Icon, type IconName } from "./icons";
 import { keyLabel, settingsShortcut } from "./keys";
 import { fileManager, trayName, useHost } from "./platform";
+import CodeEditor from "../runtime/CodeEditor";
 import { useToast } from "./toast";
 import type { SettingsSection } from "./openSettings";
 import { TEXT_SCALE } from "./textSize";
@@ -347,9 +348,13 @@ function Configuration() {
   const [folder, setFolder] = useState<string | null>(null);
   const [revision, setRevision] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [files, setFiles] = useState<ConfigFile[]>([]);
+  const [asCode, setAsCode] = useState<string | null>(null);
+  const listFiles = () => runtime({ kind: "files" }).then(setFiles);
   const load = () => runtime({ kind: "load" }).then((snapshot) => {
     setFolder(snapshot.folder);
     setRevision(snapshot.revision);
+    return listFiles();
   });
   useEffect(() => {
     load().catch((e: unknown) => setMessage(String(e)));
@@ -361,18 +366,19 @@ function Configuration() {
     setRevision(next.revision);
     setMessage(null);
     toast(text);
+    listFiles().catch(fail);
   };
   return (
     <>
       <div>
         <h3>Configuration</h3>
-        <p className="sub">Workspaces and Leader Cuts are saved in one folder.</p>
+        <p className="sub">Every setting is saved in commented TOML files in one folder, ready to keep with your dotfiles.</p>
       </div>
       <section className="set-group">
         <div className="set-row">
           <div className="set-wide">
             <b>Folder</b>
-            <p>Point it at a synced folder to use the same setup on another computer.</p>
+            <p>Point it at a synced folder, or link ~/.config/nimble to your dotfiles, to use the same setup on another computer.</p>
             <code className="path">{folder ?? "…"}</code>
           </div>
           <div className="row">
@@ -385,13 +391,37 @@ function Configuration() {
           </div>
         </div>
         <div className="set-row">
+          <div className="set-wide">
+            <b>Files</b>
+            <p>Edit them in any text editor. Nimble keeps your comments and reloads a file when it changes.</p>
+            <ul className="cfg-files">
+              {files.map((file) => (
+                <li key={file.name}>
+                  <code className="path">{file.name}</code>
+                  <span className="row">
+                    <button type="button" className="btn sm" aria-label={`Edit ${file.name} as code`} disabled={dirty} onClick={() => setAsCode(file.name.replace(/\.toml$/, ""))}>
+                      Edit as code
+                    </button>
+                    <button type="button" className="btn sm" aria-label={`Open ${file.name} in editor`} disabled={dirty} onClick={() => runtime({ kind: "openFile", file: file.name.replace(/\.toml$/, "") }).then(listFiles).catch(fail)}>
+                      Open in editor
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+        <div className="set-row">
           <div>
             <b>Import and export</b>
-            <p>Importing replaces your whole configuration, including its commands.</p>
+            <p>Export saves every file in one zip. Importing a zip or a folder replaces your whole configuration, including its commands, and runs nothing.</p>
           </div>
           <div className="row">
             <button type="button" className="btn sm" disabled={dirty || !revision} onClick={() => revision && runtime({ kind: "import", basedOn: revision }).then((next) => replaced(next, "Configuration imported")).catch(fail)}>
               Import…
+            </button>
+            <button type="button" className="btn sm" disabled={dirty || !revision} onClick={() => revision && runtime({ kind: "importFolder", basedOn: revision }).then((next) => replaced(next, "Configuration imported")).catch(fail)}>
+              Import folder…
             </button>
             <button type="button" className="btn sm" onClick={() => runtime({ kind: "export" }).then((saved) => saved && toast("Configuration exported")).catch(fail)}>
               Export…
@@ -399,6 +429,7 @@ function Configuration() {
           </div>
         </div>
       </section>
+      {asCode && <CodeEditor file={asCode} onClose={() => { setAsCode(null); listFiles().catch(fail); }} />}
       {dirty && <p className="msg warn">Save or discard your Leader Cuts changes before importing or changing the folder.</p>}
       {message && <p className="msg bad" role="alert">{message}</p>}
     </>

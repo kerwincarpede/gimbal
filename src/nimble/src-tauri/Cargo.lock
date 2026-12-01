@@ -2385,9 +2385,12 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tempfile",
+ "toml",
+ "toml_edit",
  "window-vibrancy",
  "windows",
  "x11rb",
+ "zip",
 ]
 
 [[package]]
@@ -4504,6 +4507,7 @@ dependencies = [
  "indexmap 2.14.2",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { BackgroundStatus, ConfigSnapshot, PermissionName, Permissions, Platform } from "./types";
+import type { BackgroundStatus, ConfigFile, ConfigSnapshot, TextError, PermissionName, Permissions, Platform } from "./types";
 
 /**
  * Mirrors `RuntimeRequest` in src-tauri/src/runtime/mod.rs. Add a variant on
@@ -13,7 +13,13 @@ export type RuntimeRequest =
   | { kind: "revision" }
   | { kind: "chooseFolder" }
   | { kind: "import"; basedOn: string }
+  | { kind: "importFolder"; basedOn: string }
   | { kind: "export" }
+  | { kind: "files" }
+  | { kind: "openFile"; file: string }
+  | { kind: "readFile"; file: string }
+  | { kind: "checkFile"; file: string; text: string }
+  | { kind: "saveFile"; file: string; text: string; basedOn: string }
   | { kind: "startAtLogin" }
   | { kind: "setStartAtLogin"; enabled: boolean }
   | { kind: "quit" }
@@ -32,7 +38,13 @@ export interface RuntimeResults {
   revision: string;
   chooseFolder: ConfigSnapshot | null;
   import: ConfigSnapshot | null;
+  importFolder: ConfigSnapshot | null;
   export: boolean;
+  files: ConfigFile[];
+  openFile: null;
+  readFile: { text: string; revision: string };
+  checkFile: TextError[];
+  saveFile: { saved: boolean; revision?: string; errors: TextError[] };
   startAtLogin: boolean;
   setStartAtLogin: boolean;
   quit: null;

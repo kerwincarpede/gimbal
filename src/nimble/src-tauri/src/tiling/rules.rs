@@ -1,4 +1,4 @@
-//! The `tiling` namespace of `nimble.json`: gaps, per-display overrides,
+//! The `tiling` namespace, at the top of `tiling.toml`: gaps, per-display overrides,
 //! float rules and the root layout.
 
 use serde::Deserialize;

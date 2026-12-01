@@ -1,0 +1,5 @@
+.code-dlg { width: min(880px, 94vw); }
+.code-body { display: grid; gap: 8px; padding: 0 20px 12px; min-width: 0; }
+.code-host { height: min(60vh, 560px); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.code-host .cm-editor { height: 100%; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 13px; }
+.code-host .cm-editor.cm-focused { outline: none; }
