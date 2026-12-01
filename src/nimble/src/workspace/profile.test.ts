@@ -15,7 +15,9 @@ import {
   moveItem,
   plural,
   profileProblem,
+  removeProfileItem,
   targetSummary,
+  toggleProfileRerun,
   uniqueName,
 } from "./profile";
 
@@ -38,10 +40,12 @@ const docs: Action = {
 const profile = (overrides: Partial<Profile> = {}): Profile => ({ id: "work", name: "Work", items: [figma, docs], ...overrides });
 
 describe("plates", () => {
-  it("pluralises counts", () => {
+  it("pluralises counts including irregular nouns", () => {
     expect(plural(1, "thing")).toBe("1 thing");
     expect(plural(0, "thing")).toBe("0 things");
     expect(plural(4, "thing")).toBe("4 things");
+    expect(plural(1, "bench", "benches")).toBe("1 bench");
+    expect(plural(2, "bench", "benches")).toBe("2 benches");
   });
 
   it("keeps a chosen colour and derives a stable one otherwise", () => {
@@ -133,18 +137,27 @@ describe("metaLine and canRearrange", () => {
 });
 
 describe("profileProblem", () => {
-  it("accepts a complete workspace", () => {
+  it("accepts a complete bench", () => {
     expect(profileProblem(profile())).toBeNull();
   });
 
-  it("asks for a workspace name and item names", () => {
-    expect(profileProblem(profile({ name: "  " }))).toBe("Give the workspace a name.");
+  it("asks for a bench name and item names", () => {
+    expect(profileProblem(profile({ name: "  " }))).toBe("Give the bench a name.");
     expect(profileProblem(profile({ items: [{ ...figma, label: " " }] }))).toBe("Give each thing a name.");
   });
 
   it("names the item and platform with a target problem", () => {
     const broken: Action = { ...docs, targets: { ...docs.targets, windows: { type: "folder", path: "" } } };
     expect(profileProblem(profile({ items: [broken] }))).toBe("Docs on Windows: Choose a folder.");
+  });
+
+  it("validates landingDesk and rerunOnSwitch", () => {
+    expect(profileProblem(profile({ landingDesk: "  " }))).toMatch(/workspace/i);
+    expect(profileProblem(profile({ landingDesk: "dev" }))).toBeNull();
+    expect(profileProblem(profile({ rerunOnSwitch: ["missing"] }))).toBeTruthy();
+    expect(profileProblem(profile({ rerunOnSwitch: ["docs", "docs"] }))).toBeTruthy();
+    expect(profileProblem(profile({ rerunOnSwitch: ["figma"] }))).toBeTruthy();
+    expect(profileProblem(profile({ rerunOnSwitch: ["docs"] }))).toBeNull();
   });
 
   it("reports layout problems", () => {
@@ -170,14 +183,16 @@ describe("names", () => {
 });
 
 describe("duplicateProfile", () => {
-  it("copies with fresh IDs and points placements at the copied items", () => {
+  it("copies with fresh IDs, remaps placements and rerunOnSwitch, and copies a bench without layouts", () => {
     const original = profile({
+      landingDesk: "code",
+      rerunOnSwitch: ["docs", "gone"],
       layouts: [
         {
           platform: "macos",
           displays: ["d1"],
           placements: [
-            { id: "p1", itemId: "figma", title: "", displayId: "d1", rect: { x: 0, y: 0, width: 50, height: 100 } },
+            { id: "p1", itemId: "figma", title: "", displayId: "d1", rect: { x: 0, y: 0, width: 50, height: 100 }, desk: "design" },
             { id: "p2", itemId: "gone", title: "", displayId: "d1", rect: { x: 50, y: 0, width: 50, height: 100 } },
           ],
         },
@@ -186,15 +201,21 @@ describe("duplicateProfile", () => {
     const copy = duplicateProfile(original, [original]);
     expect(copy.name).toBe("Work 2");
     expect(copy.id).not.toBe(original.id);
+    expect(copy.landingDesk).toBe("code");
     expect(copy.items.map(({ label }) => label)).toEqual(["Figma", "Docs"]);
     expect(copy.items[0].id).not.toBe("figma");
+    expect(copy.rerunOnSwitch).toEqual([copy.items[1].id, "gone"]);
     const [moved, kept] = copy.layouts?.[0].placements ?? [];
     expect(moved.itemId).toBe(copy.items[0].id);
+    expect(moved.desk).toBe("design");
     expect(moved.id).not.toBe("p1");
     expect(kept.itemId).toBe("gone");
-  });
 
-  it("copies a workspace without layouts", () => {
+    const toggled = toggleProfileRerun(toggleProfileRerun(original, "docs", false), "docs", true);
+    expect(toggled.rerunOnSwitch).toEqual(["gone", "docs"]);
+    const removed = removeProfileItem(toggled, "docs");
+    expect(removed.items.map(({ id }) => id)).toEqual(["figma"]);
+    expect(removed.rerunOnSwitch).toEqual(["gone"]);
     expect(duplicateProfile(profile(), []).layouts).toEqual([]);
   });
 });

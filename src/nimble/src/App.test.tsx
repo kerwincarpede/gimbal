@@ -126,17 +126,17 @@ async function ready(shortcut: string) {
 describe("App", () => {
   beforeEach(() => localStorage.clear());
 
-  it("opens on Workspaces and moves between the two places", async () => {
+  it("opens on Benches and moves between the two places", async () => {
     backend();
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
-    expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
+    expect(within(sections()).getByRole("button", { name: "Benches" })).toHaveAttribute("aria-current", "page");
 
     fireEvent.click(within(sections()).getByRole("button", { name: "Leader Cuts" }));
     expect(await screen.findByRole("heading", { name: "Leader Cuts" })).toBeInTheDocument();
     expect(within(sections()).getByRole("button", { name: "Leader Cuts" })).toHaveAttribute("aria-current", "page");
 
-    fireEvent.click(within(sections()).getByRole("button", { name: "Workspaces" }));
+    fireEvent.click(within(sections()).getByRole("button", { name: "Benches" }));
     expect(await screen.findByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
   });
 
@@ -198,7 +198,7 @@ describe("App", () => {
     expect(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("heading", { name: "Updates" })).toBeInTheDocument();
   });
 
-  it("shows first-run setup over Workspaces, and Skip setup saves the leaders and is remembered", async () => {
+  it("shows first-run setup over Benches, and Skip setup saves the leaders and is remembered", async () => {
     const calls = backend({ firstRun: true });
     const { unmount } = render(<App />);
     const setup = await screen.findByRole("dialog", { name: "Set up Nimble" });
@@ -209,7 +209,7 @@ describe("App", () => {
     fireEvent.click(within(setup).getByRole("button", { name: "Skip setup" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Set up Nimble" })).not.toBeInTheDocument());
     expect(screen.getByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
-    expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
+    expect(within(sections()).getByRole("button", { name: "Benches" })).toHaveAttribute("aria-current", "page");
     expect(leaderRequests(calls, "saveConfig").length).toBeGreaterThan(0);
 
     // The next launch doesn't open setup again, even while the backend still reports a first run.
@@ -254,10 +254,10 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "Choose your main leader" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Go to workspaces" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Go to benches" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Set up Nimble" })).not.toBeInTheDocument());
     expect(screen.getByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
-    expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
+    expect(within(sections()).getByRole("button", { name: "Benches" })).toHaveAttribute("aria-current", "page");
   });
 
   it("never opens anything for an update a check found, but offers it in the toolbar", async () => {

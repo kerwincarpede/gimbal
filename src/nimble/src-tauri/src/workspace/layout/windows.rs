@@ -21,7 +21,7 @@ use windows::{
             EDD_GET_DEVICE_INTERFACE_NAME, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW,
             GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
             IsIconic, IsWindowVisible, IsZoomed, MONITORINFOF_PRIMARY, SWP_ASYNCWINDOWPOS,
-            SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WS_EX_TOOLWINDOW,
+            SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos, WS_EX_TOOLWINDOW,
         },
     },
     core::{BOOL, PCWSTR},
@@ -219,19 +219,11 @@ impl WindowAccess for Desktop {
         app: &AppId,
         rect: Rect,
     ) -> Result<(), String> {
-        // SAFETY: The window is an opaque handle. Check its owner again before
-        // any side effects to avoid moving a window that replaced the match.
+        verify_window(*window, *pid, app, title)?;
+        // SAFETY: The window was just verified; check minimised/maximised state before moving.
         unsafe {
-            let mut current_pid = 0;
-            GetWindowThreadProcessId(*window, Some(&raw mut current_pid));
-            if current_pid != *pid
-                || !process_matches(current_pid, app, &mut vec![0; 32_768])
-                || window_title(*window) != *title
-            {
-                return Err("The window changed before it could be moved.".into());
-            }
             if IsIconic(*window).as_bool() || IsZoomed(*window).as_bool() {
-                return Err("Restore the window from minimised or maximised mode and activate the profile again.".into());
+                return Err("Restore the window from minimised or maximised mode and activate the bench again.".into());
             }
         }
         // Moving onto a monitor with different scaling sends WM_DPICHANGED, and
@@ -252,6 +244,31 @@ impl WindowAccess for Desktop {
         }
         Err("The window did not accept the requested position or size. Check its minimum size and display scaling.".into())
     }
+
+    fn focus(&self, (window, pid, title): &Self::Handle, app: &AppId) -> Result<(), String> {
+        verify_window(*window, *pid, app, title)?;
+        // SAFETY: The window was just verified as still owned by `app`.
+        unsafe {
+            let _ = SetForegroundWindow(*window);
+        }
+        Ok(())
+    }
+}
+
+fn verify_window(window: HWND, pid: u32, app: &AppId, title: &str) -> Result<(), String> {
+    // SAFETY: The window is an opaque handle. Check its owner again before
+    // any side effects to avoid touching a window that replaced the match.
+    unsafe {
+        let mut current_pid = 0;
+        GetWindowThreadProcessId(window, Some(&raw mut current_pid));
+        if current_pid != pid
+            || !process_matches(current_pid, app, &mut vec![0; 32_768])
+            || window_title(window) != title
+        {
+            return Err("The window changed before it could be moved.".into());
+        }
+    }
+    Ok(())
 }
 
 /// Places the painted frame at `rect`. SetWindowPos includes invisible resize

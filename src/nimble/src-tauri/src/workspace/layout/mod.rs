@@ -64,6 +64,9 @@ pub(super) struct Placement {
     pub(super) title: String,
     pub(super) display_id: String,
     pub(super) rect: RelativeRect,
+    /// Optional named workspace (`[desks]` in `tiling.toml`) for this window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) desk: Option<String>,
 }
 
 /// Mirrors `RelativeRect` in `src/workspace/api.ts`.
@@ -354,7 +357,7 @@ pub(super) fn validate(profile: &Profile) -> Result<(), String> {
                 .find(|item| item.id == placement.item_id)
                 .map(|item| item.targets.for_platform(layout.platform))
             else {
-                return Err("Each placement needs a profile application on its platform.".into());
+                return Err("Each placement needs a bench application on its platform.".into());
             };
             let title = placement.title.trim();
             if selectors.iter().any(|(existing, other)| {
@@ -368,6 +371,13 @@ pub(super) fn validate(profile: &Profile) -> Result<(), String> {
             selectors.push((app, title));
             if !layout.displays.contains(&placement.display_id) {
                 return Err("Choose a display from this setup for each placement.".into());
+            }
+            if placement
+                .desk
+                .as_deref()
+                .is_some_and(|desk| desk.trim().is_empty())
+            {
+                return Err("Enter a workspace name for the placement, or omit it.".into());
             }
             let rect = placement.rect;
             if rect.width == 0
@@ -488,6 +498,9 @@ pub(super) trait WindowAccess {
     type Handle;
     fn windows(&self, app: &AppId) -> Result<Vec<Window<Self::Handle>>, String>;
     fn place(&self, window: &Self::Handle, app: &AppId, rect: Rect) -> Result<(), String>;
+    fn focus(&self, _window: &Self::Handle, _app: &AppId) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 fn target_display<'a>(
@@ -529,20 +542,24 @@ fn target_display<'a>(
     fallback.map(|display| (display, true))
 }
 
-fn match_window<'a, T>(
-    windows: &'a [Window<T>],
-    title: &str,
-) -> Result<Option<&'a Window<T>>, String> {
+fn match_window_index<T>(windows: &[Window<T>], title: &str) -> Result<Option<usize>, String> {
     let mut matches = windows
         .iter()
-        .filter(|window| title.is_empty() || window.title == title);
+        .enumerate()
+        .filter(|(_, window)| title.is_empty() || window.title == title)
+        .map(|(index, _)| index);
     let first = matches.next();
     if matches.next().is_some() {
-        return Err(
-            "Several windows match. Set a unique, exact window title in the profile.".into(),
-        );
+        return Err("Several windows match. Set a unique, exact window title in the bench.".into());
     }
     Ok(first)
+}
+
+pub(super) fn unsupported_desk_note(desk: Option<&str>) -> Option<String> {
+    let desk = desk.map(str::trim).filter(|name| !name.is_empty())?;
+    Some(format!(
+        "Workspace target '{desk}' is not supported on this platform."
+    ))
 }
 
 /// Mirrors `PlacementResult` in `src/workspace/api.ts`.
@@ -550,11 +567,18 @@ fn match_window<'a, T>(
 #[serde(tag = "state", rename_all = "camelCase")]
 pub(super) enum PlacementResult {
     Restored { message: String },
+    Preserved { message: String },
     Fallback { message: String },
     Skipped { message: String },
 }
 
 impl PlacementResult {
+    pub(super) fn preserved(message: impl Into<String>) -> Self {
+        Self::Preserved {
+            message: message.into(),
+        }
+    }
+
     pub(super) fn skipped(message: impl Into<String>) -> Self {
         Self::Skipped {
             message: message.into(),
@@ -562,15 +586,15 @@ impl PlacementResult {
     }
 }
 
-pub(super) fn restore_on(
-    desktop: &impl WindowAccess,
+pub(super) fn restore_on_with_focus<D: WindowAccess>(
+    desktop: &D,
     displays: &[Display],
     app: &AppId,
     placements: &[&Placement],
     waiting: bool,
     check: impl Fn() -> Result<(), String>,
-) -> Vec<PlacementResult> {
-    restore_with(
+) -> (Vec<PlacementResult>, Option<D::Handle>) {
+    restore_with_focus(
         desktop,
         app,
         placements,
@@ -581,6 +605,7 @@ pub(super) fn restore_on(
     )
 }
 
+#[cfg(test)]
 pub(super) fn restore_with(
     desktop: &impl WindowAccess,
     app: &AppId,
@@ -590,6 +615,20 @@ pub(super) fn restore_with(
     poll: Duration,
     check: impl Fn() -> Result<(), String>,
 ) -> Vec<PlacementResult> {
+    restore_with_focus(desktop, app, placements, displays, wait, poll, check).0
+}
+
+pub(super) fn restore_with_focus<D: WindowAccess>(
+    desktop: &D,
+    app: &AppId,
+    placements: &[&Placement],
+    displays: Result<Vec<Display>, String>,
+    wait: Duration,
+    poll: Duration,
+    check: impl Fn() -> Result<(), String>,
+) -> (Vec<PlacementResult>, Option<D::Handle>) {
+    let mut focus_index = None;
+    let mut windows_out: Option<Vec<Window<D::Handle>>> = None;
     let restore_all = || {
         let displays = displays?;
         let deadline = Instant::now() + wait;
@@ -600,7 +639,7 @@ pub(super) fn restore_with(
             let listing = desktop.windows(app);
             let ready = listing.as_ref().is_ok_and(|windows| {
                 !placements.iter().any(|placement| {
-                    match_window(windows, placement.title.trim())
+                    match_window_index(windows, placement.title.trim())
                         .is_ok_and(|window| window.is_none())
                 })
             });
@@ -612,48 +651,119 @@ pub(super) fn restore_with(
                 thread::sleep(poll.min(remaining));
             }
         };
-        Ok::<_, String>(
+        let results: Vec<PlacementResult> = placements
+            .iter()
+            .map(|placement| {
+                let mut place = || {
+                    let idx = match_window_index(&windows, placement.title.trim())?.ok_or(
+                        "No matching window was found. Check the application ID and exact window title.",
+                    )?;
+                    let window = &windows[idx];
+                    let (display, fallback) =
+                        target_display(&displays, &placement.display_id, window.frame)
+                            .ok_or("No display work area is available.")?;
+                    check()?;
+                    desktop.place(
+                        &window.handle,
+                        app,
+                        display.work_area.scaled(placement.rect),
+                    )?;
+                    if focus_index.is_none() {
+                        focus_index = Some(idx);
+                    }
+                    let mut message = if fallback {
+                        format!(
+                            "Saved display disconnected. Window restored on {}.",
+                            display.name
+                        )
+                    } else {
+                        format!("Window restored on {}.", display.name)
+                    };
+                    if let Some(note) = unsupported_desk_note(placement.desk.as_deref()) {
+                        message.push(' ');
+                        message.push_str(&note);
+                    }
+                    Ok::<_, String>(if fallback {
+                        PlacementResult::Fallback { message }
+                    } else {
+                        PlacementResult::Restored { message }
+                    })
+                };
+                place().unwrap_or_else(PlacementResult::skipped)
+            })
+            .collect();
+        windows_out = Some(windows);
+        Ok::<_, String>(results)
+    };
+    match restore_all() {
+        Ok(results) => {
+            let focus = focus_index
+                .and_then(|idx| windows_out.map(|mut list| list.swap_remove(idx).handle));
+            (results, focus)
+        }
+        Err(reason) => (
             placements
                 .iter()
-                .map(|placement| {
-                    let place = || {
-                        let window = match_window(&windows, placement.title.trim())?.ok_or(
-                            "No matching window was found. Check the application ID and exact window title.",
-                        )?;
-                        let (display, fallback) =
-                            target_display(&displays, &placement.display_id, window.frame)
-                                .ok_or("No display work area is available.")?;
-                        check()?;
-                        desktop.place(
-                            &window.handle,
-                            app,
-                            display.work_area.scaled(placement.rect),
-                        )?;
-                        let message = if fallback {
-                            format!(
-                                "Saved display disconnected. Window restored on {}.",
-                                display.name
-                            )
-                        } else {
-                            format!("Window restored on {}.", display.name)
-                        };
-                        Ok::<_, String>(if fallback {
-                            PlacementResult::Fallback { message }
-                        } else {
-                            PlacementResult::Restored { message }
-                        })
-                    };
-                    place().unwrap_or_else(PlacementResult::skipped)
-                })
+                .map(|_| PlacementResult::skipped(reason.clone()))
                 .collect(),
-        )
+            None,
+        ),
+    }
+}
+
+/// Inspects an already-running app's open windows during a warm bench switch
+/// without moving, resizing or opening windows, reporting missing or ambiguous
+/// slots.
+pub(super) fn inspect_existing_on<D: WindowAccess>(
+    desktop: &D,
+    app: &AppId,
+    placements: &[&Placement],
+    check: impl Fn() -> Result<(), String>,
+) -> (Vec<PlacementResult>, Option<D::Handle>) {
+    if let Err(reason) = check() {
+        return (
+            placements
+                .iter()
+                .map(|_| PlacementResult::skipped(reason.clone()))
+                .collect(),
+            None,
+        );
+    }
+    let mut windows = match desktop.windows(app) {
+        Ok(windows) => windows,
+        Err(reason) => {
+            return (
+                placements
+                    .iter()
+                    .map(|_| PlacementResult::skipped(reason.clone()))
+                    .collect(),
+                None,
+            );
+        }
     };
-    restore_all().unwrap_or_else(|reason| {
-        placements
-            .iter()
-            .map(|_| PlacementResult::skipped(reason.clone()))
-            .collect()
-    })
+    let mut focus_index = None;
+    let results = placements
+        .iter()
+        .map(|placement| match match_window_index(&windows, placement.title.trim()) {
+            Ok(Some(idx)) => {
+                if focus_index.is_none() {
+                    focus_index = Some(idx);
+                }
+                let mut message = "Kept existing window.".to_owned();
+                if let Some(note) = unsupported_desk_note(placement.desk.as_deref()) {
+                    message.push(' ');
+                    message.push_str(&note);
+                }
+                PlacementResult::preserved(message)
+            }
+            Ok(None) => PlacementResult::skipped(
+                "Application is running, but no matching window is open. Open the window or check the exact window title.",
+            ),
+            Err(reason) => PlacementResult::skipped(reason),
+        })
+        .collect();
+    let focus = focus_index.map(|idx| windows.swap_remove(idx).handle);
+    (results, focus)
 }
 
 pub(super) fn summarize_placements(
@@ -664,22 +774,35 @@ pub(super) fn summarize_placements(
         return None;
     }
     let mut restored = 0usize;
+    let mut preserved = 0usize;
     let mut fallback = 0usize;
     let mut skipped = 0usize;
     for result in results {
         match result {
             PlacementResult::Restored { .. } => restored += 1,
+            PlacementResult::Preserved { .. } => preserved += 1,
             PlacementResult::Fallback { .. } => fallback += 1,
             PlacementResult::Skipped { .. } => skipped += 1,
         }
     }
-    if fallback == 0 && skipped == 0 && exact_topology {
+    if fallback == 0 && skipped == 0 && preserved == 0 && exact_topology {
         let noun = if restored == 1 { "window" } else { "windows" };
         return Some(LayoutOutcome::Restored {
             message: format!("Restored {restored} {noun}."),
         });
     }
-    if restored == 0 && fallback == 0 {
+    if restored == 0 && fallback == 0 && skipped == 0 && exact_topology {
+        let noun = if preserved == 1 { "window" } else { "windows" };
+        return Some(LayoutOutcome::Restored {
+            message: format!("Kept {preserved} existing {noun}."),
+        });
+    }
+    if fallback == 0 && skipped == 0 && exact_topology {
+        return Some(LayoutOutcome::Restored {
+            message: format!("Placed {restored} new and kept {preserved} existing windows."),
+        });
+    }
+    if restored == 0 && preserved == 0 && fallback == 0 {
         let noun = if skipped == 1 {
             "placement"
         } else {
@@ -692,6 +815,9 @@ pub(super) fn summarize_placements(
     let mut parts = Vec::new();
     if restored > 0 {
         parts.push(format!("{restored} restored"));
+    }
+    if preserved > 0 {
+        parts.push(format!("{preserved} preserved"));
     }
     if fallback > 0 {
         parts.push(format!("{fallback} on a fallback display"));
@@ -762,6 +888,7 @@ mod tests {
             title: title.into(),
             display_id: display_id.into(),
             rect: area,
+            desk: None,
         }
     }
 
@@ -810,6 +937,8 @@ mod tests {
             wayland_command: None,
             color: None,
             glyph: None,
+            landing_desk: None,
+            rerun_on_switch: Vec::new(),
         }
     }
 
@@ -892,7 +1021,7 @@ mod tests {
         assert!(
             validate(&non_app)
                 .unwrap_err()
-                .contains("profile application")
+                .contains("bench application")
         );
 
         let mut ambiguous_selectors = valid.clone();
@@ -1597,6 +1726,85 @@ mod tests {
             Some(LayoutOutcome::Unavailable {
                 message: "No windows were moved (1 placement skipped).".into()
             })
+        );
+    }
+
+    #[test]
+    fn placement_desk_validates_and_inspect_preserves_windows_without_guessing() {
+        let mut bad = sample_profile();
+        bad.layouts[0].placements[0].desk = Some("   ".into());
+        assert!(validate(&bad).unwrap_err().contains("workspace name"));
+
+        let mut with_desk = sample_profile();
+        with_desk.layouts[0].placements[0].desk = Some("dev".into());
+        assert!(validate(&with_desk).is_ok());
+
+        let app = AppId::DesktopId {
+            id: "org.example.Editor".into(),
+        };
+        let p_matched = placement("p1", "editor", "Docs", "DP-1", rect(0, 0, 50, 100));
+        let p_missing = placement("p2", "editor", "Notes", "DP-1", rect(50, 0, 50, 100));
+        let p_ambiguous = placement("p3", "editor", "", "DP-1", rect(0, 50, 50, 50));
+
+        let desktop = FakeDesktop {
+            snapshots: RefCell::new(vec![Ok(vec![
+                Window {
+                    handle: 11,
+                    title: "Docs".into(),
+                    frame: Rect {
+                        x: 0,
+                        y: 0,
+                        width: 400,
+                        height: 600,
+                    },
+                },
+                Window {
+                    handle: 22,
+                    title: "Scratch".into(),
+                    frame: Rect {
+                        x: 400,
+                        y: 0,
+                        width: 400,
+                        height: 600,
+                    },
+                },
+            ])]),
+            placed: RefCell::new(Vec::new()),
+            place_error: RefCell::new(None),
+        };
+        let (inspected, focus_handle) = inspect_existing_on(
+            &desktop,
+            &app,
+            &[&p_matched, &p_missing, &p_ambiguous],
+            || Ok(()),
+        );
+        assert!(desktop.placed.borrow().is_empty());
+        assert_eq!(focus_handle, Some(11));
+        assert!(matches!(inspected[0], PlacementResult::Preserved { .. }));
+        assert!(matches!(inspected[1], PlacementResult::Skipped { .. }));
+        assert!(matches!(inspected[2], PlacementResult::Skipped { .. }));
+
+        let displays = vec![display("DP-1", "Main", 0, 0, 1000, 800, true)];
+        let (placed_res, placed_focus) = restore_with_focus(
+            &desktop,
+            &app,
+            &[&p_matched],
+            Ok(displays),
+            Duration::ZERO,
+            Duration::ZERO,
+            || Ok(()),
+        );
+        assert!(matches!(placed_res[0], PlacementResult::Restored { .. }));
+        assert_eq!(placed_focus, Some(11));
+        assert!(matches!(
+            summarize_placements(&inspected, true),
+            Some(LayoutOutcome::Partial { message })
+                if message == "Layout restored partially: 1 preserved, 2 skipped."
+        ));
+        assert!(
+            unsupported_desk_note(Some("dev"))
+                .unwrap()
+                .contains("not supported")
         );
     }
 }

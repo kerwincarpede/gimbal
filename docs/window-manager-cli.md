@@ -24,13 +24,16 @@ Put the PATH line in your shell profile if needed. The link follows app upgrades
 | `nimble desk-send-and-follow NAME` | Sends the focused window to a desk and follows it. |
 | `nimble desk-move-all-then-switch NAME` | Sends the current desk’s eligible windows together and switches to their destination. |
 | `nimble bring-all-back` | Restores session frames, brings stranded eligible windows onto a connected display and releases ownership. |
+| `nimble bench-switch NAME` | Warmly switches to a saved bench by exact name (case-insensitive, trimmed). |
+| `nimble bench-back` | Switches back to the previous bench active in this session. |
+| `nimble bench-reapply` | Restores the current bench's saved window placements. |
 | `nimble disable` | Releases ownership and ends a pause. Windows stay where they are. |
 
-Management starts disabled. Workspace activations and layout restores temporarily take precedence. While another detected tiler runs, Nimble yields ownership. Linux hosts expose inspection and report unsupported management. Windows returns an unsupported-session error for CLI commands.
+Management starts disabled. Bench activations and layout restores temporarily take precedence. While another detected tiler runs, Nimble yields ownership. `bench-switch`, `bench-back` and `bench-reapply` run across macOS and Linux (Unix builds) without enabling tiling or requiring window-manager support. Linux hosts expose inspection and report unsupported tiling management; Windows returns an unsupported-session error for CLI commands.
 
 ## Persistent desks on macOS
 
-Run `nimble enable` and then `nimble desk-switch 2`. A desk stays in the list when empty. Switching to it leaves the current windows visible. New windows join the active desk on their display. Clicking a member window makes its desk current. Each display keeps its own active desk when you switch on another display. Switching desks runs no workspace recipe.
+Run `nimble enable` and then `nimble desk-switch 2`. A desk stays in the list when empty. Switching to it leaves the current windows visible. New windows join the active desk on their display. Clicking a member window makes its desk current. Each display keeps its own active desk when you switch on another display. Switching desks runs no bench items.
 
 Desks 1–5 prefer HISENSE. Desks 6 and 7 prefer the built-in display. Each falls back to the primary display when its preferred display is absent. Sending a window across displays keeps it inside the destination work area. If the window does not reach that display, the send is undone and reported. When displays change, windows of a desk whose display changed move to its new display, including windows that were minimised at the time, once they reappear. OpenWhispr floats and follows the current desk across displays without taking focus. `nimble pause` suspends automatic placement while you use the desk commands.
 

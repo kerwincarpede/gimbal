@@ -75,6 +75,7 @@ interface Options {
   /** What the `activation` status query answers. */
   activation?: () => Activation | null;
   activate?: () => Activation;
+  switch?: () => Activation;
   restore?: () => Activation;
   cancel?: () => Activation | null;
   activity?: () => ActivityEntry[];
@@ -111,6 +112,8 @@ function backend(options: Options = {}) {
           return options.activation ? options.activation() : null;
         case "activate":
           return (options.activate ?? (() => running()))();
+        case "switch":
+          return (options.switch ?? (() => running("running", { mode: "switch" })))();
         case "restore":
           return (options.restore ?? (() => running("running", { mode: "restore" })))();
         case "cancel":
@@ -184,10 +187,10 @@ function toasts() {
   return document.querySelector(".toasts") as HTMLElement;
 }
 
-const inspector = () => screen.getByRole("region", { name: "Selected workspace" });
-const list = () => screen.getByRole("list", { name: "Workspace list" });
+const inspector = () => screen.getByRole("region", { name: "Selected bench" });
+const list = () => screen.getByRole("list", { name: "Bench list" });
 
-/** The list row for the workspace called `name`. */
+/** The list row for the bench called `name`. */
 function row(name: string): HTMLElement {
   const found = within(list()).getAllByRole("button").find((button) => button.querySelector("b")?.textContent === name);
   if (!found) throw new Error(`No row for ${name}`);
@@ -196,7 +199,7 @@ function row(name: string): HTMLElement {
 
 /** Waits for the list and the inspector to show. */
 async function loaded() {
-  await screen.findByRole("list", { name: "Workspace list" });
+  await screen.findByRole("list", { name: "Bench list" });
 }
 
 beforeEach(() => {
@@ -212,20 +215,20 @@ describe("WorkspacePage", () => {
       },
     });
     renderPage();
-    expect(screen.getByText("Loading workspaces…")).toHaveAttribute("role", "status");
+    expect(screen.getByText("Loading benches…")).toHaveAttribute("role", "status");
     expect(await screen.findByText(/disk is busy/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("heading", { name: "Workspaces" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Benches" })).toBeInTheDocument();
     expect(requests(calls, "load")).toHaveLength(2);
   });
 
-  it("starts empty and opens the New workspace dialog either way", async () => {
+  it("starts empty and opens the New bench dialog either way", async () => {
     backend({ profiles: [] });
     renderPage();
     expect(await screen.findByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Start blank" }));
-    expect(screen.getByRole("dialog", { name: "Untitled workspace" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Untitled bench" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
@@ -234,7 +237,7 @@ describe("WorkspacePage", () => {
     expect(await screen.findByRole("checkbox", { name: /Figma/ })).toBeChecked();
   });
 
-  it("creates a workspace from what's open and selects it", async () => {
+  it("creates a bench from what's open and selects it", async () => {
     const calls = backend({ profiles: [writing] });
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "New" }));
@@ -242,7 +245,7 @@ describe("WorkspacePage", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /From what's open now/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Continue with 1 thing" }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Design" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create bench" }));
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await waitFor(() => expect(lastSaved(calls).map((p) => p.name)).toEqual(["Writing", "Design"]));
@@ -251,7 +254,7 @@ describe("WorkspacePage", () => {
     expect(within(toasts()).getByText("Created Design")).toBeInTheDocument();
   });
 
-  it("lists workspaces with their keys and health, and selects one", async () => {
+  it("lists benches with their keys and health, and selects one", async () => {
     backend({ installed: (a) => a.kind !== "bundleId" || a.id !== "com.tinyspeck.slackmacgap" });
     renderPage();
     await loaded();
@@ -259,13 +262,13 @@ describe("WorkspacePage", () => {
     expect(work).toHaveAttribute("aria-current", "true");
     expect(work).toHaveTextContent("2 things · 1 display setup");
     expect(await within(work).findByText("c")).toBeInTheDocument();
-    expect(screen.getByText("2 workspaces")).toBeInTheDocument();
+    expect(screen.getByText("2 benches")).toBeInTheDocument();
 
     fireEvent.click(row("Writing"));
     expect(within(inspector()).getByRole("button", { name: "Writing. Rename" })).toBeInTheDocument();
     expect(row("Writing")).toHaveAttribute("aria-current", "true");
 
-    const health = await screen.findByRole("button", { name: "1 workspace needs attention" });
+    const health = await screen.findByRole("button", { name: "1 bench needs attention" });
     fireEvent.click(health);
     expect(within(inspector()).getByRole("button", { name: "Client work. Rename" })).toBeInTheDocument();
     expect(within(inspector()).getByText("Not installed on this Mac")).toBeInTheDocument();
@@ -274,7 +277,7 @@ describe("WorkspacePage", () => {
   it("re-reads the displays when the window gets focus, and open windows only once something ran", async () => {
     const calls = backend();
     renderPage();
-    await screen.findByRole("heading", { name: "Workspaces" });
+    await screen.findByRole("heading", { name: "Benches" });
     const before = requests(calls, "displays").length;
     act(() => {
       window.dispatchEvent(new Event("focus"));
@@ -301,42 +304,42 @@ describe("WorkspacePage", () => {
     });
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Client work. Rename" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Workspace name" }), { target: { value: "Client projects" } });
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Workspace name" }), { key: "Enter" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Bench name" }), { target: { value: "Client projects" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Bench name" }), { key: "Enter" });
     await waitFor(() => expect(requests(calls, "save")).toHaveLength(1));
     await waitFor(() => expect(screen.getByRole("button", { name: "Edit as code" })).toBeEnabled());
     // The refusal under the title shows the file name as code.
     expect(within(inspector()).getAllByText("workspaces.toml", { selector: "code" }).length).toBeGreaterThan(0);
   });
 
-  it("renames in place and refuses a name another workspace has", async () => {
+  it("renames in place and refuses a name another bench has", async () => {
     const calls = backend();
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Client work. Rename" }));
-    const input = screen.getByRole("textbox", { name: "Workspace name" });
+    const input = screen.getByRole("textbox", { name: "Bench name" });
 
     fireEvent.change(input, { target: { value: " writing " } });
-    expect(screen.getByRole("alert")).toHaveTextContent("Another workspace is called writing. Choose another name.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Another bench is called writing. Choose another name.");
     expect(input).toHaveAttribute("aria-invalid", "true");
     fireEvent.keyDown(input, { key: "Enter" });
     expect(input).toBeInTheDocument();
 
     fireEvent.change(input, { target: { value: "  " } });
-    expect(screen.getByRole("alert")).toHaveTextContent("Give the workspace a name.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Give the bench a name.");
 
     fireEvent.keyDown(input, { key: "Escape" });
-    expect(screen.queryByRole("textbox", { name: "Workspace name" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Bench name" })).not.toBeInTheDocument();
     expect(requests(calls, "save")).toHaveLength(0);
 
     fireEvent.click(screen.getByRole("button", { name: "Client work. Rename" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Workspace name" }), { target: { value: "Client projects" } });
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Workspace name" }), { key: "Enter" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Bench name" }), { target: { value: "Client projects" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Bench name" }), { key: "Enter" });
     await waitFor(() => expect(lastSaved(calls)[0].name).toBe("Client projects"));
     expect(within(inspector()).getByRole("button", { name: "Client projects. Rename" })).toBeInTheDocument();
 
     // Blurring with the same name saves nothing new.
     fireEvent.click(screen.getByRole("button", { name: "Client projects. Rename" }));
-    fireEvent.blur(screen.getByRole("textbox", { name: "Workspace name" }));
+    fireEvent.blur(screen.getByRole("textbox", { name: "Bench name" }));
     expect(requests(calls, "save")).toHaveLength(1);
   });
 
@@ -354,7 +357,7 @@ describe("WorkspacePage", () => {
     renderPage();
     await loaded();
     const launch = await within(inspector()).findByRole("button", { name: "Launch" });
-    expect(within(inspector()).getByText("Not launched yet. Launches and rearranges show up here.")).toBeInTheDocument();
+    expect(within(inspector()).getByText("Not launched yet. Launches, switches and rearranges show up here.")).toBeInTheDocument();
     fireEvent.click(launch);
 
     expect(await screen.findByText("Launching Client work…")).toBeInTheDocument();
@@ -425,7 +428,23 @@ describe("WorkspacePage", () => {
     expect(within(inspector()).queryByRole("button", { name: "Rearrange windows" })).not.toBeInTheDocument();
   });
 
-  it("suggests an open app that is not in the workspace after a run", async () => {
+  it("switches in place from the inspector", async () => {
+    let now: Activation | null = null;
+    const calls = backend({
+      activation: () => now,
+      switch: () => {
+        now = running("running", { mode: "switch" });
+        return now;
+      },
+    });
+    renderPage();
+    await loaded();
+    fireEvent.click(await within(inspector()).findByRole("button", { name: "Switch" }));
+    await waitFor(() => expect(requests(calls, "switch")).toEqual([{ kind: "switch", profileId: "work", folder: "/config", basedOn: "r1" }]));
+    expect(await screen.findByText("Switching to Client work…")).toBeInTheDocument();
+  });
+
+  it("suggests an open app that is not in the bench after a run", async () => {
     const calls = backend({
       activation: () => running("finished"),
       open: () => openWindows([
@@ -435,14 +454,14 @@ describe("WorkspacePage", () => {
       ]),
     });
     renderPage();
-    expect(await screen.findByText("is open but isn't in this workspace.", { exact: false })).toHaveTextContent("Linear is open");
+    expect(await screen.findByText("is open but isn't in this bench.", { exact: false })).toHaveTextContent("Linear is open");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss suggestion" }));
-    expect(screen.getByText("is open but isn't in this workspace.", { exact: false })).toHaveTextContent("Notion is open");
+    expect(screen.getByText("is open but isn't in this bench.", { exact: false })).toHaveTextContent("Notion is open");
 
     fireEvent.click(screen.getByRole("button", { name: "Add it" }));
     await waitFor(() => expect(lastSaved(calls)[0].items.map((item) => item.label)).toEqual(["Figma", "Slack", "Notion"]));
     expect(within(toasts()).getByText("Added Notion to Client work")).toBeInTheDocument();
-    expect(screen.queryByText("is open but isn't in this workspace.", { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByText("is open but isn't in this bench.", { exact: false })).not.toBeInTheDocument();
   });
 
   it("duplicates from the overflow menu and deletes after confirming", async () => {
@@ -568,8 +587,8 @@ describe("WorkspacePage", () => {
     await loaded();
     expect(await within(inspector()).findByText(/status down/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Writing. Rename" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Workspace name" }), { target: { value: "Prose" } });
-    fireEvent.blur(screen.getByRole("textbox", { name: "Workspace name" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Bench name" }), { target: { value: "Prose" } });
+    fireEvent.blur(screen.getByRole("textbox", { name: "Bench name" }));
     expect(await within(inspector()).findByText(/^not saved: .*changed outside Nimble/)).toBeInTheDocument();
     expect(within(inspector()).getByRole("button", { name: "Writing. Rename" })).toBeInTheDocument();
     expect(requests(calls, "load").length).toBeGreaterThanOrEqual(2);
@@ -630,7 +649,7 @@ describe("WorkspacePage", () => {
     const { onShowLeader } = renderPage();
     const cuts = await screen.findByRole("region", { name: "Leader Cuts" });
     expect(await within(cuts).findByText("launches it")).toBeInTheDocument();
-    expect(within(cuts).getByText("Keys that reach this workspace.")).toBeInTheDocument();
+    expect(within(cuts).getByText("Keys that reach this bench.")).toBeInTheDocument();
     fireEvent.click(within(cuts).getByRole("button", { name: "Show" }));
     expect(onShowLeader).toHaveBeenCalledWith({ leaderId: "main", keys: ["c"] });
 

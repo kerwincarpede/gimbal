@@ -22,7 +22,7 @@ pub enum HelpMode {
     Never,
 }
 
-/// What a workspace item does with its saved profile.
+/// What a bench item does with its saved bench.
 ///
 /// Mirrored by `WorkspaceMode` in `src/leader/types.ts`.
 #[derive(
@@ -30,16 +30,42 @@ pub enum HelpMode {
 )]
 #[serde(rename_all = "camelCase")]
 pub enum WorkspaceMode {
-    /// Launches the profile's items and restores its layout, as the
-    /// workspace page's Activate does.
+    /// Launches the bench's items and restores its layout, as the
+    /// benches page's Launch does.
     #[default]
     Activate,
+    /// Warm-switches to the bench: opens missing apps and keeps open
+    /// windows in place.
+    Switch,
     /// Moves existing windows into the saved layout without launching
-    /// anything, as the workspace page's Restore layout does.
+    /// anything, as the benches page's Rearrange windows does.
     Restore,
 }
 
-/// One entry in a menu: an action, a workspace profile or a nested menu,
+/// Which session bench command a `bench` menu item runs.
+///
+/// Mirrored by `BenchRun` in `src/leader/types.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum BenchRun {
+    /// Switches back to the previous bench in this session.
+    Back,
+    /// Restores the current bench's declared window placements.
+    Reapply,
+}
+
+/// A session bench command (`back` or `reapply`) under one menu key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BenchItem {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_label: Option<bool>,
+    pub label: String,
+    pub run: BenchRun,
+}
+
+/// One entry in a menu: an action, a bench or a nested menu,
 /// under one key.
 ///
 /// Mirrored by `MenuItem` in `src/leader/types.ts`.
@@ -57,9 +83,9 @@ pub enum MenuItem {
         /// Boxed: an action is much larger than a submenu entry.
         action: Box<Action>,
     },
-    /// Starts a saved workspace profile. Only its ID is stored, and the
-    /// workspace feature resolves it when the item runs, so a renamed
-    /// profile keeps working and a removed one is reported, never guessed.
+    /// Starts a saved bench. Only its ID is stored, and the
+    /// bench feature resolves it when the item runs, so a renamed
+    /// bench keeps working and a removed one is reported, never guessed.
     Workspace {
         key: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -69,6 +95,8 @@ pub enum MenuItem {
         #[serde(default)]
         mode: WorkspaceMode,
     },
+    /// Runs a session bench action (`back` or `reapply`) without a `profileId`.
+    Bench(BenchItem),
     Submenu {
         key: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,6 +113,7 @@ impl MenuItem {
             Self::Action { key, .. } | Self::Workspace { key, .. } | Self::Submenu { key, .. } => {
                 key
             }
+            Self::Bench(item) => &item.key,
         }
     }
 }
@@ -640,7 +669,12 @@ pub fn validate(items: &[MenuItem]) -> Result<(), String> {
                     return Err("Give the action a label.".into());
                 }
                 if profile_id.trim().is_empty() {
-                    return Err(format!("{label}: choose a workspace profile."));
+                    return Err(format!("{label}: choose a bench."));
+                }
+            }
+            MenuItem::Bench(item) => {
+                if item.label.trim().is_empty() {
+                    return Err("Give the action a label.".into());
                 }
             }
             MenuItem::Submenu { label, items, .. } => {
@@ -922,7 +956,7 @@ mod tests {
         assert!(
             validate(&[workspace("w", " ")])
                 .unwrap_err()
-                .contains("choose a workspace profile")
+                .contains("choose a bench")
         );
         let unlabelled = MenuItem::Workspace {
             auto_label: None,
@@ -1539,5 +1573,54 @@ mod tests {
                 .unwrap_err()
                 .contains("full Raycast deeplink")
         );
+    }
+
+    #[test]
+    fn bench_items_and_switch_mode_validate_and_reject_profile_id() {
+        let switch_item: MenuItem = serde_json::from_value(json!({
+            "type": "workspace",
+            "key": "s",
+            "label": "Switch to Work",
+            "profileId": "work",
+            "mode": "switch",
+        }))
+        .unwrap();
+        assert!(matches!(
+            switch_item,
+            MenuItem::Workspace {
+                mode: WorkspaceMode::Switch,
+                ..
+            }
+        ));
+        assert!(validate(&[switch_item]).is_ok());
+
+        for run in ["back", "reapply"] {
+            let bench: MenuItem = serde_json::from_value(json!({
+                "type": "bench",
+                "key": "b",
+                "label": "Bench action",
+                "run": run,
+            }))
+            .unwrap();
+            assert!(validate(std::slice::from_ref(&bench)).is_ok());
+            assert_eq!(serde_json::to_value(&bench).unwrap()["run"], run);
+        }
+
+        let unlabelled = MenuItem::Bench(BenchItem {
+            key: "b".into(),
+            auto_label: None,
+            label: "  ".into(),
+            run: BenchRun::Back,
+        });
+        assert!(validate(&[unlabelled]).is_err());
+
+        let with_profile_id: Result<MenuItem, _> = serde_json::from_value(json!({
+            "type": "bench",
+            "key": "b",
+            "label": "Previous bench",
+            "run": "back",
+            "profileId": "work",
+        }));
+        assert!(with_profile_id.is_err());
     }
 }

@@ -9,8 +9,11 @@ export function itemState(item: ItemProgress, restore: boolean): { tone: Tone; t
   const where = placed
     ? placed.state === "fallback"
       ? " · fallback display"
-      : ` · ${placed.message.replace(/^Window restored on (.*)\.$/, "placed on $1")}`
+      : placed.state === "preserved"
+        ? " · kept in place"
+        : ` · ${placed.message.replace(/^Window restored on (.*)\.$/, "placed on $1")}`
     : "";
+  const slotWarn = !restore && skipped ? ` · ${skipped.message}` : "";
   switch (item.result.state) {
     case "pending":
       return { tone: "", text: "Waiting" };
@@ -19,11 +22,13 @@ export function itemState(item: ItemProgress, restore: boolean): { tone: Tone; t
     case "completed":
       return { tone: "ok", text: restore ? `✓ Placed${where.replace(" · placed", "")}` : `✓ Opened${where}` };
     case "reused":
-      return { tone: "ok", text: `✓ Already running${where}` };
+      return { tone: skipped ? "skip" : "ok", text: `✓ Already running${where}${slotWarn}` };
     case "alreadyRequested":
-      return { tone: "ok", text: `✓ Already opening${where}` };
+      return { tone: skipped ? "skip" : "ok", text: `✓ Already opening${where}${slotWarn}` };
     case "handedOff":
-      return { tone: "hand", text: `↗ Handed to the system${where}` };
+      return { tone: skipped ? "skip" : "hand", text: `↗ Handed to the system${where}${slotWarn}` };
+    case "skipped":
+      return { tone: "skip", text: "Skipped · stays as is" };
     case "unavailable":
       return { tone: "skip", text: restore && skipped ? `! ${skipped.message}` : "Skipped · not set up here" };
     case "cancelled":
@@ -43,7 +48,7 @@ export function runSummary(activation: Activation): { text: string; bad: boolean
   const total = activation.items.length;
   const opened = activation.items.filter(({ result }) => ["completed", "reused", "handedOff", "alreadyRequested"].includes(result.state)).length;
   const failed = activation.items.filter(({ result }) => result.state === "failed").length;
-  const skipped = activation.items.filter(({ result }) => result.state === "cancelled" || result.state === "unavailable").length;
+  const skipped = activation.items.filter(({ result }) => result.state === "cancelled" || result.state === "unavailable" || result.state === "skipped").length;
   if (activation.state === "cancelled") {
     return { text: `Cancelled · ${opened} opened, ${skipped} skipped. Anything already open stays open.`, bad: true };
   }
@@ -51,9 +56,12 @@ export function runSummary(activation: Activation): { text: string; bad: boolean
     const layout = activation.layout;
     return { text: layout ? layout.message : `${activation.profileName}'s windows are in place`, bad: !!layout && layout.state !== "restored" };
   }
-  const parts = [`${activation.profileName} is ready · ${opened} of ${total}`];
+  const doneCount = activation.mode === "switch" ? opened + activation.items.filter(({ result }) => result.state === "skipped").length : opened;
+  const parts = [`${activation.profileName} is ready · ${doneCount} of ${total}`];
   if (failed) parts.push(`${failed} problem${failed === 1 ? "" : "s"}`);
-  if (skipped) parts.push(`${skipped} skipped`);
+  const unavailableCount = activation.items.filter(({ result }) => result.state === "cancelled" || result.state === "unavailable").length;
+  const reportedSkipped = activation.mode === "switch" ? unavailableCount : skipped;
+  if (reportedSkipped) parts.push(`${reportedSkipped} skipped`);
   const layoutIssue = activation.layout && activation.layout.state !== "restored" ? activation.layout.message : null;
   return { text: [parts.join(" · "), layoutIssue].filter(Boolean).join(". "), bad: failed > 0 || !!layoutIssue };
 }

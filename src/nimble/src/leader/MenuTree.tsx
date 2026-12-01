@@ -32,7 +32,8 @@ interface Props {
 /** The quiet summary on the right of a row. */
 function meta(item: MenuItem, platform: Parameters<typeof kindOf>[1], profiles: Profile[]): string {
   if (item.type === "submenu") return `${countItems(item.items)} item${countItems(item.items) === 1 ? "" : "s"}`;
-  if (item.type === "workspace") return profiles.find(({ id }) => id === item.profileId)?.name ?? "Missing workspace";
+  if (item.type === "bench") return item.run === "back" ? "Previous bench" : "Current bench";
+  if (item.type === "workspace") return profiles.find(({ id }) => id === item.profileId)?.name ?? "Missing bench";
   const target = item.action.targets[platform];
   return target.type === "unavailable" ? "Not set up here" : targetSummary(target);
 }

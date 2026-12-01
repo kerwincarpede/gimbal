@@ -98,7 +98,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
             <p>{error}</p>
             <button type="button" className="btn" onClick={() => void reload()}>Try again</button>
           </>
-        ) : "Loading workspaces…"}
+        ) : "Loading benches…"}
       </div>
     );
   }
@@ -132,7 +132,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
             <circle cx="47" cy="42" r="4" style={{ fill: "var(--signal)" }} />
           </svg>
           <h2>Open a whole project in one go</h2>
-          <p>A workspace opens the apps, folders, websites and commands a project needs, then puts each window where it belongs.</p>
+          <p>A bench opens the apps, folders, websites and commands a project needs, then puts each window where it belongs.</p>
           <div className="row">
             <button type="button" className="btn signal" onClick={() => setCreating("capture")}><Icon name="capture" />From what's open now</button>
             <button type="button" className="btn" onClick={() => setCreating("blank")}><Icon name="blank" />Start blank</button>
@@ -145,24 +145,24 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
 
   return (
     <div className="split">
-      <aside className="list-pane" aria-label="Workspaces">
+      <aside className="list-pane" aria-label="Benches">
         <div className="lp-head">
-          <h1>Workspaces</h1>
+          <h1>Benches</h1>
           <div className="row">
             <button type="button" className="btn sm" disabled={!workspacesSettled(save)} title={!workspacesSettled(save) ? "Wait for your changes to save first" : undefined} onClick={() => setAsCode(true)}>Edit as code</button>
             <button type="button" className="btn signal sm" onClick={() => setCreating("start")}><Icon name="plus" />New</button>
           </div>
         </div>
         {asCode && <CodeEditor file="workspaces" onClose={() => setAsCode(false)} />}
-        <p className="lp-sub">{plural(profiles.length, "workspace")}</p>
+        <p className="lp-sub">{plural(profiles.length, "bench", "benches")}</p>
         {attention.length > 0 && (
           <button type="button" className="health-sum" onClick={() => setSelected(attention[0].id)}>
             <Icon name="warn" />
-            {plural(attention.length, "workspace")} {attention.length === 1 ? "needs" : "need"} attention
+            {plural(attention.length, "bench", "benches")} {attention.length === 1 ? "needs" : "need"} attention
           </button>
         )}
         {snapshot.recoveredFrom && <p className="notice warn file-notice" role="status"><Icon name="warn" /><span>Opened the last good copy of your configuration. <FileText text={snapshot.recoveredFrom} /></span></p>}
-        <ul className="wsl" aria-label="Workspace list">
+        <ul className="wsl" aria-label="Bench list">
           {profiles.map((profile) => {
             const keys = workspacePaths(config?.leaders ?? [], profile.id).find((path) => path.mode === "activate");
             const issues = profile.items.filter((item) => needsAttention(health(item))).length;
@@ -191,10 +191,10 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
         </ul>
         <div className="lp-foot">
           <p className="engrave">Tip</p>
-          <p className="faint">Hover a workspace and press <Icon name="play" /> to launch it without opening it.</p>
+          <p className="faint">Hover a bench and press <Icon name="play" /> to launch it without opening it.</p>
         </div>
       </aside>
-      <section className="insp-pane" aria-label="Selected workspace">
+      <section className="insp-pane" aria-label="Selected bench">
         {current && (
           <>
             {snapshot.profileErrors[current.id] && <p className="notice bad" role="alert"><Icon name="warn" />{snapshot.profileErrors[current.id]}</p>}
@@ -213,6 +213,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
               activityVersion={run && !running ? run.id : 0}
               onChange={profileChange}
               onLaunch={() => void activation.activate(current.id, snapshot)}
+              onSwitch={() => void activation.switchBench(current.id, snapshot)}
               onRearrange={() => void activation.restore(current.id, snapshot)}
               onCancel={() => run && void activation.cancel(run.id)}
               onDoneRun={() => run && setHiddenRun(run.id)}

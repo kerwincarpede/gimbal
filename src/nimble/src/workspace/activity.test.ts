@@ -43,10 +43,15 @@ describe("activityText", () => {
     expect(activityText(entry({ state: "cancelled", done: 2 }))).toEqual({ text: "Cancelled after 2 opened", tone: "warn" });
   });
 
-  it("describes a rearrange with or without a shortfall", () => {
+  it("describes a rearrange or warm switch with or without a shortfall", () => {
     expect(activityText(entry({ mode: "restore" }))).toEqual({ text: "Windows rearranged", tone: "" });
     expect(activityText(entry({ mode: "restore", note: "One window was not found." }))).toEqual({
       text: "One window was not found.",
+      tone: "warn",
+    });
+    expect(activityText(entry({ mode: "switch" }))).toEqual({ text: "Switched · 4 of 4 ready", tone: "" });
+    expect(activityText(entry({ mode: "switch", done: 3, note: "Docs skipped." }))).toEqual({
+      text: "Switched · 3 of 4 ready · Docs skipped.",
       tone: "warn",
     });
   });

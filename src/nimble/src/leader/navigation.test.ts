@@ -72,25 +72,32 @@ describe("leader navigation", () => {
     for (const key of ["?", "a", "Escape", "Backspace"]) expect(isModifierKey(key)).toBe(false);
   });
 
-  it("runs workspace items by key path and checks their profile before saving", () => {
+  it("runs bench items by key path and checks their bench before saving", () => {
     const work: MenuItem = { type: "workspace", key: "w", label: "Work", profileId: "work", mode: "activate" };
-    const items: MenuItem[] = [{ type: "submenu", key: "p", label: "Profiles", items: [work] }];
+    const prev: MenuItem = { type: "bench", key: "p", label: "Previous bench", run: "back" };
+    const reapply: MenuItem = { type: "bench", key: "r", label: "Reapply bench", run: "reapply" };
+    const items: MenuItem[] = [{ type: "submenu", key: "p", label: "Benches", items: [work, prev, reapply] }];
     expect(step(items, ["p"], "w")).toEqual({ kind: "run", keys: ["p", "w"], label: "Work" });
+    expect(step(items, ["p"], "p")).toEqual({ kind: "run", keys: ["p", "p"], label: "Previous bench" });
     expect(itemLabel(work)).toBe("Work");
-    expect(itemLabel(items[0])).toBe("Profiles …");
+    expect(itemLabel(prev)).toBe("Previous bench");
+    expect(itemLabel(items[0])).toBe("Benches …");
     expect(menuProblem(items)).toBeNull();
     const profile = { id: "work", name: "Work", items: [] };
     expect(menuProblem(items, [profile])).toBeNull();
-    expect(menuProblem(items, [{ ...profile, id: "home" }])).toMatch(/Work: its workspace was removed/);
+    expect(menuProblem(items, [{ ...profile, id: "home" }])).toMatch(/Work: its bench was removed/);
     // Restoring needs a layout somewhere, as the backend's restore check does.
     const restoring: MenuItem[] = [{ ...work, mode: "restore" }];
     expect(menuProblem(restoring, [profile])).toMatch(/Work has no window layout to rearrange/);
+    const switching: MenuItem[] = [{ ...work, mode: "switch" }];
+    expect(menuProblem(switching, [profile])).toBeNull();
     const placement = { id: "p", itemId: "i", title: "", displayId: "d", rect: { x: 0, y: 0, width: 50, height: 50 } };
     expect(menuProblem(restoring, [{ ...profile, layouts: [{ platform: "macos", displays: ["d"], placements: [placement] }] }])).toBeNull();
     expect(menuProblem(restoring, [{ ...profile, layouts: [{ platform: "macos", displays: ["d"], placements: [] }] }])).not.toBeNull();
     expect(menuProblem(restoring, [{ ...profile, waylandCommand: { mode: "shell", script: "swaymsg", cwd: null, env: [], timeoutMs: 1000, maxOutputBytes: 1024 } }])).toBeNull();
-    expect(menuProblem([{ ...work, profileId: "" }])).toMatch(/choose a workspace\./);
+    expect(menuProblem([{ ...work, profileId: "" }])).toMatch(/choose a bench\./);
     expect(menuProblem([{ ...work, label: " " }])).toMatch(/label/);
+    expect(menuProblem([{ ...prev, label: " " }])).toMatch(/label/);
   });
 
   it("stops breadcrumbs and items where the path no longer leads", () => {

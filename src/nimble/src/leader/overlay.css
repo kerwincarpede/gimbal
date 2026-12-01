@@ -36,8 +36,8 @@ html.overlay-window, html.overlay-window body, html.overlay-window #root { backg
 .ty-folder { --tc: var(--ty-folder); }
 .ty-url { --tc: var(--ty-url); }
 .ty-cmd { --tc: var(--ty-cmd); }
-.ty-launch { --tc: var(--ty-launch); }
-.ty-rearrange { --tc: var(--ty-rearrange); }
+.ty-launch, .ty-switch, .ty-back { --tc: var(--ty-launch); }
+.ty-rearrange, .ty-reapply { --tc: var(--ty-rearrange); }
 .ty-menu { --tc: var(--ty-menu); }
 
 /* Key grid: keycaps where they sit on the keyboard, over faint outlines of

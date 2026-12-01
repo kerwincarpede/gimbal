@@ -60,7 +60,7 @@ impl Config {
             return Ok(Self::default());
         };
         let config: Self = serde_json::from_value(value.clone())
-            .map_err(|e| format!("Invalid desk settings: {e}"))?;
+            .map_err(|e| format!("Invalid workspace settings: {e}"))?;
         let mut names = BTreeSet::new();
         if config.named.is_empty()
             || config
@@ -68,7 +68,7 @@ impl Config {
                 .iter()
                 .any(|d| d.name.trim().is_empty() || !names.insert(&d.name))
         {
-            return Err("Each desk needs a unique, non-empty name.".into());
+            return Err("Each workspace needs a unique, non-empty name.".into());
         }
         Ok(config)
     }

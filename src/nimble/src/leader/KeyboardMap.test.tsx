@@ -60,10 +60,10 @@ describe("KeyboardMap", () => {
     expect(within(keys).getByRole("button", { name: "F, Folder, Notes" })).not.toHaveAttribute("aria-pressed");
     expect(within(keys).getByRole("button", { name: "M, Menu, Tools" })).toHaveTextContent("▸");
     expect(within(keys).getByRole("button", { name: "B, free" })).toBeInTheDocument();
-    expect(within(keys).getByRole("button", { name: ",, Workspace, Desk" })).toBeInTheDocument();
+    expect(within(keys).getByRole("button", { name: ",, Launch, Desk" })).toBeInTheDocument();
     // A shifted key has no place of its own on the map, so it is listed apart.
     expect(screen.getByText("Other keys")).toBeInTheDocument();
-    expect(within(keys).getByRole("button", { name: "!, Workspace, Shout" })).toBeInTheDocument();
+    expect(within(keys).getByRole("button", { name: "!, Launch, Shout" })).toBeInTheDocument();
     expect(within(screen.getByRole("group", { name: "Show only" })).getByRole("button", { name: "Rearrange" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByText(/or a breadcrumb goes up/)).not.toBeInTheDocument();
   });
@@ -170,11 +170,11 @@ describe("KeyboardMap", () => {
   it("lays out a full-size keyboard with the function row, navigation keys and numpad", () => {
     show({ leader: { ...main, items: [named("F5", "Refresh"), named("Numpad5", "Numpad five"), named("5", "Five")] } });
     const keys = screen.getByRole("group", { name: "Keys in this menu" });
-    const f5 = within(keys).getByRole("button", { name: "F5, Workspace, Refresh" });
+    const f5 = within(keys).getByRole("button", { name: "F5, Launch, Refresh" });
     const at = (element: HTMLElement) => [element.style.getPropertyValue("--x"), element.style.getPropertyValue("--y")];
     expect(at(f5)).toEqual(["6.5", "0"]);
-    expect(at(within(keys).getByRole("button", { name: "Numpad 5, Workspace, Numpad five" }))).toEqual(["19.5", "3.5"]);
-    expect(at(within(keys).getByRole("button", { name: "5, Workspace, Five" }))).toEqual(["5", "1.5"]);
+    expect(at(within(keys).getByRole("button", { name: "Numpad 5, Launch, Numpad five" }))).toEqual(["19.5", "3.5"]);
+    expect(at(within(keys).getByRole("button", { name: "5, Launch, Five" }))).toEqual(["5", "1.5"]);
     expect(at(within(keys).getByRole("button", { name: "Tab, free" }))).toEqual(["0", "2.5"]);
     expect(at(within(keys).getByRole("button", { name: "Up Arrow, free" }))).toEqual(["16.25", "4.5"]);
     for (const name of ["F12, free", "Space, free", "Enter, free", "Page Up, free", "Forward Delete, free", "Numpad Enter, free", "Numpad +, free", "/, free", "F13, free"]) {
@@ -232,7 +232,7 @@ describe("KeyboardMap", () => {
     const chord: Leader = { ...other, trigger: { key: "Control+Alt+KeyK", mode: "shortcut", holdMs: 300 } };
     const { onLeader, onSelect } = show({ leader: tab, leaders: [tab, chord] });
     const keys = screen.getByRole("group", { name: "Keys in this menu" });
-    const own = within(keys).getByRole("button", { name: "Tab, Workspace, Switch, this leader's key: Tap Tab" });
+    const own = within(keys).getByRole("button", { name: "Tab, Launch, Switch, this leader's key: Tap Tab" });
     expect(own).toHaveClass("leadk");
     expect(own).toHaveTextContent("Switch");
     expect(own).toHaveTextContent("Leader");
@@ -384,7 +384,7 @@ describe("KeyboardMap's keyboard picker", () => {
     expect(screen.getByRole("button", { name: "Keyboard: Magic Keyboard" })).toBeInTheDocument();
     expect(cols()).toBe("18.25");
     expect(screen.getByText("Other keys")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Numpad 5, Workspace, Numpad five" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Numpad 5, Launch, Numpad five" })).toBeInTheDocument();
   });
 
   it("falls back to full size for a keyboard another platform offers", () => {
@@ -593,6 +593,23 @@ describe("KeyboardMap's keyboard picker", () => {
     expect(menu.style.top).toBe("290px");
     tall.mockRestore();
     rect.mockRestore();
+  });
+
+  it("names switch, previous bench and reapply bench keys", () => {
+    show({
+      leader: {
+        ...main,
+        items: [
+          { type: "workspace", key: "s", label: "Work warm", profileId: "desk", mode: "switch" },
+          { type: "bench", key: "p", label: "Previous bench", run: "back" },
+          { type: "bench", key: "y", label: "Reapply bench", run: "reapply" },
+        ],
+      },
+    });
+    const keys = screen.getByRole("group", { name: "Keys in this menu" });
+    expect(within(keys).getByRole("button", { name: "S, Switch, Work warm" })).toBeInTheDocument();
+    expect(within(keys).getByRole("button", { name: "P, Previous, Previous bench" })).toBeInTheDocument();
+    expect(within(keys).getByRole("button", { name: "Y, Reapply, Reapply bench" })).toBeInTheDocument();
   });
 });
 

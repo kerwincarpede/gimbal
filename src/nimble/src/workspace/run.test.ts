@@ -19,6 +19,11 @@ describe("itemState", () => {
     expect(itemState(item({ state: "completed" }, [{ state: "fallback", message: "Used another display." }]), false).text).toBe(
       "✓ Opened · fallback display",
     );
+    expect(itemState(item({ state: "completed" }, [{ state: "preserved", message: "Kept existing window." }]), false)).toEqual({
+      tone: "ok",
+      text: "✓ Opened · kept in place",
+    });
+    expect(itemState(item({ state: "skipped" }), false)).toEqual({ tone: "skip", text: "Skipped · stays as is" });
   });
 
   it("says Placed when rearranging", () => {
@@ -111,6 +116,25 @@ describe("runSummary", () => {
     });
     expect(runSummary(activation([], { mode: "restore", layout: { state: "failed", message: "Could not move windows." } }))).toEqual({
       text: "Could not move windows.",
+      bad: true,
+    });
+  });
+
+  it("describes a warm switch run", () => {
+    expect(runSummary(activation([{ state: "reused" }, { state: "skipped" }], { mode: "switch", state: "finished" }))).toEqual({
+      text: "Client work is ready · 2 of 2",
+      bad: false,
+    });
+    expect(
+      runSummary(
+        activation([{ state: "reused" }, { state: "unavailable" }, { state: "skipped" }], {
+          mode: "switch",
+          state: "finished",
+          layout: { state: "partial", message: "One window skipped." },
+        }),
+      ),
+    ).toEqual({
+      text: "Client work is ready · 2 of 3 · 1 skipped. One window skipped.",
       bad: true,
     });
   });

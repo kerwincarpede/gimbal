@@ -340,21 +340,29 @@ export function ItemSettings({ item, path, leader, siblings, profiles, onChange,
       )}
       {item.type === "workspace" && (
         <div className="field">
-          <label htmlFor={`${ids}-ws`}>Workspace</label>
+          <label htmlFor={`${ids}-ws`}>Bench</label>
           <select id={`${ids}-ws`} value={profiles.some(({ id }) => id === item.profileId) ? item.profileId : ""} onChange={(e) => {
             const profile = profiles.find(({ id }) => id === e.target.value);
             const autoLabel = followsTarget(item);
             onChange({ ...item, profileId: e.target.value, autoLabel, label: autoLabel ? workspaceLabel(item.mode, profile?.name) : item.label });
           }}>
-            <option value="">{item.profileId ? "Missing workspace" : "Choose a workspace…"}</option>
+            <option value="">{item.profileId ? "Missing bench" : "Choose a bench…"}</option>
             {profiles.map((profile) => (
               <option key={profile.id} value={profile.id}>{item.mode === "restore" && !restorable(profile) ? `${profile.name} (no layout)` : profile.name}</option>
             ))}
           </select>
+          {item.mode === "switch" && <p className="msg">Opens missing apps and keeps open windows in place.</p>}
           {item.mode === "restore" && <p className="msg">Moves windows that are already open. Nothing new opens.</p>}
-          {item.mode === "restore" && platform === "linux" && wayland && <p className="msg">On Wayland this runs the workspace's compositor command.</p>}
-          {!profiles.length && <p className="msg">Make a workspace first, then choose it here.</p>}
+          {item.mode === "restore" && platform === "linux" && wayland && <p className="msg">On Wayland this runs the bench's compositor command.</p>}
+          {!profiles.length && <p className="msg">Make a bench first, then choose it here.</p>}
         </div>
+      )}
+      {item.type === "bench" && (
+        <p className="msg">
+          {item.run === "back"
+            ? "Switches back to the previous bench in this session."
+            : "Restores the current bench's declared window placements."}
+        </p>
       )}
       {item.type === "submenu" && (
         <>

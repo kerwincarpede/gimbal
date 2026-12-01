@@ -196,7 +196,7 @@ describe("leadersProblem", () => {
     const work: MenuItem = { type: "workspace", key: "w", label: "Work", profileId: "gone", mode: "activate" };
     const profiles: Profile[] = [{ id: "work", name: "Work", items: [] }];
     expect(leadersProblem([leader("1", "", [work])], "macos")).toBeNull();
-    expect(leadersProblem([leader("1", "", [work])], "macos", profiles)).toBe("Leader 1: Work: its workspace was removed. Choose another one.");
+    expect(leadersProblem([leader("1", "", [work])], "macos", profiles)).toBe("Leader 1: Work: its bench was removed. Choose another one.");
   });
 
   it("refuses two leaders on one key", () => {
@@ -205,13 +205,15 @@ describe("leadersProblem", () => {
 });
 
 describe("workspacePaths", () => {
-  it("lists every key path that launches or rearranges a workspace", () => {
+  it("lists every key path that launches, switches or rearranges a bench", () => {
     const launch: MenuItem = { type: "workspace", key: "w", label: "Work", profileId: "work", mode: "activate" };
     const other: MenuItem = { type: "workspace", key: "h", label: "Home", profileId: "home", mode: "activate" };
-    const first = leader("1", "Tab", [launch, other, action("a")]);
+    const switchItem: MenuItem = { ...launch, key: "s", mode: "switch" };
+    const first = leader("1", "Tab", [launch, switchItem, other, action("a")]);
     const second = leader("2", "", [{ type: "submenu", key: "s", label: "Sub", items: [{ ...launch, key: "r", mode: "restore" }] }]);
     expect(workspacePaths([first, second], "work")).toEqual([
       { leader: first, keys: ["w"], mode: "activate" },
+      { leader: first, keys: ["s"], mode: "switch" },
       { leader: second, keys: ["s", "r"], mode: "restore" },
     ]);
     expect(workspacePaths([first, second], "missing")).toEqual([]);

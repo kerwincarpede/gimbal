@@ -128,6 +128,9 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
     manager.refresh();
     let action = match req.command.as_str() {
         "restore" | "bring-all-back" => Some(manager.recover(req.command == "bring-all-back")),
+        "bench-switch" | "bench-back" | "bench-reapply" => {
+            Some(manager.bench_command(&req.command, req.target.as_deref()))
+        }
         "desk-switch"
         | "desk-next"
         | "desk-previous"
@@ -494,5 +497,96 @@ mod tests {
         assert!(UnixStream::connect(dir.join("v1.sock")).is_ok());
         drop(live);
         assert!(listen(&dir).is_ok());
+    }
+
+    #[test]
+    fn bench_cli_commands_run_without_locking_state_or_needing_tiler_support() {
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = calls.clone();
+        let mgr_ref: Arc<std::sync::OnceLock<std::sync::Weak<Manager>>> =
+            Arc::new(std::sync::OnceLock::new());
+        let weak = mgr_ref.clone();
+        let manager = Arc::new(
+            Manager::new(|| Observation {
+                supported: false,
+                permission: false,
+                conflict: None,
+                focused: None,
+                displays: json!([]),
+            })
+            .with_bench(move |command, target| {
+                // Verify endpoint::serve does not hold `manager.state` while running
+                // `bench_command`, because real workspace execution locks it via `recipe`.
+                if let Some(m) = weak.get().and_then(|w| w.upgrade()) {
+                    m.recipe(true);
+                    m.recipe(false);
+                }
+                recorded
+                    .lock()
+                    .unwrap()
+                    .push((command.to_string(), target.map(str::to_string)));
+                if command == "bench-switch" && target.is_none() {
+                    return Err("Name the bench to switch to.".into());
+                }
+                if target == Some("Missing") {
+                    return Err("No bench named Missing exists.".into());
+                }
+                Ok(())
+            }),
+        );
+        let _ = mgr_ref.set(Arc::downgrade(&manager));
+
+        let switched = response(&mut target_request(
+            manager.clone(),
+            1,
+            "bench-switch",
+            Some("Work"),
+        ));
+        assert_eq!(switched["ownership"], "unsupported");
+        assert!(switched.get("error").is_none());
+        assert!(
+            response(&mut target_request(manager.clone(), 1, "bench-back", None))
+                .get("error")
+                .is_none()
+        );
+        assert!(
+            response(&mut target_request(
+                manager.clone(),
+                1,
+                "bench-reapply",
+                None
+            ))
+            .get("error")
+            .is_none()
+        );
+        assert_eq!(
+            response(&mut target_request(
+                manager.clone(),
+                1,
+                "bench-switch",
+                Some("Missing")
+            ))["error"],
+            "No bench named Missing exists."
+        );
+        assert_eq!(
+            response(&mut target_request(
+                manager.clone(),
+                1,
+                "bench-switch",
+                None
+            ))["error"],
+            "Name the bench to switch to."
+        );
+
+        assert_eq!(
+            *calls.lock().unwrap(),
+            [
+                ("bench-switch".into(), Some("Work".into())),
+                ("bench-back".into(), None),
+                ("bench-reapply".into(), None),
+                ("bench-switch".into(), Some("Missing".into())),
+                ("bench-switch".into(), None),
+            ]
+        );
     }
 }

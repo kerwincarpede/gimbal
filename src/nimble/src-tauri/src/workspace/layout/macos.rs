@@ -16,7 +16,10 @@ use core_foundation::{
 };
 use core_graphics::geometry::{CGPoint, CGSize};
 use objc2::{MainThreadMarker, rc::autoreleasepool};
-use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSScreen, NSWorkspace};
+use objc2_app_kit::{
+    NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication, NSScreen,
+    NSWorkspace,
+};
 use objc2_foundation::{NSNumber, NSString};
 use tauri::AppHandle;
 
@@ -40,6 +43,7 @@ unsafe extern "C" {
         attribute: CFStringRef,
         value: CFTypeRef,
     ) -> i32;
+    fn AXUIElementPerformAction(element: CFTypeRef, action: CFStringRef) -> i32;
     fn AXUIElementIsAttributeSettable(
         element: CFTypeRef,
         attribute: CFStringRef,
@@ -113,7 +117,7 @@ impl Desktop {
     /// minimised. Sheets, panels and other subroles are left out.
     pub(in crate::workspace) fn window_key(
         &self,
-        (window, _): &(CFType, String),
+        (window, _, _): &(CFType, i32, String),
     ) -> Option<String> {
         let subrole = string(window, "AXSubrole").ok()?;
         if subrole.is_some_and(|subrole| subrole != "AXStandardWindow") {
@@ -308,7 +312,7 @@ fn set_geometry<T>(element: &CFType, name: &str, kind: u32, data: &T) -> Result<
 }
 
 impl WindowAccess for Desktop {
-    type Handle = (CFType, String);
+    type Handle = (CFType, i32, String);
 
     fn windows(&self, app: &AppId) -> Result<Vec<Window<Self::Handle>>, String> {
         let AppId::BundleId { id } = app else {
@@ -386,7 +390,7 @@ impl WindowAccess for Desktop {
                     };
                     result.push(Window {
                         frame: bounds,
-                        handle: (window, title.clone()),
+                        handle: (window, pid, title.clone()),
                         title,
                     });
                 }
@@ -395,7 +399,12 @@ impl WindowAccess for Desktop {
         })
     }
 
-    fn place(&self, (window, title): &Self::Handle, _: &AppId, rect: Rect) -> Result<(), String> {
+    fn place(
+        &self,
+        (window, _, title): &Self::Handle,
+        _: &AppId,
+        rect: Rect,
+    ) -> Result<(), String> {
         if string(window, "AXTitle")?.unwrap_or_default() != *title {
             return Err("The window changed before it could be moved.".into());
         }
@@ -404,7 +413,10 @@ impl WindowAccess for Desktop {
         let fullscreen =
             attribute(window, "AXFullScreen")?.and_then(|value| value.downcast::<CFBoolean>());
         if minimized.is_some_and(bool::from) || fullscreen.is_some_and(bool::from) {
-            return Err("Leave full screen or restore the minimised window, then activate the profile again.".into());
+            return Err(
+                "Leave full screen or restore the minimised window, then activate the bench again."
+                    .into(),
+            );
         }
         if !settable(window, "AXPosition")? || !settable(window, "AXSize")? {
             return Err(
@@ -426,6 +438,35 @@ impl WindowAccess for Desktop {
                     .into(),
             )
         }
+    }
+
+    fn focus(&self, (window, pid, title): &Self::Handle, _: &AppId) -> Result<(), String> {
+        if string(window, "AXTitle")?.unwrap_or_default() != *title {
+            return Err("The window changed before it could be focused.".into());
+        }
+        autoreleasepool(|_| {
+            let app = NSRunningApplication::runningApplicationWithProcessIdentifier(*pid)
+                .ok_or("The application has closed.")?;
+            // SAFETY: The AX element and CF arguments are alive throughout these calls.
+            let raised = unsafe {
+                AXUIElementSetAttributeValue(
+                    window.as_CFTypeRef(),
+                    CFString::new("AXMain").as_concrete_TypeRef(),
+                    CFBoolean::true_value().as_concrete_TypeRef(),
+                );
+                AXUIElementPerformAction(
+                    window.as_CFTypeRef(),
+                    CFString::new("AXRaise").as_concrete_TypeRef(),
+                )
+            };
+            if raised != 0 {
+                return Err(ax_error(raised));
+            }
+            if !app.activateWithOptions(NSApplicationActivationOptions::empty()) {
+                return Err("The application declined to focus this window.".into());
+            }
+            Ok(())
+        })
     }
 }
 

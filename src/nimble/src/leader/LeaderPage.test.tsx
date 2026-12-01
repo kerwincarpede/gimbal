@@ -263,9 +263,9 @@ describe("LeaderPage", () => {
     expectLeader("Leader 1");
     expect(screen.getByRole("heading", { name: "What should Leader 1 do?" })).toBeInTheDocument();
 
-    const workspaces = screen.getByRole("button", { name: /^Workspaces/ });
+    const workspaces = screen.getByRole("button", { name: /^Benches/ });
     expect(workspaces).toBeDisabled();
-    expect(workspaces).toHaveTextContent("Make a workspace first, then give each one a key here.");
+    expect(workspaces).toHaveTextContent("Make a bench first, then give each one a key here.");
 
     fireEvent.click(screen.getByRole("button", { name: /^Links/ }));
     expect(await screen.findByText("Links filled with 3 keys. Change any of them.")).toBeInTheDocument();
@@ -305,11 +305,11 @@ describe("LeaderPage", () => {
     expectLeader("Main");
   });
 
-  it("fills a workspaces idea from the saved workspaces", async () => {
+  it("fills a benches idea from the saved benches", async () => {
     const { latest } = show({ config: { leaders: [{ ...main, name: "Leader 2", items: [] }] } });
-    fireEvent.click(screen.getByRole("button", { name: /^Workspaces/ }));
-    expect(await screen.findByText("Workspaces filled with 1 key. Change any of them.")).toBeInTheDocument();
-    expect(latest()[0]).toMatchObject({ name: "Workspaces", items: [{ type: "workspace", key: "d", profileId: "desk" }] });
+    fireEvent.click(screen.getByRole("button", { name: /^Benches/ }));
+    expect(await screen.findByText("Benches filled with 1 key. Change any of them.")).toBeInTheDocument();
+    expect(latest()[0]).toMatchObject({ name: "Benches", items: [{ type: "workspace", key: "d", profileId: "desk" }] });
   });
 
   it("flags two leaders on one key", () => {
@@ -446,10 +446,10 @@ describe("LeaderPage", () => {
     expect(within(inspector()).getByLabelText("Label")).toHaveValue("New menu");
 
     fireEvent.click(screen.getByRole("button", { name: "Add to New menu" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: /^Workspace/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Bench/ }));
     expect(latest()[0].items[3]).toMatchObject({ key: "b", items: [{ type: "workspace", key: "a", profileId: "", mode: "activate" }] });
     expect(here()).toHaveTextContent("New menu");
-    expect(within(inspector()).getByLabelText("Workspace")).toHaveValue("");
+    expect(within(inspector()).getByLabelText("Bench")).toHaveValue("");
   });
 
   it("says when a menu has no free key", async () => {
@@ -908,7 +908,7 @@ it("says so when a paste has no free key left in the menu", async () => {
   const keys = [..."abcdefghijklmnopqrstuvwxyz0123456789"];
   const full: Leader = { ...main, items: keys.map((key) => ({ type: "workspace", key, label: `Desk ${key}`, profileId: "desk", mode: "activate" })) };
   const { latest } = show({ host: { platform: "macos", wayland: false }, config: { leaders: [full] } });
-  fireEvent.contextMenu(within(map()).getByRole("button", { name: /^A, Workspace, Desk a/ }));
+  fireEvent.contextMenu(within(map()).getByRole("button", { name: /^A, Launch, Desk a/ }));
   fireEvent.click(within(screen.getByRole("menu", { name: "Key a" })).getByRole("menuitem", { name: /Copy/ }));
   fireEvent.keyDown(window, { key: "v", metaKey: true });
   expect(await screen.findByText("This menu has no free key. Change a key or add a menu.")).toBeInTheDocument();
@@ -927,7 +927,7 @@ it("drags a key on the map to move it or swap it with another", () => {
   expect(latest()[0].items.map((item) => item.key)).toEqual(["z", "m", "d"]);
   expect(screen.getByText("Moved Slack to z.")).toBeInTheDocument();
   expect(within(inspector()).getByLabelText("Label")).toHaveValue("Slack");
-  drag(/^Z, \w+, Slack/, within(map()).getByRole("button", { name: /^D, Workspace, Launch Desk/ }));
+  drag(/^Z, \w+, Slack/, within(map()).getByRole("button", { name: /^D, Launch, Launch Desk/ }));
   expect(latest()[0].items.map((item) => `${item.key} ${item.type}`)).toEqual(["d action", "m submenu", "z workspace"]);
   expect(screen.getByText("Swapped Slack and Launch Desk.")).toBeInTheDocument();
 });

@@ -16,6 +16,7 @@ export interface Placement {
   title: string;
   displayId: string;
   rect: RelativeRect;
+  desk?: string | null;
 }
 
 /** Mirrors `SavedLayout` in src-tauri/src/workspace/layout/mod.rs. */
@@ -63,6 +64,8 @@ export interface Profile {
   /** The plate colour, 1–6. */
   color?: number | null;
   glyph?: GlyphShape | null;
+  landingDesk?: string | null;
+  rerunOnSwitch?: string[];
 }
 
 /** Mirrors `InstalledApp` in src-tauri/src/workspace/apps/mod.rs. */
@@ -115,7 +118,7 @@ export interface WorkspaceSnapshot {
 }
 
 /** Mirrors `ActivationMode` in src-tauri/src/workspace/activation.rs. */
-export type ActivationMode = "activate" | "restore";
+export type ActivationMode = "activate" | "switch" | "restore";
 
 /** Mirrors `ActivationState` in src-tauri/src/workspace/activation.rs. */
 export type ActivationState = "running" | "cancelling" | "finished" | "cancelled";
@@ -123,6 +126,7 @@ export type ActivationState = "running" | "cancelling" | "finished" | "cancelled
 /** Mirrors `PlacementResult` in src-tauri/src/workspace/layout/mod.rs. */
 export type PlacementResult =
   | { state: "restored"; message: string }
+  | { state: "preserved"; message: string }
   | { state: "fallback"; message: string }
   | { state: "skipped"; message: string };
 
@@ -135,7 +139,7 @@ export type LayoutOutcome =
 
 /** Mirrors `ItemResult` in src-tauri/src/workspace/activation.rs. */
 export type ItemResult =
-  | { state: "pending" | "running" | "cancelled" | "handedOff" | "reused" | "alreadyRequested" | "completed" | "unavailable" }
+  | { state: "pending" | "running" | "cancelled" | "handedOff" | "reused" | "skipped" | "alreadyRequested" | "completed" | "unavailable" }
   | { state: "failed"; reason: string };
 
 /** Mirrors `ItemProgress` in src-tauri/src/workspace/activation.rs. */
@@ -162,6 +166,7 @@ export type WorkspaceRequest =
   | { kind: "load" }
   | { kind: "displays" }
   | { kind: "activate"; profileId: string; folder: string; basedOn: string }
+  | { kind: "switch"; profileId: string; folder: string; basedOn: string }
   | { kind: "restore"; profileId: string; folder: string; basedOn: string }
   | { kind: "activation" }
   | { kind: "cancel"; id: number }
@@ -177,6 +182,7 @@ export interface WorkspaceResults {
   load: WorkspaceSnapshot;
   displays: Displays;
   activate: Activation;
+  switch: Activation;
   restore: Activation;
   activation: Activation | null;
   cancel: Activation | null;

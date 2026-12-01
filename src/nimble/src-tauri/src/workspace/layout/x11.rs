@@ -43,6 +43,7 @@ x11rb::atom_manager! {
         _NET_WM_STATE_MAXIMIZED_VERT,
         _NET_FRAME_EXTENTS,
         _NET_MOVERESIZE_WINDOW,
+        _NET_ACTIVE_WINDOW,
         _GTK_APPLICATION_ID,
         UTF8_STRING,
     }
@@ -389,6 +390,16 @@ fn startup_classes(installed: &HashSet<String>) -> BTreeMap<String, Vec<String>>
     classes
 }
 
+impl Desktop {
+    fn verify_window(&self, window: u32, title: &str, app: &AppId) -> Result<(), String> {
+        let id = desktop_id(app)?;
+        if !self.owned_by(window, id, startup_class(id).as_deref()) || self.title(window) != title {
+            return Err("The window changed before it could be moved.".into());
+        }
+        Ok(())
+    }
+}
+
 impl WindowAccess for Desktop {
     type Handle = (u32, String);
 
@@ -433,12 +444,7 @@ impl WindowAccess for Desktop {
     }
 
     fn place(&self, (window, title): &Self::Handle, app: &AppId, rect: Rect) -> Result<(), String> {
-        let id = desktop_id(app)?;
-        if !self.owned_by(*window, id, startup_class(id).as_deref())
-            || self.title(*window) != *title
-        {
-            return Err("The window changed before it could be moved.".into());
-        }
+        self.verify_window(*window, title, app)?;
         let states = self
             .values(*window, self.atoms._NET_WM_STATE, AtomEnum::ATOM)
             .unwrap_or_default();
@@ -492,6 +498,27 @@ impl WindowAccess for Desktop {
             thread::sleep(Duration::from_millis(60));
         }
         Err("The X11 window manager or application did not accept the requested placement. Leave full screen and check its minimum window size.".into())
+    }
+
+    fn focus(&self, (window, title): &Self::Handle, app: &AppId) -> Result<(), String> {
+        self.verify_window(*window, title, app)?;
+        let message = ClientMessageEvent::new(
+            32,
+            *window,
+            self.atoms._NET_ACTIVE_WINDOW,
+            [2, CURRENT_TIME, 0, 0, 0],
+        );
+        self.conn
+            .send_event(
+                false,
+                self.root,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                message,
+            )
+            .map_err(error)?
+            .check()
+            .map_err(error)?;
+        Ok(())
     }
 }
 

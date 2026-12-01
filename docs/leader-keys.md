@@ -1,6 +1,6 @@
 # Leader keys
 
-A leader is one key plus a menu of its own. Press the leader anywhere, then single keys walk its menu to open an app, folder or website, run a command, or launch a workspace. You can have as many leaders as you like, for example tapping `Right ⌘` for apps and links and holding `Tab` for workspaces.
+A leader is one key plus a menu of its own. Press the leader anywhere, then single keys walk its menu to open an app, folder or website, run a command, or act on a bench. You can have as many leaders as you like, for example tapping `Right ⌘` for apps and links and holding `Tab` for benches.
 
 Everything is set up in **Leader Cuts** in the toolbar. The toolbar's **Leaders** status shows each leader's key with a live dot, which turns amber when the leader needs attention; click a key to open that leader.
 
@@ -25,7 +25,7 @@ The tree, the map and the details column always show the same selection.
 
 ### Saving
 
-Leader Cuts saves each change on its own, 0.6 s after your last edit, including keys added from **Workspaces**. Saving stays quiet unless action is needed. When something blocks saving, such as two leaders on one key or a menu item without a label, a warning under the leaders says **Not saved** and why, and waits until you fix it. Away from Leader Cuts, such as after adding a key from **Workspaces**, the save bar shows the reason instead. If a save fails, it tries again after your next change. If the configuration changes outside Nimble while you have changes, saving stops and the warning offers **Reload**.
+Leader Cuts saves each change on its own, 0.6 s after your last edit, including keys added from **Benches**. Saving stays quiet unless action is needed. When something blocks saving, such as two leaders on one key or a menu item without a label, a warning under the leaders says **Not saved** and why, and waits until you fix it. Away from Leader Cuts, such as after adding a key from **Benches**, the save bar shows the reason instead. If a save fails, it tries again after your next change. If the configuration changes outside Nimble while you have changes, saving stops and the warning offers **Reload**.
 
 To save by hand instead, turn off **Save changes automatically** in **Settings → Leader menu**. Nimble remembers the choice on this computer. With it off, changes stay unsaved until you save them: a save bar slides up with **Discard** and **Save**, and says what blocks saving. If the configuration changes outside Nimble while you have changes, saving is blocked and the bar offers **Reload**.
 
@@ -51,7 +51,7 @@ Nimble refuses two leaders on the same key (including different spellings of the
 
 A new or empty leader asks **What should it do?** with cards that fill a starter menu in one click:
 
-- **Workspaces:** one key per workspace that launches it, such as `c` for Client work, and `Shift` with the same key (`C`) to rearrange the workspaces that have a layout. A leader still called "Leader 2" is renamed after the card.
+- **Benches:** one key per bench that launches it, such as `c` for Client work, and `Shift` with the same key (`C`) to rearrange the benches that have a layout. A leader still called "Leader 2" is renamed after the card.
 - **Projects:** a menu for one project with keys to open its folder, open it in an editor and start its dev server. Fill in the folder, the app and the command.
 - **Links:** a few web bookmarks, and a `raycast://` link on macOS.
 
@@ -61,20 +61,26 @@ Select an item to edit it:
 
 - **Key:** click the keycap, then press a letter, number or symbol, a function key (`F1`–`F24`), `Tab`, `Space`, `Enter`, an arrow, `Insert`, `Delete`, `Home`, `End`, `Page Up`, `Page Down` or a numpad key. A numpad digit is a different key from the same digit above the letters, and a shifted key such as `!` is different from its unshifted one.
 - **Label.**
-- **Does:** **Open app**, **Open folder**, **Open website**, **Run command**, **Launch workspace**, **Rearrange windows** or **Open menu**, with the matching fields. These are the same pickers as [workspaces](workspaces.md#what-each-thing-opens), for this computer.
+- **Does:** **Open app**, **Open folder**, **Open website**, **Run command**, **Launch bench**, **Switch bench**, **Rearrange windows**, **Previous bench**, **Reapply bench** or **Open menu**, with the matching fields. These are the same pickers as [benches](workspaces.md#what-each-thing-opens), for this computer.
 - The item's full key path, such as `Right ⌘` `a` `t`, and **Delete**.
 
 Each computer sets its own target for a key, and a configuration synced or imported between computers keeps them all, so one key can open an app on macOS and a website on Windows. A key with nothing set up here does nothing on this computer.
 
-When you choose an app on this computer, its name becomes the cut’s **Label**. If you enter an app ID, Nimble uses a matching installed app’s name, or falls back to the ID or executable name. Folders use the folder name, websites use the hostname (a list of websites adds how many more follow, such as "github.com and 2 more"), and commands use the program name. A shell expression with no single clear executable keeps **Run command**. Workspace cuts use **Launch** or **Rearrange** followed by the workspace name.
+When you choose an app on this computer, its name becomes the cut’s **Label**. If you enter an app ID, Nimble uses a matching installed app’s name, or falls back to the ID or executable name. Folders use the folder name, websites use the hostname (a list of websites adds how many more follow, such as "github.com and 2 more"), and commands use the program name. A shell expression with no single clear executable keeps **Run command**. Bench target cuts use **Launch**, **Switch** or **Rearrange** followed by the bench name; session commands default to **Previous bench** or **Reapply bench**.
 
 Edit **Label** to keep your own name, even if you later change what the cut does; clear it to go back to automatic names. Otherwise, the name follows edits you make to its target on this computer. Loading a configuration does not rename a cut.
 
-### Workspace keys
+### Bench keys
 
-**Launch workspace** opens a saved workspace's items and restores its layout, as **Launch** does. **Rearrange windows** moves windows that are already open into its layout and launches nothing; the picker marks workspaces with no layout. The key stores only the workspace's ID, so renaming the workspace keeps it working, and a removed workspace is flagged in the menu and blocks saving until you choose another.
+- **Launch bench** opens a saved bench's items and restores its layout, as **Launch** does.
+- **Switch bench** switches warmly: keeps open app windows in place, launches missing apps into the saved layout, and skips non-app items unless ticked with **Rerun when switching to this bench**.
+- **Rearrange windows** moves windows that are already open into its layout and launches nothing; the picker marks benches with no layout.
+- **Previous bench** switches back to the previous bench active in this session without picking a fixed target (`type = "bench"`, `run = "back"` in `leaders.toml`, without `profileId`).
+- **Reapply bench** restores the current session bench's layout (`type = "bench"`, `run = "reapply"` in `leaders.toml`, without `profileId`).
 
-When you choose a workspace key, the overlay closes before anything launches, so focus goes back to the window you were in. Progress, **Cancel** and each item's result show in **Workspaces**, exactly as for a launch started there. Only one launch or rearrange runs at a time.
+Target cuts (**Launch bench**, **Switch bench**, **Rearrange windows**) store only the bench's ID, so renaming the bench keeps them working, and a removed bench is flagged in the menu and blocks saving until you choose another.
+
+When you choose any bench key, the overlay closes before anything runs, so focus goes back to the window you were in unless a new window opens during activation. Progress, **Cancel** and each item's result show in **Benches**, as for an action started there. Switches supersede an in-flight switch cleanly without restoring stale focus; a running **Launch** or **Rearrange** must finish or cancel first.
 
 ## The overlay
 
@@ -136,7 +142,7 @@ On macOS Nimble can turn a key into a Hyper key. It is **Disabled** until you pi
 #### Assign Hyper shortcuts
 
 1. In **Configure Hyper key**, choose your Hyper key, then **Done**. Choose **Hyper shortcuts** in the leaders list, or click the **Hyper** key on the map. Its coloured, four-point mark also identifies Hyper in the leaders list and toolbar.
-2. Click a dashed key on the map and choose what it does: open an app, folder or website, run a command, use a workspace, or open a menu. Fill in its target in the details column. Changes follow the same [saving settings](#saving) as leaders.
+2. Click a dashed key on the map and choose what it does: open an app, folder or website, run a command, use a bench, or open a menu. Fill in its target in the details column. Changes follow the same [saving settings](#saving) as leaders.
 3. Hold Hyper and press that key. For example, assign a browser to `b`, then hold `Caps Lock` and press `B` to open it directly, without a second menu key. For a menu, release Hyper after the chord, then press a key inside the menu.
 
 Hyper shortcuts uses the same keyboard map and selected layout as your leaders, with ordinary key labels. Changing the keyboard in either view updates the shared choice. Inside a menu, keys work as ordinary leader-menu keys. Use letters, numbers, unshifted punctuation or named keys at the top level. Uppercase and lowercase letters refer to the same physical Hyper shortcut. Nimble checks for clashes with other leaders using either Hyper modifier set.
@@ -187,6 +193,8 @@ A configuration saved before Leader Cuts had one menu and several triggers. Nimb
 
   [leaders.main.keys]
   "o w" = { type = "workspace", label = "Work", profileId = "work", mode = "launch" }
+  "o s" = { type = "workspace", label = "Switch Work", profileId = "work", mode = "switch" }
+  "o p" = { type = "bench", label = "Previous bench", run = "back" }
   ```
 
 - **Short forms:** a chord can just open a link, run a script, open an app or a folder: `b = { url = "https://example.com" }`, `r = { run = "make", label = "Build" }`, `a = { app = "com.apple.Safari" }` or `f = { folder = "~/Projects" }`. Nimble fills in the rest, and an action needs no `id`; saving keeps them as you wrote them.

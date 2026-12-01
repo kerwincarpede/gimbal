@@ -103,6 +103,23 @@ describe("RunProgress", () => {
     expect(screen.getByRole("status")).toHaveClass("bad");
   });
 
+  it("follows a warm switch", () => {
+    renderRun(
+      activation({
+        mode: "switch",
+        state: "running",
+        items: [
+          { id: "a", label: "Figma", result: { state: "reused" }, placements: [{ state: "preserved", message: "Kept existing window." }] },
+          { id: "b", label: "Docs", result: { state: "skipped" } },
+        ],
+      }),
+    );
+    expect(screen.getByRole("region", { name: "Switching bench" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Switching to Client work…");
+    expect(screen.getByText("✓ Already running · kept in place")).toBeInTheDocument();
+    expect(screen.getByText("Skipped · stays as is")).toBeInTheDocument();
+  });
+
   it("leaves out the rail when nothing runs", () => {
     const { container } = renderRun(activation({ state: "finished", items: [] }));
     expect(container.querySelector(".rail")).toBeNull();

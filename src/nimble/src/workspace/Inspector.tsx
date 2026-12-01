@@ -10,9 +10,8 @@ import type { Activation, Displays, Profile } from "./api";
 import { Adder, AddMenu } from "./AddItem";
 import type { Health } from "./health";
 import Items from "./Items";
-import { pruneLayoutsForRemovedItem } from "./layouts";
 import Plate from "./Plate";
-import { appsOf, canRearrange, duplicateName, metaLine, type AddKind } from "./profile";
+import { appsOf, canRearrange, duplicateName, metaLine, removeProfileItem, toggleProfileRerun, type AddKind } from "./profile";
 import RunProgress from "./RunProgress";
 import { Activity, LeaderCutsSection, WindowsSection } from "./Sections";
 import type { SaveState } from "./useWorkspaces";
@@ -32,6 +31,7 @@ interface Props {
   activityVersion: number;
   onChange: (profile: Profile, options?: { quiet?: boolean }) => void;
   onLaunch: () => void;
+  onSwitch: () => void;
   onRearrange: () => void;
   onCancel: () => void;
   onDoneRun: () => void;
@@ -93,7 +93,7 @@ export default function Inspector(props: Props) {
                 ref={nameInput}
                 type="text"
                 className="wi-name-in"
-                aria-label="Workspace name"
+                aria-label="Bench name"
                 aria-invalid={duplicate || !name.trim()}
                 value={name}
                 maxLength={60}
@@ -109,8 +109,8 @@ export default function Inspector(props: Props) {
                   }
                 }}
               />
-              {duplicate && <p className="msg bad" role="alert">Another workspace is called {name.trim()}. Choose another name.</p>}
-              {!name.trim() && <p className="msg bad" role="alert">Give the workspace a name.</p>}
+              {duplicate && <p className="msg bad" role="alert">Another bench is called {name.trim()}. Choose another name.</p>}
+              {!name.trim() && <p className="msg bad" role="alert">Give the bench a name.</p>}
             </div>
           ) : (
             <h1 style={{ margin: 0, fontSize: "inherit" }}>
@@ -132,6 +132,10 @@ export default function Inspector(props: Props) {
         <button type="button" className="btn ink" disabled={running || busy || !profile.items.length} onClick={props.onLaunch}>
           <Icon name="play" />
           Launch
+        </button>
+        <button type="button" className="btn" disabled={running || busy || !profile.items.length} title="Open missing apps without moving open windows" onClick={props.onSwitch}>
+          <Icon name="launch" />
+          Switch
         </button>
         {canRearrange(profile, platform, wayland) && (
           <button type="button" className="btn" disabled={running || busy} title="Move open windows back into place" onClick={props.onRearrange}>
@@ -173,7 +177,7 @@ export default function Inspector(props: Props) {
       {suggestion && (
         <div className="nudge">
           <Icon name="bulb" />
-          <span><b>{suggestion.name}</b> is open but isn't in this workspace.</span>
+          <span><b>{suggestion.name}</b> is open but isn't in this bench.</span>
           <button type="button" className="btn sm" onClick={suggestion.add}><Icon name="plus" />Add it</button>
           <button type="button" className="icon-btn" aria-label="Dismiss suggestion" onClick={suggestion.dismiss}><Icon name="x" /></button>
         </div>
@@ -201,9 +205,11 @@ export default function Inspector(props: Props) {
         <Items
           items={profile.items}
           health={props.health}
+          rerunOnSwitch={profile.rerunOnSwitch}
           onChange={(items, options) => props.onChange({ ...profile, items }, options)}
+          onToggleRerun={(itemId, enabled) => props.onChange(toggleProfileRerun(profile, itemId, enabled))}
           onRemove={(item) => {
-            props.onChange({ ...profile, items: profile.items.filter(({ id }) => id !== item.id), layouts: pruneLayoutsForRemovedItem(profile.layouts ?? [], item.id) });
+            props.onChange(removeProfileItem(profile, item.id));
             toast(`Removed ${item.label}`, "info");
           }}
         />

@@ -53,7 +53,7 @@ pub struct ComputerSettings {
     pub shared: SharedSettings,
     /// The keyboard Leader Cuts draws.
     pub keyboard: Option<String>,
-    /// The display each desk prefers on this computer, by desk name.
+    /// The display each workspace prefers on this computer, by workspace name.
     pub desk_displays: Option<std::collections::BTreeMap<String, String>>,
 }
 

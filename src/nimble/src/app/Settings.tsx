@@ -35,7 +35,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
 
 /** Where Nimble lives online. Shown to copy, never opened from here. */
 const LINKS = [
-  { label: "Documentation", text: "Guides for workspaces, Leader Cuts and the Hyper key.", url: "https://kerwincarpede.github.io/nimble/" },
+  { label: "Documentation", text: "Guides for benches, workspaces, Leader Cuts and the Hyper key.", url: "https://kerwincarpede.github.io/nimble/" },
   { label: "Source code", text: "Nimble's code, issues and discussions on GitHub.", url: "https://github.com/kerwincarpede/nimble" },
   { label: "Releases", text: "What changed in each version, Stable and Edge.", url: "https://github.com/kerwincarpede/nimble/releases" },
 ];
@@ -585,7 +585,7 @@ function About({ version, updates, onUpdates }: { version: string | null; update
     <>
       <div className="about-hero">
         <NimbleLogo size={44} />
-        <p>Workspaces and leader keys for Windows, macOS and Linux. Put every window where it belongs, and reach anything in a key or two.</p>
+        <p>Benches and leader keys for Windows, macOS and Linux. Put every window where it belongs, and reach anything in a key or two.</p>
       </div>
       <section className="set-group">
         <div className="set-row">

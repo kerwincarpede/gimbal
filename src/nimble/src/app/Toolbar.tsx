@@ -60,7 +60,7 @@ export default function Toolbar({ view, onView, onLeader, onSettings, updates, o
         value={view}
         onChange={onView}
         options={[
-          { value: "workspaces", label: "Workspaces" },
+          { value: "workspaces", label: "Benches" },
           { value: "leaders", label: "Leader Cuts" },
         ]}
       />

@@ -4,12 +4,16 @@ import type { Action } from "../runtime/types";
 export type HelpMode = "delayed" | "always" | "never";
 
 /** Mirrors `WorkspaceMode` in src-tauri/src/leader/model.rs. */
-export type WorkspaceMode = "activate" | "restore";
+export type WorkspaceMode = "activate" | "switch" | "restore";
+
+/** Mirrors `BenchRun` in src-tauri/src/leader/model.rs. */
+export type BenchRun = "back" | "reapply";
 
 /** Mirrors `MenuItem` in src-tauri/src/leader/model.rs. */
 export type MenuItem = { autoLabel?: boolean } & (
   | { type: "action"; key: string; action: Action }
   | { type: "workspace"; key: string; label: string; profileId: string; mode: WorkspaceMode }
+  | { type: "bench"; key: string; label: string; run: BenchRun }
   | { type: "submenu"; key: string; label: string; items: MenuItem[] });
 
 /** Mirrors `TriggerMode` in src-tauri/src/leader/model.rs. */
