@@ -165,7 +165,10 @@ describe("Hyper shortcuts", () => {
 
   it("keeps assignments in the sidebar and preserves them when closing Hyper settings", () => {
     const { edits } = show({ host, leaderStatus: hyperStatus, config: { leaders: [main, hyper] } });
-    fireEvent.click(screen.getByRole("button", { name: /^Hyper key,/ }));
+    // One row for Hyper: its shortcuts, with the key's own settings behind the gear.
+    expect(screen.queryByRole("button", { name: /^Hyper key,/ })).not.toBeInTheDocument();
+    expect(rowOf("Hyper shortcuts")).toHaveTextContent("⇪ Caps Lock · No shortcuts yet");
+    fireEvent.click(screen.getByRole("button", { name: "Configure Hyper key" }));
     expect(screen.queryByRole("button", { name: "Assign shortcuts" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -703,22 +706,18 @@ it("opens Hyper settings independently of adding a leader, hides it when unsuppo
   expect(within(screen.getByRole("dialog", { name: "Add leader" })).queryByRole("switch", { name: /Hyper/ })).toBeNull();
   cleanup();
 
-  // Configured + active: keycap row shows chord, quick press and Active, and opens Hyper dialog without switching selection.
+  // Configured + active: the Hyper shortcuts row names the key, and its gear opens the Hyper dialog without switching selection.
   show({ host: { platform: "macos", wayland: false }, leaderStatus: {
     ...status,
     hyper: { supported: true, enabled: true, key: "rightOption", quickPress: "escape", includeShift: false, active: true, error: null },
   } });
   fireEvent.click(within(tree()).getByRole("button", { name: "Slack" }));
   expect(within(inspector()).getByLabelText("Label")).toHaveValue("Slack");
-  expect(screen.queryByRole("button", { name: "Configure Hyper key" })).not.toBeInTheDocument();
-  const activeRow = screen.getByRole("button", { name: /Hyper key, Right Option \(⌥\), ⌃⌥⌘ · Quick press: Escape, active/ });
-  expect(activeRow).toHaveTextContent("Right ⌥");
-  expect(activeRow).toHaveTextContent("⌃⌥⌘ · Quick press: Escape");
-  expect(activeRow).toHaveTextContent("Active");
-  // Summary and state span full card width without the 2-line leader description clamp.
-  expect(activeRow.querySelector(".ldr-hyper-summary")).not.toHaveClass("ldr-desc");
-  expect(activeRow.querySelector(".ldr-hyper-state")).toHaveTextContent("Active");
-  fireEvent.click(activeRow);
+  const activeRow = rowOf("Hyper shortcuts");
+  expect(activeRow).toHaveTextContent("Right ⌥ · No shortcuts yet");
+  expect(within(activeRow).getByTitle("Hyper key: Right ⌥ · ⌃⌥⌘ · Quick press: Escape")).toBeInTheDocument();
+  expect(within(activeRow).getByTitle("Hyper key is active")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Configure Hyper key" }));
   expect(screen.getByRole("dialog", { name: "Configure Hyper key" })).toBeInTheDocument();
   fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
   // Selection stayed on Main / Slack.
@@ -726,15 +725,28 @@ it("opens Hyper settings independently of adding a leader, hides it when unsuppo
   expect(within(inspector()).getByLabelText("Label")).toHaveValue("Slack");
   cleanup();
 
-  // Configured + needs attention: shows Needs attention state.
+  // Configured + needs attention: the row says why.
   show({ host: { platform: "macos", wayland: false }, leaderStatus: {
     ...status,
     nativeInput: false,
     hyper: { supported: true, enabled: true, key: "capsLock", quickPress: "none", includeShift: true, active: false, error: null },
   } });
-  const attentionRow = screen.getByRole("button", { name: /Hyper key, Caps Lock \(⇪\), ⌃⌥⇧⌘ · No quick press, needs attention/ });
-  expect(attentionRow).toHaveTextContent("⇪ Caps Lock");
-  expect(attentionRow).toHaveTextContent("Needs attention");
+  const attentionRow = rowOf("Hyper shortcuts");
+  expect(attentionRow).toHaveTextContent("⇪ Caps Lock · No shortcuts yet");
+  expect(attentionRow).toHaveTextContent("Needs Accessibility and Input Monitoring.");
+  expect(within(attentionRow).getByLabelText("Hyper key needs attention")).toBeInTheDocument();
+  cleanup();
+
+  // A Hyper group with shortcuts shows the key, the count and why it needs attention on one row.
+  const group: Leader = { ...main, id: "hyper", name: "Hyper shortcuts", trigger: { key: "Hyper", mode: "hyper", holdMs: 300 } };
+  show({ host: { platform: "macos", wayland: false }, config: { leaders: [group] }, leaderStatus: {
+    ...status,
+    nativeInput: false,
+    hyper: { supported: true, enabled: true, key: "capsLock", quickPress: "none", includeShift: true, active: false, error: null },
+  } });
+  expect(rowOf("Hyper shortcuts")).toHaveTextContent("⇪ Caps Lock · 5 shortcuts");
+  expect(rowOf("Hyper shortcuts")).toHaveTextContent("Needs Accessibility and Input Monitoring.");
+  expect(screen.getAllByRole("button", { name: "Configure Hyper key" })).toHaveLength(1);
 });
 
 it("resizes the panels independently, defaults inspector to centred and remembers explicit widths", () => {
@@ -835,4 +847,93 @@ it("keeps autosave out of the leaders column, stays quiet when clean and respect
   fireEvent.click(within(dialog()).getByRole("button", { name: "Remove leader" }));
   fireEvent.click(within(dialog()).getByRole("button", { name: "Remove" }));
   expect(await screen.findByText("Removed Leader 3. Save to keep it removed.")).toBeInTheDocument();
+});
+
+it("copies a key into a free key and cuts one to paste in another menu", async () => {
+  const { latest } = show({ host: { platform: "macos", wayland: false } });
+  fireEvent.click(within(map()).getByRole("button", { name: /^A, \w+, Slack/ }));
+  fireEvent.keyDown(window, { key: "c", metaKey: true });
+  expect(await screen.findByText("Copied Slack.")).toBeInTheDocument();
+  fireEvent.click(within(map()).getByRole("button", { name: "B, free" }));
+  fireEvent.click(within(screen.getByRole("menu", { name: "Add on b" })).getByRole("menuitem", { name: "Paste Slack" }));
+  const pastedSlack = latest()[0].items.find((item) => item.key === "b");
+  expect(pastedSlack).toMatchObject({ type: "action", action: { label: "Slack" } });
+  expect(pastedSlack?.type === "action" && pastedSlack.action.id).not.toBe(slack.type === "action" && slack.action.id);
+  expect(within(inspector()).getByLabelText("Label")).toHaveValue("Slack");
+
+  // Cut takes it out; paste in a submenu lands on the same key there.
+  fireEvent.contextMenu(within(map()).getByRole("button", { name: /^B, \w+, Slack/ }));
+  fireEvent.click(within(screen.getByRole("menu", { name: "Key b" })).getByRole("menuitem", { name: /Cut/ }));
+  expect(latest()[0].items.some((item) => item.key === "b")).toBe(false);
+  fireEvent.doubleClick(within(map()).getByRole("button", { name: /^M, Menu, Tools/ }));
+  fireEvent.keyDown(window, { key: "v", metaKey: true });
+  const inTools = latest()[0].items.find((item) => item.key === "m");
+  expect(inTools?.type === "submenu" && inTools.items.map((item) => item.key)).toEqual(["t", "e", "b"]);
+
+  // Paste over a set key replaces it; Delete removes one.
+  fireEvent.contextMenu(within(map()).getByRole("button", { name: /^T, \w+, Terminal/ }));
+  fireEvent.click(within(screen.getByRole("menu", { name: "Key t" })).getByRole("menuitem", { name: "Paste Slack" }));
+  expect(screen.getByText("Replaced Terminal with Slack.")).toBeInTheDocument();
+  let tools = latest()[0].items.find((item) => item.key === "m");
+  expect(tools?.type === "submenu" && tools.items.map((item) => `${item.key} ${item.type === "action" ? item.action.label : item.label}`)).toEqual(["t Slack", "e Empty", "b Slack"]);
+  fireEvent.contextMenu(within(map()).getByRole("button", { name: /^E, Menu, Empty/ }));
+  fireEvent.click(within(screen.getByRole("menu", { name: "Key e" })).getByRole("menuitem", { name: "Delete" }));
+  expect(await screen.findByText(/^Deleted Empty\./)).toBeInTheDocument();
+  tools = latest()[0].items.find((item) => item.key === "m");
+  expect(tools?.type === "submenu" && tools.items.map((item) => item.key)).toEqual(["t", "b"]);
+});
+
+it("says so when a paste has no free key left in the menu", async () => {
+  const keys = [..."abcdefghijklmnopqrstuvwxyz0123456789"];
+  const full: Leader = { ...main, items: keys.map((key) => ({ type: "workspace", key, label: `Desk ${key}`, profileId: "desk", mode: "activate" })) };
+  const { latest } = show({ host: { platform: "macos", wayland: false }, config: { leaders: [full] } });
+  fireEvent.contextMenu(within(map()).getByRole("button", { name: /^A, Workspace, Desk a/ }));
+  fireEvent.click(within(screen.getByRole("menu", { name: "Key a" })).getByRole("menuitem", { name: /Copy/ }));
+  fireEvent.keyDown(window, { key: "v", metaKey: true });
+  expect(await screen.findByText("This menu has no free key. Change a key or add a menu.")).toBeInTheDocument();
+  expect(latest()).toEqual([]);
+});
+
+it("drags a key on the map to move it or swap it with another", () => {
+  const { latest } = show();
+  const drag = (from: RegExp, target: HTMLElement) => {
+    document.elementFromPoint = () => target;
+    fireEvent.pointerDown(within(map()).getByRole("button", { name: from }), { button: 0, isPrimary: true, clientX: 0, clientY: 0, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 40, clientY: 0, pointerId: 1 });
+    fireEvent.pointerUp(window, { clientX: 40, clientY: 0, pointerId: 1 });
+  };
+  drag(/^A, \w+, Slack/, within(map()).getByRole("button", { name: "Z, free" }));
+  expect(latest()[0].items.map((item) => item.key)).toEqual(["z", "m", "d"]);
+  expect(screen.getByText("Moved Slack to z.")).toBeInTheDocument();
+  expect(within(inspector()).getByLabelText("Label")).toHaveValue("Slack");
+  drag(/^Z, \w+, Slack/, within(map()).getByRole("button", { name: /^D, Workspace, Launch Desk/ }));
+  expect(latest()[0].items.map((item) => `${item.key} ${item.type}`)).toEqual(["d action", "m submenu", "z workspace"]);
+  expect(screen.getByText("Swapped Slack and Launch Desk.")).toBeInTheDocument();
+});
+
+it("puts both splitters back with a double press", () => {
+  localStorage.clear();
+  show();
+  const left = screen.getByRole("separator", { name: "Resize leaders" });
+  const split = screen.getByRole("separator", { name: "Resize keyboard map" });
+  fireEvent.keyDown(left, { key: "End" });
+  fireEvent.keyDown(split, { key: "End" });
+  expect(left).not.toHaveAttribute("aria-valuenow", "300");
+  for (const handle of [left, split]) {
+    fireEvent.pointerDown(handle, { button: 0, isPrimary: true, clientX: 5, clientY: 5, pointerId: 1 });
+    fireEvent.lostPointerCapture(handle, { pointerId: 1 });
+    fireEvent.pointerDown(handle, { button: 0, isPrimary: true, clientX: 5, clientY: 5, pointerId: 1 });
+  }
+  expect(left).toHaveAttribute("aria-valuenow", "300");
+  expect(split).toHaveAttribute("aria-valuenow", "65");
+
+  // The Details divider goes back to the centre and forgets its width.
+  const right = screen.getByRole("separator", { name: "Resize inspector" });
+  fireEvent.keyDown(right, { key: "Home" });
+  expect(localStorage.getItem("gimbal.leaderCuts.inspectorWidth")).not.toBeNull();
+  fireEvent.pointerDown(right, { button: 0, isPrimary: true, clientX: 5, clientY: 5, pointerId: 1 });
+  fireEvent.lostPointerCapture(right, { pointerId: 1 });
+  fireEvent.pointerDown(right, { button: 0, isPrimary: true, clientX: 5, clientY: 5, pointerId: 1 });
+  expect(right).toHaveAttribute("aria-valuenow", "507");
+  expect(localStorage.getItem("gimbal.leaderCuts.inspectorWidth")).toBeNull();
 });

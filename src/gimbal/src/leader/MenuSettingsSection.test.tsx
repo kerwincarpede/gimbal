@@ -72,9 +72,18 @@ describe("Settings › Leader menu", () => {
     fireEvent.change(screen.getByRole("slider", { name: "Roundness" }), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("radio", { name: "Off" }));
     // Changes made while a save is out wait for it, and only the newest is sent.
-    await waitFor(() => expect(saves()[saves().length - 1]).toEqual({ style: "glassList", place: "pointer", screen: "main", seeThrough: 55, roundness: 4, motion: "off" }));
+    await waitFor(() => expect(saves()[saves().length - 1]).toEqual({ style: "glassList", place: "pointer", screen: "main", seeThrough: 55, roundness: 4, motion: "off", toggleApps: true }));
     expect(screen.getByText("55%")).toBeInTheDocument();
     expect(screen.getByText("The menu appears at once.")).toBeInTheDocument();
+  });
+
+  it("turns hiding apps already in front off and on", async () => {
+    const { saves } = section();
+    const toggle = await screen.findByRole("switch", { name: "Hide apps already in front" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(saves()).toEqual([{ ...DEFAULT_MENU_SETTINGS, toggleApps: false }]));
+    expect(toggle).toHaveAttribute("aria-checked", "false");
   });
 
   it("picks one of four styles", async () => {

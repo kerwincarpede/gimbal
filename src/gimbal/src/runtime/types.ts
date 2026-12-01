@@ -41,6 +41,8 @@ export type Target =
   | { type: "app"; app: AppId }
   | { type: "folder"; path: string }
   | { type: "url"; url: string }
+  /** Several links, opened one after another in this order. */
+  | { type: "urls"; urls: string[] }
   | { type: "command"; command: CommandSpec };
 
 /** Mirrors `PlatformTargets` in src-tauri/src/runtime/action.rs. */
@@ -115,12 +117,30 @@ export function blankTarget(type: Target["type"], platform: Platform): Target {
       return { type, path: "" };
     case "url":
       return { type, url: "" };
+    case "urls":
+      return { type, urls: ["", ""] };
     case "command":
       return {
         type,
         command: { mode: "argv", program: "", args: [], cwd: null, env: [], timeoutMs: 60000, maxOutputBytes: 65536 },
       };
   }
+}
+
+/** Mirrors `MAX_URLS` in src-tauri/src/runtime/action.rs. */
+export const MAX_URLS = 50;
+
+/**
+ * One website or several, as the target that opens them: a single link
+ * stays a `url` target, and two or more become a `urls` list.
+ */
+export function linksTarget(urls: string[]): Target {
+  return urls.length === 1 ? { type: "url", url: urls[0] } : { type: "urls", urls };
+}
+
+/** The links a website target opens, in order. */
+export function linksOf(target: Extract<Target, { type: "url" | "urls" }>): string[] {
+  return target.type === "url" ? [target.url] : target.urls;
 }
 
 /** Mirrors `valid_url` in src-tauri/src/runtime/action.rs. */
@@ -142,6 +162,10 @@ export function targetProblem(target: Target, platform: Platform): string | null
       return target.path.trim() ? null : "Choose a folder.";
     case "url":
       return validUrl(target.url) ? null : "Enter a full address, such as https://example.com";
+    case "urls":
+      if (target.urls.length < 2) return "Add at least two websites.";
+      if (target.urls.length > MAX_URLS) return `Open at most ${MAX_URLS} websites with one action.`;
+      return target.urls.every(validUrl) ? null : "Enter a full address for every website, such as https://example.com";
     case "command": {
       const c = target.command;
       const empty = c.mode === "argv" ? !c.program.trim() : !c.script.trim();

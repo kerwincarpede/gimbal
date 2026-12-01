@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../app/icons";
 import { fileManager, hereName } from "../app/platform";
 import { APP_ID_HELP, initials, manualAppId, tileTone, useInstalledApps } from "../workspace/apps";
@@ -7,10 +7,14 @@ import { appIdText } from "../workspace/profile";
 import { runtime } from "./api";
 import {
   APP_ID_KINDS,
+  MAX_URLS,
   PLATFORMS,
   PLATFORM_NAMES,
   blankTarget,
+  linksOf,
+  linksTarget,
   targetProblem,
+  validUrl,
   type AppId,
   type CommandSpec,
   type Platform,
@@ -45,6 +49,11 @@ export function AppPicker({ platform, title, taken = [], onPick, onClose }: Pick
   const [name, setName] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const ids = useId();
+  // The picker opens under its field, often at the bottom of a scrolled panel: bring all of it into view.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    root.current?.scrollIntoView?.({ block: "nearest" });
+  }, [apps]);
   const q = query.trim().toLowerCase();
   const shown = (apps ?? []).filter((app) => app.name.toLowerCase().includes(q));
   const addManual = () => {
@@ -57,7 +66,7 @@ export function AppPicker({ platform, title, taken = [], onPick, onClose }: Pick
     onPick(name.trim(), app);
   };
   return (
-    <div className="adder">
+    <div className="adder" ref={root}>
       <div className="adder-head">
         <b>{title}</b>
         <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
@@ -75,7 +84,7 @@ export function AppPicker({ platform, title, taken = [], onPick, onClose }: Pick
           const added = taken.some((other) => sameAppIdentity(other, app.app));
           return (
             <li key={`${app.name}-${appIdText(app.app)}`}>
-              <button type="button" className="app-pick" disabled={added} title={appIdText(app.app)} onClick={() => onPick(app.name, app.app)}>
+              <button type="button" className="app-pick" disabled={added} title={`${app.name} · ${appIdText(app.app)}`} onClick={() => onPick(app.name, app.app)}>
                 <AppTile name={app.name} size={24} />
                 <span>{app.name}</span>
                 {added && <small>Added</small>}
@@ -112,8 +121,12 @@ const TYPE_NAMES: Record<Target["type"], string> = {
   app: "App",
   folder: "Folder",
   url: "Website",
+  urls: "Websites",
   command: "Command",
 };
+
+/** The types the type menu offers: a list of websites is a Website with more addresses. */
+const TYPE_CHOICES = (Object.keys(TYPE_NAMES) as Target["type"][]).filter((type) => type !== "urls");
 
 const APP_KIND_NAMES: Record<AppId["kind"], string> = {
   bundleId: "Bundle ID",
@@ -143,8 +156,8 @@ export function TargetFields({ target, platform, here, onChange, typeChoice = tr
       {typeChoice && (
         <div className="field">
           <label htmlFor={`${ids}-type`}>{label}</label>
-          <select id={`${ids}-type`} value={target.type} onChange={(e) => onChange(blankTarget(e.target.value as Target["type"], platform))}>
-            {(Object.keys(TYPE_NAMES) as Target["type"][]).map((type) => <option key={type} value={type}>{TYPE_NAMES[type]}</option>)}
+          <select id={`${ids}-type`} value={target.type === "urls" ? "url" : target.type} onChange={(e) => onChange(blankTarget(e.target.value as Target["type"], platform))}>
+            {TYPE_CHOICES.map((type) => <option key={type} value={type}>{TYPE_NAMES[type]}</option>)}
           </select>
         </div>
       )}
@@ -199,15 +212,80 @@ export function TargetFields({ target, platform, here, onChange, typeChoice = tr
           </div>
         </div>
       )}
-      {target.type === "url" && (
-        <div className="field">
-          <label htmlFor={`${ids}-url`}>Address{typeChoice ? "" : ` on ${label}`}</label>
-          <input id={`${ids}-url`} type="url" className="mono" value={target.url} aria-invalid={!!problem} placeholder="https://example.com or raycast://…" autoComplete="off" onChange={(e) => onChange({ type: "url", url: e.target.value })} />
-        </div>
+      {(target.type === "url" || target.type === "urls") && (
+        <LinksField links={linksOf(target)} invalid={!!problem} suffix={typeChoice ? "" : ` on ${label}`} onChange={(urls) => onChange(linksTarget(urls))} />
       )}
       {target.type === "command" && <CommandFields command={target.command} onChange={(command) => onChange({ type: "command", command })} />}
       {problem && <p className="msg bad wide">{problem}</p>}
       {here && target.type === "folder" && <p className="faint small wide">It opens in {fileManager(platform)}.</p>}
+      {target.type === "urls" && <p className="faint small wide">They open one after another, in this order, as tabs in your browser.</p>}
+    </div>
+  );
+}
+
+/**
+ * One website's address, or several opened in order: add, reorder and
+ * remove addresses, or paste a list with one address per line.
+ */
+function LinksField({ links, invalid, suffix, onChange }: { links: string[]; invalid: boolean; suffix: string; onChange: (links: string[]) => void }) {
+  const ids = useId();
+  const many = links.length > 1;
+  const root = useRef<HTMLDivElement>(null);
+  // Focus follows a newly added address.
+  const added = useRef(false);
+  useEffect(() => {
+    if (!added.current) return;
+    added.current = false;
+    const inputs = root.current?.querySelectorAll<HTMLInputElement>("input");
+    inputs?.[inputs.length - 1]?.focus();
+  }, [links.length]);
+  const set = (index: number, value: string) => onChange(links.map((link, i) => (i === index ? value : link)));
+  const move = (index: number, by: number) => {
+    const next = [...links];
+    [next[index], next[index + by]] = [next[index + by], next[index]];
+    onChange(next);
+  };
+  return (
+    <div className="field wide links-field" ref={root}>
+      <label id={`${ids}-label`} htmlFor={`${ids}-0`}>{many ? "Addresses, opened in this order" : "Address"}{suffix}</label>
+      <ol className="links">
+        {links.map((link, index) => (
+          <li key={index} className="row nowrap">
+            {many && <span className="links-n mono" aria-hidden="true">{index + 1}</span>}
+            <input
+              id={`${ids}-${index}`}
+              type="url"
+              className="mono"
+              value={link}
+              aria-label={many ? `Address ${index + 1}` : undefined}
+              aria-invalid={invalid && !validUrl(link)}
+              placeholder="https://example.com or raycast://…"
+              autoComplete="off"
+              onChange={(e) => set(index, e.target.value)}
+              onPaste={(e) => {
+                // A pasted list of addresses, one per line, fills one row each.
+                const lines = e.clipboardData.getData("text").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+                if (lines.length < 2) return;
+                e.preventDefault();
+                onChange([...links.slice(0, index), ...lines, ...links.slice(index + 1)].filter(Boolean).slice(0, MAX_URLS));
+              }}
+            />
+            {many && (
+              <>
+                <button type="button" className="icon-btn" aria-label={`Move address ${index + 1} up`} title="Move up" disabled={index === 0} onClick={() => move(index, -1)}><Icon name="chev" className="up" /></button>
+                <button type="button" className="icon-btn" aria-label={`Move address ${index + 1} down`} title="Move down" disabled={index === links.length - 1} onClick={() => move(index, 1)}><Icon name="chev" className="down" /></button>
+                <button type="button" className="icon-btn" aria-label={`Remove address ${index + 1}`} title="Remove" onClick={() => onChange(links.filter((_, i) => i !== index))}><Icon name="x" /></button>
+              </>
+            )}
+          </li>
+        ))}
+      </ol>
+      <div>
+        <button type="button" className="link-btn" disabled={links.length >= MAX_URLS} onClick={() => {
+          added.current = true;
+          onChange([...links, ""]);
+        }}><Icon name="plus" />Add another website</button>
+      </div>
     </div>
   );
 }

@@ -105,7 +105,26 @@
 /* A short key, such as a laptop's function row or half-height arrows, shows only its legend. */
 .kbfull .kk.short .kk-l { top: 50%; transform: translateY(-50%); font-size: max(10px, calc(var(--u) * 0.22)); }
 .kbfull .kk.short .kk-n, .kbfull .kk.short .kk-sub { display: none; }
-.kbrow.spec { padding-top: 8px; margin-top: 2px; border-top: 1px dashed var(--line-2); flex-wrap: wrap; }
+.kbrow.spec { padding-top: 8px; margin-top: 2px; border-top: 1px dashed var(--line-2); flex-wrap: wrap; align-items: center; }
+/* The leaders strip: a row under the board, or a column beside it when the map is wide. */
+.kbside-h { display: none; font-size: 11.5px; font-weight: 600; color: var(--ink-3); align-items: center; gap: 6px; }
+@container (min-width: 880px) {
+  /* Wide maps use the room beside the board for the leaders, freeing the row under it for bigger keys. */
+  .kbmap { --rail: clamp(118px, 14cqw, 180px); --fit-w: calc((100cqw - 52px - var(--rail)) / var(--cols)); grid-template-columns: var(--rail) minmax(0, 1fr); column-gap: 14px; align-items: start; }
+  .kbmap > .kbfull { grid-column: 2; grid-row: 1; }
+  .kbmap > .kbrow.other { grid-column: 2; grid-row: 2; }
+  .kbmap > .kbrow.spec { grid-column: 1; grid-row: 1 / span 2; flex-direction: column; align-items: stretch; gap: 8px; padding: 0; margin: 0; border-top: 0; }
+  .kbmap > .kbrow.spec .kk { width: 100%; min-width: 0; height: auto; min-height: calc(var(--u) * 0.74); }
+  .kbside-h { display: flex; }
+}
+/* Keys and their menus are controls, not text: a right-click or a drag never selects their labels. */
+.kbmap, .kpop, .kk-ghost { -webkit-user-select: none; user-select: none; }
+/* A key being dragged, the key it would land on, and the copy that follows the pointer. */
+.kk.lifted { opacity: 0.35; }
+.kk.drop-to { background: var(--accent-soft); border-style: solid; border-color: var(--accent); }
+.kk.swap-to { outline: 2.5px dashed var(--accent); outline-offset: 2px; }
+.kbmap:has(.kk.lifted) .kk { cursor: grabbing; }
+.kk-ghost { --u: 52px; position: fixed; z-index: 30; width: var(--u); height: var(--u); margin: calc(var(--u) / -2) 0 0 calc(var(--u) / -2); pointer-events: none; border-radius: 10px; border: 1px solid color-mix(in oklab, var(--tc) 45%, var(--key-line)); background: color-mix(in oklab, var(--tc) 17%, var(--key-top)); box-shadow: var(--pop); transform: rotate(-3deg); }
 .kbrow.other { padding-top: 6px; border-top: 1px dashed var(--line-2); align-items: center; gap: 8px; font-size: 12px; color: var(--ink-3); flex-wrap: wrap; }
 .kk { --tc: var(--ink-3); width: var(--u); height: var(--u); flex: none; position: relative; border-radius: calc(var(--u) * 0.2); border: 1px solid var(--key-line); background: var(--key-top); box-shadow: 0 3px 0 var(--key-edge), 0 4px 6px -4px var(--key-shade); padding: 0; transition: transform var(--d1) var(--ease), box-shadow var(--d1) var(--ease), background var(--d2), opacity 200ms var(--ease); }
 .kbmap.enter .kk { animation: tile-in var(--d3) var(--ease) both; animation-delay: calc(var(--i, 0) * 5ms); }
@@ -162,11 +181,21 @@
 /* Smaller keys keep one line of label, so it never runs into the legend. */
 @container (max-width: 900px) { .kbfull .kk-n { -webkit-line-clamp: 1; } }
 .kbhint { margin: 0 2px; font-size: 12.5px; color: var(--ink-3); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.kpop { position: absolute; z-index: 6; width: 252px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--pop); padding: 4px; display: grid; gap: 1px; animation: pop-in var(--d1) var(--ease); transform-origin: top left; }
+/* The add menu floats over the page, so a key near the band's bottom never clips it. */
+.kpop { position: fixed; z-index: 30; top: 0; left: 0; width: 252px; max-height: calc(100vh - 16px); overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--pop); padding: 4px; display: grid; gap: 1px; animation: pop-in var(--d1) var(--ease); transform-origin: top left; }
 .kp-h .kc { flex: none; }
 .kp-h { padding: 6px 8px 8px; font-size: 12.5px; color: var(--ink-2); display: flex; gap: 8px; align-items: center; }
 .kt { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 9px; height: 32px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; text-align: left; font-size: 13px; }
 .kt:hover, .kt:focus-visible { background: var(--fill); }
+/* The right-click menu on a key: icon, name and its shortcut. */
+.kpop.kctx { width: 210px; }
+.kctx .kt { grid-template-columns: 16px minmax(0, 1fr) auto; }
+.kctx .kt .i { width: 14px; height: 14px; color: var(--ink-2); }
+.kctx .kt:disabled { opacity: 0.45; cursor: default; background: transparent; }
+.kctx .kt b { font-weight: 600; }
+.kctx .kt span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kctx .kt.danger, .kctx .kt.danger .i { color: var(--bad); }
+.kctx-sep { margin: 3px 6px; border: 0; border-top: 1px solid var(--line); }
 .tyb { width: 24px; height: 24px; flex: none; border-radius: 6px; display: grid; place-items: center; background: color-mix(in oklab, var(--tc) 14%, transparent); color: var(--tc); }
 .tyb .i { width: 13px; height: 13px; }
 
@@ -264,15 +293,8 @@ li.dragging > .node { background: var(--surface); box-shadow: var(--pop); }
 .ldr-row .ldr { padding-right: 40px; }
 .ldr-edit { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); color: var(--ink-3); }
 .ldr-row:hover .ldr-edit, .ldr-edit:focus-visible { color: var(--ink); }
-/* Configured Hyper card: keycap, title and controls on the first row; full chord, quick press and state wrap cleanly below without clamping. */
-.ldr-row.ldr-hyper .ldr-hyper-btn { grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 8px; padding: 10px 8px 10px 10px; }
-.ldr-hyper-name { font-size: 14.5px; font-weight: 600; line-height: 1.2; min-width: 0; }
-.ldr-hyper-end { display: inline-flex; align-items: center; gap: 2px; }
-.ldr-row.ldr-hyper .ldr-hyper-edit { position: static; transform: none; pointer-events: none; }
-.ldr-hyper-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; min-width: 0; font-size: 12px; line-height: 1.4; }
-.ldr-hyper-summary { color: var(--ink-2); overflow-wrap: anywhere; }
-.ldr-hyper-state { color: var(--ink-3); white-space: nowrap; }
-.ldr-hyper-state.warn { color: var(--warn); }
+/* A Hyper shortcuts row whose key needs attention says why. */
+.ldr-desc.ldr-warn { color: var(--warn); }
 .dlg.ldr-dlg { width: min(640px, 100%); height: auto; max-height: 100%; }
 .ldr-dlg-body { gap: 14px; }
 /* Hyper key settings rows inside Configure Hyper key. */
@@ -288,4 +310,5 @@ li.dragging > .node { background: var(--surface); box-shadow: var(--pop); }
 .quick-keys .btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   .ldr-edit, .ldr-row, .node, .lc-col, .lc-rail, .kind-tag, .kb-pick .chip, .kb-pick .chev { transition: none; }
+  .kk-ghost { transform: none; }
 }

@@ -122,6 +122,9 @@ pub struct MenuSettings {
     /// The corner radius, in logical pixels.
     pub roundness: u8,
     pub motion: Motion,
+    /// An app's key hides that app when it is already in front, so the
+    /// app used before it comes back. Only macOS can do this.
+    pub toggle_apps: bool,
 }
 
 impl Default for MenuSettings {
@@ -133,6 +136,7 @@ impl Default for MenuSettings {
             see_through: 30,
             roundness: 16,
             motion: Motion::Lively,
+            toggle_apps: true,
         }
     }
 }
@@ -607,6 +611,7 @@ mod tests {
             see_through: 50,
             roundness: 8,
             motion: Motion::Off,
+            toggle_apps: false,
         };
         chosen.save(folder.path()).unwrap();
         assert_eq!(MenuSettings::load(folder.path()), chosen);
@@ -628,6 +633,8 @@ mod tests {
         assert_eq!(loaded.screen, Screen::Pointer);
         assert_eq!(loaded.see_through, MAX_SEE_THROUGH);
         assert_eq!(loaded.roundness, MAX_ROUNDNESS);
+        // Files from before the setting existed turn it on.
+        assert!(loaded.toggle_apps);
     }
 
     #[test]
@@ -640,7 +647,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             value,
-            serde_json::json!({ "style": "keyGrid", "place": "bottomLeft", "screen": "pointer", "seeThrough": 30, "roundness": 16, "motion": "lively" })
+            serde_json::json!({ "style": "keyGrid", "place": "bottomLeft", "screen": "pointer", "seeThrough": 30, "roundness": 16, "motion": "lively", "toggleApps": true })
         );
         for (style, name) in [
             (Style::GlassList, "glassList"),

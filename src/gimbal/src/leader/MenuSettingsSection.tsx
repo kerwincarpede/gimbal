@@ -15,7 +15,7 @@ const MOTIONS: { value: MenuMotion; label: string; text: string }[] = [
 
 /** Settings › Leader menu: where the menu opens, how its glass looks and how Leader Cuts saves on this computer. */
 export default function MenuSettingsSection() {
-  const { wayland } = useHost();
+  const { platform, wayland } = useHost();
   const [autosave, setAutosave] = useAutosave();
   const [settings, setSettings] = useState<MenuSettings | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -176,6 +176,17 @@ export default function MenuSettingsSection() {
               onChange={(next) => change({ motion: next })}
               options={MOTIONS.map((option) => ({ value: option.value, label: option.label }))}
             />
+          </div>
+        </section>
+      )}
+      {settings && platform === "macos" && (
+        <section className="set-group">
+          <div className="set-row">
+            <div>
+              <b>Hide apps already in front</b>
+              <p>Press an app's key while that app is in front to hide it and go back to the app you used before.</p>
+            </div>
+            <Switch label="Hide apps already in front" checked={settings.toggleApps ?? true} onChange={(toggleApps) => change({ toggleApps })} />
           </div>
         </section>
       )}

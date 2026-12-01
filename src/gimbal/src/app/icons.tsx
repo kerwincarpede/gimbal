@@ -20,6 +20,8 @@ const PATHS = {
   edit: <path d="M10.5 2.5l3 3L6 13H3v-3z" />,
   copy: <><rect x="5" y="5" width="8.5" height="8.5" rx="1.5" /><path d="M3 10.5V4a1.5 1.5 0 0 1 1.5-1.5H10" /></>,
   trash: <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5" />,
+  cut: <><circle cx="4.5" cy="11.5" r="2" /><circle cx="11.5" cy="11.5" r="2" /><path d="M5.9 10 12 2.5M10.1 10 4 2.5" /></>,
+  paste: <><rect x="3.5" y="3.5" width="9" height="10.5" rx="1.5" /><path d="M6 3.5V2.5h4v1M6 7.5h4M6 10h3" /></>,
   play: <path d="M5 3.2v9.6l7.4-4.8z" fill="currentColor" />,
   gear: <><circle cx="8" cy="8" r="2.3" /><path d="M8 1.6v1.8M8 12.6v1.8M1.6 8h1.8M12.6 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M3.5 12.5l1.3-1.3M11.2 4.8l1.3-1.3" /></>,
   lock: <><rect x="3" y="7" width="10" height="7" rx="1.5" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" /></>,

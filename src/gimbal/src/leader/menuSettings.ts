@@ -32,6 +32,8 @@ export interface MenuSettings {
   /** Corner radius in pixels. */
   roundness: number;
   motion: MenuMotion;
+  /** An app's key hides that app when it is already in front. Only macOS acts on it; missing from older backends. */
+  toggleApps?: boolean;
 }
 
 /** `MAX_SEE_THROUGH` and `MAX_ROUNDNESS` in src-tauri/src/leader/menu.rs. */
@@ -39,7 +41,7 @@ export const MAX_SEE_THROUGH = 80;
 export const MAX_ROUNDNESS = 28;
 
 /** The menu opens as a glass list in the centre of the pointer's screen until changed. */
-export const DEFAULT_MENU_SETTINGS: MenuSettings = { style: "glassList", place: "center", screen: "pointer", seeThrough: 30, roundness: 16, motion: "lively" };
+export const DEFAULT_MENU_SETTINGS: MenuSettings = { style: "glassList", place: "center", screen: "pointer", seeThrough: 30, roundness: 16, motion: "lively", toggleApps: true };
 
 /** The four styles, as the picker lists them. */
 export const STYLES: { style: MenuStyle; label: string; text: string }[] = [

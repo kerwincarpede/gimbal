@@ -17,6 +17,10 @@ export function targetLabel(target: Target, appName?: string): string {
       try { return new URL(target.url).hostname || "Open website"; }
       catch { return "Open website"; }
     }
+    case "urls": {
+      const first = targetLabel({ type: "url", url: target.urls[0] ?? "" });
+      return first === "Open website" ? "Open websites" : `${first} and ${target.urls.length - 1} more`;
+    }
     case "command": {
       const command = target.command;
       if (command.mode === "argv") return basename(command.program) || "Run command";

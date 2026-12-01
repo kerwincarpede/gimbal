@@ -426,4 +426,172 @@ describe("KeyboardMap's keyboard picker", () => {
     expect(screen.queryByRole("menu", { name: "Keyboard" })).not.toBeInTheDocument();
     expect(localStorage.getItem("gimbal.leaderCuts.keyboard")).toBeNull();
   });
+
+  it("drags a key onto a free key or another key, and lets a drop not select", () => {
+    const onMoveKey = vi.fn();
+    const { onSelect } = show({ onMoveKey });
+    const slackKey = screen.getByRole("button", { name: "A, App, Slack" });
+    const free = screen.getByRole("button", { name: "B, free" });
+    const at = vi.fn<(x: number, y: number) => Element | null>(() => free);
+    document.elementFromPoint = at;
+    fireEvent.pointerDown(slackKey, { button: 0, isPrimary: true, clientX: 10, clientY: 10, pointerId: 1 });
+    // A small wobble is still a click.
+    fireEvent.pointerMove(window, { clientX: 12, clientY: 11, pointerId: 1 });
+    expect(slackKey).not.toHaveClass("lifted");
+    fireEvent.pointerMove(window, { clientX: 60, clientY: 10, pointerId: 1 });
+    expect(slackKey).toHaveClass("lifted");
+    expect(free).toHaveClass("drop-to");
+    fireEvent.pointerUp(window, { clientX: 60, clientY: 10, pointerId: 1 });
+    fireEvent.click(slackKey);
+    expect(onMoveKey).toHaveBeenCalledWith("a", "b");
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(slackKey).not.toHaveClass("lifted");
+
+    // Over a set key, the drop swaps; Escape cancels.
+    const notesKey = screen.getByRole("button", { name: "F, Folder, Notes" });
+    at.mockReturnValue(notesKey);
+    fireEvent.pointerDown(slackKey, { button: 0, isPrimary: true, clientX: 10, clientY: 10, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 80, clientY: 10, pointerId: 1 });
+    expect(notesKey).toHaveClass("swap-to");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(slackKey).not.toHaveClass("lifted");
+    fireEvent.pointerUp(window, { clientX: 80, clientY: 10, pointerId: 1 });
+    expect(onMoveKey).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a still press a click, and moves nothing on a cancelled drag or another pointer", () => {
+    const onMoveKey = vi.fn();
+    const { onSelect } = show({ onMoveKey });
+    const slackKey = screen.getByRole("button", { name: "A, App, Slack" });
+    const free = screen.getByRole("button", { name: "B, free" });
+    document.elementFromPoint = () => free;
+    // A press and release in place is an ordinary click.
+    fireEvent.pointerDown(slackKey, { button: 0, isPrimary: true, clientX: 10, clientY: 10, pointerId: 1 });
+    fireEvent.pointerUp(window, { clientX: 10, clientY: 10, pointerId: 1 });
+    fireEvent.click(slackKey);
+    expect(onSelect).toHaveBeenCalledWith("a");
+    // Another pointer, a secondary button and a cancelled drag move nothing.
+    fireEvent.pointerDown(slackKey, { button: 2, isPrimary: true, clientX: 10, clientY: 10, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 60, clientY: 10, pointerId: 1 });
+    expect(slackKey).not.toHaveClass("lifted");
+    fireEvent.pointerDown(slackKey, { button: 0, isPrimary: true, clientX: 10, clientY: 10, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 60, clientY: 10, pointerId: 2 });
+    fireEvent.pointerUp(window, { clientX: 60, clientY: 10, pointerId: 2 });
+    expect(slackKey).not.toHaveClass("lifted");
+    fireEvent.pointerMove(window, { clientX: 60, clientY: 10, pointerId: 1 });
+    expect(slackKey).toHaveClass("lifted");
+    fireEvent.pointerCancel(window, { clientX: 60, clientY: 10, pointerId: 1 });
+    expect(slackKey).not.toHaveClass("lifted");
+    // Dropping a key on itself, or where no key is, moves nothing.
+    document.elementFromPoint = () => slackKey;
+    fireEvent.pointerDown(slackKey, { button: 0, isPrimary: true, clientX: 10, clientY: 10, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 60, clientY: 10, pointerId: 1 });
+    fireEvent.pointerUp(window, { clientX: 60, clientY: 10, pointerId: 1 });
+    document.elementFromPoint = () => null;
+    fireEvent.pointerDown(slackKey, { button: 0, isPrimary: true, clientX: 10, clientY: 10, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 60, clientY: 10, pointerId: 1 });
+    fireEvent.pointerUp(window, { clientX: 60, clientY: 10, pointerId: 1 });
+    expect(onMoveKey).not.toHaveBeenCalled();
+  });
+
+  it("offers the copied key on a free key, and copies, cuts and pastes from the keyboard", () => {
+    const onCopy = vi.fn();
+    const onCut = vi.fn();
+    const onPaste = vi.fn();
+    const { rerender } = show({ onCopy, onCut, onPaste });
+    // Nothing selected and nothing copied: the shortcuts do nothing.
+    fireEvent.keyDown(window, { key: "c", metaKey: true });
+    fireEvent.keyDown(window, { key: "v", metaKey: true });
+    expect(onCopy).not.toHaveBeenCalled();
+    expect(onPaste).not.toHaveBeenCalled();
+
+    const props = { leader: main, leaders: [main, other], path: [], direction: 0, onPath: vi.fn(), onSelect: vi.fn(), onOpen: vi.fn(), onFree: vi.fn(), onAdd: vi.fn(), onLeader: vi.fn(), onCopy, onCut, onPaste };
+    rerender(<KeyboardMap {...props} selectedKey="a" adding="b" clipboard={notes} />);
+    fireEvent.keyDown(window, { key: "c", metaKey: true });
+    fireEvent.keyDown(window, { key: "x", metaKey: true });
+    expect(onCopy).toHaveBeenCalledWith("a");
+    expect(onCut).toHaveBeenCalledWith("a");
+    const menu = screen.getByRole("menu", { name: "Add on b" });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Paste Notes" }));
+    fireEvent.keyDown(window, { key: "v", metaKey: true });
+    expect(onPaste.mock.calls).toEqual([["b"], ["b"]]);
+    // Typing in a field keeps the system's own copy and paste.
+    const field = document.createElement("input");
+    document.body.append(field);
+    fireEvent.keyDown(field, { key: "v", metaKey: true });
+    field.remove();
+    expect(onPaste).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("group", { name: "Key tools" })).not.toBeInTheDocument();
+  });
+
+  it("copies, cuts, pastes over and deletes a key from its right-click menu, and adds from a free key's", () => {
+    const onCopy = vi.fn();
+    const onCut = vi.fn();
+    const onPaste = vi.fn();
+    const onDelete = vi.fn();
+    const { onSelect, onFree, onOpen, rerender } = show({ onCopy, onCut, onPaste, onDelete });
+    const slackKey = screen.getByRole("button", { name: "A, App, Slack" });
+    fireEvent.contextMenu(slackKey, { clientX: 40, clientY: 50 });
+    expect(onSelect).toHaveBeenCalledWith("a");
+    let menu = screen.getByRole("menu", { name: "Key a" });
+    expect(within(menu).getByRole("menuitem", { name: /Copy/ })).toHaveFocus();
+    // Nothing copied yet: Paste waits for a copy.
+    expect(within(menu).getByRole("menuitem", { name: "Paste" })).toBeDisabled();
+    expect(within(menu).queryByRole("menuitem", { name: /Open menu/ })).not.toBeInTheDocument();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /Copy/ }));
+    expect(onCopy).toHaveBeenCalledWith("a");
+    expect(screen.queryByRole("menu", { name: "Key a" })).not.toBeInTheDocument();
+
+    fireEvent.contextMenu(slackKey);
+    fireEvent.click(within(screen.getByRole("menu", { name: "Key a" })).getByRole("menuitem", { name: /Cut/ }));
+    expect(onCut).toHaveBeenCalledWith("a");
+    fireEvent.contextMenu(slackKey);
+    fireEvent.click(within(screen.getByRole("menu", { name: "Key a" })).getByRole("menuitem", { name: "Delete" }));
+    expect(onDelete).toHaveBeenCalledWith("a");
+
+    const props = { leader: main, leaders: [main, other], path: [], selectedKey: null, adding: null, direction: 0, onPath: vi.fn(), onSelect, onOpen, onFree, onAdd: vi.fn(), onLeader: vi.fn(), onCopy, onCut, onPaste, onDelete };
+    rerender(<KeyboardMap {...props} clipboard={notes} />);
+    fireEvent.contextMenu(slackKey);
+    fireEvent.click(within(screen.getByRole("menu", { name: "Key a" })).getByRole("menuitem", { name: "Paste Notes" }));
+    expect(onPaste).toHaveBeenCalledWith("a");
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "M, Menu, Tools" }));
+    menu = screen.getByRole("menu", { name: "Key m" });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /Open menu/ }));
+    expect(onOpen).toHaveBeenCalledWith("m");
+
+    // Escape and a click elsewhere close it.
+    fireEvent.contextMenu(slackKey);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Key a" })).not.toBeInTheDocument();
+    expect(slackKey).toHaveFocus();
+    fireEvent.contextMenu(slackKey);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("menu", { name: "Key a" })).not.toBeInTheDocument();
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "B, free" }));
+    expect(onFree).toHaveBeenLastCalledWith("b");
+  });
+
+  it("leaves the system menu alone without clipboard actions", () => {
+    const { onSelect } = show();
+    fireEvent.contextMenu(screen.getByRole("button", { name: "A, App, Slack" }));
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("floats the add menu above its key when the window has no room below", () => {
+    const tall = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ top: 600, bottom: 650, left: 900, right: 950, width: 50, height: 50, x: 900, y: 600, toJSON: () => ({}) });
+    show({ adding: "b" });
+    const menu = screen.getByRole("menu", { name: "Add on b" });
+    expect(menu.parentElement).toBe(document.body);
+    expect(menu.style.top).toBe("290px");
+    expect(Number.parseFloat(menu.style.left)).toBeLessThanOrEqual(window.innerWidth);
+    fireEvent(window, new Event("resize"));
+    expect(menu.style.top).toBe("290px");
+    tall.mockRestore();
+    rect.mockRestore();
+  });
 });
+
