@@ -86,8 +86,9 @@ mod macos {
     use objc2::runtime::{AnyClass, AnyObject, NSObject};
     use objc2::{ClassType, MainThreadOnly, define_class};
     use objc2_app_kit::{
-        NSPanel, NSResponder, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
+        NSPanel, NSResponder, NSScreen, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
     };
+    use objc2_foundation::NSRect;
 
     define_class!(
         /// A panel that can take the keyboard although it has no title bar,
@@ -127,6 +128,13 @@ mod macos {
             #[unsafe(method(canBecomeMainWindow))]
             fn can_become_main_window(&self) -> bool {
                 false
+            }
+
+            /// Keeps the frame it is given. AppKit would push the overlay
+            /// below the menu bar, which drew every mark that much too low.
+            #[unsafe(method(constrainFrameRect:toScreen:))]
+            fn constrain_frame_rect(&self, frame: NSRect, _screen: Option<&NSScreen>) -> NSRect {
+                frame
             }
         }
     );

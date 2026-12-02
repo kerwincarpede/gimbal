@@ -80,9 +80,9 @@ const POSITION: u32 = 1;
 const SIZE: u32 = 2;
 /// How long one run-loop slice lasts before the frontmost app is checked.
 const SLICE: f64 = 0.03;
-/// A slice while the mouse button is down, under a frame at 60 Hz, so the
+/// A slice while the mouse button is down, under a frame at 120 Hz, so the
 /// mark follows a drag closely.
-const FOLLOW_SLICE: f64 = 0.01;
+const FOLLOW_SLICE: f64 = 0.004;
 /// How often the Dock is looked for again, in case it restarted.
 const DOCK_CHECK: Duration = Duration::from_secs(2);
 /// `kCGEventSourceStateCombinedSessionState` and `kCGMouseButtonLeft`.
@@ -346,6 +346,10 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
                 rect,
                 ..before.clone()
             };
+            // Stop the glide before the first move, so it never trails.
+            if let Some(dragging) = drag.moved(Instant::now()) {
+                super::report_drag(app, dragging);
+            }
             super::report(app, Some(moved.clone()));
             last = Some(Some(moved));
             events.moved = true;
