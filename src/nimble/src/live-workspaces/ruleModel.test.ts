@@ -16,7 +16,7 @@ import {
   rowForApp,
   rowForRule,
   sameRule,
-} from "./appRules";
+} from "./ruleModel";
 
 const apps: InstalledApp[] = [
   { name: "Rider", app: { kind: "bundleId", id: "com.jetbrains.rider" } },

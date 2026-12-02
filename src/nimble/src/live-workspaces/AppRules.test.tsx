@@ -7,7 +7,7 @@ import { CONFIG_CHANGED_EVENT } from "../runtime/api";
 import { mockCommands } from "../test/mockCommands";
 import type { AppRule, AppRulesSnapshot, InstalledApp, PendingExclusionRelease, RuleChange } from "../workspace/api";
 import { forgetInstalledApps } from "../workspace/apps";
-import { sameRule } from "./appRules";
+import { sameRule } from "./ruleModel";
 import type { Management, ManagementStatus, WorkspaceEdit, WorkspaceSnapshot } from "./api";
 import WorkspacesPage from "./WorkspacesPage";
 
@@ -292,6 +292,23 @@ describe("App rules", () => {
     await waitFor(() => expect(within(blocked).getByRole("button", { name: "Bring all windows back" })).toBeEnabled());
     fireEvent.click(within(blocked).getByRole("button", { name: "Bring all windows back" }));
     await waitFor(() => expect(fake.manages).toEqual(["retryRelease", "recover"]));
+  });
+
+  it("keeps a blocked release on the page when a filter hides its rule", async () => {
+    backend({
+      float: [{ bundleId: "com.jetbrains.rider" }],
+      exclude: [{ bundleId: "us.zoom.xos" }],
+      pending: [{ bundleId: "us.zoom.xos", appName: "zoom.us", workspace: "Chat", state: "blocked", reason: "The window is minimised." }],
+      managing: true,
+    });
+    await openRules();
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("radio", { name: "Float 1" }));
+    expect(rows()).toEqual([expect.stringContaining("Rider")]);
+    const blocked = screen.getByRole("alert");
+    expect(blocked).toHaveTextContent("Not released yet · A window didn’t come back from Chat.");
+    expect(within(blocked).getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 
   it("locks editing and says why when tiling.toml can't be read, and lists rules that match nothing", async () => {

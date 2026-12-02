@@ -9,7 +9,7 @@ import { remember, remembered } from "../leader/storage";
 import { CONFIG_CHANGED_EVENT } from "../runtime/api";
 import CodeEditor from "../runtime/CodeEditor";
 import AppRulesPanel from "./AppRules";
-import { ruleRows } from "./appRules";
+import { ruleRows } from "./ruleModel";
 import { liveWorkspaces, saveTiling, type Management, type WorkspaceEdit, type WorkspaceSnapshot } from "./api";
 import EventsSetup from "./EventsSetup";
 import { chordsFor } from "./keyBindings";

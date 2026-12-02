@@ -16,7 +16,7 @@ import {
   rowForRule,
   type RuleKind,
   type RuleRow,
-} from "./appRules";
+} from "./ruleModel";
 
 /** What Add rule offers: Use Workspace layout is the same as no rule. */
 const ADD_HINTS: Record<RuleKind, string> = {

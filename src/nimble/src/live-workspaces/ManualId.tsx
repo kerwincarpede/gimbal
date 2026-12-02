@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import type { AppRule } from "../workspace/api";
 import type { Platform } from "../runtime/types";
-import { MANUAL_KINDS, guessField, manualRule, type ManualField } from "./appRules";
+import { MANUAL_KINDS, guessField, manualRule, type ManualField } from "./ruleModel";
 
 /** A field to name an app by hand: what kind of ID, and the ID. */
 export default function ManualId({ platform, label, onAdd, action }: {

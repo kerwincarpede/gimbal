@@ -24,7 +24,7 @@ import {
   type RuleChoice,
   type RuleFilter,
   type RuleRow,
-} from "./appRules";
+} from "./ruleModel";
 
 
 const SHORT_NAMES: Record<RuleChoice, string> = { layout: "No rule", float: "Floats", exclude: "Excluded" };
@@ -213,6 +213,9 @@ export default function AppRulesPanel({ state, platform, overlay, status, editab
   const rows = rules ? ruleRows(rules, platform, apps) : [];
   const shown = filterRows(rows, text, filter);
   const releases = status.pendingExclusionReleases ?? rules?.pendingReleases ?? [];
+  // Releases no visible row shows, such as under a filter, still need a notice.
+  const listed = new Set(shown.filter((row) => row.kind === "exclude").flatMap((row) => pendingFor(row, releases)));
+  const unlisted = releases.filter((release) => !listed.has(release));
   const locked = !rules || !!rules.problem || saving;
 
   // After a save, keep focus on the row's rule button, or on Add rule when the row is gone.
@@ -279,6 +282,7 @@ export default function AppRulesPanel({ state, platform, overlay, status, editab
               { value: "exclude", label: `Exclude ${counts.exclude}` },
             ]} />
           </div>
+          {unlisted.length > 0 && <Pending releases={unlisted} busy={busy} onRecover={onRecover} onRetry={onRetry} />}
           {rows.length === 0 ? (
             <div className="ws-card ar-empty">
               <p>No app rules yet. Every app uses its Workspace’s layout.</p>
