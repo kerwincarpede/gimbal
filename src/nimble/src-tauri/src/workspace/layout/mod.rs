@@ -501,6 +501,81 @@ pub(super) trait WindowAccess {
     fn focus(&self, _window: &Self::Handle, _app: &AppId) -> Result<(), String> {
         Ok(())
     }
+    fn send_to_desk(&self, _window: &Self::Handle, desk: &str) -> Result<(), String> {
+        Err(unsupported_desk_note(Some(desk)).unwrap())
+    }
+    fn select_desk(&self, desk: &str) -> Result<(), String> {
+        Err(format!(
+            "Landing workspace '{desk}' is not supported on this platform."
+        ))
+    }
+    /// Places a slot and returns any reason its Workspace target was not used.
+    fn place_slot(
+        &self,
+        window: &Self::Handle,
+        app: &AppId,
+        rect: Rect,
+        desk: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        self.place(window, app, rect)?;
+        Ok(self.desk_note(desk))
+    }
+    fn desk_note(&self, desk: Option<&str>) -> Option<String> {
+        unsupported_desk_note(desk)
+    }
+    fn routes_desks(&self) -> bool {
+        false
+    }
+}
+
+/// Only Switch and session Reapply route slots. Launch and explicit Restore
+/// retain their per-monitor recipe behaviour on every platform.
+pub(super) struct BenchDesktop<D> {
+    pub desktop: D,
+    pub routing: bool,
+}
+
+impl<D: WindowAccess> WindowAccess for BenchDesktop<D> {
+    type Handle = D::Handle;
+    fn windows(&self, app: &AppId) -> Result<Vec<Window<Self::Handle>>, String> {
+        self.desktop.windows(app)
+    }
+    fn place(&self, window: &Self::Handle, app: &AppId, rect: Rect) -> Result<(), String> {
+        self.desktop.place(window, app, rect)
+    }
+    fn focus(&self, window: &Self::Handle, app: &AppId) -> Result<(), String> {
+        self.desktop.focus(window, app)
+    }
+    fn select_desk(&self, desk: &str) -> Result<(), String> {
+        self.desktop.select_desk(desk)
+    }
+    fn desk_note(&self, desk: Option<&str>) -> Option<String> {
+        if self.routing && self.desktop.routes_desks() {
+            None
+        } else {
+            self.desktop.desk_note(desk)
+        }
+    }
+    fn place_slot(
+        &self,
+        window: &Self::Handle,
+        app: &AppId,
+        rect: Rect,
+        desk: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        if self.routing
+            && let Some(desk) = desk.map(str::trim).filter(|d| !d.is_empty())
+        {
+            match self.desktop.send_to_desk(window, desk) {
+                Ok(()) => return Ok(None),
+                Err(reason) => {
+                    self.place(window, app, rect)?;
+                    return Ok(Some(format!("Workspace '{desk}' unchanged: {reason}")));
+                }
+            }
+        }
+        self.desktop.place_slot(window, app, rect, desk)
+    }
 }
 
 fn target_display<'a>(
@@ -663,15 +738,19 @@ pub(super) fn restore_with_focus<D: WindowAccess>(
                         target_display(&displays, &placement.display_id, window.frame)
                             .ok_or("No display work area is available.")?;
                     check()?;
-                    desktop.place(
+                    let desk_note = desktop.place_slot(
                         &window.handle,
                         app,
                         display.work_area.scaled(placement.rect),
+                        placement.desk.as_deref(),
                     )?;
                     if focus_index.is_none() {
                         focus_index = Some(idx);
                     }
-                    let mut message = if fallback {
+                    let routed = placement.desk.is_some() && desk_note.is_none();
+                    let mut message = if routed {
+                        format!("Window joined workspace '{}'.", placement.desk.as_deref().unwrap().trim())
+                    } else if fallback {
                         format!(
                             "Saved display disconnected. Window restored on {}.",
                             display.name
@@ -679,11 +758,12 @@ pub(super) fn restore_with_focus<D: WindowAccess>(
                     } else {
                         format!("Window restored on {}.", display.name)
                     };
-                    if let Some(note) = unsupported_desk_note(placement.desk.as_deref()) {
+                    let desk_fallback = desk_note.is_some();
+                    if let Some(note) = desk_note {
                         message.push(' ');
                         message.push_str(&note);
                     }
-                    Ok::<_, String>(if fallback {
+                    Ok::<_, String>(if (!routed && fallback) || desk_fallback {
                         PlacementResult::Fallback { message }
                     } else {
                         PlacementResult::Restored { message }
@@ -750,7 +830,7 @@ pub(super) fn inspect_existing_on<D: WindowAccess>(
                     focus_index = Some(idx);
                 }
                 let mut message = "Kept existing window.".to_owned();
-                if let Some(note) = unsupported_desk_note(placement.desk.as_deref()) {
+                if let Some(note) = desktop.desk_note(placement.desk.as_deref()) {
                     message.push(' ');
                     message.push_str(&note);
                 }

@@ -3,6 +3,8 @@
 mod activation;
 mod activity;
 mod apps;
+#[cfg(test)]
+mod bench_tests;
 mod layout;
 mod profiles;
 
@@ -25,7 +27,7 @@ use activation::{
     execute_switch_action, finalize_layout, plan_layout, restore_existing_item,
     restore_item_placements, restore_items, switch_item_placements,
 };
-use layout::{Desktop, WindowAccess};
+use layout::{BenchDesktop, Desktop, WindowAccess};
 use profiles::{Profile, WorkspaceConfig, WorkspaceSnapshot};
 
 const MOVED: &str = "The configuration folder changed. Reload benches before continuing.";
@@ -151,7 +153,7 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
         } => {
             let profile = load_profile(&app, profile_id, folder.clone(), based_on).await?;
             Ok(json!(
-                begin_restore(app, profile, folder, Hooks::none()).await?
+                begin_restore(app, profile, folder, Hooks::none(), false).await?
             ))
         }
         WorkspaceRequest::Activation => Ok(json!(ACTIVATIONS.current())),
@@ -334,6 +336,7 @@ fn begin_activate(
     Ok(progress)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn focus_switch_target<D: WindowAccess>(
     activations: &Activations,
     plan: &LayoutPlan<'_, D>,
@@ -341,13 +344,47 @@ fn focus_switch_target<D: WindowAccess>(
     generation: u64,
     cancelled: bool,
     target: Option<&(AppId, D::Handle)>,
-) {
-    if !cancelled
-        && activations.is_current_run(run_id, generation)
-        && let Some((app_id, handle)) = target
-        && let LayoutPlan::Selected { desktop, .. } = plan
+    landing_desk: Option<&str>,
+) -> Option<String> {
+    if cancelled {
+        return None;
+    }
+    activations
+        .with_current_run(run_id, generation, || {
+            if let Some(desk) = landing_desk {
+                return match plan {
+                    LayoutPlan::Selected { desktop, .. } => desktop.select_desk(desk).err(),
+                    LayoutPlan::Unavailable(reason) => {
+                        Some(format!("Landing workspace '{desk}' unchanged: {reason}"))
+                    }
+                    _ => Some(format!(
+                        "Landing workspace '{desk}' is not supported on this platform."
+                    )),
+                };
+            }
+            if let Some((app_id, handle)) = target
+                && let LayoutPlan::Selected { desktop, .. } = plan
+            {
+                let _ = desktop.focus(handle, app_id);
+            }
+            None
+        })
+        .flatten()
+}
+
+fn check_switch_placement(
+    activations: &Activations,
+    run_id: u32,
+    generation: u64,
+    check_folder: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    check_folder()?;
+    if activations.is_current_run(run_id, generation)
+        && activations.cancelling_run(run_id, generation)
     {
-        let _ = desktop.focus(handle, app_id);
+        Err(CANCELLED.into())
+    } else {
+        Ok(())
     }
 }
 
@@ -373,10 +410,17 @@ fn begin_switch(
             let displays = desktop.displays()?;
             Ok((desktop, displays))
         });
-        let _placement = crate::manager::reserve_recipe();
         let mut requested_apps = Vec::new();
         let focus_target = std::cell::RefCell::new(None);
+        let plan = wrap_bench_plan(plan, true);
         let check = || check_active_folder(&app, &folder, run_id, generation);
+        // An app already handed off by an older switch may appear late. Route
+        // its slots, but never launch another item or give it landing focus.
+        let placement_check = || {
+            check_switch_placement(&ACTIVATIONS, run_id, generation, || {
+                ensure_folder(&app.state::<RuntimeState>().store(), &folder)
+            })
+        };
         let done = ACTIVATIONS.execute_run_with_layout(
             run_id,
             generation,
@@ -396,36 +440,62 @@ fn begin_switch(
                     &profile.rerun_on_switch,
                 );
                 let (placements, candidate) =
-                    switch_item_placements(&plan, item, platform, &result, true, check);
+                    switch_item_placements(&plan, item, platform, &result, true, placement_check);
                 if focus_target.borrow().is_none() {
                     *focus_target.borrow_mut() = candidate;
                 }
                 (result, placements)
             },
             |cancelled, collected| {
-                focus_switch_target(
+                let landing_note = focus_switch_target(
                     &ACTIVATIONS,
                     &plan,
                     run_id,
                     generation,
                     cancelled,
                     focus_target.borrow().as_ref(),
+                    profile.landing_desk.as_deref(),
                 );
                 let state = app.state::<RuntimeState>();
-                finalize_layout(
+                let outcome = finalize_layout(
                     &plan,
                     collected,
                     cancelled,
                     ActivationMode::Switch,
-                    profile.landing_desk.as_deref(),
+                    None,
                     || ensure_folder(&state.store(), &folder),
-                )
+                );
+                activation::with_layout_note(outcome, landing_note)
             },
         );
-        drop(_placement);
         finish_run(&app, &profile.id, done, hooks.finished);
     }));
     Ok(progress)
+}
+
+fn wrap_bench_plan<D>(plan: LayoutPlan<'_, D>, routing: bool) -> LayoutPlan<'_, BenchDesktop<D>> {
+    match plan {
+        LayoutPlan::Selected {
+            desktop,
+            displays,
+            placements,
+            exact_topology,
+        } => LayoutPlan::Selected {
+            desktop: BenchDesktop { desktop, routing },
+            displays,
+            placements,
+            exact_topology,
+        },
+        LayoutPlan::None => LayoutPlan::None,
+        LayoutPlan::Unavailable(reason) => LayoutPlan::Unavailable(reason),
+        LayoutPlan::Wayland {
+            command,
+            has_linux_layouts,
+        } => LayoutPlan::Wayland {
+            command,
+            has_linux_layouts,
+        },
+    }
 }
 
 /// Reserves a layout restore of `profile`'s existing windows and runs it on
@@ -435,6 +505,7 @@ async fn begin_restore(
     profile: Profile,
     folder: String,
     hooks: Hooks,
+    reapply: bool,
 ) -> Result<activation::Activation, String> {
     let platform = Platform::current();
     let wayland = layout::wayland();
@@ -449,6 +520,7 @@ async fn begin_restore(
             let displays = desktop.displays()?;
             Ok((desktop, displays))
         });
+        let plan = wrap_bench_plan(plan, reapply);
         let items = restore_items(&profile, platform, &plan);
         let started_run = ACTIVATIONS.start_restore_run(&profile, &items);
         let (progress, generation) = match started_run {
@@ -462,7 +534,7 @@ async fn begin_restore(
             }
         };
         let run_id = progress.id;
-        let _placement = crate::manager::reserve_recipe();
+        let _placement = (!reapply).then(crate::manager::reserve_recipe);
         announce(&app);
         (hooks.started)();
         let check = || check_active_folder(&app, &folder, run_id, generation);
@@ -484,7 +556,11 @@ async fn begin_restore(
                     collected,
                     cancelled,
                     ActivationMode::Restore,
-                    profile.landing_desk.as_deref(),
+                    if reapply {
+                        None
+                    } else {
+                        profile.landing_desk.as_deref()
+                    },
                     || ensure_folder(&state.store(), &folder),
                 )
             },
@@ -523,7 +599,7 @@ pub async fn run_saved(
     let progress = match mode {
         SavedMode::Activate => begin_activate(app.clone(), profile, folder, hooks)?,
         SavedMode::Switch => begin_switch(app.clone(), profile, folder, hooks)?,
-        SavedMode::Restore => begin_restore(app.clone(), profile, folder, hooks).await?,
+        SavedMode::Restore => begin_restore(app.clone(), profile, folder, hooks, false).await?,
     };
     Ok(json!(progress))
 }
@@ -574,7 +650,7 @@ pub async fn run_bench(
     };
     let progress = match action {
         BenchAction::Back => begin_switch(app.clone(), profile, folder, hooks)?,
-        BenchAction::Reapply => begin_restore(app.clone(), profile, folder, hooks).await?,
+        BenchAction::Reapply => begin_restore(app.clone(), profile, folder, hooks, true).await?,
     };
     Ok(json!(progress))
 }
@@ -606,6 +682,7 @@ pub fn run_cli(app: &AppHandle, command: &str, target: Option<&str>) -> Result<(
                 profile,
                 folder,
                 Hooks::none(),
+                true,
             ))?;
             Ok(())
         }
@@ -922,6 +999,14 @@ mod tests {
                 self.0.borrow_mut().push(*window);
                 Ok(())
             }
+
+            fn select_desk(&self, desk: &str) -> Result<(), String> {
+                if desk != "dev" {
+                    return Err("Unknown desk.".into());
+                }
+                self.0.borrow_mut().push(777);
+                Ok(())
+            }
         }
 
         let app_id = AppId::DesktopId {
@@ -953,19 +1038,52 @@ mod tests {
         let target = (app_id, 42);
 
         // Cancelled switch does not focus.
-        focus_switch_target(&activations, &plan, run_a.id, gen_a, true, Some(&target));
+        focus_switch_target(
+            &activations,
+            &plan,
+            run_a.id,
+            gen_a,
+            true,
+            Some(&target),
+            None,
+        );
         let LayoutPlan::Selected { desktop, .. } = &plan else {
             unreachable!()
         };
         assert!(desktop.0.borrow().is_empty());
 
         // Active uncancelled switch focuses.
-        focus_switch_target(&activations, &plan, run_a.id, gen_a, false, Some(&target));
+        focus_switch_target(
+            &activations,
+            &plan,
+            run_a.id,
+            gen_a,
+            false,
+            Some(&target),
+            None,
+        );
         assert_eq!(*desktop.0.borrow(), [42]);
 
         // Once superseded by Bench B, stale focus calls from Bench A are ignored.
         let (run_b, gen_b) = activations.start_switch_run(&bench_b).unwrap();
-        focus_switch_target(&activations, &plan, run_a.id, gen_a, false, Some(&target));
+        focus_switch_target(
+            &activations,
+            &plan,
+            run_a.id,
+            gen_a,
+            false,
+            Some(&target),
+            None,
+        );
+        focus_switch_target(
+            &activations,
+            &plan,
+            run_a.id,
+            gen_a,
+            false,
+            Some(&target),
+            Some("dev"),
+        );
         assert_eq!(*desktop.0.borrow(), [42]);
 
         // Bench B itself can focus.
@@ -975,9 +1093,49 @@ mod tests {
             run_b.id,
             gen_b,
             false,
-            Some(&(target.0, 99)),
+            Some(&(target.0.clone(), 99)),
+            None,
         );
         assert_eq!(*desktop.0.borrow(), [42, 99]);
+        // A landing desk delegates focus to the manager's desk history, not
+        // to the first slot (which could live on an entirely different desk).
+        assert_eq!(
+            focus_switch_target(
+                &activations,
+                &plan,
+                run_b.id,
+                gen_b,
+                false,
+                Some(&target),
+                Some("dev")
+            ),
+            None
+        );
+        assert_eq!(*desktop.0.borrow(), [42, 99, 777]);
+        assert_eq!(
+            focus_switch_target(
+                &activations,
+                &plan,
+                run_b.id,
+                gen_b,
+                false,
+                Some(&target),
+                Some("unknown")
+            ),
+            Some("Unknown desk.".into())
+        );
+        assert_eq!(*desktop.0.borrow(), [42, 99, 777]);
+        activations.cancel(run_b.id);
+        focus_switch_target(
+            &activations,
+            &plan,
+            run_b.id,
+            gen_b,
+            false,
+            Some(&target),
+            Some("dev"),
+        );
+        assert_eq!(*desktop.0.borrow(), [42, 99, 777]);
     }
 
     #[test]

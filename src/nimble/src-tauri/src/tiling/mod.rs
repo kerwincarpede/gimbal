@@ -575,6 +575,15 @@ fn unplaced(
 
 /// Reads and moves windows. The macOS implementation uses Accessibility.
 pub trait Desktop: Send {
+    /// Resolves a bench's AX handle in this desktop's session-local identity table.
+    #[cfg(target_os = "macos")]
+    fn identify(
+        &mut self,
+        _pid: i32,
+        _element: core_foundation::base::CFType,
+    ) -> Result<WindowId, String> {
+        Err("Window identity is unavailable.".into())
+    }
     /// The eligible windows now, or why they cannot be read.
     fn windows(&mut self) -> Result<Vec<Observed>, String>;
     fn focused(&self) -> Result<WindowId, String> {
@@ -669,6 +678,16 @@ impl Tiler {
             observed: Vec::new(),
             tiled_now: BTreeSet::new(),
         }
+    }
+
+    /// Resolves a bench window through the same AX identity table as tiling.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn identify(
+        &mut self,
+        pid: i32,
+        element: core_foundation::base::CFType,
+    ) -> Result<WindowId, String> {
+        self.desktop.identify(pid, element)
     }
 
     /// Gives the engine the desks to tile. Desk changes the engine made and

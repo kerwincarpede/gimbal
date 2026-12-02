@@ -27,10 +27,10 @@ Put the PATH line in your shell profile if needed. The link follows app upgrades
 | `nimble bring-all-back` | Restores session frames, brings stranded eligible windows onto a connected display and releases ownership. |
 | `nimble bench-switch NAME` | Warmly switches to a saved bench by exact name (case-insensitive, trimmed). |
 | `nimble bench-back` | Switches back to the previous bench active in this session. |
-| `nimble bench-reapply` | Restores the current bench's saved window placements. |
+| `nimble bench-reapply` | Reapplies the current bench's saved window placements, including Workspace targets on macOS. |
 | `nimble disable` | Releases ownership and ends a pause. Windows stay where they are. |
 
-Management starts disabled. Bench activations and layout restores temporarily take precedence. While another detected tiler runs, Nimble yields ownership. `bench-switch`, `bench-back` and `bench-reapply` run across macOS and Linux (Unix builds) without enabling tiling or requiring window-manager support. Linux hosts expose inspection and report unsupported tiling management; Windows returns an unsupported-session error for CLI commands.
+Management starts disabled. **Launch** and **Rearrange windows** temporarily take precedence as `workspaceRecipe`; bench switch and reapply leave tiling running. While another detected tiler runs, Nimble yields ownership. `bench-switch`, `bench-back` and `bench-reapply` run across macOS and Linux (Unix builds) without enabling tiling or requiring window-manager support. Linux hosts expose inspection and report unsupported tiling management; Windows returns an unsupported-session error for CLI commands.
 
 ## Persistent desks on macOS
 
@@ -60,6 +60,16 @@ Use a display UUID from `nimble snapshot`, a display name, or `built-in`. Displa
 Choose **Bring all windows back** from the menu bar or run `nimble bring-all-back` to restore the frames Nimble recorded for this session. An original frame whose centre is outside every connected work area goes onto the primary display. Nimble reads each window back after moving it. A window that macOS leaves short of its frame is reported in `recoveryError` and kept for another attempt. If Accessibility access was revoked, recovery reports the problem and keeps the frames for another attempt. Restore access in **System Settings → Privacy & Security → Accessibility** and run the command again.
 
 Nimble also attempts to restore its placements on a normal quit, using the displays connected at that moment. After a forced quit, the next session reads the configured desks and assigns live eligible windows from their current displays when you enable management. It never reuses window identities from a previous process. You can run **Bring all windows back** after a restart to bring eligible windows whose centres lie outside all connected work areas back into view. Desk switching uses focus only. The [recovery experiment](desk-recovery.md) describes the limits of off-screen parking.
+
+## Bench Workspace targets
+
+In `workspaces.toml`, a slot's optional `desk` names a Workspace from `[desks]` in `tiling.toml`. A bench's optional `landingDesk` names the Workspace to select after switching. The names are case-sensitive. See [Workspace targets on macOS](workspaces.md#workspace-targets-on-macos).
+
+On macOS with active, unpaused management, `bench-switch` and `bench-back` send only newly launched slot windows to their Workspace's monitor and tiling layout. Open windows keep their desk and position. `bench-reapply` sends every uniquely matched open slot, launching nothing and leaving the landing selection alone. A send uses the slot's PID and Accessibility element, not whichever window happens to have focus.
+
+Only the latest switch selects `landingDesk` and focuses that desk's last-focused eligible window. Late windows from a superseded switch still join their desks without being raised or focused. Switching without `landingDesk` retains the usual bench-window focus behaviour.
+
+If management is disabled, paused, conflicted or missing permission, or a desk is unknown, Nimble leaves membership unchanged and tries the saved per-monitor placement instead, reporting why the target was unavailable in bench progress and activity. Missing Accessibility permission can prevent even that fallback. Windows and Linux keep their existing per-monitor or Wayland behaviour and report unsupported desk targets. Bench commands never enable management on their own.
 
 ## Tiling on macOS
 

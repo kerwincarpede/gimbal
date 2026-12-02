@@ -45,7 +45,7 @@ The inspector is where you change a bench. Changes save as you go, and the line 
 
 Commands run as written when you launch the bench, press their key, or tick **Rerun when switching to this bench**. Importing a configuration never runs anything by itself.
 
-Benches live in `workspaces.toml` in the configuration folder shown in **Settings → Configuration** (`~/.config/nimble` unless you choose another). Each bench is a `[[profiles]]` table, matched by its `id`, so saving one keeps the comments on the others. Optional config-only fields include `landingDesk` and per-placement `desk`, which Nimble validates and preserves in `workspaces.toml` and currently reports as unsupported on this platform until workspace routing is added, plus `rerunOnSwitch` (non-app item IDs to rerun on switch). **Edit as code** on the Benches page opens the file with highlighting and line-by-line problems. Benches are included when you change the folder, import or export, or open the last good copy. A bench that can't be read is marked in the list so you can fix or delete it; the others keep working.
+Benches live in `workspaces.toml` in the configuration folder shown in **Settings → Configuration** (`~/.config/nimble` unless you choose another). Each bench is a `[[profiles]]` table, matched by its `id`, so saving one keeps the comments on the others. Optional config-only fields include `landingDesk` and per-placement `desk` for [Workspace targets on macOS](#workspace-targets-on-macos), plus `rerunOnSwitch` (non-app item IDs to rerun on switch). **Edit as code** on the Benches page opens the file with highlighting and line-by-line problems. Benches are included when you change the folder, import or export, or open the last good copy. A bench that can't be read is marked in the list so you can fix or delete it; the others keep working.
 
 ## Arranging windows
 
@@ -65,6 +65,17 @@ Each bench can store one display setup per set of displays, per platform, such a
 - For newly launched apps with a placement, Nimble waits up to 4 seconds for the window to appear. Items and placements that fail are reported one by one; Nimble carries on and never retries a command on its own.
 - **Cancel** lets the current step finish, skips the rest and leaves anything already open running.
 - A [leader key](leader-keys.md#bench-keys) launches, switches, goes back, reapplies or rearranges through the same path, so its progress shows here too.
+
+## Workspace targets on macOS
+
+A bench can span several of Nimble's named Workspaces (desks), across monitors. In **Edit as code**, set a placement's `desk` to a name from `[desks]` in `tiling.toml`, and optionally set the bench's `landingDesk` to the Workspace to select after switching. Names are case-sensitive. These are Nimble focus groups, not macOS Spaces. See [Persistent desks on macOS](window-manager-cli.md#persistent-desks-on-macos) for monitor settings.
+
+- **Switch**, **Previous bench** and `nimble bench-switch` send only newly launched slot windows to their declared Workspace. Already-open windows keep their Workspace and position, even if you moved them by hand.
+- **Reapply bench** (`nimble bench-reapply`) sends every uniquely matched open slot to its declared Workspace, launching nothing. It does not select `landingDesk`.
+- Routed windows join the Workspace's tiling layout on its configured monitor. The selected Workspace on each monitor keeps tiling throughout a switch or reapply; saved percentage rectangles do not override routed slots.
+- Only the latest switch selects `landingDesk` and focuses its last-focused eligible window. A window arriving late from an older switch still joins its Workspace without being raised or focused.
+- Management must be enabled, unpaused, permitted and free of a detected competing tiler. Otherwise, or if a Workspace name is unknown, Nimble leaves desk membership unchanged, uses the saved per-monitor placement where possible and reports the reason. An unavailable Accessibility permission can prevent placement altogether.
+- **Launch** and **Rearrange windows** keep their per-monitor layout behaviour and temporarily yield manager placement as `workspaceRecipe`. Workspace targets are not applied by these actions. Windows and Linux report unsupported Workspace targets and retain their existing placement behaviour, including the Wayland compositor command.
 
 ## Platform capabilities and permissions
 

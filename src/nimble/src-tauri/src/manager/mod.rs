@@ -211,9 +211,26 @@ impl Manager {
     }
 
     fn desk_command(&self, command: &str, target: Option<&str>) -> Result<(), String> {
+        self.desk_action(command, target, false, |_| Ok(None))
+    }
+
+    /// Bench sends share desk-send's transfer and rollback, without raising or
+    /// focusing windows. A landing selection uses desk-switch's focus history.
+    fn desk_action(
+        &self,
+        command: &str,
+        target: Option<&str>,
+        bench: bool,
+        identify: impl FnOnce(
+            &mut crate::tiling::Tiler,
+        ) -> Result<Option<crate::tiling::WindowId>, String>,
+    ) -> Result<(), String> {
         let mut state = self.state.lock().unwrap();
         if state.ownership() != "manager" {
             return Err(state.ownership().into());
+        }
+        if bench && state.paused {
+            return Err("Window management is paused.".into());
         }
         let screens = crate::tiling::screens(&state.observation.displays);
         let mut tiler = self.tiler.lock().unwrap();
@@ -221,11 +238,12 @@ impl Manager {
         for (id, desk) in tiler.take_reassigned() {
             state.desks.assign(id, &desk);
         }
+        let sent = identify(&mut tiler)?;
         let focused = tiler.sample()?;
         let mut desks = state.desks.clone();
         desks.prune(tiler.known_ids());
         desks.observe(&tiler.observed, focused, &screens);
-        let switch = desks.switch(command, target, &tiler.observed, focused, &screens)?;
+        let switch = desks.switch(command, target, &tiler.observed, sent.or(focused), &screens)?;
         if let Err(error) = tiler.place(&switch.moves, &screens) {
             return match tiler.undo(&switch.moves) {
                 Ok(()) => Err(error),
@@ -237,9 +255,11 @@ impl Manager {
         // Raising and focus are best effort. An app that declines focus never
         // undoes the switch, and wherever focus ends up is acknowledged so
         // the next tick does not select the old desk again.
-        tiler.raise(&switch.raise);
-        if let Some(id) = switch.focus {
-            let _ = tiler.focus(id);
+        if sent.is_none() {
+            tiler.raise(&switch.raise);
+            if let Some(id) = switch.focus {
+                let _ = tiler.focus(id);
+            }
         }
         desks.acknowledge_focus(tiler.focused());
         state.desks = desks;
@@ -596,6 +616,29 @@ fn recipe(active: bool) {
 pub(crate) fn reserve_recipe() -> Recipe {
     recipe(true);
     Recipe
+}
+
+/// Sends a bench slot through the manager's live AX identity table. This never
+/// follows the window or changes focus, even for a superseded switch.
+#[cfg(target_os = "macos")]
+pub(crate) fn send_bench_window(
+    pid: i32,
+    element: core_foundation::base::CFType,
+    desk: &str,
+) -> Result<(), String> {
+    let manager = MANAGER.get().ok_or("Window management is unavailable.")?;
+    manager.refresh();
+    manager.desk_action("desk-send", Some(desk), true, |tiler| {
+        tiler.identify(pid, element).map(Some)
+    })
+}
+
+/// Selects a bench's landing desk and its most recently focused live window.
+#[cfg(target_os = "macos")]
+pub(crate) fn select_bench_desk(desk: &str) -> Result<(), String> {
+    let manager = MANAGER.get().ok_or("Window management is unavailable.")?;
+    manager.refresh();
+    manager.desk_action("desk-switch", Some(desk), true, |_| Ok(None))
 }
 
 /// Returns windows to their original visible frames while their AX identities are live.
@@ -1155,7 +1198,66 @@ mod tests {
         assert_eq!(*focused.lock().unwrap(), 1);
         assert_eq!(active(&manager), ["2", "6"]);
         assert_eq!((frame(1).x, frame(1).width), (0, 1000));
+
+        // A bench sends the identified slot, not the focused window, and
+        // never follows or focuses it. The existing desk tree still tiles.
+        manager
+            .desk_action("desk-send", Some("2"), true, |_| Ok(Some(3)))
+            .unwrap();
+        assert_eq!(*focused.lock().unwrap(), 1);
+        assert_eq!(active(&manager), ["2", "6"]);
+        assert_eq!(
+            manager
+                .state
+                .lock()
+                .unwrap()
+                .desks
+                .view(&crate::tiling::screens(&two_displays()))
+                .members[&3],
+            "2"
+        );
+        assert_eq!((frame(3).x, frame(3).width), (500, 500));
+        // The landing selection uses the desk's last-focused window (2),
+        // rather than the newly sent slot (3).
+        manager
+            .desk_action("desk-switch", Some("6"), true, |_| Ok(None))
+            .unwrap();
+        assert_eq!(*focused.lock().unwrap(), 2);
+        assert_eq!(active(&manager), ["2", "6"]);
+        let before = frame(3);
+        assert_eq!(
+            manager.desk_action("desk-send", Some("missing"), true, |_| Ok(Some(3))),
+            Err("Unknown desk.".into())
+        );
+        assert_eq!(frame(3), before);
         assert_eq!(manager.state.lock().unwrap().recipe_starts, 0);
+    }
+
+    #[test]
+    fn bench_routes_require_active_unpaused_management() {
+        let manager = Manager::new(observation);
+        for (requested, paused, permission, conflict, supported, error) in [
+            (false, false, true, None, true, "disabled"),
+            (true, true, true, None, true, "Window management is paused."),
+            (true, false, false, None, true, "permissionRequired"),
+            (true, false, true, Some("Other tiler"), true, "conflict"),
+            (true, false, true, None, false, "unsupported"),
+        ] {
+            manager.update(|state| {
+                state.requested = requested;
+                state.paused = paused;
+                state.observation.permission = permission;
+                state.observation.conflict = conflict.map(str::to_owned);
+                state.observation.supported = supported;
+                true
+            });
+            assert_eq!(
+                manager.desk_action("desk-send", Some("1"), true, |_| panic!(
+                    "must not read or identify a window"
+                )),
+                Err(error.into())
+            );
+        }
     }
 
     #[test]
