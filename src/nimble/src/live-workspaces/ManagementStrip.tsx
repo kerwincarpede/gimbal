@@ -1,0 +1,92 @@
+import { useState } from "react";
+import Dialog from "../app/Dialog";
+import { useOpenSettings } from "../app/openSettings";
+import { useHost } from "../app/platform";
+import type { Management, ManagementStatus } from "./api";
+import { MODE_NAMES, SHAPES, stripState } from "./managementState";
+
+/**
+ * The strip at the top of Workspaces: what Nimble is doing with your
+ * windows, why, and the safe thing to do next.
+ */
+export default function ManagementStrip({ status, empty, busy, manage, refresh, openCode, openKeys }: {
+  status: ManagementStatus;
+  empty: boolean;
+  busy: boolean;
+  manage: (action: Management) => void;
+  /** Reads the status again, for Check again. */
+  refresh: () => void;
+  openCode: () => void;
+  openKeys: () => void;
+}) {
+  const openSettings = useOpenSettings();
+  const { platform } = useHost();
+  const [restoring, setRestoring] = useState(false);
+  if (status.ownership === "unsupported") {
+    return (
+      <section className="ws-strip" aria-label="Window management">
+        <div>
+          <strong><span className="ws-muted" aria-hidden="true">○ </span>Window management is available on macOS</strong>
+          <div className="ws-muted">Workspaces, keys, spacing and events set here are kept for your Mac.{platform === "linux" ? " On Wayland, Bench placement uses your desktop’s own commands." : ""}</div>
+        </div>
+      </section>
+    );
+  }
+  const state = stripState(status, empty);
+  const managing = status.ownership === "manager";
+  const requested = status.workspaceRequestedMode;
+  const effect = status.workspaceMode === "recoveryPending" ? undefined : status.workspaceMode;
+  const fallback = managing && requested && effect && requested !== effect;
+  const primary = (() => {
+    switch (state.primary) {
+      case "enable":
+        return <button className="btn ink" type="button" disabled={busy || !!status.conflict} onClick={() => manage("enable")}>Turn on</button>;
+      case "resume":
+        return <button className="btn ink" type="button" disabled={busy} onClick={() => manage("resume")}>Resume</button>;
+      case "recover":
+        return <button className="btn ink" type="button" disabled={busy} onClick={() => manage("recover")}>Bring all windows back</button>;
+      case "permissions":
+        return <>
+          <button className="btn ink" type="button" onClick={() => openSettings("permissions")}>Open permissions</button>
+          {!status.enabled && <button className="btn" type="button" disabled>Turn on</button>}
+        </>;
+      case "check":
+        return <button className="btn" type="button" onClick={refresh}>Check again</button>;
+      case "code":
+        return <button className="btn" type="button" onClick={openCode}>Edit as code</button>;
+      default:
+        return null;
+    }
+  })();
+  return (
+    <section className={`ws-strip ${state.shape}`} aria-label="Window management">
+      <div>
+        {/* Read once when the state changes, not on every count update. */}
+        <strong role="status"><span className={state.shape === "on" ? "ws-state" : state.shape === "attention" ? "ws-warn" : "ws-muted"} aria-hidden="true">{SHAPES[state.shape]} </span>{state.heading}</strong>
+        {managing && effect && !status.paused && (fallback
+          ? <span className="ws-mode warn"><s>{MODE_NAMES[requested]}</s> <span aria-hidden="true">→</span><span className="ws-hidden"> using </span> {MODE_NAMES[effect]}</span>
+          : <span className="ws-mode">{MODE_NAMES[effect]}</span>)}
+        <div className="ws-muted">{fallback && status.workspaceFallbackReason ? status.workspaceFallbackReason : state.reason}</div>
+        {status.shortcutError && managing && <div className="ws-warn">
+          <span aria-hidden="true">⚠ </span>A key couldn’t be used. {status.shortcutError} <button type="button" className="ws-link" onClick={openKeys}>Keys</button>
+        </div>}
+      </div>
+      <div className="ws-actions">
+        {primary}
+        {managing && state.primary !== "resume" && <button className="btn" type="button" disabled={busy} onClick={() => manage(status.paused ? "resume" : "pause")}>{status.paused ? "Resume" : "Pause"}</button>}
+        <details className="ws-menu">
+          <summary aria-label="More window management actions">More</summary>
+          {status.enabled && <button className="btn" type="button" disabled={busy} onClick={() => manage("disable")}>Turn off</button>}
+          {status.enabled && <button className="btn" type="button" disabled={busy} onClick={() => setRestoring(true)}>Restore positions…</button>}
+          <button className="btn" type="button" disabled={busy} onClick={() => manage("recover")}>Bring all windows back</button>
+        </details>
+      </div>
+      {restoring && <Dialog title="Restore positions?" onClose={() => setRestoring(false)} footer={<>
+        <button type="button" className="btn ghost" onClick={() => setRestoring(false)}>Cancel</button>
+        <button type="button" className="btn ink" data-autofocus onClick={() => { setRestoring(false); manage("restore"); }}>Restore and turn off</button>
+      </>}>
+        <p>Nimble puts each window back where it was before it first tiled it, then turns management off.</p>
+      </Dialog>}
+    </section>
+  );
+}

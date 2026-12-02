@@ -16,7 +16,8 @@ const second: NamedWorkspace = {
 const builtin = { id: "built-in-uuid", name: "Built-in", primary: true, builtIn: true, workArea: { x: 0, y: 0, width: 100, height: 80 } };
 const initial: WorkspaceSnapshot = {
   folder: "/test/nimble", revision: "r1", upgraded: false, upgradeError: null, problem: null, notice: null, benches: ["Inbox zero", "Morning"],
-  workspaces: [], status: { ownership: "disabled", permission: true, displays: [builtin] },
+  workspaces: [], mode: "focus", overlay: "", tiling: null, leaderKeys: [],
+  status: { ownership: "disabled", permission: true, displays: [builtin] },
 };
 
 function backend(workspaces: NamedWorkspace[] = [], overrides: Partial<WorkspaceSnapshot> = {}) {
@@ -25,7 +26,7 @@ function backend(workspaces: NamedWorkspace[] = [], overrides: Partial<Workspace
   const edits = vi.fn((edit: WorkspaceEdit) => {
     if (fail) throw fail;
     const rows = [...value.workspaces];
-    const index = rows.findIndex((row) => row.name === edit.name);
+    const index = rows.findIndex((row) => "name" in edit && row.name === edit.name);
     switch (edit.kind) {
       case "create":
         rows.splice(edit.position, 0, { ...edit, computerDisplay: null, enter: [], leave: [], keys: [], benches: [], commands: [] });
@@ -63,6 +64,9 @@ function backend(workspaces: NamedWorkspace[] = [], overrides: Partial<Workspace
         rows[index] = { ...rows[index], [edit.trigger]: list };
         break;
       }
+      case "mode":
+        value = { ...value, mode: edit.mode };
+        break;
     }
     value = { ...value, workspaces: rows, revision: "r2" };
   });
@@ -77,6 +81,8 @@ function backend(workspaces: NamedWorkspace[] = [], overrides: Partial<Workspace
         case "manage":
           value = { ...value, status: { ...value.status, ownership: "manager", enabled: true, paused: request.action === "pause" } };
           return value;
+        case "runHook":
+          return { at: 1, ok: true, code: 0, message: null };
       }
     },
     workspace_request: ({ request }) => {

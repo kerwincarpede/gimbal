@@ -4,8 +4,13 @@
 //! Every command runs off the manager loop. Each hook runs once at a time:
 //! changes while it runs collapse into one rerun with the latest values.
 
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use serde_json::Value;
 
 use crate::runtime::{
     action::{CommandMode, CommandSpec, EnvVar, Platform},
@@ -40,34 +45,165 @@ pub(super) fn shell(script: &str, env: Vec<EnvVar>) -> CommandSpec {
     }
 }
 
+/// The `[hooks]` key that runs when the focused Workspace changes, as the
+/// Events screen names it.
+pub(super) const WORKSPACE_HOOK: &str = "workspaceChanged";
+/// The `[hooks]` key that runs when another window or app takes focus.
+pub(super) const FOCUS_HOOK: &str = "focusChanged";
+
+/// How a hook's last run ended, for the Events screen.
+///
+/// Mirrors `HookResult` in src/live-workspaces/api.ts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct HookResult {
+    /// When the run finished, in milliseconds since 1970.
+    pub at: u64,
+    /// Whether the command exited with code 0.
+    pub ok: bool,
+    /// The exit code, when the command exited with one.
+    pub code: Option<i32>,
+    /// What went wrong: the first line of standard error, or why the
+    /// command did not finish.
+    pub message: Option<String>,
+}
+
+/// The last result of each hook, kept while Nimble runs.
+static RESULTS: Mutex<BTreeMap<&'static str, HookResult>> = Mutex::new(BTreeMap::new());
+/// The focus and previous Workspace the hooks last saw, for Run now.
+static SEEN: Mutex<Option<(Focus, String)>> = Mutex::new(None);
+
+fn first_line(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
+}
+
 /// Runs a command and reports a failure on standard error, the only place
 /// a background command's problem can go. A closed standard error is
 /// ignored rather than a reason to panic.
-fn run(spec: &CommandSpec) {
+fn run(spec: &CommandSpec) -> HookResult {
     let script = match &spec.mode {
         CommandMode::Shell { script } => script.as_str(),
         CommandMode::Argv { program, .. } => program.as_str(),
     };
-    let problem = match run_command(spec, Platform::current()) {
-        Ok(RunOutcome::Exited { code: Some(0), .. } | RunOutcome::HandedOff) => return,
+    let outcome = run_command(spec, Platform::current());
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| {
+            u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+        });
+    let failed = |code, message: Option<String>, problem: String| {
+        let _ = writeln!(std::io::stderr(), "Nimble command `{script}` {problem}");
+        HookResult {
+            at,
+            ok: false,
+            code,
+            message,
+        }
+    };
+    match outcome {
+        Ok(RunOutcome::HandedOff) => HookResult {
+            at,
+            ok: true,
+            code: None,
+            message: None,
+        },
+        Ok(RunOutcome::Exited { code: Some(0), .. }) => HookResult {
+            at,
+            ok: true,
+            code: Some(0),
+            message: None,
+        },
         Ok(RunOutcome::Exited {
             code: Some(code),
             stderr,
             ..
-        }) => format!("exited with code {code}: {stderr}"),
-        Ok(RunOutcome::Exited { stderr, .. }) => format!("was stopped by a signal: {stderr}"),
-        Ok(RunOutcome::TimedOut) => "was stopped after 60 seconds.".into(),
-        Err(error) => format!("did not start: {error}"),
-    };
-    let _ = writeln!(std::io::stderr(), "Nimble command `{script}` {problem}");
+        }) => failed(
+            Some(code),
+            first_line(&stderr),
+            format!("exited with code {code}: {stderr}"),
+        ),
+        Ok(RunOutcome::Exited { stderr, .. }) => failed(
+            None,
+            Some(first_line(&stderr).unwrap_or_else(|| "Stopped by a signal.".into())),
+            format!("was stopped by a signal: {stderr}"),
+        ),
+        Ok(RunOutcome::TimedOut) => failed(
+            None,
+            Some("Stopped after 60 seconds.".into()),
+            "was stopped after 60 seconds.".into(),
+        ),
+        Err(error) => failed(
+            None,
+            Some(format!("Didn't start: {error}")),
+            format!("did not start: {error}"),
+        ),
+    }
+}
+
+/// Keeps `result` as the last run of `hook`.
+fn record(hook: &'static str, result: HookResult) {
+    RESULTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(hook, result);
+}
+
+/// Each hook's last result, by its `[hooks]` key.
+pub(super) fn results() -> Value {
+    serde_json::to_value(&*RESULTS.lock().unwrap_or_else(|e| e.into_inner())).unwrap_or(Value::Null)
+}
+
+/// Runs a hook's command once now, as the Events screen's Run now does,
+/// with the Workspace and app the hooks last saw, and keeps its result.
+/// The variables are empty while Nimble isn't managing windows.
+pub(super) fn run_now(hook: &str, script: Option<&str>) -> Result<HookResult, String> {
+    let hook = [WORKSPACE_HOOK, FOCUS_HOOK]
+        .into_iter()
+        .find(|name| *name == hook)
+        .ok_or_else(|| format!("Nimble has no {hook} event."))?;
+    let script = script
+        .map(str::trim)
+        .filter(|script| !script.is_empty())
+        .ok_or("Save a command for this event first.")?;
+    let seen = SEEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let env = seen.map_or_else(
+        || variables(&Focus::default(), ""),
+        |(focus, previous)| variables(&focus, &previous),
+    );
+    let result = run(&shell(script, env));
+    record(hook, result.clone());
+    Ok(result)
 }
 
 /// Runs a command key's shell command off the manager loop.
 pub(super) fn run_detached(script: String) {
-    std::thread::spawn(move || run(&shell(&script, Vec::new())));
+    std::thread::spawn(move || {
+        run(&shell(&script, Vec::new()));
+    });
 }
 
-type Runner = Arc<dyn Fn(&CommandSpec) + Send + Sync>;
+/// The variables a hook runs with.
+fn variables(focus: &Focus, previous: &str) -> Vec<EnvVar> {
+    [
+        ("NIMBLE_FOCUSED_DESK", focus.desk.as_str()),
+        ("NIMBLE_PREVIOUS_DESK", previous),
+        ("NIMBLE_FOCUSED_WORKSPACE", focus.desk.as_str()),
+        ("NIMBLE_PREVIOUS_WORKSPACE", previous),
+        ("NIMBLE_FOCUSED_APP", focus.app.as_str()),
+        ("NIMBLE_FOCUSED_BUNDLE_ID", focus.bundle_id.as_str()),
+    ]
+    .into_iter()
+    .map(|(name, value)| EnvVar {
+        name: name.into(),
+        value: value.to_owned(),
+    })
+    .collect()
+}
+
+type Runner = Arc<dyn Fn(&'static str, &CommandSpec) + Send + Sync>;
 
 /// One hook: whether a run is under way, and the run to start after it.
 #[derive(Default)]
@@ -76,10 +212,14 @@ struct Slot {
     next: Option<CommandSpec>,
 }
 
-#[derive(Clone, Default)]
-struct Lane(Arc<Mutex<Slot>>);
+#[derive(Clone)]
+struct Lane(Arc<Mutex<Slot>>, &'static str);
 
 impl Lane {
+    fn new(hook: &'static str) -> Self {
+        Self(Arc::default(), hook)
+    }
+
     fn trigger(&self, spec: CommandSpec, runner: &Runner) {
         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
         slot.next = Some(spec);
@@ -105,7 +245,9 @@ impl Lane {
                     }
                 };
                 // A run that panics must not strand the lane or a queued run.
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runner(&spec)));
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    runner(lane.1, &spec);
+                }));
             }
         });
     }
@@ -147,7 +289,7 @@ pub(super) struct Hooks {
 
 impl Default for Hooks {
     fn default() -> Self {
-        Self::with_runner(Arc::new(run))
+        Self::with_runner(Arc::new(|hook, spec| record(hook, run(spec))))
     }
 }
 
@@ -157,8 +299,8 @@ impl Hooks {
             last: None,
             config: HookConfig::default(),
             previous_desk: String::new(),
-            desk: Lane::default(),
-            focus: Lane::default(),
+            desk: Lane::new(WORKSPACE_HOOK),
+            focus: Lane::new(FOCUS_HOOK),
             runner,
         }
     }
@@ -182,6 +324,7 @@ impl Hooks {
         let Some(focus) = focus else {
             self.last = None;
             self.previous_desk.clear();
+            *SEEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
             return;
         };
         let last = self.last.replace(focus.clone());
@@ -196,22 +339,9 @@ impl Hooks {
         let desk_changed = desk_changed || config.desk_changed != self.config.desk_changed;
         let focus_changed = focus_changed || config.focus_changed != self.config.focus_changed;
         self.config = config.clone();
-        let env = || {
-            [
-                ("NIMBLE_FOCUSED_DESK", &focus.desk),
-                ("NIMBLE_PREVIOUS_DESK", &self.previous_desk),
-                ("NIMBLE_FOCUSED_WORKSPACE", &focus.desk),
-                ("NIMBLE_PREVIOUS_WORKSPACE", &self.previous_desk),
-                ("NIMBLE_FOCUSED_APP", &focus.app),
-                ("NIMBLE_FOCUSED_BUNDLE_ID", &focus.bundle_id),
-            ]
-            .into_iter()
-            .map(|(name, value)| EnvVar {
-                name: name.into(),
-                value: value.clone(),
-            })
-            .collect()
-        };
+        *SEEN.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((focus.clone(), self.previous_desk.clone()));
+        let env = || variables(&focus, &self.previous_desk);
         let hook = |script: &Option<String>| {
             script
                 .as_deref()
@@ -268,7 +398,7 @@ mod tests {
     fn recorded() -> (Hooks, mpsc::Receiver<CommandSpec>) {
         let (tx, rx) = mpsc::channel();
         let tx = Mutex::new(tx);
-        let hooks = Hooks::with_runner(Arc::new(move |spec: &CommandSpec| {
+        let hooks = Hooks::with_runner(Arc::new(move |_: &str, spec: &CommandSpec| {
             tx.lock().unwrap().send(spec.clone()).unwrap();
         }));
         (hooks, rx)
@@ -383,7 +513,7 @@ mod tests {
         let (release, released) = mpsc::channel::<()>();
         let started = Mutex::new(started);
         let released = Mutex::new(released);
-        let mut hooks = Hooks::with_runner(Arc::new(move |spec: &CommandSpec| {
+        let mut hooks = Hooks::with_runner(Arc::new(move |_: &str, spec: &CommandSpec| {
             started.lock().unwrap().send(spec.clone()).unwrap();
             if env(spec, "NIMBLE_FOCUSED_DESK") == "1" {
                 released.lock().unwrap().recv().unwrap();
@@ -407,7 +537,7 @@ mod tests {
         let most = Arc::new(AtomicUsize::new(0));
         let runs = Arc::new(AtomicUsize::new(0));
         let (r, m, n) = (running.clone(), most.clone(), runs.clone());
-        let mut hooks = Hooks::with_runner(Arc::new(move |_: &CommandSpec| {
+        let mut hooks = Hooks::with_runner(Arc::new(move |_: &str, _: &CommandSpec| {
             let now = r.fetch_add(1, Ordering::SeqCst) + 1;
             m.fetch_max(now, Ordering::SeqCst);
             std::thread::sleep(Duration::from_micros(200));
@@ -455,7 +585,7 @@ mod tests {
         let (release, released) = mpsc::channel::<()>();
         let started = Mutex::new(started);
         let released = Mutex::new(released);
-        let mut hooks = Hooks::with_runner(Arc::new(move |spec: &CommandSpec| {
+        let mut hooks = Hooks::with_runner(Arc::new(move |_: &str, spec: &CommandSpec| {
             started.lock().unwrap().send(spec.clone()).unwrap();
             released.lock().unwrap().recv().unwrap();
         }));
@@ -494,14 +624,39 @@ mod tests {
                 value: "Code".into(),
             }],
         );
-        run(&spec);
+        assert!(run(&spec).ok);
         assert_eq!(std::fs::read_to_string(&out).unwrap(), "Code");
-        run(&shell("exit 3", Vec::new()));
+        let failed = run(&shell(
+            "echo first >&2; echo second >&2; exit 3",
+            Vec::new(),
+        ));
+        assert!(!failed.ok);
+        assert_eq!(failed.code, Some(3));
+        assert_eq!(failed.message.as_deref(), Some("first"));
         run_detached(format!("printf done > '{}'", out.display()));
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while std::fs::read_to_string(&out).unwrap() != "done" {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_now_uses_the_last_focus_and_keeps_each_hook_s_result() {
+        assert!(run_now("deskMoved", Some("true")).is_err());
+        assert!(run_now(FOCUS_HOOK, Some("  ")).is_err());
+        assert!(run_now(FOCUS_HOOK, None).is_err());
+        let failed = run_now(FOCUS_HOOK, Some("sketchybr 2>/dev/null; exit 127")).unwrap();
+        assert_eq!((failed.ok, failed.code), (false, Some(127)));
+        assert_eq!(results()[FOCUS_HOOK]["code"], 127);
+        let ran = run_now(
+            WORKSPACE_HOOK,
+            Some("test -n \"$NIMBLE_FOCUSED_APP\" || exit 0"),
+        )
+        .unwrap();
+        assert!(ran.ok);
+        assert_eq!(results()[WORKSPACE_HOOK]["ok"], true);
+        assert!(results()[WORKSPACE_HOOK]["at"].as_u64().unwrap() > 0);
     }
 }

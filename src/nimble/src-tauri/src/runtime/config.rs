@@ -360,6 +360,11 @@ fn new_file(name: &str) -> String {
 /// stays on one line instead of opening headers of its own.
 const INLINE_DEPTH: usize = 4;
 
+/// Gap settings, written on one line when new at any depth, such as
+/// `inner = { vertical = 16 }` in a `[[displays]]` entry, instead of a
+/// `[displays.inner]` header.
+const INLINE_KEYS: [&str; 2] = ["inner", "outer"];
+
 /// The file's new text: `namespaces` saved onto `existing`, keeping its
 /// comments, order and layout wherever the values did not change.
 pub fn render(
@@ -394,11 +399,41 @@ fn merge_table(table: &mut Table, fields: &toml::Table, depth: usize) {
     }
     for (key, value) in fields {
         match table.get_mut(key) {
+            Some(Item::Table(old)) if !value.is_table() => {
+                // A header or dotted table becomes one assignment, such as
+                // separate gaps linked back into one number. The header's
+                // comment moves to the end of the new line.
+                let comment = old
+                    .decor()
+                    .suffix()
+                    .and_then(|suffix| suffix.as_str())
+                    .map(str::trim)
+                    .filter(|suffix| suffix.starts_with('#'))
+                    .map(str::to_owned);
+                let mut replacement = new_field(key, value, depth);
+                if let (Some(comment), Item::Value(new)) = (comment, &mut replacement) {
+                    new.decor_mut().set_suffix(format!(" {comment}"));
+                }
+                table.insert(key, replacement);
+                if let Some(mut name) = table.key_mut(key) {
+                    *name.leaf_decor_mut() = toml_edit::Decor::default();
+                    *name.dotted_decor_mut() = toml_edit::Decor::default();
+                }
+            }
             Some(item) => merge_item(item, value, depth),
             None => {
-                table.insert(key, new_item(value, depth));
+                table.insert(key, new_field(key, value, depth));
             }
         }
+    }
+}
+
+/// A new item for `key`: gap settings stay on one line.
+fn new_field(key: &str, value: &toml::Value, depth: usize) -> Item {
+    if value.is_table() && INLINE_KEYS.contains(&key) {
+        Item::Value(new_value(value))
+    } else {
+        new_item(value, depth)
     }
 }
 
@@ -531,7 +566,7 @@ fn new_item(value: &toml::Value, depth: usize) -> Item {
         toml::Value::Table(fields) if depth < INLINE_DEPTH => {
             let mut table = Table::new();
             for (key, field) in fields {
-                table.insert(key, new_item(field, depth + 1));
+                table.insert(key, new_field(key, field, depth + 1));
             }
             Item::Table(table)
         }
@@ -2709,6 +2744,157 @@ inner.horizontal = 4 # keep dotted spelling
         assert!(
             saved.contains("inner = { horizontal = 10, vertical = 16 } # same on both axes"),
             "{saved}"
+        );
+        assert_eq!(store.peek_namespace("tiling").unwrap(), Some(namespace));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn setup_screen_saves_keep_unedited_keys_hooks_gaps_and_links() {
+        let (dir, store) = store();
+        let dotfiles = dir.path().join("dotfiles");
+        fs::create_dir_all(&dotfiles).unwrap();
+        let text = r#"version = 1
+inner = { horizontal = 8, vertical = 12 } # gaps
+outer = 10
+
+[shortcuts.direct]
+"Alt+J" = "focus left" # window keys stay
+"Alt+1" = "workspace-switch Code"
+"Alt+Shift+1" = "workspace-send-and-follow Code"
+"Alt+Return" = { run = "open -a Terminal" }
+
+[shortcuts.service]
+R = "reload"
+
+[hooks]
+workspaceChanged = "sketchybar --trigger nimble" # bar
+"#;
+        fs::write(dotfiles.join("tiling.toml"), text).unwrap();
+        std::os::unix::fs::symlink(dotfiles.join("tiling.toml"), store.file("tiling")).unwrap();
+        let revision = store.current_revision().unwrap();
+        let mut namespace = store.peek_namespace("tiling").unwrap().unwrap();
+        // What the Keys and Events screens send: one new key pair, one
+        // rebound key and the other hook.
+        let direct = namespace["shortcuts"]["direct"].as_object_mut().unwrap();
+        direct.insert("Alt+2".into(), json!("workspace-switch Web"));
+        direct.insert("Alt+Shift+2".into(), json!("workspace-send-and-follow Web"));
+        direct.insert("Alt+1".into(), json!("workspace-switch Mail"));
+        namespace["hooks"]["focusChanged"] = json!("echo $NIMBLE_FOCUSED_APP");
+        let revision = store
+            .save_namespace("tiling", namespace.clone(), &revision)
+            .unwrap();
+        assert!(store.is_link("tiling"));
+        let saved = fs::read_to_string(dotfiles.join("tiling.toml")).unwrap();
+        assert_eq!(
+            saved,
+            text.replace("switch Code\"", "switch Mail\"")
+                .replace(
+                    "{ run = \"open -a Terminal\" }\n",
+                    "{ run = \"open -a Terminal\" }\n\"Alt+2\" = \"workspace-switch Web\"\n\"Alt+Shift+2\" = \"workspace-send-and-follow Web\"\n"
+                )
+                .replace("# bar\n", "# bar\nfocusChanged = \"echo $NIMBLE_FOCUSED_APP\"\n")
+        );
+        // Reloading gives back exactly what was saved.
+        assert_eq!(
+            store.peek_namespace("tiling").unwrap(),
+            Some(namespace.clone())
+        );
+        // An unchanged save writes the same bytes.
+        store
+            .save_namespace("tiling", namespace, &revision)
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(dotfiles.join("tiling.toml")).unwrap(),
+            saved
+        );
+    }
+
+    #[test]
+    fn new_display_gaps_are_written_inline() {
+        let (_dir, store) = store();
+        let text = "version = 1
+outer = 10
+
+[[displays]]
+name = 'HISENSE' # main
+";
+        let revision = store.save_text("tiling", text, "none").unwrap().unwrap();
+        let mut namespace = store.peek_namespace("tiling").unwrap().unwrap();
+        namespace["displays"][0]["inner"] = json!({"vertical": 16});
+        namespace["displays"][0]["outer"] = json!({"top": 50});
+        namespace["displays"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id": "37D8832A", "inner": {"horizontal": 4}}));
+        store
+            .save_namespace("tiling", namespace.clone(), &revision)
+            .unwrap();
+        let saved = store.read_text("tiling").unwrap().0;
+        assert_eq!(
+            saved,
+            format!(
+                "{text}inner = {{ vertical = 16 }}\nouter = {{ top = 50 }}\n\n\
+                 [[displays]]\nid = \"37D8832A\"\ninner = {{ horizontal = 4 }}\n"
+            )
+        );
+        assert_eq!(store.peek_namespace("tiling").unwrap(), Some(namespace));
+    }
+
+    #[test]
+    fn linking_separate_gaps_writes_one_clean_assignment() {
+        let (_dir, store) = store();
+        let text = "version = 1
+outer = 10
+
+[inner] # gaps in points
+horizontal = 8 # columns
+vertical = 12 # rows
+
+[[displays]]
+name = 'HISENSE'
+inner.horizontal = 4 # dotted
+inner.vertical = 6
+";
+        let revision = store.save_text("tiling", text, "none").unwrap().unwrap();
+        let mut namespace = store.peek_namespace("tiling").unwrap().unwrap();
+        namespace["inner"] = json!(5);
+        namespace["displays"][0]["inner"] = json!(7);
+        let revision = store
+            .save_namespace("tiling", namespace.clone(), &revision)
+            .unwrap();
+        assert_eq!(
+            store.read_text("tiling").unwrap().0,
+            "version = 1
+outer = 10
+inner = 5 # gaps in points
+
+[[displays]]
+name = 'HISENSE'
+inner = 7
+"
+        );
+        assert_eq!(
+            store.peek_namespace("tiling").unwrap(),
+            Some(namespace.clone())
+        );
+
+        // And back to separate values, on the same lines.
+        namespace["inner"] = json!({"horizontal": 5, "vertical": 9});
+        namespace["displays"][0]["inner"] = json!({"vertical": 3});
+        store
+            .save_namespace("tiling", namespace.clone(), &revision)
+            .unwrap();
+        assert_eq!(
+            store.read_text("tiling").unwrap().0,
+            "version = 1
+outer = 10
+inner = { horizontal = 5, vertical = 9 } # gaps in points
+
+[[displays]]
+name = 'HISENSE'
+inner = { vertical = 3 }
+"
         );
         assert_eq!(store.peek_namespace("tiling").unwrap(), Some(namespace));
     }

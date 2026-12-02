@@ -14,6 +14,7 @@ import { Icon, type IconName } from "./icons";
 import { keyLabel, settingsShortcut } from "./keys";
 import { fileManager, trayName, useHost } from "./platform";
 import CodeEditor from "../runtime/CodeEditor";
+import { liveWorkspaces } from "../live-workspaces/api";
 import { useToast } from "./toast";
 import type { SettingsSection } from "./openSettings";
 import { TEXT_SCALE } from "./textSize";
@@ -212,6 +213,7 @@ function General() {
   const { platform } = useHost();
   const [startAtLogin, setStartAtLogin] = useState(false);
   const [resumeAtLogin, setResumeAtLogin] = useState<boolean | null>(null);
+  const [loginReason, setLoginReason] = useState<string | null>(null);
   const [background, setBackground] = useState<BackgroundStatus | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   useEffect(() => {
@@ -223,6 +225,9 @@ function General() {
       runtime({ kind: "resumeWindowManagementAtLogin" })
         .then(setResumeAtLogin)
         .catch((e: unknown) => setMessage(String(e)));
+      liveWorkspaces({ kind: "status" })
+        .then((status) => setLoginReason(status.loginManagementReason ?? null))
+        .catch(() => {});
     }
   }, [platform]);
   const tray = trayName(platform);
@@ -248,7 +253,8 @@ function General() {
           <div className="set-row">
             <div>
               <b>Resume window management at login</b>
-              <p>Requires Start at login. Nimble resumes management when it starts at login and has permission to manage windows.</p>
+              <p>Off unless you turn it on. Saved on this Mac only. Requires Start at login. Nimble first brings back any parked windows, then starts only with Accessibility access and no other window manager running.</p>
+              {loginReason && <p className="msg warn" role="status">At the last login, management stayed off. {loginReason} Turn it on from Workspaces when you’re ready.</p>}
             </div>
             <Switch
               label="Resume window management at login"

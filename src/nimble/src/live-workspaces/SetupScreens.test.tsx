@@ -1,0 +1,350 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { HostContext } from "../app/platform";
+import type { Platform } from "../runtime/types";
+import { mockCommands } from "../test/mockCommands";
+import WorkspacesPage from "./WorkspacesPage";
+import type { HookResult, ManagementStatus, NamedWorkspace, WorkspaceSnapshot } from "./api";
+import type { TilingSettings } from "./tiling";
+
+const row = (name: string): NamedWorkspace => ({ name, color: null, display: "", computerDisplay: null, keys: [], benches: [], commands: [], enter: [], leave: [] });
+const hisense = { id: "H-1", name: "HISENSE", primary: true, workArea: { x: 0, y: 0, width: 3840, height: 2160 } };
+const builtIn = { id: "B-1", name: "Built-in", primary: false, builtIn: true, workArea: { x: 0, y: 0, width: 1512, height: 945 } };
+
+function backend({ tiling = null, status = {}, problem = null, saveError = null }: {
+  tiling?: TilingSettings | null;
+  status?: Partial<ManagementStatus>;
+  problem?: string | null;
+  saveError?: string | null;
+} = {}) {
+  let value: WorkspaceSnapshot = {
+    folder: "/test/nimble", revision: "r1", upgraded: false, upgradeError: null, problem, notice: null, benches: [],
+    workspaces: [row("Code"), row("Web"), row("Mail")], mode: "focus", overlay: "OpenWhispr", tiling,
+    leaderKeys: [{ name: "Main", key: "Control+Alt+Space" }],
+    status: { ownership: "manager", enabled: true, permission: true, workspaceMode: "focus", displays: [hisense, builtIn], ...status },
+  };
+  let revision = 1;
+  const saves: TilingSettings[] = [];
+  const hookRuns = vi.fn((): HookResult => ({ at: Date.now(), ok: false, code: 127, message: "sh: sketchybr: command not found" }));
+  const calls = mockCommands({
+    live_workspace_request: ({ request }) => {
+      switch (request.kind) {
+        case "load": return value;
+        case "status": return value.status;
+        case "edit":
+          if (request.edit.kind === "mode") value = { ...value, mode: request.edit.mode };
+          return value;
+        case "manage":
+          value = { ...value, status: { ...value.status, paused: request.action === "pause" } };
+          return value;
+        case "runHook": return hookRuns();
+      }
+    },
+    runtime_request: ({ request }) => {
+      if (request.kind !== "saveNamespace") throw new Error(`Unexpected ${request.kind}`);
+      if (saveError) throw saveError;
+      expect(request.basedOn).toBe(value.revision);
+      saves.push(request.value as TilingSettings);
+      value = { ...value, tiling: request.value as TilingSettings, revision: `r${++revision}` };
+      return { revision: value.revision };
+    },
+  });
+  return { calls, saves, hookRuns, snapshot: () => value };
+}
+
+function page(platform: Platform = "macos") {
+  return render(<HostContext.Provider value={{ platform, wayland: false }}><WorkspacesPage /></HostContext.Provider>);
+}
+
+async function open(setup: RegExp) {
+  const list = (await screen.findByRole("heading", { name: "Setup" })).closest("section");
+  fireEvent.click(within(list as HTMLElement).getByRole("button", { name: setup }));
+}
+
+const key = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}:`) });
+
+describe("Keys", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("records, saves and reloads every Workspace's key pair", async () => {
+    const { saves, snapshot } = backend();
+    const { unmount } = page();
+    await open(/^Keys/);
+    expect(screen.getByRole("heading", { name: "Keys" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Use the suggested keys" }));
+    expect(screen.getByText("Add 9 keys to empty cells:")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Add keys" }));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0].shortcuts?.direct).toEqual({
+      "Alt+1": "workspace-switch Code", "Alt+Shift+1": "workspace-send-and-follow Code",
+      "Alt+2": "workspace-switch Web", "Alt+Shift+2": "workspace-send-and-follow Web",
+      "Alt+3": "workspace-switch Mail", "Alt+Shift+3": "workspace-send-and-follow Mail",
+      "Alt+Comma": "workspace-previous --no-wrap", "Alt+Period": "workspace-next --no-wrap", "Alt+Tab": "workspace-back",
+    });
+    expect(await screen.findByRole("button", { name: "Switch to Mail: ⌥3. Press to record a new key." })).toBeVisible();
+
+    // Record a new key for Web, then reload the page from what was saved.
+    fireEvent.click(key("Switch to Web"));
+    fireEvent.keyDown(key("Switch to Web"), { key: "Alt", code: "AltLeft", altKey: true });
+    expect(key("Switch to Web")).toHaveTextContent("⌥…");
+    fireEvent.keyDown(key("Switch to Web"), { key: "w", code: "KeyW", altKey: true });
+    await waitFor(() => expect(saves).toHaveLength(2));
+    expect(saves[1].shortcuts?.direct?.["Alt+W"]).toBe("workspace-switch Web");
+    expect(saves[1].shortcuts?.direct).not.toHaveProperty("Alt+2");
+    unmount();
+    expect(snapshot().tiling?.shortcuts?.direct?.["Alt+W"]).toBe("workspace-switch Web");
+    page();
+    await open(/^Keys/);
+    expect(key("Switch to Web")).toHaveTextContent("⌥W");
+    expect(key("Send window to Mail and follow")).toHaveTextContent("⌥⇧3");
+    expect(key("Next Workspace")).toHaveTextContent("⌥.");
+  });
+
+  it("names a clash, moves the key only when asked and refuses reserved keys", async () => {
+    const { saves } = backend({ tiling: { shortcuts: { direct: { "Alt+J": "focus left", "Alt+4": "workspace-switch Code" } } } });
+    page();
+    await open(/^Keys/);
+    const code = key("Switch to Code");
+    fireEvent.click(code);
+    fireEvent.keyDown(code, { key: "j", code: "KeyJ", altKey: true });
+    expect(screen.getByText("⌥J already focuses the window to the left.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Keep ⌥4" }));
+    expect(saves).toHaveLength(0);
+
+    fireEvent.click(code);
+    fireEvent.keyDown(code, { key: "j", code: "KeyJ", altKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Use it here" }));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0].shortcuts?.direct).toEqual({ "Alt+J": "workspace-switch Code" });
+
+    const web = key("Switch to Web");
+    fireEvent.click(web);
+    fireEvent.keyDown(web, { key: "Tab", code: "Tab", metaKey: true });
+    expect(screen.getByRole("alert")).toHaveTextContent("macOS keeps ⌘ Tab. Pick another.");
+    fireEvent.click(web);
+    fireEvent.keyDown(web, { key: " ", code: "Space", ctrlKey: true, altKey: true });
+    expect(screen.getByText(/The Main Leader Cut opens with this key/)).toBeVisible();
+    // Escape cancels and Backspace on a cell clears it.
+    fireEvent.click(web);
+    fireEvent.keyDown(web, { key: "Escape", code: "Escape" });
+    expect(saves).toHaveLength(1);
+    fireEvent.keyDown(await screen.findByRole("button", { name: /^Switch to Code: ⌥J/ }), { key: "Backspace", code: "Backspace" });
+    await waitFor(() => expect(saves).toHaveLength(2));
+    expect(saves[1].shortcuts?.direct).toEqual({});
+  });
+
+  it("switches previous and next between stopping and wrapping, and shows an OS refusal", async () => {
+    const { saves } = backend({
+      tiling: { shortcuts: { direct: { "Alt+Period": "workspace-next --no-wrap", "Alt+7": "workspace-switch Mail" } } },
+      status: { shortcutError: "Cannot register alt+Digit7: HotKey already registered" },
+    });
+    page();
+    await open(/^Keys/);
+    expect(screen.getByText("Another app holds this key")).toBeVisible();
+    expect(screen.getByText("Stop · ⌥. on Mail does nothing")).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: "Wrap around" }));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0].shortcuts?.direct?.["Alt+Period"]).toBe("workspace-next");
+    expect(await screen.findByText("Wrap around · ⌥. on Mail goes to Code")).toBeVisible();
+  });
+
+  it("renumbers digit keys to the list order", async () => {
+    const { saves } = backend({ tiling: { shortcuts: { direct: { "Alt+3": "workspace-switch Code", "Alt+1": "workspace-switch Mail" } } } });
+    page();
+    await open(/^Keys/);
+    fireEvent.click(screen.getByRole("button", { name: "Match digit keys to the order" }));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0].shortcuts?.direct).toEqual({ "Alt+1": "workspace-switch Code", "Alt+3": "workspace-switch Mail" });
+  });
+
+  it("says keys are kept for the Mac elsewhere", async () => {
+    backend({ status: { ownership: "unsupported" } });
+    page("windows");
+    await open(/^Keys/);
+    expect(screen.getByText(/Saved here and used on your Mac/)).toBeVisible();
+    expect(screen.getByText("Window management is available on macOS")).toBeVisible();
+  });
+});
+
+describe("Spacing", () => {
+  it("links and splits gaps, previews a display and keeps per-display rows", async () => {
+    const { saves } = backend({ tiling: { inner: 8, outer: 10, displays: [{ name: "SAMSUNG", outer: { top: 680 } }] } });
+    page();
+    await open(/^Spacing/);
+    expect(screen.getByRole("img", { name: /HISENSE with gaps: 8 side by side, 8 stacked, 10 top/ })).toBeVisible();
+    expect(screen.getByText("Not connected · kept")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Same both ways" }));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0].inner).toEqual({ horizontal: 8, vertical: 8 });
+    const stacked = await screen.findByLabelText("Stacked");
+    fireEvent.change(stacked, { target: { value: "12" } });
+    fireEvent.keyDown(stacked, { key: "Enter" });
+    await waitFor(() => expect(saves).toHaveLength(2));
+    expect(saves[1].inner).toEqual({ horizontal: 8, vertical: 12 });
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Add a display" }), { target: { value: "H-1" } });
+    await waitFor(() => expect(saves).toHaveLength(3));
+    expect(saves[2].displays).toEqual([{ name: "SAMSUNG", outer: { top: 680 } }, { name: "HISENSE" }]);
+    const top = await screen.findByLabelText("HISENSE Top");
+    expect(top).toHaveAttribute("placeholder", "10");
+    fireEvent.change(top, { target: { value: "50" } });
+    fireEvent.blur(top);
+    await waitFor(() => expect(saves).toHaveLength(4));
+    expect(saves[3].displays?.[1]).toEqual({ name: "HISENSE", outer: { top: 50 } });
+    expect(await screen.findByRole("img", { name: /HISENSE with gaps: 8 side by side, 12 stacked, 50 top/ })).toBeVisible();
+
+    // Emptying a value goes back to inheriting it, saving only what is set.
+    const cleared = screen.getByLabelText("HISENSE Top");
+    fireEvent.change(cleared, { target: { value: "" } });
+    fireEvent.blur(cleared);
+    await waitFor(() => expect(saves).toHaveLength(5));
+    expect(saves[4].displays?.[1]).toEqual({ name: "HISENSE" });
+    fireEvent.click(screen.getByRole("button", { name: "Remove SAMSUNG override" }));
+    await waitFor(() => expect(saves).toHaveLength(6));
+    expect(saves[5].displays).toEqual([{ name: "HISENSE" }]);
+  });
+
+  it("edits each edge and is read-only while tiling.toml has a problem", async () => {
+    const { saves } = backend({ tiling: { outer: { top: 50, bottom: 10, left: 10, right: 10 } } });
+    const { unmount } = page();
+    await open(/^Spacing/);
+    const left = screen.getByLabelText("Left");
+    fireEvent.change(left, { target: { value: "4" } });
+    fireEvent.keyDown(left, { key: "Enter" });
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0].outer).toEqual({ top: 50, bottom: 10, left: 4, right: 10 });
+    unmount();
+
+    backend({ problem: "tiling.toml line 3 isn't valid." });
+    page();
+    await open(/^Spacing/);
+    expect(screen.getByRole("spinbutton", { name: "Around the edge" })).toBeDisabled();
+  });
+});
+
+describe("Events", () => {
+  it("saves a hook on Enter, inserts variables, runs it now and shows a failure", async () => {
+    const { saves, hookRuns } = backend({
+      tiling: { hooks: { focusChanged: "sketchybr --trigger front_app_switched" } },
+      status: { hooks: { focusChanged: { at: Date.now() - 2000, ok: false, code: 127, message: "sh: sketchybr: command not found" } } },
+    });
+    page();
+    await open(/^Events/);
+    const focus = within(screen.getByRole("region", { name: "When another window takes focus" }));
+    expect(focus.getByText(/Failed · exit 127/)).toBeVisible();
+    expect(focus.getByText("sh: sketchybr: command not found")).toBeVisible();
+
+    const workspace = within(screen.getByRole("region", { name: "When the focused Workspace changes" }));
+    expect(workspace.getByText("Not run yet")).toBeVisible();
+    const command = workspace.getByRole("textbox", { name: "Command" });
+    fireEvent.change(command, { target: { value: "sketchybar --trigger nimble FOCUSED=" } });
+    fireEvent.click(workspace.getByRole("button", { name: "Insert $NIMBLE_FOCUSED_WORKSPACE" }));
+    expect(command).toHaveValue("sketchybar --trigger nimble FOCUSED=\"$NIMBLE_FOCUSED_WORKSPACE\"");
+    fireEvent.keyDown(command, { key: "Enter" });
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0].hooks).toEqual({
+      focusChanged: "sketchybr --trigger front_app_switched",
+      deskChanged: "sketchybar --trigger nimble FOCUSED=\"$NIMBLE_FOCUSED_WORKSPACE\"",
+    });
+
+    // Leaving the field and pressing Run now saves once, then runs.
+    const fix = focus.getByRole("textbox", { name: "Command" });
+    fireEvent.change(fix, { target: { value: "sketchybar --trigger front_app_switched" } });
+    fireEvent.blur(fix);
+    fireEvent.click(focus.getByRole("button", { name: "Run now" }));
+    await waitFor(() => expect(hookRuns).toHaveBeenCalledTimes(1));
+    expect(saves).toHaveLength(2);
+    expect(saves[1].hooks?.focusChanged).toBe("sketchybar --trigger front_app_switched");
+
+    fireEvent.click(workspace.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(saves).toHaveLength(3));
+    expect(saves[2].hooks).toEqual({ focusChanged: "sketchybar --trigger front_app_switched" });
+  });
+
+  it("can't run hooks on Windows and shows a save that lost a race", async () => {
+    backend({ saveError: "tiling.toml changed on disk. Reload before saving." });
+    page("windows");
+    await open(/^Events/);
+    expect(screen.getByText(/Commands saved here are kept for your Mac/)).toBeVisible();
+    const command = screen.getAllByRole("textbox", { name: "Command" })[0];
+    fireEvent.change(command, { target: { value: "echo hi" } });
+    expect(screen.getAllByRole("button", { name: "Run now" })[0]).toBeDisabled();
+    fireEvent.keyDown(command, { key: "Enter" });
+    expect(await screen.findByText(/changed on disk/)).toBeVisible();
+  });
+});
+
+describe("Layout and switching", () => {
+  it("saves the layout and mode and shows the mode in effect with its reason", async () => {
+    const { saves, calls } = backend({
+      tiling: { shortcuts: { direct: { "Alt+T": "toggle-layout", "Alt+X": "toggle-float" } }, float: [{ appName: "Rider" }] },
+      status: { workspaceMode: "focus", workspaceRequestedMode: "isolated", workspaceFallbackReason: "Other displays touch both bottom corners of HISENSE." },
+    });
+    page();
+    await open(/^Layout and switching/);
+    expect(screen.getByText(/switches the focused group between the two until management restarts/)).toBeVisible();
+    expect(screen.getByText("1 app always floats")).toBeVisible();
+    expect(screen.getByText("OpenWhispr follows focus instead")).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: /Accordion/ }));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0].layout).toBe("accordion");
+    const offset = await screen.findByLabelText("Accordion offset");
+    fireEvent.change(offset, { target: { value: "40" } });
+    fireEvent.blur(offset);
+    await waitFor(() => expect(saves).toHaveLength(2));
+    expect(saves[1]).toMatchObject({ layout: "accordion", accordionPadding: 40 });
+
+    fireEvent.click(screen.getByRole("radio", { name: /Isolated/ }));
+    await waitFor(() => expect(calls.some((call) => JSON.stringify(call.payload).includes('"mode":"isolated"'))).toBe(true));
+    const effect = screen.getAllByText(/Other displays touch both bottom corners of HISENSE/);
+    expect(effect.length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("You chose")).toBeVisible();
+  });
+});
+
+describe("Management strip", () => {
+  it("names each state and offers one safe next step", async () => {
+    const { calls } = backend({ status: { workspaceMode: "recoveryPending", recoveryError: null } });
+    const { unmount } = page();
+    expect(await screen.findByText("Waiting for windows to come back")).toBeVisible();
+    fireEvent.click(within(screen.getByRole("region", { name: "Window management" })).getAllByRole("button", { name: "Bring all windows back" })[0]);
+    await waitFor(() => expect(calls.some((call) => JSON.stringify(call.payload).includes('"action":"recover"'))).toBe(true));
+    unmount();
+
+    backend({ status: { ownership: "permissionRequired", permission: false, enabled: false } });
+    const permission = page();
+    expect(await screen.findByText("Needs Accessibility access")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open permissions" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Turn on" })).toBeDisabled();
+    permission.unmount();
+
+    backend({ status: { ownership: "conflict", conflict: "AeroSpace" } });
+    const conflict = page();
+    expect(await screen.findByText("AeroSpace is managing windows")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeVisible();
+    conflict.unmount();
+
+    backend({ status: { workspaceMode: "focus", workspaceRequestedMode: "isolated", workspaceFallbackReason: "A window on an inactive Workspace came back into view." } });
+    const fallback = page();
+    expect(await screen.findByText("A window on an inactive Workspace came back into view.")).toBeVisible();
+    expect(screen.getByText("Isolated").tagName).toBe("S");
+    fallback.unmount();
+
+    backend({ status: { shortcutError: "Cannot register alt+Digit7: taken" } });
+    page();
+    expect(await screen.findByText(/A key couldn’t be used/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Keys" }));
+    expect(await screen.findByRole("heading", { name: "Keys" })).toBeVisible();
+  });
+
+  it("asks before restoring positions", async () => {
+    const { calls } = backend();
+    page();
+    await screen.findByText("Managing windows");
+    fireEvent.click(screen.getByRole("button", { name: "Restore positions…" }));
+    expect(screen.getByRole("dialog", { name: "Restore positions?" })).toBeVisible();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Restore and turn off" })));
+    expect(calls.some((call) => JSON.stringify(call.payload).includes('"action":"restore"'))).toBe(true);
+  });
+});

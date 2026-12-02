@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager as _};
 
 use super::desk_config::{
-    ActionTrigger, Config, MAX_ACTIONS, Named, WorkspaceAction, is_hex_color,
+    ActionTrigger, Config, MAX_ACTIONS, Mode, Named, WorkspaceAction, is_hex_color,
 };
 use crate::{
     runtime::{
@@ -198,6 +198,10 @@ pub(crate) enum Edit {
         trigger: ActionTrigger,
         index: usize,
     },
+    /// How switching presents the selected Workspace: focus only or isolated.
+    Mode {
+        mode: Mode,
+    },
 }
 
 impl Edit {
@@ -211,7 +215,7 @@ impl Edit {
 
     fn name(&self) -> Option<&str> {
         match self {
-            Self::Create { .. } => None,
+            Self::Create { .. } | Self::Mode { .. } => None,
             Self::Rename { name, .. }
             | Self::Remove { name, .. }
             | Self::Reorder { name, .. }
@@ -395,7 +399,14 @@ fn edit_file(
                     row.remove(field);
                 }
             }
-            Edit::Override { .. } | Edit::Create { .. } => {}
+            Edit::Override { .. } | Edit::Create { .. } | Edit::Mode { .. } => {}
+        }
+    }
+    if let Edit::Mode { mode } = edit {
+        // Focus only is the default: leave the file alone unless it names a mode.
+        let table = object(desks)?;
+        if *mode != Mode::Focus || table.contains_key("mode") {
+            table.insert("mode".into(), json!(mode));
         }
     }
     let config = Config::parse(Some(desks)).map_err(ConfigError::Invalid)?;
@@ -531,6 +542,10 @@ pub(crate) enum Request {
     Manage {
         action: Management,
     },
+    /// Runs a `[hooks]` command once now and reports how it ended.
+    RunHook {
+        hook: String,
+    },
 }
 
 /// Mirrors `Management` in src/live-workspaces/api.ts.
@@ -541,9 +556,13 @@ pub(crate) enum Management {
     Disable,
     Pause,
     Resume,
+    /// Brings back every window and lets go, even with management off.
     Recover,
     /// Tries a blocked release of an excluded app's parked windows again.
     RetryRelease,
+    /// Puts windows back where they were before Nimble tiled them, then
+    /// turns management off.
+    Restore,
     Switch(String),
 }
 
@@ -582,6 +601,7 @@ fn handle(app: &AppHandle, request: Request) -> Result<Value, String> {
                     Management::Resume => manager.pause(false),
                     Management::Recover => manager.recover(true)?,
                     Management::RetryRelease => manager.retry_exclusion_release()?,
+                    Management::Restore => manager.recover(false)?,
                     Management::Switch(name) => {
                         manager.desk_command("desk-switch", Some(&name), false)?
                     }
@@ -592,6 +612,28 @@ fn handle(app: &AppHandle, request: Request) -> Result<Value, String> {
             {
                 let _ = action;
                 Err("Window management is unavailable.".into())
+            }
+        }
+        Request::RunHook { hook } => {
+            #[cfg(unix)]
+            {
+                let tiling = runtime
+                    .store()
+                    .read_namespace("tiling")
+                    .map_err(|error| error.to_string())?;
+                let hooks = crate::tiling::TilingConfig::from_namespace(tiling.as_ref())?.hooks;
+                let script = if hook == super::hooks::WORKSPACE_HOOK {
+                    hooks.desk_changed
+                } else {
+                    hooks.focus_changed
+                };
+                let result = super::hooks::run_now(&hook, script.as_deref())?;
+                serde_json::to_value(result).map_err(|error| error.to_string())
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = hook;
+                Err("Events run on macOS. They're saved here for your Mac.".into())
             }
         }
         Request::Edit {
@@ -831,8 +873,30 @@ fn snapshot(app: &AppHandle, runtime: &RuntimeState) -> Result<Value, String> {
         "benches": benches,
         "upgradeError": seed_error.filter(|_| pending),
         "workspaces": config.named.iter().map(|desk| describe(desk, &config.named, values, overrides)).collect::<Vec<_>>(),
+        "mode": config.mode,
+        "overlay": config.overlay,
+        // The setup screens edit these through the namespace save.
+        "tiling": values.get("tiling"),
+        "leaderKeys": leader_keys(values.get("leader")),
         "status": status(app),
     }))
+}
+
+/// The Leader Cuts that open on a shortcut, so the Keys screen never takes
+/// one of their keys.
+fn leader_keys(leader: Option<&Value>) -> Vec<Value> {
+    leader
+        .and_then(|value| value["leaders"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|leader| leader["trigger"]["mode"] == "shortcut")
+        .filter_map(|leader| {
+            let key = leader["trigger"]["key"]
+                .as_str()
+                .filter(|key| !key.is_empty())?;
+            Some(json!({"name": leader["name"], "key": key}))
+        })
+        .collect()
 }
 
 fn status(app: &AppHandle) -> Value {
@@ -858,6 +922,10 @@ fn status(app: &AppHandle) -> Value {
     #[cfg(not(unix))]
     let host: Option<Value> = None;
     let mut status = host.unwrap_or_else(|| json!({"ownership": "unsupported"}));
+    #[cfg(unix)]
+    {
+        status["hooks"] = super::hooks::results();
+    }
     if status["ownership"] != "manager" || status["displays"].as_array().is_none_or(Vec::is_empty) {
         #[cfg(unix)]
         {
@@ -1666,5 +1734,39 @@ display = \"built-in\"
         assert_eq!(final_cfg.named[0].name, "Code");
         assert!(final_cfg.named[0].enter.is_empty());
         assert!(final_cfg.named[0].leave.is_empty());
+    }
+
+    #[test]
+    fn switching_mode_keeps_the_file_spelling_and_only_names_a_mode_when_needed() {
+        let root = tempfile::tempdir().unwrap();
+        let local = root.path().join("local");
+        let store = ConfigStore::new(root.path().join("config"));
+        fs::create_dir_all(store.folder()).unwrap();
+        let text = "version = 1\n\n[workspaces] # mine\nnamed = [{ name = 'Code' }]\n";
+        fs::write(store.file("tiling"), text).unwrap();
+        let mode = |mode| apply(&store, &local, Edit::Mode { mode });
+        mode(Mode::Focus).unwrap();
+        assert_eq!(fs::read_to_string(store.file("tiling")).unwrap(), text);
+        mode(Mode::Isolated).unwrap();
+        let isolated = fs::read_to_string(store.file("tiling")).unwrap();
+        assert!(isolated.starts_with(text), "{isolated}");
+        assert!(isolated.contains("mode = \"isolated\""), "{isolated}");
+        mode(Mode::Focus).unwrap();
+        let focus = fs::read_to_string(store.file("tiling")).unwrap();
+        assert_eq!(focus, isolated.replace("isolated", "focus"));
+    }
+
+    #[test]
+    fn leader_keys_list_only_shortcut_triggers() {
+        let leader = json!({"leaders": [
+            {"name": "Main", "trigger": {"mode": "shortcut", "key": "Alt+Space"}},
+            {"name": "Tap", "trigger": {"mode": "tap", "key": "MetaRight"}},
+            {"name": "Unset", "trigger": {"mode": "shortcut", "key": ""}}
+        ]});
+        assert_eq!(
+            leader_keys(Some(&leader)),
+            [json!({"name": "Main", "key": "Alt+Space"})]
+        );
+        assert!(leader_keys(None).is_empty());
     }
 }
