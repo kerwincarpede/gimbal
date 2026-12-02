@@ -1969,7 +1969,7 @@ mod tests {
                 .unwrap()
                 .contains("tiling settings")
         );
-        assert_eq!(config.inner, 32);
+        assert_eq!(config.inner, crate::tiling::rules::InnerGapInput::All(32));
         assert_eq!(config.shortcuts.direct["Alt+Q"], "next".into());
         manager.tile(&mut config, || Ok(Default::default()));
         assert_eq!(snapshot(&manager)["tilingError"], Value::Null);
@@ -2026,7 +2026,10 @@ mod tests {
              "workArea":{"x":0,"y":0,"width":1000,"height":800}}
         ]));
         let effective = effective(&config, "OpenWhispr", &screens);
-        assert_eq!(effective.inner_for("a", "DELL U2720Q"), 3);
+        assert_eq!(
+            effective.inner_for("a", "DELL U2720Q"),
+            crate::tiling::tree::InnerGaps::all(3)
+        );
         assert!(effective.floats(None, "openwhispr"));
         assert_eq!(effective.shortcuts, config.shortcuts);
     }

@@ -399,6 +399,14 @@ fn merge_item(item: &mut Item, value: &toml::Value, depth: usize) {
         {
             merge_tables(tables, values, depth + 1);
         }
+        (Item::Value(old), value)
+            if matches!(value, toml::Value::Table(_))
+                && (old.is_inline_table() || old.is_integer()) =>
+        {
+            // Keep an assignment on the same line when editing an inline
+            // table or expanding a shared numeric gap into separate values.
+            merge_value(old, value);
+        }
         (item, value) => {
             if item_value(item).as_ref() == Some(value) {
                 return;
@@ -409,6 +417,23 @@ fn merge_item(item: &mut Item, value: &toml::Value, depth: usize) {
             }
             *item = replacement;
         }
+    }
+}
+
+fn merge_value(old: &mut toml_edit::Value, value: &toml::Value) {
+    if let (Some(table), toml::Value::Table(fields)) = (old.as_inline_table_mut(), value) {
+        table.retain(|key, _| fields.contains_key(key));
+        for (key, field) in fields {
+            if let Some(entry) = table.get_mut(key) {
+                merge_value(entry, field);
+            } else {
+                table.insert(key, new_value(field));
+            }
+        }
+    } else if plain_value(old).as_ref() != Some(value) {
+        let mut replacement = new_value(value);
+        *replacement.decor_mut() = old.decor().clone();
+        *old = replacement;
     }
 }
 
@@ -532,7 +557,11 @@ fn new_value(value: &toml::Value) -> toml_edit::Value {
 
 /// An item's value, ignoring its comments and layout.
 fn item_value(item: &Item) -> Option<toml::Value> {
-    let mut value = item.as_value()?.clone();
+    plain_value(item.as_value()?)
+}
+
+fn plain_value(value: &toml_edit::Value) -> Option<toml::Value> {
+    let mut value = value.clone();
     value.decor_mut().clear();
     let mut parsed: toml::Table = toml::from_str(&format!("x = {value}")).ok()?;
     parsed.remove("x")
@@ -1653,6 +1682,81 @@ mod tests {
             let errors = check_text(name, text);
             assert!(errors[0].message.contains("Use only one"), "{errors:?}");
         }
+    }
+
+    #[test]
+    fn tiling_gap_namespace_round_trips_both_shapes_with_comments() {
+        let (_dir, store) = store();
+        let text = r#"version = 1
+inner = 8 # same on both axes
+outer = 10
+
+[[displays]]
+name = 'HISENSE'
+inner = { vertical = 12 } # room between rows
+
+[[displays]]
+name = 'Built-in'
+inner.horizontal = 4 # keep dotted spelling
+"#;
+        let revision = store.save_text("tiling", text, "none").unwrap().unwrap();
+        let mut namespace = store.load().unwrap().document.namespaces["tiling"].clone();
+        assert_eq!(namespace["inner"], 8);
+        assert_eq!(namespace["displays"][0]["inner"], json!({"vertical": 12}));
+        assert_eq!(namespace["displays"][1]["inner"], json!({"horizontal": 4}));
+
+        let revision = store
+            .save_namespace("tiling", namespace.clone(), &revision)
+            .unwrap();
+        assert_eq!(store.read_text("tiling").unwrap().0, text);
+
+        namespace["inner"] = json!(10);
+        namespace["displays"][0]["inner"]["vertical"] = json!(14);
+        namespace["displays"][1]["inner"]["horizontal"] = json!(6);
+        let revision = store
+            .save_namespace("tiling", namespace.clone(), &revision)
+            .unwrap();
+        let edited = text
+            .replace("inner = 8", "inner = 10")
+            .replace("vertical = 12", "vertical = 14")
+            .replace("horizontal = 4", "horizontal = 6");
+        assert_eq!(store.read_text("tiling").unwrap().0, edited);
+        assert_eq!(
+            store.peek_namespace("tiling").unwrap(),
+            Some(namespace.clone())
+        );
+
+        namespace["inner"] = json!({"horizontal": 10, "vertical": 16});
+        store
+            .save_namespace("tiling", namespace.clone(), &revision)
+            .unwrap();
+        let (saved, _) = store.read_text("tiling").unwrap();
+        assert!(
+            saved.contains("inner = { horizontal = 10, vertical = 16 } # same on both axes"),
+            "{saved}"
+        );
+        assert_eq!(store.peek_namespace("tiling").unwrap(), Some(namespace));
+    }
+
+    #[test]
+    fn tiling_gap_edits_keep_the_existing_table_header_and_comments() {
+        let (_dir, store) = store();
+        let text = "version = 1
+
+[inner] # gaps in points
+horizontal = 8 # columns
+vertical = 12 # rows
+";
+        let revision = store.save_text("tiling", text, "none").unwrap().unwrap();
+        let mut namespace = store.peek_namespace("tiling").unwrap().unwrap();
+        namespace["inner"]["horizontal"] = json!(6);
+        store
+            .save_namespace("tiling", namespace, &revision)
+            .unwrap();
+        assert_eq!(
+            store.read_text("tiling").unwrap().0,
+            text.replace("= 8", "= 6")
+        );
     }
 
     #[test]

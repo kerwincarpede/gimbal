@@ -112,13 +112,14 @@ Tiling reads the top of `~/.config/nimble/tiling.toml` on every tick without rew
 
 ```toml
 version = 1
-inner = 8
+inner = { horizontal = 8, vertical = 12 }
 outer = 10
 layout = "tiles"
 accordionPadding = 30
 
 [[displays]]
 name = "HISENSE"
+inner = { vertical = 16 }
 outer = { top = 50 }
 
 [[displays]]
@@ -138,12 +139,14 @@ appName = "Calculator"
 
 | Field | Meaning | Default |
 | --- | --- | --- |
-| `inner` | Gap between tiles. | `8` |
+| `inner` | Gap between tiles in points. Use one number for both axes, or set `horizontal` for side-by-side tiles and `vertical` for stacked tiles. An omitted global axis uses 8 points. | `8` |
 | `outer` | Gap between tiles and the edge of the visible area: one number, or `top`, `bottom`, `left` and `right`. | `10` |
 | `layout` | `tiles` or `accordion` for each Workspace's root. | `tiles` |
-| `accordionPadding` | Offset between accordion windows. | `30` |
-| `displays` | Per-display `inner` and `outer` sides. A rule with `id` matches the display UUID that `nimble snapshot` reports; otherwise `name` matches the display name, ignoring case, or else part of the name that exactly one connected display contains. An `id` match wins. Sides a rule leaves out keep `outer`. | None |
+| `accordionPadding` | Offset between overlapping accordion windows. Tile groups inside an accordion use the inner gaps. | `30` |
+| `displays` | Per-display `inner` gaps and `outer` edges. A rule with `id` matches the display UUID that `nimble snapshot` reports. A rule without `id` matches the display `name`, ignoring case, or a part of the name that exactly one connected display contains. An `id` match wins. Each omitted axis or edge uses the corresponding global value. | None |
 | `float` | Apps whose windows float on their Workspace instead of tiling, by exact `bundleId` or by `appName`, ignoring case. | None |
+
+`inner = 8` gives both axes an 8-point gap. Ordinary settings saves keep the existing numeric or table form unless you change it.
 
 The visible area excludes the menu bar and Dock. Outer gaps on one axis never take more than half of it, so large overrides shrink in proportion on a small display. If Nimble cannot read the tiling settings, it reports the error in `tilingError`. Tiling, commands and shortcuts keep using the last readable settings until the file is fixed. On first start they use the defaults.
 
@@ -290,7 +293,8 @@ Nimble yields placement while AeroSpace runs, so quit AeroSpace and remove it fr
 | `alt-h = 'focus left'`, `alt-shift-h = 'move left'` | `"Alt+H" = "focus left"`, `"Alt+Shift+H" = "move left"` |
 | `exec-and-forget open -a Terminal` | `"Alt+Enter" = { run = "open -a Terminal" }`. A command whose shell still runs after 60 seconds is stopped, so open apps with `open -a` rather than running their binary. |
 | `[workspace-to-monitor-force-assignment]` | `display` on each `[[workspaces.named]]`; part of a display name works, as AeroSpace's patterns do |
-| `[gaps]` and per-monitor gaps | `inner`, `outer` and `[[displays]]` |
+| `inner.horizontal` and `inner.vertical` under `[gaps]` | `inner = { horizontal = 8, vertical = 12 }` at the top of `tiling.toml` |
+| `outer.top` through `outer.right` and per-monitor gaps | `outer` edges and `[[displays]]` rules for `inner` and `outer` |
 | `[[on-window-detected]]` with `layout floating` | `[[float]]` by `bundleId` or `appName` |
 | `exec-on-workspace-change` | `workspaceChanged` under `[hooks]`, with `NIMBLE_FOCUSED_WORKSPACE` for `AEROSPACE_FOCUSED_WORKSPACE` and `NIMBLE_PREVIOUS_WORKSPACE` for `AEROSPACE_PREV_WORKSPACE` |
 | `on-focus-changed` | `focusChanged` under `[hooks]` |

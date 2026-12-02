@@ -317,6 +317,16 @@ mod tests {
                 .get("named")
                 .is_some()
         );
+        assert_eq!(
+            tiling["properties"]["inner"]["$ref"],
+            "#/$defs/InnerGapInput"
+        );
+        let inner = &tiling["$defs"]["InnerGapInput"];
+        assert_eq!(inner["anyOf"][0]["type"], "integer");
+        let axes = &inner["anyOf"][1];
+        assert!(axes["properties"].get("horizontal").is_some());
+        assert!(axes["properties"].get("vertical").is_some());
+        assert!(axes.get("required").is_none());
         let tiling_text = tiling.to_string();
         assert!(tiling_text.contains("workspaceChanged"));
         assert!(tiling_text.contains("deskChanged"));
