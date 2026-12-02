@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import "../app/settings.css";
 import { Segmented, Switch } from "../app/controls";
 import { useHost } from "../app/platform";
 import { useToast } from "../app/toast";
 import { highlight } from "./api";
 import {
+  rangeFill,
   COMPOSITOR_NAMES,
   PRESETS,
   applyPreset,
@@ -43,7 +44,17 @@ function Row({ title, hint, children }: { title: string; hint?: string; children
 function Range({ label, min, max, step = 1, value, unit, onChange }: { label: string; min: number; max: number; step?: number; value: number; unit: string; onChange: (value: number) => void }) {
   return (
     <span className="focus-range">
-      <input type="range" aria-label={label} min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} />
+      <input
+        type="range"
+        aria-label={label}
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        // The track fills up to the thumb, as the app's other sliders do.
+        style={{ "--p": `${rangeFill(value, min, max)}%` } as CSSProperties}
+        onChange={(event) => onChange(Number(event.target.value))}
+      />
       <output className="mono">{value}{unit}</output>
     </span>
   );

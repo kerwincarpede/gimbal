@@ -66,6 +66,21 @@ pub fn convert<R: Runtime>(overlay: &WebviewWindow<R>) {
 #[cfg(not(target_os = "macos"))]
 pub fn convert<R: Runtime>(_overlay: &WebviewWindow<R>) {}
 
+/// Turns a focus highlight overlay into a panel that never takes focus or
+/// clicks, sits on every Space and over full-screen apps, and that a window
+/// manager such as AeroSpace leaves alone, as it does the leader menu.
+/// Must run on the main thread before the overlay is shown; returns whether
+/// it became one.
+#[cfg(target_os = "macos")]
+pub fn convert_click_through<R: Runtime>(overlay: &WebviewWindow<R>) -> bool {
+    match overlay.ns_window() {
+        // SAFETY: Tauri returns the live NSWindow of this webview window,
+        // and the caller is on the main thread.
+        Ok(window) if !window.is_null() => unsafe { macos::convert_click_through(window.cast()) },
+        _ => false,
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod macos {
     use objc2::runtime::{AnyClass, AnyObject, NSObject};
@@ -94,6 +109,65 @@ mod macos {
             }
         }
     );
+
+    define_class!(
+        /// A panel that never takes the keyboard or becomes main: the focus
+        /// highlight's overlay, which only draws.
+        #[unsafe(super(NSPanel, NSWindow, NSResponder, NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "NimbleHighlightPanel"]
+        struct HighlightPanel;
+
+        impl HighlightPanel {
+            #[unsafe(method(canBecomeKeyWindow))]
+            fn can_become_key_window(&self) -> bool {
+                false
+            }
+
+            #[unsafe(method(canBecomeMainWindow))]
+            fn can_become_main_window(&self) -> bool {
+                false
+            }
+        }
+    );
+
+    /// How a highlight overlay joins Spaces: on every one, staying put
+    /// while they switch, over full-screen apps, and out of window cycling.
+    /// Moving to the active Space cannot go with joining every one.
+    pub(super) fn click_through_behavior(
+        current: NSWindowCollectionBehavior,
+    ) -> NSWindowCollectionBehavior {
+        (current
+            - NSWindowCollectionBehavior::MoveToActiveSpace
+            - NSWindowCollectionBehavior::Managed)
+            | NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::IgnoresCycle
+    }
+
+    /// Gives `window` the highlight panel class, the non-activating style,
+    /// and lets clicks through.
+    ///
+    /// # Safety
+    ///
+    /// `window` must point to a live NSWindow, on the main thread.
+    pub(super) unsafe fn convert_click_through(window: *mut NSWindow) -> bool {
+        // SAFETY: The caller promises a live NSWindow.
+        let window = unsafe { &*window };
+        let object: &AnyObject = window.as_ref();
+        if !swappable(object.class(), HighlightPanel::class(), NSWindow::class()) {
+            return false;
+        }
+        // SAFETY: As for the leader panel in `convert`.
+        let object: *const AnyObject = object;
+        unsafe { objc2::ffi::object_setClass(object.cast_mut(), HighlightPanel::class()) };
+        window.setStyleMask(window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
+        window.setCollectionBehavior(click_through_behavior(window.collectionBehavior()));
+        window.setHidesOnDeactivate(false);
+        window.setIgnoresMouseEvents(true);
+        true
+    }
 
     /// Whether an object of class `current` can take `panel` as its class:
     /// the panel adds no fields to NSWindow, and the object is a window at
@@ -158,7 +232,21 @@ mod tests {
     use objc2::runtime::NSObject;
     use objc2_app_kit::{NSPanel, NSWindow};
 
-    use super::macos::swappable;
+    use super::macos::{click_through_behavior, swappable};
+    use objc2_app_kit::NSWindowCollectionBehavior;
+
+    #[test]
+    fn a_highlight_overlay_joins_every_space_and_leaves_window_management() {
+        let behavior = click_through_behavior(
+            NSWindowCollectionBehavior::MoveToActiveSpace | NSWindowCollectionBehavior::Managed,
+        );
+        assert!(behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces));
+        assert!(behavior.contains(NSWindowCollectionBehavior::Stationary));
+        assert!(behavior.contains(NSWindowCollectionBehavior::FullScreenAuxiliary));
+        assert!(behavior.contains(NSWindowCollectionBehavior::IgnoresCycle));
+        assert!(!behavior.contains(NSWindowCollectionBehavior::MoveToActiveSpace));
+        assert!(!behavior.contains(NSWindowCollectionBehavior::Managed));
+    }
 
     #[test]
     fn a_window_can_become_a_panel_but_not_another_object() {

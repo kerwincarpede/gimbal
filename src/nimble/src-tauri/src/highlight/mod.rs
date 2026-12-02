@@ -713,9 +713,17 @@ fn create_overlay<R: Runtime>(app: &AppHandle<R>, label: &str) -> Option<Webview
     .skip_taskbar(true)
     .focused(false)
     .focusable(false)
+    // Shown only once it is a panel on macOS, so it is never seen, and
+    // never managed, as an ordinary window.
+    .visible(false)
     .build()
     .ok()?;
     let _ = window.set_ignore_cursor_events(true);
+    // A panel, as the leader menu is, so window managers such as AeroSpace
+    // never take it as a window to tile or park on another workspace.
+    #[cfg(target_os = "macos")]
+    crate::leader::panel::convert_click_through(&window);
+    let _ = window.show();
     Some(window)
 }
 

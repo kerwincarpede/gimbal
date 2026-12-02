@@ -6,7 +6,7 @@ import type { RuntimeRequest } from "../runtime/api";
 import { resetSettings } from "../runtime/settingStore";
 import { mockCommands } from "../test/mockCommands";
 import FocusPage from "./FocusPage";
-import { DEFAULT_HIGHLIGHT, type HighlightSupport } from "./highlight";
+import { DEFAULT_HIGHLIGHT, rangeFill, type HighlightSupport } from "./highlight";
 
 function start(support: HighlightSupport = { backend: "macos", compositor: null, composited: true }, initial: unknown = undefined, saveFails = false) {
   resetSettings(initial === undefined ? {} : { highlight: initial });
@@ -75,6 +75,16 @@ describe("FocusPage", () => {
     expect(focused.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const dim = within(preview).getByTestId("highlight-dim");
     expect(dim.compareDocumentPosition(focused) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("fills each slider's track up to its value", () => {
+    start(undefined, { enabled: true, blend: 25, width: 12, opacity: 10, dimOthers: 30 });
+    expect(screen.getByLabelText("Blend").style.getPropertyValue("--p")).toBe("25%");
+    expect(screen.getByLabelText("Width").style.getPropertyValue("--p")).toBe("100%");
+    expect(screen.getByLabelText("Opacity").style.getPropertyValue("--p")).toBe("0%");
+    expect(screen.getByLabelText("Dim other windows").style.getPropertyValue("--p")).toBe("50%");
+    expect(rangeFill(5, 5, 5)).toBe(0);
+    expect(rangeFill(99, 0, 60)).toBe(100);
   });
 
   it("tunes every control, and Reset goes back to Frame", async () => {

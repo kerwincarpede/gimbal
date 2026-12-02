@@ -226,3 +226,9 @@ export function waylandSnippet(compositor: Compositor | null, settings: Highligh
 }
 
 export const COMPOSITOR_NAMES: Record<Compositor, string> = { hyprland: "Hyprland", sway: "sway", niri: "niri", other: "This compositor" };
+
+/** How far `value` sits along `min`–`max`, as a percentage for the track's fill. */
+export function rangeFill(value: number, min: number, max: number): number {
+  if (max <= min) return 0;
+  return Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
+}
