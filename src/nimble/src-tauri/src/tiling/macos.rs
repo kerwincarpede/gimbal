@@ -465,6 +465,10 @@ impl AxDesktop {
 }
 
 impl Desktop for AxDesktop {
+    fn identify(&mut self, pid: i32, element: CFType) -> Result<WindowId, String> {
+        Ok(AxDesktop::identify(self, pid, element))
+    }
+
     fn windows(&mut self) -> Result<Vec<Observed>, String> {
         // SAFETY: Reads this process's permission without prompting.
         if !unsafe { AXIsProcessTrusted() } {

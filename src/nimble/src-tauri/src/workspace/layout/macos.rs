@@ -312,6 +312,30 @@ fn set_geometry<T>(element: &CFType, name: &str, kind: u32, data: &T) -> Result<
 }
 
 impl WindowAccess for Desktop {
+    fn routes_desks(&self) -> bool {
+        true
+    }
+
+    fn desk_note(&self, desk: Option<&str>) -> Option<String> {
+        desk.map(|desk| {
+            format!("Workspace target '{desk}' is only used by Switch and Reapply bench.")
+        })
+    }
+
+    fn send_to_desk(&self, (element, pid, _): &Self::Handle, desk: &str) -> Result<(), String> {
+        crate::manager::send_bench_window(*pid, element.clone(), desk)
+    }
+
+    fn select_desk(&self, desk: &str) -> Result<(), String> {
+        crate::manager::select_bench_desk(desk)
+    }
+
+    fn place_fallback(&self, window: &Self::Handle, app: &AppId, rect: Rect) -> Result<(), String> {
+        crate::manager::place_bench_fallback(window.1, window.0.clone(), || {
+            self.place(window, app, rect)
+        })
+    }
+
     type Handle = (CFType, i32, String);
 
     fn windows(&self, app: &AppId) -> Result<Vec<Window<Self::Handle>>, String> {

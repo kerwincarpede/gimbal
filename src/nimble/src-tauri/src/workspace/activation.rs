@@ -17,7 +17,6 @@ use super::{
     layout::{
         Display, LayoutOutcome, Placement, PlacementResult, WAYLAND_GUIDANCE, WindowAccess,
         inspect_existing_on, restore_on_with_focus, select, summarize_placements,
-        unsupported_desk_note,
     },
     profiles::Profile,
 };
@@ -132,11 +131,20 @@ impl Activation {
             }
             ActivationMode::Activate | ActivationMode::Switch => {}
         }
-        if self.mode == ActivationMode::Switch {
+        if self.mode != ActivationMode::Activate {
             for item in &self.items {
                 let mut seen = Vec::new();
                 for placement in &item.placements {
-                    if let PlacementResult::Skipped { message } = placement
+                    let message = match placement {
+                        PlacementResult::Fallback { message } => Some(message),
+                        PlacementResult::Skipped { message }
+                            if self.mode == ActivationMode::Switch =>
+                        {
+                            Some(message)
+                        }
+                        _ => None,
+                    };
+                    if let Some(message) = message
                         && !seen.contains(&message.as_str())
                     {
                         seen.push(message.as_str());
@@ -287,6 +295,23 @@ impl Activations {
 
     pub(super) fn previous_bench(&self) -> Option<String> {
         self.update(|state| state.previous_bench.clone())
+    }
+
+    /// Serialises the final focus/desk selection with reserving a newer run.
+    pub(super) fn with_current_run<T>(
+        &self,
+        run_id: u32,
+        generation: u64,
+        action: impl FnOnce() -> T,
+    ) -> Option<T> {
+        self.update(|state| {
+            (state.generation == generation
+                && state
+                    .active
+                    .as_ref()
+                    .is_some_and(|p| p.id == run_id && p.state == ActivationState::Running))
+            .then(action)
+        })
     }
 
     pub(super) fn is_current_run(&self, run_id: u32, generation: u64) -> bool {
@@ -745,7 +770,7 @@ pub(super) fn plan_layout<'a, D>(
             has_linux_layouts: has_platform_layouts,
         };
     }
-    if !has_platform_layouts {
+    if !has_platform_layouts && profile.landing_desk.is_none() {
         return LayoutPlan::None;
     }
     let (desktop, displays) = match open_desktop() {
@@ -758,6 +783,12 @@ pub(super) fn plan_layout<'a, D>(
             displays,
             placements: &saved.placements,
             exact_topology,
+        },
+        Ok(None) if profile.landing_desk.is_some() => LayoutPlan::Selected {
+            desktop,
+            displays,
+            placements: &[],
+            exact_topology: true,
         },
         Ok(None) => LayoutPlan::None,
         Err(reason) => LayoutPlan::Unavailable(reason),
@@ -949,7 +980,7 @@ pub(super) fn restore_existing_item<D: WindowAccess>(
     }
 }
 
-pub(super) fn finalize_layout<D>(
+pub(super) fn finalize_layout<D: WindowAccess>(
     plan: &LayoutPlan<'_, D>,
     collected: &[PlacementResult],
     cancelled: bool,
@@ -1003,7 +1034,12 @@ pub(super) fn finalize_layout<D>(
         return base;
     }
     let mut notes = Vec::new();
-    if let LayoutPlan::Selected { placements, .. } = plan {
+    if let LayoutPlan::Selected {
+        desktop,
+        placements,
+        ..
+    } = plan
+    {
         let mut seen = BTreeSet::new();
         for placement in *placements {
             if let Some(desk) = placement
@@ -1012,7 +1048,7 @@ pub(super) fn finalize_layout<D>(
                 .map(str::trim)
                 .filter(|name| !name.is_empty())
                 && seen.insert(desk.to_owned())
-                && let Some(note) = unsupported_desk_note(Some(desk))
+                && let Some(note) = desktop.desk_note(Some(desk))
             {
                 notes.push(note);
             }
@@ -1026,7 +1062,16 @@ pub(super) fn finalize_layout<D>(
     if notes.is_empty() {
         return base;
     }
-    let suffix = notes.join(" ");
+    with_layout_note(base, Some(notes.join(" ")))
+}
+
+pub(super) fn with_layout_note(
+    base: Option<LayoutOutcome>,
+    note: Option<String>,
+) -> Option<LayoutOutcome> {
+    let Some(suffix) = note else {
+        return base;
+    };
     Some(match base {
         None => LayoutOutcome::Partial { message: suffix },
         Some(LayoutOutcome::Restored { message }) => LayoutOutcome::Partial {

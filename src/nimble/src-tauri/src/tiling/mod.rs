@@ -575,6 +575,15 @@ fn unplaced(
 
 /// Reads and moves windows. The macOS implementation uses Accessibility.
 pub trait Desktop: Send {
+    /// Resolves a bench's AX handle in this desktop's session-local identity table.
+    #[cfg(target_os = "macos")]
+    fn identify(
+        &mut self,
+        _pid: i32,
+        _element: core_foundation::base::CFType,
+    ) -> Result<WindowId, String> {
+        Err("Window identity is unavailable.".into())
+    }
     /// The eligible windows now, or why they cannot be read.
     fn windows(&mut self) -> Result<Vec<Observed>, String>;
     fn focused(&self) -> Result<WindowId, String> {
@@ -669,6 +678,16 @@ impl Tiler {
             observed: Vec::new(),
             tiled_now: BTreeSet::new(),
         }
+    }
+
+    /// Resolves a bench window through the same AX identity table as tiling.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn identify(
+        &mut self,
+        pid: i32,
+        element: core_foundation::base::CFType,
+    ) -> Result<WindowId, String> {
+        self.desktop.identify(pid, element)
     }
 
     /// Gives the engine the desks to tile. Desk changes the engine made and
@@ -794,6 +813,33 @@ impl Tiler {
             0 => Ok(()),
             1 => Err("A window did not reach its display.".into()),
             n => Err(format!("{n} windows did not reach their display.")),
+        }
+    }
+
+    /// A per-monitor bench fallback was a programmatic move, not a manual
+    /// drop onto another desk. Accept its live frame until the tree next
+    /// reflows; subsequent manual moves still use normal drop detection.
+    #[cfg(all(unix, any(target_os = "macos", test)))]
+    pub(crate) fn acknowledge_placement(&mut self, id: WindowId) {
+        if let Some(window) = self.observed.iter().find(|w| w.id == id) {
+            self.engine.originals.entry(id).or_insert(window.frame);
+            self.engine.placed.insert(id);
+        }
+        if let Some(tracked) = self.engine.windows.get_mut(&id) {
+            match self.desktop.live_frame(id) {
+                Ok(frame) => {
+                    tracked.last = frame;
+                    tracked.target = Some(frame);
+                    tracked.settled = true;
+                    tracked.retries = 0;
+                }
+                Err(_) => {
+                    // A busy/closing window must not turn into a manual drop
+                    // either; normal reflow can retry when it answers.
+                    tracked.target = None;
+                    tracked.settled = false;
+                }
+            }
         }
     }
 
