@@ -36,7 +36,7 @@ export default function CaptureWindows({ open, chosen, onChoose, assignments, on
                 <span style={{ minWidth: 0 }}>
                   <b>{window.appName}</b>
                   <small>{[window.title, display].filter(Boolean).join(" · ")}</small>
-                  {assignments && <small className={problem ? "warn" : "ok"}>{problem ?? (window.assignment?.state === "managed" ? `${window.assignment.desk} · position ${window.assignment.order + 1}` : "")}</small>}
+                  {assignments && <small className={`cap-assignment ${problem ? "warn" : "ok"}`}>{problem ?? (window.assignment?.state === "managed" ? `${window.assignment.desk} · position ${window.assignment.order + 1}` : "")}</small>}
                 </span>
               </button>
             </li>
