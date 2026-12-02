@@ -240,6 +240,9 @@ struct Manager {
     observe: Mutex<Box<dyn Fn() -> Observation + Send>>,
     read_desks: Box<dyn Fn() -> Result<desks::Config, String> + Send + Sync>,
     read_tiling: Option<TilingReader>,
+    last_good_tiling: Option<TilingReader>,
+    /// Whether tiling.toml has been read successfully this session.
+    tiling_read: std::sync::atomic::AtomicBool,
     run_bench: BenchRunner,
     events: std::sync::OnceLock<std::sync::mpsc::Sender<Event>>,
     subscribers: std::sync::atomic::AtomicUsize,
@@ -308,6 +311,8 @@ impl Manager {
             observe: Mutex::new(Box::new(observe)),
             read_desks: Box::new(read_desks),
             read_tiling: None,
+            last_good_tiling: None,
+            tiling_read: Default::default(),
             run_bench: Box::new(
                 |_, _| Err("Bench actions are unavailable in this session.".into()),
             ),
@@ -400,6 +405,40 @@ impl Manager {
         self
     }
 
+    /// Sets where a broken tiling.toml's last good copy comes from.
+    fn with_last_good_tiling(
+        mut self,
+        last_good: impl Fn() -> Result<crate::tiling::TilingConfig, String> + Send + Sync + 'static,
+    ) -> Self {
+        self.last_good_tiling = Some(Box::new(last_good));
+        self
+    }
+
+    /// Reads tiling.toml. A broken file falls back to its last good copy
+    /// only until the file has been read once this session; after that the
+    /// read fails, so callers keep the newer rules they already hold.
+    fn read_tiling(&self) -> Option<Result<crate::tiling::TilingConfig, String>> {
+        let read = self.read_tiling.as_ref()?;
+        Some(
+            read()
+                .inspect(|_| self.mark_tiling_read())
+                .or_else(|error| self.last_good_tiling().ok_or(error)),
+        )
+    }
+
+    fn mark_tiling_read(&self) {
+        self.tiling_read
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The last good copy of tiling.toml, while nothing newer has been read.
+    fn last_good_tiling(&self) -> Option<crate::tiling::TilingConfig> {
+        if self.tiling_read.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        self.last_good_tiling.as_ref()?().ok()
+    }
+
     fn with_bench(
         mut self,
         run_bench: impl Fn(&str, Option<&str>) -> Result<(), String> + Send + Sync + 'static,
@@ -411,9 +450,7 @@ impl Manager {
     /// Rereads the app rules so a command never acts on an older copy.
     /// Returns whether usable rules are loaded.
     fn reread_tiling(&self, state: &mut State) -> bool {
-        if let Some(read_tiling) = &self.read_tiling
-            && let Ok(tiling) = read_tiling()
-        {
+        if let Some(Ok(tiling)) = self.read_tiling() {
             state.tiling_config = tiling;
             state.tiling_unread = false;
         }
@@ -764,7 +801,7 @@ impl Manager {
         // Serialise desktop reads so an older sample cannot overwrite a newer one.
         let observe = self.observe.lock().unwrap();
         let config = (self.read_desks)();
-        let tiling_update = self.read_tiling.as_ref().and_then(|read| read().ok());
+        let tiling_update = self.read_tiling().and_then(Result::ok);
         let track_topology = config
             .as_ref()
             .is_ok_and(|config| config.mode == Mode::Isolated)
@@ -1400,7 +1437,8 @@ impl Manager {
     ) -> hooks::Sample {
         let mut sample = hooks::Sample::Off;
         let debounce = self.action_debounce;
-        let fallback = self.read_tiling.as_deref();
+        let settings = || settings().inspect(|_| self.mark_tiling_read());
+        let fallback = || self.last_good_tiling();
         let tile = |state: &mut State, tiler: &mut Tiler| {
             let (next, changed) =
                 Self::tile_state(state, tiler, config, settings, fallback, debounce);
@@ -1431,7 +1469,7 @@ impl Manager {
         tiler: &mut Tiler,
         config: &mut crate::tiling::TilingConfig,
         settings: impl FnOnce() -> Result<crate::tiling::TilingConfig, String>,
-        fallback: Option<&(dyn Fn() -> Result<crate::tiling::TilingConfig, String> + Send + Sync)>,
+        fallback: impl FnOnce() -> Option<crate::tiling::TilingConfig>,
         action_debounce: std::time::Duration,
     ) -> (hooks::Sample, bool) {
         use crate::tiling::{Command, screens};
@@ -1454,17 +1492,25 @@ impl Manager {
             };
             match settings() {
                 Ok(next) => apply(state, next),
-                // A broken tiling.toml falls back to its last good copy, so
-                // its exclusions still hold; with none, nothing is placed.
-                Err(failure) => match fallback.map(|read| read()) {
-                    Some(Ok(last_good)) => {
+                // A broken tiling.toml keeps the rules already read this
+                // session, which may be newer than the loop's copy. Before
+                // any read it falls back to its last good copy, so its
+                // exclusions still hold; with none, nothing is placed.
+                Err(failure) => match fallback() {
+                    Some(last_good) => {
                         apply(state, last_good);
                         error = Some(format!(
                             "{failure} Nimble is using the last good copy until it's fixed."
                         ));
                     }
-                    _ if state.tiling_unread => error = Some(format!("{failure} {TILING_UNREAD}")),
-                    _ => error = Some(failure),
+                    None if state.tiling_unread => {
+                        error = Some(format!("{failure} {TILING_UNREAD}"))
+                    }
+                    None => {
+                        let held = state.tiling_config.clone();
+                        apply(state, held);
+                        error = Some(failure);
+                    }
                 },
             }
         }
@@ -1571,7 +1617,7 @@ impl Manager {
     ) -> Result<(), String> {
         // Rules may have changed since the loop last read them, and a
         // window released by a newer exclusion must never be tiled again.
-        let fresh = self.read_tiling.as_ref().and_then(|read| read().ok());
+        let fresh = self.read_tiling().and_then(Result::ok);
         let config = fresh.as_ref().unwrap_or(config);
         let mut state = self.state.lock().unwrap();
         if !state.tiling() {
@@ -1717,21 +1763,28 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             Ok(desks::Config::parse(value.as_ref())?.with_displays(displays.as_ref()))
         };
         let read_tiling_app = app.clone();
-        // tiling.toml as it is now, or its last good copy when it is broken,
-        // without writing either.
+        // tiling.toml as it is now, without writing its last good copy.
         let read_tiling = move || {
             use tauri::Manager as _;
             let store = read_tiling_app
                 .state::<crate::runtime::RuntimeState>()
                 .store();
-            let current = store
+            let tiling = store
                 .peek_namespace("tiling")
-                .map_err(|error| error.to_string())
-                .and_then(|tiling| crate::tiling::TilingConfig::from_namespace(tiling.as_ref()));
-            current.or_else(|error| {
-                let last_good = store.read_namespace("tiling").map_err(|_| error.clone())?;
-                crate::tiling::TilingConfig::from_namespace(last_good.as_ref()).map_err(|_| error)
-            })
+                .map_err(|error| error.to_string())?;
+            crate::tiling::TilingConfig::from_namespace(tiling.as_ref())
+        };
+        let last_good_app = app.clone();
+        // The last good copy of a broken tiling.toml, without writing it.
+        let last_good_tiling = move || {
+            use tauri::Manager as _;
+            let store = last_good_app
+                .state::<crate::runtime::RuntimeState>()
+                .store();
+            let tiling = store
+                .read_namespace("tiling")
+                .map_err(|error| error.to_string())?;
+            crate::tiling::TilingConfig::from_namespace(tiling.as_ref())
         };
         let observe_app = app.clone();
         let observe = move || crate::workspace::manager_observation(&observe_app);
@@ -1741,6 +1794,7 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
         };
         let manager = Manager::with_config(observe, read_desks, crate::tiling::system_desktop())
             .with_tiling(read_tiling)
+            .with_last_good_tiling(last_good_tiling)
             .with_bench(run_bench);
         #[cfg(target_os = "macos")]
         {
@@ -5322,7 +5376,8 @@ mod tests {
             || Ok(desks::Config::legacy()),
             Box::new(IsolatedFake(desktop.clone())),
         )
-        .with_tiling(move || reader.lock().unwrap().clone());
+        .with_tiling(|| Err("tiling.toml has a mistake.".into()))
+        .with_last_good_tiling(move || reader.lock().unwrap().clone());
         manager.update(|state| {
             state.requested = true;
             state.tiling_unread = true;
@@ -5369,6 +5424,97 @@ mod tests {
         let written = desktop.lock().unwrap().written.clone();
         assert!(written.iter().any(|m| m.id == 1), "Ghostty tiles");
         assert!(written.iter().all(|m| m.id != 2), "Grab-it never moves");
+        assert_eq!(frame_in(&desktop, 2).x, 180);
+    }
+
+    #[test]
+    fn a_tiling_file_that_breaks_later_keeps_the_newer_rules_over_the_last_good_copy() {
+        let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
+            windows: vec![observed_win(
+                1,
+                "com.mitchellh.ghostty",
+                "Ghostty",
+                40,
+                40,
+                400,
+                400,
+            )],
+            hidden_or_protected: Default::default(),
+            focused: Some(1),
+            raised: Vec::new(),
+            closed: Vec::new(),
+            topology: isolated_topology(),
+            stale: Default::default(),
+            unavailable: Default::default(),
+            permission_lost: false,
+            fresh_snapshot: true,
+            written: Vec::new(),
+        }));
+        let rules = |value: Value| crate::tiling::TilingConfig::from_namespace(Some(&value));
+        let older = rules(json!({"inner": 0, "outer": 0}));
+        let newer = rules(json!({
+            "inner": 0,
+            "outer": 0,
+            "exclude": [{"bundleId": "com.grabit.app"}]
+        }));
+        let broken: Result<crate::tiling::TilingConfig, String> =
+            Err("tiling.toml has a mistake.".into());
+        let file = Arc::new(Mutex::new(older.clone()));
+        let reader = file.clone();
+        // The last good copy was never refreshed past the older rules.
+        let manager = Manager::with_config(
+            || Observation {
+                supported: true,
+                permission: true,
+                displays: isolated_displays(),
+                focused: Some("com.mitchellh.ghostty".into()),
+                conflict: None,
+            },
+            || Ok(desks::Config::legacy()),
+            Box::new(IsolatedFake(desktop.clone())),
+        )
+        .with_tiling(move || reader.lock().unwrap().clone())
+        .with_last_good_tiling(move || older.clone());
+        manager.update(|state| {
+            state.requested = true;
+            state.tiling_unread = true;
+            true
+        });
+        let mut config = crate::tiling::TilingConfig::default();
+        let read = || file.lock().unwrap().clone();
+
+        // Read the older rules, then the newer ones excluding Grab-it.
+        manager.tile(&mut config, read);
+        *file.lock().unwrap() = newer;
+        manager.tile(&mut config, read);
+
+        // The file breaks before anything refreshes its last good copy.
+        *file.lock().unwrap() = broken;
+        desktop.lock().unwrap().windows.push(observed_win(
+            2,
+            "com.grabit.app",
+            "Grab-it",
+            180,
+            120,
+            360,
+            260,
+        ));
+        desktop.lock().unwrap().written.clear();
+        manager.tile(&mut config, read);
+        let error = snapshot(&manager)["tilingError"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(error.contains("tiling.toml has a mistake."));
+        assert!(!error.contains("last good copy"));
+        assert_eq!(config.exclude.len(), 1);
+        assert!(manager.reread_tiling(&mut manager.state.lock().unwrap()));
+        assert_eq!(manager.state.lock().unwrap().tiling_config.exclude.len(), 1);
+        manager.tile(&mut config, read);
+        assert!(
+            desktop.lock().unwrap().written.iter().all(|m| m.id != 2),
+            "Grab-it never moves"
+        );
         assert_eq!(frame_in(&desktop, 2).x, 180);
     }
 
