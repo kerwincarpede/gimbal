@@ -10,6 +10,8 @@ import { textSizeStep } from "./app/textSize";
 import UpdateDialog from "./app/UpdateDialog";
 import { useTextSize } from "./app/useTextSize";
 import { useUpdates } from "./app/useUpdates";
+import WorkspacesPage from "./live-workspaces/WorkspacesPage";
+import { remember, remembered } from "./leader/storage";
 import LeaderPage, { type LeaderFocus } from "./leader/LeaderPage";
 import SaveBar from "./leader/SaveBar";
 import { LeadersContext, useLeaderStore } from "./leader/useLeaders";
@@ -23,7 +25,7 @@ import { WorkspacesContext, useWorkspaceStore } from "./workspace/useWorkspaces"
 import WorkspacePage from "./workspace/WorkspacePage";
 
 /** The toolbar's places, left to right; a view slides in from the side it sits on. */
-const ORDER: View[] = ["workspaces", "leaders", "focus"];
+const ORDER: View[] = ["live-workspaces", "workspaces", "leaders", "focus"];
 
 /** The main window: a toolbar, Benches, Leader Cuts or Focus, and Settings in a dialog. */
 function App() {
@@ -31,7 +33,7 @@ function App() {
   const workspaces = useWorkspaceStore();
   const landed = useLanded();
   const leaders = useLeaderStore();
-  const [view, setView] = useState<View>("workspaces");
+  const [view, setView] = useState<View>(() => ORDER.find((view) => view === remembered("nimble.view")) ?? "live-workspaces");
   const [from, setFrom] = useState(0);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   // Setup opens on a computer that has not finished or skipped it, even when
@@ -76,6 +78,7 @@ function App() {
   }, [host.platform, stepText]);
 
   const go = useCallback((next: View) => {
+    remember("nimble.view", next);
     setView((current) => {
       if (current !== next) setFrom(ORDER.indexOf(next) > ORDER.indexOf(current) ? 14 : -14);
       return next;
@@ -100,7 +103,7 @@ function App() {
               <Toolbar view={view} onView={go} onLeader={(leaderId) => showLeader({ leaderId })} onSettings={() => openSettings()} updates={updates} onUpdates={() => openSettings("updates")} landed={landed} />
               <main className="content">
                 <div key={view} className="view enter" style={{ "--from": `${from}px` } as CSSProperties}>
-                  {view === "workspaces" ? <WorkspacePage onShowLeader={showLeader} /> : view === "focus" ? <FocusPage /> : <LeaderPage key={focusCount} focus={focus} />}
+                  {view === "live-workspaces" ? <WorkspacesPage /> : view === "workspaces" ? <WorkspacePage onShowLeader={showLeader} /> : view === "focus" ? <FocusPage /> : <LeaderPage key={focusCount} focus={focus} />}
                 </div>
               </main>
               {setup && (

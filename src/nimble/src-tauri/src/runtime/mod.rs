@@ -43,6 +43,7 @@ const RETIRED_TRUST_FILE: &str = "trusted-commands.json";
 pub struct RuntimeState {
     app_config: PathBuf,
     app_data: PathBuf,
+    workspace_data: PathBuf,
     inner: Mutex<ConfigStore>,
     watch: Mutex<Option<watch::ConfigWatch>>,
 }
@@ -112,19 +113,29 @@ pub fn start_watch<R: Runtime>(app: &AppHandle<R>) {
 impl RuntimeState {
     /// Opens the configuration in the folder the user chose, or
     /// `~/.config/nimble` (the app's config folder when there is no home).
-    pub fn open(app_config: PathBuf, app_data: PathBuf) -> Self {
+    pub fn open(app_config: PathBuf, app_data: PathBuf, workspace_data: PathBuf) -> Self {
         let default = config::home_folder()
             .map_or_else(|| app_config.clone(), |home| config::default_folder(&home));
-        Self::open_in(app_config, app_data, &default)
+        Self::open_in(app_config, app_data, workspace_data, &default)
     }
 
     /// Opens the configuration in the folder the user chose, or `default`.
-    pub fn open_in(app_config: PathBuf, app_data: PathBuf, default: &Path) -> Self {
+    pub(crate) fn open_in(
+        app_config: PathBuf,
+        app_data: PathBuf,
+        workspace_data: PathBuf,
+        default: &Path,
+    ) -> Self {
         let folder = config::read_location(&app_config, default);
         // Commands no longer need trusting; drop the list earlier versions kept.
         let _ = std::fs::remove_file(app_data.join(RETIRED_TRUST_FILE));
+        let store = ConfigStore::new(folder).with_local(&workspace_data);
+        if let Err(error) = crate::manager::editor::initialise(&store, &workspace_data) {
+            eprintln!("Nimble could not initialise Workspaces: {error}");
+        }
         Self {
-            inner: Mutex::new(ConfigStore::new(folder)),
+            inner: Mutex::new(store),
+            workspace_data,
             watch: Mutex::new(None),
             app_config,
             app_data,
@@ -163,7 +174,19 @@ impl RuntimeState {
         &self.app_data
     }
 
-    fn lock(&self) -> MutexGuard<'_, ConfigStore> {
+    /// Local storage for Workspace migration, unfinished Workspace edits and
+    /// parked windows.
+    pub(crate) fn workspace_data(&self) -> &Path {
+        &self.workspace_data
+    }
+
+    /// The `desks` namespace as Nimble uses it, including the Workspaces an
+    /// earlier release implied until they are saved.
+    pub(crate) fn desks(&self, store: &ConfigStore, desks: Option<Value>) -> Option<Value> {
+        crate::manager::editor::with_implied(store, &self.workspace_data, desks)
+    }
+
+    pub(crate) fn lock(&self) -> MutexGuard<'_, ConfigStore> {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
 
@@ -174,8 +197,15 @@ impl RuntimeState {
 
     fn relocate(&self, to: &std::path::Path) -> Result<ConfigSnapshot, String> {
         let mut inner = self.lock();
+        let copied_tiling = std::fs::symlink_metadata(inner.file("tiling")).is_ok()
+            && std::fs::symlink_metadata(ConfigStore::new(to).file("tiling")).is_err();
         let moved = inner.relocate(to).map_err(|e| e.to_string())?;
         config::write_location(&self.app_config, to).map_err(|e| e.to_string())?;
+        crate::manager::editor::relocated(&inner, &moved, &self.workspace_data, copied_tiling);
+        // A folder an earlier release used gets its implied Workspaces written.
+        if let Err(error) = crate::manager::editor::seed(&moved, &self.workspace_data) {
+            eprintln!("Nimble could not save the earlier Workspaces: {error}");
+        }
         *inner = moved;
         inner.load().map_err(|e| e.to_string())
     }
@@ -765,13 +795,23 @@ mod tests {
         std::fs::write(&retired, "[]").unwrap();
         let home = tempfile::tempdir().unwrap();
         let default = config::default_folder(home.path());
-        let state = RuntimeState::open_in(config.path().into(), data.path().into(), &default);
+        let state = RuntimeState::open_in(
+            config.path().into(),
+            data.path().into(),
+            data.path().into(),
+            &default,
+        );
         assert!(!retired.exists());
         assert_eq!(state.store().folder(), default);
         assert_eq!(state.data_folder(), data.path());
         let elsewhere = tempfile::tempdir().unwrap();
         state.relocate(elsewhere.path()).unwrap();
-        let reopened = RuntimeState::open_in(config.path().into(), data.path().into(), &default);
+        let reopened = RuntimeState::open_in(
+            config.path().into(),
+            data.path().into(),
+            data.path().into(),
+            &default,
+        );
         assert_eq!(reopened.store().folder(), elsewhere.path());
     }
 }

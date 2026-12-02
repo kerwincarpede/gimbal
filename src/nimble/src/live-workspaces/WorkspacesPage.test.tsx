@@ -1,0 +1,257 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mockCommands } from "../test/mockCommands";
+import WorkspacesPage from "./WorkspacesPage";
+import type { NamedWorkspace, WorkspaceEdit, WorkspaceSnapshot } from "./api";
+
+const first: NamedWorkspace = {
+  name: "Code", color: null, display: "HISENSE", computerDisplay: null,
+  keys: [{ chord: "Alt+1", scope: "direct", command: "workspace-switch Code" }],
+  benches: [{ name: "Morning", landing: true, placements: 2 }], commands: ["Leader Cut Main › W › 1"],
+};
+const second: NamedWorkspace = {
+  name: "Mail", color: "#123456", display: "built-in", computerDisplay: "DELL", keys: [], benches: [], commands: [],
+};
+const builtin = { id: "built-in-uuid", name: "Built-in", primary: true, builtIn: true, workArea: { x: 0, y: 0, width: 100, height: 80 } };
+const initial: WorkspaceSnapshot = {
+  folder: "/test/nimble", revision: "r1", upgraded: false, upgradeError: null, problem: null, notice: null,
+  workspaces: [], status: { ownership: "disabled", permission: true, displays: [builtin] },
+};
+
+function backend(workspaces: NamedWorkspace[] = [], overrides: Partial<WorkspaceSnapshot> = {}) {
+  let value = { ...initial, workspaces, ...overrides };
+  let fail: string | null = null;
+  const edits = vi.fn((edit: WorkspaceEdit) => {
+    if (fail) throw fail;
+    const rows = [...value.workspaces];
+    const index = rows.findIndex((row) => row.name === edit.name);
+    switch (edit.kind) {
+      case "create":
+        rows.splice(edit.position, 0, { ...edit, computerDisplay: null, keys: [], benches: [], commands: [] });
+        break;
+      case "rename":
+        rows[index] = { ...rows[index], name: edit.target };
+        break;
+      case "remove":
+        rows.splice(index, 1);
+        break;
+      case "reorder":
+        rows.splice(edit.position, 0, rows.splice(index, 1)[0]);
+        break;
+      case "color":
+        rows[index] = { ...rows[index], color: edit.color };
+        break;
+      case "preferred":
+        rows[index] = { ...rows[index], display: edit.display };
+        break;
+      case "override":
+        rows[index] = { ...rows[index], computerDisplay: edit.display };
+        break;
+    }
+    value = { ...value, workspaces: rows, revision: "r2" };
+  });
+  const calls = mockCommands({ live_workspace_request: ({ request }) => {
+    switch (request.kind) {
+      case "load": return value;
+      case "status": return value.status;
+      case "edit":
+        edits(request.edit);
+        return value;
+      case "manage":
+        value = { ...value, status: { ...value.status, ownership: "manager", enabled: true, paused: request.action === "pause" } };
+        return value;
+    }
+  } });
+  return { calls, edits, reject: (error: string) => { fail = error; } };
+}
+
+const button = (name: string) => screen.getByRole("button", { name });
+const list = () => screen.getByRole("listbox", { name: "Workspaces" });
+
+describe("Workspaces", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("starts empty, can turn on management with zero Workspaces, and creates through a keyboard form", async () => {
+    const { calls, edits } = backend();
+    render(<WorkspacesPage />);
+    expect(await screen.findByText("No Workspaces yet")).toBeVisible();
+    expect(screen.getByText("With no Workspaces, each display tiles as one group.")).toBeVisible();
+    fireEvent.click(button("Turn on"));
+    expect(await screen.findByText("Managing windows", { exact: false })).toBeVisible();
+    fireEvent.click(button("Pause"));
+    expect(await screen.findByText("Paused", { exact: false })).toBeVisible();
+    fireEvent.click(button("Resume"));
+    await waitFor(() => expect(button("New Workspace")).toBeEnabled());
+    fireEvent.click(button("New Workspace"));
+    const dialog = screen.getByRole("dialog", { name: "New Workspace" });
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    expect(name).toHaveFocus();
+    expect(button("Create")).toBeDisabled();
+    fireEvent.change(name, { target: { value: "  Design  " } });
+    fireEvent.click(button("Blue"));
+    fireEvent.click(button("Auto"));
+    fireEvent.change(screen.getByLabelText("Preferred display"), { target: { value: "built-in" } });
+    fireEvent.submit(name.closest("form")!);
+    expect(await screen.findByRole("option", { name: /Design/ })).toBeVisible();
+    expect(edits).toHaveBeenCalledWith({ kind: "create", name: "Design", display: "built-in", color: null, position: 0 });
+    expect(calls).toContainEqual({ cmd: "live_workspace_request", payload: { request: { kind: "manage", action: "enable" } } });
+  });
+
+  it("uses one list Tab stop, opens with Enter and reorders by Alt+Arrow without reassigning keys", async () => {
+    const { edits } = backend([first, second]);
+    render(<WorkspacesPage />);
+    expect(await screen.findByRole("listbox")).toHaveAttribute("tabindex", "0");
+    expect(within(list()).getAllByRole("option").every((option) => !option.hasAttribute("tabindex"))).toBe(true);
+    fireEvent.keyDown(list(), { key: "ArrowDown" });
+    fireEvent.keyDown(list(), { key: "Enter" });
+    expect(button("Rename Mail")).toBeVisible();
+    expect(screen.getByText("#123456")).toBeVisible();
+    fireEvent.keyDown(list(), { key: "ArrowUp", altKey: true });
+    expect(await screen.findByText("Mail moved to position 1 of 2.")).toBeInTheDocument();
+    expect(edits).toHaveBeenCalledWith({ kind: "reorder", name: "Mail", position: 0 });
+    expect(within(list()).getAllByRole("option")[1]).toHaveTextContent("⌥1");
+  });
+
+  it("lists fallback and live state with words and lets you clear an override", async () => {
+    const { edits } = backend([first, second], { status: {
+      ...initial.status, ownership: "manager",
+      workspaces: [
+        { name: "Mail", displayId: builtin.id, active: true, focused: false, members: 2, parked: 0, fallback: true },
+      ],
+    } });
+    render(<WorkspacesPage />);
+    expect(await screen.findByRole("option", { name: /Code.*Waiting.*Built-in/ })).toBeVisible();
+    expect(screen.getByRole("option", { name: /Mail.*Active.*Built-in/ })).toBeVisible();
+    expect(screen.getByText("HISENSE is disconnected. This Workspace falls back to Built-in.")).toBeVisible();
+    fireEvent.click(screen.getByRole("option", { name: /Mail/ }));
+    expect(screen.getByLabelText("On this Mac")).toHaveValue("DELL");
+    fireEvent.click(button("Clear this display override"));
+    await waitFor(() => expect(screen.getByLabelText("On this Mac")).toHaveValue(""));
+    expect(edits).toHaveBeenCalledWith({ kind: "override", name: "Mail", display: null });
+    fireEvent.click(screen.getByRole("button", { name: /Displays/ }));
+    expect(screen.getByRole("table")).toBeVisible();
+    expect(screen.getByText("HISENSE is disconnected")).toBeVisible();
+  });
+
+  it("guards duplicate names and previews rename links before any save", async () => {
+    const { edits, calls } = backend([first, second]);
+    render(<WorkspacesPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Rename Code" }));
+    const name = screen.getByRole("textbox", { name: "Name" });
+    fireEvent.change(name, { target: { value: " mAIL " } });
+    expect(screen.getByRole("alert")).toHaveTextContent("Mail already uses that name");
+    expect(button("Continue")).toBeDisabled();
+    fireEvent.change(name, { target: { value: "Review" } });
+    fireEvent.click(button("Continue"));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Leader Cut Main › W › 1")).toBeVisible();
+    expect(within(dialog).getByText("Morning")).toBeVisible();
+    expect(edits).not.toHaveBeenCalled();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(button("Rename Code"));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Review" } });
+    fireEvent.click(button("Continue"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Rename" }));
+    expect(await screen.findByRole("button", { name: "Rename Review" })).toBeVisible();
+    expect(calls).toContainEqual({
+      cmd: "live_workspace_request",
+      payload: { request: { kind: "edit", folder: "/test/nimble", basedOn: "r1", edit: { kind: "rename", name: "Code", target: "Review" } } },
+    });
+  });
+
+  it("requires a destination, reports a stale removal, and returns to first run after the last removal", async () => {
+    const { edits, reject } = backend([first, second]);
+    render(<WorkspacesPage />);
+    const remove = async (name: string) => {
+      fireEvent.click(await screen.findByLabelText(`More actions for ${name}`));
+      fireEvent.click(button("Remove…"));
+    };
+    await remove("Code");
+    expect(screen.getByRole("combobox", { name: "Move its windows and Bench targets to" })).toHaveValue("Mail");
+    fireEvent.click(button("Remove Code"));
+    expect(await screen.findByText("Removed Code.")).toBeInTheDocument();
+    expect(edits).toHaveBeenCalledWith({ kind: "remove", name: "Code", target: "Mail" });
+    await remove("Mail");
+    expect(screen.getByText("Windows stay on their displays.", { exact: false })).toBeVisible();
+    reject("The configuration changed outside Nimble. Reload it before saving.");
+    fireEvent.click(button("Remove Mail"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("changed outside");
+    expect(button("Remove Mail")).toBeDisabled();
+    fireEvent.click(button("Reload"));
+    reject("");
+    await remove("Mail");
+    fireEvent.click(button("Remove Mail"));
+    expect(await screen.findByText("No Workspaces yet")).toBeVisible();
+    expect(edits).toHaveBeenLastCalledWith({ kind: "remove", name: "Mail", target: null });
+  });
+
+  it("folds the left panel into a remembered rail and puts focus on the replacement control", async () => {
+    backend([first]);
+    render(<WorkspacesPage />);
+    await screen.findByRole("listbox");
+    const separator = screen.getByRole("separator", { name: "Resize workspaces" });
+    fireEvent.keyDown(separator, { key: "ArrowRight" });
+    expect(localStorage.getItem("nimble.workspaces.listWidth")).toBe("316");
+    fireEvent.click(button("Hide workspaces"));
+    expect(button("Show workspaces")).toHaveFocus();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(localStorage.getItem("nimble.workspaces.listFolded")).toBe("true");
+    fireEvent.click(button("Show workspaces"));
+    expect(button("Hide workspaces")).toHaveFocus();
+  });
+
+  it("uses two steps at a narrow width and returns to the list on Escape", async () => {
+    const width = vi.spyOn(window, "innerWidth", "get").mockReturnValue(750);
+    try {
+      backend([first]);
+      render(<WorkspacesPage />);
+      expect(await screen.findByRole("listbox")).toBeVisible();
+      expect(screen.queryByRole("separator")).toBeNull();
+      fireEvent.keyDown(list(), { key: "Enter" });
+      expect(button("Workspaces")).toHaveFocus();
+      expect(screen.queryByRole("listbox")).toBeNull();
+      fireEvent.keyDown(button("Workspaces"), { key: "Escape" });
+      await waitFor(() => expect(list()).toHaveFocus());
+    } finally {
+      width.mockRestore();
+    }
+  });
+
+  it("shows a recovered configuration without letting edits overwrite it", async () => {
+    backend([first], { upgraded: true, problem: "tiling.toml has a mistake" });
+    render(<WorkspacesPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("tiling.toml has a mistake");
+    expect(button("New")).toBeDisabled();
+    expect(button("Rename Code")).toBeDisabled();
+    expect(screen.getByText(/previous built-in Workspaces/)).toBeVisible();
+  });
+
+  it("remembers that the upgrade notice was dismissed", async () => {
+    backend([first], { upgraded: true });
+    const { unmount } = render(<WorkspacesPage />);
+    expect(await screen.findByText(/previous built-in Workspaces were saved/)).toBeVisible();
+    fireEvent.click(button("Dismiss"));
+    expect(screen.queryByText(/previous built-in Workspaces/)).toBeNull();
+    expect(localStorage.getItem("nimble.workspaces.upgradeNoticeDismissed")).toBe("true");
+    unmount();
+    render(<WorkspacesPage />);
+    await screen.findByRole("listbox");
+    expect(screen.queryByText(/previous built-in Workspaces/)).toBeNull();
+  });
+
+  it("explains an unsaved upgrade until it can be saved, and an undone edit until dismissed", async () => {
+    backend([first], {
+      upgraded: true, upgradeError: "tiling.toml has a mistake on line 3.",
+      notice: "Nimble undid a Workspace edit that could not finish.",
+    });
+    render(<WorkspacesPage />);
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.map((alert) => alert.textContent).join(" ")).toMatch(/couldn’t save them to tiling.toml yet\. tiling.toml has a mistake on line 3\./);
+    expect(button("Try again")).toBeVisible();
+    expect(button("New")).toBeEnabled();
+    fireEvent.click(button("Dismiss"));
+    expect(screen.queryByText(/undid a Workspace edit/)).toBeNull();
+    expect(screen.getByText(/couldn’t save them/)).toBeVisible();
+  });
+});

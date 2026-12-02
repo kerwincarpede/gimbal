@@ -3,10 +3,15 @@
 pub(crate) mod desk_config;
 #[cfg(unix)]
 mod desks;
+pub(crate) mod editor;
 
 /// This computer's override naming the display each desk prefers, by desk
 /// name. Displays differ between computers, so they live in computers.toml.
 pub const DESK_DISPLAYS: &str = "deskDisplays";
+
+/// Why Workspace commands wait while an edit can be neither finished nor undone.
+#[cfg(unix)]
+const EDIT_PENDING: &str = "Nimble couldn't finish or undo a Workspace edit. Check that your Nimble folder can be written, then try again.";
 
 /// The JSON Schema of the `desks` namespace, the same on every system.
 pub fn desks_schema() -> schemars::Schema {
@@ -78,6 +83,7 @@ struct State {
     paused: bool,
     desks: desks::Desks,
     desk_error: Option<String>,
+    workspace_edit_pending: bool,
     isolation: Isolation,
     isolation_reason: Option<String>,
     isolation_visibility: Option<&'static str>,
@@ -114,7 +120,10 @@ impl State {
 
     /// Whether windows should be tiled this tick.
     fn tiling(&self) -> bool {
-        self.ownership() == "manager" && !self.paused && !self.isolation.needs_recovery()
+        self.ownership() == "manager"
+            && !self.paused
+            && !self.workspace_edit_pending
+            && !self.isolation.needs_recovery()
     }
 
     fn snapshot(&self) -> Value {
@@ -185,7 +194,7 @@ impl Manager {
     fn new(observe: impl Fn() -> Observation + Send + 'static) -> Self {
         Self::with_config(
             observe,
-            || Ok(desks::Config::default()),
+            || Ok(desks::Config::legacy()),
             Box::new(TestDesktop),
         )
     }
@@ -196,6 +205,14 @@ impl Manager {
         desktop: Box<dyn crate::tiling::Desktop>,
     ) -> Self {
         let observation = observe();
+        let mut desks = desks::Desks::default();
+        let desk_error = match read_desks() {
+            Ok(config) => {
+                desks.config = config;
+                None
+            }
+            Err(error) => Some(error),
+        };
         Self {
             state: Mutex::new(State {
                 observation,
@@ -203,8 +220,9 @@ impl Manager {
                 requested: false,
                 quitting: false,
                 paused: false,
-                desks: Default::default(),
-                desk_error: None,
+                desks,
+                desk_error,
+                workspace_edit_pending: false,
                 isolation: Isolation::default(),
                 isolation_reason: None,
                 isolation_visibility: Some("Waiting for a fresh Workspace visibility sample."),
@@ -243,12 +261,71 @@ impl Manager {
     fn bench_command(&self, command: &str, target: Option<&str>) -> Result<(), String> {
         (self.run_bench)(command, target)
     }
+    fn wake(&self) {
+        if let Some(tx) = self.events.get() {
+            let _ = tx.send(Event::Wake);
+        }
+    }
+
+    fn management(&self, enable: bool) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap();
+        if enable {
+            if state.workspace_edit_pending {
+                return Err(EDIT_PENDING.into());
+            }
+            if state.quitting {
+                return Err("quitting".into());
+            }
+            if !state.observation.supported {
+                return Err("unsupported".into());
+            }
+            if state.observation.conflict.is_some() {
+                return Err("conflict".into());
+            }
+            if !state.observation.permission {
+                return Err("permissionRequired".into());
+            }
+        }
+        if state.requested != enable || (!enable && state.paused) {
+            state.requested = enable;
+            state.paused &= enable;
+            if !enable {
+                self.check_after_pause(&mut state);
+            }
+            state.revision += 1;
+            self.changed.notify_all();
+        }
+        self.wake();
+        Ok(())
+    }
+
+    fn pause(&self, pause: bool) {
+        let mut state = self.state.lock().unwrap();
+        if state.paused != pause {
+            state.paused = pause;
+            if pause {
+                self.check_after_pause(&mut state);
+            }
+            state.revision += 1;
+            self.changed.notify_all();
+        }
+        self.wake();
+    }
+
+    fn check_after_pause(&self, state: &mut State) {
+        state.isolation.require_recovery();
+        let screens = crate::tiling::screens(&state.observation.displays);
+        Self::check_isolation(state, &mut self.tiler.lock().unwrap(), &screens);
+    }
+
     /// Restore journalled windows only while no other process owns placement.
     fn recover_isolation(
         state: &mut State,
         tiler: &mut Tiler,
         screens: &[Screen],
     ) -> Result<(), String> {
+        // Recovery finds windows by identity, so an unfinished Workspace edit
+        // never holds it back.
         let result = if !state.isolation.has_entries() {
             Ok(())
         } else if !state.observation.permission {
@@ -388,12 +465,20 @@ impl Manager {
             state.observed_topology = observed_topology;
             match config {
                 Ok(config) => {
-                    let changed_config = config != state.desks.config || state.desk_error.is_some();
+                    // Reading settles an unfinished Workspace edit first, so
+                    // a successful read means none is waiting.
+                    let changed_config = config != state.desks.config
+                        || state.desk_error.is_some()
+                        || state.workspace_edit_pending;
+                    state.workspace_edit_pending = false;
                     changed |= changed_config;
                     if changed_config {
                         state.isolation.reset_gate();
                     }
-                    state.desks.config = config;
+                    state.desks.replace_config(
+                        config,
+                        &crate::tiling::screens(&state.observation.displays),
+                    );
                     state.desk_error = None;
                 }
                 Err(error) => {
@@ -519,6 +604,9 @@ impl Manager {
         let mut state = self.state.lock().unwrap();
         if state.ownership() != "manager" {
             return Err(state.ownership().into());
+        }
+        if state.workspace_edit_pending {
+            return Err(EDIT_PENDING.into());
         }
         if bench && state.paused {
             return Err("Window management is paused.".into());
@@ -1069,6 +1157,7 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             let store = config_app.state::<crate::runtime::RuntimeState>().store();
             let value = store.peek_namespace("desks").map_err(|e| e.to_string())?;
             let runtime = config_app.state::<crate::runtime::RuntimeState>();
+            let value = runtime.desks(&store, value);
             let displays = runtime.own_setting(DESK_DISPLAYS);
             Ok(desks::Config::parse(value.as_ref())?.with_displays(displays.as_ref()))
         };
@@ -1083,12 +1172,25 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
         #[cfg(target_os = "macos")]
         {
             use tauri::Manager as _;
-            let path = app
-                .path()
-                .app_local_data_dir()
-                .map(|folder| folder.join("desk-recovery.json"))
-                .map_err(|error| error.to_string());
-            manager.state.lock().unwrap().isolation = Isolation::open(path);
+            let runtime = app.state::<crate::runtime::RuntimeState>();
+            let path = runtime.workspace_data().join("desk-recovery.json");
+            let mut state = manager.state.lock().unwrap();
+            state.workspace_edit_pending = runtime.store().has_workspace_edit();
+            state.isolation = Isolation::open(Ok(path));
+        }
+        {
+            use tauri::Manager as _;
+            let mut state = manager.state.lock().unwrap();
+            if state.desk_error.is_some() {
+                let runtime = app.state::<crate::runtime::RuntimeState>();
+                let store = runtime.store();
+                if let Ok(value) = store.read_namespace("desks")
+                    && let Ok(config) = desks::Config::parse(runtime.desks(&store, value).as_ref())
+                {
+                    let displays = runtime.own_setting(DESK_DISPLAYS);
+                    state.desks.config = config.with_displays(displays.as_ref());
+                }
+            }
         }
         let manager = {
             let early_recipes = EARLY_RECIPES.lock().unwrap();
@@ -2953,7 +3055,7 @@ mod tests {
             move || {
                 Ok(desks::Config {
                     mode: *mode.lock().unwrap(),
-                    ..desks::Config::default()
+                    ..desks::Config::legacy()
                 })
             },
             Box::new(IsolatedFake(desktop)),
@@ -3820,5 +3922,264 @@ mod tests {
         manager.desk_command("desk-next", None, false).unwrap();
         assert!(matches!(events.try_recv(), Ok(Event::Wake)));
         assert_eq!(manager.hook_focus().focused().unwrap().desk, "Code");
+    }
+
+    /// A manager whose Workspaces come from a real configuration folder, as
+    /// the app's are, with its parked-window journal in the local folder.
+    struct EditorSetup {
+        _dirs: [tempfile::TempDir; 4],
+        runtime: Arc<crate::runtime::RuntimeState>,
+        manager: Manager,
+        desktop: Arc<Mutex<IsolatedDesktopState>>,
+        journal: std::path::PathBuf,
+    }
+
+    impl EditorSetup {
+        fn new(tiling: &str, windows: Vec<crate::tiling::Observed>) -> Self {
+            let dirs = [(); 4].map(|()| tempfile::tempdir().unwrap());
+            let [config, app_config, app_data, local] = &dirs;
+            std::fs::write(config.path().join("tiling.toml"), tiling).unwrap();
+            let runtime = Arc::new(crate::runtime::RuntimeState::open_in(
+                app_config.path().into(),
+                app_data.path().into(),
+                local.path().into(),
+                config.path(),
+            ));
+            let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
+                focused: windows.first().map(|window| window.id),
+                windows,
+                hidden_or_protected: Default::default(),
+                raised: Vec::new(),
+                closed: Vec::new(),
+                topology: isolated_topology(),
+                stale: Default::default(),
+                unavailable: Default::default(),
+                permission_lost: false,
+                fresh_snapshot: true,
+                written: Vec::new(),
+            }));
+            let reader = runtime.clone();
+            let manager = Manager::with_config(
+                || Observation {
+                    displays: isolated_displays(),
+                    ..observation()
+                },
+                move || {
+                    let store = reader.store();
+                    let value = store.peek_namespace("desks").map_err(|e| e.to_string())?;
+                    desks::Config::parse(reader.desks(&store, value).as_ref())
+                },
+                Box::new(IsolatedFake(desktop.clone())),
+            );
+            let journal = local.path().join("desk-recovery.json");
+            manager.update(|state| {
+                state.requested = true;
+                state.isolation = Isolation::open(Ok(journal.clone()));
+                true
+            });
+            manager.refresh();
+            Self {
+                _dirs: dirs,
+                runtime,
+                manager,
+                desktop,
+                journal,
+            }
+        }
+
+        fn edit(&self, edit: editor::Edit) -> Result<String, String> {
+            let store = self.runtime.store();
+            editor::commit(
+                Some(&self.manager),
+                &self.runtime,
+                &store.folder().display().to_string(),
+                &store.current_revision().unwrap(),
+                &edit,
+            )
+        }
+
+        fn tiling(&self) -> String {
+            std::fs::read_to_string(self.runtime.store().file("tiling")).unwrap()
+        }
+
+        fn names(&self) -> Vec<String> {
+            let state = self.manager.state.lock().unwrap();
+            state
+                .desks
+                .config
+                .named
+                .iter()
+                .map(|desk| desk.name.clone())
+                .collect()
+        }
+
+        fn parked(&self, id: crate::tiling::WindowId) -> bool {
+            frame_in(&self.desktop, id).x >= 999
+        }
+    }
+
+    const ISOLATED_TILING: &str = "version = 1\n[workspaces]\nmode = \"isolated\"\nnamed = [{ name = 'Code', display = 'HISENSE' }, { name = 'Chat', display = 'HISENSE' }]\n";
+
+    fn two_windows() -> Vec<crate::tiling::Observed> {
+        vec![
+            observed_win(1, "com.mitchellh.ghostty", "Ghostty", 10, 40, 300, 300),
+            observed_win(2, "com.apple.Safari", "Safari", 400, 40, 300, 300),
+        ]
+    }
+
+    #[test]
+    fn workspace_edits_remap_live_state_and_recover_parked_windows_before_removal() {
+        let setup = EditorSetup::new(ISOLATED_TILING, two_windows());
+        let mut config = crate::tiling::TilingConfig::default();
+        setup.manager.tile(&mut config, || Ok(Default::default()));
+        setup
+            .manager
+            .desk_command("desk-switch", Some("Chat"), false)
+            .unwrap();
+        assert!(setup.parked(1) && setup.parked(2));
+
+        // A rename carries the parked windows, membership and selection.
+        setup
+            .edit(editor::Edit::Rename {
+                name: "Code".into(),
+                target: "Review".into(),
+            })
+            .unwrap();
+        assert!(
+            setup.tiling().contains("name = \"Review\""),
+            "{}",
+            setup.tiling()
+        );
+        assert_eq!(setup.names(), ["Review", "Chat"]);
+        {
+            let state = setup.manager.state.lock().unwrap();
+            assert_eq!(state.isolation.count_for("Review"), 2);
+            assert_eq!(state.isolation.count_for("Code"), 0);
+            let screens = crate::tiling::screens(&isolated_displays());
+            assert_eq!(state.desks.view(&screens).members[&1], "Review");
+        }
+        assert!(
+            std::fs::read_to_string(&setup.journal)
+                .unwrap()
+                .contains("\"Review\"")
+        );
+
+        // Recovery that cannot run stops the removal before anything is written.
+        let before = setup.tiling();
+        setup.manager.update(|state| {
+            state.observation.permission = false;
+            true
+        });
+        let remove = || editor::Edit::Remove {
+            name: "Review".into(),
+            target: Some("Chat".into()),
+        };
+        assert!(setup.edit(remove()).unwrap_err().contains("Accessibility"));
+        assert_eq!(setup.tiling(), before);
+        assert!(setup.parked(1) && setup.parked(2));
+
+        setup.manager.update(|state| {
+            state.observation.permission = true;
+            true
+        });
+        setup.edit(remove()).unwrap();
+        assert!(
+            !setup.parked(1) && !setup.parked(2),
+            "windows came back first"
+        );
+        assert!(!setup.tiling().contains("Review"));
+        assert_eq!(setup.names(), ["Chat"]);
+        let state = setup.manager.state.lock().unwrap();
+        let screens = crate::tiling::screens(&isolated_displays());
+        assert_eq!(state.desks.view(&screens).members[&1], "Chat");
+        assert!(!state.isolation.has_entries());
+    }
+
+    #[test]
+    fn a_pending_workspace_edit_never_blocks_bringing_windows_back() {
+        let setup = EditorSetup::new(ISOLATED_TILING, two_windows());
+        let mut config = crate::tiling::TilingConfig::default();
+        setup.manager.tile(&mut config, || Ok(Default::default()));
+        setup
+            .manager
+            .desk_command("desk-switch", Some("Chat"), false)
+            .unwrap();
+        assert!(setup.parked(1) && setup.parked(2));
+        let before = setup.tiling();
+
+        // tiling.toml is written, the journal fails, and so does undoing.
+        crate::runtime::config::fail_durable_writes(Some((2, usize::MAX)));
+        assert!(
+            setup
+                .edit(editor::Edit::Rename {
+                    name: "Code".into(),
+                    target: "Review".into(),
+                })
+                .is_err()
+        );
+        {
+            let state = setup.manager.state.lock().unwrap();
+            assert!(state.workspace_edit_pending);
+            assert!(!state.tiling());
+        }
+        assert!(
+            setup
+                .manager
+                .desk_command("desk-switch", Some("Chat"), false)
+                .unwrap_err()
+                .contains("couldn't finish or undo")
+        );
+
+        // Bring all windows back restores them by identity.
+        setup.manager.recover(true).unwrap();
+        assert!(!setup.parked(1) && !setup.parked(2));
+
+        // Once files can be written, the next read undoes the edit.
+        crate::runtime::config::fail_durable_writes(None);
+        setup.manager.refresh();
+        assert!(!setup.manager.state.lock().unwrap().workspace_edit_pending);
+        assert_eq!(setup.tiling(), before);
+        assert!(!setup.runtime.store().has_workspace_edit());
+    }
+
+    #[test]
+    fn management_tiles_each_display_as_one_group_without_workspaces() {
+        let setup = EditorSetup::new(
+            "version = 1\n[workspaces]\nnamed = [{ name = 'Solo' }]\n",
+            two_windows(),
+        );
+        let mut config = crate::tiling::TilingConfig::default();
+        setup.manager.tile(&mut config, || Ok(Default::default()));
+        assert_eq!(snapshot(&setup.manager)["tiledWindows"], 2);
+
+        setup
+            .edit(editor::Edit::Remove {
+                name: "Solo".into(),
+                target: None,
+            })
+            .unwrap();
+        assert!(setup.names().is_empty());
+        assert!(setup.tiling().contains("named = []"));
+        setup.desktop.lock().unwrap().written.clear();
+        setup.manager.refresh();
+        setup.manager.tile(&mut config, || Ok(Default::default()));
+        let status = snapshot(&setup.manager);
+        assert_eq!(status["ownership"], "manager");
+        assert_eq!(status["tiledWindows"], 2);
+        assert_eq!(status["tilingError"], Value::Null);
+        assert_eq!(status["workspaces"], json!([]));
+        let left = frame_in(&setup.desktop, 1);
+        let right = frame_in(&setup.desktop, 2);
+        assert!(
+            left.x + left.width <= right.x,
+            "both share HISENSE side by side"
+        );
+        assert!(right.x + right.width <= 1000);
+
+        // Starting with none behaves the same.
+        let empty = EditorSetup::new("version = 1\n[workspaces]\nnamed = []\n", two_windows());
+        empty.manager.tile(&mut config, || Ok(Default::default()));
+        assert_eq!(snapshot(&empty.manager)["tiledWindows"], 2);
+        assert_eq!(snapshot(&empty.manager)["workspaces"], json!([]));
     }
 }

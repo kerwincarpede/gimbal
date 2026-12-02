@@ -25,7 +25,7 @@ impl Named {
     /// The display this desk prefers: by ID, exact name or `built-in`, else
     /// the one display whose name contains the configured part, else the
     /// primary display.
-    fn screen<'a>(&self, screens: &'a [Screen]) -> Option<&'a Screen> {
+    fn preferred_screen<'a>(&self, screens: &'a [Screen]) -> Option<&'a Screen> {
         screens
             .iter()
             .find(|s| {
@@ -34,6 +34,10 @@ impl Named {
                     || (self.display == "built-in" && s.built_in)
             })
             .or_else(|| named_display(&self.display, screens, |s| &s.name))
+    }
+
+    fn screen<'a>(&self, screens: &'a [Screen]) -> Option<&'a Screen> {
+        self.preferred_screen(screens)
             .or_else(|| screens.iter().find(|s| s.primary))
             .or_else(|| screens.first())
     }
@@ -131,10 +135,14 @@ impl Desks {
         }
         self.current = name.into();
         if let Some(screen) = self.config.named[index].screen(screens) {
-            let history = self.active.entry(screen.id.clone()).or_default();
-            history.retain(|n| n != name && self.config.index(n).is_some());
-            history.push(name.into());
+            self.select_on(&screen.id, name);
         }
+    }
+
+    fn select_on(&mut self, screen: &str, name: &str) {
+        let history = self.active.entry(screen.to_owned()).or_default();
+        history.retain(|n| n != name && self.config.index(n).is_some());
+        history.push(name.into());
     }
 
     pub fn prune(&mut self, live: Option<BTreeSet<WindowId>>) {
@@ -165,6 +173,10 @@ impl Desks {
         }
         self.members
             .retain(|_, name| self.config.index(name).is_some());
+        if self.config.named.is_empty() {
+            self.observed_focus = focused;
+            return;
+        }
         for w in windows {
             if self.config.overlay(w) {
                 self.members.remove(&w.id);
@@ -230,6 +242,45 @@ impl Desks {
         }
     }
 
+    /// Carries membership and focus history through a rename or removal.
+    pub fn retarget(&mut self, old: &str, target: Option<&str>, removing: bool) {
+        self.members.retain(|id, name| {
+            if name != old {
+                return true;
+            }
+            let Some(target) = target else {
+                self.pending.remove(id);
+                return false;
+            };
+            *name = target.into();
+            if removing {
+                self.pending.insert(*id, 0);
+            }
+            true
+        });
+        for name in [&mut self.current, &mut self.previous] {
+            if name == old {
+                *name = target.unwrap_or_default().into();
+            }
+        }
+        for history in self.active.values_mut() {
+            for name in history.iter_mut().filter(|name| *name == old) {
+                *name = target.unwrap_or_default().into();
+            }
+            let mut seen = BTreeSet::new();
+            history.reverse();
+            history.retain(|name| !name.is_empty() && seen.insert(name.clone()));
+            history.reverse();
+        }
+        if let Some(history) = self.last.remove(old)
+            && let Some(target) = target
+        {
+            let destination = self.last.entry(target.into()).or_default();
+            destination.extend(history);
+            destination.truncate(HISTORY);
+        }
+    }
+
     /// A surviving display keeps its current desk when another is unplugged.
     /// A display that never recorded a selection keeps the desk it showed
     /// before, so desks falling back onto it do not take its place.
@@ -263,6 +314,28 @@ impl Desks {
         }
     }
 
+    /// Rehomes members when an edit changes their resolved display.
+    pub fn replace_config(&mut self, config: Config, screens: &[Screen]) {
+        if self.config == config {
+            return;
+        }
+        for (id, name) in &self.members {
+            let display = |config: &Config| {
+                config
+                    .named
+                    .iter()
+                    .find(|desk| &desk.name == name)
+                    .and_then(|desk| desk.screen(screens))
+                    .map(|screen| &screen.id)
+            };
+            if display(&config) != display(&self.config) {
+                self.pending.insert(*id, 0);
+            }
+        }
+        self.members.retain(|_, name| config.index(name).is_some());
+        self.config = config;
+    }
+
     pub fn snapshot(&self, screens: &[Screen]) -> Value {
         self.config
             .named
@@ -276,6 +349,36 @@ impl Desks {
                 "lastFocusedWindow":self.last.get(&d.name).and_then(|h| h.first())})
             })
             .collect()
+    }
+
+    /// Adds editor-only detail without changing the CLI subscription's revisions.
+    pub fn describe(&self, row: &mut Value, screens: &[Screen]) {
+        let Some(name) = row["name"].as_str() else {
+            return;
+        };
+        if let Some(desk) = self.config.named.iter().find(|desk| desk.name == name) {
+            let members = self
+                .members
+                .values()
+                .filter(|member| *member == name)
+                .count();
+            row["fallback"] = json!(
+                !desk.display.is_empty()
+                    && desk.preferred_screen(screens).is_none()
+                    && !screens.is_empty()
+            );
+            row["members"] = json!(members);
+        }
+    }
+
+    /// Records implicit choices so a reorder cannot switch a display.
+    pub fn remember_selection(&mut self, screens: &[Screen]) {
+        self.current = self.current().to_owned();
+        for screen in screens {
+            if let Some(name) = self.active_on(&screen.id, screens).map(str::to_owned) {
+                self.select_on(&screen.id, &name);
+            }
+        }
     }
 
     /// Runs a desk command. Returns `Ok(None)` when stepping with `--no-wrap`
@@ -532,7 +635,10 @@ mod tests {
             window(3, "OpenWhispr", 80),
         ];
         let screens = screens();
-        let mut desks = Desks::default();
+        let mut desks = Desks {
+            config: Config::legacy(),
+            ..Desks::default()
+        };
         desks.observe(&windows, Some(2), &screens);
         let sent = desks
             .switch(
@@ -585,7 +691,10 @@ mod tests {
     fn unplug_keeps_the_surviving_active_desk_and_recovers_visible_frames() {
         let screens = screens();
         let windows = [window(1, "Editor", 23), window(2, "Editor", 1090)];
-        let mut desks = Desks::default();
+        let mut desks = Desks {
+            config: Config::legacy(),
+            ..Desks::default()
+        };
         desks.observe(&windows, Some(2), &screens);
         desks
             .switch("desk-switch", Some("3"), false, &windows, None, &screens)
@@ -616,7 +725,10 @@ mod tests {
         let screens = screens();
         let editor = window(1, "Editor", 23);
         let mut chat = window(2, "Editor", 1090);
-        let mut desks = Desks::default();
+        let mut desks = Desks {
+            config: Config::legacy(),
+            ..Desks::default()
+        };
         desks.observe(&[editor.clone(), chat.clone()], Some(2), &screens);
         assert!(
             desks
@@ -681,7 +793,10 @@ mod tests {
             window(3, "Editor", 1100),
         ];
         let screens = screens();
-        let mut desks = Desks::default();
+        let mut desks = Desks {
+            config: Config::legacy(),
+            ..Desks::default()
+        };
         desks.observe(&windows, Some(2), &screens);
         desks.observe(&windows, Some(1), &screens);
         let sent = desks
@@ -717,7 +832,10 @@ mod tests {
             window(4, "C", 1100),
         ];
         let screens = screens();
-        let mut desks = Desks::default();
+        let mut desks = Desks {
+            config: Config::legacy(),
+            ..Desks::default()
+        };
         desks.observe(&windows, Some(3), &screens);
         desks.observe(&windows, Some(2), &screens);
         desks.assign(4, "1");
@@ -812,6 +930,36 @@ mod tests {
     }
 
     #[test]
+    fn editing_the_order_or_name_keeps_members_and_selection_on_the_same_screen() {
+        let config = Config::parse(Some(&json!({"named":[
+            {"name":"Code", "display":"ext"},
+            {"name":"Chat", "display":"ext"},
+            {"name":"Mail", "display":"int"}
+        ]})))
+        .unwrap();
+        let mut desks = Desks {
+            config,
+            ..Desks::default()
+        };
+        let screens = screens();
+        desks.assign(54, "Code");
+        desks.remember("Code", 54);
+        desks.remember_selection(&screens);
+        desks.config.named.swap(0, 1);
+        assert_eq!(desks.view(&screens).selected["ext"], "Code");
+        desks.retarget("Code", Some("Review"), false);
+        desks.config.named[1].name = "Review".into();
+        assert_eq!(desks.focus().0, "Review");
+        assert_eq!(desks.view(&screens).members[&54], "Review");
+        assert_eq!(desks.view(&screens).selected["ext"], "Review");
+        assert_eq!(desks.last["Review"], [54]);
+        desks.retarget("Review", Some("Mail"), true);
+        desks.config.named.remove(1);
+        assert_eq!(desks.view(&screens).members[&54], "Mail");
+        assert!(desks.pending.contains_key(&54));
+    }
+
+    #[test]
     fn ordered_named_desks_wrap_and_invalid_settings_are_reported() {
         let mut desks = Desks {config: Config::parse(Some(&json!({"named":[{"name":"Edit","display":"ext"},{"name":"Chat","display":"int"}],"overlay":""}))).unwrap(),..Default::default()};
         for (command, name) in [
@@ -849,12 +997,12 @@ mod tests {
                 .is_err()
         );
         for invalid in [
-            json!({"named":[]}),
             json!({"named":[{"name":" " }]}),
             json!({"named":[{"name":"Edit"},{"name":"Edit"}]}),
         ] {
             assert!(Config::parse(Some(&invalid)).is_err());
         }
+        assert!(Config::parse(Some(&json!({"named":[{"name":"Edit"},{"name":"edit"}]}))).is_ok());
     }
 
     #[test]

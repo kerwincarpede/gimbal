@@ -134,11 +134,12 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
         }
         WorkspaceRequest::DeskNames => {
             let names = blocking(move || {
-                let store = app.state::<RuntimeState>().store();
+                let runtime = app.state::<RuntimeState>();
+                let store = runtime.store();
                 let value = store
-                    .peek_namespace("desks")
+                    .read_namespace("desks")
                     .map_err(|error| error.to_string())?;
-                crate::manager::desk_names(value.as_ref())
+                crate::manager::desk_names(runtime.desks(&store, value).as_ref())
             })
             .await?;
             Ok(json!(names))
@@ -812,6 +813,12 @@ pub fn namespace_schema() -> schemars::Schema {
 /// Whether `value` is a readable `workspace` namespace, for Edit as code.
 pub fn check_namespace(value: &serde_json::Value) -> Result<(), String> {
     profiles::check_namespace(value)
+}
+
+/// The display inspection shared by Bench pickers and the Workspace editor.
+#[cfg(not(unix))]
+pub(crate) fn inspect_displays(app: &AppHandle) -> Value {
+    json!(layout::inspect(app))
 }
 
 #[cfg(unix)]

@@ -963,6 +963,31 @@ impl Tiler {
             .collect()
     }
 
+    /// Keeps a Workspace's existing tree, window frames and ordering through a rename.
+    #[cfg(unix)]
+    pub(crate) fn rename_desk(&mut self, old: &str, new: &str) {
+        if old == new {
+            return;
+        }
+        let engine = &mut self.engine;
+        if let Some(tree) = engine.trees.remove(old) {
+            engine.trees.insert(new.into(), tree);
+        }
+        if let Some(area) = engine.areas.remove(old) {
+            engine.areas.insert(new.into(), area);
+        }
+        if let Some(window) = engine.fullscreen.remove(old) {
+            engine.fullscreen.insert(new.into(), window);
+        }
+        for tracked in engine.windows.values_mut() {
+            for field in [&mut tracked.tree, &mut tracked.member] {
+                if field.as_deref() == Some(old) {
+                    *field = Some(new.into());
+                }
+            }
+        }
+    }
+
     /// Gives the engine the desks to tile. Desk changes the engine made and
     /// the manager has not taken yet stay in force.
     #[cfg(unix)]

@@ -219,6 +219,17 @@ fn parse(name: &str, bytes: &[u8]) -> Result<BTreeMap<String, Value>, ConfigErro
     split(name, root)
 }
 
+fn parse_workspace_config(
+    name: &str,
+    bytes: &[u8],
+) -> Result<BTreeMap<String, Value>, ConfigError> {
+    let namespaces = parse(name, bytes)?;
+    if let Some(desks) = namespaces.get("desks") {
+        crate::manager::check_desks(desks).map_err(ConfigError::Invalid)?;
+    }
+    Ok(namespaces)
+}
+
 fn held(name: &str) -> &'static [&'static str] {
     FILES
         .iter()
@@ -400,8 +411,8 @@ fn merge_item(item: &mut Item, value: &toml::Value, depth: usize) {
             merge_tables(tables, values, depth + 1);
         }
         (Item::Value(old), value)
-            if matches!(value, toml::Value::Table(_))
-                && (old.is_inline_table() || old.is_integer()) =>
+            if (value.is_table() && (old.is_inline_table() || old.is_integer()))
+                || (value.is_array() && old.is_array()) =>
         {
             // Keep an assignment on the same line when editing an inline
             // table or expanding a shared numeric gap into separate values.
@@ -429,6 +440,12 @@ fn merge_value(old: &mut toml_edit::Value, value: &toml::Value) {
             } else {
                 table.insert(key, new_value(field));
             }
+        }
+    } else if let (Some(array), toml::Value::Array(values)) = (old.as_array_mut(), value)
+        && array.len() == values.len()
+    {
+        for (entry, value) in array.iter_mut().zip(values) {
+            merge_value(entry, value);
         }
     } else if plain_value(old).as_ref() != Some(value) {
         let mut replacement = new_value(value);
@@ -906,6 +923,9 @@ pub fn default_folder(home: &Path) -> PathBuf {
 #[derive(Debug, Clone)]
 pub struct ConfigStore {
     folder: PathBuf,
+    /// This computer's own data folder, which holds an unfinished Workspace
+    /// edit. `None` keeps no such record.
+    local: Option<PathBuf>,
 }
 
 /// One file as loaded: its namespaces and why its last good copy was used.
@@ -916,7 +936,15 @@ impl ConfigStore {
     pub fn new(folder: impl Into<PathBuf>) -> Self {
         Self {
             folder: folder.into(),
+            local: None,
         }
+    }
+
+    /// The same store, settling any unfinished Workspace edit recorded in
+    /// `local`, this computer's own data folder, before it reads or saves.
+    pub(crate) fn with_local(mut self, local: impl Into<PathBuf>) -> Self {
+        self.local = Some(local.into());
+        self
     }
 
     /// The folder holding the configuration.
@@ -1015,7 +1043,7 @@ impl ConfigStore {
         let bytes = self.read(name);
         let parsed = match &bytes {
             Ok(None) => return Ok((BTreeMap::new(), None)),
-            Ok(Some(bytes)) => parse(name, bytes),
+            Ok(Some(bytes)) => parse_workspace_config(name, bytes),
             Err(error) => Err(error.clone()),
         };
         match parsed {
@@ -1028,7 +1056,8 @@ impl ConfigStore {
             Err(ConfigError::NewerVersion(v)) => Err(ConfigError::NewerVersion(v)),
             Err(error) => {
                 let backup = fs::read(self.last_good(name)).map_err(|_| error.clone())?;
-                let namespaces = parse(name, &backup).map_err(|_| error.clone())?;
+                let namespaces =
+                    parse_workspace_config(name, &backup).map_err(|_| error.clone())?;
                 let message = match bytes {
                     Ok(Some(bytes)) => problem(name, &bytes),
                     _ => format!("{} could not be read. {error}", file_name(name)),
@@ -1042,6 +1071,7 @@ impl ConfigStore {
     /// copy, which is reported; a missing file holds nothing.
     pub fn load(&self) -> Result<ConfigSnapshot, ConfigError> {
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let revision = self.current_revision()?;
         let mut document = ConfigDocument::default();
         let mut recovered = Vec::new();
@@ -1062,10 +1092,32 @@ impl ConfigStore {
         })
     }
 
+    /// Why a file holding one of `namespaces` opened from its last good copy
+    /// or cannot be chosen, for a feature that saves only to those files.
+    pub(crate) fn problem_with(&self, namespaces: &[&str]) -> Result<Option<String>, ConfigError> {
+        let _guard = write_guard();
+        self.check_workspace_edit()?;
+        let mut files = Vec::new();
+        let mut problems = Vec::new();
+        for namespace in namespaces {
+            match self.namespace_file(namespace) {
+                Ok(file) if !files.contains(&file) => files.push(file),
+                Ok(_) => {}
+                Err(error @ ConfigError::BenchFileConflict) => problems.push(error.to_string()),
+                Err(error) => return Err(error),
+            }
+        }
+        for file in files {
+            problems.extend(self.load_file(file, false)?.1);
+        }
+        Ok((!problems.is_empty()).then(|| problems.join(" ")))
+    }
+
     /// Reads every file without refreshing the last good copies, for callers
     /// that poll often. A missing file holds nothing.
     pub fn peek(&self) -> Result<ConfigDocument, ConfigError> {
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let mut document = ConfigDocument::default();
         for (name, _) in Self::active_files(self.benches_if_unambiguous()?) {
             if let Some(bytes) = self.read(name)? {
@@ -1079,6 +1131,8 @@ impl ConfigStore {
     /// last good copy, for callers that poll often: a broken file elsewhere
     /// never stops it. A missing file or namespace is `None`.
     pub fn peek_namespace(&self, namespace: &str) -> Result<Option<Value>, ConfigError> {
+        let _guard = write_guard();
+        self.check_workspace_edit()?;
         let file = self.namespace_file(namespace)?;
         Ok(match self.read(file)? {
             None => None,
@@ -1090,6 +1144,8 @@ impl ConfigStore {
     /// last good copy when it is broken, without writing anything. A missing
     /// file or namespace is `None`.
     pub fn read_namespace(&self, namespace: &str) -> Result<Option<Value>, ConfigError> {
+        let _guard = write_guard();
+        self.check_workspace_edit()?;
         let file = self.namespace_file(namespace)?;
         Ok(self.load_file(file, false)?.0.remove(namespace))
     }
@@ -1105,6 +1161,7 @@ impl ConfigStore {
     ) -> Result<String, ConfigError> {
         check_namespace(namespace)?;
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let file = self.namespace_file(namespace)?;
         let mut namespaces = self.writable(file)?;
         let mut value = namespaces.remove(namespace);
@@ -1165,6 +1222,7 @@ impl ConfigStore {
             check_namespace(name)?;
         }
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let on_disk = self.current_revision()?;
         for (name, _) in FILES {
             if revision_part(&on_disk, name) != revision_part(based_on, name) {
@@ -1216,6 +1274,7 @@ impl ConfigStore {
     ) -> Result<String, ConfigError> {
         check_namespace(name)?;
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let file = self.namespace_file(name)?;
         let related = if bench_file(file) {
             &[BENCHES, LEGACY_BENCHES][..]
@@ -1253,6 +1312,7 @@ impl ConfigStore {
     /// Backs up every configuration file in one zip. A Bench filename conflict blocks export.
     pub fn export(&self, path: &Path) -> Result<(), ConfigError> {
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let mut buffer = std::io::Cursor::new(Vec::new());
         {
             let mut archive = zip::ZipWriter::new(&mut buffer);
@@ -1316,6 +1376,7 @@ impl ConfigStore {
             parse(name, bytes)?;
         }
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let on_disk = self.current_revision()?;
         for (name, _) in FILES {
             if revision_part(&on_disk, name) != revision_part(based_on, name) {
@@ -1393,6 +1454,8 @@ impl ConfigStore {
     /// editing as code. A missing file reads as the text a new one starts with.
     pub fn read_text(&self, name: &str) -> Result<(String, String), ConfigError> {
         check_file(name)?;
+        let _guard = write_guard();
+        self.check_workspace_edit()?;
         match self.read(name)? {
             Some(bytes) => {
                 let rev = revision(Some(bytes.as_slice()));
@@ -1420,6 +1483,7 @@ impl ConfigStore {
             return Ok(Err(errors));
         }
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let on_disk = self.file_revision(name)?;
         if on_disk != based_on {
             return Err(ConfigError::Conflict { on_disk });
@@ -1454,6 +1518,7 @@ impl ConfigStore {
     /// must be renamed by its owner so the source and link agree.
     pub fn rename_bench_file(&self, based_on: &str) -> Result<(), ConfigError> {
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let on_disk = self.current_revision()?;
         if revision_part(&on_disk, LEGACY_BENCHES) != revision_part(based_on, LEGACY_BENCHES)
             || revision_part(&on_disk, BENCHES) != revision_part(based_on, BENCHES)
@@ -1492,8 +1557,12 @@ impl ConfigStore {
     /// Moves to `to`. Files `to` already holds are used as they are; only
     /// the missing ones are copied there.
     pub fn relocate(&self, to: &Path) -> Result<ConfigStore, ConfigError> {
-        let target = ConfigStore::new(to);
+        let target = ConfigStore {
+            folder: to.to_path_buf(),
+            local: self.local.clone(),
+        };
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let from = Self::active_files(Some(self.bench_file()?));
         let target_benches = target.bench_file()?;
         for (name, _) in from {
@@ -1508,6 +1577,598 @@ impl ConfigStore {
         target.load()?;
         Ok(target)
     }
+}
+
+/// One file in a Workspace edit, with its bytes before and after, so replay
+/// can finish the edit, undo it or recognise a change made outside Nimble.
+#[derive(Serialize, Deserialize)]
+struct WorkspaceWrite {
+    name: String,
+    /// `None` when the file did not exist.
+    before: Option<Vec<u8>>,
+    after: Vec<u8>,
+}
+
+/// An unfinished Workspace edit. It lives in this computer's own data folder
+/// beside the parked-window journal, never in a shared configuration folder.
+#[derive(Serialize, Deserialize)]
+struct WorkspaceIntent {
+    folder: PathBuf,
+    writes: Vec<WorkspaceWrite>,
+}
+
+const WORKSPACE_EDITS: &str = "workspace-edit.json";
+const RECOVERY_JOURNAL: &str = "desk-recovery.json";
+
+/// Why Nimble last undid or set aside an unfinished Workspace edit.
+static EDIT_NOTICE: Mutex<Option<String>> = Mutex::new(None);
+
+/// Why Nimble last undid or set aside an unfinished Workspace edit, for the
+/// editor to show until the next Workspace edit succeeds.
+pub(crate) fn workspace_edit_notice() -> Option<String> {
+    EDIT_NOTICE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+}
+
+fn set_edit_notice(notice: Option<String>) {
+    *EDIT_NOTICE.lock().unwrap_or_else(|p| p.into_inner()) = notice;
+}
+
+/// How an unfinished Workspace edit is settled.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Replay {
+    /// After a crash: finish it, or undo it when it cannot finish.
+    Finish,
+    /// While running: undo it, since memory still holds the old state.
+    Undo,
+}
+
+/// Which of its two versions a file in an unfinished edit holds now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Holds {
+    Before,
+    After,
+    Outside,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Durable writes to allow, then how many to fail, to test faults.
+    static WRITE_FAULTS: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Lets `allowed` durable writes on this thread succeed, then fails the
+/// next `failures`; `None` stops the faults.
+#[cfg(test)]
+pub(crate) fn fail_durable_writes(faults: Option<(usize, usize)>) {
+    WRITE_FAULTS.with(|cell| cell.set(faults));
+}
+
+#[cfg(test)]
+fn write_fault() -> bool {
+    WRITE_FAULTS.with(|cell| match cell.get() {
+        None | Some((0, 0)) => {
+            cell.set(None);
+            false
+        }
+        Some((0, failures)) => {
+            cell.set(Some((0, failures - 1)));
+            true
+        }
+        Some((allowed, failures)) => {
+            cell.set(Some((allowed - 1, failures)));
+            false
+        }
+    })
+}
+
+fn edit_file_label(name: &str) -> String {
+    if name == RECOVERY_JOURNAL {
+        "The parked-window record".into()
+    } else {
+        file_name(name)
+    }
+}
+
+impl ConfigStore {
+    /// Whether an unfinished Workspace edit is waiting to be settled.
+    pub(crate) fn has_workspace_edit(&self) -> bool {
+        self.local
+            .as_ref()
+            .is_some_and(|local| fs::symlink_metadata(local.join(WORKSPACE_EDITS)).is_ok())
+    }
+
+    /// Settles an unfinished Workspace edit before anything reads or saves,
+    /// so a partial edit is never served. While Nimble runs, memory holds the
+    /// old state, so the edit is undone. Only a failure to write the old
+    /// files back keeps it waiting, and the next read tries again.
+    fn check_workspace_edit(&self) -> Result<(), ConfigError> {
+        let Some(local) = &self.local else {
+            return Ok(());
+        };
+        if !self.has_workspace_edit() {
+            return Ok(());
+        }
+        let notice = settle_workspace_edit(local, Replay::Undo)?;
+        if notice.is_some() {
+            set_edit_notice(notice);
+        }
+        Ok(())
+    }
+
+    /// Settles an edit interrupted by a crash, at startup before the manager
+    /// opens the parked-window journal. It finishes the edit, or undoes it
+    /// when it cannot. A file changed outside Nimble since keeps that change.
+    /// Returns why the edit was undone or set aside.
+    pub(crate) fn recover_workspace_edit(&self) -> Result<Option<String>, ConfigError> {
+        let Some(local) = &self.local else {
+            return Ok(None);
+        };
+        let _guard = write_guard();
+        let notice = settle_workspace_edit(local, Replay::Finish)?;
+        if notice.is_some() {
+            set_edit_notice(notice.clone());
+        }
+        Ok(notice)
+    }
+
+    fn workspace_path(&self, name: &str, data: &Path) -> Result<PathBuf, ConfigError> {
+        if name == RECOVERY_JOURNAL {
+            return Ok(data.join(RECOVERY_JOURNAL));
+        }
+        check_file(name)?;
+        Ok(self.file(name))
+    }
+
+    fn found(&self, write: &WorkspaceWrite, data: &Path) -> Holds {
+        match self
+            .workspace_path(&write.name, data)
+            .and_then(|path| read_optional(&path))
+        {
+            Ok(current) if current == write.before => Holds::Before,
+            Ok(Some(current)) if current == write.after => Holds::After,
+            // An unreadable file is treated as changed outside Nimble and left alone.
+            _ => Holds::Outside,
+        }
+    }
+
+    /// Writes every file still at its old version. A file at neither version
+    /// is a conflict.
+    fn finish_workspace_edit(
+        &self,
+        data: &Path,
+        writes: &[WorkspaceWrite],
+        mut after_write: impl FnMut() -> Result<(), ConfigError>,
+    ) -> Result<(), ConfigError> {
+        for write in writes {
+            let path = self.workspace_path(&write.name, data)?;
+            let current = read_optional(&path)?;
+            if current.as_deref() == Some(write.after.as_slice()) {
+                continue;
+            }
+            if current != write.before {
+                return Err(ConfigError::Conflict {
+                    on_disk: revision(current.as_deref()),
+                });
+            }
+            note_seen(&path, &revision(Some(&write.after)));
+            write_durable(&path, &write.after)?;
+            after_write()?;
+        }
+        for write in writes.iter().filter(|write| write.name != RECOVERY_JOURNAL) {
+            // The last good copy is only a fallback, so a failure here keeps the edit.
+            let _ = write_atomic(&self.last_good(&write.name), &write.after);
+        }
+        Ok(())
+    }
+
+    /// Puts back the old version of every file that holds the new one. A
+    /// file changed outside Nimble is left as it is.
+    fn undo_workspace_edit(
+        &self,
+        data: &Path,
+        writes: &[WorkspaceWrite],
+    ) -> Result<(), ConfigError> {
+        let mut failure = None;
+        for write in writes {
+            if self.found(write, data) != Holds::After {
+                continue;
+            }
+            let path = self.workspace_path(&write.name, data)?;
+            let result = match &write.before {
+                Some(before) => {
+                    note_seen(&path, &revision(Some(before)));
+                    write_durable(&path, before).map(|()| {
+                        if write.name != RECOVERY_JOURNAL {
+                            let _ = write_atomic(&self.last_good(&write.name), before);
+                        }
+                    })
+                }
+                None => {
+                    note_seen(&path, &revision(None));
+                    fs::remove_file(&path).map_err(io)
+                }
+            };
+            if let Err(error) = result {
+                failure.get_or_insert(error);
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+
+    /// Checks that every file in an edit can be replaced before recording
+    /// the edit, so a read-only file or folder refuses the edit up front.
+    fn check_writable(&self, data: &Path, writes: &[WorkspaceWrite]) -> Result<(), ConfigError> {
+        for write in writes {
+            let refused = || {
+                ConfigError::Io(format!(
+                    "{} can't be written. Check that it and its folder aren't read-only.",
+                    edit_file_label(&write.name)
+                ))
+            };
+            let target = resolve_link(&self.workspace_path(&write.name, data)?)?;
+            // Replacing a read-only file fails on Windows; elsewhere only the folder matters.
+            #[cfg(windows)]
+            if fs::metadata(&target).is_ok_and(|metadata| metadata.permissions().readonly()) {
+                return Err(refused());
+            }
+            let folder = target.parent().unwrap_or(Path::new("."));
+            fs::create_dir_all(folder).map_err(|_| refused())?;
+            let probe = folder.join(format!(
+                ".{}.{}.{}.probe",
+                target
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("nimble"),
+                std::process::id(),
+                TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&probe)
+                .map_err(|_| refused())?;
+            let _ = fs::remove_file(&probe);
+        }
+        Ok(())
+    }
+
+    /// Checks and edits the relevant files together. `data` is this
+    /// computer's own data folder, holding the parked-window journal and the
+    /// record of the edit. The record is the commit point: an edit that fails
+    /// after it is undone at once, and startup settles one cut short by a
+    /// crash before the configuration or the journal is read.
+    pub(crate) fn edit_workspaces(
+        &self,
+        based_on: &str,
+        related: &[&str],
+        data: &Path,
+        rename: Option<(&str, &str)>,
+        edit: impl FnOnce(&mut BTreeMap<String, Value>) -> Result<(), ConfigError>,
+        prepare: impl FnOnce() -> Result<Option<Vec<u8>>, ConfigError>,
+    ) -> Result<String, ConfigError> {
+        let _guard = write_guard();
+        self.check_workspace_edit()?;
+        let on_disk = self.current_revision()?;
+        let files: Vec<_> = related
+            .iter()
+            .map(|name| self.namespace_file(name))
+            .collect::<Result<_, _>>()?;
+        let stale = |name| revision_part(&on_disk, name) != revision_part(based_on, name);
+        if files.iter().any(|name| stale(name))
+            || (files.iter().any(|name| bench_file(name))
+                && [BENCHES, LEGACY_BENCHES].into_iter().any(stale))
+        {
+            return Err(ConfigError::Conflict { on_disk });
+        }
+        let mut before = BTreeMap::new();
+        for name in &files {
+            before.extend(self.writable(name)?);
+        }
+        let mut after = before.clone();
+        edit(&mut after)?;
+        let mut writes = Vec::new();
+        for &name in &files {
+            let namespaces = held(name);
+            if namespaces
+                .iter()
+                .all(|key| before.get(*key) == after.get(*key))
+            {
+                continue;
+            }
+            let old = self.read(name)?;
+            let mut existing = old
+                .clone()
+                .map(String::from_utf8)
+                .transpose()
+                .map_err(|error| ConfigError::Invalid(error.to_string()))?;
+            if name == "tiling" {
+                existing =
+                    existing.map(|text| align_workspace_tables(text, after.get("desks"), rename));
+            }
+            if name == "computers"
+                && let Some((old, new)) = rename
+                && old != new
+            {
+                existing = existing.map(|text| align_override_keys(text, old, new));
+            }
+            let text = render(name, existing.as_deref(), &after)?;
+            writes.push(WorkspaceWrite {
+                name: name.into(),
+                before: old,
+                after: text.into_bytes(),
+            });
+            resolve_link(&self.file(name))?;
+        }
+        let journal = data.join(RECOVERY_JOURNAL);
+        if let Some(after) = prepare()? {
+            writes.push(WorkspaceWrite {
+                name: RECOVERY_JOURNAL.into(),
+                before: read_optional(&journal)?,
+                after,
+            });
+        }
+        if writes.is_empty() {
+            return Ok(on_disk);
+        }
+        for write in &writes {
+            let current = read_optional(&self.workspace_path(&write.name, data)?)?;
+            if current != write.before {
+                return Err(ConfigError::Conflict {
+                    on_disk: revision(current.as_deref()),
+                });
+            }
+        }
+        let latest = self.current_revision()?;
+        let benches = files.iter().copied().find(|name| bench_file(name));
+        if files
+            .iter()
+            .any(|name| revision_part(&latest, name) != revision_part(&on_disk, name))
+            || (benches.is_some() && Some(self.bench_file()?) != benches)
+        {
+            return Err(ConfigError::Conflict { on_disk: latest });
+        }
+        self.check_writable(data, &writes)?;
+        let intent = WorkspaceIntent {
+            folder: self.folder.clone(),
+            writes,
+        };
+        if let Err(error) = self.commit_workspace_edit(data, &intent, || Ok(())) {
+            // Memory still holds the old state, so put the old files back.
+            // If that fails too, the record stays and the next read retries.
+            let _ = settle_workspace_edit(data, Replay::Undo);
+            return Err(error);
+        }
+        set_edit_notice(None);
+        self.current_revision()
+    }
+
+    fn commit_workspace_edit(
+        &self,
+        data: &Path,
+        intent: &WorkspaceIntent,
+        after_write: impl FnMut() -> Result<(), ConfigError>,
+    ) -> Result<(), ConfigError> {
+        let record =
+            serde_json::to_vec(intent).map_err(|error| ConfigError::Invalid(error.to_string()))?;
+        write_durable(&data.join(WORKSPACE_EDITS), &record)?;
+        self.finish_workspace_edit(data, &intent.writes, after_write)?;
+        fs::remove_file(data.join(WORKSPACE_EDITS)).map_err(io)
+    }
+}
+
+/// Settles the unfinished Workspace edit recorded in `local`, if any. It is
+/// finished (with [`Replay::Finish`]) or undone, and the record removed. A
+/// file changed outside Nimble keeps that change while the rest is undone.
+/// Returns why the edit was undone or set aside. Only a failure to put the
+/// old files back keeps the record, so nothing is left half-applied.
+fn settle_workspace_edit(local: &Path, replay: Replay) -> Result<Option<String>, ConfigError> {
+    let record = local.join(WORKSPACE_EDITS);
+    let bytes = match fs::read(&record) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(io(error)),
+    };
+    let Ok(intent) = serde_json::from_slice::<WorkspaceIntent>(&bytes) else {
+        fs::remove_file(&record).map_err(io)?;
+        return Ok(Some(
+            "Nimble set aside an unreadable record of an unfinished Workspace edit. Check your Workspaces."
+                .into(),
+        ));
+    };
+    let store = ConfigStore::new(&intent.folder);
+    let found: Vec<_> = intent
+        .writes
+        .iter()
+        .map(|write| store.found(write, local))
+        .collect();
+    // Recovering parked windows rewrites the journal, so only the
+    // configuration files can have changed outside Nimble.
+    let outside: Vec<_> = intent
+        .writes
+        .iter()
+        .zip(&found)
+        .filter(|(write, found)| **found == Holds::Outside && write.name != RECOVERY_JOURNAL)
+        .map(|(write, _)| file_name(&write.name))
+        .collect();
+    let notice = if found.iter().all(|found| *found == Holds::Before) {
+        // Nothing was written yet.
+        None
+    } else if !outside.is_empty() {
+        store.undo_workspace_edit(local, &intent.writes)?;
+        Some(format!(
+            "{} changed outside Nimble before a Workspace edit finished. Nimble kept that change and undid the rest of the edit. Check your Workspaces.",
+            outside.join(", ")
+        ))
+    } else if replay == Replay::Finish && !found.contains(&Holds::Outside) {
+        match store.finish_workspace_edit(local, &intent.writes, || Ok(())) {
+            Ok(()) => None,
+            Err(error) => {
+                store.undo_workspace_edit(local, &intent.writes)?;
+                Some(format!(
+                    "Nimble could not finish an interrupted Workspace edit, so it undid it. {error}"
+                ))
+            }
+        }
+    } else {
+        store.undo_workspace_edit(local, &intent.writes)?;
+        Some("Nimble undid a Workspace edit that could not finish.".into())
+    };
+    fs::remove_file(&record).map_err(io)?;
+    Ok(notice)
+}
+
+/// A file's bytes, or `None` when there is no file (not even a dangling link).
+fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, ConfigError> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && matches!(fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(io(error)),
+    }
+}
+
+fn write_durable(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
+    #[cfg(test)]
+    if write_fault() {
+        return Err(ConfigError::Io("simulated write failure".into()));
+    }
+    let target = resolve_link(path)?;
+    write_atomic(path, bytes)?;
+    #[cfg(unix)]
+    if let Some(folder) = target.parent() {
+        fs::File::open(folder)
+            .and_then(|directory| directory.sync_all())
+            .map_err(io)?;
+    }
+    #[cfg(not(unix))]
+    let _ = target;
+    Ok(())
+}
+
+/// Align named entries before the general TOML merge so comments follow
+/// their Workspace even when the position or name changes.
+fn align_workspace_tables(
+    text: String,
+    desks: Option<&Value>,
+    rename: Option<(&str, &str)>,
+) -> String {
+    let Some(named) = desks.and_then(|desks| desks["named"].as_array()) else {
+        return text;
+    };
+    let Ok(mut doc) = text.parse::<DocumentMut>() else {
+        return text;
+    };
+    let key = if doc.contains_key("workspaces") {
+        "workspaces"
+    } else {
+        "desks"
+    };
+    let Some(item) = doc.get_mut(key).and_then(|desks| desks.get_mut("named")) else {
+        return text;
+    };
+    let old_name = |row: &Value| {
+        let name = row["name"].as_str().unwrap_or_default();
+        rename
+            .filter(|(_, new)| *new == name)
+            .map_or(name.to_owned(), |(old, _)| old.to_owned())
+    };
+    if let Some(tables) = item.as_array_of_tables_mut() {
+        let mut rows = BTreeMap::new();
+        for table in tables.iter() {
+            if let Some(name) = table.get("name").and_then(Item::as_str) {
+                rows.insert(name, table.clone());
+            }
+        }
+        let same_order = tables
+            .iter()
+            .map(|row| row["name"].as_str().unwrap_or_default())
+            .eq(named
+                .iter()
+                .map(old_name)
+                .collect::<Vec<_>>()
+                .iter()
+                .map(String::as_str));
+        let mut result = ArrayOfTables::new();
+        for row in named {
+            let mut table = rows.remove(old_name(row).as_str()).unwrap_or_default();
+            if !same_order {
+                clear_positions(&mut table);
+            }
+            result.push(table);
+        }
+        *tables = result;
+        return if named.is_empty() {
+            *item = toml_edit::value(toml_edit::Array::new());
+            doc.to_string()
+        } else {
+            // Empty placeholder tables have no fields to render. Fill in the
+            // edited fields before re-parsing the aligned document.
+            let values = to_toml(&Value::Array(named.clone())).expect("named rows are TOML");
+            merge_item(item, &values, 2);
+            doc.to_string()
+        };
+    }
+    if let Some(array) = item.as_array_mut() {
+        let mut rows = BTreeMap::new();
+        for entry in array.iter() {
+            if let Some(name) = entry
+                .as_inline_table()
+                .and_then(|table| table.get("name"))
+                .and_then(toml_edit::Value::as_str)
+            {
+                rows.insert(name.to_owned(), entry.clone());
+            }
+        }
+        array.clear();
+        for row in named {
+            let fields = to_toml(row).expect("a named row is TOML");
+            if let Some(mut entry) = rows.remove(&old_name(row)) {
+                merge_value(&mut entry, &fields);
+                array.push_formatted(entry);
+            } else {
+                array.push(new_value(&fields));
+            }
+        }
+        return doc.to_string();
+    }
+    text
+}
+
+/// Moves the TOML key's comments along with a renamed override.
+fn align_override_keys(text: String, old: &str, new: &str) -> String {
+    let Ok(mut doc) = text.parse::<DocumentMut>() else {
+        return text;
+    };
+    for (_, item) in doc.iter_mut() {
+        let Some(computer) = item.as_table_like_mut() else {
+            continue;
+        };
+        let spelling = if computer.contains_key("workspaceDisplays") {
+            "workspaceDisplays"
+        } else {
+            "deskDisplays"
+        };
+        let Some(displays) = computer.get_mut(spelling).and_then(Item::as_table_like_mut) else {
+            continue;
+        };
+        let Some(key) = displays.key(old) else {
+            continue;
+        };
+        let renamed = toml_edit::Key::new(new)
+            .with_leaf_decor(key.leaf_decor().clone())
+            .with_dotted_decor(key.dotted_decor().clone());
+        if let Some(value) = displays.remove(old) {
+            displays.entry_format(&renamed).or_insert(value);
+        }
+    }
+    doc.to_string()
 }
 
 /// Where the chosen folder is remembered, in the app's own config folder.
@@ -1544,6 +2205,320 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = ConfigStore::new(dir.path());
         (dir, store)
+    }
+
+    #[test]
+    fn problems_are_reported_only_for_the_files_asked_about() {
+        let (_dir, store) = store();
+        fs::write(store.file("leaders"), "version = 1\n").unwrap();
+        fs::write(store.file("tiling"), "version = 1\n").unwrap();
+        store.load().unwrap();
+        fs::write(store.file("leaders"), "version = 1\n[leaders\n").unwrap();
+        assert_eq!(
+            store
+                .problem_with(&["desks", "workspace", "computers"])
+                .unwrap(),
+            None
+        );
+        assert!(
+            store
+                .problem_with(&["leader"])
+                .unwrap()
+                .unwrap()
+                .contains("leaders.toml")
+        );
+        fs::write(store.file("tiling"), "version = 1\n[hooks\n").unwrap();
+        let problem = store.problem_with(&["desks", "tiling"]).unwrap().unwrap();
+        assert!(problem.contains("tiling.toml"));
+        assert_eq!(Some(problem), store.problem_with(&["tiling"]).unwrap());
+    }
+
+    /// A rename across the three files and the parked-window journal, set up
+    /// at its old versions.
+    fn rename_edit(store: &ConfigStore, local: &Path) -> WorkspaceIntent {
+        let mut writes = Vec::new();
+        for (name, before, after) in [
+            (
+                "tiling",
+                "[workspaces]\nnamed = [{ name = 'Code' }]\n",
+                "[workspaces]\nnamed = [{ name = 'Review' }]\n",
+            ),
+            (
+                "benches",
+                "profiles = [{ id = 'dev', landingWorkspace = 'Code' }]\n",
+                "profiles = [{ id = 'dev', landingWorkspace = 'Review' }]\n",
+            ),
+            (
+                "computers",
+                "[mac.workspaceDisplays]\nCode = 'DELL'\n",
+                "[mac.workspaceDisplays]\nReview = 'DELL'\n",
+            ),
+            (
+                RECOVERY_JOURNAL,
+                r#"[1,{"entries":[{"desk":"Code","identity":{"pid":123,"number":5},"parked":{"x":999,"y":900}}],"pending":[]}]"#,
+                r#"[1,{"entries":[{"desk":"Review","identity":{"pid":123,"number":5},"parked":{"x":999,"y":900}}],"pending":[]}]"#,
+            ),
+        ] {
+            let path = store.workspace_path(name, local).unwrap();
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, before).unwrap();
+            writes.push(WorkspaceWrite {
+                name: name.into(),
+                before: Some(before.as_bytes().to_vec()),
+                after: after.as_bytes().to_vec(),
+            });
+        }
+        WorkspaceIntent {
+            folder: store.folder().to_path_buf(),
+            writes,
+        }
+    }
+
+    /// Commits `intent` and stops the process after `files` replacements.
+    fn crash_after(store: &ConfigStore, local: &Path, intent: &WorkspaceIntent, files: usize) {
+        let mut written = 0;
+        let _lock = write_guard();
+        let result = store.commit_workspace_edit(local, intent, || {
+            written += 1;
+            if written == files {
+                Err(ConfigError::Io("simulated process interruption".into()))
+            } else {
+                Ok(())
+            }
+        });
+        assert!(result.is_err());
+    }
+
+    fn holds(store: &ConfigStore, local: &Path, intent: &WorkspaceIntent) -> Vec<Holds> {
+        intent
+            .writes
+            .iter()
+            .map(|write| store.found(write, local))
+            .collect()
+    }
+
+    #[test]
+    fn workspace_rename_replays_after_each_interrupted_write_with_window_geometry_intact() {
+        for interrupt_at in 1..=4 {
+            let (dir, store) = store();
+            let local = tempfile::tempdir().unwrap();
+            let intent = rename_edit(&store, local.path());
+            crash_after(&store, local.path(), &intent, interrupt_at);
+            assert!(local.path().join(WORKSPACE_EDITS).exists());
+            assert!(
+                !dir.path().join(WORKSPACE_EDITS).exists(),
+                "the record stays on this computer"
+            );
+            let reopened = ConfigStore::new(dir.path()).with_local(local.path());
+            assert!(reopened.has_workspace_edit());
+            assert_eq!(reopened.recover_workspace_edit().unwrap(), None);
+            assert_eq!(reopened.recover_workspace_edit().unwrap(), None);
+            assert!(!reopened.has_workspace_edit());
+            assert_eq!(
+                holds(&reopened, local.path(), &intent),
+                [Holds::After; 4],
+                "interrupted after {interrupt_at}"
+            );
+            assert_eq!(
+                fs::read(reopened.last_good("tiling")).unwrap(),
+                intent.writes[0].after
+            );
+        }
+    }
+
+    #[test]
+    fn a_read_while_running_undoes_an_unfinished_edit_instead_of_serving_part_of_it() {
+        for interrupt_at in 1..=4 {
+            let (dir, store) = store();
+            let local = tempfile::tempdir().unwrap();
+            let intent = rename_edit(&store, local.path());
+            crash_after(&store, local.path(), &intent, interrupt_at);
+            let running = ConfigStore::new(dir.path()).with_local(local.path());
+            let desks = running.peek_namespace("desks").unwrap().unwrap();
+            assert_eq!(desks["named"][0]["name"], "Code");
+            assert!(!running.has_workspace_edit());
+            assert_eq!(holds(&running, local.path(), &intent), [Holds::Before; 4]);
+        }
+    }
+
+    #[test]
+    fn replay_keeps_an_outside_change_and_undoes_the_rest() {
+        for outside in ["tiling", "computers"] {
+            let (dir, store) = store();
+            let local = tempfile::tempdir().unwrap();
+            let intent = rename_edit(&store, local.path());
+            // tiling.toml and the Bench file were replaced before the crash.
+            crash_after(&store, local.path(), &intent, 2);
+            let pulled = "[workspaces]\nnamed = [{ name = 'Pulled' }]\n# from dotfiles\n";
+            fs::write(store.file(outside), pulled).unwrap();
+            let reopened = ConfigStore::new(dir.path()).with_local(local.path());
+            let notice = reopened.recover_workspace_edit().unwrap().unwrap();
+            assert!(notice.contains(&format!("{outside}.toml changed outside Nimble")));
+            assert!(!reopened.has_workspace_edit());
+            assert_eq!(fs::read_to_string(store.file(outside)).unwrap(), pulled);
+            for (write, found) in intent
+                .writes
+                .iter()
+                .zip(holds(&reopened, local.path(), &intent))
+            {
+                if write.name != outside {
+                    assert!(found == Holds::Before, "{} is undone", write.name);
+                }
+            }
+            assert!(reopened.load().is_ok(), "the configuration opens again");
+        }
+    }
+
+    #[test]
+    fn replay_discards_an_edit_that_wrote_nothing() {
+        let (dir, store) = store();
+        let local = tempfile::tempdir().unwrap();
+        let intent = rename_edit(&store, local.path());
+        write_durable(
+            &local.path().join(WORKSPACE_EDITS),
+            &serde_json::to_vec(&intent).unwrap(),
+        )
+        .unwrap();
+        let reopened = ConfigStore::new(dir.path()).with_local(local.path());
+        assert_eq!(reopened.recover_workspace_edit().unwrap(), None);
+        assert!(!reopened.has_workspace_edit());
+        assert_eq!(holds(&reopened, local.path(), &intent), [Holds::Before; 4]);
+
+        fs::write(local.path().join(WORKSPACE_EDITS), "not json").unwrap();
+        assert!(reopened.recover_workspace_edit().unwrap().is_some());
+        assert!(!reopened.has_workspace_edit());
+    }
+
+    #[test]
+    fn replay_retries_while_nothing_can_be_written_then_finishes() {
+        let (dir, store) = store();
+        let local = tempfile::tempdir().unwrap();
+        let intent = rename_edit(&store, local.path());
+        crash_after(&store, local.path(), &intent, 2);
+        let reopened = ConfigStore::new(dir.path()).with_local(local.path());
+        fail_durable_writes(Some((0, usize::MAX)));
+        assert!(reopened.recover_workspace_edit().is_err());
+        assert!(
+            reopened.has_workspace_edit(),
+            "the record waits for a retry"
+        );
+        fail_durable_writes(None);
+        assert_eq!(reopened.recover_workspace_edit().unwrap(), None);
+        assert_eq!(holds(&reopened, local.path(), &intent), [Holds::After; 4]);
+    }
+
+    #[cfg(unix)]
+    fn read_only_link(store: &ConfigStore, name: &str, root: &Path) -> Option<PathBuf> {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = root.join("locked");
+        fs::create_dir_all(&locked).unwrap();
+        let target = locked.join(file_name(name));
+        fs::rename(store.file(name), &target).unwrap();
+        std::os::unix::fs::symlink(&target, store.file(name)).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        // Root can write anywhere, so the folder would not be read-only.
+        if fs::File::create(locked.join("probe")).is_ok() {
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+            return None;
+        }
+        Some(locked)
+    }
+
+    #[cfg(unix)]
+    fn unlock(locked: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(locked, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replay_undoes_an_edit_when_a_file_stays_unwritable() {
+        let (dir, store) = store();
+        let local = tempfile::tempdir().unwrap();
+        let intent = rename_edit(&store, local.path());
+        crash_after(&store, local.path(), &intent, 2);
+        let Some(locked) = read_only_link(&store, "computers", local.path()) else {
+            return;
+        };
+        let reopened = ConfigStore::new(dir.path()).with_local(local.path());
+        let notice = reopened.recover_workspace_edit().unwrap().unwrap();
+        unlock(&locked);
+        assert!(notice.contains("could not finish"), "{notice}");
+        assert!(!reopened.has_workspace_edit());
+        assert_eq!(holds(&reopened, local.path(), &intent), [Holds::Before; 4]);
+        assert!(store.file("computers").is_symlink());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_file_refuses_a_workspace_edit_before_it_is_recorded() {
+        let (dir, store) = store();
+        let local = tempfile::tempdir().unwrap();
+        let intent = rename_edit(&store, local.path());
+        let Some(locked) = read_only_link(&store, "computers", local.path()) else {
+            return;
+        };
+        let store = ConfigStore::new(dir.path()).with_local(local.path());
+        let result = store.edit_workspaces(
+            &store.current_revision().unwrap(),
+            &["desks", "computers"],
+            local.path(),
+            None,
+            |values| {
+                values.insert(
+                    "desks".into(),
+                    serde_json::json!({"named": [{"name": "Mail"}]}),
+                );
+                values.insert("computers".into(), serde_json::json!({"mac": {}}));
+                Ok(())
+            },
+            || Ok(None),
+        );
+        unlock(&locked);
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("computers.toml can't be written"), "{error}");
+        assert!(!store.has_workspace_edit());
+        assert_eq!(holds(&store, local.path(), &intent), [Holds::Before; 4]);
+    }
+
+    #[test]
+    fn a_failed_edit_is_undone_at_once_or_on_the_next_read() {
+        let (dir, _) = store();
+        let local = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path()).with_local(local.path());
+        let intent = rename_edit(&store, local.path());
+        let rename = |store: &ConfigStore| {
+            store.edit_workspaces(
+                &store.current_revision().unwrap(),
+                &["desks"],
+                local.path(),
+                None,
+                |values| {
+                    values.insert(
+                        "desks".into(),
+                        serde_json::json!({"named": [{"name": "Mail"}]}),
+                    );
+                    Ok(())
+                },
+                || Ok(Some(intent.writes[3].after.clone())),
+            )
+        };
+        // The record and tiling.toml are written, then the journal fails.
+        fail_durable_writes(Some((2, 1)));
+        assert!(rename(&store).is_err());
+        assert!(!store.has_workspace_edit(), "undone at once");
+        assert_eq!(holds(&store, local.path(), &intent), [Holds::Before; 4]);
+
+        // Undoing fails too, so the record waits and reads keep retrying.
+        fail_durable_writes(Some((2, usize::MAX)));
+        assert!(rename(&store).is_err());
+        assert!(store.has_workspace_edit());
+        assert!(store.peek_namespace("desks").is_err());
+        fail_durable_writes(None);
+        let desks = store.peek_namespace("desks").unwrap().unwrap();
+        assert_eq!(desks["named"][0]["name"], "Code");
+        assert!(!store.has_workspace_edit());
+        assert_eq!(holds(&store, local.path(), &intent), [Holds::Before; 4]);
     }
 
     fn legacy_fixture() -> PathBuf {

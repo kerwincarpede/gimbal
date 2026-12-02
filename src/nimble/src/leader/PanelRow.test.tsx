@@ -165,4 +165,23 @@ describe("PanelRow", () => {
     expect(separator).toHaveAttribute("aria-valuemax", "911");
     expect(separator).toHaveAttribute("aria-valuenow", "595");
   });
+
+  it("moves the Workspaces list's old Leader Cuts keys to its own once", () => {
+    fakeResizeObserver();
+    localStorage.setItem("nimble.leaderCuts.workspacesWidth", "320");
+    localStorage.setItem("nimble.leaderCuts.workspacesFolded", "false");
+    const { unmount } = render(<PanelRow panel="workspaces" first={(fold) => <div>List {fold}</div>} second={<p>Inspector</p>} />);
+    expect(screen.getByRole("separator", { name: "Resize workspaces" })).toHaveAttribute("aria-valuenow", "320");
+    expect(localStorage.getItem("nimble.workspaces.listWidth")).toBe("320");
+    expect(localStorage.getItem("nimble.workspaces.listFolded")).toBe("false");
+    expect(localStorage.getItem("nimble.leaderCuts.workspacesWidth")).toBeNull();
+    expect(localStorage.getItem("nimble.leaderCuts.workspacesFolded")).toBeNull();
+    unmount();
+
+    // A width saved under the new key wins over a stale old one.
+    localStorage.setItem("nimble.leaderCuts.workspacesWidth", "500");
+    render(<PanelRow panel="workspaces" first={(fold) => <div>List {fold}</div>} second={<p>Inspector</p>} />);
+    expect(screen.getByRole("separator", { name: "Resize workspaces" })).toHaveAttribute("aria-valuenow", "320");
+    expect(localStorage.getItem("nimble.leaderCuts.workspacesWidth")).toBeNull();
+  });
 });

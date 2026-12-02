@@ -63,6 +63,7 @@ pub fn run() {
             app.manage(runtime::RuntimeState::open(
                 paths.app_config_dir()?,
                 paths.app_data_dir()?,
+                paths.app_local_data_dir()?,
             ));
             appearance::start(app.handle());
             runtime::start_watch(app.handle());
@@ -90,6 +91,7 @@ pub fn run() {
             runtime::runtime_request,
             leader::leader_request,
             workspace::workspace_request,
+            manager::editor::live_workspace_request,
             highlight::highlight_request,
         ])
         .build(tauri::generate_context!())

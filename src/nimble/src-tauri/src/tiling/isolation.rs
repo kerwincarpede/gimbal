@@ -336,6 +336,53 @@ impl Isolation {
         }
     }
 
+    /// Parked windows whose recovery records belong to this Workspace.
+    pub(crate) fn count_for(&self, name: &str) -> usize {
+        self.journal
+            .entries
+            .iter()
+            .filter(|entry| entry.desk == name)
+            .count()
+    }
+
+    /// Prepares the recovery journal to commit alongside a Workspace rename.
+    pub(crate) fn rename_bytes(&self, old: &str, new: &str) -> Result<Option<Vec<u8>>, String> {
+        if let Some(error) = &self.load_error {
+            return Err(format!(
+                "Could not read the Workspace recovery journal: {error}"
+            ));
+        }
+        if !self.journal.entries.iter().any(|entry| entry.desk == old) || old == new {
+            return Ok(None);
+        }
+        let mut journal = Journal {
+            entries: self.journal.entries.clone(),
+            pending: self.journal.pending.clone(),
+        };
+        for entry in &mut journal.entries {
+            if entry.desk == old {
+                entry.desk = new.into();
+            }
+        }
+        serde_json::to_vec(&(1, journal))
+            .map(Some)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Updates the in-memory records after the journal replacement commits.
+    pub(crate) fn rename(&mut self, old: &str, new: &str) {
+        for entry in self
+            .journal
+            .entries
+            .iter_mut()
+            .chain(self.parked.values_mut())
+        {
+            if entry.desk == old {
+                entry.desk = new.into();
+            }
+        }
+    }
+
     pub(crate) fn has_entries(&self) -> bool {
         self.pending || !self.parked.is_empty()
     }
@@ -951,6 +998,33 @@ mod tests {
         assert_eq!(fake.frames[&1], windows[0].frame);
         assert_eq!(fake.frames[&2], windows[1].frame);
         assert!(!isolation.has_entries());
+    }
+
+    #[test]
+    fn rename_keeps_parked_windows_recoverable_after_reopening_the_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path.clone()));
+        let (mut fake, windows, screens) = window_setup();
+        fake.journal_path = Some(path.clone());
+        switch(&mut isolation, &mut fake, &windows, &screens, &view()).unwrap();
+        let before = fake.frames.clone();
+        let renamed = isolation.rename_bytes("1", "Review").unwrap().unwrap();
+        assert_eq!(isolation.count_for("1"), 2);
+        crate::runtime::config::write_atomic(&path, &renamed).unwrap();
+        isolation.rename("1", "Review");
+        assert_eq!(isolation.count_for("Review"), 2);
+        assert_eq!(fake.frames, before);
+
+        let mut reopened = Isolation::open(Ok(path));
+        assert_eq!(reopened.count_for("Review"), 2);
+        let topology = fake.topology.clone();
+        reopened
+            .recover(&mut fake, &screens, Some(&topology))
+            .unwrap();
+        for window in windows {
+            assert_eq!(fake.frames[&window.id], window.frame);
+        }
     }
 
     #[test]
