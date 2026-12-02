@@ -262,31 +262,17 @@ impl Manager {
                 None,
                 Some("Waiting for a fresh display arrangement.".into()),
             ),
-            Some(Ok(topology)) if state.isolation.admitted(&topology, screens) => {
-                if tiler.ready_for_isolation() {
-                    (
-                        Some(topology),
-                        state.isolation_visibility.map(str::to_owned),
-                    )
-                } else {
-                    (
-                        None,
-                        Some("Waiting for the window manager's first placement sample.".into()),
-                    )
-                }
-            }
-            Some(Ok(_)) => (
-                None,
-                Some(
-                    state
-                        .isolation
-                        .declined()
-                        .unwrap_or(
-                            "This display arrangement has not been verified for isolated desks.",
-                        )
-                        .into(),
+            Some(Ok(topology)) => match state.isolation.admission(&topology, screens) {
+                Ok(()) if tiler.ready_for_isolation() => (
+                    Some(topology),
+                    state.isolation_visibility.map(str::to_owned),
                 ),
-            ),
+                Ok(()) => (
+                    None,
+                    Some("Waiting for the window manager's first placement sample.".into()),
+                ),
+                Err(reason) => (None, Some(reason)),
+            },
             Some(Err(error)) => (None, Some(error)),
             None if requested => (
                 None,
