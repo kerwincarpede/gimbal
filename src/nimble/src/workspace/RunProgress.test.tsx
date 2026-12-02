@@ -125,4 +125,48 @@ describe("RunProgress", () => {
     expect(container.querySelector(".rail")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Client work is ready · 0 of 0");
   });
+
+  it("shows Excluded · not positioned without an error prefix on rearrange and launch", () => {
+    const { unmount } = renderRun(
+      activation({
+        mode: "restore",
+        state: "finished",
+        items: [
+          { id: "a", label: "Grab-it", result: { state: "unavailable" }, placements: [{ state: "skipped", message: "Excluded · not positioned" }] },
+        ],
+        layout: { state: "unavailable", message: "No windows were moved (1 placement skipped)." },
+      }),
+    );
+    expect(screen.getByText("Excluded · not positioned")).toBeInTheDocument();
+    expect(screen.queryByText("! Excluded · not positioned")).not.toBeInTheDocument();
+    unmount();
+
+    renderRun(
+      activation({
+        mode: "activate",
+        state: "finished",
+        items: [
+          { id: "a", label: "Grab-it", result: { state: "handedOff" }, placements: [{ state: "skipped", message: "Excluded · not positioned" }] },
+        ],
+        layout: { state: "unavailable", message: "No windows were moved (1 placement skipped)." },
+      }),
+    );
+    expect(screen.getByText("✓ Opened · Excluded · not positioned")).toBeInTheDocument();
+    expect(screen.queryByText(/Handed to the system/)).not.toBeInTheDocument();
+  });
+
+  it("greys a launched app that is excluded instead of calling it placed", () => {
+    renderRun(
+      activation({
+        mode: "activate",
+        state: "finished",
+        items: [
+          { id: "a", label: "Grab-it", result: { state: "completed" }, placements: [{ state: "skipped", message: "Excluded · not positioned" }] },
+          { id: "b", label: "Ghostty", result: { state: "completed" }, placements: [{ state: "restored", message: "Window restored on HISENSE." }] },
+        ],
+      }),
+    );
+    expect(screen.getByText("✓ Opened · Excluded · not positioned")).toBeInTheDocument();
+    expect(screen.getByText("✓ Opened · placed on HISENSE")).toBeInTheDocument();
+  });
 });

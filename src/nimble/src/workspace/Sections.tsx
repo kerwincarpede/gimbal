@@ -16,11 +16,12 @@ import type { LeaderFocus } from "../leader/LeaderPage";
 import { RESERVED_ITEM_KEYS } from "../leader/keymap";
 import { keyText } from "../leader/menuKeys";
 import { activityText, when } from "./activity";
-import { workspace, type ActivityEntry, type Displays, type OpenWindows, type Profile } from "./api";
+import { workspace, type ActivityEntry, type AppRule, type Displays, type OpenWindows, type Profile } from "./api";
 import { PlacementDestination } from "./Destinations";
 import { Canvas } from "./Arrange";
-import { ambiguousPlacements, layoutTopologyLabel, mergeCapturedWindows, sameAppIdentity, sameTopology } from "./layouts";
+import { ambiguousPlacements, layoutTopologyLabel, mergeCapturedWindows, presetOf, sameAppIdentity, sameTopology } from "./layouts";
 import { canRearrange, plural, targetSummary } from "./profile";
+import { EXCLUDED_LABEL, isExcludedItem } from "./rules";
 
 /** The last few launches and rearranges, kept on this computer only. */
 export function Activity({ profileId, version }: { profileId: string; version: number }) {
@@ -61,12 +62,13 @@ interface WindowsProps {
   profile: Profile;
   displays: Displays | null;
   deskNames?: string[] | null;
+  excludeRules?: AppRule[];
   onChange?: (profile: Profile) => void;
   onAdjust: () => void;
 }
 
 /** Thumbnails of each display setup, with Update from what's open and Adjust. */
-export function WindowsSection({ profile, displays, deskNames = null, onChange, onAdjust }: WindowsProps) {
+export function WindowsSection({ profile, displays, deskNames = null, excludeRules = [], onChange, onAdjust }: WindowsProps) {
   const { platform, wayland } = useHost();
   const { change } = useWorkspaces();
   const toast = useToast();
@@ -109,7 +111,7 @@ export function WindowsSection({ profile, displays, deskNames = null, onChange, 
           toast(open.reason ?? "Nimble can't see the open windows here.", "warn");
           return;
         }
-        setSelectedWindows(new Set(open.windows.filter((window) => profile.items.some((item) => {
+        setSelectedWindows(new Set(open.windows.filter((window) => !window.excluded && profile.items.some((item) => {
           const target = item.targets[platform];
           return target.type === "app" && sameAppIdentity(target.app, window.app);
         })).map((window) => window.id)));
@@ -166,11 +168,24 @@ export function WindowsSection({ profile, displays, deskNames = null, onChange, 
       </div>
       <p className="sub">With window management on macOS, a Workspace target puts the window in that Workspace’s layout. If the Workspace is unavailable, Nimble uses the saved display and position.</p>
       {ambiguousPlacements(profile, setup).size > 0 && <p className="msg bad">Some same-app windows need distinct, non-empty titles. Their placements are saved but skipped when running this bench.</p>}
-      <Canvas profile={profile} layout={setup} live={displays} platform={platform} mini />
+      <Canvas profile={profile} layout={setup} live={displays} platform={platform} excludeRules={excludeRules} mini />
       {onChange && setup.placements.map((placement) => {
         const item = profile.items.find(({ id }) => id === placement.itemId);
         if (!item) return null;
         const label = placement.title ? `${item.label} · ${placement.title}` : item.label;
+        if (isExcludedItem(excludeRules, platform, item)) {
+          const savedDisplay = layoutTopologyLabel({ ...setup, displays: [placement.displayId] }, displays?.displays ?? []);
+          const savedSpot = [placement.desk, presetOf(placement.rect)?.name ?? savedDisplay].filter(Boolean).join(" · ");
+          return (
+            <div className="field excl-slot" key={placement.id}>
+              <div className="row spread">
+                <span className="label">{label}</span>
+                <span className="excl"><Icon name="exclude" />{EXCLUDED_LABEL}</span>
+              </div>
+              <p className="msg">Saved: {savedSpot}. Kept for if you remove the rule.</p>
+            </div>
+          );
+        }
         return (
           <div className="field" key={placement.id}>
             <span className="label">{label}</span>

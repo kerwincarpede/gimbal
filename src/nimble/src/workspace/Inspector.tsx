@@ -6,7 +6,7 @@ import { useToast } from "../app/toast";
 import type { LeaderFocus } from "../leader/LeaderPage";
 import { useLeaders } from "../leader/useLeaders";
 import { workspacePaths } from "../leader/triggers";
-import type { Activation, Displays, Profile } from "./api";
+import type { Activation, AppRule, Displays, Profile } from "./api";
 import { Adder, AddMenu } from "./AddItem";
 import { WorkspacePicker } from "./Destinations";
 import type { Health } from "./health";
@@ -22,6 +22,7 @@ interface Props {
   profiles: Profile[];
   displays: Displays | null;
   deskNames?: string[] | null;
+  excludeRules?: AppRule[];
   save: SaveState;
   health: (item: Profile["items"][number]) => Health;
   activation: Activation | null;
@@ -220,7 +221,7 @@ export default function Inspector(props: Props) {
         <WorkspacePicker label="Landing workspace" empty="No landing workspace" names={props.deskNames ?? null} value={profile.landingDesk}
           onChange={(landingDesk) => props.onChange({ ...profile, landingDesk })} />
       </div>
-      <WindowsSection profile={profile} displays={displays} deskNames={props.deskNames} onChange={props.onChange} onAdjust={props.onAdjust} />
+      <WindowsSection profile={profile} displays={displays} deskNames={props.deskNames} excludeRules={props.excludeRules} onChange={props.onChange} onAdjust={props.onAdjust} />
       <LeaderCutsSection profile={profile} onShowLeader={props.onShowLeader} />
       <Activity profileId={profile.id} version={props.activityVersion} />
     </div>

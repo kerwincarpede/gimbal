@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
-pub use rules::TilingConfig;
+pub use rules::{AppRule, PendingExclusionRelease, TilingConfig};
 use tree::{Container, InnerGaps, Orientation};
 pub use tree::{Rect, WindowId};
 
@@ -155,6 +155,9 @@ pub struct Engine {
     floating_frames: BTreeMap<WindowId, Rect>,
     /// Windows Nimble has tiled, which a restore puts back.
     placed: BTreeSet<WindowId>,
+    /// The app of each window with an original frame, so a restore can skip
+    /// an excluded app's window even while it is hidden from the sample.
+    apps: BTreeMap<WindowId, (Option<String>, String)>,
     float_overrides: BTreeMap<WindowId, bool>,
     /// The sticky overlay app name or bundle ID, which never tiles, never
     /// joins a desk, and is never parked.
@@ -178,19 +181,57 @@ fn join(trees: &mut BTreeMap<String, Container>, key: &str, id: WindowId, layout
 }
 
 impl Engine {
-    fn is_overlay(&self, window: &Observed) -> bool {
-        !self.overlay.is_empty()
+    fn is_excluded(&self, window: &Observed, config: &TilingConfig) -> bool {
+        config.excludes_macos(window.bundle_id.as_deref(), &window.app_name)
+    }
+
+    fn is_overlay(&self, window: &Observed, config: &TilingConfig) -> bool {
+        !self.is_excluded(window, config)
+            && !self.overlay.is_empty()
             && (window.app_name.eq_ignore_ascii_case(&self.overlay)
                 || window.bundle_id.as_deref() == Some(self.overlay.as_str()))
     }
 
     fn is_floating(&self, window: &Observed, config: &TilingConfig) -> bool {
-        self.is_overlay(window)
-            || self
-                .float_overrides
-                .get(&window.id)
-                .copied()
-                .unwrap_or_else(|| config.floats(window.bundle_id.as_deref(), &window.app_name))
+        !self.is_excluded(window, config)
+            && (self.is_overlay(window, config)
+                || self
+                    .float_overrides
+                    .get(&window.id)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        config.floats(window.bundle_id.as_deref(), &window.app_name)
+                    }))
+    }
+
+    /// Keeps a window's first frame and its app for a later restore.
+    fn remember(&mut self, window: &Observed) {
+        self.originals.entry(window.id).or_insert(window.frame);
+        self.apps.insert(
+            window.id,
+            (window.bundle_id.clone(), window.app_name.clone()),
+        );
+    }
+
+    /// Removes a window from every managed structure without moving it,
+    /// returning the tree it left so remaining tiles can reflow.
+    fn release_window(&mut self, screens: &[Screen], id: WindowId) -> Option<String> {
+        self.originals.remove(&id);
+        self.apps.remove(&id);
+        self.floating_frames.remove(&id);
+        self.placed.remove(&id);
+        self.float_overrides.remove(&id);
+        self.reassigned.remove(&id);
+        self.desks.members.remove(&id);
+        self.fullscreen.retain(|_, window| *window != id);
+        if let Some(Tracked {
+            tree: Some(key), ..
+        }) = self.windows.remove(&id)
+        {
+            self.leave(screens, id, &key);
+            return Some(key);
+        }
+        None
     }
 
     fn orientation(&self, screens: &[Screen], key: &str) -> Orientation {
@@ -245,13 +286,15 @@ impl Engine {
         if self.config.as_ref() != Some(config) {
             let previous = self.config.replace(config.clone());
             if let Some(prev) = &previous
-                && prev.float != config.float
+                && (prev.float != config.float || prev.exclude != config.exclude)
             {
-                // When a float rule changes for a window, let the edited rule
-                // take effect instead of keeping an older manual toggle.
+                // When a float or exclude rule changes for a window, let the
+                // edited rule take effect instead of keeping an older manual toggle.
                 for window in observed {
                     if prev.floats(window.bundle_id.as_deref(), &window.app_name)
                         != config.floats(window.bundle_id.as_deref(), &window.app_name)
+                        || prev.excludes_macos(window.bundle_id.as_deref(), &window.app_name)
+                            != config.excludes_macos(window.bundle_id.as_deref(), &window.app_name)
                     {
                         self.float_overrides.remove(&window.id);
                     }
@@ -276,6 +319,20 @@ impl Engine {
             }
             // Gap changes reach only the trees whose area or inner gaps
             // changed, through the area check below.
+        }
+
+        // Release unparked excluded windows before membership, trees or reflow.
+        let excluded: BTreeSet<WindowId> = observed
+            .iter()
+            .filter(|window| self.is_excluded(window, config))
+            .map(|window| window.id)
+            .collect();
+        for &id in &excluded {
+            if !self.parked.contains(&id)
+                && let Some(key) = self.release_window(screens, id)
+            {
+                dirty.insert(key);
+            }
         }
 
         // A display tree whose display is gone, or now shows a desk, hands
@@ -304,7 +361,11 @@ impl Engine {
         }
 
         // Closed windows leave their trees and release cached floating frames.
-        let present: BTreeSet<WindowId> = observed.iter().map(|w| w.id).collect();
+        let present: BTreeSet<WindowId> = observed
+            .iter()
+            .filter(|w| !excluded.contains(&w.id))
+            .map(|w| w.id)
+            .collect();
         let closed: Vec<WindowId> = self
             .windows
             .keys()
@@ -336,13 +397,16 @@ impl Engine {
             .collect();
         let mut merges = Vec::new();
         let mut again = Vec::new();
-        let mut ordered: Vec<&Observed> = observed.iter().collect();
+        let mut ordered: Vec<&Observed> = observed
+            .iter()
+            .filter(|w| !excluded.contains(&w.id))
+            .collect();
         ordered.sort_by_key(|w| w.id);
         for window in ordered {
             let id = window.id;
             let here = screen_for(screens, window.frame).id.clone();
-            self.originals.entry(id).or_insert(window.frame);
-            let overlay = self.is_overlay(window);
+            self.remember(window);
+            let overlay = self.is_overlay(window, config);
             let floating = self.is_floating(window, config);
             let member = self.desks.members.get(&id).cloned();
             let tracked = self.windows.entry(id).or_insert_with(|| Tracked {
@@ -909,15 +973,33 @@ impl Tiler {
     }
 
     /// Returns the eligible windows that belong to desks, including ordinary
-    /// rule-floated and manually floated windows, while excluding the sticky
-    /// overlay.
+    /// rule-floated and manually floated windows, while excluding excluded apps
+    /// and the sticky overlay.
     #[cfg(unix)]
-    pub(crate) fn isolation_candidates(&self) -> Vec<Observed> {
+    pub(crate) fn isolation_candidates(&self, config: &TilingConfig) -> Vec<Observed> {
         self.observed
             .iter()
-            .filter(|window| !self.engine.is_overlay(window))
+            .filter(|window| {
+                !self.engine.is_excluded(window, config) && !self.engine.is_overlay(window, config)
+            })
             .cloned()
             .collect()
+    }
+
+    /// Observed windows that are not excluded by `config`.
+    #[cfg(unix)]
+    pub(crate) fn managed_observed(&self, config: &TilingConfig) -> Vec<Observed> {
+        self.observed
+            .iter()
+            .filter(|window| !self.engine.is_excluded(window, config))
+            .cloned()
+            .collect()
+    }
+
+    /// Drops a window from every managed tiling structure without moving it.
+    #[cfg(unix)]
+    pub(crate) fn release_window(&mut self, screens: &[Screen], id: WindowId) {
+        self.engine.release_window(screens, id);
     }
 
     /// Live desk tree order, including desks not currently shown. Floating,
@@ -1021,8 +1103,16 @@ impl Tiler {
     /// selects is tiled without waiting for the next tick. Does nothing
     /// unless tiling is running.
     #[cfg(unix)]
-    pub(crate) fn retile(&mut self, screens: &[Screen]) -> Result<(), String> {
-        let Some(config) = self.engine.config.clone().filter(|_| self.active) else {
+    pub(crate) fn retile(
+        &mut self,
+        screens: &[Screen],
+        config: Option<&TilingConfig>,
+    ) -> Result<(), String> {
+        let Some(config) = config
+            .cloned()
+            .or_else(|| self.engine.config.clone())
+            .filter(|_| self.active)
+        else {
             return Ok(());
         };
         let windows = self.desktop.windows()?;
@@ -1051,16 +1141,24 @@ impl Tiler {
     }
 
     /// After a host restart there are no AX identities to replay. An explicit
-    /// recovery request also gathers live, stranded windows from this sample.
+    /// recovery request also gathers live, stranded non-excluded windows from
+    /// this sample.
     #[cfg(unix)]
-    pub(crate) fn collect_stranded(&mut self, screens: &[Screen]) -> Result<(), String> {
+    pub(crate) fn collect_stranded(
+        &mut self,
+        screens: &[Screen],
+        config: &TilingConfig,
+    ) -> Result<(), String> {
         if screens.is_empty() {
             return Err("No display is available for recovery.".into());
         }
         for w in self.desktop.windows()? {
+            if config.excludes_macos(w.bundle_id.as_deref(), &w.app_name) {
+                continue;
+            }
             let (x, y) = w.frame.centre();
             if !screens.iter().any(|s| s.work_area.contains(x, y)) {
-                self.engine.originals.entry(w.id).or_insert(w.frame);
+                self.engine.remember(&w);
                 self.engine.placed.insert(w.id);
             }
         }
@@ -1082,6 +1180,30 @@ impl Tiler {
             .filter(|id| !self.engine.parked.contains(id))
     }
 
+    /// The focused window when it is not parked and not excluded.
+    #[cfg(unix)]
+    pub(crate) fn focused_managed(&self, config: &TilingConfig) -> Option<WindowId> {
+        let id = self.focused()?;
+        let excluded = self
+            .observed
+            .iter()
+            .find(|window| window.id == id)
+            .is_some_and(|window| {
+                config.excludes_macos(window.bundle_id.as_deref(), &window.app_name)
+            });
+        (!excluded).then_some(id)
+    }
+
+    /// The focused window when it is excluded from management (for bar hooks).
+    #[cfg(unix)]
+    pub(crate) fn focused_excluded(&self, config: &TilingConfig) -> Option<&Observed> {
+        let id = self.focused()?;
+        self.observed
+            .iter()
+            .find(|window| window.id == id)
+            .filter(|window| config.excludes_macos(window.bundle_id.as_deref(), &window.app_name))
+    }
+
     #[cfg(unix)]
     pub(crate) fn focus(&self, id: WindowId) -> Result<(), String> {
         self.desktop.focus(id)
@@ -1101,7 +1223,7 @@ impl Tiler {
     pub(crate) fn record_transfers(&mut self, moves: &[Move]) {
         for m in moves {
             if let Some(w) = self.observed.iter().find(|w| w.id == m.id) {
-                self.engine.originals.entry(w.id).or_insert(w.frame);
+                self.engine.remember(w);
                 self.engine.placed.insert(w.id);
                 self.engine.moved_between_desks(w.id);
                 if let Some(tracked) = self.engine.windows.get_mut(&w.id) {
@@ -1135,7 +1257,15 @@ impl Tiler {
     #[cfg(all(unix, any(target_os = "macos", test)))]
     pub(crate) fn acknowledge_placement(&mut self, id: WindowId) {
         if let Some(window) = self.observed.iter().find(|w| w.id == id) {
-            self.engine.originals.entry(id).or_insert(window.frame);
+            if self
+                .engine
+                .config
+                .as_ref()
+                .is_some_and(|config| self.engine.is_excluded(window, config))
+            {
+                return;
+            }
+            self.engine.remember(window);
             self.engine.placed.insert(id);
         }
         if let Some(tracked) = self.engine.windows.get_mut(&id) {
@@ -1146,13 +1276,14 @@ impl Tiler {
                     tracked.target = Some(frame);
                     tracked.settled = true;
                     tracked.retries = 0;
-                    if tracked.tree.is_none()
-                        && self
-                            .observed
-                            .iter()
-                            .find(|w| w.id == id)
-                            .is_some_and(|w| !self.engine.is_overlay(w))
-                    {
+                    let is_ordinary_float = tracked.tree.is_none()
+                        && self.observed.iter().find(|w| w.id == id).is_some_and(|w| {
+                            self.engine
+                                .config
+                                .as_ref()
+                                .is_none_or(|config| !self.engine.is_overlay(w, config))
+                        });
+                    if is_ordinary_float {
                         self.engine.floating_frames.insert(id, frame);
                     }
                 }
@@ -1202,13 +1333,33 @@ impl Tiler {
         }
         let observed = self.desktop.windows()?;
         let mut observed = self.logical_windows(observed)?;
-        let id = self.desktop.focused()?;
+        let id = match self.desktop.focused() {
+            Ok(id) => id,
+            Err(error) => {
+                #[cfg(unix)]
+                if let Some(app) = self.desktop.focused_window_app()
+                    && config
+                        .excludes_macos(app.bundle_id.as_deref(), app.name.as_deref().unwrap_or(""))
+                {
+                    let name = app
+                        .name
+                        .as_deref()
+                        .or(app.bundle_id.as_deref())
+                        .unwrap_or("This app");
+                    return Err(format!("{name} is excluded."));
+                }
+                return Err(error);
+            }
+        };
         let Some(focused_window) = (!self.engine.parked.contains(&id))
             .then(|| observed.iter().find(|window| window.id == id).cloned())
             .flatten()
         else {
             return Err("Focus an eligible visible window first.".into());
         };
+        if self.engine.is_excluded(&focused_window, config) {
+            return Err(format!("{} is excluded.", focused_window.app_name));
+        }
         if action == CloseOthers {
             // A drag changes the physical display before the next settled tiling tick.
             // Closing must never reflow a window first or rely on its saved display.
@@ -1225,6 +1376,9 @@ impl Tiler {
                 .find(|r| r.contains(focused.0, focused.1))
                 .ok_or("Focused window is outside the connected displays.")?;
             for candidate in &observed {
+                if self.engine.is_excluded(candidate, config) {
+                    continue;
+                }
                 let Some(tree) = (candidate.id != id
                     && !self.engine.parked.contains(&candidate.id))
                 .then(|| self.engine.windows.get(&candidate.id))
@@ -1249,7 +1403,7 @@ impl Tiler {
             }
             return Ok(());
         }
-        if action == Float && self.engine.is_overlay(&focused_window) {
+        if action == Float && self.engine.is_overlay(&focused_window, config) {
             return Err("The overlay always follows focus.".into());
         }
         let moves = self.engine.step(screens, &observed, config);
@@ -1356,7 +1510,26 @@ impl Tiler {
                 if !self.engine.placed.is_empty() {
                     // Confirm permission before consuming recovery state. If a write
                     // fails midway the next request can safely replay the frames.
-                    self.desktop.windows()?;
+                    let live = self.desktop.windows()?;
+                    // Excluded apps are never moved, including windows that
+                    // were tiled before the rule and are hidden right now.
+                    let mut excluded: BTreeSet<WindowId> = live
+                        .iter()
+                        .filter(|w| config.excludes_macos(w.bundle_id.as_deref(), &w.app_name))
+                        .map(|w| w.id)
+                        .collect();
+                    excluded.extend(self.engine.apps.iter().filter_map(|(&id, (bundle, name))| {
+                        config.excludes_macos(bundle.as_deref(), name).then_some(id)
+                    }));
+                    for id in excluded {
+                        self.engine.placed.remove(&id);
+                        self.engine.originals.remove(&id);
+                    }
+                    if self.engine.placed.is_empty() {
+                        self.engine = Engine::default();
+                        self.active = false;
+                        return Ok(0);
+                    }
                     if screens.is_empty() {
                         return Err("No display is available for recovery.".into());
                     }
@@ -1381,6 +1554,9 @@ impl Tiler {
                         for id in &stranded {
                             if let Some(frame) = self.engine.originals.get(id) {
                                 kept.originals.insert(*id, *frame);
+                                if let Some(app) = self.engine.apps.get(id) {
+                                    kept.apps.insert(*id, app.clone());
+                                }
                                 kept.placed.insert(*id);
                             }
                         }
@@ -1913,6 +2089,38 @@ mod tests {
                 frame: rect(5, 5, 50, 50)
             })
         );
+    }
+
+    #[test]
+    fn restore_skips_an_excluded_window_tiled_before_the_rule_even_while_hidden() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let windows = Arc::new(Mutex::new(Ok(vec![
+            window(1, "Editor", rect(5, 5, 50, 50)),
+            window(2, "Grabit", rect(60, 5, 50, 50)),
+        ])));
+        let applied = Arc::new(Mutex::new(Vec::new()));
+        let mut tiler = Tiler::new(Box::new(Fake {
+            windows: windows.clone(),
+            applied: applied.clone(),
+        }));
+        let config = no_gaps();
+        assert_eq!(
+            tiler.run(Command::Tick { active: true }, &screens, &config),
+            Ok(2)
+        );
+        // Grabit is hidden (Cmd-H) when the rule arrives, so no sample sees it.
+        if let Ok(list) = &mut *windows.lock().unwrap() {
+            list.retain(|w| w.id != 2);
+        }
+        let mut excluded = config.clone();
+        excluded.exclude.push(AppRule {
+            bundle_id: Some("com.example.Grabit".into()),
+            ..AppRule::default()
+        });
+        applied.lock().unwrap().clear();
+        assert_eq!(tiler.run(Command::Restore, &screens, &excluded), Ok(0));
+        let moved: Vec<WindowId> = applied.lock().unwrap().iter().map(|m| m.id).collect();
+        assert_eq!(moved, [1]);
     }
 
     /// Accepts every write but keeps windows where they are while `clamp` is
@@ -2836,7 +3044,7 @@ mod tests {
             assert!(tiler.action(Action::Float, &screens, &config).is_err());
             assert_eq!(tiler.engine.tiled(), 2);
             let candidate_ids: Vec<WindowId> = tiler
-                .isolation_candidates()
+                .isolation_candidates(&config)
                 .into_iter()
                 .map(|w| w.id)
                 .collect();
@@ -2976,5 +3184,235 @@ mod tests {
         engine.parked.remove(&2);
         engine.step(&screens, &windows, &config);
         assert!(!engine.floating_frames.contains_key(&2));
+    }
+
+    #[test]
+    fn excluded_windows_win_over_float_overlay_and_toggles_and_never_move_raise_or_close() {
+        use actions::{Action, Direction};
+
+        #[derive(Default)]
+        struct Recorded {
+            windows: Vec<Observed>,
+            focused: Option<WindowId>,
+            applied: Vec<Move>,
+            raised: Vec<WindowId>,
+            closed: Vec<WindowId>,
+        }
+        struct RecordingDesktop(Arc<Mutex<Recorded>>);
+        impl Desktop for RecordingDesktop {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                Ok(self.0.lock().unwrap().windows.clone())
+            }
+            fn focused(&self) -> Result<WindowId, String> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .focused
+                    .ok_or_else(|| "No eligible focused window.".into())
+            }
+            fn live_frame(&self, id: WindowId) -> Result<Rect, String> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .windows
+                    .iter()
+                    .find(|w| w.id == id)
+                    .map(|w| w.frame)
+                    .ok_or_else(|| "Window frame is unavailable.".into())
+            }
+            fn focus(&self, id: WindowId) -> Result<(), String> {
+                let mut state = self.0.lock().unwrap();
+                state.focused = Some(id);
+                state.raised.push(id);
+                Ok(())
+            }
+            fn raise(&self, id: WindowId) -> Result<(), String> {
+                self.0.lock().unwrap().raised.push(id);
+                Ok(())
+            }
+            fn close(&self, id: WindowId) -> Result<(), String> {
+                self.0.lock().unwrap().closed.push(id);
+                Ok(())
+            }
+            fn apply(&mut self, moves: &[Move]) {
+                let mut state = self.0.lock().unwrap();
+                for &movement in moves {
+                    state.applied.push(movement);
+                    if let Some(w) = state.windows.iter_mut().find(|w| w.id == movement.id) {
+                        w.frame = movement.frame;
+                    }
+                }
+            }
+        }
+
+        let screens = [
+            screen("A", "HISENSE", rect(0, 0, 1000, 800), true),
+            screen("B", "Built-in", rect(1000, 0, 800, 500), false),
+        ];
+        let excl_frame = rect(220, 180, 340, 260);
+        let stranded_excl = rect(5000, 5000, 300, 200);
+        let state = Arc::new(Mutex::new(Recorded {
+            windows: vec![
+                Observed {
+                    id: 1,
+                    app_name: "Ghostty".into(),
+                    bundle_id: Some("com.mitchellh.ghostty".into()),
+                    frame: rect(10, 10, 400, 400),
+                },
+                Observed {
+                    id: 2,
+                    app_name: "Safari".into(),
+                    bundle_id: Some("com.apple.Safari".into()),
+                    frame: rect(40, 40, 400, 400),
+                },
+                Observed {
+                    id: 3,
+                    app_name: "Grab-it".into(),
+                    bundle_id: Some("com.grabit.app".into()),
+                    frame: excl_frame,
+                },
+                Observed {
+                    id: 4,
+                    app_name: "OpenWhispr".into(),
+                    bundle_id: Some("com.openwhispr.app".into()),
+                    frame: stranded_excl,
+                },
+            ],
+            focused: Some(1),
+            ..Recorded::default()
+        }));
+
+        let mut tiler = Tiler::new(Box::new(RecordingDesktop(state.clone())));
+        // Configure OpenWhispr as overlay AND Grab-it as float AND exclude both (with duplicates).
+        tiler.set_overlay("OpenWhispr");
+        let excluded_cfg: TilingConfig = serde_json::from_value(serde_json::json!({
+            "inner": 0,
+            "outer": 0,
+            "float": [{"bundleId": "com.grabit.app"}],
+            "exclude": [
+                {"bundleId": "com.grabit.app"},
+                {"bundleId": "com.grabit.app"},
+                {"appName": "OpenWhispr"}
+            ]
+        }))
+        .unwrap();
+
+        tiler
+            .run(Command::Tick { active: true }, &screens, &excluded_cfg)
+            .unwrap();
+        assert_eq!(tiler.engine.tiled(), 2);
+        assert!(
+            tiler
+                .isolation_candidates(&excluded_cfg)
+                .iter()
+                .all(|w| w.id != 3 && w.id != 4)
+        );
+        {
+            let rec = state.lock().unwrap();
+            assert!(rec.applied.iter().all(|m| m.id != 3 && m.id != 4));
+            assert_eq!(rec.windows[2].frame, excl_frame);
+            assert_eq!(rec.windows[3].frame, stranded_excl);
+        }
+
+        // Stranded sweep must never collect or move excluded window 4.
+        tiler.collect_stranded(&screens, &excluded_cfg).unwrap();
+        assert!(
+            state
+                .lock()
+                .unwrap()
+                .applied
+                .iter()
+                .all(|m| m.id != 3 && m.id != 4)
+        );
+
+        // Focus excluded window 3: float toggle, fullscreen, resize, close-others, focus all refuse
+        // without affecting neighbouring managed windows (1 and 2).
+        state.lock().unwrap().focused = Some(3);
+        state.lock().unwrap().applied.clear();
+        state.lock().unwrap().raised.clear();
+        state.lock().unwrap().closed.clear();
+        for action in [
+            Action::Float,
+            Action::Fullscreen,
+            Action::CloseOthers,
+            Action::Grow,
+            Action::Focus(Direction::Right),
+            Action::Move(Direction::Left),
+        ] {
+            let err = tiler.action(action, &screens, &excluded_cfg).unwrap_err();
+            assert!(
+                err.contains("excluded"),
+                "expected excluded refusal, got {err}"
+            );
+        }
+        {
+            let rec = state.lock().unwrap();
+            assert!(rec.applied.is_empty());
+            assert!(rec.raised.is_empty());
+            assert!(rec.closed.is_empty());
+        }
+
+        // Focus managed window 1 and run close-others: closes only managed neighbour 2, never 3 or 4.
+        state.lock().unwrap().focused = Some(1);
+        tiler
+            .action(Action::CloseOthers, &screens, &excluded_cfg)
+            .unwrap();
+        assert_eq!(state.lock().unwrap().closed, [2]);
+        assert!(
+            state
+                .lock()
+                .unwrap()
+                .applied
+                .iter()
+                .all(|m| m.id != 3 && m.id != 4)
+        );
+
+        // Hotplug to a single display and Restore must never move excluded windows 3 or 4.
+        tiler
+            .run(Command::Tick { active: true }, &screens[..1], &excluded_cfg)
+            .unwrap();
+        tiler
+            .run(Command::Restore, &screens[..1], &excluded_cfg)
+            .unwrap();
+        {
+            let rec = state.lock().unwrap();
+            assert!(rec.applied.iter().all(|m| m.id != 3 && m.id != 4));
+            assert!(rec.raised.iter().all(|&id| id != 3 && id != 4));
+            assert!(rec.closed.iter().all(|&id| id != 3 && id != 4));
+            assert_eq!(rec.windows[2].frame, excl_frame);
+            assert_eq!(rec.windows[3].frame, stranded_excl);
+        }
+
+        // Removing the exclude rule lets Grab-it rejoin default Workspace layout cleanly.
+        let rejoined_cfg = no_gaps();
+        state
+            .lock()
+            .unwrap()
+            .windows
+            .retain(|w| w.id == 1 || w.id == 3);
+        tiler
+            .run(Command::Tick { active: true }, &screens[..1], &rejoined_cfg)
+            .unwrap();
+        assert_eq!(tiler.engine.tiled(), 2);
+        assert_eq!(
+            state.lock().unwrap().windows[1].frame,
+            rect(500, 0, 500, 800)
+        );
+
+        // Re-adding the exclude rule (even after manually toggling float on 3) releases 3 without
+        // moving it and reflows window 1 back to full width.
+        state.lock().unwrap().focused = Some(3);
+        tiler
+            .action(Action::Float, &screens[..1], &rejoined_cfg)
+            .unwrap();
+        let hand_frame = rect(310, 210, 320, 240);
+        state.lock().unwrap().windows[1].frame = hand_frame;
+        state.lock().unwrap().applied.clear();
+        tiler
+            .run(Command::Tick { active: true }, &screens[..1], &excluded_cfg)
+            .unwrap();
+        assert_eq!(tiler.engine.tiled(), 1);
+        assert!(state.lock().unwrap().applied.iter().all(|m| m.id != 3));
+        assert_eq!(state.lock().unwrap().windows[1].frame, hand_frame);
     }
 }

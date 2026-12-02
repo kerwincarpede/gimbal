@@ -306,6 +306,7 @@ mod tests {
             "accordionPadding",
             "displays",
             "float",
+            "exclude",
             "shortcuts",
             "hooks",
             "desks",
@@ -335,6 +336,17 @@ mod tests {
         assert!(tiling_text.contains("\"enter\""));
         assert!(tiling_text.contains("\"leave\""));
         assert!(tiling_text.contains("\"bench\""));
+        for field in [
+            "platform",
+            "bundleId",
+            "appName",
+            "exe",
+            "aumid",
+            "desktopId",
+            "wmClass",
+        ] {
+            assert!(tiling_text.contains(field), "{field}");
+        }
         let workspaces = schema("benches");
         assert!(workspaces["properties"].get("profiles").is_some());
         assert!(workspaces["$defs"].get("Profile").is_some());

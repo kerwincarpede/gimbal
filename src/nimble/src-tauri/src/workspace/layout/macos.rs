@@ -334,6 +334,46 @@ impl WindowAccess for Desktop {
         true
     }
 
+    fn app_identity(&self, app: &AppId) -> super::WindowIdentity {
+        let AppId::BundleId { id } = app else {
+            return super::WindowIdentity::default();
+        };
+        autoreleasepool(|_| {
+            let query = NSString::from_str(id);
+            let running_name =
+                NSRunningApplication::runningApplicationsWithBundleIdentifier(&query)
+                    .iter()
+                    .find_map(|entry| entry.localizedName().map(|name| name.to_string()));
+            let app_name = running_name.or_else(|| {
+                let url =
+                    NSWorkspace::sharedWorkspace().URLForApplicationWithBundleIdentifier(&query)?;
+                let path = url.path()?.to_string();
+                crate::workspace::apps::bundle_name(std::path::Path::new(&path))
+            });
+            super::WindowIdentity {
+                app: Some(app.clone()),
+                app_name,
+                wm_class: None,
+            }
+        })
+    }
+
+    fn window_identity(&self, (_, pid, _): &Self::Handle, _app: &AppId) -> super::WindowIdentity {
+        autoreleasepool(|_| {
+            let Some(running) = NSRunningApplication::runningApplicationWithProcessIdentifier(*pid)
+            else {
+                return super::WindowIdentity::default();
+            };
+            super::WindowIdentity {
+                app: running
+                    .bundleIdentifier()
+                    .map(|id| AppId::BundleId { id: id.to_string() }),
+                app_name: running.localizedName().map(|name| name.to_string()),
+                wm_class: None,
+            }
+        })
+    }
+
     fn desk_note(&self, desk: Option<&str>) -> Option<String> {
         desk.map(|desk| {
             format!("Workspace target '{desk}' is only used by Switch and Reapply bench.")

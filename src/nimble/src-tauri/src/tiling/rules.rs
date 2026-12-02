@@ -1,7 +1,9 @@
 //! The `tiling` namespace, at the top of `tiling.toml`: gaps, per-display overrides,
-//! float rules and the root layout.
+//! app placement rules (`[[float]]`, `[[exclude]]`) and the root layout.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+use crate::runtime::action::{AppId, Platform};
 
 use super::tree::{InnerGaps, Mode, Rect};
 
@@ -114,12 +116,217 @@ pub struct DisplayRule {
     pub outer: EdgeOverrides,
 }
 
-/// Leaves an app's windows where they are. Either field matches.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+/// Identifies an app on one platform for `[[float]]` and `[[exclude]]` rules.
+///
+/// Mirrors `AppRule` in `src/workspace/api.ts`.
+///
+/// Each rule applies only to one platform: its explicit `platform`, or the
+/// platform implied by its identity fields (`bundleId`/`appName` on macOS,
+/// `exe`/`aumid` on Windows, `desktopId`/`wmClass` on Linux).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
-pub struct FloatRule {
+pub struct AppRule {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<Platform>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub bundle_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub app_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exe: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aumid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub desktop_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wm_class: Option<String>,
+}
+
+/// Alias for app rules in `[[float]]`.
+pub type FloatRule = AppRule;
+
+/// Effective placement rule for an app. Removing a rule restores
+/// `UseWorkspaceLayout` rather than storing a default rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum AppPlacementRule {
+    UseWorkspaceLayout,
+    FloatOnWorkspace,
+    ExcludeFromManagement,
+}
+
+/// Where returning an excluded app's parked window stands.
+///
+/// Mirrors `ReleaseState` in `src/workspace/api.ts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReleaseState {
+    /// Nimble is bringing the window back into view and still manages it.
+    Releasing,
+    /// The window could not come back yet; `reason` says why.
+    Blocked,
+}
+
+/// A parked window belonging to an excluded app that still needs to return to
+/// view before Nimble releases ownership of it.
+///
+/// Mirrors `PendingExclusionRelease` in `src/workspace/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingExclusionRelease {
+    pub bundle_id: String,
+    pub app_name: String,
+    pub workspace: String,
+    pub state: ReleaseState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+fn non_empty(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
+}
+
+fn strip_desktop(value: &str) -> &str {
+    let trimmed = value.trim();
+    trimmed.strip_suffix(".desktop").unwrap_or(trimmed)
+}
+
+fn same_windows_exe(rule: &str, target: &str) -> bool {
+    let rule = rule.trim().replace('/', "\\");
+    let target = target.trim().replace('/', "\\");
+    if rule.is_empty() || target.is_empty() {
+        return false;
+    }
+    if rule.contains('\\') {
+        rule.eq_ignore_ascii_case(&target)
+    } else {
+        let target_name = target.rsplit('\\').next().unwrap_or(&target);
+        rule.eq_ignore_ascii_case(&target) || rule.eq_ignore_ascii_case(target_name)
+    }
+}
+
+impl AppRule {
+    /// The single platform this rule applies to, from `platform` or its
+    /// platform-specific identity fields.
+    pub fn effective_platform(&self) -> Option<Platform> {
+        if let Some(platform) = self.platform {
+            return Some(platform);
+        }
+        let macos = self.bundle_id.is_some() || self.app_name.is_some();
+        let windows = self.exe.is_some() || self.aumid.is_some();
+        let linux = self.desktop_id.is_some() || self.wm_class.is_some();
+        match (macos, windows, linux) {
+            (true, false, false) => Some(Platform::Macos),
+            (false, true, false) => Some(Platform::Windows),
+            (false, false, true) => Some(Platform::Linux),
+            _ => None,
+        }
+    }
+
+    /// Rejects empty identity strings, missing identities and cross-platform
+    /// field combinations so rules never match on the wrong host.
+    pub fn validate(&self) -> Result<(), String> {
+        for value in [
+            self.bundle_id.as_deref(),
+            self.app_name.as_deref(),
+            self.exe.as_deref(),
+            self.aumid.as_deref(),
+            self.desktop_id.as_deref(),
+            self.wm_class.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if value.trim().is_empty() {
+                return Err("An app rule identity cannot be empty.".into());
+            }
+        }
+        let macos = self.bundle_id.is_some() || self.app_name.is_some();
+        let windows = self.exe.is_some() || self.aumid.is_some();
+        let linux = self.desktop_id.is_some() || self.wm_class.is_some();
+        let groups = usize::from(macos) + usize::from(windows) + usize::from(linux);
+        if groups == 0 {
+            return Err("Each app rule needs an app identity.".into());
+        }
+        if groups > 1 {
+            return Err("Each app rule must match a single platform.".into());
+        }
+        if let Some(platform) = self.platform {
+            let matches = match platform {
+                Platform::Macos => macos,
+                Platform::Windows => windows,
+                Platform::Linux => linux,
+            };
+            if !matches {
+                return Err(
+                    "An app rule can only use identity fields for its declared platform.".into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether this rule matches a macOS app by exact bundle ID or app name.
+    pub fn matches_macos(&self, bundle_id: Option<&str>, app_name: &str) -> bool {
+        if self.effective_platform() != Some(Platform::Macos) || self.validate().is_err() {
+            return false;
+        }
+        let app_name = app_name.trim();
+        non_empty(self.bundle_id.as_deref())
+            .is_some_and(|id| bundle_id.is_some_and(|candidate| candidate == id))
+            || non_empty(self.app_name.as_deref())
+                .is_some_and(|name| !app_name.is_empty() && name.eq_ignore_ascii_case(app_name))
+    }
+
+    /// Whether this rule matches a Windows app by executable path/name or AUMID.
+    pub fn matches_windows(&self, exe: Option<&str>, aumid: Option<&str>) -> bool {
+        if self.effective_platform() != Some(Platform::Windows) || self.validate().is_err() {
+            return false;
+        }
+        non_empty(self.exe.as_deref())
+            .is_some_and(|rule| exe.is_some_and(|candidate| same_windows_exe(rule, candidate)))
+            || non_empty(self.aumid.as_deref())
+                .is_some_and(|rule| aumid.is_some_and(|candidate| candidate.trim() == rule))
+    }
+
+    /// Whether this rule matches an X11 app by desktop entry ID or WM_CLASS.
+    pub fn matches_linux(&self, desktop_id: Option<&str>, wm_class: Option<&str>) -> bool {
+        if self.effective_platform() != Some(Platform::Linux) || self.validate().is_err() {
+            return false;
+        }
+        non_empty(self.desktop_id.as_deref()).is_some_and(|rule| {
+            desktop_id.is_some_and(|candidate| strip_desktop(candidate) == strip_desktop(rule))
+        }) || non_empty(self.wm_class.as_deref())
+            .is_some_and(|rule| wm_class.is_some_and(|candidate| candidate.trim() == rule))
+    }
+
+    /// Whether this rule matches a Bench app identity on `platform`.
+    pub fn matches_app(
+        &self,
+        platform: Platform,
+        app: &AppId,
+        app_name: Option<&str>,
+        wm_class: Option<&str>,
+    ) -> bool {
+        if self.effective_platform() != Some(platform) {
+            return false;
+        }
+        match (platform, app) {
+            (Platform::Macos, AppId::BundleId { id }) => {
+                self.matches_macos(Some(id.as_str()), app_name.unwrap_or(""))
+            }
+            (Platform::Windows, AppId::Exe { path }) => {
+                self.matches_windows(Some(path.as_str()), None)
+            }
+            (Platform::Windows, AppId::Aumid { id }) => {
+                self.matches_windows(None, Some(id.as_str()))
+            }
+            (Platform::Linux, AppId::DesktopId { id }) => {
+                self.matches_linux(Some(id.as_str()), wm_class)
+            }
+            _ => false,
+        }
+    }
 }
 
 /// What a direct shortcut does: a window or desk command, or a shell
@@ -204,7 +411,8 @@ pub struct TilingConfig {
     pub layout: Mode,
     pub accordion_padding: i32,
     pub displays: Vec<DisplayRule>,
-    pub float: Vec<FloatRule>,
+    pub float: Vec<AppRule>,
+    pub exclude: Vec<AppRule>,
     pub shortcuts: ShortcutConfig,
     pub hooks: HookConfig,
 }
@@ -218,6 +426,7 @@ impl Default for TilingConfig {
             accordion_padding: 30,
             displays: Vec::new(),
             float: Vec::new(),
+            exclude: Vec::new(),
             shortcuts: ShortcutConfig::default(),
             hooks: HookConfig::default(),
         }
@@ -227,24 +436,91 @@ impl Default for TilingConfig {
 impl TilingConfig {
     /// Reads the namespace; a missing one gives the defaults.
     pub fn from_namespace(value: Option<&serde_json::Value>) -> Result<Self, String> {
-        match value {
-            None => Ok(Self::default()),
+        let config: Self = match value {
+            None => Self::default(),
             Some(value) => serde_json::from_value(value.clone())
-                .map_err(|error| format!("The tiling settings are not valid: {error}")),
-        }
+                .map_err(|error| format!("The tiling settings are not valid: {error}"))?,
+        };
+        Ok(config)
     }
 
-    /// Whether an app's windows float instead of tiling.
+    /// Why each unusable `[[float]]` or `[[exclude]]` rule matches nothing.
+    /// One bad rule never invalidates the rest of the tiling settings, so
+    /// every other exclusion keeps working while the file is fixed.
+    pub fn rule_problems(&self) -> Vec<String> {
+        let float = self.float.iter().map(|rule| ("float", rule));
+        let exclude = self.exclude.iter().map(|rule| ("exclude", rule));
+        let mut counts = std::collections::BTreeMap::<&str, usize>::new();
+        float
+            .chain(exclude)
+            .filter_map(|(table, rule)| {
+                let count = counts.entry(table).or_default();
+                *count += 1;
+                rule.validate()
+                    .err()
+                    .map(|error| format!("[[{table}]] rule {count}: {error}"))
+            })
+            .collect()
+    }
+
+    /// Whether a macOS app is excluded from window management and Bench placement.
+    pub fn excludes_macos(&self, bundle_id: Option<&str>, app_name: &str) -> bool {
+        self.exclude
+            .iter()
+            .any(|rule| rule.matches_macos(bundle_id, app_name))
+    }
+
+    /// Whether a Windows app is excluded from Bench placement.
+    pub fn excludes_windows(&self, exe: Option<&str>, aumid: Option<&str>) -> bool {
+        self.exclude
+            .iter()
+            .any(|rule| rule.matches_windows(exe, aumid))
+    }
+
+    /// Whether an X11 app is excluded from Bench placement.
+    pub fn excludes_linux(&self, desktop_id: Option<&str>, wm_class: Option<&str>) -> bool {
+        self.exclude
+            .iter()
+            .any(|rule| rule.matches_linux(desktop_id, wm_class))
+    }
+
+    /// Whether a Bench app is excluded on `platform`.
+    pub fn excludes_app(
+        &self,
+        platform: Platform,
+        app: &AppId,
+        app_name: Option<&str>,
+        wm_class: Option<&str>,
+    ) -> bool {
+        self.exclude
+            .iter()
+            .any(|rule| rule.matches_app(platform, app, app_name, wm_class))
+    }
+
+    /// Whether an app's windows float on their Workspace instead of tiling.
+    /// Exclusion always wins over float rules.
     pub fn floats(&self, bundle_id: Option<&str>, app_name: &str) -> bool {
-        self.float.iter().any(|rule| {
-            rule.bundle_id
-                .as_deref()
-                .is_some_and(|id| Some(id) == bundle_id)
-                || rule
-                    .app_name
-                    .as_deref()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(app_name))
-        })
+        !self.excludes_macos(bundle_id, app_name)
+            && self
+                .float
+                .iter()
+                .any(|rule| rule.matches_macos(bundle_id, app_name))
+    }
+
+    /// The effective placement rule for a macOS app: Exclude wins over Float,
+    /// and no matching rule means Use Workspace layout.
+    pub fn placement_rule_macos(
+        &self,
+        bundle_id: Option<&str>,
+        app_name: &str,
+    ) -> AppPlacementRule {
+        if self.excludes_macos(bundle_id, app_name) {
+            AppPlacementRule::ExcludeFromManagement
+        } else if self.floats(bundle_id, app_name) {
+            AppPlacementRule::FloatOnWorkspace
+        } else {
+            AppPlacementRule::UseWorkspaceLayout
+        }
     }
 
     /// Gives each display rule that names part of a connected display's
@@ -560,5 +836,129 @@ mod tests {
         assert!(config.floats(Some("com.apple.systempreferences"), "System Settings"));
         assert!(config.floats(None, "calculator"));
         assert!(!config.floats(Some("com.apple.Safari"), "Safari"));
+        // Partial app names or bundle IDs never match.
+        assert!(!config.floats(Some("com.apple.systempreferences.extra"), "System Settings"));
+        assert!(!config.floats(None, "Calculator Plus"));
+    }
+
+    #[test]
+    fn exclude_rules_qualify_by_platform_and_win_over_float() {
+        let config = TilingConfig::from_namespace(Some(&json!({
+            "float": [
+                {"bundleId": "com.grabit.app"},
+                {"platform": "macos", "appName": "Calculator"}
+            ],
+            "exclude": [
+                {"platform": "macos", "bundleId": "com.grabit.app"},
+                {"platform": "macos", "bundleId": "com.grabit.app"},
+                {"appName": "BentoBox"},
+                {"platform": "windows", "exe": "C:\\Program Files\\GrabIt\\GrabIt.exe"},
+                {"platform": "windows", "exe": "Tool.exe"},
+                {"platform": "windows", "aumid": "Contoso.GrabIt_8wekyb3d8bbwe!App"},
+                {"platform": "linux", "desktopId": "org.grabit.App.desktop"},
+                {"platform": "linux", "wmClass": "GrabIt"}
+            ]
+        })))
+        .unwrap();
+
+        // Exclude wins over float, and duplicate rules parse and match cleanly.
+        assert!(config.excludes_macos(Some("com.grabit.app"), "Grab-it"));
+        assert!(!config.floats(Some("com.grabit.app"), "Grab-it"));
+        assert_eq!(
+            config.placement_rule_macos(Some("com.grabit.app"), "Grab-it"),
+            AppPlacementRule::ExcludeFromManagement
+        );
+        assert_eq!(
+            config.placement_rule_macos(None, "Calculator"),
+            AppPlacementRule::FloatOnWorkspace
+        );
+        assert_eq!(
+            config.placement_rule_macos(Some("com.apple.Safari"), "Safari"),
+            AppPlacementRule::UseWorkspaceLayout
+        );
+        assert!(config.excludes_macos(None, "bentobox"));
+        assert!(!config.excludes_macos(None, "BentoBox Helper"));
+
+        // Windows exact exe path, bare exe filename and AUMID.
+        assert!(config.excludes_windows(Some("c:/program files/grabit/grabit.exe"), None));
+        assert!(!config.excludes_windows(Some("D:\\Other\\GrabIt.exe"), None));
+        assert!(config.excludes_windows(Some("D:\\Tools\\tool.EXE"), None));
+        assert!(!config.excludes_windows(Some("D:\\Tools\\OtherTool.exe"), None));
+        assert!(config.excludes_windows(None, Some("Contoso.GrabIt_8wekyb3d8bbwe!App")));
+        assert!(!config.excludes_windows(None, Some("Contoso.GrabIt_8wekyb3d8bbwe!Other")));
+
+        // Linux X11 desktop ID (with or without .desktop) and exact WM_CLASS.
+        assert!(config.excludes_linux(Some("org.grabit.App"), None));
+        assert!(config.excludes_linux(Some("org.grabit.App.desktop"), None));
+        assert!(!config.excludes_linux(Some("org.grabit.Other"), None));
+        assert!(config.excludes_linux(None, Some("GrabIt")));
+        assert!(!config.excludes_linux(None, Some("grabit")));
+
+        // Cross-host rules never match another platform.
+        assert!(!config.excludes_app(
+            Platform::Windows,
+            &AppId::BundleId {
+                id: "com.grabit.app".into()
+            },
+            Some("BentoBox"),
+            None,
+        ));
+        assert!(!config.excludes_app(
+            Platform::Linux,
+            &AppId::DesktopId {
+                id: "com.grabit.app".into()
+            },
+            Some("BentoBox"),
+            Some("BentoBox"),
+        ));
+        assert!(config.excludes_app(
+            Platform::Macos,
+            &AppId::BundleId {
+                id: "com.grabit.app".into()
+            },
+            None,
+            None,
+        ));
+        assert!(config.excludes_app(
+            Platform::Windows,
+            &AppId::Exe {
+                path: "C:\\Program Files\\GrabIt\\GrabIt.exe".into()
+            },
+            None,
+            None,
+        ));
+        assert!(config.excludes_app(
+            Platform::Linux,
+            &AppId::DesktopId {
+                id: "org.other.App".into()
+            },
+            None,
+            Some("GrabIt"),
+        ));
+
+        // An unusable rule matches nothing and is reported, while the
+        // settings and every other rule keep working.
+        for invalid in [
+            json!({}),
+            json!({"bundleId": "   "}),
+            json!({"bundleId": "com.a.b", "exe": "a.exe"}),
+            json!({"platform": "macos", "bundleId": "com.a.b", "exe": "a.exe"}),
+            json!({"platform": "windows", "bundleId": "com.a.b"}),
+            json!({"platform": "linux", "exe": "a.exe"}),
+            json!({"platform": "macos", "desktopId": "org.a.b"}),
+        ] {
+            let config = TilingConfig::from_namespace(Some(&json!({
+                "float": [{"appName": "Calculator"}],
+                "exclude": [invalid.clone(), {"bundleId": "com.grabit.app"}]
+            })))
+            .unwrap();
+            assert_eq!(config.rule_problems().len(), 1, "{invalid}");
+            assert!(config.rule_problems()[0].starts_with("[[exclude]] rule 1: "));
+            assert!(config.excludes_macos(Some("com.grabit.app"), "Grab-it"));
+            assert!(!config.excludes_macos(Some("com.a.b"), ""));
+            assert!(!config.excludes_windows(Some("a.exe"), None));
+            assert!(!config.excludes_linux(Some("org.a.b"), None));
+        }
+        assert!(config.rule_problems().is_empty());
     }
 }

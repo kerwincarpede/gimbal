@@ -3,7 +3,7 @@ import Dialog from "../app/Dialog";
 import { Icon } from "../app/icons";
 import { fileManager, useHost } from "../app/platform";
 import CaptureWindows from "./CaptureWindows";
-import { workspace, type Displays, type OpenWindows, type Profile } from "./api";
+import { workspace, type AppRule, type Displays, type OpenWindows, type Profile } from "./api";
 import { Adder } from "./AddItem";
 import Arrange, { Canvas } from "./Arrange";
 import { healthOf, useHealthChecks } from "./health";
@@ -18,6 +18,7 @@ interface Props {
   profiles: Profile[];
   displays: Displays | null;
   deskNames?: string[] | null;
+  excludeRules?: AppRule[];
   /** Where to begin: the start screen, or straight into one way of starting. */
   start?: Start;
   onCreate: (profile: Profile) => void;
@@ -32,7 +33,7 @@ function nextColour(profiles: Profile[]): number {
 }
 
 /** New workspace: start blank or from what's open now, then Name, What opens and Arrange windows. */
-export default function NewWorkspace({ profiles, displays, deskNames, start = "start", onCreate, onClose }: Props) {
+export default function NewWorkspace({ profiles, displays, deskNames, excludeRules = [], start = "start", onCreate, onClose }: Props) {
   const { platform } = useHost();
   const ids = useId();
   const [phase, setPhase] = useState<"start" | "capture" | "steps">(start === "blank" ? "steps" : start);
@@ -118,7 +119,7 @@ export default function NewWorkspace({ profiles, displays, deskNames, start = "s
   if (phase === "capture") {
     const shown = open?.windows ?? [];
     const preview = open?.available && open.displays.length ? captureItems(open, chosen, platform, assignments) : null;
-    const apps = new Set(shown.filter((window) => chosen.has(window.id)).map((window) => JSON.stringify(window.app))).size;
+    const apps = new Set(shown.filter((window) => !window.excluded && chosen.has(window.id)).map((window) => JSON.stringify(window.app))).size;
     return (
       <Dialog title="Keep what you have open" eyebrow="From what's open now" onClose={onClose} footer={
         <>
@@ -273,7 +274,7 @@ export default function NewWorkspace({ profiles, displays, deskNames, start = "s
             />
           </>
         )}
-        {step === 2 && <Arrange profile={profile} displays={displays} deskNames={deskNames} onChange={setProfile} />}
+        {step === 2 && <Arrange profile={profile} displays={displays} deskNames={deskNames} excludeRules={excludeRules} onChange={setProfile} />}
       </div>
     </Dialog>
   );

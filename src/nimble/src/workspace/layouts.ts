@@ -1,5 +1,6 @@
 import { targetProblem, type Action, type AppId, type Platform } from "../runtime/types";
 import type { OpenWindow, OpenWindows, Placement, Profile, RelativeRect, SavedLayout, WorkspaceDisplay } from "./api";
+import { EXCLUDED_LABEL } from "./rules";
 
 /** Named work-area-relative rectangle presets offered in the visual editor. */
 export interface LayoutPreset {
@@ -345,7 +346,8 @@ export function placeFromWindows(
     const item = profile.items.find(({ id }) => id === placement.itemId);
     const target = item?.targets[platform];
     if (!target || target.type !== "app") return placement;
-    const window = windows.find((candidate) => !used.has(candidate.id)
+    const window = windows.find((candidate) => !candidate.excluded
+      && !used.has(candidate.id)
       && sameAppIdentity(candidate.app, target.app)
       && (!placement.title.trim() || candidate.title === placement.title.trim()));
     if (!window) return placement;
@@ -357,7 +359,7 @@ export function placeFromWindows(
     for (const item of profile.items) {
       const target = item.targets[platform];
       if (target.type !== "app" || placements.some((placement) => placement.itemId === item.id)) continue;
-      const window = windows.find((candidate) => !used.has(candidate.id) && sameAppIdentity(candidate.app, target.app));
+      const window = windows.find((candidate) => !candidate.excluded && !used.has(candidate.id) && sameAppIdentity(candidate.app, target.app));
       if (!window) continue;
       used.add(window.id);
       placed += 1;
@@ -374,6 +376,7 @@ export function placeFromWindows(
 
 /** Why this row cannot safely supply a saved workspace selector. */
 export function captureAssignmentProblem(window: OpenWindow, all: OpenWindow[]): string | null {
+  if (window.excluded) return EXCLUDED_LABEL;
   const peers = all.filter((other) => sameAppIdentity(other.app, window.app));
   if ((peers.length > 1 && !window.title.trim()) || peers.some((other) => other.id !== window.id && other.title.trim() === window.title.trim())) {
     return "Skipped workspace and order: give same-app windows distinct, non-empty titles.";
@@ -383,7 +386,7 @@ export function captureAssignmentProblem(window: OpenWindow, all: OpenWindow[]):
 }
 
 function orderedCapture(open: OpenWindows, chosen: Set<string>, assignments: boolean): OpenWindow[] {
-  const picked = open.windows.filter((window) => chosen.has(window.id));
+  const picked = open.windows.filter((window) => !window.excluded && chosen.has(window.id));
   if (!assignments) return picked;
   // Only managed, unambiguous rows participate; skipped rows keep their slots.
   const sorted = picked.filter((window) => !captureAssignmentProblem(window, open.windows)).sort((a, b) => {

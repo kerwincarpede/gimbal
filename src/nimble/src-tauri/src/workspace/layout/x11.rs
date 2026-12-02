@@ -403,6 +403,28 @@ impl Desktop {
 impl WindowAccess for Desktop {
     type Handle = (u32, String);
 
+    fn app_identity(&self, app: &AppId) -> super::WindowIdentity {
+        let wm_class = desktop_id(app).ok().and_then(startup_class);
+        super::WindowIdentity {
+            wm_class,
+            ..super::WindowIdentity::default()
+        }
+    }
+
+    fn window_identity(&self, (window, _): &Self::Handle, app: &AppId) -> super::WindowIdentity {
+        let values = self.text(*window, AtomEnum::WM_CLASS.into(), AtomEnum::STRING.into());
+        let wm_class = values
+            .split(|byte| *byte == 0)
+            .nth(1)
+            .map(|raw| String::from_utf8_lossy(raw).into_owned())
+            .filter(|class| !class.is_empty())
+            .or_else(|| desktop_id(app).ok().and_then(startup_class));
+        super::WindowIdentity {
+            wm_class,
+            ..super::WindowIdentity::default()
+        }
+    }
+
     fn windows(&self, app: &AppId) -> Result<Vec<Window<Self::Handle>>, String> {
         let id = desktop_id(app)?;
         let class = startup_class(id);

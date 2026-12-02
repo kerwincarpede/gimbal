@@ -16,9 +16,9 @@ use super::{
     activity::{ActivityEntry, ActivityState},
     apps,
     layout::{
-        Display, LayoutOutcome, Placement, PlacementResult, WAYLAND_GUIDANCE, WindowAccess,
-        ambiguous_placements, inspect_existing_on, restore_on_with_focus, select,
-        summarize_placements,
+        Display, EXCLUDED_PLACEMENT, LayoutOutcome, Placement, PlacementResult, WAYLAND_GUIDANCE,
+        WindowAccess, ambiguous_placements, inspect_existing_on, is_app_excluded,
+        restore_on_with_focus, select, summarize_placements,
     },
     profiles::Profile,
 };
@@ -133,25 +133,32 @@ impl Activation {
             }
             ActivationMode::Activate | ActivationMode::Switch => {}
         }
-        if self.mode != ActivationMode::Activate {
-            for item in &self.items {
-                let mut seen = Vec::new();
-                for placement in &item.placements {
-                    let message = match placement {
-                        PlacementResult::Fallback { message } => Some(message),
-                        PlacementResult::Skipped { message }
-                            if self.mode == ActivationMode::Switch =>
-                        {
-                            Some(message)
-                        }
-                        _ => None,
-                    };
-                    if let Some(message) = message
-                        && !seen.contains(&message.as_str())
+        for item in &self.items {
+            let mut seen = Vec::new();
+            for placement in &item.placements {
+                let message = match placement {
+                    PlacementResult::Fallback { message }
+                        if self.mode != ActivationMode::Activate =>
                     {
-                        seen.push(message.as_str());
-                        parts.push(format!("{}: {message}", item.label));
+                        Some(message)
                     }
+                    // An excluded app is reported in every mode; a restore
+                    // already named an item none of whose windows moved.
+                    PlacementResult::Skipped { message }
+                        if self.mode == ActivationMode::Switch
+                            || (message == EXCLUDED_PLACEMENT
+                                && !(self.mode == ActivationMode::Restore
+                                    && item.result == ItemResult::Unavailable)) =>
+                    {
+                        Some(message)
+                    }
+                    _ => None,
+                };
+                if let Some(message) = message
+                    && !seen.contains(&message.as_str())
+                {
+                    seen.push(message.as_str());
+                    parts.push(format!("{}: {message}", item.label));
                 }
             }
         }
@@ -751,6 +758,7 @@ pub(super) enum LayoutPlan<'a, D> {
         placements: &'a [Placement],
         ambiguous: HashSet<String>,
         exact_topology: bool,
+        tiling: Box<crate::tiling::TilingConfig>,
     },
 }
 
@@ -758,6 +766,7 @@ pub(super) fn plan_layout<'a, D>(
     profile: &'a Profile,
     platform: Platform,
     wayland: bool,
+    tiling: crate::tiling::TilingConfig,
     open_desktop: impl FnOnce() -> Result<(D, Vec<Display>), String>,
 ) -> LayoutPlan<'a, D> {
     let has_platform_layouts = profile
@@ -787,6 +796,7 @@ pub(super) fn plan_layout<'a, D>(
             placements: &saved.placements,
             ambiguous: ambiguous_placements(profile, saved),
             exact_topology,
+            tiling: Box::new(tiling),
         },
         Ok(None) if profile.landing_desk.is_some() => LayoutPlan::Selected {
             desktop,
@@ -794,6 +804,7 @@ pub(super) fn plan_layout<'a, D>(
             placements: &[],
             ambiguous: Default::default(),
             exact_topology: true,
+            tiling: Box::new(tiling),
         },
         Ok(None) => LayoutPlan::None,
         Err(reason) => LayoutPlan::Unavailable(reason),
@@ -891,6 +902,7 @@ pub(super) fn restore_item_placements<D: WindowAccess>(
         displays,
         placements,
         ambiguous,
+        tiling,
         ..
     } = plan
     else {
@@ -905,14 +917,28 @@ pub(super) fn restore_item_placements<D: WindowAccess>(
     }
     match (item.targets.for_platform(platform), item_result) {
         (Target::App { app }, ItemResult::Reused) => {
+            if is_app_excluded(tiling, platform, app, &desktop.app_identity(app)) {
+                return matching
+                    .iter()
+                    .map(|_| PlacementResult::skipped(EXCLUDED_PLACEMENT))
+                    .collect();
+            }
             with_unambiguous(&matching, ambiguous, |safe| {
-                restore_on_with_focus(desktop, displays, app, safe, false, check)
+                restore_on_with_focus(desktop, displays, app, safe, false, platform, tiling, check)
             })
             .0
         }
         (Target::App { app }, ItemResult::HandedOff | ItemResult::AlreadyRequested) => {
+            if is_app_excluded(tiling, platform, app, &desktop.app_identity(app)) {
+                return matching
+                    .iter()
+                    .map(|_| PlacementResult::skipped(EXCLUDED_PLACEMENT))
+                    .collect();
+            }
             with_unambiguous(&matching, ambiguous, |safe| {
-                restore_on_with_focus(desktop, displays, app, safe, waiting, check)
+                restore_on_with_focus(
+                    desktop, displays, app, safe, waiting, platform, tiling, check,
+                )
             })
             .0
         }
@@ -940,6 +966,7 @@ pub(super) fn switch_item_placements<D: WindowAccess>(
         displays,
         placements,
         ambiguous,
+        tiling,
         ..
     } = plan
     else {
@@ -953,26 +980,56 @@ pub(super) fn switch_item_placements<D: WindowAccess>(
         .filter(|placement| placement.item_id == item.id)
         .collect();
     if matching.is_empty() {
+        if is_app_excluded(tiling, platform, app, &desktop.app_identity(app)) {
+            return (Vec::new(), None);
+        }
         let handle = (*item_result == ItemResult::Reused)
             .then(|| {
-                desktop
-                    .windows(app)
-                    .ok()
-                    .and_then(|mut list| (!list.is_empty()).then(|| list.swap_remove(0).handle))
+                desktop.windows(app).ok().and_then(|mut list| {
+                    let idx = list.iter().position(|window| {
+                        !is_app_excluded(
+                            tiling,
+                            platform,
+                            app,
+                            &desktop.window_identity(&window.handle, app),
+                        )
+                    })?;
+                    Some(list.swap_remove(idx).handle)
+                })
             })
             .flatten();
         return (Vec::new(), handle.map(|h| (app.clone(), h)));
     }
     match item_result {
         ItemResult::Reused => {
+            if is_app_excluded(tiling, platform, app, &desktop.app_identity(app)) {
+                return (
+                    matching
+                        .iter()
+                        .map(|_| PlacementResult::skipped(EXCLUDED_PLACEMENT))
+                        .collect(),
+                    None,
+                );
+            }
             let (results, focus) = with_unambiguous(&matching, ambiguous, |safe| {
-                inspect_existing_on(desktop, app, safe, check)
+                inspect_existing_on(desktop, app, safe, platform, tiling, check)
             });
             (results, focus.map(|h| (app.clone(), h)))
         }
         ItemResult::HandedOff | ItemResult::AlreadyRequested => {
+            if is_app_excluded(tiling, platform, app, &desktop.app_identity(app)) {
+                return (
+                    matching
+                        .iter()
+                        .map(|_| PlacementResult::skipped(EXCLUDED_PLACEMENT))
+                        .collect(),
+                    None,
+                );
+            }
             let (results, focus) = with_unambiguous(&matching, ambiguous, |safe| {
-                restore_on_with_focus(desktop, displays, app, safe, waiting, check)
+                restore_on_with_focus(
+                    desktop, displays, app, safe, waiting, platform, tiling, check,
+                )
             });
             (results, focus.map(|h| (app.clone(), h)))
         }
@@ -1385,6 +1442,27 @@ mod tests {
              No windows were moved (1 placement skipped)."
         );
         assert!(!message.contains("unavailable on this platform"));
+
+        // An excluded window in a partly placed restore is named once.
+        activations.start_restore(&single, &single.items).unwrap();
+        activations.execute_with_layout(
+            &single.items,
+            |_| {
+                (
+                    ItemResult::Reused,
+                    vec![
+                        PlacementResult::Restored {
+                            message: "Window restored on HISENSE.".into(),
+                        },
+                        PlacementResult::skipped(EXCLUDED_PLACEMENT),
+                    ],
+                )
+            },
+            |_, _| None,
+        );
+        let message = activations.current().unwrap().shortfall().unwrap();
+        assert_eq!(message.matches(EXCLUDED_PLACEMENT).count(), 1, "{message}");
+        assert!(message.contains("Browser: Excluded · not positioned"));
     }
 
     #[test]
@@ -1712,9 +1790,13 @@ mod tests {
             #[cfg(target_os = "macos")]
             app_kit: None,
         }];
-        let plan = plan_layout(&laid_out, Platform::Linux, false, || {
-            Ok((desktop, displays))
-        });
+        let plan = plan_layout(
+            &laid_out,
+            Platform::Linux,
+            false,
+            crate::tiling::TilingConfig::default(),
+            || Ok((desktop, displays)),
+        );
         let activations = Activations::default();
         assert_eq!(check_restore(&laid_out, Platform::Linux, false), Ok(()));
         let items = restore_items(&laid_out, Platform::Linux, &plan);
@@ -1746,9 +1828,13 @@ mod tests {
         assert_eq!(done.items[0].placements.len(), 1);
 
         // Unavailable adapter reports permission/capability failure without claiming Reused.
-        let denied = plan_layout::<FakeDesktop>(&laid_out, Platform::Linux, false, || {
-            Err("Permission denied.".into())
-        });
+        let denied = plan_layout::<FakeDesktop>(
+            &laid_out,
+            Platform::Linux,
+            false,
+            crate::tiling::TilingConfig::default(),
+            || Err("Permission denied.".into()),
+        );
         let (denied_item, denied_placements) =
             restore_existing_item(&denied, &laid_out.items[0], Platform::Linux, || Ok(()));
         assert_eq!(
@@ -1778,6 +1864,7 @@ mod tests {
             placements: &[],
             ambiguous: Default::default(),
             exact_topology: true,
+            tiling: Default::default(),
         };
         assert_eq!(
             restore_existing_item(&empty_selected, &laid_out.items[0], Platform::Linux, || Ok(
@@ -1798,9 +1885,13 @@ mod tests {
         ));
 
         // Wayland without compositor command reports launch-only honestly.
-        let wayland_only = plan_layout::<FakeDesktop>(&laid_out, Platform::Linux, true, || {
-            panic!("Wayland must not open native X11 desktop")
-        });
+        let wayland_only = plan_layout::<FakeDesktop>(
+            &laid_out,
+            Platform::Linux,
+            true,
+            crate::tiling::TilingConfig::default(),
+            || panic!("Wayland must not open native X11 desktop"),
+        );
         assert!(matches!(
             finalize_layout(
                 &wayland_only,
@@ -1871,7 +1962,13 @@ mod tests {
             windows: vec![window(21, "Browser")],
             placed: RefCell::new(Vec::new()),
         };
-        let plan = plan_layout(&profile, Platform::Linux, false, || Ok((desktop, desk)));
+        let plan = plan_layout(
+            &profile,
+            Platform::Linux,
+            false,
+            crate::tiling::TilingConfig::default(),
+            || Ok((desktop, desk)),
+        );
         let items = restore_items(&profile, Platform::Linux, &plan);
         assert_eq!(
             items
@@ -1921,9 +2018,13 @@ mod tests {
             check_restore(&no_layouts, Platform::Linux, true)
                 .is_err_and(|message| message.contains("Wayland compositor command"))
         );
-        let wayland = plan_layout::<FakeDesktop>(&profile, Platform::Linux, true, || {
-            panic!("Wayland must not open native X11 desktop")
-        });
+        let wayland = plan_layout::<FakeDesktop>(
+            &profile,
+            Platform::Linux,
+            true,
+            crate::tiling::TilingConfig::default(),
+            || panic!("Wayland must not open native X11 desktop"),
+        );
         assert!(restore_items(&profile, Platform::Linux, &wayland).is_empty());
     }
 
@@ -1997,6 +2098,7 @@ mod tests {
             placements: &placements,
             ambiguous: Default::default(),
             exact_topology: true,
+            tiling: Default::default(),
         };
         let editor = action("Editor", app("org.example.Editor"));
 
@@ -2249,6 +2351,7 @@ mod tests {
             placements: &placements,
             ambiguous: Default::default(),
             exact_topology: true,
+            tiling: Default::default(),
         };
         let editor = action("Editor", app("org.example.Editor"));
         let (results, focus) = switch_item_placements(

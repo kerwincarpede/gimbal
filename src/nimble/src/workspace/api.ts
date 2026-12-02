@@ -83,9 +83,42 @@ export interface OpenWindow {
   app: AppId;
   appName: string;
   assignment?: CapturedAssignment;
+  excluded?: boolean;
   title: string;
   displayId: string;
   rect: RelativeRect;
+}
+
+/** Mirrors `AppRule` in src-tauri/src/tiling/rules.rs. */
+export interface AppRule {
+  platform?: Platform;
+  bundleId?: string;
+  appName?: string;
+  exe?: string;
+  aumid?: string;
+  desktopId?: string;
+  wmClass?: string;
+}
+
+/** Mirrors `ReleaseState` in src-tauri/src/tiling/rules.rs. */
+export type ReleaseState = "releasing" | "blocked";
+
+/** Mirrors `PendingExclusionRelease` in src-tauri/src/tiling/rules.rs. */
+export interface PendingExclusionRelease {
+  bundleId: string;
+  appName: string;
+  workspace: string;
+  state: ReleaseState;
+  reason?: string;
+}
+
+/** Mirrors `AppRulesSnapshot` in src-tauri/src/workspace/mod.rs. */
+export interface AppRulesSnapshot {
+  float: AppRule[];
+  exclude: AppRule[];
+  pendingReleases: PendingExclusionRelease[];
+  /** Rules that match nothing, and why. */
+  problems: string[];
 }
 
 /** Mirrors `OpenWindows` in src-tauri/src/workspace/layout/mod.rs. */
@@ -170,6 +203,7 @@ export type WorkspaceRequest =
   | { kind: "load" }
   | { kind: "displays" }
   | { kind: "deskNames" }
+  | { kind: "appRules" }
   | { kind: "activate"; profileId: string; folder: string; basedOn: string }
   | { kind: "switch"; profileId: string; folder: string; basedOn: string }
   | { kind: "restore"; profileId: string; folder: string; basedOn: string }
@@ -187,6 +221,7 @@ export interface WorkspaceResults {
   load: WorkspaceSnapshot;
   displays: Displays;
   deskNames: string[];
+  appRules: AppRulesSnapshot;
   activate: Activation;
   switch: Activation;
   restore: Activation;

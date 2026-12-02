@@ -5,6 +5,8 @@ pub(crate) mod desk_config;
 mod desks;
 pub(crate) mod editor;
 
+pub use crate::tiling::rules::{PendingExclusionRelease, ReleaseState};
+
 /// This computer's override naming the display each desk prefers, by desk
 /// name. Displays differ between computers, so they live in computers.toml.
 pub const DESK_DISPLAYS: &str = "deskDisplays";
@@ -12,6 +14,21 @@ pub const DESK_DISPLAYS: &str = "deskDisplays";
 /// Why Workspace commands wait while an edit can be neither finished nor undone.
 #[cfg(unix)]
 const EDIT_PENDING: &str = "Nimble couldn't finish or undo a Workspace edit. Check that your Nimble folder can be written, then try again.";
+
+/// Parked windows of excluded apps still waiting to return to view before
+/// Nimble releases ownership of them.
+pub(crate) fn pending_exclusion_releases() -> Vec<PendingExclusionRelease> {
+    #[cfg(unix)]
+    if let Some(manager) = MANAGER.get() {
+        return manager
+            .state
+            .lock()
+            .unwrap()
+            .pending_exclusion_releases
+            .clone();
+    }
+    Vec::new()
+}
 
 /// The JSON Schema of the `desks` namespace, the same on every system.
 pub fn desks_schema() -> schemars::Schema {
@@ -83,6 +100,7 @@ struct State {
     quitting: bool,
     /// Tiling holds still while ownership is kept.
     paused: bool,
+    tiling_config: crate::tiling::TilingConfig,
     desks: desks::Desks,
     actions: actions::Tracker,
     desk_error: Option<String>,
@@ -92,6 +110,7 @@ struct State {
     isolation_visibility: Option<&'static str>,
     observed_topology: Option<Topology>,
     isolation_recovery_error: Option<String>,
+    pending_exclusion_releases: Vec<PendingExclusionRelease>,
     recovery_error: Option<String>,
     login_management_reason: Option<String>,
     tiled: usize,
@@ -121,12 +140,17 @@ impl State {
         }
     }
 
+    /// Whether mandatory journal recovery or a blocked excluded-app release is pending.
+    fn recovery_pending(&self) -> bool {
+        self.isolation.needs_recovery() || !self.pending_exclusion_releases.is_empty()
+    }
+
     /// Whether windows should be tiled this tick.
     fn tiling(&self) -> bool {
         self.ownership() == "manager"
             && !self.paused
             && !self.workspace_edit_pending
-            && !self.isolation.needs_recovery()
+            && !self.recovery_pending()
     }
 
     fn snapshot(&self) -> Value {
@@ -136,7 +160,7 @@ impl State {
         } else {
             "focus"
         };
-        let mode = if self.isolation.needs_recovery() {
+        let mode = if self.recovery_pending() {
             "recoveryPending"
         } else if requested == "isolated" && self.isolation_reason.is_none() && self.tiling() {
             "isolated"
@@ -154,6 +178,7 @@ impl State {
             "enabled":self.requested,"ownership":self.ownership(),"conflict":env.conflict,
             "shortcutError":self.shortcut_error,"paused":self.paused,"tiledWindows":self.tiled,"tilingError":self.tiling_error,
             "recoveryError":self.isolation_recovery_error.as_ref().or(self.recovery_error.as_ref()),
+            "pendingExclusionReleases":self.pending_exclusion_releases,
             "deskMode":mode,"deskRequestedMode":requested,"deskFallbackReason":self.isolation_reason,
             "workspaceMode":mode,"workspaceRequestedMode":requested,"workspaceFallbackReason":self.isolation_reason,
             "focusedApp":env.focused,"deskError":self.desk_error,"workspaceError":self.desk_error,
@@ -180,11 +205,15 @@ impl State {
 type BenchRunner = Box<dyn Fn(&str, Option<&str>) -> Result<(), String> + Send + Sync>;
 
 #[cfg(unix)]
+type TilingReader = Box<dyn Fn() -> Result<crate::tiling::TilingConfig, String> + Send + Sync>;
+
+#[cfg(unix)]
 struct Manager {
     state: Mutex<State>,
     changed: Condvar,
     observe: Mutex<Box<dyn Fn() -> Observation + Send>>,
     read_desks: Box<dyn Fn() -> Result<desks::Config, String> + Send + Sync>,
+    read_tiling: Option<TilingReader>,
     run_bench: BenchRunner,
     events: std::sync::OnceLock<std::sync::mpsc::Sender<Event>>,
     subscribers: std::sync::atomic::AtomicUsize,
@@ -226,6 +255,7 @@ impl Manager {
                 requested: false,
                 quitting: false,
                 paused: false,
+                tiling_config: crate::tiling::TilingConfig::default(),
                 desks,
                 actions: actions::Tracker::default(),
                 desk_error,
@@ -235,6 +265,7 @@ impl Manager {
                 isolation_visibility: Some("Waiting for a fresh Workspace visibility sample."),
                 observed_topology: None,
                 isolation_recovery_error: None,
+                pending_exclusion_releases: Vec::new(),
                 recovery_error: None,
                 login_management_reason: None,
                 tiled: 0,
@@ -248,6 +279,7 @@ impl Manager {
             changed: Condvar::new(),
             observe: Mutex::new(Box::new(observe)),
             read_desks: Box::new(read_desks),
+            read_tiling: None,
             run_bench: Box::new(
                 |_, _| Err("Bench actions are unavailable in this session.".into()),
             ),
@@ -332,6 +364,14 @@ impl Manager {
         }
     }
 
+    fn with_tiling(
+        mut self,
+        read_tiling: impl Fn() -> Result<crate::tiling::TilingConfig, String> + Send + Sync + 'static,
+    ) -> Self {
+        self.read_tiling = Some(Box::new(read_tiling));
+        self
+    }
+
     fn with_bench(
         mut self,
         run_bench: impl Fn(&str, Option<&str>) -> Result<(), String> + Send + Sync + 'static,
@@ -410,7 +450,78 @@ impl Manager {
         Self::check_isolation(state, &mut self.tiler.lock().unwrap(), &screens);
     }
 
+    /// Brings back parked windows belonging to newly excluded apps before
+    /// releasing ownership of them. Unrelated parked windows stay parked.
+    fn release_excluded_parked(
+        state: &mut State,
+        tiler: &mut Tiler,
+        screens: &[Screen],
+    ) -> Result<(), String> {
+        let excluded_pending = state.isolation.pending_for_excluded(
+            |bundle_id, app_name| state.tiling_config.excludes_macos(bundle_id, app_name),
+            ReleaseState::Releasing,
+            None,
+        );
+        if excluded_pending.is_empty() {
+            if !state.pending_exclusion_releases.is_empty() && !state.isolation.needs_recovery() {
+                // The rule was removed while a release was blocked.
+                state.isolation_recovery_error = None;
+            }
+            state.pending_exclusion_releases.clear();
+            return Ok(());
+        }
+        // Callers only release while Nimble owns placement; these keep the
+        // windows parked and say why if that ever changes.
+        if !state.observation.permission {
+            let reason = "Workspace recovery needs Accessibility permission.";
+            state.pending_exclusion_releases = state.isolation.pending_for_excluded(
+                |bundle_id, app_name| state.tiling_config.excludes_macos(bundle_id, app_name),
+                ReleaseState::Blocked,
+                Some(reason),
+            );
+            state.isolation_recovery_error = Some(reason.into());
+            return Err(reason.into());
+        }
+        if state.observation.conflict.is_some() || state.recipes > 0 {
+            let reason = "Workspace recovery is waiting for exclusive placement access.";
+            state.pending_exclusion_releases = state.isolation.pending_for_excluded(
+                |bundle_id, app_name| state.tiling_config.excludes_macos(bundle_id, app_name),
+                ReleaseState::Blocked,
+                Some(reason),
+            );
+            state.isolation_recovery_error = Some(reason.into());
+            return Err(reason.into());
+        }
+        let tiling_config = state.tiling_config.clone();
+        match state.isolation.release_excluded(
+            tiler.desktop(),
+            screens,
+            state.observed_topology.as_ref(),
+            |bundle_id, app_name| tiling_config.excludes_macos(bundle_id, app_name),
+        ) {
+            Ok(report) => {
+                tiler.set_parked(&state.isolation);
+                for id in report.released_ids {
+                    tiler.release_window(screens, id);
+                    state.desks.drop_window(id);
+                }
+                state.pending_exclusion_releases.clear();
+                if !state.isolation.needs_recovery() {
+                    state.isolation_recovery_error = None;
+                }
+                Ok(())
+            }
+            Err((error, blocked)) => {
+                tiler.set_parked(&state.isolation);
+                state.pending_exclusion_releases = blocked;
+                state.isolation_recovery_error = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+
     /// Restore journalled windows only while no other process owns placement.
+    /// Mandatory journal recovery is never suppressed by app exclusion rules.
     fn recover_isolation(
         state: &mut State,
         tiler: &mut Tiler,
@@ -432,6 +543,32 @@ impl Manager {
         };
         tiler.set_parked(&state.isolation);
         state.isolation_recovery_error = result.as_ref().err().cloned();
+        let reason = state.isolation_recovery_error.as_deref();
+        state.pending_exclusion_releases = state.isolation.pending_for_excluded(
+            |bundle_id, app_name| state.tiling_config.excludes_macos(bundle_id, app_name),
+            if reason.is_some() {
+                ReleaseState::Blocked
+            } else {
+                ReleaseState::Releasing
+            },
+            reason,
+        );
+        if result.is_ok() {
+            let excluded_ids: std::collections::BTreeSet<_> = tiler
+                .observed
+                .iter()
+                .filter(|w| {
+                    state
+                        .tiling_config
+                        .excludes_macos(w.bundle_id.as_deref(), &w.app_name)
+                })
+                .map(|w| w.id)
+                .collect();
+            for &id in &excluded_ids {
+                tiler.release_window(screens, id);
+            }
+            state.desks.forget_windows(&excluded_ids);
+        }
         result
     }
 
@@ -450,34 +587,41 @@ impl Manager {
         if !requested || !active {
             state.isolation.require_recovery();
         }
+        if state.isolation.has_entries() && !state.isolation.needs_recovery() {
+            let _ = Self::release_excluded_parked(state, tiler, screens);
+        }
         if state.isolation.needs_recovery() {
             let _ = Self::recover_isolation(state, tiler, screens);
         }
-        let (topology, reason) = match topology {
-            Some(Ok(topology)) if state.observed_topology.as_ref() != Some(&topology) => (
-                None,
-                Some("Waiting for a fresh display arrangement.".into()),
-            ),
-            Some(Ok(topology)) => match state.isolation.admission(&topology, screens) {
-                Ok(()) if tiler.ready_for_isolation() => (
-                    Some(topology),
-                    state.isolation_visibility.map(str::to_owned),
-                ),
-                Ok(()) => (
+        let (topology, reason) = if !state.pending_exclusion_releases.is_empty() {
+            (None, state.isolation_recovery_error.clone())
+        } else {
+            match topology {
+                Some(Ok(topology)) if state.observed_topology.as_ref() != Some(&topology) => (
                     None,
-                    Some("Waiting for the window manager's first placement sample.".into()),
+                    Some("Waiting for a fresh display arrangement.".into()),
                 ),
-                Err(reason) => (None, Some(reason)),
-            },
-            Some(Err(error)) => (None, Some(error)),
-            None if requested => (
-                None,
-                Some(
-                    "Isolated Workspaces need active placement ownership and valid Workspace settings."
-                        .into(),
+                Some(Ok(topology)) => match state.isolation.admission(&topology, screens) {
+                    Ok(()) if tiler.ready_for_isolation() => (
+                        Some(topology),
+                        state.isolation_visibility.map(str::to_owned),
+                    ),
+                    Ok(()) => (
+                        None,
+                        Some("Waiting for the window manager's first placement sample.".into()),
+                    ),
+                    Err(reason) => (None, Some(reason)),
+                },
+                Some(Err(error)) => (None, Some(error)),
+                None if requested => (
+                    None,
+                    Some(
+                        "Isolated Workspaces need active placement ownership and valid Workspace settings."
+                            .into(),
+                    ),
                 ),
-            ),
-            None => (None, None),
+                None => (None, None),
+            }
         };
         if topology.is_none() {
             state.isolation_visibility = Some("Waiting for a fresh Workspace visibility sample.");
@@ -498,7 +642,7 @@ impl Manager {
         } else if state.isolation.visible_inactive_windows(
             topology,
             &view,
-            &tiler.isolation_candidates(),
+            &tiler.isolation_candidates(&state.tiling_config),
         ) {
             Some(
                 "An inactive Workspace has a visible window. Switch to its Workspace to reconcile.",
@@ -534,6 +678,7 @@ impl Manager {
         // Serialise desktop reads so an older sample cannot overwrite a newer one.
         let observe = self.observe.lock().unwrap();
         let config = (self.read_desks)();
+        let tiling_update = self.read_tiling.as_ref().and_then(|read| read().ok());
         let track_topology = config
             .as_ref()
             .is_ok_and(|config| config.mode == Mode::Isolated)
@@ -556,6 +701,12 @@ impl Manager {
             let new_topology = next.displays != state.observation.displays;
             state.observation = next;
             state.observed_topology = observed_topology;
+            if let Some(tiling) = tiling_update
+                && tiling != state.tiling_config
+            {
+                state.tiling_config = tiling;
+                changed = true;
+            }
             match config {
                 Ok(config) => {
                     // Reading settles an unfinished Workspace edit first, so
@@ -596,6 +747,7 @@ impl Manager {
                 state.isolation.needs_recovery(),
                 state.isolation_reason.clone(),
                 state.isolation_recovery_error.clone(),
+                state.pending_exclusion_releases.clone(),
             );
             let mut tiler = self.tiler.lock().unwrap();
             Self::check_isolation(state, &mut tiler, &screens);
@@ -606,6 +758,7 @@ impl Manager {
                         state.isolation.needs_recovery(),
                         state.isolation_reason.clone(),
                         state.isolation_recovery_error.clone(),
+                        state.pending_exclusion_releases.clone(),
                     )
         });
     }
@@ -626,7 +779,7 @@ impl Manager {
                 Err(error) => Some(format!("Could not check Start at login: {error}")),
                 Ok(false) => Some("Start at login is off.".into()),
                 Ok(true) if !opted_in => Some("Resume window management at login is off.".into()),
-                Ok(true) if state.isolation.needs_recovery() => {
+                Ok(true) if state.recovery_pending() => {
                     Some("Workspace recovery was pending at login.".into())
                 }
                 Ok(true) if !state.observation.supported || !state.observation.permission => {
@@ -713,12 +866,27 @@ impl Manager {
             return Err("Window management is paused.".into());
         }
         let screens = crate::tiling::screens(&state.observation.displays);
+        if let Some(read_tiling) = &self.read_tiling
+            && let Ok(tiling) = read_tiling()
+        {
+            state.tiling_config = tiling;
+        }
         let mut tiler = self.tiler.lock().unwrap();
         let topology = Self::check_isolation(&mut state, &mut tiler, &screens);
-        if state.isolation.needs_recovery() {
+        if state.recovery_pending() {
             return Err("Restore the pending Workspace windows before changing Workspaces.".into());
         }
-        tiler.set_overlay(&state.desks.config.overlay);
+        let effective_config =
+            effective(&state.tiling_config, &state.desks.config.overlay, &screens);
+        let active_overlay = if state.tiling_config.excludes_macos(
+            Some(&state.desks.config.overlay),
+            &state.desks.config.overlay,
+        ) {
+            ""
+        } else {
+            &state.desks.config.overlay
+        };
+        tiler.set_overlay(active_overlay);
         for (id, desk) in tiler.take_reassigned() {
             state.desks.assign(id, &desk);
         }
@@ -727,25 +895,57 @@ impl Manager {
             return Err("Bring back the parked bench window before sending it.".into());
         }
         let mut desks = state.desks.clone();
-        let focused = match tiler.sample() {
-            Ok(focused) => focused,
-            Err(error) => {
-                if topology.is_some() {
-                    state.isolation.decline(error.clone());
-                    state.isolation_reason = Some(error.clone());
-                    state.revision += 1;
-                    self.changed.notify_all();
-                }
-                return Err(error);
+        if let Err(error) = tiler.sample() {
+            if topology.is_some() {
+                state.isolation.decline(error.clone());
+                state.isolation_reason = Some(error.clone());
+                state.revision += 1;
+                self.changed.notify_all();
             }
-        };
+            return Err(error);
+        }
+        let excluded_ids: std::collections::BTreeSet<_> = tiler
+            .observed
+            .iter()
+            .filter(|w| {
+                effective_config.excludes_macos(w.bundle_id.as_deref(), &w.app_name)
+                    && state.isolation.parked_frame(w.id).is_none()
+            })
+            .map(|w| w.id)
+            .collect();
         desks.prune(tiler.known_ids());
-        desks.observe_with_mode(&tiler.observed, focused, &screens, topology.is_some());
+        desks.forget_windows(&excluded_ids);
+        let managed = tiler.managed_observed(&effective_config);
+        let focused = tiler.focused_managed(&effective_config);
+        if matches!(command, "desk-send" | "desk-send-and-follow") {
+            if let Some(id) = sent {
+                if let Some(window) = tiler.observed.iter().find(|w| {
+                    w.id == id
+                        && effective_config.excludes_macos(w.bundle_id.as_deref(), &w.app_name)
+                }) {
+                    return Err(format!("{} is excluded.", window.app_name));
+                }
+            } else if let Some(window) = tiler.focused_excluded(&effective_config) {
+                return Err(format!("{} is excluded.", window.app_name));
+            } else if tiler.focused().is_none()
+                && let Some(app) = tiler.desktop().focused_window_app()
+                && effective_config
+                    .excludes_macos(app.bundle_id.as_deref(), app.name.as_deref().unwrap_or(""))
+            {
+                let name = app
+                    .name
+                    .as_deref()
+                    .or(app.bundle_id.as_deref())
+                    .unwrap_or("This app");
+                return Err(format!("{name} is excluded."));
+            }
+        }
+        desks.observe_with_mode(&managed, focused, &screens, topology.is_some());
         let Some(switch) = desks.switch(
             command,
             target,
             no_wrap,
-            &tiler.observed,
+            &managed,
             sent.or(focused),
             &screens,
         )?
@@ -755,7 +955,7 @@ impl Manager {
         let mut overlay_error = None;
         if let Some(topology) = &topology {
             let view = desks.view(&screens);
-            let candidates = tiler.isolation_candidates();
+            let candidates = tiler.isolation_candidates(&effective_config);
             if sent.is_some_and(|id| !candidates.iter().any(|window| window.id == id)) {
                 return Err(
                     "The bench window is ineligible for isolated Workspace placement.".into(),
@@ -825,12 +1025,12 @@ impl Manager {
                 let _ = tiler.focus(id);
             }
         }
-        desks.acknowledge_focus(tiler.focused());
+        desks.acknowledge_focus(tiler.focused_managed(&effective_config));
         // Tile the selected desk immediately. If an isolated move appears
         // unsettled in this read, recover before placing anything else.
         tiler.set_desks(desks.view(&screens));
         if state.tiling() {
-            match tiler.retile(&screens) {
+            match tiler.retile(&screens, Some(&effective_config)) {
                 Ok(()) => state.tiled = tiler.tiled(),
                 Err(error) if topology.is_some() => {
                     tiler.set_desks(state.desks.view(&screens));
@@ -888,6 +1088,35 @@ impl Manager {
         }
         let (desk, window) = state.desks.focus();
         let bundle_id = state.observation.focused.clone();
+        // Observe excluded focus for bar hooks without changing Workspace selection.
+        if let Some(excluded) = tiler.focused_excluded(&state.tiling_config) {
+            return hooks::Sample::Focused(hooks::Focus {
+                desk: desk.to_owned(),
+                window: Some(excluded.id),
+                app: excluded.app_name.clone(),
+                bundle_id: excluded.bundle_id.clone().or(bundle_id).unwrap_or_default(),
+            });
+        }
+        // The sampled app can be a tick old, so only trust it when the
+        // tiler sees no focused window of its own.
+        if let Some(focused_app) = state.focused_window_app.as_ref()
+            && tiler.focused().is_none()
+            && state.tiling_config.excludes_macos(
+                focused_app.bundle_id.as_deref(),
+                focused_app.name.as_deref().unwrap_or(""),
+            )
+        {
+            return hooks::Sample::Focused(hooks::Focus {
+                desk: desk.to_owned(),
+                window: focused_app.window,
+                app: focused_app.name.clone().unwrap_or_default(),
+                bundle_id: focused_app
+                    .bundle_id
+                    .clone()
+                    .or(bundle_id)
+                    .unwrap_or_default(),
+            });
+        }
         // The focused window's app, else the frontmost app by its bundle ID.
         let app = tiler
             .observed
@@ -919,13 +1148,18 @@ impl Manager {
         place: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
         let mut state = self.state.lock().unwrap();
+        if let Some(read_tiling) = &self.read_tiling
+            && let Ok(tiling) = read_tiling()
+        {
+            state.tiling_config = tiling;
+        }
         let screens = crate::tiling::screens(&state.observation.displays);
         let mut tiler = self.tiler.lock().unwrap();
         for (id, desk) in tiler.take_reassigned() {
             state.desks.assign(id, &desk);
         }
         let topology = Self::check_isolation(&mut state, &mut tiler, &screens);
-        if state.isolation.needs_recovery() {
+        if state.recovery_pending() {
             return Err(
                 "Restore the pending Workspace windows before placing a bench window.".into(),
             );
@@ -941,13 +1175,35 @@ impl Manager {
             );
         }
         let id = id.ok();
-        if !screens.is_empty()
-            && let Ok(focused) = tiler.sample()
-        {
+        if !screens.is_empty() && tiler.sample().is_ok() {
+            let excluded_ids: std::collections::BTreeSet<_> = tiler
+                .observed
+                .iter()
+                .filter(|w| {
+                    state
+                        .tiling_config
+                        .excludes_macos(w.bundle_id.as_deref(), &w.app_name)
+                        && state.isolation.parked_frame(w.id).is_none()
+                })
+                .map(|w| w.id)
+                .collect();
             state.desks.prune(tiler.known_ids());
+            state.desks.forget_windows(&excluded_ids);
+            let managed = tiler.managed_observed(&state.tiling_config);
+            let focused = tiler.focused_managed(&state.tiling_config);
             state
                 .desks
-                .observe_with_mode(&tiler.observed, focused, &screens, topology.is_some());
+                .observe_with_mode(&managed, focused, &screens, topology.is_some());
+        }
+        if let Some(id) = id
+            && tiler.observed.iter().any(|w| {
+                w.id == id
+                    && state
+                        .tiling_config
+                        .excludes_macos(w.bundle_id.as_deref(), &w.app_name)
+            })
+        {
+            return Err("Excluded · not positioned".into());
         }
         let result = place();
         if let Some(id) = id {
@@ -987,6 +1243,11 @@ impl Manager {
             return Ok(());
         }
         let result = (|| {
+            if let Some(read_tiling) = &self.read_tiling
+                && let Ok(tiling) = read_tiling()
+            {
+                state.tiling_config = tiling;
+            }
             let screens = crate::tiling::screens(&state.observation.displays);
             state.isolation.require_recovery();
             Self::recover_isolation(&mut state, &mut tiler, &screens)?;
@@ -999,10 +1260,10 @@ impl Manager {
             if state.observation.conflict.is_some() {
                 return Err("Another window manager owns placement.".into());
             }
-            let config = crate::tiling::TilingConfig::default();
+            let config = state.tiling_config.clone();
             tiler.set_overlay(&state.desks.config.overlay);
             if sweep && !restrict_sweep {
-                tiler.collect_stranded(&screens)?;
+                tiler.collect_stranded(&screens, &config)?;
             }
             tiler.run(crate::tiling::Command::Restore, &screens, &config)?;
             Ok(())
@@ -1094,14 +1355,17 @@ impl Manager {
         if state.ownership() == "manager" {
             match settings() {
                 Ok(next) => {
-                    // Hooks never move a window, so editing them keeps
-                    // the isolation gate.
+                    // Hooks never move a window, and exclude rule additions use
+                    // targeted parked-window release without unparking unrelated
+                    // apps. Other layout edits reset the isolation gate.
                     let mut layout = config.clone();
                     layout.hooks = next.hooks.clone();
+                    layout.exclude = next.exclude.clone();
                     if layout != next {
                         state.isolation.reset_gate();
                     }
                     *config = next;
+                    state.tiling_config = config.clone();
                 }
                 Err(failure) => error = Some(failure),
             }
@@ -1114,9 +1378,17 @@ impl Manager {
             state.isolation.needs_recovery(),
             state.isolation_reason.clone(),
             state.isolation_recovery_error.clone(),
+            state.pending_exclusion_releases.clone(),
         );
         let topology = Self::check_isolation(state, tiler, &screens);
-        let overlay = &state.desks.config.overlay;
+        let overlay = if state.tiling_config.excludes_macos(
+            Some(&state.desks.config.overlay),
+            &state.desks.config.overlay,
+        ) {
+            ""
+        } else {
+            &state.desks.config.overlay
+        };
         tiler.set_overlay(overlay);
         tiler.set_desks(state.desks.view(&screens));
         let config = effective(config, overlay, &screens);
@@ -1124,21 +1396,31 @@ impl Manager {
             active: state.tiling(),
         };
         let result = tiler.run(command, &screens, &config).and_then(|tiled| {
-            if state.ownership() == "manager" && !state.isolation.needs_recovery() {
-                let focus = if state.paused {
-                    tiler.sample()?
-                } else {
-                    tiler.focused()
-                };
+            if state.ownership() == "manager" && !state.recovery_pending() {
+                if state.paused {
+                    let _ = tiler.sample()?;
+                }
+                let excluded_ids: std::collections::BTreeSet<_> = tiler
+                    .observed
+                    .iter()
+                    .filter(|w| {
+                        config.excludes_macos(w.bundle_id.as_deref(), &w.app_name)
+                            && state.isolation.parked_frame(w.id).is_none()
+                    })
+                    .map(|w| w.id)
+                    .collect();
+                let managed = tiler.managed_observed(&config);
+                let focus = tiler.focused_managed(&config);
                 state.desks.prune(tiler.known_ids());
+                state.desks.forget_windows(&excluded_ids);
                 state
                     .desks
-                    .observe_with_mode(&tiler.observed, focus, &screens, topology.is_some());
+                    .observe_with_mode(&managed, focus, &screens, topology.is_some());
                 for (id, desk) in tiler.take_reassigned() {
                     state.desks.assign(id, &desk);
                 }
                 if !state.paused {
-                    let mut moves = state.desks.follow(&screens, &tiler.observed);
+                    let mut moves = state.desks.follow(&screens, &managed);
                     // A window this tick already tiled on its desk's
                     // display needs no second move there.
                     moves.retain(|m| {
@@ -1171,6 +1453,7 @@ impl Manager {
                 state.isolation.needs_recovery(),
                 state.isolation_reason.clone(),
                 state.isolation_recovery_error.clone(),
+                state.pending_exclusion_releases.clone(),
             );
         let current_desk = state.desks.focus().0.to_owned();
         let tiling = state.tiling();
@@ -1188,12 +1471,24 @@ impl Manager {
         action: Action,
         config: &crate::tiling::TilingConfig,
     ) -> Result<(), String> {
+        // Rules may have changed since the loop last read them, and a
+        // window released by a newer exclusion must never be tiled again.
+        let fresh = self.read_tiling.as_ref().and_then(|read| read().ok());
+        let config = fresh.as_ref().unwrap_or(config);
         let mut state = self.state.lock().unwrap();
         if !state.tiling() {
             return Err("Enable and resume the window manager first.".into());
         }
+        state.tiling_config = config.clone();
         let displays = crate::tiling::screens(&state.observation.displays);
-        let overlay = state.desks.config.overlay.clone();
+        let overlay = if config.excludes_macos(
+            Some(&state.desks.config.overlay),
+            &state.desks.config.overlay,
+        ) {
+            String::new()
+        } else {
+            state.desks.config.overlay.clone()
+        };
         let view = state.desks.view(&displays);
         let mut tiler = self.tiler.lock().unwrap();
         tiler.set_overlay(&overlay);
@@ -1274,10 +1569,12 @@ fn effective(
 ) -> crate::tiling::TilingConfig {
     let names: Vec<&str> = screens.iter().map(|s| s.name.as_str()).collect();
     let mut config = config.clone().with_display_names(&names);
-    if !overlay.is_empty() {
-        config.float.push(crate::tiling::rules::FloatRule {
+    if !overlay.is_empty() && !config.excludes_macos(Some(overlay), overlay) {
+        config.float.push(crate::tiling::rules::AppRule {
+            platform: Some(crate::runtime::action::Platform::Macos),
             app_name: Some(overlay.to_owned()),
             bundle_id: Some(overlay.to_owned()),
+            ..Default::default()
         });
     }
     config
@@ -1321,6 +1618,17 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             let displays = runtime.own_setting(DESK_DISPLAYS);
             Ok(desks::Config::parse(value.as_ref())?.with_displays(displays.as_ref()))
         };
+        let read_tiling_app = app.clone();
+        let read_tiling = move || {
+            use tauri::Manager as _;
+            let store = read_tiling_app
+                .state::<crate::runtime::RuntimeState>()
+                .store();
+            let tiling = store
+                .peek_namespace("tiling")
+                .map_err(|error| error.to_string())?;
+            crate::tiling::TilingConfig::from_namespace(tiling.as_ref())
+        };
         let observe_app = app.clone();
         let observe = move || crate::workspace::manager_observation(&observe_app);
         let bench_app = app.clone();
@@ -1328,6 +1636,7 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             crate::workspace::run_cli(&bench_app, command, target)
         };
         let manager = Manager::with_config(observe, read_desks, crate::tiling::system_desktop())
+            .with_tiling(read_tiling)
             .with_bench(run_bench);
         #[cfg(target_os = "macos")]
         {
@@ -1623,12 +1932,30 @@ impl Manager {
     ) -> (Result<(String, usize), String>, Option<crate::tiling::Rect>) {
         let state = self.state.lock().unwrap();
         let tiler = self.tiler.lock().unwrap();
+        let matched_ids = equal_elements(
+            element,
+            tiler
+                .capture_elements()
+                .into_iter()
+                .map(|(id, candidate)| (candidate, id))
+                .collect(),
+        );
+        if matched_ids.len() == 1
+            && tiler.observed.iter().any(|w| {
+                w.id == matched_ids[0]
+                    && state
+                        .tiling_config
+                        .excludes_macos(w.bundle_id.as_deref(), &w.app_name)
+            })
+        {
+            return (Err("Excluded · not positioned".into()), None);
+        }
         let logical = captured_frame(element, tiler.capture_elements(), |id| {
             state.isolation.parked_frame(id)
         });
         let assignment = if state.ownership() != "manager" || state.paused {
             Err("Enable and unpause window management to capture workspaces and order.".into())
-        } else if state.isolation.needs_recovery() {
+        } else if state.recovery_pending() {
             // Trees stop updating until recovery finishes, so they may be stale.
             Err(
                 "Restore the pending Workspace windows before capturing workspaces and order."
@@ -3950,7 +4277,6 @@ mod tests {
             actual
         }
     }
-
     #[test]
     fn no_wrap_at_boundary_is_a_silent_no_op_for_focus_history_monitors_and_hooks() {
         use crate::tiling::{Desktop, Move, Observed, Rect, WindowId};
@@ -4856,5 +5182,223 @@ mod tests {
         settle_switch(&manager, "Notes");
         wait_for_actions(&manager);
         assert_eq!(log.try_iter().collect::<Vec<_>>(), ["cmd:enter Notes"]);
+    }
+
+    #[test]
+    fn excluded_windows_refuse_desk_commands_update_hooks_and_release_safely_when_parked() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("desk-recovery.json");
+        let grabit_initial = crate::tiling::Rect {
+            x: 180,
+            y: 120,
+            width: 360,
+            height: 260,
+        };
+        let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
+            windows: vec![
+                observed_win(1, "com.mitchellh.ghostty", "Ghostty", 40, 40, 400, 400),
+                observed_win(2, "com.grabit.app", "Grab-it", 180, 120, 360, 260),
+                observed_win(3, "com.apple.Safari", "Safari", 560, 80, 400, 400),
+            ],
+            hidden_or_protected: Default::default(),
+            focused: Some(1),
+            raised: Vec::new(),
+            closed: Vec::new(),
+            topology: isolated_topology(),
+            stale: Default::default(),
+            unavailable: Default::default(),
+            permission_lost: false,
+            fresh_snapshot: true,
+            written: Vec::new(),
+        }));
+        let obs = Arc::new(Mutex::new(Observation {
+            supported: true,
+            permission: true,
+            displays: isolated_displays(),
+            focused: Some("com.mitchellh.ghostty".into()),
+            conflict: None,
+        }));
+        let tiling_state = Arc::new(Mutex::new(
+            crate::tiling::TilingConfig::from_namespace(Some(&json!({
+                "inner": 0,
+                "outer": 0,
+                "float": [{"bundleId": "com.grabit.app"}]
+            })))
+            .unwrap(),
+        ));
+        let obs_reader = obs.clone();
+        let tiling_reader = tiling_state.clone();
+        let manager = Manager::with_config(
+            move || obs_reader.lock().unwrap().clone(),
+            move || {
+                Ok(desks::Config {
+                    mode: Mode::Isolated,
+                    ..desks::Config::legacy()
+                })
+            },
+            Box::new(IsolatedFake(desktop.clone())),
+        )
+        .with_tiling(move || Ok(tiling_reader.lock().unwrap().clone()));
+        manager.update(|state| {
+            state.requested = true;
+            state.isolation = Isolation::open(Ok(journal.clone()));
+            true
+        });
+        manager.refresh();
+
+        let mut config = tiling_state.lock().unwrap().clone();
+        manager.tile(&mut config, || Ok(tiling_state.lock().unwrap().clone()));
+        // Park Workspace 1 (both Ghostty 1 and floating Grab-it 2) by switching to Workspace 2.
+        manager
+            .desk_command("desk-switch", Some("2"), false)
+            .unwrap();
+        assert!(frame_in(&desktop, 1).x >= 999);
+        assert!(frame_in(&desktop, 2).x >= 999);
+
+        // Case 1: Exclude Grab-it while it is parked AND blocked (minimised/protected).
+        // Nimble must report pending recovery and list it in pendingExclusionReleases without
+        // dropping the journal entry or issuing a speculative move.
+        desktop.lock().unwrap().hidden_or_protected.insert(2);
+        desktop.lock().unwrap().written.clear();
+        *tiling_state.lock().unwrap() = crate::tiling::TilingConfig::from_namespace(Some(&json!({
+            "inner": 0,
+            "outer": 0,
+            "float": [{"bundleId": "com.grabit.app"}],
+            "exclude": [{"bundleId": "com.grabit.app"}]
+        })))
+        .unwrap();
+        manager.tile(&mut config, || Ok(tiling_state.lock().unwrap().clone()));
+        assert_eq!(snapshot(&manager)["deskMode"], "recoveryPending");
+        assert!(desktop.lock().unwrap().written.iter().all(|m| m.id != 2));
+        let pending = snapshot(&manager)["pendingExclusionReleases"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0]["bundleId"], "com.grabit.app");
+        assert_eq!(pending[0]["workspace"], "1");
+        assert!(frame_in(&desktop, 1).x >= 999);
+
+        // Case 2: Once Grab-it is un-minimised, the next tick returns Grab-it to a verified
+        // reachable frame and releases ownership of Grab-it while keeping Ghostty (1) parked!
+        desktop.lock().unwrap().hidden_or_protected.remove(&2);
+        manager.tile(&mut config, || Ok(tiling_state.lock().unwrap().clone()));
+        assert!(frame_in(&desktop, 2).x < 999);
+        assert_eq!(frame_in(&desktop, 2), grabit_initial);
+        assert!(
+            frame_in(&desktop, 1).x >= 999,
+            "unrelated parked window must stay parked"
+        );
+        assert_eq!(
+            snapshot(&manager)["pendingExclusionReleases"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+
+        // Case 3: Focusing excluded Grab-it updates bar hooks without changing Workspace selection,
+        // and desk-send / desk-send-and-follow / bench_frame refuse without touching neighbours.
+        manager
+            .desk_command("desk-switch", Some("1"), false)
+            .unwrap();
+        desktop.lock().unwrap().focused = Some(2);
+        obs.lock().unwrap().focused = Some("com.grabit.app".into());
+        manager.refresh();
+        manager.tile(&mut config, || Ok(tiling_state.lock().unwrap().clone()));
+        let active_before = snapshot(&manager)["workspaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["focused"] == true)
+            .unwrap()["name"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(active_before, "1");
+        match manager.hook_focus() {
+            hooks::Sample::Focused(focus) => {
+                assert_eq!(focus.desk, "1");
+                assert_eq!(focus.app, "Grab-it");
+                assert_eq!(focus.bundle_id, "com.grabit.app");
+            }
+            _ => panic!("expected Focused hook sample for excluded app"),
+        }
+
+        desktop.lock().unwrap().written.clear();
+        assert!(
+            manager
+                .desk_command("desk-send", Some("2"), false)
+                .unwrap_err()
+                .contains("excluded")
+        );
+        assert!(
+            manager
+                .desk_command("desk-send-and-follow", Some("2"), false)
+                .unwrap_err()
+                .contains("excluded")
+        );
+        assert!(desktop.lock().unwrap().written.is_empty());
+        // A key handled with the loop's older settings still sees the new rule.
+        let stale = crate::tiling::TilingConfig::from_namespace(Some(&json!({
+            "inner": 0,
+            "outer": 0,
+            "float": [{"bundleId": "com.grabit.app"}]
+        })))
+        .unwrap();
+        assert_eq!(
+            manager.window_action(Action::Float, &stale),
+            Err("Grab-it is excluded.".into())
+        );
+        assert!(desktop.lock().unwrap().written.is_empty());
+
+        // bench_frame refuses excluded window 2 without invoking place().
+        let placed = std::cell::Cell::new(false);
+        let bench_err = manager
+            .bench_frame(
+                |_| Ok(2),
+                || {
+                    placed.set(true);
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+        assert_eq!(bench_err, "Excluded · not positioned");
+        assert!(!placed.get());
+
+        // desk-move-all-then-switch moves managed Ghostty (1) and Safari (3) to Workspace 2,
+        // never touching excluded Grab-it (2).
+        desktop.lock().unwrap().focused = Some(1);
+        obs.lock().unwrap().focused = Some("com.mitchellh.ghostty".into());
+        desktop.lock().unwrap().written.clear();
+        manager
+            .desk_command("desk-move-all-then-switch", Some("2"), false)
+            .unwrap();
+        assert!(desktop.lock().unwrap().written.iter().all(|m| m.id != 2));
+        assert_eq!(frame_in(&desktop, 2), grabit_initial);
+
+        // Case 4: Mandatory journal recovery never suppresses recovering a parked excluded window.
+        // Re-park Grab-it by removing exclude, parking it on Workspace 2, then adding exclude back
+        // while blocked, then unblocking and running mandatory recover(true).
+        *tiling_state.lock().unwrap() = crate::tiling::TilingConfig::from_namespace(Some(&json!({
+            "inner": 0,
+            "outer": 0,
+            "float": [{"bundleId": "com.grabit.app"}]
+        })))
+        .unwrap();
+        manager.tile(&mut config, || Ok(tiling_state.lock().unwrap().clone()));
+        manager
+            .desk_command("desk-switch", Some("1"), false)
+            .unwrap();
+        assert!(frame_in(&desktop, 2).x >= 999);
+        *tiling_state.lock().unwrap() = crate::tiling::TilingConfig::from_namespace(Some(&json!({
+            "inner": 0,
+            "outer": 0,
+            "exclude": [{"bundleId": "com.grabit.app"}]
+        })))
+        .unwrap();
+        manager.recover(true).unwrap();
+        assert!(frame_in(&desktop, 2).x < 999);
+        assert_eq!(snapshot(&manager)["deskMode"], "focus");
     }
 }

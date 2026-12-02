@@ -8,7 +8,7 @@ A bench opens the apps, folders, websites and commands you need for a project, r
 
 Choose **New**. The dialogue asks **How do you want to start?**
 
-- **From what's open now** lists the windows of the apps you have open, with the display each sits on. Every row starts unticked. Tick what to keep. Nimble adds each app and saves where its windows are for the displays you have now. Linux Wayland sessions and macOS without the **Accessibility** permission can't see other apps' windows, so the dialogue says why and offers **Start blank**.
+- **From what's open now** lists the windows of the apps you have open, with the display each sits on. Every row starts unticked. Tick what to keep. Nimble adds each app and saves where its windows are for the displays you have now. Apps matched by `[[exclude]]` in `tiling.toml` are listed disabled as **Excluded · frame not saved** and never record frames. Linux Wayland sessions and macOS without the **Accessibility** permission can't see other apps' windows, so the dialogue says why and offers **Start blank**.
 - **Blank** goes straight to the steps.
 
 Then three steps, which you can jump between:
@@ -64,10 +64,11 @@ Each bench can store one display setup per set of displays, per platform, such a
 - **Landing workspace** chooses where to land after switching. **No landing workspace** clears it.
 - **Exact position** holds the precise rectangle as percentages of the display's usable work area (offset `0–100%`, size `1–100%`), and an optional exact **Window title**. Leave the title empty for apps with one window. Same-app placements with empty or duplicate titles show a warning: they remain saved and editable, but are skipped when running the bench until their selectors are distinct.
 - **Unavailable targets:** disconnected displays and Workspace names no longer configured show warnings without discarding saved values. If workspace names cannot be read, existing targets are kept. When routing is unavailable, Nimble uses the per-display geometry where possible. If the saved display is disconnected, it uses the window's current display (or the primary display) and reports **Fallback display**.
+- **Excluded apps:** apps matched by `[[exclude]]` in `tiling.toml` are drawn dashed on the Arrange canvas with a warning, and marked **Excluded · not positioned** in **Windows**, **Launch**, **Switch**, **Rearrange**, **Reapply** and the Leader Rearrange overlay. Their saved Bench slots and rectangles stay in `benches.toml`, so removing the rule brings placement back.
 
 ## Launching, switching and rearranging
 
-- **Launch** opens or reuses each item in order and restores the matching layout.
+- **Launch** opens or reuses each item in order and restores the matching layout. Excluded apps may still launch, but Nimble never moves, resizes, routes or focuses their windows — even when window management is off or paused — across macOS, Windows and Linux X11. User-configured Wayland compositor commands run outside Nimble's exclusion enforcement.
 - **Switch** switches warmly to the bench: apps that already have open windows stay in place (**✓ Already running · kept in place**), missing apps launch and are placed into the saved layout, and non-app items stay as they are (**Skipped · stays as is**) unless ticked with **Rerun when switching to this bench**. Nimble tracks the session's current and previous bench for **Previous bench** (`nimble bench-back`) and **Reapply bench** (`nimble bench-reapply`). Switching again supersedes an in-flight switch cleanly without stealing focus back from the newer bench.
 - **Rearrange windows** moves windows that are already open into the layout and launches nothing. An active **Launch** or **Rearrange** refuses overlapping runs until finished or cancelled.
 - Progress shows in the inspector, and as a thin bar on the list row: a tick rail fills item by item, and each item names its result: **Waiting**, **Opening…**, **✓ Opened**, **✓ Already running**, **↗ Handed to the system** (the request was accepted; it can be too early to tell whether it finished opening), **Skipped · stays as is**, **placed on** a display, **kept in place**, **fallback display**, or **! Failed** with the reason.
