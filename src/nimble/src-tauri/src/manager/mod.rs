@@ -28,6 +28,8 @@ pub(crate) fn desk_names(value: Option<&serde_json::Value>) -> Result<Vec<String
 
 #[cfg(unix)]
 mod endpoint;
+#[cfg(all(unix, any(test, target_os = "macos")))]
+mod focus;
 #[cfg(unix)]
 mod hooks;
 #[cfg(unix)]
@@ -934,6 +936,21 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
         let (tx, rx) = std::sync::mpsc::channel();
         if manager.events.set(tx.clone()).is_err() {
             return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let watched = manager.clone();
+            // A busy manager is managing windows, so keep watching then.
+            focus::watch(tx.clone(), move || {
+                watched
+                    .subscribers
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    > 0
+                    || watched
+                        .state
+                        .try_lock()
+                        .map_or(true, |state| state.requested)
+            });
         }
         #[cfg(target_os = "macos")]
         let login_item = crate::background::prepare_login_item(&app);
