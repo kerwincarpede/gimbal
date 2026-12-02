@@ -33,9 +33,17 @@ enum Event {
 }
 
 #[cfg(unix)]
+use crate::tiling::{
+    Screen, Tiler,
+    isolation::{Isolation, Topology},
+};
+#[cfg(unix)]
 use serde_json::{Value, json};
 #[cfg(unix)]
 use std::sync::{Condvar, Mutex};
+
+#[cfg(unix)]
+use desk_config::Mode;
 
 #[cfg(unix)]
 #[derive(Clone, PartialEq)]
@@ -55,6 +63,9 @@ struct State {
     paused: bool,
     desks: desks::Desks,
     desk_error: Option<String>,
+    isolation: Isolation,
+    isolation_reason: Option<String>,
+    isolation_recovery_error: Option<String>,
     recovery_error: Option<String>,
     tiled: usize,
     tiling_error: Option<String>,
@@ -85,17 +96,30 @@ impl State {
 
     /// Whether windows should be tiled this tick.
     fn tiling(&self) -> bool {
-        self.ownership() == "manager" && !self.paused
+        self.ownership() == "manager" && !self.paused && !self.isolation.needs_recovery()
     }
 
     fn snapshot(&self) -> Value {
         let env = &self.observation;
+        let requested = if self.desks.config.mode == Mode::Isolated {
+            "isolated"
+        } else {
+            "focus"
+        };
+        let mode = if self.isolation.needs_recovery() {
+            "recoveryPending"
+        } else if requested == "isolated" && self.isolation_reason.is_none() && self.tiling() {
+            "isolated"
+        } else {
+            "focus"
+        };
         json!({"version":1,"revision":self.revision,"host":"running",
             "capabilities":{"management":env.supported,"tiling":env.supported,"desks":env.supported},
             "permission":if env.supported {Some(env.permission)} else {None},
             "enabled":self.requested,"ownership":self.ownership(),"conflict":env.conflict,
             "shortcutError":self.shortcut_error,"paused":self.paused,"tiledWindows":self.tiled,"tilingError":self.tiling_error,
-            "recoveryError":self.recovery_error,
+            "recoveryError":self.isolation_recovery_error.as_ref().or(self.recovery_error.as_ref()),
+            "deskMode":mode,"deskRequestedMode":requested,"deskFallbackReason":self.isolation_reason,
             "focusedApp":env.focused,"deskError":self.desk_error,"desks":if env.supported { self.desks.snapshot(&crate::tiling::screens(&env.displays)) } else {json!([])},"displays":env.displays})
     }
 }
@@ -134,6 +158,9 @@ impl Manager {
                 paused: false,
                 desks: Default::default(),
                 desk_error: None,
+                isolation: Isolation::default(),
+                isolation_reason: None,
+                isolation_recovery_error: None,
                 recovery_error: None,
                 tiled: 0,
                 tiling_error: None,
@@ -166,6 +193,76 @@ impl Manager {
     fn bench_command(&self, command: &str, target: Option<&str>) -> Result<(), String> {
         (self.run_bench)(command, target)
     }
+    /// Restore journalled windows only while no other process owns placement.
+    fn recover_isolation(
+        state: &mut State,
+        tiler: &mut Tiler,
+        screens: &[Screen],
+    ) -> Result<(), String> {
+        let result = if !state.isolation.has_entries() {
+            Ok(())
+        } else if !state.observation.permission {
+            Err("Desk recovery needs Accessibility permission.".into())
+        } else if state.observation.conflict.is_some() || state.recipes > 0 {
+            Err("Desk recovery is waiting for exclusive placement access.".into())
+        } else {
+            state.isolation.recover(tiler.desktop(), screens)
+        };
+        tiler.set_parked(&state.isolation);
+        state.isolation_recovery_error = result.as_ref().err().cloned();
+        result
+    }
+
+    /// Recheck native bounds and give recovery priority over any normal moves.
+    fn check_isolation(
+        state: &mut State,
+        tiler: &mut Tiler,
+        screens: &[Screen],
+    ) -> Option<Topology> {
+        let requested = state.desks.config.mode == Mode::Isolated;
+        let active = state.ownership() == "manager" && !state.paused && state.desk_error.is_none();
+        let topology = (requested && active).then(|| tiler.desktop().isolation_topology());
+        state
+            .isolation
+            .check_topology(topology.as_ref().and_then(|result| result.as_ref().ok()));
+        if !requested || !active {
+            state.isolation.require_recovery();
+        }
+        if state.isolation.needs_recovery() {
+            let _ = Self::recover_isolation(state, tiler, screens);
+        }
+        let (topology, reason) = match topology {
+            Some(Ok(topology))
+                if state.isolation.admitted(&topology, screens) && tiler.ready_for_isolation() =>
+            {
+                (Some(topology), None)
+            }
+            Some(Ok(_)) => (
+                None,
+                Some(
+                    state
+                        .isolation
+                        .declined()
+                        .unwrap_or(
+                            "This display arrangement has not been verified for isolated desks.",
+                        )
+                        .into(),
+                ),
+            ),
+            Some(Err(error)) => (None, Some(error)),
+            None if requested => (
+                None,
+                Some(
+                    "Isolated desks need active placement ownership and valid desk settings."
+                        .into(),
+                ),
+            ),
+            None => (None, None),
+        };
+        state.isolation_reason = reason;
+        topology
+    }
+
     fn refresh(&self) {
         // Serialise desktop reads so an older sample cannot overwrite a newer one.
         let observe = self.observe.lock().unwrap();
@@ -177,7 +274,11 @@ impl Manager {
             state.observation = next;
             match config {
                 Ok(config) => {
-                    changed |= config != state.desks.config || state.desk_error.is_some();
+                    let changed_config = config != state.desks.config || state.desk_error.is_some();
+                    changed |= changed_config;
+                    if changed_config {
+                        state.isolation.reset_gate();
+                    }
                     state.desks.config = config;
                     state.desk_error = None;
                 }
@@ -186,12 +287,24 @@ impl Manager {
                     state.desk_error = Some(error);
                 }
             }
+            let screens = crate::tiling::screens(&state.observation.displays);
             if new_topology {
-                state
-                    .desks
-                    .reconcile_selection(&crate::tiling::screens(&state.observation.displays));
+                state.isolation.reset_gate();
+                state.desks.reconcile_selection(&screens);
             }
+            let before = (
+                state.isolation.needs_recovery(),
+                state.isolation_reason.clone(),
+                state.isolation_recovery_error.clone(),
+            );
+            Self::check_isolation(state, &mut self.tiler.lock().unwrap(), &screens);
             changed
+                || before
+                    != (
+                        state.isolation.needs_recovery(),
+                        state.isolation_reason.clone(),
+                        state.isolation_recovery_error.clone(),
+                    )
         });
     }
     fn recipe(&self, active: bool) {
@@ -234,17 +347,71 @@ impl Manager {
         }
         let screens = crate::tiling::screens(&state.observation.displays);
         let mut tiler = self.tiler.lock().unwrap();
+        let topology = Self::check_isolation(&mut state, &mut tiler, &screens);
+        if state.isolation.needs_recovery() {
+            return Err("Restore the pending desk windows before changing desks.".into());
+        }
         tiler.set_overlay(&state.desks.config.overlay);
         for (id, desk) in tiler.take_reassigned() {
             state.desks.assign(id, &desk);
         }
         let sent = identify(&mut tiler)?;
-        let focused = tiler.sample()?;
+        if sent.is_some_and(|id| state.isolation.parked_frame(id).is_some()) {
+            return Err("Bring back the parked bench window before sending it.".into());
+        }
         let mut desks = state.desks.clone();
+        let focused = match tiler.sample() {
+            Ok(focused) => focused,
+            Err(error) => {
+                if topology.is_some() {
+                    state.isolation.decline(error.clone());
+                    state.isolation_reason = Some(error.clone());
+                    state.revision += 1;
+                    self.changed.notify_all();
+                }
+                return Err(error);
+            }
+        };
         desks.prune(tiler.known_ids());
-        desks.observe(&tiler.observed, focused, &screens);
+        desks.observe_with_mode(&tiler.observed, focused, &screens, topology.is_some());
         let switch = desks.switch(command, target, &tiler.observed, sent.or(focused), &screens)?;
-        if let Err(error) = tiler.place(&switch.moves, &screens) {
+        if let Some(topology) = topology {
+            let view = desks.view(&screens);
+            let candidates = tiler.isolation_candidates();
+            if sent.is_some_and(|id| !candidates.iter().any(|window| window.id == id)) {
+                return Err("The bench window is ineligible for isolated desk placement.".into());
+            }
+            let result = state.isolation.switch(
+                tiler.desktop(),
+                crate::tiling::isolation::Switch {
+                    topology,
+                    screens: &screens,
+                    view: &view,
+                    windows: &candidates,
+                    display: &switch.display,
+                    transfers: &switch.moves,
+                },
+            );
+            tiler.set_parked(&state.isolation);
+            if let Err(error) = result {
+                state.isolation.decline(error.clone());
+                state.isolation_reason = Some(error.clone());
+                state.revision += 1;
+                self.changed.notify_all();
+                return Err(error);
+            }
+            let transferred = switch
+                .moves
+                .iter()
+                .filter(|movement| {
+                    state.isolation.parked_frame(movement.id).is_none()
+                        && candidates.iter().any(|window| window.id == movement.id)
+                        && view.members.contains_key(&movement.id)
+                })
+                .copied()
+                .collect::<Vec<_>>();
+            tiler.record_transfers(&transferred);
+        } else if let Err(error) = tiler.place(&switch.moves, &screens) {
             return match tiler.undo(&switch.moves) {
                 Ok(()) => Err(error),
                 Err(undo) => Err(format!(
@@ -267,8 +434,15 @@ impl Manager {
         // to, now rather than on the next tick. A failed read is left to
         // the next tick.
         tiler.set_desks(state.desks.view(&screens));
-        if tiler.retile(&screens).is_ok() {
-            state.tiled = tiler.tiled();
+        if state.tiling() {
+            match tiler.retile(&screens) {
+                Ok(()) => state.tiled = tiler.tiled(),
+                Err(error) if state.isolation.has_entries() => {
+                    state.isolation.decline(error.clone());
+                    state.isolation_reason = Some(error);
+                }
+                Err(_) => {}
+            }
         }
         for (id, desk) in tiler.take_reassigned() {
             state.desks.assign(id, &desk);
@@ -292,12 +466,26 @@ impl Manager {
         for (id, desk) in tiler.take_reassigned() {
             state.desks.assign(id, &desk);
         }
-        let id = identify(&mut tiler).ok();
+        let topology = Self::check_isolation(&mut state, &mut tiler, &screens);
+        if state.isolation.needs_recovery() {
+            return Err("Restore the pending desk windows before placing a bench window.".into());
+        }
+        let id = identify(&mut tiler);
+        if state.isolation.has_entries()
+            && id
+                .as_ref()
+                .map_or(true, |&id| state.isolation.parked_frame(id).is_some())
+        {
+            return Err("Bring back the parked desk windows before using saved placement.".into());
+        }
+        let id = id.ok();
         if !screens.is_empty()
             && let Ok(focused) = tiler.sample()
         {
             state.desks.prune(tiler.known_ids());
-            state.desks.observe(&tiler.observed, focused, &screens);
+            state
+                .desks
+                .observe_with_mode(&tiler.observed, focused, &screens, topology.is_some());
         }
         let result = place();
         if let Some(id) = id {
@@ -324,12 +512,18 @@ impl Manager {
         // Held with the state lock, so no tick or desk command can place a
         // window between this check and the restore.
         let mut tiler = self.tiler.lock().unwrap();
-        if !sweep && !tiler.has_placements() {
+        let journalled = state.isolation.has_entries();
+        let restrict_sweep =
+            journalled || state.isolation.used() || state.desks.config.mode == Mode::Isolated;
+        if !sweep && !tiler.has_placements() && !journalled {
             state.revision += 1;
             self.changed.notify_all();
             return Ok(());
         }
         let result = (|| {
+            let screens = crate::tiling::screens(&state.observation.displays);
+            state.isolation.require_recovery();
+            Self::recover_isolation(&mut state, &mut tiler, &screens)?;
             if !state.observation.permission {
                 return Err("Recovery needs Accessibility permission.".to_owned());
             }
@@ -339,10 +533,9 @@ impl Manager {
             if state.observation.conflict.is_some() {
                 return Err("Another window manager owns placement.".into());
             }
-            let screens = crate::tiling::screens(&state.observation.displays);
             let config = crate::tiling::TilingConfig::default();
             tiler.set_overlay(&state.desks.config.overlay);
-            if sweep {
+            if sweep && !restrict_sweep {
                 tiler.collect_stranded(&screens)?;
             }
             tiler.run(crate::tiling::Command::Restore, &screens, &config)?;
@@ -353,7 +546,11 @@ impl Manager {
             state.tiled = 0;
             state.tiling_error = None;
         }
-        state.recovery_error = result.as_ref().err().cloned();
+        state.recovery_error = if state.isolation_recovery_error.is_none() {
+            result.as_ref().err().cloned()
+        } else {
+            None
+        };
         state.revision += 1;
         self.changed.notify_all();
         result
@@ -371,7 +568,7 @@ impl Manager {
             // place a window after this check.
             state.requested = false;
             state.paused = false;
-            if !self.tiler.lock().unwrap().has_placements() {
+            if !self.tiler.lock().unwrap().has_placements() && !state.isolation.has_entries() {
                 return Ok(());
             }
         }
@@ -393,7 +590,12 @@ impl Manager {
             let mut error = None;
             if state.tiling() {
                 match settings() {
-                    Ok(next) => *config = next,
+                    Ok(next) => {
+                        if *config != next {
+                            state.isolation.reset_gate();
+                        }
+                        *config = next;
+                    }
                     Err(failure) => error = Some(failure),
                 }
             }
@@ -403,7 +605,11 @@ impl Manager {
                 state.tiled,
                 state.tiling_error.clone(),
                 state.desks.snapshot(&screens),
+                state.isolation.needs_recovery(),
+                state.isolation_reason.clone(),
+                state.isolation_recovery_error.clone(),
             );
+            let isolated = Self::check_isolation(state, &mut tiler, &screens).is_some();
             let overlay = &state.desks.config.overlay;
             tiler.set_overlay(overlay);
             tiler.set_desks(state.desks.view(&screens));
@@ -412,14 +618,16 @@ impl Manager {
                 active: state.tiling(),
             };
             let result = tiler.run(command, &screens, &config).and_then(|tiled| {
-                if state.ownership() == "manager" {
+                if state.ownership() == "manager" && !state.isolation.needs_recovery() {
                     let focus = if state.paused {
                         tiler.sample()?
                     } else {
                         tiler.focused()
                     };
                     state.desks.prune(tiler.known_ids());
-                    state.desks.observe(&tiler.observed, focus, &screens);
+                    state
+                        .desks
+                        .observe_with_mode(&tiler.observed, focus, &screens, isolated);
                     for (id, desk) in tiler.take_reassigned() {
                         state.desks.assign(id, &desk);
                     }
@@ -427,7 +635,9 @@ impl Manager {
                         let mut moves = state.desks.follow(&screens, &tiler.observed);
                         // A window this tick already tiled on its desk's
                         // display needs no second move there.
-                        moves.retain(|m| !tiler.just_tiled(m.id));
+                        moves.retain(|m| {
+                            !tiler.just_tiled(m.id) && state.isolation.parked_frame(m.id).is_none()
+                        });
                         tiler.place(&moves, &screens)?;
                     }
                 }
@@ -435,7 +645,13 @@ impl Manager {
             });
             match result {
                 Ok(tiled) => state.tiled = tiled,
-                Err(e) => error = Some(e),
+                Err(e) => {
+                    if state.isolation.has_entries() && !state.isolation.needs_recovery() {
+                        state.isolation.decline(e.clone());
+                        state.isolation_reason = Some(e.clone());
+                    }
+                    error = Some(e);
+                }
             }
             state.tiling_error = error;
             before
@@ -443,6 +659,9 @@ impl Manager {
                     state.tiled,
                     state.tiling_error.clone(),
                     state.desks.snapshot(&screens),
+                    state.isolation.needs_recovery(),
+                    state.isolation_reason.clone(),
+                    state.isolation_recovery_error.clone(),
                 )
         });
     }
@@ -506,7 +725,18 @@ pub(crate) fn start(app: tauri::AppHandle) {
         };
         let manager = MANAGER
             .get_or_init(|| {
-                std::sync::Arc::new(Manager::with_config(observe, read_desks).with_bench(run_bench))
+                let manager = Manager::with_config(observe, read_desks).with_bench(run_bench);
+                #[cfg(target_os = "macos")]
+                {
+                    use tauri::Manager as _;
+                    let path = app
+                        .path()
+                        .app_local_data_dir()
+                        .map(|folder| folder.join("desk-recovery.json"))
+                        .map_err(|error| error.to_string());
+                    manager.state.lock().unwrap().isolation = Isolation::open(path);
+                }
+                std::sync::Arc::new(manager)
             })
             .clone();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -553,7 +783,10 @@ fn run_loop(
                 .subscribers
                 .load(std::sync::atomic::Ordering::Relaxed)
                 > 0
-                || manager.state.lock().unwrap().requested
+                || {
+                    let state = manager.state.lock().unwrap();
+                    state.requested || state.isolation.has_entries()
+                }
             {
                 manager.refresh();
             }
@@ -810,6 +1043,30 @@ mod tests {
 
     fn snapshot(manager: &Manager) -> Value {
         manager.state.lock().unwrap().snapshot()
+    }
+
+    #[test]
+    fn pending_journal_blocks_placement_even_with_manager_ownership() {
+        let folder = tempfile::tempdir().unwrap();
+        let journal = folder.path().join("desk-recovery.json");
+        std::fs::write(&journal, b"Unreadable journal").unwrap();
+        let manager = Manager::new(observation);
+        manager.update(|state| {
+            state.requested = true;
+            state.isolation = Isolation::open(Ok(journal));
+            true
+        });
+        manager.refresh();
+        let state = manager.state.lock().unwrap();
+        assert_eq!(state.ownership(), "manager");
+        assert!(!state.tiling());
+        assert_eq!(state.snapshot()["deskMode"], "recoveryPending");
+        assert!(
+            state.snapshot()["recoveryError"]
+                .as_str()
+                .unwrap()
+                .contains("journal")
+        );
     }
 
     #[test]

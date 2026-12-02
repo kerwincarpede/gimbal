@@ -196,6 +196,15 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
                 state.requested = enable;
                 // Disabling ends a pause, so the next enable tiles at once.
                 state.paused &= enable;
+                if !enable {
+                    state.isolation.require_recovery();
+                    let screens = crate::tiling::screens(&state.observation.displays);
+                    Manager::check_isolation(
+                        &mut state,
+                        &mut manager.tiler.lock().unwrap(),
+                        &screens,
+                    );
+                }
                 state.revision += 1;
                 manager.changed.notify_all();
             }
@@ -204,6 +213,15 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
             let pause = req.command == "pause";
             if state.paused != pause {
                 state.paused = pause;
+                if pause {
+                    state.isolation.require_recovery();
+                    let screens = crate::tiling::screens(&state.observation.displays);
+                    Manager::check_isolation(
+                        &mut state,
+                        &mut manager.tiler.lock().unwrap(),
+                        &screens,
+                    );
+                }
                 state.revision += 1;
                 manager.changed.notify_all();
             }

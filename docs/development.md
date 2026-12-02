@@ -59,6 +59,14 @@ cd src/nimble
 npm run tauri build
 ```
 
+### Isolated desk QA on macOS
+
+Use a disposable macOS session and get consent before changing Accessibility access, pausing another manager, moving windows or capturing evidence. Save the prior settings so you can restore them after the trial.
+
+A debug build accepts `NIMBLE_QA_DESK_TOPOLOGY` at build time. The value is the complete list of online, active and unmirrored Core Graphics display bounds in desktop points, sorted by numeric display ID. Format each as `ID:X,Y,WIDTH,HEIGHT` and separate displays with semicolons. For example, a single display might produce `1:0,0,2056,1329`. Read the actual IDs and bounds with `CGGetOnlineDisplayList` and `CGDisplayBounds`. The app rechecks the arrangement when it switches desks. Release builds do not use this value.
+
+Run `NIMBLE_QA_DESK_TOPOLOGY="<actual arrangement>" npm run tauri dev` from `src/nimble`. Enable management and request `mode = "isolated"` under `[desks]` in your local `tiling.toml`. Check `nimble status` before switching. Compare actual frames before and after each move, along with the frames and states of windows the switch should leave alone. Recover windows using **Bring all windows back** or `nimble bring-all-back` before restoring your prior setup. Record results and any omitted conditions in [macOS desk recovery](desk-recovery.md).
+
 ## Shared runtime and feature ownership
 
 Leader menus and workspace profiles share one runtime, so its contracts change only together with their TypeScript mirrors.

@@ -8,6 +8,8 @@
 //! minimum size can never cause a move loop. Automatic ticks preserve focus.
 
 pub mod actions;
+#[cfg(unix)]
+pub(crate) mod isolation;
 pub mod rules;
 pub mod tree;
 
@@ -152,6 +154,7 @@ pub struct Engine {
     /// Windows the engine put on another desk, such as one dropped on
     /// another display, for the desk manager to record.
     reassigned: BTreeMap<WindowId, String>,
+    parked: BTreeSet<WindowId>,
 }
 
 fn join(trees: &mut BTreeMap<String, Container>, key: &str, id: WindowId, layout: tree::Mode) {
@@ -266,7 +269,7 @@ impl Engine {
         let closed: Vec<WindowId> = self
             .windows
             .keys()
-            .filter(|id| !present.contains(id))
+            .filter(|id| !present.contains(id) && !self.parked.contains(id))
             .copied()
             .collect();
         for id in closed {
@@ -440,6 +443,9 @@ impl Engine {
                 continue;
             };
             for (id, frame) in tree.frames(*area, *inner, config.accordion_padding) {
+                if self.parked.contains(&id) {
+                    continue;
+                }
                 let Some(tracked) = self.windows.get_mut(&id) else {
                     continue;
                 };
@@ -463,7 +469,8 @@ impl Engine {
         // Ask again only for tiles still wanted: a desk this step stopped
         // showing has cleared its windows' targets, and they stay put.
         again.retain(|m: &Move| {
-            !moves.iter().any(|n| n.id == m.id)
+            !self.parked.contains(&m.id)
+                && !moves.iter().any(|n| n.id == m.id)
                 && self.windows.get(&m.id).and_then(|t| t.target) == Some(m.frame)
         });
         moves.extend(again);
@@ -618,6 +625,30 @@ pub trait Desktop: Send {
     fn stale(&self) -> BTreeSet<WindowId> {
         BTreeSet::new()
     }
+    /// Native full display bounds and IDs, in AX coordinates.
+    #[cfg(unix)]
+    fn isolation_topology(&self) -> Result<isolation::Topology, String> {
+        Err("Isolated desks are unavailable on this system.".into())
+    }
+    /// Whether all apps in the latest Accessibility sample were read.
+    #[cfg(unix)]
+    fn fresh_isolation_snapshot(&self) -> bool {
+        true
+    }
+    /// An identity that can be resolved without this tiler's session IDs.
+    #[cfg(unix)]
+    fn isolation_identity(&self, _: WindowId) -> Result<isolation::Identity, String> {
+        Err("This window has no recoverable identity.".into())
+    }
+    /// Finds a uniquely identified eligible window. Only a positively gone
+    /// identity returns None; unavailable or ambiguous data returns an error.
+    #[cfg(unix)]
+    fn resolve_isolation(
+        &mut self,
+        _: &isolation::Identity,
+    ) -> Result<Option<(WindowId, Rect)>, String> {
+        Err("Desk recovery is unavailable on this system.".into())
+    }
     /// Returns placement failures to explicit desk and recovery requests.
     fn place(&mut self, moves: &[Move]) -> Result<(), String> {
         self.apply(moves);
@@ -667,6 +698,7 @@ pub struct Tiler {
     pub(crate) observed: Vec<Observed>,
     /// The windows the latest tiling step moved.
     tiled_now: BTreeSet<WindowId>,
+    parked_frames: BTreeMap<WindowId, (Rect, Rect)>,
 }
 
 impl Tiler {
@@ -677,6 +709,7 @@ impl Tiler {
             active: false,
             observed: Vec::new(),
             tiled_now: BTreeSet::new(),
+            parked_frames: BTreeMap::new(),
         }
     }
 
@@ -688,6 +721,68 @@ impl Tiler {
         element: core_foundation::base::CFType,
     ) -> Result<WindowId, String> {
         self.desktop.identify(pid, element)
+    }
+
+    /// Returns the native desktop to the isolation transaction.
+    #[cfg(unix)]
+    pub(crate) fn desktop(&mut self) -> &mut dyn Desktop {
+        &mut *self.desktop
+    }
+
+    /// Retains parked windows in the trees with their logical desktop frames.
+    #[cfg(unix)]
+    pub(crate) fn set_parked(&mut self, isolation: &isolation::Isolation) {
+        self.engine.parked = isolation.parked_ids();
+        self.parked_frames = self
+            .engine
+            .parked
+            .iter()
+            .filter_map(|&id| Some((id, isolation.parked_geometry(id)?)))
+            .collect();
+    }
+
+    /// Applies logical frames when handing a fresh AX snapshot to the tree.
+    fn logical_windows(&self, mut windows: Vec<Observed>) -> Result<Vec<Observed>, String> {
+        if self.parked_frames.is_empty() {
+            return Ok(windows);
+        }
+        let stale = self.desktop.stale();
+        for window in &mut windows {
+            if let Some((logical, parked)) = self.parked_frames.get(&window.id) {
+                if stale.contains(&window.id) || window.frame != *parked {
+                    return Err("Could not confirm the parked windows' current frames.".into());
+                }
+                window.frame = *logical;
+            }
+        }
+        Ok(windows)
+    }
+
+    /// Placement has sampled settings and windows for this ownership session.
+    #[cfg(unix)]
+    pub(crate) fn ready_for_isolation(&self) -> bool {
+        self.active && self.engine.config.is_some()
+    }
+
+    /// Returns the windows under normal management, excluding floats.
+    #[cfg(unix)]
+    pub(crate) fn isolation_candidates(&self) -> Vec<Observed> {
+        self.observed
+            .iter()
+            .filter(|window| {
+                !self
+                    .engine
+                    .float_overrides
+                    .get(&window.id)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        self.engine.config.as_ref().is_some_and(|config| {
+                            config.floats(window.bundle_id.as_deref(), &window.app_name)
+                        })
+                    })
+            })
+            .cloned()
+            .collect()
     }
 
     /// Gives the engine the desks to tile. Desk changes the engine made and
@@ -728,6 +823,7 @@ impl Tiler {
             return Ok(());
         };
         let windows = self.desktop.windows()?;
+        let windows = self.logical_windows(windows)?;
         let moves = self.engine.step(screens, &windows, &config);
         self.desktop.apply(&moves);
         self.tiled_now = moves.iter().map(|m| m.id).collect();
@@ -769,13 +865,17 @@ impl Tiler {
 
     #[cfg(unix)]
     pub(crate) fn sample(&mut self) -> Result<Option<WindowId>, String> {
-        self.observed = self.desktop.windows()?;
-        Ok(self.desktop.focused().ok())
+        let windows = self.desktop.windows()?;
+        self.observed = self.logical_windows(windows)?;
+        Ok(self.focused())
     }
 
     #[cfg(unix)]
     pub(crate) fn focused(&self) -> Option<WindowId> {
-        self.desktop.focused().ok()
+        self.desktop
+            .focused()
+            .ok()
+            .filter(|id| !self.engine.parked.contains(id))
     }
 
     #[cfg(unix)]
@@ -792,6 +892,18 @@ impl Tiler {
         }
     }
 
+    /// Tracks the session frames for transfers completed by another placement path.
+    #[cfg(unix)]
+    pub(crate) fn record_transfers(&mut self, moves: &[Move]) {
+        for m in moves {
+            if let Some(w) = self.observed.iter().find(|w| w.id == m.id) {
+                self.engine.originals.entry(w.id).or_insert(w.frame);
+                self.engine.placed.insert(w.id);
+                self.engine.moved_between_desks(w.id);
+            }
+        }
+    }
+
     /// Places windows for an explicit desk request and reads them back, so a
     /// frame the system clamped onto another display is reported as a failure.
     /// Ordinary tiling stays best effort and does not come through here.
@@ -800,13 +912,7 @@ impl Tiler {
         if moves.is_empty() {
             return Ok(());
         }
-        for m in moves {
-            if let Some(w) = self.observed.iter().find(|w| w.id == m.id) {
-                self.engine.originals.entry(w.id).or_insert(w.frame);
-                self.engine.placed.insert(w.id);
-                self.engine.moved_between_desks(w.id);
-            }
-        }
+        self.record_transfers(moves);
         self.desktop.place(moves)?;
         let after = self.desktop.windows()?;
         match unplaced(screens, moves, &after, &self.desktop.stale()).len() {
@@ -872,8 +978,9 @@ impl Tiler {
             return Err("No displays available.".into());
         }
         let observed = self.desktop.windows()?;
+        let observed = self.logical_windows(observed)?;
         let id = self.desktop.focused()?;
-        if !observed.iter().any(|window| window.id == id) {
+        if self.engine.parked.contains(&id) || !observed.iter().any(|window| window.id == id) {
             return Err("Focus an eligible visible window first.".into());
         }
         if action == CloseOthers {
@@ -892,11 +999,11 @@ impl Tiler {
                 .find(|r| r.contains(focused.0, focused.1))
                 .ok_or("Focused window is outside the connected displays.")?;
             for candidate in &observed {
-                let Some(tree) = (candidate.id != id)
-                    .then(|| self.engine.windows.get(&candidate.id))
-                    .flatten()
-                    .and_then(|w| w.tree.as_ref())
-                else {
+                let Some(tree) = (candidate.id != id
+                    && !self.engine.parked.contains(&candidate.id))
+                .then(|| self.engine.windows.get(&candidate.id))
+                .flatten()
+                .and_then(|w| w.tree.as_ref()) else {
                     continue;
                 };
                 if desk != self.engine.desks.is_desk(tree) || (desk && *tree != own) {
@@ -1052,6 +1159,7 @@ impl Tiler {
                     .desktop
                     .windows()
                     .inspect_err(|_| self.active = false)?;
+                let windows = self.logical_windows(windows)?;
                 let moves = self.engine.step(screens, &windows, config);
                 self.desktop.apply(&moves);
                 self.tiled_now = moves.iter().map(|m| m.id).collect();

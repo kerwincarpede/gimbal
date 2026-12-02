@@ -26,7 +26,13 @@ use core_graphics::geometry::{CGPoint, CGSize};
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
 
+use super::isolation::{Identity, Topology};
 use super::{Desktop, Move, Observed, Rect, WindowId};
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGGetOnlineDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
+}
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
@@ -218,6 +224,7 @@ pub(super) struct AxDesktop {
     last: HashMap<i32, Vec<Observed>>,
     /// Windows the latest read served from `last` because their app was slow.
     stale: std::collections::BTreeSet<WindowId>,
+    complete_snapshot: bool,
 }
 
 // SAFETY: Accessibility elements are CF objects that may be used from any
@@ -464,12 +471,190 @@ impl AxDesktop {
     }
 }
 
+fn process_start(pid: i32) -> Result<Option<(u64, u64)>, String> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    // SAFETY: The buffer is sized for PROC_PIDTBSDINFO's output structure.
+    let count = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if count == size {
+        // SAFETY: libproc filled the complete structure.
+        let info = unsafe { info.assume_init() };
+        return Ok(Some((info.pbi_start_tvsec, info.pbi_start_tvusec)));
+    }
+    // SAFETY: A signal number of zero checks existence without delivering a signal.
+    if unsafe { libc::kill(pid, 0) } == -1
+        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    {
+        return Ok(None);
+    }
+    Err("Could not verify the original app process.".into())
+}
+
+fn identity_window(identity: &Identity) -> Result<Option<(CFType, Rect)>, String> {
+    // SAFETY: Checks accessibility permission without prompting.
+    if !unsafe { AXIsProcessTrusted() } {
+        return Err(ACCESSIBILITY.into());
+    }
+    if process_start(identity.pid)? != Some(identity.started) {
+        return Ok(None);
+    }
+    let eligible_app = autoreleasepool(|_| {
+        objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(identity.pid)
+            .is_some_and(|app| {
+                !app.isHidden()
+                    && !app.isTerminated()
+                    && app
+                        .bundleIdentifier()
+                        .is_some_and(|bundle| bundle.to_string() == identity.bundle_id)
+            })
+    });
+    if !eligible_app {
+        return Err("The original app is not currently eligible for desk recovery.".into());
+    }
+    let unavailable = || "Could not read the original app's Accessibility windows.".to_owned();
+    let deadline = Instant::now() + READ_TIME;
+    // SAFETY: The PID was verified above. The AX create transfers ownership.
+    let element = unsafe {
+        let element = AXUIElementCreateApplication(identity.pid);
+        if element.is_null() {
+            return Err(unavailable());
+        }
+        CFType::wrap_under_create_rule(element)
+    };
+    set_timeout(&element)?;
+    let windows = attribute(&element, "AXWindows")
+        .map_err(|_| unavailable())?
+        .and_then(|value| value.downcast::<CFArray>())
+        .ok_or_else(unavailable)?;
+    let mut found = None;
+    for raw in windows.get_all_values() {
+        if Instant::now() >= deadline || raw.is_null() {
+            return Err(unavailable());
+        }
+        // SAFETY: AXWindows retains every member for this loop.
+        let element = unsafe { CFType::wrap_under_get_rule(raw) };
+        // SAFETY: Reads the type ID for AX elements.
+        if element.type_of() != unsafe { AXUIElementGetTypeID() } {
+            return Err(unavailable());
+        }
+        set_timeout(&element)?;
+        let identifier = string(&element, "AXIdentifier").map_err(|_| unavailable())?;
+        if identifier.as_deref() == Some(identity.identifier.as_str())
+            && found.replace(element).is_some()
+        {
+            return Err("The window's Accessibility identifier is ambiguous.".into());
+        }
+    }
+    let element = found.ok_or("The original window could not be identified.")?;
+    if window_number(&element) != Some(identity.number) {
+        return Err("The window server no longer confirms the original window.".into());
+    }
+    let frame = eligible(&element, false)
+        .map_err(|_| unavailable())?
+        .ok_or("The original window is minimised, fullscreen or otherwise protected.")?;
+    if process_start(identity.pid)? != Some(identity.started) {
+        return Ok(None);
+    }
+    Ok(Some((element, frame)))
+}
+
+fn full_topology() -> Result<Topology, String> {
+    let mut displays = [0; 32];
+    let mut count = 0;
+    // SAFETY: Core Graphics receives the capacity and an equally sized writable buffer.
+    let result =
+        unsafe { CGGetOnlineDisplayList(displays.len() as u32, displays.as_mut_ptr(), &mut count) };
+    if result != 0 || count == 0 || count as usize >= displays.len() {
+        return Err("Could not read every connected display.".into());
+    }
+    let mut topology = Vec::new();
+    for &id in &displays[..count as usize] {
+        let display = core_graphics::display::CGDisplay::new(id);
+        if display.is_in_mirror_set() || !display.is_active() {
+            return Err(
+                "The online display arrangement includes a mirrored or inactive display.".into(),
+            );
+        }
+        let bounds = display.bounds();
+        let x = bounds.origin.x.floor() as i32;
+        let y = bounds.origin.y.floor() as i32;
+        let right = (bounds.origin.x + bounds.size.width).ceil() as i32;
+        let bottom = (bounds.origin.y + bounds.size.height).ceil() as i32;
+        if right <= x || bottom <= y {
+            return Err("A connected display has invalid bounds.".into());
+        }
+        topology.push((
+            id,
+            Rect {
+                x,
+                y,
+                width: right - x,
+                height: bottom - y,
+            },
+        ));
+    }
+    topology.sort_unstable_by_key(|&(id, _)| id);
+    Ok(topology)
+}
+
 impl Desktop for AxDesktop {
     fn identify(&mut self, pid: i32, element: CFType) -> Result<WindowId, String> {
         Ok(AxDesktop::identify(self, pid, element))
     }
 
+    fn isolation_topology(&self) -> Result<Topology, String> {
+        full_topology()
+    }
+
+    fn fresh_isolation_snapshot(&self) -> bool {
+        self.complete_snapshot
+    }
+
+    fn isolation_identity(&self, id: WindowId) -> Result<Identity, String> {
+        let unavailable = || "This window has no recoverable Accessibility identity.".to_owned();
+        let known = self
+            .known
+            .iter()
+            .find(|known| known.id == id)
+            .ok_or_else(unavailable)?;
+        let started = process_start(known.pid)?.ok_or_else(unavailable)?;
+        let identifier = string(&known.element, "AXIdentifier")
+            .map_err(|_| unavailable())?
+            .filter(|identifier| !identifier.is_empty())
+            .ok_or_else(unavailable)?;
+        let bundle_id = autoreleasepool(|_| {
+            objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(known.pid)
+                .and_then(|app| app.bundleIdentifier())
+                .map(|id| id.to_string())
+        })
+        .ok_or_else(unavailable)?;
+        Ok(Identity {
+            pid: known.pid,
+            started,
+            bundle_id,
+            identifier,
+            number: known.number.ok_or_else(unavailable)?,
+        })
+    }
+
+    fn resolve_isolation(
+        &mut self,
+        identity: &Identity,
+    ) -> Result<Option<(WindowId, Rect)>, String> {
+        Ok(identity_window(identity)?
+            .map(|(element, frame)| (self.identify(identity.pid, element), frame)))
+    }
+
     fn windows(&mut self) -> Result<Vec<Observed>, String> {
+        self.complete_snapshot = false;
         // SAFETY: Reads this process's permission without prompting.
         if !unsafe { AXIsProcessTrusted() } {
             return Err(ACCESSIBILITY.into());
@@ -482,6 +667,7 @@ impl Desktop for AxDesktop {
         let mut last = HashMap::new();
         let mut out = Vec::new();
         self.stale.clear();
+        let mut complete = true;
         for app in apps.iter().filter(|app| !app.hidden) {
             let read = if Instant::now() < deadline {
                 self.read_app(app, deadline)
@@ -493,6 +679,7 @@ impl Desktop for AxDesktop {
                 Err(API_DISABLED) => return Err(ACCESSIBILITY.into()),
                 // A slow or busy app keeps the windows it had.
                 Err(_) => {
+                    complete = false;
                     let cached = self.last.get(&app.pid).cloned().unwrap_or_default();
                     self.stale.extend(cached.iter().map(|w| w.id));
                     cached
@@ -502,6 +689,7 @@ impl Desktop for AxDesktop {
             last.insert(app.pid, windows);
         }
         self.last = last;
+        self.complete_snapshot = complete;
         Ok(out)
     }
 
