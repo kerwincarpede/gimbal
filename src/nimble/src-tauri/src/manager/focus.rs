@@ -34,13 +34,13 @@ impl Front {
 mod native {
     use super::super::Event;
     use super::Front;
-    use std::sync::mpsc::Sender;
     use core_foundation::{
         base::{CFType, CFTypeRef, TCFType},
         string::{CFString, CFStringRef},
     };
     use objc2::rc::autoreleasepool;
     use objc2_app_kit::NSWorkspace;
+    use std::sync::mpsc::Sender;
     use std::{cell::Cell, ffi::c_void, ptr, time::Duration};
 
     type AxObserverCallback = unsafe extern "C" fn(CFTypeRef, CFTypeRef, CFStringRef, *mut c_void);
@@ -193,9 +193,7 @@ mod native {
                         observer = pid.filter(|_| trusted).and_then(Observer::new);
                     }
                     // SAFETY: Runs this thread's own run loop for one short slice.
-                    unsafe {
-                        CFRunLoopRunInMode(kCFRunLoopDefaultMode as *const c_void, SLICE, 0)
-                    };
+                    unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode as *const c_void, SLICE, 0) };
                     let notified = NOTIFIED.with(|notified| notified.replace(false));
                     if front.sample(pid, notified) && events.send(Event::Wake).is_err() {
                         return;
