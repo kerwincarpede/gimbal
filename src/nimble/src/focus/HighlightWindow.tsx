@@ -60,6 +60,7 @@ export default function HighlightWindow() {
           platform={platform}
           solid={state.solid}
           serial={state.serial}
+          moving={state.moving}
         />
       )}
     </div>

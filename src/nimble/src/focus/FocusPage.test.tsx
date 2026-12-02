@@ -6,7 +6,7 @@ import type { RuntimeRequest } from "../runtime/api";
 import { resetSettings } from "../runtime/settingStore";
 import { mockCommands } from "../test/mockCommands";
 import FocusPage from "./FocusPage";
-import { DEFAULT_HIGHLIGHT, rangeFill, type HighlightSupport } from "./highlight";
+import { DEFAULT_HIGHLIGHT, lookOf, rangeFill, type HighlightSupport } from "./highlight";
 
 function start(support: HighlightSupport = { backend: "macos", compositor: null, composited: true }, initial: unknown = undefined, saveFails = false) {
   resetSettings(initial === undefined ? {} : { highlight: initial });
@@ -49,7 +49,10 @@ describe("FocusPage", () => {
     expect(screen.getByRole("heading", { name: "Focus" })).toBeInTheDocument();
     const on = screen.getByRole("switch", { name: "Highlight the focused window" });
     expect(on).toHaveAttribute("aria-checked", "false");
-    expect(within(screen.getByRole("radiogroup", { name: "Designs" })).getByRole("radio", { name: /Frame/ })).toHaveAttribute("aria-checked", "true");
+    expect(within(screen.getByRole("radiogroup", { name: "Presets" })).getByRole("radio", { name: "Frame" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("Default")).toBeInTheDocument();
+    expect(within(screen.getByRole("radiogroup", { name: "Presets" })).queryByRole("radio", { name: "Custom" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save as preset" })).toBeNull();
     fireEvent.click(on);
     await waitFor(() => expect(lastSaved(saved)).toEqual({ ...DEFAULT_HIGHLIGHT, enabled: true }));
     expect(on).toHaveAttribute("aria-checked", "true");
@@ -58,12 +61,66 @@ describe("FocusPage", () => {
 
   it("applies a preset card and shows it in the preview", async () => {
     const { saved } = start(undefined, { enabled: true });
-    const designs = screen.getByRole("radiogroup", { name: "Designs" });
-    expect(within(designs).getAllByRole("radio").map((card) => card.querySelector(".name")?.textContent)).toEqual(["Frame", "Aura", "Spotlight", "Corners", "Tag", "Flash"]);
-    fireEvent.click(within(designs).getByRole("radio", { name: /Spotlight/ }));
+    const presets = screen.getByRole("radiogroup", { name: "Presets" });
+    expect(within(presets).getAllByRole("radio").map((card) => card.getAttribute("aria-label"))).toEqual(["Frame", "Aura", "Spotlight", "Corners", "Tag", "Flash"]);
+    fireEvent.click(within(presets).getByRole("radio", { name: "Spotlight" }));
     await waitFor(() => expect(lastSaved(saved)).toMatchObject({ enabled: true, mark: "frame", width: 1, opacity: 60, dimOthers: 45 }));
-    expect(within(designs).getByRole("radio", { name: /Spotlight/ })).toHaveAttribute("aria-checked", "true");
+    expect(within(presets).getByRole("radio", { name: "Spotlight" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("Spotlight", { selector: "b" })).toBeInTheDocument();
     expect(within(screen.getByTestId("focus-preview")).getByTestId("highlight-dim")).toBeInTheDocument();
+  });
+
+  it("keeps your changes as Custom while you try presets, and goes back to them", async () => {
+    const { saved } = start(undefined, { enabled: true });
+    fireEvent.change(screen.getByRole("slider", { name: "Width" }), { target: { value: "7" } });
+    await waitFor(() => expect(lastSaved(saved)).toMatchObject({ width: 7, custom: expect.objectContaining({ width: 7 }) }));
+    const presets = screen.getByRole("radiogroup", { name: "Presets" });
+    expect(within(presets).getByRole("radio", { name: "Custom" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("Custom", { selector: "b" })).toBeInTheDocument();
+    fireEvent.click(within(presets).getByRole("radio", { name: "Aura" }));
+    await waitFor(() => expect(lastSaved(saved)).toMatchObject({ mark: "aura", width: 4 }));
+    // Custom is still there, holding the width you chose.
+    fireEvent.click(within(presets).getByRole("radio", { name: "Custom" }));
+    await waitFor(() => expect(lastSaved(saved)).toMatchObject({ mark: "frame", width: 7 }));
+    expect(within(presets).getByRole("radio", { name: "Custom" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("saves your look as a preset of your own, and deletes it", async () => {
+    const { saved } = start(undefined, { enabled: true, mark: "corners", width: 6 });
+    fireEvent.click(screen.getByRole("button", { name: "Save as preset" }));
+    const name = screen.getByRole("textbox", { name: "Preset name" });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Give the preset a name.");
+    fireEvent.change(name, { target: { value: "Frame" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/built-in/);
+    fireEvent.change(name, { target: { value: "Bold corners" } });
+    fireEvent.submit(name);
+    await waitFor(() => expect(lastSaved(saved).presets).toEqual([{ name: "Bold corners", ...lookOf({ ...DEFAULT_HIGHLIGHT, mark: "corners", width: 6 }) }]));
+    expect(await screen.findByText("Saved Bold corners")).toBeInTheDocument();
+    const presets = screen.getByRole("radiogroup", { name: "Presets" });
+    expect(within(presets).getByRole("radio", { name: "Bold corners" })).toHaveAttribute("aria-checked", "true");
+    expect(within(presets).queryByRole("radio", { name: "Custom" })).toBeNull();
+    // Saving again under the same name replaces it.
+    fireEvent.change(screen.getByRole("slider", { name: "Width" }), { target: { value: "8" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Save as preset" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Preset name" }), { target: { value: "bold corners" } });
+    expect(screen.getByText("Replaces your preset of the same name.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(lastSaved(saved).presets).toEqual([expect.objectContaining({ name: "bold corners", width: 8 })]));
+    fireEvent.click(screen.getByRole("button", { name: "Delete bold corners" }));
+    await waitFor(() => expect(lastSaved(saved).presets).toEqual([]));
+    // The look stays, now as Custom.
+    expect(within(presets).getByRole("radio", { name: "Custom" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("closes the name field on Cancel or Escape", () => {
+    start(undefined, { enabled: true, width: 9 });
+    fireEvent.click(screen.getByRole("button", { name: "Save as preset" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("textbox", { name: "Preset name" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save as preset" }));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Preset name" }), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Preset name" })).toBeNull();
   });
 
   it("draws the preview's mark above the window, so an inside mark stays visible", () => {
@@ -73,6 +130,9 @@ describe("FocusPage", () => {
     const windows = preview.querySelectorAll(".focus-window");
     const focused = windows[windows.length - 1];
     expect(focused.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The window sits inside its mark, as on screen.
+    expect(within(preview).getByTestId("focus-window")).toHaveStyle({ left: "70px", top: "58px", width: "270px", height: "160px" });
+    expect(mark).toHaveStyle({ left: "70px", top: "58px" });
     const dim = within(preview).getByTestId("highlight-dim");
     expect(dim.compareDocumentPosition(focused) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -87,9 +147,9 @@ describe("FocusPage", () => {
     expect(rangeFill(99, 0, 60)).toBe(100);
   });
 
-  it("tunes every control, and Reset goes back to Frame", async () => {
+  it("tunes every control, and the Frame preset goes back to the default", async () => {
     const { saved } = start(undefined, { enabled: true });
-    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Mark" })).getByRole("radio", { name: "Aura" }));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Style" })).getByRole("radio", { name: "Aura" }));
     await waitFor(() => expect(lastSaved(saved).mark).toBe("aura"));
     fireEvent.change(screen.getByRole("slider", { name: "Width" }), { target: { value: "7" } });
     await waitFor(() => expect(lastSaved(saved).width).toBe(7));
@@ -100,33 +160,28 @@ describe("FocusPage", () => {
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Motion" })).getByRole("radio", { name: "Jump" }));
     fireEvent.click(screen.getByRole("switch", { name: "Signals" }));
     fireEvent.click(screen.getByRole("switch", { name: "Hide in full screen" }));
-    fireEvent.click(screen.getByRole("switch", { name: "Match the window's corners" }));
-    await waitFor(() => expect(screen.getByRole("slider", { name: "Roundness" })).toBeInTheDocument());
     fireEvent.change(screen.getByRole("slider", { name: "Roundness" }), { target: { value: "4" } });
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Colour" })).getByRole("radio", { name: "Custom" }));
     fireEvent.change(screen.getByLabelText("Custom colour"), { target: { value: "#ff8800" } });
     const ignore = screen.getByRole("textbox", { name: "Skip these apps" });
     fireEvent.change(ignore, { target: { value: "Slack, zoom" } });
     fireEvent.blur(ignore);
+    const look = { mark: "aura", width: 7, opacity: 50, blend: 30, dimOthers: 20, placement: "inside", motion: "jump", roundness: 4, color: "#ff8800" } as const;
     await waitFor(() => expect(lastSaved(saved)).toEqual({
       ...DEFAULT_HIGHLIGHT,
       enabled: true,
-      mark: "aura",
-      width: 7,
-      opacity: 50,
-      blend: 30,
-      dimOthers: 20,
-      placement: "inside",
-      motion: "jump",
+      ...look,
       signals: false,
       hideInFullScreen: false,
-      roundness: 4,
-      color: "#ff8800",
       ignore: ["Slack", "zoom"],
+      custom: { ...lookOf(DEFAULT_HIGHLIGHT), ...look },
     }));
-    expect(screen.getByText("Your own design")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-    await waitFor(() => expect(lastSaved(saved)).toEqual({ ...DEFAULT_HIGHLIGHT, enabled: true }));
+    expect(screen.getByText("Custom", { selector: "b" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("switch", { name: "Match the window's corners" }));
+    await waitFor(() => expect(lastSaved(saved).roundness).toBe("auto"));
+    expect(screen.getByText("Follows the window's own corners.")).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Presets" })).getByRole("radio", { name: "Frame" }));
+    await waitFor(() => expect(lastSaved(saved)).toMatchObject({ ...lookOf(DEFAULT_HIGHLIGHT), signals: false, ignore: ["Slack", "zoom"] }));
   });
 
   it("goes back and says why when a save fails", async () => {
@@ -145,7 +200,7 @@ describe("FocusPage", () => {
     await act(async () => {
       fireEvent.click(within(snippet).getByRole("button", { name: "Copy" }));
     });
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining("border_size = 4"));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining("border_size = 2"));
   });
 
   it("explains where nothing can be drawn", async () => {

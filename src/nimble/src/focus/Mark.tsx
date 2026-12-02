@@ -13,6 +13,8 @@ interface Props {
   solid?: boolean;
   /** Changes on each focus change, so Flash plays again. */
   serial?: number;
+  /** The window is being dragged or resized: the mark keeps up instead of gliding. */
+  moving?: boolean;
 }
 
 /** How far the mark's box sits from the window's edge: outside, centred on it, or inside. */
@@ -26,7 +28,7 @@ function offset(settings: HighlightSettings): number {
  * The mark around the focused window, drawn the same in the overlay and in
  * Focus's preview. Every look is CSS on one box.
  */
-export default function Mark({ settings, rect, deskColor, signal, platform, solid = false, serial = 0 }: Props) {
+export default function Mark({ settings, rect, deskColor, signal, platform, solid = false, serial = 0, moving = false }: Props) {
   if (settings.mark === "none") return null;
   const out = offset(settings);
   const r = radius(settings, platform);
@@ -49,6 +51,7 @@ export default function Mark({ settings, rect, deskColor, signal, platform, soli
     paused ? "hl-paused" : "",
     signal === "leader" && settings.signals ? "hl-leader" : "",
     solid ? "hl-solid" : "",
+    moving ? "hl-moving" : "",
   ].filter(Boolean).join(" ");
   return (
     <div key={settings.motion === "flash" ? serial : undefined} className={className} style={style} data-testid="highlight-mark" aria-hidden="true">

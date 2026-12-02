@@ -115,6 +115,9 @@ impl Default for Roundness {
 
 /// The `[highlight]` table. Mirrored by `HighlightSettings` in
 /// `src/focus/highlight.ts`; a missing key is its default, the Frame preset.
+///
+/// `presets` and `custom` belong to Focus, which reads them: the overlay
+/// never draws from them, and a broken one never makes the rest unreadable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HighlightSettings {
@@ -140,6 +143,12 @@ pub struct HighlightSettings {
     pub hide_in_full_screen: bool,
     /// Apps never marked: bundle IDs, executable names or window classes.
     pub ignore: Vec<String>,
+    /// The user's own presets, each a name and a look. Mirrored by
+    /// `SavedPreset` in `src/focus/highlight.ts`.
+    pub presets: Vec<Value>,
+    /// The look last tuned by hand, kept while a preset is tried. Mirrored
+    /// by `Look` in `src/focus/highlight.ts`.
+    pub custom: Option<Value>,
 }
 
 impl Default for HighlightSettings {
@@ -149,15 +158,17 @@ impl Default for HighlightSettings {
             mark: Mark::Frame,
             color: "accent".into(),
             blend: 0,
-            width: 4,
+            width: 2,
             opacity: 100,
-            roundness: Roundness::default(),
+            roundness: Roundness::Pixels(16),
             placement: Placement::Outside,
             dim_others: 0,
             motion: Motion::Glide,
             signals: true,
             hide_in_full_screen: true,
             ignore: Vec::new(),
+            presets: Vec::new(),
+            custom: None,
         }
     }
 }
@@ -252,6 +263,9 @@ pub struct HighlightState {
     /// X11 without a compositor: no blur, opacity or glow.
     pub solid: bool,
     pub dim: bool,
+    /// The window is being dragged or resized: the mark keeps up with it
+    /// instead of gliding.
+    pub moving: bool,
     /// Counts focus changes, so Flash plays again on each.
     pub serial: u64,
 }
@@ -288,7 +302,11 @@ struct Inner {
     settings: HighlightSettings,
     focused: Option<Focused>,
     context: Context,
-    dragging: bool,
+    /// The focused window is being dragged or resized: the mark follows it
+    /// without gliding.
+    moving: bool,
+    /// Mission Control, App Exposé or Show Desktop is open: no mark.
+    overview: bool,
     leader: bool,
     serial: u64,
     running: bool,
@@ -305,12 +323,11 @@ fn lock() -> MutexGuard<'static, Inner> {
 }
 
 /// Whether `focused` gets a mark under `settings`.
-fn shows(settings: &HighlightSettings, focused: Option<&Focused>, dragging: bool) -> bool {
+fn shows(settings: &HighlightSettings, focused: Option<&Focused>) -> bool {
     let Some(focused) = focused else {
         return false;
     };
     settings.enabled
-        && !dragging
         && focused.pid != std::process::id()
         && !(settings.hide_in_full_screen && focused.full_screen)
         && !settings.ignores(&focused.app)
@@ -345,7 +362,7 @@ fn state_for(inner: &Inner, display: Display) -> HighlightState {
     let signal = signal(&inner.settings, inner.leader, inner.context.paused);
     // The native border stands in for the mark until a signal shows.
     let native = inner.native && signal.is_none();
-    let visible = !native && shows(&inner.settings, inner.focused.as_ref(), inner.dragging);
+    let visible = !native && !inner.overview && shows(&inner.settings, inner.focused.as_ref());
     let dim = inner.settings.dim_others > 0;
     // A display without the window draws no mark there, but still dims
     // all over when dimming is on; one it reaches into draws its part.
@@ -357,11 +374,18 @@ fn state_for(inner: &Inner, display: Display) -> HighlightState {
     HighlightState {
         visible: visible && (rect.is_some() || dim),
         rect,
-        settings: inner.settings.clone(),
+        // The overlay only draws the look; presets stay with Focus.
+        settings: HighlightSettings {
+            presets: Vec::new(),
+            custom: None,
+            ignore: Vec::new(),
+            ..inner.settings.clone()
+        },
         desk_color: inner.context.desk_color.clone(),
         signal,
         solid: solid(),
         dim,
+        moving: inner.moving,
         serial: inner.serial,
     }
 }
@@ -459,14 +483,29 @@ fn refresh_context(inner: &mut Inner, context: impl Fn(u64) -> Option<Context>) 
     }
 }
 
-/// A window drag started or ended; the mark hides while it lasts.
+/// A window drag started or ended. The mark stays on the window while it
+/// moves, and only stops gliding, so it never lags behind.
 pub fn report_drag<R: Runtime>(app: &AppHandle<R>, dragging: bool) {
     {
         let mut inner = lock();
-        if inner.dragging == dragging {
+        if inner.moving == dragging {
             return;
         }
-        inner.dragging = dragging;
+        inner.moving = dragging;
+    }
+    publish(app);
+}
+
+/// Mission Control, App Exposé or Show Desktop opened or closed; the mark
+/// hides while one is open, since the windows are not where it would draw.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn report_overview<R: Runtime>(app: &AppHandle<R>, open: bool) {
+    {
+        let mut inner = lock();
+        if inner.overview == open {
+            return;
+        }
+        inner.overview = open;
     }
     publish(app);
 }
@@ -498,7 +537,7 @@ pub fn native_border<R: Runtime>(_app: &AppHandle<R>, focused: &Focused) -> Opti
 
 fn native_for(inner: &Inner, focused: &Focused) -> Option<u32> {
     let quiet = signal(&inner.settings, inner.leader, inner.context.paused).is_none();
-    if quiet && shows(&inner.settings, Some(focused), inner.dragging) {
+    if quiet && shows(&inner.settings, Some(focused)) {
         native_color(&inner.settings)
     } else {
         None
@@ -868,11 +907,15 @@ mod tests {
         assert_eq!(settings, HighlightSettings::default());
         assert!(!settings.enabled);
         assert_eq!(settings.mark, Mark::Frame);
-        assert_eq!(settings.width, 4);
-        assert_eq!(settings.roundness, Roundness::Auto(Auto::Auto));
+        assert_eq!(settings.width, 2);
+        assert_eq!(settings.roundness, Roundness::Pixels(16));
         assert!(settings.signals && settings.hide_in_full_screen);
         let value = serde_json::to_value(&settings).unwrap();
-        assert_eq!(value["roundness"], json!("auto"));
+        assert_eq!(value["roundness"], json!(16));
+        assert_eq!(
+            HighlightSettings::from_value(Some(json!({"roundness": "auto"}))).roundness,
+            Roundness::Auto(Auto::Auto)
+        );
         assert_eq!(value["dimOthers"], json!(0));
         assert_eq!(value["hideInFullScreen"], json!(true));
     }
@@ -906,36 +949,31 @@ mod tests {
     }
 
     #[test]
-    fn the_mark_hides_while_dragging_in_full_screen_for_ignored_apps_and_nimble() {
+    fn the_mark_hides_in_full_screen_for_ignored_apps_and_nimble() {
         let settings = on();
-        assert!(shows(&settings, Some(&window(0.0)), false));
-        assert!(!shows(&settings, None, false));
-        assert!(!shows(&settings, Some(&window(0.0)), true));
-        assert!(!shows(
-            &HighlightSettings::default(),
-            Some(&window(0.0)),
-            false
-        ));
+        assert!(shows(&settings, Some(&window(0.0))));
+        assert!(!shows(&settings, None));
+        assert!(!shows(&HighlightSettings::default(), Some(&window(0.0))));
         let full = Focused {
             full_screen: true,
             ..window(0.0)
         };
-        assert!(!shows(&settings, Some(&full), false));
+        assert!(!shows(&settings, Some(&full)));
         let kept = HighlightSettings {
             hide_in_full_screen: false,
             ..on()
         };
-        assert!(shows(&kept, Some(&full), false));
+        assert!(shows(&kept, Some(&full)));
         let ignoring = HighlightSettings {
             ignore: vec!["COM.APPLE.SAFARI".into()],
             ..on()
         };
-        assert!(!shows(&ignoring, Some(&window(0.0)), false));
+        assert!(!shows(&ignoring, Some(&window(0.0))));
         let own = Focused {
             pid: std::process::id(),
             ..window(0.0)
         };
-        assert!(!shows(&settings, Some(&own), false));
+        assert!(!shows(&settings, Some(&own)));
     }
 
     #[test]
@@ -968,14 +1006,52 @@ mod tests {
         let json = serde_json::to_value(&state).unwrap();
         assert_eq!(json["deskColor"], Value::Null);
         assert_eq!(json["signal"], Value::Null);
+        // A drag keeps the mark on the window, and only stops the glide.
+        let moving = state_for(
+            &Inner {
+                moving: true,
+                ..Inner {
+                    settings: on(),
+                    focused: Some(window(1990.0)),
+                    ..Inner::default()
+                }
+            },
+            display,
+        );
+        assert!(moving.visible && moving.moving);
+        assert_eq!(moving.rect.unwrap().x, 70.0);
+        // Mission Control hides it.
         let hidden = state_for(
             &Inner {
-                dragging: true,
+                overview: true,
                 ..inner
             },
             display,
         );
         assert!(!hidden.visible && hidden.rect.is_none());
+    }
+
+    #[test]
+    fn presets_belong_to_focus_and_never_spoil_the_settings() {
+        let settings = HighlightSettings::from_value(Some(json!({
+            "enabled": true,
+            "width": 3,
+            "presets": [{"name": "Mine", "mark": "neon"}, "broken"],
+            "custom": {"mark": "aura"}
+        })));
+        assert!(settings.enabled);
+        assert_eq!(settings.width, 3);
+        assert_eq!(settings.presets.len(), 2);
+        let inner = Inner {
+            settings,
+            focused: Some(window(0.0)),
+            ..Inner::default()
+        };
+        let state = state_for(&inner, screen(0.0, 1.0));
+        assert!(state.settings.presets.is_empty() && state.settings.custom.is_none());
+        let json = serde_json::to_value(&state).unwrap();
+        assert_eq!(json["settings"]["width"], json!(3));
+        assert_eq!(json["moving"], json!(false));
     }
 
     fn screen(x: f64, css: f64) -> Display {
@@ -1125,9 +1201,10 @@ mod tests {
             ..window(0.0)
         };
         assert_eq!(native_for(&inner, &own), None);
-        inner.dragging = true;
-        assert_eq!(native_for(&inner, &window(0.0)), None);
-        inner.dragging = false;
+        // The window's own border follows a drag by itself.
+        inner.moving = true;
+        assert_eq!(native_for(&inner, &window(0.0)), Some(0x0033_2211));
+        inner.moving = false;
         inner.context.paused = true;
         assert_eq!(native_for(&inner, &window(0.0)), None);
         // While the border draws, the overlay draws only for a signal.

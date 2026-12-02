@@ -131,17 +131,19 @@ mod macos {
         }
     );
 
-    /// How a highlight overlay joins Spaces: on every one, staying put
-    /// while they switch, over full-screen apps, and out of window cycling.
-    /// Moving to the active Space cannot go with joining every one.
+    /// How a highlight overlay joins Spaces: on every one, over full-screen
+    /// apps, out of window cycling, and hidden by Mission Control, where the
+    /// windows it marks have moved. Moving to the active Space cannot go
+    /// with joining every one.
     pub(super) fn click_through_behavior(
         current: NSWindowCollectionBehavior,
     ) -> NSWindowCollectionBehavior {
         (current
             - NSWindowCollectionBehavior::MoveToActiveSpace
-            - NSWindowCollectionBehavior::Managed)
+            - NSWindowCollectionBehavior::Managed
+            - NSWindowCollectionBehavior::Stationary)
             | NSWindowCollectionBehavior::CanJoinAllSpaces
-            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::Transient
             | NSWindowCollectionBehavior::FullScreenAuxiliary
             | NSWindowCollectionBehavior::IgnoresCycle
     }
@@ -236,12 +238,16 @@ mod tests {
     use objc2_app_kit::NSWindowCollectionBehavior;
 
     #[test]
-    fn a_highlight_overlay_joins_every_space_and_leaves_window_management() {
+    fn a_highlight_overlay_joins_every_space_hides_in_mission_control_and_leaves_window_management()
+    {
         let behavior = click_through_behavior(
-            NSWindowCollectionBehavior::MoveToActiveSpace | NSWindowCollectionBehavior::Managed,
+            NSWindowCollectionBehavior::MoveToActiveSpace
+                | NSWindowCollectionBehavior::Managed
+                | NSWindowCollectionBehavior::Stationary,
         );
         assert!(behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces));
-        assert!(behavior.contains(NSWindowCollectionBehavior::Stationary));
+        assert!(behavior.contains(NSWindowCollectionBehavior::Transient));
+        assert!(!behavior.contains(NSWindowCollectionBehavior::Stationary));
         assert!(behavior.contains(NSWindowCollectionBehavior::FullScreenAuxiliary));
         assert!(behavior.contains(NSWindowCollectionBehavior::IgnoresCycle));
         assert!(!behavior.contains(NSWindowCollectionBehavior::MoveToActiveSpace));

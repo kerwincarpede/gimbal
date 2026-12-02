@@ -2,24 +2,28 @@
 
 Nimble can mark the window you're typing into, so you can see where your keys go without a separate border tool. It is off until you turn it on in **Focus**, in the toolbar.
 
-## Designs
+## Presets
 
-**Focus** offers six designs. Each one is a starting point: change any control and the preview shows the result at once.
+**Focus** starts with six presets. Each sets the whole look: style, colour, width, roundness, placement, opacity, blend, dimming and motion. Choose one, then change any control below it; the preview shows the result at once.
 
-| Design | Mark | Width | Opacity | Motion | Colour |
+| Preset | Style | Width | Opacity | Motion | Colour |
 | --- | --- | --- | --- | --- | --- |
-| **Frame** | frame | 4 px | 100% | glide | accent |
+| **Frame** (the default) | frame | 2 px | 100% | glide | accent |
 | **Aura** | aura | 4 px | 65% | glide | accent |
 | **Spotlight** | frame, other windows dimmed 45% | 1 px | 60% | glide | accent |
 | **Corners** | corners | 3 px | 100% | glide | desk |
 | **Tag** | tag | 2 px | 100% | glide | desk |
 | **Flash** | frame | 5 px | 100% | flash | accent |
 
-**Reset** goes back to Frame and keeps the highlight on or off as it was.
+Every preset has 16 px corners, sits outside the window and has no blend. Choosing a preset keeps whether the highlight is on, **Signals**, **Hide in full screen** and **Skip these apps**.
+
+Once you change a control, your look shows as **Custom**. It stays there while you try other presets, so choosing **Custom** again brings your changes back. To keep it for good, choose **Save as preset** under the preview and give it a name. Your presets sit beside the built-in ones; saving under the name of one of your presets replaces it, and the bin on its card deletes it.
 
 ## Signals
 
-With **Signals** on, the mark turns amber while a leader menu is open and dashed while window management is paused. The mark hides while you drag a window, over full-screen windows (unless **Hide in full screen** is off), for apps in **Skip these apps**, and when no window has focus. Nimble's own windows are never marked.
+With **Signals** on, the mark turns amber while a leader menu is open and dashed while window management is paused.
+
+The mark stays on a window while you drag or resize it, following it without gliding. It hides over full-screen windows (unless **Hide in full screen** is off), for apps in **Skip these apps**, while Mission Control, App Exposé or Show Desktop is open on macOS, and when no window has focus. Dialogs, alerts and system prompts are never marked: on macOS only standard windows are, on Windows dialog boxes are skipped, and on X11 windows of the dialog type are. Nimble's own windows are never marked.
 
 ## Desk colours
 
@@ -43,16 +47,25 @@ enabled = true
 mark = "frame"          # frame, aura, corners, tag or none
 color = "accent"        # accent, system, desk or "#rrggbb"
 blend = 0               # 0 to 100
-width = 4               # 1 to 12 pixels
+width = 2               # 1 to 12 pixels
 opacity = 100           # 10 to 100
-roundness = "auto"      # "auto" or 0 to 24 pixels
+roundness = 16          # "auto" or 0 to 24 pixels
 placement = "outside"   # outside, center or inside
 dimOthers = 0           # 0 to 60
 motion = "glide"        # jump, glide or flash
 signals = true
 hideInFullScreen = true
 ignore = []             # bundle IDs, program names or window classes
+
+# Your own presets, each a name and any of the look's keys above.
+[[highlight.presets]]
+name = "Bold corners"
+mark = "corners"
+width = 6
+color = "desk"
 ```
+
+Focus also keeps your last hand-tuned look under `custom`, a table with the same keys, while you try presets. A preset with no name, the name of a built-in preset, or the name of an earlier one is skipped.
 
 Under the system's reduced-motion setting the mark always jumps.
 

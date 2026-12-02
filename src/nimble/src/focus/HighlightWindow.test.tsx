@@ -33,7 +33,7 @@ describe("HighlightWindow", () => {
     expect(calls.some((call) => call.cmd === "highlight_request")).toBe(true);
     expect(document.documentElement).toHaveClass("highlight-window");
     expect(mark()).toHaveClass("hl-frame", "hl-glide");
-    expect(mark()).toHaveStyle({ left: "96px", top: "46px", width: "408px", height: "308px" });
+    expect(mark()).toHaveStyle({ left: "98px", top: "48px", width: "404px", height: "304px" });
     expect(mark()?.style.getPropertyValue("--hl-color")).toBe("var(--accent)");
   });
 
@@ -45,6 +45,12 @@ describe("HighlightWindow", () => {
     expect(mark()).toHaveClass("hl-leader");
     await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ signal: "paused" })));
     await waitFor(() => expect(mark()).toHaveClass("hl-paused"));
+    // A drag keeps the mark on the window, without the glide's lag.
+    await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ moving: true, rect: { x: 300, y: 50, width: 400, height: 300 } })));
+    await waitFor(() => expect(mark()).toHaveClass("hl-moving"));
+    expect(mark()).toHaveStyle({ left: "298px" });
+    await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ moving: false })));
+    await waitFor(() => expect(mark()).not.toHaveClass("hl-moving"));
     await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ visible: false })));
     await waitFor(() => expect(mark()).toBeNull());
     await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ rect: null })));

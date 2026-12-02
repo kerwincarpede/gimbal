@@ -26,6 +26,19 @@ export interface HighlightSettings {
   hideInFullScreen: boolean;
   /** Apps the highlight skips, by bundle ID, program or window class. */
   ignore: string[];
+  /** The user's own presets. */
+  presets: SavedPreset[];
+  /** The look last tuned by hand, kept while a preset is tried; null when there is none. */
+  custom: Look | null;
+}
+
+/** What a preset sets: how the mark looks and moves, but not when it shows. */
+export const LOOK_KEYS = ["mark", "color", "blend", "width", "opacity", "roundness", "placement", "dimOthers", "motion"] as const;
+export type Look = Pick<HighlightSettings, (typeof LOOK_KEYS)[number]>;
+
+/** One of the user's own presets. Mirrors an entry of `presets` in src-tauri/src/highlight/mod.rs. */
+export interface SavedPreset extends Look {
+  name: string;
 }
 
 export interface HighlightRect {
@@ -45,6 +58,8 @@ export interface HighlightState {
   signal: "leader" | "paused" | null;
   solid: boolean;
   dim: boolean;
+  /** The window is being dragged or resized: the mark keeps up instead of gliding. */
+  moving?: boolean;
   serial: number;
 }
 
@@ -58,20 +73,17 @@ export interface HighlightSupport {
   composited: boolean;
 }
 
+/** The default look: a thin frame in the accent, just outside the window. */
+const FRAME: Look = { mark: "frame", color: "accent", blend: 0, width: 2, opacity: 100, roundness: 16, placement: "outside", dimOthers: 0, motion: "glide" };
+
 export const DEFAULT_HIGHLIGHT: HighlightSettings = {
   enabled: false,
-  mark: "frame",
-  color: "accent",
-  blend: 0,
-  width: 4,
-  opacity: 100,
-  roundness: "auto",
-  placement: "outside",
-  dimOthers: 0,
-  motion: "glide",
+  ...FRAME,
   signals: true,
   hideInFullScreen: true,
   ignore: [],
+  presets: [],
+  custom: null,
 };
 
 export type PresetId = "frame" | "aura" | "spotlight" | "corners" | "tag" | "flash";
@@ -80,37 +92,99 @@ export interface Preset {
   id: PresetId;
   name: string;
   hint: string;
-  values: Pick<HighlightSettings, "mark" | "width" | "opacity" | "motion" | "dimOthers" | "color">;
+  look: Look;
 }
 
+/** The built-in presets. Each sets the whole look; Frame is the default. */
 export const PRESETS: Preset[] = [
-  { id: "frame", name: "Frame", hint: "A solid line around the window.", values: { mark: "frame", width: 4, opacity: 100, motion: "glide", dimOthers: 0, color: "accent" } },
-  { id: "aura", name: "Aura", hint: "A soft glow that spills past the edge.", values: { mark: "aura", width: 4, opacity: 65, motion: "glide", dimOthers: 0, color: "accent" } },
-  { id: "spotlight", name: "Spotlight", hint: "A hairline, with every other window dimmed.", values: { mark: "frame", width: 1, opacity: 60, motion: "glide", dimOthers: 45, color: "accent" } },
-  { id: "corners", name: "Corners", hint: "Brackets at the four corners, in the desk's colour.", values: { mark: "corners", width: 3, opacity: 100, motion: "glide", dimOthers: 0, color: "desk" } },
-  { id: "tag", name: "Tag", hint: "A thin line with the desk's name tab.", values: { mark: "tag", width: 2, opacity: 100, motion: "glide", dimOthers: 0, color: "desk" } },
-  { id: "flash", name: "Flash", hint: "A bright frame that pulses when focus moves.", values: { mark: "frame", width: 5, opacity: 100, motion: "flash", dimOthers: 0, color: "accent" } },
+  { id: "frame", name: "Frame", hint: "A thin line around the window.", look: FRAME },
+  { id: "aura", name: "Aura", hint: "A soft glow that spills past the edge.", look: { ...FRAME, mark: "aura", width: 4, opacity: 65 } },
+  { id: "spotlight", name: "Spotlight", hint: "A hairline, with every other window dimmed.", look: { ...FRAME, width: 1, opacity: 60, dimOthers: 45 } },
+  { id: "corners", name: "Corners", hint: "Brackets at the corners, in the desk's colour.", look: { ...FRAME, mark: "corners", width: 3, color: "desk" } },
+  { id: "tag", name: "Tag", hint: "A thin line with a tab in the desk's colour.", look: { ...FRAME, mark: "tag", color: "desk" } },
+  { id: "flash", name: "Flash", hint: "A bold frame that pulses when focus moves.", look: { ...FRAME, width: 5, motion: "flash" } },
 ];
 
-/** Applies a preset, keeping the switch, signals, full-screen rule and ignore list. */
+/** The longest name a preset of your own can have. */
+export const MAX_PRESET_NAME = 32;
+
+/** The look part of the settings. */
+export function lookOf(settings: Look): Look {
+  return Object.fromEntries(LOOK_KEYS.map((key) => [key, settings[key]])) as unknown as Look;
+}
+
+/** Whether two looks draw the same mark. */
+export function sameLook(a: Look, b: Look): boolean {
+  return LOOK_KEYS.every((key) => a[key] === b[key]);
+}
+
+/** Which preset the settings show now. */
+export type Choice = { kind: "preset"; id: PresetId } | { kind: "saved"; name: string } | { kind: "custom" };
+
+function presetFor(settings: HighlightSettings, look: Look): Choice | null {
+  const builtIn = PRESETS.find((preset) => sameLook(preset.look, look));
+  if (builtIn) return { kind: "preset", id: builtIn.id };
+  const saved = settings.presets.find((preset) => sameLook(preset, look));
+  return saved ? { kind: "saved", name: saved.name } : null;
+}
+
+/** The preset the look matches, or Custom once it has been tuned away from every one. */
+export function currentChoice(settings: HighlightSettings): Choice {
+  return presetFor(settings, settings) ?? { kind: "custom" };
+}
+
+/**
+ * The look the Custom card holds, or null when there is none to show: the
+ * current look when it matches no preset, or the look last tuned by hand
+ * while a preset is being tried.
+ */
+export function customLook(settings: HighlightSettings): Look | null {
+  if (!presetFor(settings, settings)) return lookOf(settings);
+  return settings.custom && !presetFor(settings, settings.custom) ? settings.custom : null;
+}
+
+/** Shows `look`, keeping when the mark shows, your presets and your custom look. */
+export function applyLook(settings: HighlightSettings, look: Look): HighlightSettings {
+  return { ...settings, ...lookOf(look) };
+}
+
+/** Applies a built-in preset. */
 export function applyPreset(settings: HighlightSettings, id: PresetId): HighlightSettings {
   const preset = PRESETS.find((p) => p.id === id);
-  if (!preset) return settings;
-  return { ...settings, blend: 0, roundness: "auto", placement: "outside", ...preset.values };
+  return preset ? applyLook(settings, preset.look) : settings;
 }
 
-/** The preset the settings match exactly, or null once they have been tuned. */
-export function matchingPreset(settings: HighlightSettings): PresetId | null {
-  const found = PRESETS.find((preset) => {
-    const applied = applyPreset(settings, preset.id);
-    return (Object.keys(applied) as (keyof HighlightSettings)[]).every((key) => applied[key] === settings[key]);
-  });
-  return found?.id ?? null;
+/**
+ * Changes part of the look by hand. The result is remembered as the custom
+ * look, so trying a preset afterwards never loses it.
+ */
+export function tune(settings: HighlightSettings, change: Partial<Look>): HighlightSettings {
+  const next = { ...settings, ...change };
+  return { ...next, custom: lookOf(next) };
 }
 
-/** Back to the defaults, keeping only whether it is on. */
-export function resetHighlight(settings: HighlightSettings): HighlightSettings {
-  return { ...DEFAULT_HIGHLIGHT, enabled: settings.enabled };
+/** Why `name` can't name a preset of your own, or null when it can. */
+export function presetNameProblem(name: string): string | null {
+  const trimmed = name.trim();
+  if (!trimmed) return "Give the preset a name.";
+  if (trimmed.length > MAX_PRESET_NAME) return `Keep the name to ${MAX_PRESET_NAME} characters.`;
+  if (PRESETS.some((preset) => preset.name.toLowerCase() === trimmed.toLowerCase())) return `${trimmed} is a built-in preset. Choose another name.`;
+  return null;
+}
+
+/** Saves the current look as a preset of your own, replacing one of the same name. */
+export function savePreset(settings: HighlightSettings, name: string): HighlightSettings {
+  const trimmed = name.trim();
+  if (presetNameProblem(trimmed)) return settings;
+  const others = settings.presets.filter((preset) => preset.name.toLowerCase() !== trimmed.toLowerCase());
+  return { ...settings, presets: [...others, { name: trimmed, ...lookOf(settings) }], custom: null };
+}
+
+/** Deletes a preset of your own. A look still in use stays, as Custom. */
+export function deletePreset(settings: HighlightSettings, name: string): HighlightSettings {
+  const presets = settings.presets.filter((preset) => preset.name !== name);
+  const next = { ...settings, presets };
+  return presetFor(next, next) ? next : { ...next, custom: lookOf(next) };
 }
 
 const MARKS: Mark[] = ["frame", "aura", "corners", "tag", "none"];
@@ -131,25 +205,53 @@ export function validColor(color: string): boolean {
   return color === "accent" || color === "system" || color === "desk" || HEX.test(color);
 }
 
-/** Settings as read from the file, with anything missing or out of range set to its default. */
-export function normalise(value: unknown): HighlightSettings {
-  const raw = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+/** A look as read from the file, with anything missing or out of range set to the default's. */
+function normaliseLook(raw: Record<string, unknown>): Look {
   const d = DEFAULT_HIGHLIGHT;
-  const color = typeof raw.color === "string" && validColor(raw.color) ? raw.color.toLowerCase() : d.color;
   return {
-    enabled: typeof raw.enabled === "boolean" ? raw.enabled : d.enabled,
     mark: oneOf(raw.mark, MARKS, d.mark),
-    color,
+    color: typeof raw.color === "string" && validColor(raw.color) ? raw.color.toLowerCase() : d.color,
     blend: clamp(raw.blend, 0, 100, d.blend),
     width: clamp(raw.width, 1, 12, d.width),
     opacity: clamp(raw.opacity, 10, 100, d.opacity),
-    roundness: typeof raw.roundness === "number" ? clamp(raw.roundness, 0, 24, 0) : d.roundness,
+    roundness: typeof raw.roundness === "number" ? clamp(raw.roundness, 0, 24, 0) : raw.roundness === "auto" ? "auto" : d.roundness,
     placement: oneOf(raw.placement, PLACEMENTS, d.placement),
     dimOthers: clamp(raw.dimOthers, 0, 60, d.dimOthers),
     motion: oneOf(raw.motion, MOTIONS, d.motion),
+  };
+}
+
+/** Your presets as read from the file: each with a usable name, the first of each name kept. */
+function normalisePresets(value: unknown): SavedPreset[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const presets: SavedPreset[] = [];
+  for (const item of value) {
+    const raw = record(item);
+    const name = typeof raw.name === "string" ? raw.name.trim() : "";
+    if (presetNameProblem(name) || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    presets.push({ name, ...normaliseLook(raw) });
+  }
+  return presets;
+}
+
+/** Settings as read from the file, with anything missing or out of range set to its default. */
+export function normalise(value: unknown): HighlightSettings {
+  const raw = record(value);
+  const d = DEFAULT_HIGHLIGHT;
+  return {
+    enabled: typeof raw.enabled === "boolean" ? raw.enabled : d.enabled,
+    ...normaliseLook(raw),
     signals: typeof raw.signals === "boolean" ? raw.signals : d.signals,
     hideInFullScreen: typeof raw.hideInFullScreen === "boolean" ? raw.hideInFullScreen : d.hideInFullScreen,
     ignore: Array.isArray(raw.ignore) ? raw.ignore.filter((item): item is string => typeof item === "string" && item.trim() !== "").map((item) => item.trim()) : d.ignore,
+    presets: normalisePresets(raw.presets),
+    custom: raw.custom && typeof raw.custom === "object" && !Array.isArray(raw.custom) ? normaliseLook(record(raw.custom)) : null,
   };
 }
 
