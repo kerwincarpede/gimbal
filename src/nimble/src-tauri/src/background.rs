@@ -13,6 +13,8 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Runtime, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 
+mod login_preference;
+
 #[cfg(target_os = "macos")]
 mod login_item;
 
@@ -300,16 +302,20 @@ pub fn set_start_at_login<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Resu
 /// override.
 pub const START_AT_LOGIN: &str = "startAtLogin";
 
-/// The per-computer opt-in for placement on a macOS login launch.
-pub const RESUME_WINDOW_MANAGEMENT_AT_LOGIN: &str = "resumeWindowManagementAtLogin";
+/// Reads this installation's opt-in, independently of shared configuration.
+pub fn resume_window_management_at_login(data_folder: &std::path::Path) -> bool {
+    cfg!(target_os = "macos") && login_preference::read(data_folder)
+}
 
-/// Reads this Mac's opt-in without inheriting it from shared settings.
-pub fn resume_window_management_at_login(runtime: &crate::runtime::RuntimeState) -> bool {
-    cfg!(target_os = "macos")
-        && runtime
-            .own_setting(RESUME_WINDOW_MANAGEMENT_AT_LOGIN)
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false)
+/// Saves the local opt-in without changing login items or current ownership.
+pub fn set_resume_window_management_at_login(
+    data_folder: &std::path::Path,
+    enabled: bool,
+) -> Result<bool, String> {
+    if !cfg!(target_os = "macos") {
+        return Err("Resuming window management at login is only available on macOS.".into());
+    }
+    login_preference::save(data_folder, enabled)
 }
 
 /// Brings the system's login item in line with the settings, at start and

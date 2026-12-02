@@ -460,20 +460,21 @@ pub async fn handle<R: Runtime>(
         RuntimeRequest::SetStartAtLogin { enabled } => {
             to_value(crate::background::set_start_at_login(app, enabled)?)
         }
-        RuntimeRequest::ResumeWindowManagementAtLogin => Ok(Value::Bool(
-            crate::background::resume_window_management_at_login(&state),
-        )),
+        RuntimeRequest::ResumeWindowManagementAtLogin => {
+            let folder = state.data_folder().to_path_buf();
+            to_value(
+                blocking(move || crate::background::resume_window_management_at_login(&folder))
+                    .await?,
+            )
+        }
         RuntimeRequest::SetResumeWindowManagementAtLogin { enabled } => {
-            if !cfg!(target_os = "macos") {
-                return Err(
-                    "Resuming window management at login is only available on macOS.".into(),
-                );
-            }
-            state.set_override(
-                crate::background::RESUME_WINDOW_MANAGEMENT_AT_LOGIN,
-                Value::Bool(enabled),
-            )?;
-            Ok(Value::Bool(enabled))
+            let folder = state.data_folder().to_path_buf();
+            to_value(
+                blocking(move || {
+                    crate::background::set_resume_window_management_at_login(&folder, enabled)
+                })
+                .await??,
+            )
         }
         RuntimeRequest::Quit => {
             crate::background::quit(app);

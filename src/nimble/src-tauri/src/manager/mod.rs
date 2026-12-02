@@ -893,7 +893,7 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
                 manager.resume_at_login(
                     login_launch,
                     login_item,
-                    crate::background::resume_window_management_at_login(&runtime),
+                    crate::background::resume_window_management_at_login(runtime.data_folder()),
                 );
             }
         };
