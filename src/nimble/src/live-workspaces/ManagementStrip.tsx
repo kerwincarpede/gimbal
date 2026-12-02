@@ -1,3 +1,4 @@
+import { refusedChords } from "./keyBindings";
 import { useState } from "react";
 import Dialog from "../app/Dialog";
 import { useOpenSettings } from "../app/openSettings";
@@ -66,7 +67,9 @@ export default function ManagementStrip({ status, empty, busy, manage, refresh, 
           : <span className="ws-mode">{MODE_NAMES[effect]}</span>)}
         <div className="ws-muted">{fallback && status.workspaceFallbackReason ? status.workspaceFallbackReason : state.reason}</div>
         {status.shortcutError && managing && <div className="ws-warn">
-          <span aria-hidden="true">⚠ </span>A key couldn’t be used. {status.shortcutError} <button type="button" className="ws-link" onClick={openKeys}>Keys</button>
+          <span aria-hidden="true">⚠ </span>{refusedChords(status.shortcutError).length
+            ? "Another app holds some keys. Nimble’s other keys still work."
+            : "Nimble’s keys are off until this is fixed."} {status.shortcutError} <button type="button" className="ws-link" onClick={openKeys}>Keys</button>
         </div>}
       </div>
       <div className="ws-actions">

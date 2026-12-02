@@ -1884,14 +1884,21 @@ fn run_loop(
         }
         manager.poll_actions(Instant::now());
         let active = manager.state.lock().unwrap().keys_active(Instant::now());
-        if let Err(e) = keys.sync(app, &tx, &config.shortcuts, active) {
-            // A failed one-shot registration must release all temporary keys.
-            keys.cancel();
-            let _ = keys.sync(app, &tx, &config.shortcuts, false);
-            report(Some(e));
-            registration_failed = true;
-        } else if std::mem::take(&mut registration_failed) {
-            report(None);
+        match keys.sync(app, &tx, &config.shortcuts, active, Instant::now()) {
+            // Chords the system refused are skipped; the others still work.
+            Ok(refused) => {
+                if refused.is_some() || std::mem::take(&mut registration_failed) {
+                    registration_failed = refused.is_some();
+                    report(refused);
+                }
+            }
+            Err(e) => {
+                // A failed one-shot registration must release all temporary keys.
+                keys.cancel();
+                let _ = keys.sync(app, &tx, &config.shortcuts, false, Instant::now());
+                report(Some(e));
+                registration_failed = true;
+            }
         }
         let until = [Some(tick), keys.repeat_at(), manager.action_settle_at()]
             .into_iter()
@@ -1941,7 +1948,7 @@ fn run_loop(
                 let next = settings()?;
                 keys.cancel();
                 drop(state);
-                keys.sync(app, &tx, &next.shortcuts, true)?;
+                keys.sync(app, &tx, &next.shortcuts, true, Instant::now())?;
                 config = next;
                 tick = Instant::now();
                 Ok(())
@@ -1953,7 +1960,7 @@ fn run_loop(
                 }
                 drop(state);
                 keys.service();
-                if let Err(err) = keys.sync(app, &tx, &config.shortcuts, true) {
+                if let Err(err) = keys.sync(app, &tx, &config.shortcuts, true, Instant::now()) {
                     keys.cancel();
                     return Err(err);
                 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyPlan, assess, bind, chordId, chordsFor, clearAll, commandPrefix, describe as describeBinding, digitsOutOfOrder,
-  parseDesk, refusedChord, renumber, reservedBy, setWrap, shortChord, suggestions, unbind, wrapState,
+  parseDesk, refusedChords, renumber, reservedBy, setWrap, shortChord, suggestions, unbind, wrapState,
 } from "./keyBindings";
 import type { TilingSettings } from "./tiling";
 
@@ -140,8 +140,10 @@ describe("suggested keys and digits", () => {
   });
 
   it("finds the chord the system refused to register", () => {
-    expect(refusedChord("Cannot register alt+Digit7: already in use")).toBe(chordId("Alt+7"));
-    expect(refusedChord("Unknown window command: x")).toBeNull();
-    expect(refusedChord(null)).toBeNull();
+    expect(refusedChords("Cannot register alt+Digit7: already in use")).toEqual([chordId("Alt+7")]);
+    expect(refusedChords("Cannot register alt+Digit7, shift+alt+Digit7: HotKey already registered"))
+      .toEqual([chordId("Alt+7"), chordId("Alt+Shift+7")]);
+    expect(refusedChords("Unknown window command: x")).toEqual([]);
+    expect(refusedChords(null)).toEqual([]);
   });
 });

@@ -545,6 +545,9 @@ pub(crate) enum Request {
     /// Runs a `[hooks]` command once now and reports how it ended.
     RunHook {
         hook: String,
+        /// The command was just saved, so a run that save started counts.
+        #[serde(default)]
+        saved: bool,
     },
     /// Releases Nimble's keys while the app records a key, so the chord
     /// reaches the recorder.
@@ -628,7 +631,7 @@ fn handle(app: &AppHandle, request: Request) -> Result<Value, String> {
             let _ = recording;
             Ok(Value::Null)
         }
-        Request::RunHook { hook } => {
+        Request::RunHook { hook, saved } => {
             #[cfg(unix)]
             {
                 let tiling = runtime
@@ -641,12 +644,12 @@ fn handle(app: &AppHandle, request: Request) -> Result<Value, String> {
                 } else {
                     hooks.focus_changed
                 };
-                let result = super::hooks::run_now(&hook, script.as_deref())?;
+                let result = super::hooks::run_now(&hook, script.as_deref(), saved)?;
                 serde_json::to_value(result).map_err(|error| error.to_string())
             }
             #[cfg(not(unix))]
             {
-                let _ = hook;
+                let _ = (hook, saved);
                 Err("Events run on macOS. They're saved here for your Mac.".into())
             }
         }

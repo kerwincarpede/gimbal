@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { Switch } from "../app/controls";
 import { NumberField, type SetupProps } from "./SetupControls";
 import {
-  DEFAULT_ACCORDION, SIDES, bounded, displayOf, effectiveGaps, innerAxes, linkInner, linkOuter, linked, newRule,
+  DEFAULT_ACCORDION, SIDES, bounded, displayOf, effectiveGaps, findRule, innerAxes, linkInner, linkOuter, linked, newRule,
   outerSides, ownValues, ruleFor, setGap, setRuleValue, type DisplayInfo, type DisplayRule, type Gaps, type TilingSettings,
 } from "./tiling";
 
@@ -122,11 +122,18 @@ export default function SpacingSetup({ snapshot, disabled, save }: SetupProps) {
                     <td key={field}>
                       <NumberField label={`${name} ${column}`} hideLabel unit="" optional bold={own[field] !== undefined}
                         value={own[field]} placeholder={inherited[field]} disabled={disabled}
-                        onCommit={(value) => setRules((now) => now.map((old, at) => (at === index ? setRuleValue(old, field, value) : old)))} />
+                        onCommit={(value) => setRules((now) => {
+                          // A queued save may have moved the row, so find it again.
+                          const at = findRule(now, rule, index);
+                          return now.map((old, place) => (place === at ? setRuleValue(old, field, value) : old));
+                        })} />
                     </td>
                   ))}
                   <td><button type="button" className="btn ghost" disabled={disabled} aria-label={`Remove ${name} override`}
-                    onClick={() => setRules((now) => now.filter((_, at) => at !== index))}>Remove</button></td>
+                    onClick={() => setRules((now) => {
+                      const at = findRule(now, rule, index);
+                      return now.filter((_, place) => place !== at);
+                    })}>Remove</button></td>
                 </tr>
               );
             })}</tbody>

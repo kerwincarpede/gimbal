@@ -489,13 +489,17 @@ fn merge_value(old: &mut toml_edit::Value, value: &toml::Value) {
     }
 }
 
-/// Matches entries with an ID or a saved display setup by their identity,
-/// so moving or removing one keeps every other entry's comments.
+/// Matches entries with an ID, a saved display setup or a name by their
+/// identity, so moving or removing one keeps every other entry's comments.
 fn merge_tables(tables: &mut ArrayOfTables, values: &[toml::Value], depth: usize) {
     let mut old: Vec<Option<Table>> = tables.iter().cloned().map(Some).collect();
     let mut merged = ArrayOfTables::new();
     let mut previous = None;
     let mut reordered = false;
+    let names: Vec<&toml::Value> = values
+        .iter()
+        .filter_map(|value| value.as_table()?.get("name"))
+        .collect();
     for (index, value) in values.iter().enumerate() {
         let Some(fields) = value.as_table() else {
             continue;
@@ -523,10 +527,23 @@ fn merge_tables(tables: &mut ArrayOfTables, values: &[toml::Value], depth: usize
                             == super::workspace_names::display_set(displays)
                 })
             })
+        } else if let Some(name) = fields.get("name").filter(|name| {
+            old.iter()
+                .flatten()
+                .any(|t| t.get("id").is_none() && name_of(t).as_ref() == Some(*name))
+        }) {
+            old.iter().position(|table| {
+                table
+                    .as_ref()
+                    .is_some_and(|t| t.get("id").is_none() && name_of(t).as_ref() == Some(name))
+            })
         } else {
+            // A renamed entry keeps its place, unless its old name is still in use.
             old.get(index)
                 .and_then(Option::as_ref)
-                .is_some_and(|t| t.get("id").is_none())
+                .is_some_and(|t| {
+                    t.get("id").is_none() && name_of(t).is_none_or(|name| !names.contains(&&name))
+                })
                 .then_some(index)
         };
         let mut table = match found.and_then(|i| old[i].take()) {
@@ -548,6 +565,11 @@ fn merge_tables(tables: &mut ArrayOfTables, values: &[toml::Value], depth: usize
         }
     }
     *tables = merged;
+}
+
+/// An entry's `name`, read as a value.
+fn name_of(table: &Table) -> Option<toml::Value> {
+    table.get("name").and_then(item_value)
 }
 
 fn clear_positions(table: &mut Table) {
@@ -2838,6 +2860,48 @@ name = 'HISENSE' # main
                  [[displays]]\nid = \"37D8832A\"\ninner = {{ horizontal = 4 }}\n"
             )
         );
+        assert_eq!(store.peek_namespace("tiling").unwrap(), Some(namespace));
+    }
+
+    #[test]
+    fn removing_a_named_display_keeps_the_next_one_s_comments() {
+        let (_dir, store) = store();
+        let text = "version = 1
+
+# Left screen
+[[displays]]
+name = 'DELL' # by name
+inner = 4
+
+# Right screen
+[[displays]]
+name = 'HISENSE' # by name
+inner = 6 # tight
+";
+        let revision = store.save_text("tiling", text, "none").unwrap().unwrap();
+        let mut namespace = store.peek_namespace("tiling").unwrap().unwrap();
+        namespace["displays"].as_array_mut().unwrap().remove(0);
+        let revision = store
+            .save_namespace("tiling", namespace.clone(), &revision)
+            .unwrap();
+        assert_eq!(
+            store.read_text("tiling").unwrap().0,
+            "version = 1
+
+# Right screen
+[[displays]]
+name = 'HISENSE' # by name
+inner = 6 # tight
+"
+        );
+        // A renamed entry keeps its comments where it is.
+        namespace["displays"][0]["name"] = json!("HISENSE 55");
+        store
+            .save_namespace("tiling", namespace.clone(), &revision)
+            .unwrap();
+        let saved = store.read_text("tiling").unwrap().0;
+        assert!(saved.contains("# Right screen"), "{saved}");
+        assert!(saved.contains("inner = 6 # tight"), "{saved}");
         assert_eq!(store.peek_namespace("tiling").unwrap(), Some(namespace));
     }
 

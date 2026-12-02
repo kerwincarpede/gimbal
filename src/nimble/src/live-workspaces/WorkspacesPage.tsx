@@ -114,7 +114,7 @@ function useWorkspaceSnapshot() {
 
 export default function WorkspacesPage() {
   const { platform } = useHost();
-  const { snapshot, loading, error, accept, reload } = useWorkspaceSnapshot();
+  const { snapshot, loading, error, accept: show, reload } = useWorkspaceSnapshot();
   const [selection, setSelection] = useState<Selection>(null);
   const [cursor, setCursor] = useState<number | null>(null);
   const [dialogue, setDialogue] = useState<{ value: WorkspaceDialogue; base: WorkspaceSnapshot } | null>(null);
@@ -148,6 +148,12 @@ export default function WorkspacesPage() {
   useEffect(() => {
     latest.current = snapshot;
   }, [snapshot]);
+  // A saved snapshot is the base of the next queued save at once, before
+  // the page renders it.
+  const accept = (next: WorkspaceSnapshot) => {
+    latest.current = next;
+    show(next);
+  };
 
   const rows = snapshot?.workspaces ?? [];
   const selected = selection && "workspace" in selection
@@ -175,8 +181,15 @@ export default function WorkspacesPage() {
     setDetail(true);
   };
 
-  const save = async (edit: WorkspaceEdit) => {
-    const base = dialogue?.base ?? latest.current ?? snapshot;
+  const save = (edit: WorkspaceEdit) => {
+    // Switching mode is a setup save too, so it waits for the ones before it.
+    if (edit.kind !== "mode") return saveEdit(edit);
+    const run = saves.current.catch(() => {}).then(() => saveEdit(edit));
+    saves.current = run;
+    return run;
+  };
+  const saveEdit = async (edit: WorkspaceEdit) => {
+    const base = edit.kind === "mode" ? latest.current : dialogue?.base ?? latest.current ?? snapshot;
     if (!base || saving) return;
     setSaving(true);
     setFailure(null);
@@ -227,9 +240,7 @@ export default function WorkspacesPage() {
       setFailure(null);
       try {
         const { revision } = await saveTiling(next, base.revision);
-        const saved = { ...base, tiling: next, revision };
-        latest.current = saved;
-        accept(saved);
+        accept({ ...base, tiling: next, revision });
         setAnnouncement("Saved to tiling.toml.");
         // Keys and links in the list come from the backend.
         void reload();

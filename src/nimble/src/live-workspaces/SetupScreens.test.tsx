@@ -25,6 +25,7 @@ function backend({ tiling = null, status = {}, problem = null, saveError = null 
   };
   let revision = 1;
   const saves: TilingSettings[] = [];
+  const manages: string[] = [];
   const hookRuns = vi.fn((): HookResult => ({ at: Date.now(), ok: false, code: 127, message: "sh: sketchybr: command not found" }));
   const calls = mockCommands({
     live_workspace_request: ({ request }) => {
@@ -32,10 +33,11 @@ function backend({ tiling = null, status = {}, problem = null, saveError = null 
         case "load": return value;
         case "status": return value.status;
         case "edit":
-          if (request.edit.kind === "mode") value = { ...value, mode: request.edit.mode };
+          if (request.edit.kind === "mode") value = { ...value, mode: request.edit.mode, revision: `r${++revision}` };
           return value;
         case "manage":
           value = { ...value, status: { ...value.status, paused: request.action === "pause" } };
+          manages.push(JSON.stringify(request.action));
           return value;
         case "runHook": return hookRuns();
         case "recordKeys": return null;
@@ -50,7 +52,7 @@ function backend({ tiling = null, status = {}, problem = null, saveError = null 
       return { revision: value.revision };
     },
   });
-  return { calls, saves, hookRuns, snapshot: () => value };
+  return { calls, saves, manages, hookRuns, snapshot: () => value };
 }
 
 function page(platform: Platform = "macos") {
@@ -136,6 +138,33 @@ describe("Keys", () => {
     fireEvent.keyDown(await screen.findByRole("button", { name: /^Switch to Code: ⌥J/ }), { key: "Backspace", code: "Backspace" });
     await waitFor(() => expect(saves).toHaveLength(2));
     expect(saves[1].shortcuts?.direct).toEqual({});
+  });
+
+  it("stops listening before the manager takes its keys back, and lets go when it closes", async () => {
+    const { calls } = backend();
+    const { unmount } = page();
+    await open(/^Keys/);
+    const recordKeys = () => calls.filter((call) => JSON.stringify(call.payload).includes("recordKeys")).map((call) => JSON.stringify(call.payload).includes('"recording":true'));
+    vi.useFakeTimers();
+    try {
+      const web = key("Switch to Web");
+      fireEvent.click(web);
+      act(() => vi.advanceTimersByTime(10_000));
+      // A held modifier keeps it listening, and keeps Nimble's keys released.
+      fireEvent.keyDown(web, { key: "Alt", code: "AltLeft", altKey: true });
+      expect(recordKeys()).toEqual([true, true]);
+      act(() => vi.advanceTimersByTime(10_000));
+      expect(key("Switch to Web")).toHaveTextContent("⌥…");
+      act(() => vi.advanceTimersByTime(4_000));
+      expect(recordKeys()).toEqual([true, true, false]);
+      expect(screen.getByText(/Stopped listening/)).toBeVisible();
+      fireEvent.click(key("Switch to Web"));
+      expect(recordKeys()).toEqual([true, true, false, true]);
+    } finally {
+      vi.useRealTimers();
+    }
+    unmount();
+    expect(recordKeys()).toEqual([true, true, false, true, false]);
   });
 
   it("switches previous and next between stopping and wrapping, and shows an OS refusal", async () => {
@@ -230,7 +259,7 @@ describe("Spacing", () => {
 
 describe("Events", () => {
   it("saves a hook on Enter, inserts variables, runs it now and shows a failure", async () => {
-    const { saves, hookRuns } = backend({
+    const { saves, hookRuns, calls } = backend({
       tiling: { hooks: { focusChanged: "sketchybr --trigger front_app_switched" } },
       status: { hooks: { focusChanged: { at: Date.now() - 2000, ok: false, code: 127, message: "sh: sketchybr: command not found" } } },
     });
@@ -260,6 +289,8 @@ describe("Events", () => {
     fireEvent.click(focus.getByRole("button", { name: "Run now" }));
     await waitFor(() => expect(hookRuns).toHaveBeenCalledTimes(1));
     expect(saves).toHaveLength(2);
+    // The save already ran it, so the manager reports that run.
+    expect(calls.find((call) => JSON.stringify(call.payload).includes("runHook"))?.payload).toMatchObject({ request: { hook: "focusChanged", saved: true } });
     expect(saves[1].hooks?.focusChanged).toBe("sketchybar --trigger front_app_switched");
 
     fireEvent.click(workspace.getByRole("button", { name: "Clear" }));
@@ -271,6 +302,14 @@ describe("Events", () => {
     expect(actions.getAllByText("· No actions")).toHaveLength(3);
     fireEvent.click(actions.getByRole("button", { name: "Mail" }));
     expect(await screen.findByRole("button", { name: "Rename Mail" })).toBeVisible();
+  });
+
+  it("runs only on macOS", async () => {
+    backend({ tiling: { hooks: { focusChanged: "echo hi" } } });
+    page("linux");
+    await open(/^Events/);
+    expect(screen.getByText(/Events run on macOS/)).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Run now" })[1]).toBeDisabled();
   });
 
   it("can't run hooks on Windows and shows a save that lost a race", async () => {
@@ -311,6 +350,44 @@ describe("Layout and switching", () => {
     const effect = screen.getAllByText(/Other displays touch both bottom corners of HISENSE/);
     expect(effect.length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("You chose")).toBeVisible();
+    expect(screen.getByText(/Nothing to do/)).toBeVisible();
+  });
+
+  it("names the step that brings Isolated back, or Resume while paused", async () => {
+    const isolated = { workspaceMode: "focus", workspaceRequestedMode: "isolated" } as const;
+    backend({ status: { ...isolated, workspaceFallbackReason: "An inactive Workspace has a visible window. Switch to its Workspace to reconcile." } });
+    const visible = page();
+    await open(/^Layout and switching/);
+    const card = () => within(screen.getByRole("region", { name: "Switching" }));
+    expect(card().getByText("To change back")).toBeVisible();
+    expect(card().getByText(/Switch to its Workspace to reconcile/)).toBeVisible();
+    expect(card().queryByText(/Nothing to do/)).toBeNull();
+    visible.unmount();
+
+    backend({ status: { ...isolated, workspaceError: "Workspace “Mail” names no display.", workspaceFallbackReason: "Isolated Workspaces need active placement ownership and valid Workspace settings." } });
+    const settings = page();
+    await open(/^Layout and switching/);
+    expect(card().getByText("Fix the Workspace settings: Workspace “Mail” names no display.")).toBeVisible();
+    settings.unmount();
+
+    const { manages } = backend({ status: { ...isolated, paused: true } });
+    page();
+    await open(/^Layout and switching/);
+    expect(card().getByText(/Isolated comes back when you resume/)).toBeVisible();
+    expect(card().queryByText("You chose")).toBeNull();
+    fireEvent.click(card().getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(manages).toEqual([JSON.stringify("resume")]));
+  });
+
+  it("waits for a mode change before the next setting saves", async () => {
+    const { saves, snapshot } = backend();
+    page();
+    await open(/^Layout and switching/);
+    fireEvent.click(screen.getByRole("radio", { name: /Isolated/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /Accordion/ }));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(snapshot().mode).toBe("isolated");
+    expect(screen.queryByText(/changed/)).toBeNull();
   });
 });
 
@@ -350,7 +427,7 @@ describe("Management strip", () => {
 
     backend({ status: { shortcutError: "Cannot register alt+Digit7: taken" } });
     page();
-    expect(await screen.findByText(/A key couldn’t be used/)).toBeVisible();
+    expect(await screen.findByText(/Another app holds some keys. Nimble’s other keys still work./)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Keys" }));
     expect(await screen.findByRole("heading", { name: "Keys" })).toBeVisible();
   });

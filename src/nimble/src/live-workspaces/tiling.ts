@@ -126,6 +126,17 @@ export function ruleFor(rules: DisplayRule[], display: DisplayInfo, displays: Di
   });
 }
 
+/**
+ * Where `rule`, shown at `index`, is in `rules` now: by its ID, then its
+ * name, so a queued save never edits or removes the wrong row. A rule with
+ * neither keeps its place. -1 when it is gone.
+ */
+export function findRule(rules: DisplayRule[], rule: DisplayRule, index: number): number {
+  if (rule.id !== undefined) return rules.findIndex((other) => other.id === rule.id);
+  if (rule.name !== undefined) return rules.findIndex((other) => other.id === undefined && other.name === rule.name);
+  return rules[index] && rules[index].id === undefined && rules[index].name === undefined ? index : -1;
+}
+
 /** The connected display a rule applies to, if any. */
 export function displayOf(rules: DisplayRule[], index: number, displays: DisplayInfo[]): DisplayInfo | undefined {
   return displays.find((display) => ruleFor(rules, display, displays) === index);

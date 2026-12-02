@@ -383,10 +383,11 @@ export function digitsOutOfOrder(settings: TilingSettings | null, workspaces: st
 }
 
 /**
- * The chord the system refused to register, from the manager's shortcut
- * error (`Cannot register alt+Digit7: …`), as a chord identity.
+ * The chords the system refused to register, from the manager's shortcut
+ * error (`Cannot register alt+Digit7, alt+Digit8: …`), as chord identities.
+ * The manager skips only these; every other key still works.
  */
-export function refusedChord(error: string | null | undefined): string | null {
-  const match = /^Cannot register (\S+):/.exec(error ?? "");
-  return match ? chordId(match[1]) : null;
+export function refusedChords(error: string | null | undefined): string[] {
+  const match = /^Cannot register (\S+(?:, \S+)*):/.exec(error ?? "");
+  return match ? match[1].split(", ").map(chordId) : [];
 }

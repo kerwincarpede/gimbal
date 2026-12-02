@@ -1,14 +1,13 @@
 import { keyLabel } from "../app/keys";
 import { useHost } from "../app/platform";
 import type { Management, ManagementStatus, WorkspaceEdit } from "./api";
+import { MODE_NAMES, modeComeback } from "./managementState";
 import { ChoiceCards, NumberField, type SetupProps } from "./SetupControls";
 import { DEFAULT_ACCORDION } from "./tiling";
 
-const MODE_NAMES = { focus: "Focus only", isolated: "Isolated" } as const;
-
 /**
  * The mode switching uses now, beside the one tiling.toml asks for, with
- * why they differ and whether anything is needed.
+ * why they differ and what, if anything, brings the chosen one back.
  */
 export function ModeInEffect({ status, requested, manage, disabled }: {
   status: ManagementStatus;
@@ -27,16 +26,31 @@ export function ModeInEffect({ status, requested, manage, disabled }: {
       </div>
     );
   }
-  const effect = status.workspaceMode ?? "focus";
   const asked = status.workspaceRequestedMode ?? requested;
+  if (status.paused) {
+    if (asked === "focus") return <p className="ws-muted">Paused. {MODE_NAMES.focus} comes back when you resume.</p>;
+    return (
+      <div className="ws-effect" role="status">
+        <p><strong>Paused.</strong> {MODE_NAMES[asked]} comes back when you resume.</p>
+        <button type="button" className="btn" disabled={disabled} onClick={() => manage("resume")}>Resume</button>
+      </div>
+    );
+  }
+  const effect = status.workspaceMode ?? "focus";
   if (asked === effect) return <p className="ws-muted">In effect: {MODE_NAMES[effect]}</p>;
+  const comeback = modeComeback(status);
   return (
-    <dl className="ws-effect warn" role="status">
-      <dt>You chose</dt><dd><s>{MODE_NAMES[asked]}</s></dd>
-      <dt>In effect</dt>
-      <dd><strong><span aria-hidden="true">⚠ </span>{MODE_NAMES[effect]}</strong>{status.workspaceFallbackReason && <> · {status.workspaceFallbackReason}</>}</dd>
-      <dt>Changes back</dt><dd>On its own when Isolated can work again. Nothing to do.</dd>
-    </dl>
+    <div className="ws-effect warn" role="status">
+      <dl>
+        <dt>You chose</dt><dd><s>{MODE_NAMES[asked]}</s></dd>
+        <dt>In effect</dt>
+        <dd><strong><span aria-hidden="true">⚠ </span>{MODE_NAMES[effect]}</strong>{!comeback && status.workspaceFallbackReason && <> · {status.workspaceFallbackReason}</>}</dd>
+        {comeback
+          ? <><dt>To change back</dt><dd>{comeback.step}</dd></>
+          : <><dt>Changes back</dt><dd>On its own when {MODE_NAMES[asked]} can work again. Nothing to do.</dd></>}
+      </dl>
+      {comeback?.action === "recover" && <button type="button" className="btn" disabled={disabled} onClick={() => manage("recover")}>Bring all windows back</button>}
+    </div>
   );
 }
 

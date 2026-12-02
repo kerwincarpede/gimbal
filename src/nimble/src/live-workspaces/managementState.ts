@@ -60,3 +60,24 @@ export function stripState(status: ManagementStatus, empty: boolean): StripState
     reason: empty ? "With no Workspaces, each display tiles as one group." : "Nothing moves until you turn it on.",
   };
 }
+
+/**
+ * Fallback reasons Nimble clears by itself, from `check_isolation` and
+ * `report_desk_visibility` in src-tauri/src/manager/mod.rs: samples it
+ * waits for, and a display arrangement with no free corner.
+ */
+const SELF_HEALING = [/^Waiting for /, /Accessibility sample is incomplete/, /both bottom corners/, /display arrangement does not match/];
+
+/**
+ * What brings the chosen mode back after a fallback: `null` when it comes
+ * back on its own, otherwise the step to take and the action that does it.
+ */
+export function modeComeback(status: ManagementStatus): { step: string; action?: "recover" } | null {
+  const reason = status.workspaceFallbackReason?.trim();
+  if (!reason || SELF_HEALING.some((pattern) => pattern.test(reason))) return null;
+  if (/valid Workspace settings/.test(reason)) {
+    return { step: status.workspaceError ? `Fix the Workspace settings: ${status.workspaceError}` : "Fix the Workspace settings in tiling.toml." };
+  }
+  if (/Restore the pending Workspace windows/.test(reason)) return { step: reason, action: "recover" };
+  return { step: reason };
+}

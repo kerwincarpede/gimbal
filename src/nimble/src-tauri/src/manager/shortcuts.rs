@@ -79,9 +79,47 @@ fn bindings(config: &ShortcutConfig, service: bool) -> Result<Bindings, String> 
     Ok(out)
 }
 
+/// How often a chord the system refused is tried again.
+const RETRY_REFUSED: Duration = Duration::from_secs(10);
+
+/// Where chords are registered: the system, or a stand-in in tests.
+pub(super) trait Registrar {
+    fn register(&self, key: Shortcut, tx: &Sender<Event>) -> Result<(), String>;
+    fn unregister(&self, key: Shortcut) -> Result<(), String>;
+}
+
+impl Registrar for tauri::AppHandle {
+    fn register(&self, key: Shortcut, tx: &Sender<Event>) -> Result<(), String> {
+        let plugin = self.global_shortcut();
+        if plugin.is_registered(key) {
+            return Err("already registered in Nimble".to_owned());
+        }
+        let sender = tx.clone();
+        plugin
+            .on_shortcut(key, move |_, key, event| {
+                let _ = sender.send(Event::Key(
+                    key.id(),
+                    event.state() == ShortcutState::Pressed,
+                ));
+            })
+            .map_err(|e| e.to_string())
+    }
+    fn unregister(&self, key: Shortcut) -> Result<(), String> {
+        self.global_shortcut()
+            .unregister(key)
+            .map_err(|e| e.to_string())
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Shortcuts {
+    /// The chords registered now, with what each does.
     registered: Bindings,
+    /// The chords the current mode asks for, registered or not.
+    wanted: Bindings,
+    /// Which chords the system refused, and when to try them again.
+    refused: Option<String>,
+    retry_at: Option<Instant>,
     service: bool,
     held: BTreeSet<u32>,
     repeat: Option<(u32, Action, Instant)>,
@@ -96,55 +134,32 @@ impl Shortcuts {
         self.repeat = None;
         self.held.clear();
     }
+    /// Registers the chords the current mode uses and releases the rest.
+    ///
+    /// Keys are registered one at a time: when the system refuses a chord,
+    /// the others still work, and the refused ones are reported as
+    /// `Ok(Some(..))` and retried every few seconds. A settings error, or a
+    /// refusal while a one-shot service key waits, is an `Err`; the caller
+    /// then releases every key.
     pub fn sync(
         &mut self,
-        app: &tauri::AppHandle,
+        keys: &impl Registrar,
         tx: &Sender<Event>,
         config: &ShortcutConfig,
         active: bool,
-    ) -> Result<(), String> {
+        now: Instant,
+    ) -> Result<Option<String>, String> {
         let next = if active {
             bindings(config, self.service)?
         } else {
             self.cancel();
             Bindings::new()
         };
-        if self.registered == next {
-            return Ok(());
+        let retry = self.retry_at.is_some_and(|at| now >= at);
+        if self.wanted == next && !retry {
+            return Ok(self.refused.clone());
         }
-        let plugin = app.global_shortcut();
-        // Track each successful operation immediately. If the OS refuses a
-        // later one, cleanup can still release every registration we own.
-        let mut added = Vec::new();
-        for (&id, (key, binding)) in &next {
-            let key = *key;
-            if self.registered.contains_key(&id) {
-                continue;
-            }
-            let sender = tx.clone();
-            let result = if plugin.is_registered(key) {
-                Err("already registered in Nimble".to_owned())
-            } else {
-                plugin
-                    .on_shortcut(key, move |_, key, event| {
-                        let _ = sender.send(Event::Key(
-                            key.id(),
-                            event.state() == ShortcutState::Pressed,
-                        ));
-                    })
-                    .map_err(|e| e.to_string())
-            };
-            if let Err(e) = result {
-                for (id, key) in added {
-                    if plugin.unregister(key).is_ok() {
-                        self.registered.remove(&id);
-                    }
-                }
-                return Err(format!("Cannot register {key}: {e}"));
-            }
-            self.registered.insert(id, (key, binding.clone()));
-            added.push((id, key));
-        }
+        let mut changed = false;
         let obsolete: Vec<_> = self
             .registered
             .iter()
@@ -152,15 +167,49 @@ impl Shortcuts {
             .map(|(&id, (key, _))| (id, *key))
             .collect();
         for (id, key) in obsolete {
-            plugin
-                .unregister(key)
+            keys.unregister(key)
                 .map_err(|e| format!("Cannot release {key}: {e}"))?;
             self.registered.remove(&id);
+            changed = true;
         }
-        self.registered = next;
-        self.held.clear();
-        self.repeat = None;
-        Ok(())
+        let mut refused = Vec::new();
+        let mut reason = String::new();
+        for (&id, (key, binding)) in &next {
+            if let Some((_, old)) = self.registered.get_mut(&id) {
+                *old = binding.clone();
+                continue;
+            }
+            match keys.register(*key, tx) {
+                Ok(()) => {
+                    self.registered.insert(id, (*key, binding.clone()));
+                    changed = true;
+                }
+                Err(e) => {
+                    if refused.is_empty() {
+                        reason = e;
+                    }
+                    refused.push(key.to_string());
+                }
+            }
+        }
+        if changed {
+            self.held.clear();
+            self.repeat = None;
+        }
+        self.wanted = next;
+        if refused.is_empty() {
+            self.refused = None;
+            self.retry_at = None;
+            return Ok(None);
+        }
+        let message = format!("Cannot register {}: {reason}", refused.join(", "));
+        if self.service {
+            self.wanted = Bindings::new();
+            return Err(message);
+        }
+        self.refused = Some(message);
+        self.retry_at = Some(now + RETRY_REFUSED);
+        Ok(self.refused.clone())
     }
     /// What a key event does: a press runs its binding once until the key
     /// is released, and a resize key repeats while held.
@@ -204,6 +253,82 @@ impl Shortcuts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{cell::RefCell, sync::mpsc};
+
+    /// Registers every chord except the refused ones, and keeps a log.
+    #[derive(Default)]
+    struct Fake {
+        refused: RefCell<BTreeSet<String>>,
+        live: RefCell<BTreeSet<String>>,
+    }
+    impl Registrar for Fake {
+        fn register(&self, key: Shortcut, _: &Sender<Event>) -> Result<(), String> {
+            if self.refused.borrow().contains(&key.to_string()) {
+                return Err("HotKey already registered".into());
+            }
+            self.live.borrow_mut().insert(key.to_string());
+            Ok(())
+        }
+        fn unregister(&self, key: Shortcut) -> Result<(), String> {
+            self.live.borrow_mut().remove(&key.to_string());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_refused_chord_leaves_the_other_keys_working_and_is_retried() {
+        let (tx, _rx) = mpsc::channel();
+        let fake = Fake::default();
+        let taken = parse("Alt+1").unwrap();
+        fake.refused.borrow_mut().insert(taken.to_string());
+        let mut keys = Shortcuts::default();
+        let now = Instant::now();
+        let refused = keys.sync(&fake, &tx, &config(), true, now).unwrap();
+        assert_eq!(
+            refused.as_deref(),
+            Some(format!("Cannot register {taken}: HotKey already registered").as_str())
+        );
+        assert_eq!(fake.live.borrow().len(), config().direct.len() - 1);
+        let tab = parse("Alt+Tab").unwrap();
+        assert_eq!(
+            keys.key(tab.id(), true, now),
+            Some(Binding::Desk(DeskCommand::parse("desk-back").unwrap()))
+        );
+        assert_eq!(keys.key(taken.id(), true, now), None);
+        // The same refusal is reported without asking the system again.
+        fake.refused.borrow_mut().clear();
+        assert!(
+            keys.sync(&fake, &tx, &config(), true, now)
+                .unwrap()
+                .is_some()
+        );
+        assert!(!fake.live.borrow().contains(&taken.to_string()));
+        // A few seconds later the chord is tried again.
+        let later = now + RETRY_REFUSED;
+        assert_eq!(keys.sync(&fake, &tx, &config(), true, later).unwrap(), None);
+        assert!(fake.live.borrow().contains(&taken.to_string()));
+        // Turning keys off releases every one.
+        assert_eq!(
+            keys.sync(&fake, &tx, &config(), false, later).unwrap(),
+            None
+        );
+        assert!(fake.live.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_refused_service_key_is_an_error() {
+        let (tx, _rx) = mpsc::channel();
+        let fake = Fake::default();
+        fake.refused
+            .borrow_mut()
+            .insert(parse("J").unwrap().to_string());
+        let mut keys = Shortcuts::default();
+        keys.service();
+        let error = keys
+            .sync(&fake, &tx, &config(), true, Instant::now())
+            .unwrap_err();
+        assert!(error.starts_with("Cannot register "), "{error}");
+    }
     fn config() -> ShortcutConfig {
         serde_json::from_value(serde_json::json!({
             "direct":{"Alt+Equal":"resize grow","Alt+Semicolon":"service","Alt+J":"focus left",

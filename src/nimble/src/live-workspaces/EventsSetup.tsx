@@ -11,6 +11,9 @@ const EVENTS: { hook: HookName; field: "deskChanged" | "focusChanged"; title: st
   { hook: "focusChanged", field: "focusChanged", title: "When another window takes focus" },
 ];
 
+/** How recent a save must be for Run now to report the run it started, as `JUST_SAVED` in hooks.rs. */
+const JUST_SAVED_MS = 10_000;
+
 function LastResult({ result }: { result: HookResult | undefined }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -47,10 +50,12 @@ function HookCard({ hook, field, title, tiling, disabled, save, result, canRun }
   const input = useRef<HTMLTextAreaElement>(null);
   // The command last saved or being saved, so leaving the field and then
   // pressing Run now saves once.
-  const committed = useRef<{ text: string; done: Promise<boolean> }>({ text: saved.trim(), done: Promise.resolve(true) });
+  // `at` is when it last changed the command, since saving runs it.
+  const committed = useRef<{ text: string; done: Promise<boolean>; at: number }>({ text: saved.trim(), done: Promise.resolve(true), at: 0 });
   const id = useId();
   useEffect(() => {
-    committed.current = { text: saved.trim(), done: Promise.resolve(true) };
+    const text = saved.trim();
+    committed.current = { text, done: Promise.resolve(true), at: committed.current.text === text ? committed.current.at : 0 };
   }, [saved]);
   const last = [result, ran].filter((item): item is HookResult => !!item).sort((a, b) => b.at - a.at)[0];
 
@@ -63,9 +68,9 @@ function HookCard({ hook, field, title, tiling, disabled, save, result, canRun }
       else delete hooks[field];
       return { ...current, hooks };
     });
-    committed.current = { text, done };
+    committed.current = { text, done, at: Date.now() };
     void done.then((ok) => {
-      if (!ok && committed.current.done === done) committed.current = { text: saved.trim(), done: Promise.resolve(true) };
+      if (!ok && committed.current.done === done) committed.current = { text: saved.trim(), done: Promise.resolve(true), at: 0 };
     });
     return done;
   };
@@ -82,10 +87,13 @@ function HookCard({ hook, field, title, tiling, disabled, save, result, canRun }
   };
   const runNow = async () => {
     setError(null);
+    // A command saved just now already runs once for the save; the manager
+    // reports that run instead of starting another.
+    const fresh = draft.trim() !== committed.current.text || Date.now() - committed.current.at < JUST_SAVED_MS;
     if (!(await commit())) return;
     setRunning(true);
     try {
-      setRan(await liveWorkspaces({ kind: "runHook", hook }));
+      setRan(await liveWorkspaces({ kind: "runHook", hook, saved: fresh }));
     } catch (failure) {
       setError(String(failure));
     } finally {
@@ -145,7 +153,7 @@ export default function EventsSetup({ snapshot, disabled, save, openWorkspace }:
       </p>
       {EVENTS.map((event) => (
         <HookCard key={event.hook} {...event} tiling={tiling} disabled={disabled} save={save}
-          result={snapshot.status.hooks?.[event.hook]} canRun={platform !== "windows"} />
+          result={snapshot.status.hooks?.[event.hook]} canRun={platform === "macos"} />
       ))}
       <section className="ws-card" aria-labelledby="ws-actions-title">
         <h3 id="ws-actions-title">Workspace actions</h3>

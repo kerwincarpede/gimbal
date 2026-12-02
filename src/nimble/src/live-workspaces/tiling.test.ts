@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  bounded, displayOf, effectiveGaps, innerAxes, linkInner, linkOuter, linked, newRule, outerSides, ownValues, ruleFor,
+  bounded, displayOf, effectiveGaps, findRule, innerAxes, linkInner, linkOuter, linked, newRule, outerSides, ownValues, ruleFor,
   setGap, setRuleValue, type DisplayInfo,
 } from "./tiling";
 
@@ -65,6 +65,16 @@ describe("display rules", () => {
     expect(setRuleValue({ name: "A" }, "horizontal", 3)).toEqual({ name: "A", inner: { horizontal: 3 } });
     expect(setRuleValue({ name: "A", keep: true }, "top", 50)).toEqual({ name: "A", keep: true, outer: { top: 50 } });
     expect(setRuleValue({ name: "A", outer: { top: 50 } }, "top", null)).toEqual({ name: "A" });
+  });
+
+  it("finds a row again by ID or name after another save moved it", () => {
+    const rules = [{ name: "DELL" }, { id: "H-1" }, { name: "HISENSE" }, {}];
+    expect(findRule(rules.slice(1), { name: "HISENSE" }, 2)).toBe(1);
+    expect(findRule(rules.slice(1), { id: "H-1" }, 1)).toBe(0);
+    expect(findRule(rules.slice(1), { name: "DELL" }, 0)).toBe(-1);
+    expect(findRule([{ id: "D", name: "DELL" }], { name: "DELL" }, 0)).toBe(-1);
+    expect(findRule(rules, {}, 3)).toBe(3);
+    expect(findRule(rules, {}, 0)).toBe(-1);
   });
 
   it("adds a display by name unless another connected display shares it", () => {

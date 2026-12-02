@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Segmented } from "../app/controls";
 import { Icon } from "../app/icons";
 import { keyLabel } from "../app/keys";
@@ -7,7 +7,7 @@ import { recordedKey } from "../leader/triggers";
 import { liveWorkspaces } from "./api";
 import type { Platform } from "../runtime/types";
 import {
-  applyPlan, assess, bind, chordId, chordsFor, clearAll, digitsOutOfOrder, refusedChord, renumber, shortChord,
+  applyPlan, assess, bind, chordId, chordsFor, clearAll, digitsOutOfOrder, refusedChords, renumber, shortChord,
   setWrap, suggestions, unbind, wrapState, type KeyCell, type Planned,
 } from "./keyBindings";
 import { plateStyle } from "./presentation";
@@ -31,7 +31,7 @@ function cellName(cell: KeyCell): string {
 const HELD = [["ctrlKey", "Control"], ["altKey", "Alt"], ["shiftKey", "Shift"], ["metaKey", "Super"]] as const;
 
 /** A key cell: shows its chord, and records a new one when chosen. */
-function ChordButton({ cell, chords, platform, recording, refused, disabled, onStart, onStop, onRecord, onClear }: {
+function ChordButton({ cell, chords, platform, recording, refused, disabled, onStart, onStop, onKeep, onRecord, onClear }: {
   cell: KeyCell;
   chords: string[];
   platform: Platform;
@@ -41,6 +41,8 @@ function ChordButton({ cell, chords, platform, recording, refused, disabled, onS
   disabled: boolean;
   onStart: () => void;
   onStop: () => void;
+  /** A key went down without finishing a chord: keep listening. */
+  onKeep: () => void;
   onRecord: (chord: string) => void;
   onClear: () => void;
 }) {
@@ -66,6 +68,7 @@ function ChordButton({ cell, chords, platform, recording, refused, disabled, onS
     const chord = recordedKey(event, "shortcut");
     if (!chord) {
       setHeld(modifiers.length ? keyLabel(`${modifiers.join("+")}+…`, platform) : "");
+      onKeep();
       return;
     }
     onRecord(shortChord(chord));
@@ -85,6 +88,9 @@ function ChordButton({ cell, chords, platform, recording, refused, disabled, onS
   );
 }
 
+/** How long the recorder listens without a key, just under the manager's 15 seconds. */
+const RECORD_FOR_MS = 14_000;
+
 /** Switch and send-and-follow keys for each Workspace, and stepping between them. */
 export default function KeysSetup({ snapshot, disabled, save }: SetupProps) {
   const { platform } = useHost();
@@ -99,15 +105,38 @@ export default function KeysSetup({ snapshot, disabled, save }: SetupProps) {
   const wrap = wrapState(tiling);
   const [stopPreference, setStopPreference] = useState(true);
   const stop = wrap === null || wrap === "mixed" ? stopPreference : wrap === "stop";
-  const refused = refusedChord(snapshot.status.shortcutError);
+  const refused = refusedChords(snapshot.status.shortcutError);
   const mac = platform === "macos";
+
+  // Nimble's keys let go while recording, so pressing one records it. The
+  // manager takes them back after 15 seconds (`RECORD_KEYS_FOR`), so the
+  // recorder stops a little sooner unless keys keep coming.
+  const [armed, setArmed] = useState(0);
+  const holding = useRef(false);
+  const holdKeys = (recording: boolean) => {
+    holding.current = recording;
+    void liveWorkspaces({ kind: "recordKeys", recording }).catch(() => {});
+  };
+  useEffect(() => {
+    if (!recording) return;
+    const timer = window.setTimeout(() => {
+      setRecording(null);
+      setNotice({ cell: recording, text: "Stopped listening. Choose the key again to record one." });
+      holding.current = false;
+      void liveWorkspaces({ kind: "recordKeys", recording: false }).catch(() => {});
+    }, RECORD_FOR_MS);
+    return () => window.clearTimeout(timer);
+  }, [recording, armed]);
+  useEffect(() => () => {
+    if (holding.current) void liveWorkspaces({ kind: "recordKeys", recording: false }).catch(() => {});
+  }, []);
 
   const apply = async (update: (current: TilingSettings) => TilingSettings, cell?: string) => {
     if (await save(update) && cell) setNotice(null);
   };
   const record = (cell: KeyCell, chord: string) => {
     setRecording(null);
-    void liveWorkspaces({ kind: "recordKeys", recording: false }).catch(() => {});
+    holdKeys(false);
     const verdict = assess(tiling, cell, chord, snapshot.leaderKeys, platform);
     if (verdict.kind === "refused") return setNotice({ cell: cellId(cell), text: verdict.message });
     if (verdict.kind === "same") return;
@@ -121,17 +150,20 @@ export default function KeysSetup({ snapshot, disabled, save }: SetupProps) {
     return {
       cell, chords, platform, disabled,
       recording: recording === id,
-      refused: !!refused && chords.some((chord) => chordId(chord) === refused),
+      refused: chords.some((chord) => refused.includes(chordId(chord))),
       onStart: () => {
         setNotice(null);
         setClash(null);
         setRecording(id);
-        // Nimble's own keys let go while recording, so pressing one records it.
-        void liveWorkspaces({ kind: "recordKeys", recording: true }).catch(() => {});
+        holdKeys(true);
       },
       onStop: () => {
         setRecording((current) => (current === id ? null : current));
-        void liveWorkspaces({ kind: "recordKeys", recording: false }).catch(() => {});
+        holdKeys(false);
+      },
+      onKeep: () => {
+        setArmed((count) => count + 1);
+        holdKeys(true);
       },
       onRecord: (chord: string) => record(cell, chord),
       onClear: () => void apply((current) => unbind(current, cell), id),
