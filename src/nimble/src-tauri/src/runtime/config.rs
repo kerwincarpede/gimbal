@@ -1211,9 +1211,9 @@ impl ConfigStore {
     }
 
     /// The configuration files this folder holds now, by name.
-    fn files(&self, benches: Option<&str>) -> Result<BTreeMap<&'static str, Vec<u8>>, ConfigError> {
+    fn files(&self) -> Result<BTreeMap<&'static str, Vec<u8>>, ConfigError> {
         let mut files = BTreeMap::new();
-        for (name, _) in Self::active_files(benches) {
+        for (name, _) in Self::active_files(Some(self.bench_file()?)) {
             if let Some(bytes) = self.read(name)? {
                 files.insert(name, bytes);
             }
@@ -1221,7 +1221,7 @@ impl ConfigStore {
         Ok(files)
     }
 
-    /// Writes configuration files into a zip at `path`. Conflicting Bench files are omitted.
+    /// Backs up every configuration file in one zip. A Bench filename conflict blocks export.
     pub fn export(&self, path: &Path) -> Result<(), ConfigError> {
         let _guard = write_guard();
         let mut buffer = std::io::Cursor::new(Vec::new());
@@ -1229,7 +1229,7 @@ impl ConfigStore {
             let mut archive = zip::ZipWriter::new(&mut buffer);
             let options = zip::write::SimpleFileOptions::default()
                 .compression_method(zip::CompressionMethod::Stored);
-            for (name, bytes) in self.files(self.benches_if_unambiguous()?)? {
+            for (name, bytes) in self.files()? {
                 archive
                     .start_file(file_name(name), options)
                     .map_err(|e| ConfigError::Io(e.to_string()))?;
@@ -1263,8 +1263,7 @@ impl ConfigStore {
     /// Replaces every configuration file with the ones in `folder`.
     /// Nothing is run.
     pub fn import_folder(&self, folder: &Path, based_on: &str) -> Result<String, ConfigError> {
-        let source = ConfigStore::new(folder);
-        let files = source.files(Some(source.bench_file()?))?;
+        let files = ConfigStore::new(folder).files()?;
         self.replace_files(&files, based_on)
     }
 
@@ -1608,11 +1607,11 @@ mod tests {
             10
         );
         let exported = dir.path().join("export.zip");
-        store.export(&exported).unwrap();
-        let mut archive = zip::ZipArchive::new(fs::File::open(exported).unwrap()).unwrap();
-        assert_eq!(archive.len(), 2);
-        assert!(archive.by_name("tiling.toml").is_ok());
-        assert!(archive.by_name("settings.toml").is_ok());
+        assert_eq!(store.export(&exported), Err(ConfigError::BenchFileConflict));
+        assert!(!exported.exists());
+        fs::write(&exported, b"previous backup").unwrap();
+        assert_eq!(store.export(&exported), Err(ConfigError::BenchFileConflict));
+        assert_eq!(fs::read(&exported).unwrap(), b"previous backup");
         for file in [BENCHES, LEGACY_BENCHES] {
             assert_eq!(fs::read_to_string(store.file(file)).unwrap(), "version = 1");
         }
