@@ -534,6 +534,7 @@ impl Manager {
         desks.prune(tiler.known_ids());
         desks.observe_with_mode(&tiler.observed, focused, &screens, topology.is_some());
         let switch = desks.switch(command, target, &tiler.observed, sent.or(focused), &screens)?;
+        let mut overlay_error = None;
         if let Some(topology) = &topology {
             let view = desks.view(&screens);
             let candidates = tiler.isolation_candidates();
@@ -573,15 +574,21 @@ impl Manager {
                 .collect::<Vec<_>>();
             tiler.record_transfers(&transferred);
             // Move the sticky overlay across displays after the isolated
-            // transaction commits, without parking, journalling or focusing it.
+            // transaction commits, through the same read-back and transfer-recording
+            // path focus-only mode uses, without parking or journalling it.
             let overlay_moves = switch
                 .moves
                 .iter()
                 .filter(|movement| !view.members.contains_key(&movement.id))
                 .copied()
                 .collect::<Vec<_>>();
-            if !overlay_moves.is_empty() {
-                tiler.desktop().apply(&overlay_moves);
+            if let Err(error) = tiler.place(&overlay_moves, &screens) {
+                overlay_error = Some(match tiler.undo(&overlay_moves) {
+                    Ok(()) => error,
+                    Err(undo) => format!(
+                        "{error} Could not undo the transfer: {undo} Choose Bring all windows back to retry recovery."
+                    ),
+                });
             }
         } else if let Err(error) = tiler.place(&switch.moves, &screens) {
             return match tiler.undo(&switch.moves) {
@@ -633,7 +640,7 @@ impl Manager {
         if !bench && let Some(tx) = self.events.get() {
             let _ = tx.send(Event::Wake);
         }
-        Ok(())
+        overlay_error.map_or(Ok(()), Err)
     }
 
     /// The focus the hooks report, while this process manages windows.
@@ -3148,14 +3155,16 @@ mod tests {
         assert_eq!(frame_in(&desktop, 3), rider_frame);
 
         // Now test isolated mode: overlay follows across displays immediately without parking
-        // or taking focus, refuses Alt+X and desk-send, and CloseOthers stays tiled-only.
+        // or taking focus, records its transfer so Bring all windows back restores it,
+        // refuses Alt+X and desk-send, and CloseOthers stays tiled-only.
         let iso_mgr = isolated_manager(Mode::Isolated, desktop.clone(), obs, journal);
-        desktop.lock().unwrap().windows[4].frame = crate::tiling::Rect {
+        let overlay_on_ext = crate::tiling::Rect {
             x: 400,
             y: 700,
             width: 120,
             height: 40,
         };
+        desktop.lock().unwrap().windows[4].frame = overlay_on_ext;
         desktop.lock().unwrap().focused = Some(1);
         iso_mgr.tile(&mut config, float_on);
         iso_mgr.desk_command("desk-switch", Some("6")).unwrap();
@@ -3177,6 +3186,13 @@ mod tests {
         assert_eq!(desktop.lock().unwrap().closed, vec![2]);
         assert!(desktop.lock().unwrap().windows.iter().any(|w| w.id == 3));
         assert!(desktop.lock().unwrap().windows.iter().any(|w| w.id == 5));
+
+        // Switch back to Built-in so the overlay moves across displays in isolated mode, then
+        // verify Bring all windows back returns the overlay to its original frame on HISENSE.
+        iso_mgr.desk_command("desk-switch", Some("6")).unwrap();
+        assert!(frame_in(&desktop, 5).x >= 1000);
+        iso_mgr.recover(true).unwrap();
+        assert_eq!(frame_in(&desktop, 5), overlay_on_ext);
     }
 
     #[test]
@@ -3436,8 +3452,55 @@ mod tests {
             (360, 240)
         );
 
-        // Now park Ghostty (1) and Rider (2) again to test permission loss, crash replay,
-        // protected identity during recovery, and Bring all windows back.
+        // Now park Ghostty (1) and Rider (2) again to test a parked float that becomes
+        // minimised/protected before switching back to its desk and before recovery.
+        manager.desk_command("desk-switch", Some("1")).unwrap();
+        manager.desk_command("desk-switch", Some("2")).unwrap();
+        let rider_parked = frame_in(&desktop, 2);
+        assert!(frame_in(&desktop, 1).x >= 999);
+        assert!(rider_parked.x >= 999);
+
+        // User minimises the parked Rider float (2) before switching back to desk 1:
+        // switching back must refuse without moving the minimised float on speculation,
+        // and preserve pending recovery.
+        desktop.lock().unwrap().hidden_or_protected.insert(2);
+        desktop.lock().unwrap().written.clear();
+        assert!(manager.desk_command("desk-switch", Some("1")).is_err());
+        assert!(
+            desktop.lock().unwrap().written.iter().all(|m| m.id != 2),
+            "must not speculatively move a minimised parked float"
+        );
+        assert_eq!(frame_in(&desktop, 2), rider_parked);
+        assert_eq!(snapshot(&manager)["deskMode"], "recoveryPending");
+
+        // Recovery while Rider (2) is still minimised restores Ghostty (1), leaves the
+        // minimised Rider (2) untouched and keeps its entry pending in the journal.
+        desktop.lock().unwrap().written.clear();
+        assert!(manager.recover(true).is_err());
+        assert!(frame_in(&desktop, 1).x < 999);
+        assert!(
+            desktop.lock().unwrap().written.iter().all(|m| m.id != 2),
+            "recovery must not move a minimised parked float"
+        );
+        assert_eq!(frame_in(&desktop, 2), rider_parked);
+        assert_eq!(snapshot(&manager)["deskMode"], "recoveryPending");
+
+        // Once Rider (2) is un-minimised, Bring all windows back restores it to its exact
+        // hand-moved frame and clears pending recovery.
+        desktop.lock().unwrap().hidden_or_protected.remove(&2);
+        manager.recover(true).unwrap();
+        assert_eq!(frame_in(&desktop, 2), rider_ext);
+        assert_eq!(snapshot(&manager)["deskMode"], "focus");
+
+        // Re-enable management, park Ghostty (1) and Rider (2) again, and test permission loss,
+        // crash replay with ambiguous identity, and Bring all windows back.
+        manager.update(|state| {
+            state.requested = true;
+            state.isolation.reset_gate();
+            true
+        });
+        manager.refresh();
+        manager.tile(&mut config, float_on);
         manager.desk_command("desk-switch", Some("1")).unwrap();
         manager.desk_command("desk-switch", Some("2")).unwrap();
         assert!(frame_in(&desktop, 1).x >= 999);
@@ -3453,7 +3516,8 @@ mod tests {
         assert!(frame_in(&desktop, 2).x >= 999);
 
         // Simulate crash replay: a brand-new Manager opens the on-disk journal!
-        // Permission returns, but Rider (2) is temporarily ambiguous/protected.
+        // Permission returns, but Rider (2) is temporarily ambiguous/protected (and minimised
+        // before recovery).
         obs.lock().unwrap().permission = true;
         desktop.lock().unwrap().permission_lost = false;
         desktop.lock().unwrap().unavailable.insert(2);

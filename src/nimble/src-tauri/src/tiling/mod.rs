@@ -303,7 +303,7 @@ impl Engine {
             self.areas.remove(&key);
         }
 
-        // Closed windows leave their trees.
+        // Closed windows leave their trees and release cached floating frames.
         let present: BTreeSet<WindowId> = observed.iter().map(|w| w.id).collect();
         let closed: Vec<WindowId> = self
             .windows
@@ -312,6 +312,7 @@ impl Engine {
             .copied()
             .collect();
         for id in closed {
+            self.floating_frames.remove(&id);
             if let Some(Tracked {
                 tree: Some(key), ..
             }) = self.windows.remove(&id)
@@ -2897,5 +2898,35 @@ mod tests {
         assert_eq!(engine.desks.members[&2], "6");
         assert_eq!(windows[1].frame, dragged);
         assert_eq!(engine.tiled(), 1);
+    }
+
+    #[test]
+    fn closing_a_float_prunes_its_floating_frame_while_parking_retains_it() {
+        let screens = [screen("A", "HISENSE", rect(0, 0, 1000, 800), true)];
+        let rider = rect(180, 120, 420, 300);
+        let mut windows = vec![
+            window(1, "Editor", rect(10, 10, 200, 200)),
+            window(2, "Rider", rider),
+        ];
+        let config: TilingConfig = serde_json::from_value(serde_json::json!({
+            "inner": 0,
+            "outer": 0,
+            "float": [{"appName": "Rider"}]
+        }))
+        .unwrap();
+        let mut engine = Engine::default();
+        engine.step(&screens, &windows, &config);
+        assert_eq!(engine.floating_frames.get(&2), Some(&rider));
+
+        // While parked, absence from observed must not prune its logical floating frame.
+        engine.parked.insert(2);
+        windows.retain(|w| w.id != 2);
+        engine.step(&screens, &windows, &config);
+        assert_eq!(engine.floating_frames.get(&2), Some(&rider));
+
+        // Once unparked and closed, its floating frame entry is pruned.
+        engine.parked.remove(&2);
+        engine.step(&screens, &windows, &config);
+        assert!(!engine.floating_frames.contains_key(&2));
     }
 }
