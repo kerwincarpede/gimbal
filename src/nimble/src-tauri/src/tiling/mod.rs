@@ -820,6 +820,12 @@ impl Tiler {
             .collect()
     }
 
+    /// Every retained Accessibility element the manager knows, by window.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn capture_elements(&self) -> Vec<(WindowId, core_foundation::base::CFType)> {
+        self.desktop.capture_elements()
+    }
+
     /// Retained Accessibility elements and their live tree positions.
     #[cfg(target_os = "macos")]
     pub(crate) fn capture_windows(&self) -> Vec<(core_foundation::base::CFType, String, usize)> {

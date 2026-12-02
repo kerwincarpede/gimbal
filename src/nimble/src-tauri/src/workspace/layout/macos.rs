@@ -312,11 +312,22 @@ fn set_geometry<T>(element: &CFType, name: &str, kind: u32, data: &T) -> Result<
 }
 
 impl WindowAccess for Desktop {
-    fn capture_assignment(&self, (element, _, _): &Self::Handle) -> super::CapturedAssignment {
-        match crate::manager::capture_bench_window(element) {
+    fn capture_assignment(
+        &self,
+        (element, _, _): &Self::Handle,
+    ) -> (super::CapturedAssignment, Option<Rect>) {
+        let (assignment, logical) = crate::manager::capture_bench_window(element);
+        let assignment = match assignment {
             Ok((desk, order)) => super::CapturedAssignment::Managed { desk, order },
             Err(reason) => super::CapturedAssignment::Skipped { reason },
-        }
+        };
+        let logical = logical.map(|frame| Rect {
+            x: frame.x,
+            y: frame.y,
+            width: frame.width,
+            height: frame.height,
+        });
+        (assignment, logical)
     }
 
     fn routes_desks(&self) -> bool {

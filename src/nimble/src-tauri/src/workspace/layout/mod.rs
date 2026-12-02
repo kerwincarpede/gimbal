@@ -295,9 +295,12 @@ pub(super) fn capture<D: WindowAccess>(
             if !windows_seen.insert(key) {
                 continue;
             }
-            let assignment = desktop.capture_assignment(&window.handle);
+            // A window parked off-screen on an inactive workspace is placed
+            // by its logical frame, never by where it is parked.
+            let (assignment, logical) = desktop.capture_assignment(&window.handle);
+            let frame = logical.unwrap_or(window.frame);
             kept.push(window.handle);
-            let Some((display, _)) = target_display(displays, "", window.frame) else {
+            let Some((display, _)) = target_display(displays, "", frame) else {
                 continue;
             };
             found.push(OpenWindow {
@@ -306,7 +309,7 @@ pub(super) fn capture<D: WindowAccess>(
                 app_name: running.name.clone(),
                 title: window.title,
                 display_id: display.id.clone(),
-                rect: relative_rect(display.work_area, window.frame),
+                rect: relative_rect(display.work_area, frame),
                 assignment,
             });
         }
@@ -536,9 +539,10 @@ pub(super) struct Window<T> {
 }
 
 pub(super) trait WindowAccess {
-    /// Reads membership without registering or moving this window.
-    fn capture_assignment(&self, _: &Self::Handle) -> CapturedAssignment {
-        CapturedAssignment::unsupported()
+    /// Reads membership without registering or moving this window, with the
+    /// logical frame of a window the manager parked off-screen.
+    fn capture_assignment(&self, _: &Self::Handle) -> (CapturedAssignment, Option<Rect>) {
+        (CapturedAssignment::unsupported(), None)
     }
     type Handle;
     fn windows(&self, app: &AppId) -> Result<Vec<Window<Self::Handle>>, String>;
@@ -1830,6 +1834,59 @@ mod tests {
         assert_eq!(json["appName"], "browser");
         assert_eq!(json["displayId"], "HDMI-1");
         assert_eq!(json["app"]["kind"], "desktopId");
+    }
+
+    struct ParkedDesktop;
+
+    impl WindowAccess for ParkedDesktop {
+        type Handle = u32;
+
+        fn capture_assignment(&self, handle: &Self::Handle) -> (CapturedAssignment, Option<Rect>) {
+            let assignment = CapturedAssignment::Managed {
+                desk: "Mail".into(),
+                order: 0,
+            };
+            // Window 1 is parked; its logical frame is on the side display.
+            let logical = (*handle == 1).then_some(Rect {
+                x: 1500,
+                y: 0,
+                width: 500,
+                height: 500,
+            });
+            (assignment, logical)
+        }
+
+        fn windows(&self, _: &AppId) -> Result<Vec<Window<Self::Handle>>, String> {
+            Ok(vec![
+                // Parked entirely left of the leftmost display.
+                window(1, "Inbox", -2500, 0, 500, 500),
+                window(2, "Draft", 250, 250, 500, 500),
+            ])
+        }
+
+        fn place(&self, _: &Self::Handle, _: &AppId, _: Rect) -> Result<(), String> {
+            unreachable!("a capture never moves windows")
+        }
+    }
+
+    #[test]
+    fn captures_a_parked_window_by_its_logical_frame() {
+        let displays = vec![
+            display("DP-1", "Desk", 0, 0, 1000, 1000, true),
+            display("HDMI-1", "Side", 1000, 0, 1000, 1000, false),
+        ];
+        let windows = capture(
+            &ParkedDesktop,
+            &displays,
+            vec![running("mail", "Mail")],
+            |handle| Some(handle.to_string()),
+            Instant::now() + Duration::from_secs(5),
+        );
+        assert_eq!(windows[0].title, "Inbox");
+        assert_eq!(windows[0].display_id, "HDMI-1");
+        assert_eq!(windows[0].rect, rect(50, 0, 50, 50));
+        assert_eq!(windows[1].display_id, "DP-1");
+        assert_eq!(windows[1].rect, rect(25, 25, 50, 50));
     }
 
     #[test]
