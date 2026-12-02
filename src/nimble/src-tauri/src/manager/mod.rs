@@ -29,6 +29,8 @@ pub(crate) fn desk_names(value: Option<&serde_json::Value>) -> Result<Vec<String
 #[cfg(unix)]
 mod endpoint;
 #[cfg(unix)]
+mod hooks;
+#[cfg(unix)]
 mod install;
 #[cfg(unix)]
 mod shortcuts;
@@ -576,7 +578,43 @@ impl Manager {
         }
         state.revision += 1;
         self.changed.notify_all();
+        // Run the hooks for the new desk now, not at the next tick.
+        if let Some(tx) = self.events.get() {
+            let _ = tx.send(Event::Wake);
+        }
         Ok(())
+    }
+
+    /// The focus the hooks report, while this process manages windows.
+    /// Reads only the last sample, so it never waits on an app.
+    fn hook_focus(&self) -> Option<hooks::Focus> {
+        let state = self.state.lock().unwrap();
+        if state.ownership() != "manager" {
+            return None;
+        }
+        let (desk, window) = state.desks.focus();
+        let tiler = self.tiler.lock().unwrap();
+        let bundle_id = state.observation.focused.clone();
+        // The focused window's app, else the frontmost app by its bundle ID.
+        let app = tiler
+            .observed
+            .iter()
+            .find(|w| Some(w.id) == window)
+            .or_else(|| {
+                tiler
+                    .observed
+                    .iter()
+                    .find(|w| bundle_id.is_some() && w.bundle_id == bundle_id)
+            });
+        Some(hooks::Focus {
+            desk: desk.to_owned(),
+            window,
+            app: app.map(|w| w.app_name.clone()).unwrap_or_default(),
+            bundle_id: app
+                .and_then(|w| w.bundle_id.clone())
+                .or(bundle_id)
+                .unwrap_or_default(),
+        })
     }
 
     /// Serialises a saved-frame placement with tiling and observes membership before the
@@ -741,7 +779,7 @@ impl Manager {
             let overlay = &state.desks.config.overlay;
             tiler.set_overlay(overlay);
             tiler.set_desks(state.desks.view(&screens));
-            let config = with_overlay(config, overlay);
+            let config = effective(config, overlay, &screens);
             let command = Command::Tick {
                 active: state.tiling(),
             };
@@ -809,13 +847,16 @@ impl Manager {
     }
 }
 
-/// The tiling settings with the configured desk overlay always floating.
+/// The tiling settings with the configured desk overlay always floating, and
+/// display rules that name part of a display's name given its full name.
 #[cfg(unix)]
-fn with_overlay(
+fn effective(
     config: &crate::tiling::TilingConfig,
     overlay: &str,
+    screens: &[crate::tiling::Screen],
 ) -> crate::tiling::TilingConfig {
-    let mut config = config.clone();
+    let names: Vec<&str> = screens.iter().map(|s| s.name.as_str()).collect();
+    let mut config = config.clone().with_display_names(&names);
     if !overlay.is_empty() {
         config.float.push(crate::tiling::rules::FloatRule {
             app_name: Some(overlay.to_owned()),
@@ -928,6 +969,7 @@ fn run_loop(
     use std::time::{Duration, Instant};
     let mut config = TilingConfig::default();
     let mut keys = shortcuts::Shortcuts::default();
+    let mut hooks = hooks::Hooks::default();
     let mut tick = Instant::now();
     let mut registration_failed = false;
     let report = |error: Option<String>| {
@@ -956,6 +998,7 @@ fn run_loop(
             manager.tile(&mut config, &settings);
             tick = Instant::now() + Duration::from_secs(1);
         }
+        hooks.observe(manager.hook_focus(), &config.hooks);
         let active = manager.state.lock().unwrap().tiling();
         if let Err(e) = keys.sync(app, &tx, &config.shortcuts, active) {
             // A failed one-shot registration must release all temporary keys.
@@ -968,18 +1011,31 @@ fn run_loop(
         }
         let until = keys.repeat_at().map_or(tick, |at| tick.min(at));
         let event = rx.recv_timeout(until.saturating_duration_since(Instant::now()));
-        let (action, response) = match event {
-            Ok(Event::Command(action, response)) => (Some(action), Some(response)),
+        use shortcuts::Binding;
+        let (binding, response) = match event {
+            Ok(Event::Command(action, response)) => (Some(Binding::Window(action)), Some(response)),
             Ok(Event::Key(id, pressed)) => (keys.key(id, pressed, Instant::now()), None),
             Ok(Event::Wake) => {
                 tick = Instant::now();
                 continue;
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (keys.repeat(Instant::now()), None),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                (keys.repeat(Instant::now()).map(Binding::Window), None)
+            }
             Err(_) => return,
         };
-        let Some(action) = action else {
-            continue;
+        let action = match binding {
+            Some(Binding::Window(action)) => action,
+            Some(Binding::Desk(desk)) => {
+                let result = manager.desk_command(desk.command, desk.desk.as_deref());
+                report(result.err());
+                continue;
+            }
+            Some(Binding::Run(script)) => {
+                hooks::run_detached(script);
+                continue;
+            }
+            Some(Binding::Escape) | None => continue,
         };
         let result = (|| {
             let state = manager.state.lock().unwrap();
@@ -1010,7 +1066,7 @@ fn run_loop(
                     let overlay = &state.desks.config.overlay;
                     let mut tiler = manager.tiler.lock().unwrap();
                     tiler.set_overlay(overlay);
-                    tiler.action(action, &displays, &with_overlay(&config, overlay))
+                    tiler.action(action, &displays, &effective(&config, overlay, &displays))
                 }
             }
         })();
@@ -1316,6 +1372,7 @@ pub fn dispatch() -> Option<i32> {
             }
         });
     }
+    use crate::tiling::actions::{DESK_COMMANDS, desk_needs_name};
     if !matches!(
         command,
         "status"
@@ -1330,26 +1387,13 @@ pub fn dispatch() -> Option<i32> {
             | "bench-switch"
             | "bench-back"
             | "bench-reapply"
-            | "desk-switch"
-            | "desk-next"
-            | "desk-previous"
-            | "desk-back"
-            | "desk-send"
-            | "desk-send-and-follow"
-            | "desk-move-all-then-switch"
             | "install-cli"
             | "uninstall-cli"
-    ) {
+    ) && !DESK_COMMANDS.contains(&command)
+    {
         return None;
     }
-    let needs_target = matches!(
-        command,
-        "bench-switch"
-            | "desk-switch"
-            | "desk-send"
-            | "desk-send-and-follow"
-            | "desk-move-all-then-switch"
-    );
+    let needs_target = command == "bench-switch" || desk_needs_name(command);
     let argument = args.next();
     let target = argument.as_deref().and_then(|s| s.to_str());
     if needs_target != argument.is_some()
@@ -1706,7 +1750,7 @@ mod tests {
                 .contains("tiling settings")
         );
         assert_eq!(config.inner, 32);
-        assert_eq!(config.shortcuts.direct["Alt+Q"], "next");
+        assert_eq!(config.shortcuts.direct["Alt+Q"], "next".into());
         manager.tile(&mut config, || Ok(Default::default()));
         assert_eq!(snapshot(&manager)["tilingError"], Value::Null);
         assert!(config.shortcuts.direct.is_empty());
@@ -1714,6 +1758,22 @@ mod tests {
         let last = *applied.lock().unwrap().last().unwrap();
         assert_eq!((last.frame.x, last.frame.width), (5, 50));
         assert_eq!(snapshot(&manager)["tiledWindows"], 0);
+    }
+
+    #[test]
+    fn effective_settings_float_the_overlay_and_resolve_partial_display_names() {
+        let config = crate::tiling::TilingConfig::from_namespace(Some(
+            &json!({"displays":[{"name":"u2720","inner":3}]}),
+        ))
+        .unwrap();
+        let screens = crate::tiling::screens(&json!([
+            {"id":"a","name":"DELL U2720Q","primary":true,
+             "workArea":{"x":0,"y":0,"width":1000,"height":800}}
+        ]));
+        let effective = effective(&config, "OpenWhispr", &screens);
+        assert_eq!(effective.inner_for("a", "DELL U2720Q"), 3);
+        assert!(effective.floats(None, "openwhispr"));
+        assert_eq!(effective.shortcuts, config.shortcuts);
     }
 
     #[test]
@@ -1912,11 +1972,16 @@ mod tests {
         *manager.tiler.lock().unwrap() = Tiler::new(Box::new(SameApp {
             focused: focused.clone(),
         }));
+        let (tx, events) = std::sync::mpsc::channel();
+        manager.events.set(tx).ok().unwrap();
+        assert!(manager.hook_focus().is_none());
         manager.update(|state| {
             state.requested = true;
             true
         });
         manager.desk_command("desk-switch", Some("7")).unwrap();
+        // A switch wakes the loop, so the hooks see it at once.
+        assert!(matches!(events.try_recv(), Ok(Event::Wake)));
         manager
             .desk_command("desk-send-and-follow", Some("2"))
             .unwrap();
@@ -1937,6 +2002,13 @@ mod tests {
             assert_eq!(state["desks"][6]["appKitScreenIndex"], 1);
         }
         assert_eq!(manager.state.lock().unwrap().recipe_starts, 0);
+        let focus = manager.hook_focus().unwrap();
+        assert_eq!(focus.desk, "2");
+        assert_eq!(focus.window, Some(2));
+        assert_eq!(focus.app, "Editor");
+        assert_eq!(focus.bundle_id, "test.editor");
+        assert!(manager.desk_command("desk-switch", Some("Absent")).is_err());
+        assert_eq!(manager.hook_focus().unwrap().desk, "2");
     }
 
     #[test]

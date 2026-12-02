@@ -283,6 +283,8 @@ mod tests {
             "accordionPadding",
             "displays",
             "float",
+            "shortcuts",
+            "hooks",
             "desks",
         ] {
             assert!(tiling["properties"].get(field).is_some(), "{field}");
@@ -292,6 +294,10 @@ mod tests {
                 .get("named")
                 .is_some()
         );
+        let tiling_text = tiling.to_string();
+        assert!(tiling_text.contains("deskChanged"));
+        assert!(tiling_text.contains("focusChanged"));
+        assert!(tiling_text.contains("\"run\""));
         let workspaces = schema("workspaces");
         assert!(workspaces["properties"].get("profiles").is_some());
         assert!(workspaces["$defs"].get("Profile").is_some());

@@ -2,7 +2,9 @@
 //! of visibility, and a switch never invokes a workspace recipe.
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::tiling::{DeskView, Move, Observed, Rect, Screen, WindowId, screen_for};
+use crate::tiling::{
+    DeskView, Move, Observed, Rect, Screen, WindowId, rules::named_display, screen_for,
+};
 use serde_json::{Value, json};
 
 pub(super) use super::desk_config::{Config, Named};
@@ -20,6 +22,9 @@ impl Config {
 }
 
 impl Named {
+    /// The display this desk prefers: by ID, exact name or `built-in`, else
+    /// the one display whose name contains the configured part, else the
+    /// primary display.
     fn screen<'a>(&self, screens: &'a [Screen]) -> Option<&'a Screen> {
         screens
             .iter()
@@ -28,6 +33,7 @@ impl Named {
                     || s.name.eq_ignore_ascii_case(&self.display)
                     || (self.display == "built-in" && s.built_in)
             })
+            .or_else(|| named_display(&self.display, screens, |s| &s.name))
             .or_else(|| screens.iter().find(|s| s.primary))
             .or_else(|| screens.first())
     }
@@ -73,6 +79,11 @@ impl Desks {
         let desk = self.members.get(&id)?;
         let position = self.config.index(desk)?;
         super::desk_config::desk_color(&self.config.named, position)
+    }
+
+    /// The focused desk and the window last seen with focus, for the hooks.
+    pub fn focus(&self) -> (&str, Option<WindowId>) {
+        (self.current(), self.observed_focus)
     }
 
     fn current(&self) -> &str {
@@ -216,7 +227,7 @@ impl Desks {
             .iter()
             .filter(|s| before.iter().any(|b| b.id == s.id))
         {
-            if !self.active.get(&screen.id).is_some_and(|h| !h.is_empty())
+            if self.active.get(&screen.id).is_none_or(|h| h.is_empty())
                 && let Some(shown) = self.active_on(&screen.id, &before).map(str::to_owned)
             {
                 self.active
@@ -687,6 +698,35 @@ mod tests {
         assert_eq!(back.raise, [1]);
         assert_eq!(back.focus, Some(3));
         assert_eq!(desks.last["1"], [3, 1]);
+    }
+
+    #[test]
+    fn desk_displays_match_a_unique_part_of_a_display_name() {
+        let screens = crate::tiling::screens(&json!([
+            {"id":"a","name":"HISENSE","primary":true,
+             "workArea":{"x":0,"y":0,"width":1000,"height":800}},
+            {"id":"b","name":"DELL U2720Q","primary":false,
+             "workArea":{"x":1000,"y":0,"width":800,"height":500}},
+            {"id":"c","name":"DELL P2419H","primary":false,
+             "workArea":{"x":1800,"y":0,"width":800,"height":500}},
+            {"id":"d","name":"Hisense 55","primary":false,
+             "workArea":{"x":2600,"y":0,"width":800,"height":500}}
+        ]));
+        let display = |name: &str| {
+            Named {
+                name: "1".into(),
+                display: name.into(),
+                color: None,
+            }
+            .screen(&screens)
+            .map(|s| s.id.clone())
+        };
+        assert_eq!(display("u2720").as_deref(), Some("b"));
+        assert_eq!(display("hisense").as_deref(), Some("a"));
+        assert_eq!(display("55").as_deref(), Some("d"));
+        // A part two displays share falls back to the primary display.
+        assert_eq!(display("dell").as_deref(), Some("a"));
+        assert_eq!(display("").as_deref(), Some("a"));
     }
 
     #[test]

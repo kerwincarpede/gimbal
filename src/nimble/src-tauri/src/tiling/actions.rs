@@ -66,6 +66,48 @@ impl Action {
     }
 }
 
+/// The desk commands, in the order the CLI guide lists them.
+pub const DESK_COMMANDS: [&str; 7] = [
+    "desk-switch",
+    "desk-next",
+    "desk-previous",
+    "desk-back",
+    "desk-send",
+    "desk-send-and-follow",
+    "desk-move-all-then-switch",
+];
+
+/// Whether a desk command acts on a desk it names, such as `desk-switch 1`.
+pub fn desk_needs_name(command: &str) -> bool {
+    matches!(
+        command,
+        "desk-switch" | "desk-send" | "desk-send-and-follow" | "desk-move-all-then-switch"
+    )
+}
+
+/// A desk command and the desk it names, as a shortcut spells it:
+/// `desk-switch 1` or `desk-next`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeskCommand {
+    pub command: &'static str,
+    pub desk: Option<String>,
+}
+
+impl DeskCommand {
+    /// Reads a command and, after a space, the desk name it needs. A
+    /// command given a name it does not take, or missing one, is not read.
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let (verb, desk) = match text.split_once(' ') {
+            Some((verb, desk)) => (verb, Some(desk.trim().to_owned())),
+            None => (text, None),
+        };
+        let command = *DESK_COMMANDS.iter().find(|c| **c == verb)?;
+        let desk = desk.filter(|d| !d.is_empty());
+        (desk_needs_name(command) == desk.is_some()).then_some(Self { command, desk })
+    }
+}
+
 fn neighbour(frames: &[(WindowId, Rect)], id: WindowId, dir: Direction) -> Option<WindowId> {
     let (_, frame) = frames.iter().find(|(w, _)| *w == id)?;
     let (x, y) = frame.centre();
@@ -263,6 +305,31 @@ mod tests {
         tree.edit(Flatten, 2, AREA, 0, 0).unwrap();
         assert_eq!(tree.children.len(), 3);
     }
+    #[test]
+    fn desk_commands_take_a_desk_name_only_when_they_need_one() {
+        let parse = DeskCommand::parse;
+        assert_eq!(
+            parse("desk-switch 1"),
+            Some(DeskCommand {
+                command: "desk-switch",
+                desk: Some("1".into())
+            })
+        );
+        assert_eq!(
+            parse(" desk-send-and-follow  My Desk ").unwrap().desk,
+            Some("My Desk".into())
+        );
+        assert_eq!(parse("desk-back").unwrap().desk, None);
+        for command in DESK_COMMANDS {
+            let name = desk_needs_name(command);
+            assert_eq!(parse(command).is_some(), !name, "{command}");
+            assert_eq!(parse(&format!("{command} 2")).is_some(), name, "{command}");
+        }
+        assert_eq!(parse("desk-switch "), None);
+        assert_eq!(parse("desk-jump 1"), None);
+        assert_eq!(Action::parse("desk-switch 1"), None);
+    }
+
     #[test]
     fn resize_transfers_fifty_points_and_balance_restores_equal_shares() {
         let mut tree = tree();

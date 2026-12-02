@@ -132,13 +132,7 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
         "bench-switch" | "bench-back" | "bench-reapply" => {
             Some(manager.bench_command(&req.command, req.target.as_deref()))
         }
-        "desk-switch"
-        | "desk-next"
-        | "desk-previous"
-        | "desk-back"
-        | "desk-send"
-        | "desk-send-and-follow"
-        | "desk-move-all-then-switch" => {
+        command if crate::tiling::actions::DESK_COMMANDS.contains(&command) => {
             let result = manager.desk_command(&req.command, req.target.as_deref());
             // Report the focus the command left, not the one before it.
             manager.refresh();
