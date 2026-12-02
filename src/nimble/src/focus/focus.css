@@ -581,8 +581,10 @@ html.highlight-window #root {
   min-width: 80px;
 }
 
+/* A fixed width, so the track doesn't shift under the thumb as "9 px" becomes "10 px". */
 .focus-range output {
-  min-width: 4.5ch;
+  flex: none;
+  width: 5ch;
   text-align: right;
   color: var(--ink-2);
 }

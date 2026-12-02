@@ -57,4 +57,42 @@ describe("settingStore", () => {
     await expect(saveSetting("keyboard", "iso", true)).rejects.toThrow("settings.toml has a mistake");
     expect(setting("keyboard")).toBeUndefined();
   });
+
+  it("sends only the latest of quick saves, one at a time, and keeps them when a read lands late", async () => {
+    const stored: Record<string, unknown> = {};
+    const finish: Array<() => void> = [];
+    const calls = mockCommands({
+      runtime_request: ({ request }) => {
+        if (request.kind === "setting") return stored[request.key] ?? null;
+        if (request.kind !== "setSetting") throw new Error(`Unexpected ${request.kind}`);
+        return new Promise((resolve) => {
+          finish.push(() => {
+            stored[request.key] = request.value;
+            resolve({ revision: "r2" });
+          });
+        });
+      },
+    });
+    startSettings();
+    await waitFor(() => expect(requests(calls).filter((r) => r.kind === "setting")).toHaveLength(3));
+    const first = saveSetting("highlight", { width: 1 });
+    await waitFor(() => expect(finish).toHaveLength(1));
+    const saves = [first, ...[2, 3, 4].map((width) => saveSetting("highlight", { width }))];
+    expect(setting("highlight")).toEqual({ width: 4 });
+    // The configuration changes while a save is still on its way, and the read finds the old value.
+    await emit(CONFIG_CHANGED_EVENT, { revision: "r1", file: "settings" });
+    await waitFor(() => expect(requests(calls).filter((r) => r.kind === "setting")).toHaveLength(6));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(setting("highlight")).toEqual({ width: 4 });
+    finish.shift()?.();
+    await waitFor(() => expect(finish).toHaveLength(1));
+    expect(setting("highlight")).toEqual({ width: 4 });
+    finish.shift()?.();
+    await Promise.all(saves);
+    expect(requests(calls).filter((r) => r.kind === "setSetting")).toEqual([
+      { kind: "setSetting", key: "highlight", value: { width: 1 } },
+      { kind: "setSetting", key: "highlight", value: { width: 4 } },
+    ]);
+    expect(setting("highlight")).toEqual({ width: 4 });
+  });
 });
