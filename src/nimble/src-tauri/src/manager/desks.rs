@@ -97,7 +97,10 @@ impl Desks {
         if self.config.index(&self.current).is_some() {
             &self.current
         } else {
-            &self.config.named[0].name
+            self.config
+                .named
+                .first()
+                .map_or("", |desk| desk.name.as_str())
         }
     }
 
@@ -167,11 +170,13 @@ impl Desks {
                 self.members.remove(&w.id);
             } else if !self.members.contains_key(&w.id) {
                 let screen = screen_for(screens, w.frame);
-                let desk = self
+                if let Some(desk) = self
                     .active_on(&screen.id, screens)
-                    .unwrap_or(self.current())
-                    .to_owned();
-                self.members.insert(w.id, desk);
+                    .or_else(|| self.config.index(self.current()).map(|_| self.current()))
+                    .map(str::to_owned)
+                {
+                    self.members.insert(w.id, desk);
+                }
             }
         }
         if focused != self.observed_focus {
@@ -243,7 +248,13 @@ impl Desks {
                     .push(shown);
             }
         }
-        let current = &self.config.named[self.config.index(self.current()).unwrap()];
+        let Some(current) = self
+            .config
+            .index(self.current())
+            .map(|index| &self.config.named[index])
+        else {
+            return;
+        };
         if let Some(screen) = current.screen(screens)
             && let Some(active) = self.active_on(&screen.id, screens)
             && active != self.current()
@@ -267,20 +278,37 @@ impl Desks {
             .collect()
     }
 
+    /// Runs a desk command. Returns `Ok(None)` when stepping with `--no-wrap`
+    /// is already at the boundary (or when no desks are configured), leaving
+    /// selection, back history and focus unchanged.
     pub fn switch(
         &mut self,
         command: &str,
         target: Option<&str>,
+        no_wrap: bool,
         windows: &[Observed],
         focused: Option<WindowId>,
         screens: &[Screen],
-    ) -> Result<Switch, String> {
+    ) -> Result<Option<Switch>, String> {
+        if no_wrap && !crate::tiling::actions::desk_steps(command) {
+            return Err(format!("{command} does not accept --no-wrap."));
+        }
         let current = self.current().to_owned();
         let count = self.config.named.len();
         let index = self.config.index(&current).unwrap_or(0);
         let name = match command {
-            "desk-next" => &self.config.named[(index + 1) % count].name,
-            "desk-previous" => &self.config.named[(index + count - 1) % count].name,
+            "desk-next" => {
+                if count == 0 || (no_wrap && index + 1 >= count) {
+                    return Ok(None);
+                }
+                &self.config.named[(index + 1) % count].name
+            }
+            "desk-previous" => {
+                if count == 0 || (no_wrap && index == 0) {
+                    return Ok(None);
+                }
+                &self.config.named[(index + count - 1) % count].name
+            }
             "desk-back" if self.config.index(&self.previous).is_some() => &self.previous,
             "desk-back" => return Err("There is no previous Workspace.".into()),
             "desk-switch" | "desk-send" | "desk-send-and-follow" | "desk-move-all-then-switch" => {
@@ -360,12 +388,12 @@ impl Desks {
         if let Some(id) = focus {
             self.remember(&shown, id);
         }
-        Ok(Switch {
+        Ok(Some(Switch {
             moves,
             display: screen.id.clone(),
             raise,
             focus,
-        })
+        }))
     }
 
     /// Makes a window the most recent in its desk's focus history.
@@ -510,10 +538,12 @@ mod tests {
             .switch(
                 "desk-send-and-follow",
                 Some("7"),
+                false,
                 &windows,
                 Some(2),
                 &screens,
             )
+            .unwrap()
             .unwrap();
         assert_eq!(sent.focus, Some(2));
         assert_eq!(sent.moves.len(), 2);
@@ -522,24 +552,28 @@ mod tests {
         assert_eq!(desks.members.get(&1).unwrap(), "1");
         assert!(!desks.members.contains_key(&3));
         let back = desks
-            .switch("desk-back", None, &windows, Some(2), &screens)
+            .switch("desk-back", None, false, &windows, Some(2), &screens)
+            .unwrap()
             .unwrap();
         assert_eq!(back.focus, Some(1));
         let all = desks
             .switch(
                 "desk-move-all-then-switch",
                 Some("7"),
+                false,
                 &windows,
                 Some(1),
                 &screens,
             )
+            .unwrap()
             .unwrap();
         assert_eq!(all.focus, Some(1));
         assert_eq!(desks.members.get(&1).unwrap(), "7");
         assert_eq!(desks.members.get(&2).unwrap(), "7");
         assert!(
             desks
-                .switch("desk-switch", Some("1"), &windows, None, &screens)
+                .switch("desk-switch", Some("1"), false, &windows, None, &screens)
+                .unwrap()
                 .unwrap()
                 .focus
                 .is_none()
@@ -554,10 +588,10 @@ mod tests {
         let mut desks = Desks::default();
         desks.observe(&windows, Some(2), &screens);
         desks
-            .switch("desk-switch", Some("3"), &windows, None, &screens)
+            .switch("desk-switch", Some("3"), false, &windows, None, &screens)
             .unwrap();
         desks
-            .switch("desk-switch", Some("7"), &windows, None, &screens)
+            .switch("desk-switch", Some("7"), false, &windows, None, &screens)
             .unwrap();
         assert!(desks.follow(&screens, &windows).is_empty());
         let remaining = &screens[..1];
@@ -651,7 +685,8 @@ mod tests {
         desks.observe(&windows, Some(2), &screens);
         desks.observe(&windows, Some(1), &screens);
         let sent = desks
-            .switch("desk-send", Some("7"), &windows, Some(1), &screens)
+            .switch("desk-send", Some("7"), false, &windows, Some(1), &screens)
+            .unwrap()
             .unwrap();
         assert_eq!(sent.focus, Some(2));
         assert_eq!(sent.moves.len(), 1);
@@ -667,7 +702,7 @@ mod tests {
         assert!(sent.raise.is_empty());
         assert!(
             desks
-                .switch("desk-send", Some("7"), &windows, Some(9), &screens)
+                .switch("desk-send", Some("7"), false, &windows, Some(9), &screens)
                 .is_err()
         );
     }
@@ -689,7 +724,8 @@ mod tests {
         // Sending A leaves B, the last focused window still on desk 1, with
         // focus, and raises Edge over the window sent.
         let sent = desks
-            .switch("desk-send", Some("2"), &windows, Some(2), &screens)
+            .switch("desk-send", Some("2"), false, &windows, Some(2), &screens)
+            .unwrap()
             .unwrap();
         assert_eq!(sent.focus, Some(3));
         assert_eq!(sent.raise, [1]);
@@ -698,10 +734,11 @@ mod tests {
         desks.observe(&windows, Some(1), &screens);
         desks.observe(&windows, Some(3), &screens);
         desks
-            .switch("desk-switch", Some("3"), &windows, Some(3), &screens)
+            .switch("desk-switch", Some("3"), false, &windows, Some(3), &screens)
             .unwrap();
         let back = desks
-            .switch("desk-switch", Some("1"), &windows, None, &screens)
+            .switch("desk-switch", Some("1"), false, &windows, None, &screens)
+            .unwrap()
             .unwrap();
         assert_eq!(back.raise, [1]);
         assert_eq!(back.focus, Some(3));
@@ -782,18 +819,33 @@ mod tests {
             ("desk-next", "Edit"),
             ("desk-back", "Chat"),
         ] {
-            let switched = desks.switch(command, None, &[], None, &screens()).unwrap();
+            let switched = desks
+                .switch(command, None, false, &[], None, &screens())
+                .unwrap()
+                .unwrap();
             assert_eq!(desks.current(), name);
             assert_eq!(switched.focus, None);
         }
         assert!(
             desks
-                .switch("desk-send-and-follow", Some("Chat"), &[], None, &screens())
+                .switch(
+                    "desk-send-and-follow",
+                    Some("Chat"),
+                    false,
+                    &[],
+                    None,
+                    &screens()
+                )
                 .is_err()
         );
         assert!(
             desks
-                .switch("desk-switch", Some("Absent"), &[], None, &screens())
+                .switch("desk-switch", Some("Absent"), false, &[], None, &screens())
+                .is_err()
+        );
+        assert!(
+            desks
+                .switch("desk-back", None, true, &[], None, &screens())
                 .is_err()
         );
         for invalid in [
@@ -803,5 +855,142 @@ mod tests {
         ] {
             assert!(Config::parse(Some(&invalid)).is_err());
         }
+    }
+
+    #[test]
+    fn no_wrap_stops_at_ordered_ends_without_touching_history_or_selection() {
+        let screens = screens();
+        let config = Config::parse(Some(&json!({
+            "named": [
+                {"name": "Zeta", "display": "ext"},
+                {"name": "Alpha", "display": "ext"},
+                {"name": "Notes", "display": "int"}
+            ],
+            "overlay": ""
+        })))
+        .unwrap();
+        let windows = [window(1, "Editor", 10), window(2, "Notes", 1020)];
+        let mut desks = Desks {
+            config,
+            ..Default::default()
+        };
+        desks.observe(&windows, Some(1), &screens);
+        // Step forward to Alpha, then back to Zeta so back history holds Alpha.
+        desks
+            .switch("desk-next", None, true, &windows, Some(1), &screens)
+            .unwrap()
+            .unwrap();
+        assert_eq!(desks.current(), "Alpha");
+        desks
+            .switch("desk-previous", None, true, &windows, Some(1), &screens)
+            .unwrap()
+            .unwrap();
+        assert_eq!(desks.current(), "Zeta");
+        assert_eq!(desks.previous, "Alpha");
+        let before = desks.snapshot(&screens);
+        // First boundary: no-op, preserving focus, back history and monitor selection.
+        assert!(
+            desks
+                .switch("desk-previous", None, true, &windows, Some(1), &screens)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(desks.current(), "Zeta");
+        assert_eq!(desks.previous, "Alpha");
+        assert_eq!(desks.snapshot(&screens), before);
+
+        // Step across to the last workspace (Notes on int) and hit the far end.
+        desks
+            .switch("desk-next", None, true, &windows, Some(1), &screens)
+            .unwrap()
+            .unwrap();
+        desks
+            .switch("desk-next", None, true, &windows, Some(1), &screens)
+            .unwrap()
+            .unwrap();
+        assert_eq!(desks.current(), "Notes");
+        assert_eq!(desks.previous, "Alpha");
+        assert_eq!(desks.view(&screens).selected["ext"], "Alpha");
+        assert_eq!(desks.view(&screens).selected["int"], "Notes");
+        let at_end = desks.snapshot(&screens);
+        assert!(
+            desks
+                .switch("desk-next", None, true, &windows, Some(2), &screens)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(desks.current(), "Notes");
+        assert_eq!(desks.previous, "Alpha");
+        assert_eq!(desks.view(&screens).selected["ext"], "Alpha");
+        assert_eq!(desks.view(&screens).selected["int"], "Notes");
+        assert_eq!(desks.snapshot(&screens), at_end);
+
+        // Default wrapping still wraps from Notes back to Zeta and vice versa.
+        desks
+            .switch("desk-next", None, false, &windows, Some(2), &screens)
+            .unwrap()
+            .unwrap();
+        assert_eq!(desks.current(), "Zeta");
+        assert_eq!(desks.previous, "Notes");
+        desks
+            .switch("desk-previous", None, false, &windows, Some(1), &screens)
+            .unwrap()
+            .unwrap();
+        assert_eq!(desks.current(), "Notes");
+        assert_eq!(desks.previous, "Zeta");
+    }
+
+    #[test]
+    fn no_wrap_handles_single_and_empty_workspaces() {
+        let screens = screens();
+        // Single workspace (with no windows): both ends are bounded no-ops.
+        let mut single = Desks {
+            config: Config::parse(Some(
+                &json!({"named": [{"name": "Solo", "display": "ext"}]}),
+            ))
+            .unwrap(),
+            ..Default::default()
+        };
+        assert!(
+            single
+                .switch("desk-previous", None, true, &[], None, &screens)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            single
+                .switch("desk-next", None, true, &[], None, &screens)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(single.current(), "Solo");
+        assert_eq!(single.previous, "");
+
+        // Empty workspace list: stepping never panics and returns a no-op.
+        let mut empty = Desks {
+            config: Config {
+                named: Vec::new(),
+                overlay: String::new(),
+                mode: super::super::desk_config::Mode::Focus,
+            },
+            ..Default::default()
+        };
+        empty.observe(&[window(1, "Editor", 10)], Some(1), &screens);
+        empty.reconcile_selection(&screens);
+        for (command, no_wrap) in [
+            ("desk-previous", true),
+            ("desk-next", true),
+            ("desk-previous", false),
+            ("desk-next", false),
+        ] {
+            assert!(
+                empty
+                    .switch(command, None, no_wrap, &[], None, &screens)
+                    .unwrap()
+                    .is_none(),
+                "{command} {no_wrap}"
+            );
+        }
+        assert_eq!(empty.current(), "");
     }
 }

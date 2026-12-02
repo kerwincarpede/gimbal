@@ -95,26 +95,70 @@ pub fn desk_needs_name(command: &str) -> bool {
     )
 }
 
-/// A desk command and the desk it names, as a shortcut spells it:
-/// `desk-switch 1` or `desk-next`.
+/// Whether a Workspace command steps through the configured order and accepts
+/// `--no-wrap`.
+pub fn desk_steps(command: &str) -> bool {
+    matches!(desk_verb(command), Some("desk-next" | "desk-previous"))
+}
+
+/// A Workspace command, the Workspace it names when it acts on one, and
+/// whether step navigation stops at the ends (`--no-wrap`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeskCommand {
     pub command: &'static str,
     pub desk: Option<String>,
+    pub no_wrap: bool,
 }
 
 impl DeskCommand {
-    /// Reads a command and, after a space, the desk name it needs. A
-    /// command given a name it does not take, or missing one, is not read.
+    /// Reads a command and its CLI arguments. Named commands take one
+    /// Workspace name; step commands accept an optional `--no-wrap`; other
+    /// commands take no arguments.
+    pub fn from_args(verb: &str, args: &[&str]) -> Option<Self> {
+        let command = desk_verb(verb)?;
+        if desk_needs_name(command) {
+            let [desk] = args else { return None };
+            return Some(Self {
+                command,
+                desk: Some((*desk).to_owned()),
+                no_wrap: false,
+            });
+        }
+        if desk_steps(command) {
+            return match args {
+                [] => Some(Self {
+                    command,
+                    desk: None,
+                    no_wrap: false,
+                }),
+                ["--no-wrap"] => Some(Self {
+                    command,
+                    desk: None,
+                    no_wrap: true,
+                }),
+                _ => None,
+            };
+        }
+        args.is_empty().then_some(Self {
+            command,
+            desk: None,
+            no_wrap: false,
+        })
+    }
+
+    /// Reads a command and, after a space, the Workspace name or flag it
+    /// takes. A command given an unsupported argument, or missing a Workspace
+    /// name, is not read.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
-        let (verb, desk) = match text.split_once(char::is_whitespace) {
-            Some((verb, desk)) => (verb, Some(desk.trim().to_owned())),
+        let (verb, rest) = match text.split_once(char::is_whitespace) {
+            Some((verb, rest)) => (verb, Some(rest.trim()).filter(|s| !s.is_empty())),
             None => (text, None),
         };
-        let command = desk_verb(verb)?;
-        let desk = desk.filter(|d| !d.is_empty());
-        (desk_needs_name(command) == desk.is_some()).then_some(Self { command, desk })
+        match rest {
+            Some(arg) => Self::from_args(verb, &[arg]),
+            None => Self::from_args(verb, &[]),
+        }
     }
 }
 
@@ -322,7 +366,8 @@ mod tests {
             parse("desk-switch 1"),
             Some(DeskCommand {
                 command: "desk-switch",
-                desk: Some("1".into())
+                desk: Some("1".into()),
+                no_wrap: false,
             })
         );
         assert_eq!(
@@ -331,13 +376,137 @@ mod tests {
         );
         assert_eq!(parse("desk-back").unwrap().desk, None);
         assert_eq!(parse("desk-switch\t1").unwrap().desk, Some("1".into()));
+        assert_eq!(
+            parse("desk-next --no-wrap"),
+            Some(DeskCommand {
+                command: "desk-next",
+                desk: None,
+                no_wrap: true,
+            })
+        );
+        assert_eq!(
+            parse(" desk-previous\t--no-wrap "),
+            Some(DeskCommand {
+                command: "desk-previous",
+                desk: None,
+                no_wrap: true,
+            })
+        );
+        assert_eq!(
+            DeskCommand::from_args("desk-next", &[]),
+            Some(DeskCommand {
+                command: "desk-next",
+                desk: None,
+                no_wrap: false,
+            })
+        );
+        assert_eq!(
+            DeskCommand::from_args("desk-previous", &["--no-wrap"]),
+            Some(DeskCommand {
+                command: "desk-previous",
+                desk: None,
+                no_wrap: true,
+            })
+        );
+        assert_eq!(
+            parse("workspace-next --no-wrap"),
+            Some(DeskCommand {
+                command: "desk-next",
+                desk: None,
+                no_wrap: true,
+            })
+        );
+        assert_eq!(
+            parse(" workspace-previous\t--no-wrap "),
+            Some(DeskCommand {
+                command: "desk-previous",
+                desk: None,
+                no_wrap: true,
+            })
+        );
+        assert_eq!(
+            DeskCommand::from_args("workspace-next", &[]),
+            Some(DeskCommand {
+                command: "desk-next",
+                desk: None,
+                no_wrap: false,
+            })
+        );
+        assert_eq!(
+            DeskCommand::from_args("workspace-previous", &["--no-wrap"]),
+            Some(DeskCommand {
+                command: "desk-previous",
+                desk: None,
+                no_wrap: true,
+            })
+        );
+        assert!(desk_steps("workspace-next"));
+        assert!(desk_steps("workspace-previous"));
+        assert!(!desk_steps("workspace-back"));
         for command in DESK_COMMANDS {
-            let name = desk_needs_name(command);
-            assert_eq!(parse(command).is_some(), !name, "{command}");
-            assert_eq!(parse(&format!("{command} 2")).is_some(), name, "{command}");
+            let workspace_spelling =
+                format!("workspace-{}", command.strip_prefix("desk-").unwrap());
+            for spelling in [command, workspace_spelling.as_str()] {
+                let name = desk_needs_name(spelling);
+                let steps = desk_steps(spelling);
+                assert_eq!(parse(spelling).is_some(), !name, "{spelling}");
+                assert_eq!(
+                    parse(&format!("{spelling} 2")).is_some(),
+                    name,
+                    "{spelling}"
+                );
+                assert_eq!(
+                    parse(&format!("{spelling} --no-wrap")).is_some(),
+                    name || steps,
+                    "{spelling}"
+                );
+                assert_eq!(
+                    DeskCommand::from_args(spelling, &["--no-wrap"]).is_some(),
+                    name || steps,
+                    "{spelling}"
+                );
+                if let Some(parsed) = parse(&format!("{spelling} --no-wrap")) {
+                    assert_eq!(parsed.command, command, "{spelling}");
+                    assert_eq!(parsed.no_wrap, steps, "{spelling}");
+                }
+            }
         }
-        assert_eq!(parse("desk-switch "), None);
-        assert_eq!(parse("desk-jump 1"), None);
+        for bad in [
+            "desk-switch ",
+            "workspace-switch ",
+            "desk-jump 1",
+            "workspace-jump 1",
+            "desk-next --wrap",
+            "workspace-next --wrap",
+            "desk-previous --wrap",
+            "workspace-previous --wrap",
+            "desk-next --NO-WRAP",
+            "workspace-next --NO-WRAP",
+            "desk-next --no-wrap --no-wrap",
+            "workspace-next --no-wrap --no-wrap",
+            "desk-previous --no-wrap 1",
+            "workspace-previous --no-wrap 1",
+            "desk-back --no-wrap",
+            "workspace-back --no-wrap",
+        ] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
+        assert_eq!(
+            DeskCommand::from_args("workspace-next", &["--no-wrap", "--no-wrap"]),
+            None
+        );
+        assert_eq!(
+            DeskCommand::from_args("workspace-switch", &["1", "--no-wrap"]),
+            None
+        );
+        assert_eq!(
+            DeskCommand::from_args("desk-next", &["--no-wrap", "--no-wrap"]),
+            None
+        );
+        assert_eq!(
+            DeskCommand::from_args("desk-switch", &["1", "--no-wrap"]),
+            None
+        );
         assert_eq!(Action::parse("desk-switch 1"), None);
     }
 

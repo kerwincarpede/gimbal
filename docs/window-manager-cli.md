@@ -19,7 +19,7 @@ Put the PATH line in your shell profile if needed. The link follows app upgrades
 | `nimble resume` | Tiles again, putting every window back into its tile. |
 | `nimble restore` | Returns each tiled window to where it was before Nimble first tiled it, then releases ownership. |
 | `nimble workspace-switch NAME` | Focuses the last eligible window on a named Workspace. Empty Workspaces can be selected. |
-| `nimble workspace-next`, `nimble workspace-previous` | Steps through the configured order and wraps at either end. |
+| `nimble workspace-next [--no-wrap]`, `nimble workspace-previous [--no-wrap]` | Steps through the configured order. Wraps at either end by default; add `--no-wrap` to stop at the first or last Workspace as a no-op without changing focus, back history, monitor selection or hooks. |
 | `nimble workspace-back` | Returns to the previous focused Workspace. Repeat to alternate between two Workspaces. |
 | `nimble workspace-send NAME` | Sends the focused window to a Workspace and stays on the current Workspace, focusing its last-focused remaining window. |
 | `nimble workspace-send-and-follow NAME` | Sends the focused window to a Workspace and follows it. |
@@ -215,12 +215,12 @@ A direct shortcut can also run a Workspace command or a shell command. Write a W
 "Alt+Shift+1" = "workspace-send 1"
 "Alt+Shift+2" = "workspace-send-and-follow 2"
 "Alt+Tab" = "workspace-back"
-"Alt+Comma" = "workspace-previous"
-"Alt+Period" = "workspace-next"
+"Alt+Comma" = "workspace-previous --no-wrap"
+"Alt+Period" = "workspace-next --no-wrap"
 "Alt+Enter" = { run = "open -a Terminal" }
 ```
 
-Every Workspace command in [Persistent Workspaces on macOS](#persistent-workspaces-on-macos) works this way, and in `[shortcuts.service]` too. `workspace-switch`, `workspace-send`, `workspace-send-and-follow` and `workspace-move-all-then-switch` need a Workspace name; the others take none. A Workspace key reports a failure, such as an unknown Workspace, in `shortcutError`.
+Every Workspace command in [Persistent Workspaces on macOS](#persistent-workspaces-on-macos) works this way, and in `[shortcuts.service]` too. `workspace-switch`, `workspace-send`, `workspace-send-and-follow` and `workspace-move-all-then-switch` need a Workspace name; `workspace-previous` and `workspace-next` accept an optional `--no-wrap`; `workspace-back` takes no arguments. Using `--no-wrap` on direct comma and period bindings stops at the first or last Workspace, while omitting it (for example in a Leader Cuts or Leader Key shell command) keeps wrapping around. A Workspace key reports a failure, such as an unknown Workspace, in `shortcutError`.
 
 `{ run = "..." }` runs a shell command once each time you press the key, as a leader key's `run` does: with `sh -c` and with Homebrew's and other package managers' folders added to `PATH`. Your other keys keep working while it runs. If the command's shell is still running after 60 seconds, Nimble stops it and the processes in its process group, so use a command that returns quickly: `open -a Alacritty` rather than `alacritty`. Nimble writes a failure to its own standard error. Command keys work only in `[shortcuts.direct]`.
 
@@ -233,6 +233,7 @@ Every shortcut value is also a CLI command. In a Leader Key shell action, use th
 | Focus or move left, down, up or right | `focus left`, `move down` (each accepts all four directions) |
 | Join with the neighbouring window | `join left`, `join down`, `join up`, `join right` |
 | Previous or next window in depth-first order, wrapping at either end | `previous`, `next` |
+| Previous or next Workspace in configured order, wrapping at either end (add `--no-wrap` to stop at the ends) | `workspace-previous`, `workspace-next` |
 | Shrink or grow the focused tile by 50 points along its split | `resize shrink`, `resize grow` |
 | Balance sizes or flatten the Workspace's groups | `balance`, `flatten` |
 | Switch the focused group between tiles and accordion | `toggle-layout` |
@@ -285,7 +286,7 @@ Nimble yields placement while AeroSpace runs, so quit AeroSpace and remove it fr
 | `alt-1 = 'workspace 1'` | `"Alt+1" = "workspace-switch 1"` under `[shortcuts.direct]` |
 | `alt-shift-1 = 'move-node-to-workspace 1'` | `"Alt+Shift+1" = "workspace-send 1"`, or `"workspace-send-and-follow 1"` to follow the window |
 | `alt-tab = 'workspace-back-and-forth'` | `"Alt+Tab" = "workspace-back"` |
-| `workspace prev`, `workspace next` | `"workspace-previous"`, `"workspace-next"` |
+| `workspace prev`, `workspace next` | `"workspace-previous"`, `"workspace-next"` (add `--no-wrap` to stop at the first or last Workspace) |
 | `alt-h = 'focus left'`, `alt-shift-h = 'move left'` | `"Alt+H" = "focus left"`, `"Alt+Shift+H" = "move left"` |
 | `exec-and-forget open -a Terminal` | `"Alt+Enter" = { run = "open -a Terminal" }`. A command whose shell still runs after 60 seconds is stopped, so open apps with `open -a` rather than running their binary. |
 | `[workspace-to-monitor-force-assignment]` | `display` on each `[[workspaces.named]]`; part of a display name works, as AeroSpace's patterns do |
