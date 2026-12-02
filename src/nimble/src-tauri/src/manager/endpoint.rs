@@ -354,6 +354,8 @@ mod tests {
         let status = response(&mut request(manager.clone(), 1, "snapshot"));
         let mut subscription = request(manager.clone(), 1, "subscribe");
         assert_eq!(response(&mut subscription), status);
+        assert_eq!(status.get("focusedWindowAppName"), Some(&Value::Null));
+        assert_eq!(status.get("focusedWindowBundleId"), Some(&Value::Null));
         for (canonical, legacy) in [
             ("workspaces", "desks"),
             ("workspaceMode", "deskMode"),

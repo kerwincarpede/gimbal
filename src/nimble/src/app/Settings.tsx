@@ -394,7 +394,7 @@ function Configuration() {
     runtime({ kind: "load" }).then((snapshot) => {
       setFolder(snapshot.folder);
       setRevision(snapshot.revision);
-      setMessage(snapshot.recoveredFrom);
+      setMessage(snapshot.benchError ?? snapshot.recoveredFrom);
     }),
   ]), [listFiles]);
   useEffect(() => {
@@ -477,7 +477,7 @@ function Configuration() {
         <div className="set-row">
           <div>
             <b>Import and export</b>
-            <p>Export saves every file in one zip. Importing a zip or a folder replaces your whole configuration, including its commands, and runs nothing.</p>
+            <p>Export saves your configuration in one zip. If both Bench filenames exist, the zip leaves out both. Importing a zip or folder replaces your configuration, including its commands, and runs nothing.</p>
           </div>
           <div className="row">
             <button type="button" className="btn sm" disabled={locked || !revision} onClick={() => revision && runtime({ kind: "import", basedOn: revision }).then((next) => replaced(next, "Configuration imported")).catch(fail)}>

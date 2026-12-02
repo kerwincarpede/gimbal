@@ -83,6 +83,7 @@ interface Options {
   snapshot?: Partial<WorkspaceSnapshot>;
   /** Refuses every save with this message, as for a broken workspaces.toml. */
   refuse?: string;
+  benchFile?: "benches" | "workspaces";
 }
 
 /** A stateful backend: saves become the next load, each with a new revision. */
@@ -136,6 +137,13 @@ function backend(options: Options = {}) {
     },
     runtime_request: ({ request }) => {
       if (request.kind === "pickFolder") return "/Users/me/Projects";
+      if (request.kind === "files") {
+        const name = `${options.benchFile ?? "benches"}.toml`;
+        return [{ name, path: `/config/${name}`, exists: config.profiles.length > 0, linked: false, canRename: false }];
+      }
+      if (request.kind === "readFile") return { text: "version = 1\n", revision: "f1" };
+      if (request.kind === "checkFile") return [];
+      if (request.kind === "saveFile") return { saved: true, errors: [] };
       throw new Error(`Unexpected ${request.kind}`);
     },
   });
@@ -298,6 +306,27 @@ describe("WorkspacePage", () => {
     expect(row("Client work")).toHaveTextContent("Needs fixing");
     expect(within(inspector()).getByRole("alert")).toHaveTextContent("Client work could not be read.");
     expect(screen.getByRole("button", { name: "Launch Client work" })).toBeDisabled();
+  });
+
+  it.each([
+    { file: "benches", profiles: [clientWork] },
+    { file: "workspaces", profiles: [clientWork] },
+    { file: "benches", profiles: [] },
+  ] as const)("edits the listed Bench file ($file)", async ({ file, profiles }) => {
+    const calls = backend({ benchFile: file, profiles: [...profiles] });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit as code" }));
+    const editor = await screen.findByRole("dialog", { name: `${file}.toml` });
+    const save = within(editor).getByRole("button", { name: "Save" });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(calls).toContainEqual(expect.objectContaining({
+      payload: { request: { kind: "readFile", file } },
+    }));
+    expect(calls).toContainEqual(expect.objectContaining({
+      payload: { request: { kind: "saveFile", file, text: "version = 1\n", basedOn: "f1" } },
+    }));
   });
 
   it("keeps Edit as code open when a save is refused because workspaces.toml is broken", async () => {

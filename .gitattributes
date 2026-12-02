@@ -1,3 +1,6 @@
 # Keep the shell scripts CI runs on Linux and macOS at LF line endings, even
 # in a Windows checkout with core.autocrlf.
 *.sh text eol=lf
+
+# The v1 TOML fixtures must match the bytes archived in v1.zip.
+src/nimble/src-tauri/tests/fixtures/**/*.toml text eol=lf

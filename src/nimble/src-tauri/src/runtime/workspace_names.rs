@@ -28,17 +28,23 @@ pub(super) fn read_aliases(name: &str, root: &mut Table) -> Result<(), ConfigErr
     })
 }
 
-/// Keep the spelling of a field already present on disk. Newly written
-/// fields use the public name unless the file itself uses the old vocabulary.
+/// Keep existing spellings and default unmarked files to the legacy format.
 pub(super) fn file_spelling(name: &str, root: &mut Table, before: Option<&Table>) {
-    let legacy_tiling = before.is_some_and(|old| old.contains_key("desks"));
+    let legacy_file = match name {
+        LEGACY_BENCHES => true,
+        "tiling" => before.is_some_and(legacy_tiling),
+        "computers" => before.is_some_and(legacy_computers),
+        _ => false,
+    };
+    let keep_desks = before.map_or(legacy_file, |old| {
+        old.contains_key("desks") || (!old.contains_key("workspaces") && legacy_file)
+    });
     if name == "tiling"
-        && !legacy_tiling
+        && !keep_desks
         && let Some(value) = root.remove("desks")
     {
         root.insert("workspaces".into(), value);
     }
-    let legacy_file = name == LEGACY_BENCHES || legacy_tiling;
     let _: Result<(), std::convert::Infallible> =
         visit(name, root, before, |table, old, (canonical, legacy)| {
             let keep_legacy = old.map_or(legacy_file, |old| {
@@ -49,6 +55,39 @@ pub(super) fn file_spelling(name: &str, root: &mut Table, before: Option<&Table>
             }
             Ok(())
         });
+}
+
+fn legacy_tiling(before: &Table) -> bool {
+    let hooks = table(Some(before), "hooks");
+    let shortcuts = table(Some(before), "shortcuts");
+    let uses = |prefix| {
+        ["direct", "service"]
+            .into_iter()
+            .filter_map(|kind| table(shortcuts, kind))
+            .flat_map(|keys| keys.values())
+            .filter_map(Value::as_str)
+            .filter_map(|binding| binding.split_whitespace().next())
+            .any(|verb| {
+                verb.starts_with(prefix) && crate::tiling::actions::desk_verb(verb).is_some()
+            })
+    };
+    let legacy = before.contains_key("desks")
+        || hooks.is_some_and(|hooks| hooks.contains_key(HOOK.1))
+        || uses("desk-");
+    let canonical = before.contains_key("workspaces")
+        || hooks.is_some_and(|hooks| hooks.contains_key(HOOK.0))
+        || uses("workspace-");
+    legacy || !canonical
+}
+
+fn legacy_computers(before: &Table) -> bool {
+    let uses = |name: &str| {
+        before
+            .values()
+            .filter_map(Value::as_table)
+            .any(|entry| entry.contains_key(name))
+    };
+    uses(DISPLAYS.1) || !uses(DISPLAYS.0)
 }
 
 fn table<'a>(parent: Option<&'a Table>, key: &str) -> Option<&'a Table> {

@@ -174,6 +174,9 @@ pub(super) fn check_namespace(value: &serde_json::Value) -> Result<(), String> {
 
 pub(super) fn load(store: &ConfigStore) -> Result<WorkspaceSnapshot, String> {
     let snapshot = store.load().map_err(|error| error.to_string())?;
+    if let Some(error) = snapshot.bench_error {
+        return Err(error);
+    }
     let config = snapshot
         .document
         .namespaces

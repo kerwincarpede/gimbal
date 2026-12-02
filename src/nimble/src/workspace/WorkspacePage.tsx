@@ -18,6 +18,7 @@ import { settledCount } from "./run";
 import { useActivation } from "./useActivation";
 import { useWorkspaces, workspacesSettled } from "./useWorkspaces";
 import CodeEditor from "../runtime/CodeEditor";
+import { runtime } from "../runtime/api";
 import FileText from "../app/FileText";
 import "./workspace.css";
 
@@ -31,7 +32,8 @@ interface Props {
 export default function WorkspacePage({ onShowLeader, initialStart = null }: Props) {
   const { platform, wayland } = useHost();
   const { snapshot, profiles, error, save, change, reload } = useWorkspaces();
-  const [asCode, setAsCode] = useState(false);
+  const [asCode, setAsCode] = useState<string | null>(null);
+  const [codeError, setCodeError] = useState<string | null>(null);
   const { config } = useLeaders();
   const toast = useToast();
   const activation = useActivation();
@@ -99,12 +101,12 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
     };
   };
 
-  if (!snapshot) {
+  if (!snapshot || error) {
     return (
       <div className="loading" role="status">
         {error ? (
           <>
-            <p>{error}</p>
+            <p><FileText text={error} /></p>
             <button type="button" className="btn" onClick={() => void reload()}>Try again</button>
           </>
         ) : "Loading benches…"}
@@ -128,6 +130,26 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
     />
   );
 
+  const openCode = async () => {
+    setCodeError(null);
+    try {
+      const files = await runtime({ kind: "files" });
+      const benches = files.filter(({ name }) => name === "benches.toml" || name === "workspaces.toml");
+      if (benches.length !== 1) {
+        setCodeError("Move one of benches.toml or workspaces.toml out of the configuration folder.");
+        return;
+      }
+      setAsCode(benches[0].name.replace(/\.toml$/, ""));
+    } catch (reason) {
+      setCodeError(String(reason));
+    }
+  };
+  const editAsCode = (
+    <button type="button" className="btn sm" disabled={!workspacesSettled(save)} title={!workspacesSettled(save) ? "Wait for your changes to save first" : undefined} onClick={() => void openCode()}>Edit as code</button>
+  );
+  const codeDialog = asCode && <CodeEditor file={asCode} onClose={() => setAsCode(null)} />;
+  const codeNotice = codeError && <p className="msg bad" role="alert"><FileText text={codeError} /></p>;
+
   if (!profiles.length) {
     return (
       <>
@@ -145,9 +167,12 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
           <div className="row">
             <button type="button" className="btn signal" onClick={() => setCreating("capture")}><Icon name="capture" />From what's open now</button>
             <button type="button" className="btn" onClick={() => setCreating("blank")}><Icon name="blank" />Start blank</button>
+            {editAsCode}
           </div>
+          {codeNotice}
         </div>
         {dialog}
+        {codeDialog}
       </>
     );
   }
@@ -158,11 +183,12 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
         <div className="lp-head">
           <h1>Benches</h1>
           <div className="row">
-            <button type="button" className="btn sm" disabled={!workspacesSettled(save)} title={!workspacesSettled(save) ? "Wait for your changes to save first" : undefined} onClick={() => setAsCode(true)}>Edit as code</button>
+            {editAsCode}
             <button type="button" className="btn signal sm" onClick={() => setCreating("start")}><Icon name="plus" />New</button>
           </div>
         </div>
-        {asCode && <CodeEditor file="workspaces" onClose={() => setAsCode(false)} />}
+        {codeDialog}
+        {codeNotice}
         <p className="lp-sub">{plural(profiles.length, "bench", "benches")}</p>
         {attention.length > 0 && (
           <button type="button" className="health-sum" onClick={() => setSelected(attention[0].id)}>

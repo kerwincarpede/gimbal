@@ -272,7 +272,7 @@ Hooks run only while Nimble manages windows, paused or not. While a bench launch
 
 ## Upgrading an existing configuration
 
-Existing `desk-*` commands still work in scripts, CLI requests and shortcut bindings. Nimble also accepts `[desks]` in `tiling.toml`, `deskChanged` in `[hooks]` and `deskDisplays` in `computers.toml`. Use one spelling for each setting. Ordinary saves and exports keep the spellings already in use.
+Existing `desk-*` commands still work in scripts, CLI requests and shortcut bindings. Nimble also accepts `[desks]` in `tiling.toml`, `deskChanged` in `[hooks]` and `deskDisplays` in `computers.toml`. Use one spelling for each setting. Ordinary saves and exports keep the spellings already in use. If an existing file has neither spelling, Nimble adds the legacy key so older versions can still read it. New files use the current key.
 
 An existing `workspaces.toml` contains Bench recipes. See [Benches](workspaces.md#bench-configuration) for the filename and target-field aliases.
 

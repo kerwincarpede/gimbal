@@ -67,6 +67,7 @@ export interface ConfigSnapshot {
   revision: string;
   document: ConfigDocument;
   recoveredFrom: string | null;
+  benchError?: string;
 }
 
 /** Mirrors `ConfigFileInfo` in src-tauri/src/runtime/mod.rs. */
