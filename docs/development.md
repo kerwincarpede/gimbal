@@ -152,7 +152,7 @@ On Windows, Tauri embeds the Common Controls 6 manifest only in the app, so the 
 
 Checks measures coverage while it runs the tests. `npm run test:coverage` fails below 90% of lines or 83% of branches. `cargo llvm-cov` (pinned in `ci.yml`) prints a line summary in the job log and fails below 59% of lines (1 point below the coverage measured when the floor was set, and never above 68%; raise it as Rust code gains tests). The HTML and lcov reports for both are uploaded as one `coverage` artifact, even when a test or a floor fails.
 
-On Linux, [`.github/scripts/install_linux_deps.py`](../.github/scripts/install_linux_deps.py) installs the Tauri build dependencies with bounded downloads, falling back to a second Ubuntu mirror when the first is slow or broken.
+On Linux, [`.github/scripts/install_linux_deps.py`](../.github/scripts/install_linux_deps.py) installs the Tauri build dependencies with bounded downloads, falling back to a second Ubuntu mirror when the first is slow or broken. It skips translated package descriptions so an out-of-sync translation index cannot block the build.
 
 ### Packaging
 

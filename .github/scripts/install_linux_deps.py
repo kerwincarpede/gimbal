@@ -30,7 +30,9 @@ def install(packages, source=Path("/etc/apt/sources.list.d/ubuntu.sources")):
     for mirror in ("archive.ubuntu.com", "azure.archive.ubuntu.com"):
         source.write_text(sources(original, mirror, platform.machine()))
         try:
-            subprocess.run([*APT, "update", "--error-on=any"], check=True, timeout=120)
+            # CI only needs package indexes, not translated package descriptions.
+            subprocess.run([*APT, "-o", "Acquire::Languages=none", "update", "--error-on=any"],
+                           check=True, timeout=120)
             # Bound only downloads: interrupting dpkg can leave packages half installed.
             subprocess.run([*APT, "install", "-y", "--no-install-recommends", "--download-only", *packages],
                            check=True, timeout=180)

@@ -31,6 +31,9 @@ class Downloads(unittest.TestCase):
             deps.install(["libwebkit2gtk-4.1-dev"], source)
             self.assertIn("azure.archive.ubuntu.com", source.read_text())
         self.assertEqual(len(run.call_args_list), 5)
+        for update in (run.call_args_list[0], run.call_args_list[2]):
+            self.assertIn("Acquire::Languages=none", update.args[0])
+            self.assertIn("--error-on=any", update.args[0])
         self.assertIn("--download-only", run.call_args_list[1].args[0])
         self.assertIn("--no-download", run.call_args_list[-1].args[0])
         self.assertNotIn("timeout", run.call_args_list[-1].kwargs)
