@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Grip, Icon, type IconName } from "../app/icons";
 import { useHost } from "../app/platform";
 import { AppPicker } from "../runtime/TargetFields";
-import { addressProblem, type AppId } from "../runtime/types";
+import type { AppId } from "../runtime/types";
+import { actionUrlProblem } from "./actionUrl";
 import type {
   ActionResult,
   ActionTrigger,
@@ -95,7 +96,7 @@ function ActionAdder({ kind, benches, disabled, onAdd, onClose }: {
       onAdd({ bench: value });
       return;
     }
-    const issue = addressProblem(url);
+    const issue = actionUrlProblem(url);
     if (issue) {
       setProblem(issue);
       return;
@@ -422,9 +423,13 @@ export default function WorkspaceActions({ row, status, benches, disabled, edit 
   disabled: boolean;
   edit: (edit: WorkspaceEdit) => void;
 }) {
+  const { platform } = useHost();
+  const runs = platform === "macos";
   const results = status.actionResults?.[row.name];
+  const locked = disabled || !runs;
   return (
     <>
+      {!runs && <p className="ws-muted ws-act-note">Workspace actions run on macOS.</p>}
       <ActionSection
         heading={`When you switch to ${row.name}`}
         workspace={row.name}
@@ -432,7 +437,7 @@ export default function WorkspaceActions({ row, status, benches, disabled, edit 
         actions={row.enter}
         results={results?.enter ?? []}
         benches={benches}
-        disabled={disabled}
+        disabled={locked}
         edit={edit}
       />
       <ActionSection
@@ -442,12 +447,14 @@ export default function WorkspaceActions({ row, status, benches, disabled, edit 
         actions={row.leave}
         results={results?.leave ?? []}
         benches={benches}
-        disabled={disabled}
+        disabled={locked}
         edit={edit}
       />
-      <p className="ws-muted ws-act-note">
-        Actions run top to bottom after focus settles for 300 ms, leave before enter. None run while paused or off, and a Bench switched here never triggers Workspace actions again.
-      </p>
+      {runs && (
+        <p className="ws-muted ws-act-note">
+          Actions run top to bottom after focus settles for 300 ms, leave before enter. None run while paused or off, and switches made while they run, including by a Bench they start, run no more actions.
+        </p>
+      )}
     </>
   );
 }

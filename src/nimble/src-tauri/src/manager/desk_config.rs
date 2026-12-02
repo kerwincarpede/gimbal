@@ -29,23 +29,42 @@ impl ActionTrigger {
     }
 }
 
-/// One action a Workspace runs when you switch to it or leave it.
+/// Checks a URL action uses an allowed scheme (`http`, `https`, or `mailto`).
+pub(crate) fn valid_workspace_url(url: &str) -> bool {
+    let url = url.trim();
+    if !crate::runtime::action::valid_url(url) {
+        return false;
+    }
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return false;
+    };
+    if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+        rest.strip_prefix("//")
+            .is_some_and(|after| !after.is_empty() && !after.starts_with('/'))
+    } else if scheme.eq_ignore_ascii_case("mailto") {
+        !rest.is_empty()
+    } else {
+        false
+    }
+}
+
+/// One action a Workspace runs when you switch to it or leave it on macOS.
 ///
 /// Mirrors `WorkspaceAction` in `src/live-workspaces/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
 pub(crate) enum WorkspaceAction {
-    /// Run a shell command with `sh -c` (or `cmd /C` on Windows).
+    /// Run a shell command with `sh -c`.
     Command { command: String },
     /// Warm-switch to a saved Bench by name.
     Bench { bench: String },
-    /// Open an app by bundle ID, app name, desktop entry ID or executable.
+    /// Open an app by macOS bundle ID or name.
     App {
         app: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
     },
-    /// Open a URL with the system handler.
+    /// Open an `http:`, `https:` or `mailto:` URL with the system handler.
     Url { url: String },
 }
 
@@ -83,8 +102,8 @@ impl WorkspaceAction {
                 Err("Choose a Bench to switch to.".into())
             }
             Self::App { app, .. } if app.trim().is_empty() => Err("Choose an app to open.".into()),
-            Self::Url { url } if !crate::runtime::action::valid_url(url.trim()) => {
-                Err("Enter a full URL, such as https://example.com.".into())
+            Self::Url { url } if !valid_workspace_url(url) => {
+                Err("Enter an http://, https:// or mailto: URL.".into())
             }
             _ => Ok(()),
         }
@@ -319,7 +338,9 @@ mod tests {
                     {"bench": "Inbox zero"},
                     {"command": "echo hi"},
                     {"app": "com.spotify.client", "label": "Spotify"},
-                    {"url": "https://mail.example.com"}
+                    {"url": "https://mail.example.com"},
+                    {"url": "http://localhost:8080/inbox"},
+                    {"url": "mailto:team@example.com"}
                 ],
                 "leave": [
                     {"command": "echo bye"}
@@ -327,7 +348,7 @@ mod tests {
             }]
         })))
         .unwrap();
-        assert_eq!(config.named[0].enter.len(), 4);
+        assert_eq!(config.named[0].enter.len(), 6);
         assert_eq!(config.named[0].leave.len(), 1);
         assert_eq!(
             config.named[0].enter[0],
@@ -341,6 +362,10 @@ mod tests {
             json!({"bench": ""}),
             json!({"app": ""}),
             json!({"url": "mail.example.com"}),
+            json!({"url": "file:///etc/passwd"}),
+            json!({"url": "smb://server/share"}),
+            json!({"url": "javascript:alert(1)"}),
+            json!({"url": "https://"}),
             json!({"command": "echo hi", "url": "https://example.com"}),
             json!({"unknown": "x"}),
         ] {

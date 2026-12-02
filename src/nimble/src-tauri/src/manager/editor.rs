@@ -1556,15 +1556,18 @@ display = \"built-in\"
         )
         .unwrap();
 
+        // Every byte outside Mail's actions is kept.
+        let url = "\n[[workspaces.named.enter]]\nurl = \"https://mail.example.com\"\n";
+        let enter = "\n[[workspaces.named.enter]]\nbench = \"Inbox zero\"\n\
+            \n[[workspaces.named.enter]]\ncommand = \"echo enter Mail\"\n\
+            \n[[workspaces.named.enter]]\napp = \"com.spotify.client\"\nlabel = \"Spotify\"\n";
+        let leave = "\n[[workspaces.named.leave]]\ncommand = \"echo leave\"\n";
+        let mail = "name = \"Mail\"\ndisplay = \"HISENSE\"\n";
         let after_actions = fs::read_to_string(store.file("tiling")).unwrap();
-        assert!(
-            after_actions
-                .contains("# Unrelated top comment\ninner = { horizontal = 8, vertical = 12 }")
+        assert_eq!(
+            after_actions,
+            initial.replace(mail, &format!("{mail}{url}{enter}{leave}"))
         );
-        assert!(after_actions.contains(
-            "# Keep hooks byte-for-byte\nworkspaceChanged = 'echo \"$NIMBLE_FOCUSED_WORKSPACE\"'"
-        ));
-        assert!(after_actions.contains("# Code workspace\n[[workspaces.named]]\nname = \"Code\""));
         let parsed = Config::parse(store.peek_namespace("desks").unwrap().as_ref()).unwrap();
         assert_eq!(parsed.named[0].enter.len(), 4);
         assert_eq!(
@@ -1596,6 +1599,14 @@ display = \"built-in\"
             },
         )
         .unwrap();
+        // Only the name and the key that switches to it change.
+        let renamed_toml = fs::read_to_string(store.file("tiling")).unwrap();
+        assert_eq!(
+            renamed_toml,
+            after_actions
+                .replace("name = \"Mail\"", "name = \"Inbox\"")
+                .replace("'workspace-switch Mail'", "\"workspace-switch Inbox\"")
+        );
         let renamed = Config::parse(store.peek_namespace("desks").unwrap().as_ref()).unwrap();
         assert_eq!(renamed.named[0].name, "Inbox");
         assert_eq!(renamed.named[0].enter, parsed.named[0].enter);
@@ -1622,9 +1633,10 @@ display = \"built-in\"
             },
         )
         .unwrap();
-        let trimmed_toml = fs::read_to_string(store.file("tiling")).unwrap();
-        assert!(!trimmed_toml.contains("leave"));
-        assert!(trimmed_toml.contains("# Keep hooks byte-for-byte"));
+        assert_eq!(
+            fs::read_to_string(store.file("tiling")).unwrap(),
+            renamed_toml.replacen(url, "", 1).replacen(leave, "", 1)
+        );
 
         // Remove Inbox -> Code drops Inbox's actions completely in the same revision-checked save.
         apply(
@@ -1636,11 +1648,16 @@ display = \"built-in\"
             },
         )
         .unwrap();
-        let after_remove = fs::read_to_string(store.file("tiling")).unwrap();
-        assert!(!after_remove.contains("Inbox zero"));
-        assert!(!after_remove.contains("com.spotify.client"));
-        assert!(after_remove.contains("# Unrelated top comment"));
-        assert!(after_remove.contains("# Keep hooks byte-for-byte"));
+        // Inbox goes with its actions, comment and key; nothing else changes.
+        assert_eq!(
+            fs::read_to_string(store.file("tiling")).unwrap(),
+            initial
+                .replace("\"Alt+1\" = 'workspace-switch Mail'\n", "")
+                .replace(
+                    &format!("# Mail workspace\n[[workspaces.named]]\n{mail}"),
+                    ""
+                )
+        );
         let final_cfg = Config::parse(store.peek_namespace("desks").unwrap().as_ref()).unwrap();
         assert_eq!(final_cfg.named.len(), 1);
         assert_eq!(final_cfg.named[0].name, "Code");

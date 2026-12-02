@@ -712,11 +712,16 @@ pub(crate) fn check_apps(apps: &[AppId]) -> Vec<bool> {
     apps::check(apps)
 }
 
-/// Warm-switches to a saved bench by name on behalf of a Workspace action,
-/// waiting until the switch settles so the caller's re-entry guard stays held
-/// across any landing Workspace switch and the row receives the run's outcome.
+/// Warm-switches to a saved bench by name on behalf of a Workspace action.
+/// `on_finish` is owned by the switch's `Hooks::finished` callback so the
+/// caller's re-entry suppression stays active even if the 60-second wait times
+/// out before the switch actually completes.
 #[cfg(unix)]
-pub(crate) fn switch_from_workspace_action(app: &AppHandle, name: &str) -> Result<(), String> {
+pub(crate) fn switch_from_workspace_action(
+    app: &AppHandle,
+    name: &str,
+    on_finish: Box<dyn FnOnce() + Send>,
+) -> Result<(), String> {
     let store = app.state::<RuntimeState>().store();
     let snapshot = profiles::load(&store)?;
     let folder = snapshot.folder.clone();
@@ -727,6 +732,7 @@ pub(crate) fn switch_from_workspace_action(app: &AppHandle, name: &str) -> Resul
         started: Box::new(|| {}),
         finished: Box::new(move |shortfall| {
             let _ = done_tx.send(shortfall);
+            on_finish();
         }),
     };
     begin_switch(app.clone(), profile, folder, hooks)?;
@@ -736,7 +742,9 @@ pub(crate) fn switch_from_workspace_action(app: &AppHandle, name: &str) -> Resul
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
             Err("The Bench switch did not finish within 60 seconds.".into())
         }
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Ok(()),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err("The Bench switch stopped before finishing.".into())
+        }
     }
 }
 

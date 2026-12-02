@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { HostContext } from "../app/platform";
 import { mockCommands } from "../test/mockCommands";
 import WorkspacesPage from "./WorkspacesPage";
 import type { NamedWorkspace, WorkspaceEdit, WorkspaceSnapshot } from "./api";
@@ -345,7 +346,10 @@ describe("Workspaces", () => {
     const urlInput = within(enterSec).getByRole("textbox", { name: "URL" });
     fireEvent.change(urlInput, { target: { value: "not-a-url" } });
     fireEvent.click(within(enterSec).getByRole("button", { name: "Add" }));
-    expect(within(enterSec).getByRole("alert")).toBeVisible();
+    expect(within(enterSec).getByRole("alert")).toHaveTextContent("Enter an http://, https:// or mailto: URL.");
+    fireEvent.change(urlInput, { target: { value: "file:///Users/me/notes.txt" } });
+    fireEvent.click(within(enterSec).getByRole("button", { name: "Add" }));
+    expect(within(enterSec).getByRole("alert")).toHaveTextContent("Enter an http://, https:// or mailto: URL.");
     fireEvent.change(urlInput, { target: { value: "https://mail.example.com" } });
     fireEvent.click(within(enterSec).getByRole("button", { name: "Add" }));
     await waitFor(() => expect(edits).toHaveBeenCalledWith({
@@ -379,5 +383,23 @@ describe("Workspaces", () => {
     await waitFor(() => expect(edits).toHaveBeenCalledWith({
       kind: "addAction", name: "Mail", trigger: "leave", action: { command: "echo bye" },
     }));
+  });
+
+  it("shows actions without letting you change them on Windows and Linux", async () => {
+    const mail: NamedWorkspace = { ...second, enter: [{ command: "echo hi" }] };
+    backend([mail]);
+    render(
+      <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+        <WorkspacesPage />
+      </HostContext.Provider>,
+    );
+    const enterSec = await screen.findByRole("region", { name: "When you switch to Mail" });
+    const leaveSec = screen.getByRole("region", { name: "When you leave Mail" });
+    expect(screen.getByText("Workspace actions run on macOS.")).toBeVisible();
+    expect(within(enterSec).getByText("echo hi")).toBeVisible();
+    expect(within(enterSec).getByRole("button", { name: "Add action" })).toBeDisabled();
+    expect(within(enterSec).getByRole("button", { name: "Remove Run a command" })).toBeDisabled();
+    expect(within(leaveSec).getByRole("button", { name: "Add action" })).toBeDisabled();
+    expect(screen.queryByText(/after focus settles/)).toBeNull();
   });
 });

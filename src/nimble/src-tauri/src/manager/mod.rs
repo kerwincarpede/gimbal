@@ -260,17 +260,29 @@ impl Manager {
         }
     }
 
+    /// Starts the Workspace action runner. `run_action_bench` switches to a
+    /// Bench and calls its `FnOnce` once that switch has really finished, even
+    /// after it stops waiting, so the switch it causes runs no actions.
     fn init_action_runner(
         self: &std::sync::Arc<Self>,
-        run_action_bench: impl Fn(&str) -> Result<(), String> + Send + Sync + 'static,
+        run_action_bench: impl Fn(&str, ActionBenchDone) -> Result<(), String> + Send + Sync + 'static,
+    ) {
+        self.init_action_runner_with(run_action_bench, actions::ActionExecutors::system);
+    }
+
+    fn init_action_runner_with(
+        self: &std::sync::Arc<Self>,
+        run_action_bench: impl Fn(&str, ActionBenchDone) -> Result<(), String> + Send + Sync + 'static,
+        executors: impl FnOnce(
+            actions::TargetRunner,
+            actions::ResultCallback,
+            actions::ResultCallback,
+        ) -> actions::ActionExecutors,
     ) {
         let weak = std::sync::Arc::downgrade(self);
         let bench = std::sync::Arc::new(move |name: &str| {
-            let Some(manager) = weak.upgrade() else {
-                return Err("Window management stopped.".into());
-            };
-            let _guard = ActionBenchGuard::enter(&manager);
-            run_action_bench(name)
+            let guard = ActionBenchGuard::enter(&weak);
+            run_action_bench(name, Box::new(move || drop(guard)))
         });
         let weak_notify = std::sync::Arc::downgrade(self);
         let on_result = std::sync::Arc::new(move || {
@@ -278,10 +290,17 @@ impl Manager {
                 manager.update(|_| true);
             }
         });
-        let executors = actions::ActionExecutors::system(bench, on_result);
+        let weak_idle = std::sync::Arc::downgrade(self);
+        let on_idle = std::sync::Arc::new(move || {
+            if let Some(manager) = weak_idle.upgrade() {
+                let mut state = manager.state.lock().unwrap();
+                let (current, active) = (state.desks.focus().0.to_owned(), state.tiling());
+                state.actions.end_batch(&current, active);
+            }
+        });
         let _ = self.action_runner.set(actions::ActionRunner::new(
             self.action_results.clone(),
-            executors,
+            executors(bench, on_result, on_idle),
         ));
     }
 
@@ -289,23 +308,26 @@ impl Manager {
         self.state.lock().unwrap().actions.settle_at()
     }
 
+    /// Hands a settled switch's actions to the runner, or stops them once
+    /// management is no longer tiling.
     fn poll_actions(&self, now: std::time::Instant) {
-        let (active, batch) = {
-            let mut state = self.state.lock().unwrap();
-            let active = state.tiling();
-            let batch = state
-                .actions
-                .take_ready(now, active)
-                .and_then(|(from, to)| {
-                    actions::ActionBatch::build(&state.desks.config.named, from, to)
-                });
-            (active, batch)
+        let Some(runner) = self.action_runner.get() else {
+            return;
         };
-        if let Some(runner) = self.action_runner.get() {
-            if !active {
-                runner.clear_queued();
-            } else if let Some(batch) = batch {
-                runner.enqueue(batch);
+        let mut state = self.state.lock().unwrap();
+        let active = state.tiling();
+        if !active {
+            state.actions.deactivate();
+            drop(state);
+            runner.clear_queued();
+            return;
+        }
+        if let Some((from, to)) = state.actions.take_ready(now, active) {
+            let batch = actions::ActionBatch::build(&state.desks.config.named, from, to);
+            // Held with the state lock, so the worker can't end the batch
+            // before the tracker hears it started.
+            if runner.enqueue(batch) {
+                state.actions.begin_batch();
             }
         }
     }
@@ -831,21 +853,12 @@ impl Manager {
         Self::sample_window_app(&mut state, &mut tiler);
         let current_desk = state.desks.focus().0.to_owned();
         let tiling = state.tiling();
-        if bench && state.actions.in_action_bench() {
-            if tiling {
-                state.actions.rebase(Some(&current_desk));
-            } else {
-                state.actions.deactivate();
-            }
-        } else {
-            state.actions.observe(
-                &current_desk,
-                tiling,
-                !bench,
-                std::time::Instant::now(),
-                self.action_debounce,
-            );
-        }
+        state.actions.observe(
+            &current_desk,
+            tiling,
+            std::time::Instant::now(),
+            self.action_debounce,
+        );
         state.revision += 1;
         self.changed.notify_all();
         // Run the hooks for the new desk now, not at the next tick. A bench
@@ -1164,7 +1177,6 @@ impl Manager {
         state.actions.observe(
             &current_desk,
             tiling,
-            false,
             std::time::Instant::now(),
             action_debounce,
         );
@@ -1207,15 +1219,22 @@ impl Manager {
     }
 }
 
+/// Called once a Bench switch started by a Workspace action has finished.
+#[cfg(unix)]
+type ActionBenchDone = Box<dyn FnOnce() + Send>;
+
+/// Keeps Workspace actions quiet while a Bench switch an action started runs.
 #[cfg(unix)]
 struct ActionBenchGuard {
-    manager: std::sync::Arc<Manager>,
+    manager: std::sync::Weak<Manager>,
 }
 
 #[cfg(unix)]
 impl ActionBenchGuard {
-    fn enter(manager: &std::sync::Arc<Manager>) -> Self {
-        manager.state.lock().unwrap().actions.begin_action_bench();
+    fn enter(manager: &std::sync::Weak<Manager>) -> Self {
+        if let Some(manager) = manager.upgrade() {
+            manager.state.lock().unwrap().actions.begin_action_bench();
+        }
         Self {
             manager: manager.clone(),
         }
@@ -1225,12 +1244,11 @@ impl ActionBenchGuard {
 #[cfg(unix)]
 impl Drop for ActionBenchGuard {
     fn drop(&mut self) {
-        self.manager
-            .state
-            .lock()
-            .unwrap()
-            .actions
-            .end_action_bench();
+        if let Some(manager) = self.manager.upgrade() {
+            let mut state = manager.state.lock().unwrap();
+            let (current, active) = (state.desks.focus().0.to_owned(), state.tiling());
+            state.actions.end_action_bench(&current, active);
+        }
     }
 }
 
@@ -1340,8 +1358,8 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             MANAGER.get_or_init(|| std::sync::Arc::new(manager)).clone()
         };
         let action_bench_app = app.clone();
-        manager.init_action_runner(move |name: &str| {
-            crate::workspace::switch_from_workspace_action(&action_bench_app, name)
+        manager.init_action_runner(move |name: &str, done| {
+            crate::workspace::switch_from_workspace_action(&action_bench_app, name, done)
         });
         let (tx, rx) = std::sync::mpsc::channel();
         if manager.events.set(tx.clone()).is_err() {
@@ -4335,49 +4353,211 @@ mod tests {
     }
 
     #[test]
+    fn saving_a_rename_or_removal_carries_or_drops_workspace_actions_in_memory() {
+        use super::desk_config::{ActionTrigger, WorkspaceAction};
+        let setup = EditorSetup::new(
+            "version = 1\n[workspaces]\nnamed = [\
+             { name = 'Code', display = 'HISENSE', enter = [{ command = 'echo in' }], \
+             leave = [{ url = 'https://example.com' }] }, \
+             { name = 'Chat', display = 'HISENSE' }]\n",
+            two_windows(),
+        );
+        setup
+            .manager
+            .tile(&mut Default::default(), || Ok(Default::default()));
+        let actions = |name: &str| {
+            let state = setup.manager.state.lock().unwrap();
+            let desk = state.desks.config.named.iter().find(|d| d.name == name)?;
+            Some((desk.enter.clone(), desk.leave.clone()))
+        };
+        let (enter, leave) = actions("Code").unwrap();
+        assert_eq!(
+            enter,
+            [WorkspaceAction::Command {
+                command: "echo in".into()
+            }]
+        );
+        setup.manager.action_results.record(
+            "Code",
+            ActionTrigger::Enter,
+            0,
+            enter[0].clone(),
+            actions::ActionResult {
+                ok: true,
+                message: "Ran · exit 0".into(),
+                at_ms: 1,
+            },
+        );
+        let results = || {
+            let state = setup.manager.state.lock().unwrap();
+            setup
+                .manager
+                .action_results
+                .snapshot_for(&state.desks.config.named)
+        };
+
+        setup
+            .edit(editor::Edit::Rename {
+                name: "Code".into(),
+                target: "Review".into(),
+            })
+            .unwrap();
+        assert_eq!(actions("Review"), Some((enter.clone(), leave.clone())));
+        assert_eq!(actions("Code"), None);
+        assert_eq!(results()["Review"]["enter"][0]["ok"], true);
+        assert!(results().get("Code").is_none());
+        // The renamed Workspace stays the settled one, so nothing runs.
+        setup
+            .manager
+            .tile(&mut Default::default(), || Ok(Default::default()));
+        assert!(setup.manager.action_settle_at().is_none());
+
+        setup
+            .edit(editor::Edit::Remove {
+                name: "Review".into(),
+                target: Some("Chat".into()),
+            })
+            .unwrap();
+        assert_eq!(setup.names(), ["Chat"]);
+        assert_eq!(actions("Chat"), Some((Vec::new(), Vec::new())));
+        assert_eq!(results(), json!({}));
+        assert!(!setup.tiling().contains("echo in"));
+        assert!(!setup.tiling().contains("example.com"));
+        setup
+            .manager
+            .tile(&mut Default::default(), || Ok(Default::default()));
+        assert!(setup.manager.action_settle_at().is_none());
+    }
+
+    /// A desktop with one window on each of `two_displays`.
+    struct ActionDesktop {
+        focused: Arc<Mutex<crate::tiling::WindowId>>,
+    }
+
+    impl crate::tiling::Desktop for ActionDesktop {
+        fn windows(&mut self) -> Result<Vec<crate::tiling::Observed>, String> {
+            Ok([(1, 10), (2, 1020)]
+                .into_iter()
+                .map(|(id, x)| crate::tiling::Observed {
+                    id,
+                    bundle_id: Some("test.app".into()),
+                    app_name: "App".into(),
+                    frame: crate::tiling::Rect {
+                        x,
+                        y: 20,
+                        width: 100,
+                        height: 100,
+                    },
+                })
+                .collect())
+        }
+        fn focused(&self) -> Result<crate::tiling::WindowId, String> {
+            Ok(*self.focused.lock().unwrap())
+        }
+        fn focus(&self, id: crate::tiling::WindowId) -> Result<(), String> {
+            *self.focused.lock().unwrap() = id;
+            Ok(())
+        }
+        fn raise(&self, _: crate::tiling::WindowId) -> Result<(), String> {
+            Ok(())
+        }
+        fn apply(&mut self, _: &[crate::tiling::Move]) {}
+    }
+
+    /// A tiling manager with `named` Workspaces and a 300 ms action debounce.
+    fn action_manager(named: Value) -> Arc<Manager> {
+        let config = desks::Config::parse(Some(&named)).unwrap();
+        let mut manager = Manager::with_config(
+            || Observation {
+                displays: two_displays(),
+                focused: Some("test.app".into()),
+                ..observation()
+            },
+            move || Ok(config.clone()),
+            Box::new(ActionDesktop {
+                focused: Arc::new(Mutex::new(1)),
+            }),
+        );
+        manager.action_debounce = std::time::Duration::from_millis(300);
+        let manager = Arc::new(manager);
+        manager.management(true).unwrap();
+        manager.tile(&mut Default::default(), || Ok(Default::default()));
+        manager
+    }
+
+    fn wait_for_actions(manager: &Manager) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !manager.action_runner.get().unwrap().is_idle() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// Switches to `name` as a person would and lets the switch settle.
+    fn settle_switch(manager: &Manager, name: &str) {
+        manager
+            .desk_command("desk-switch", Some(name), false)
+            .unwrap();
+        let settle = manager.action_settle_at().unwrap();
+        manager.poll_actions(settle);
+    }
+
+    /// Executors that log each action on a channel instead of running it.
+    /// A command runs `script` through `command`, which can block or switch.
+    fn logged_executors(
+        log: std::sync::mpsc::Sender<String>,
+        command: impl Fn(&str) + Send + Sync + 'static,
+    ) -> impl FnOnce(
+        actions::TargetRunner,
+        actions::ResultCallback,
+        actions::ResultCallback,
+    ) -> actions::ActionExecutors {
+        move |bench, on_result, on_idle| {
+            let log = Arc::new(Mutex::new(log));
+            let (app_log, url_log, cmd_log) = (log.clone(), log.clone(), log);
+            actions::ActionExecutors {
+                command: Arc::new(move |spec| {
+                    let crate::runtime::action::CommandMode::Shell { script } = &spec.mode else {
+                        unreachable!();
+                    };
+                    cmd_log
+                        .lock()
+                        .unwrap()
+                        .send(format!("cmd:{script}"))
+                        .unwrap();
+                    command(script);
+                    Ok(crate::runtime::executor::RunOutcome::Exited {
+                        code: Some(0),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        truncated: false,
+                    })
+                }),
+                bench,
+                open_app: Arc::new(move |app, _| {
+                    app_log.lock().unwrap().send(format!("app:{app}")).unwrap();
+                    Ok(())
+                }),
+                open_url: Arc::new(move |url| {
+                    url_log.lock().unwrap().send(format!("url:{url}")).unwrap();
+                    Ok(())
+                }),
+                on_result,
+                on_idle,
+            }
+        }
+    }
+
+    #[test]
     fn workspace_actions_debounce_order_pause_failing_command_and_bench_no_reentry() {
-        use crate::tiling::{Desktop, Move, Observed, Rect, WindowId};
         use std::sync::mpsc;
         use std::time::{Duration, Instant};
-
-        struct SimpleDesktop {
-            focused: Arc<Mutex<WindowId>>,
-        }
-        impl Desktop for SimpleDesktop {
-            fn windows(&mut self) -> Result<Vec<Observed>, String> {
-                Ok([(1, 10), (2, 1020)]
-                    .into_iter()
-                    .map(|(id, x)| Observed {
-                        id,
-                        bundle_id: Some("test.app".into()),
-                        app_name: "App".into(),
-                        frame: Rect {
-                            x,
-                            y: 20,
-                            width: 100,
-                            height: 100,
-                        },
-                    })
-                    .collect())
-            }
-            fn focused(&self) -> Result<WindowId, String> {
-                Ok(*self.focused.lock().unwrap())
-            }
-            fn focus(&self, id: WindowId) -> Result<(), String> {
-                *self.focused.lock().unwrap() = id;
-                Ok(())
-            }
-            fn raise(&self, _: WindowId) -> Result<(), String> {
-                Ok(())
-            }
-            fn apply(&mut self, _: &[Move]) {}
-        }
 
         let tmp = tempfile::tempdir().unwrap();
         let log_file = tmp.path().join("order.log");
         let log_path = log_file.display().to_string();
 
-        let desks_config = desks::Config::parse(Some(&json!({
+        let named = json!({
             "named": [
                 {
                     "name": "Code",
@@ -4409,47 +4589,25 @@ mod tests {
                 }
             ],
             "overlay": ""
-        })))
-        .unwrap();
-
-        let focused = Arc::new(Mutex::new(1));
-        let mut mgr = Manager::with_config(
-            || Observation {
-                displays: two_displays(),
-                focused: Some("test.app".into()),
-                ..observation()
-            },
-            move || Ok(desks_config.clone()),
-            Box::new(SimpleDesktop {
-                focused: focused.clone(),
-            }),
-        );
-        mgr.action_debounce = Duration::from_millis(300);
-        let manager = Arc::new(mgr);
+        });
+        let manager = action_manager(named);
 
         // Bench runner that simulates a Bench whose landingWorkspace switches to Notes!
         let (bench_tx, bench_rx) = mpsc::channel::<String>();
         let bench_tx = Mutex::new(bench_tx);
         let bench_mgr = Arc::downgrade(&manager);
-        manager.init_action_runner(move |name: &str| {
+        manager.init_action_runner(move |name: &str, done| {
             bench_tx.lock().unwrap().send(name.to_owned()).unwrap();
             let manager = bench_mgr.upgrade().unwrap();
             // Simulates `select_bench_desk("Notes")` called by Bench switch.
             manager.desk_action("desk-switch", Some("Notes"), true, |_| Ok(None))?;
+            done();
             Ok(())
         });
+        let wait_idle = |manager: &Arc<Manager>| wait_for_actions(manager);
 
-        let wait_idle = |manager: &Arc<Manager>| {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while !manager.action_runner.get().unwrap().is_idle() {
-                assert!(Instant::now() < deadline);
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        };
+        // The first tick set the baseline ("Code") and runs NO actions.
 
-        // Enable management: first tick sets baseline ("Code") and runs NO actions.
-        manager.management(true).unwrap();
-        manager.tile(&mut Default::default(), || Ok(Default::default()));
         assert!(manager.action_settle_at().is_none());
         manager.poll_actions(Instant::now() + Duration::from_secs(1));
         wait_idle(&manager);
@@ -4546,5 +4704,157 @@ mod tests {
             std::fs::read_to_string(&log_file).unwrap(),
             "leave:Notes\nenter:Code\n"
         );
+    }
+
+    #[test]
+    fn pausing_during_a_slow_action_stops_the_rest_of_the_batch() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let manager = action_manager(json!({
+            "named": [
+                {"name": "Code", "display": "ext"},
+                {"name": "Mail", "display": "ext", "enter": [
+                    {"command": "slow"},
+                    {"app": "com.spotify.client"},
+                    {"url": "https://mail.example.com"},
+                    {"bench": "Inbox zero"},
+                ]},
+            ],
+            "overlay": "",
+        }));
+        let (log_tx, log) = mpsc::channel();
+        let (release_tx, release) = mpsc::channel::<()>();
+        let release = Mutex::new(release);
+        let bench_log = Mutex::new(log_tx.clone());
+        manager.init_action_runner_with(
+            move |name: &str, done| {
+                bench_log
+                    .lock()
+                    .unwrap()
+                    .send(format!("bench:{name}"))
+                    .unwrap();
+                done();
+                Ok(())
+            },
+            logged_executors(log_tx, move |script| {
+                if script == "slow" {
+                    release.lock().unwrap().recv().unwrap();
+                }
+            }),
+        );
+
+        settle_switch(&manager, "Mail");
+        assert_eq!(
+            log.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "cmd:slow"
+        );
+        manager.pause(true);
+        release_tx.send(()).unwrap();
+        wait_for_actions(&manager);
+        assert_eq!(log.try_iter().collect::<Vec<_>>(), Vec::<String>::new());
+        let results = {
+            let state = manager.state.lock().unwrap();
+            manager
+                .action_results
+                .snapshot_for(&state.desks.config.named)
+        };
+        assert_eq!(results["Mail"]["enter"][0]["ok"], true);
+        assert_eq!(results["Mail"]["enter"][1], Value::Null);
+        assert_eq!(results["Mail"]["enter"][2], Value::Null);
+        assert_eq!(results["Mail"]["enter"][3], Value::Null);
+
+        // Turning management off works the same way.
+        manager.pause(false);
+        manager.tile(&mut Default::default(), || Ok(Default::default()));
+        settle_switch(&manager, "Code");
+        settle_switch(&manager, "Mail");
+        assert_eq!(
+            log.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "cmd:slow"
+        );
+        manager.management(false).unwrap();
+        release_tx.send(()).unwrap();
+        wait_for_actions(&manager);
+        assert!(log.try_recv().is_err());
+    }
+
+    #[test]
+    fn actions_ignore_switches_they_cause_until_a_timed_out_bench_finishes() {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        let manager = action_manager(json!({
+            "named": [
+                {"name": "Start", "display": "ext"},
+                {"name": "Code", "display": "ext", "enter": [{"command": "switch Mail"}]},
+                {"name": "Mail", "display": "ext", "enter": [{"command": "enter Mail"}]},
+                {"name": "Inbox", "display": "ext", "enter": [{"bench": "Inbox zero"}]},
+                {"name": "Notes", "display": "int", "enter": [{"command": "enter Notes"}]},
+            ],
+            "overlay": "",
+        }));
+        let (log_tx, log) = mpsc::channel();
+        let pending_done = Arc::new(Mutex::new(None));
+        let bench_done = pending_done.clone();
+        let bench_manager = Arc::downgrade(&manager);
+        let switch_manager = Arc::downgrade(&manager);
+        manager.init_action_runner_with(
+            move |_: &str, done| {
+                // The Bench lands on Notes, then outlives the 60-second wait.
+                let manager = bench_manager.upgrade().unwrap();
+                manager.desk_action("desk-switch", Some("Notes"), true, |_| Ok(None))?;
+                *bench_done.lock().unwrap() = Some(done);
+                Err("The Bench switch did not finish within 60 seconds.".into())
+            },
+            // `nimble workspace-switch Mail` run by a command action.
+            logged_executors(log_tx, move |script| {
+                if let Some(target) = script.strip_prefix("switch ") {
+                    let manager = switch_manager.upgrade().unwrap();
+                    manager
+                        .desk_command("desk-switch", Some(target), false)
+                        .unwrap();
+                }
+            }),
+        );
+        let quiet_poll = |manager: &Manager| {
+            manager.tile(&mut Default::default(), || Ok(Default::default()));
+            assert!(manager.action_settle_at().is_none());
+            manager.poll_actions(Instant::now() + Duration::from_secs(1));
+            wait_for_actions(manager);
+        };
+
+        // Code's command switches to Mail; Mail's actions don't run.
+        settle_switch(&manager, "Code");
+        wait_for_actions(&manager);
+        quiet_poll(&manager);
+        assert_eq!(manager.hook_focus().focused().unwrap().desk, "Mail");
+        assert_eq!(log.try_iter().collect::<Vec<_>>(), ["cmd:switch Mail"]);
+
+        // A Bench action that lands on Notes and times out keeps actions quiet
+        // until the switch really finishes.
+        settle_switch(&manager, "Inbox");
+        wait_for_actions(&manager);
+        quiet_poll(&manager);
+        manager
+            .desk_command("desk-switch", Some("Mail"), false)
+            .unwrap();
+        quiet_poll(&manager);
+        assert!(log.try_recv().is_err());
+        let results = {
+            let state = manager.state.lock().unwrap();
+            manager
+                .action_results
+                .snapshot_for(&state.desks.config.named)
+        };
+        assert_eq!(results["Inbox"]["enter"][0]["ok"], false);
+        (pending_done.lock().unwrap().take().unwrap())();
+        quiet_poll(&manager);
+        assert!(log.try_recv().is_err());
+
+        // Afterwards, a switch you make runs its actions again.
+        settle_switch(&manager, "Notes");
+        wait_for_actions(&manager);
+        assert_eq!(log.try_iter().collect::<Vec<_>>(), ["cmd:enter Notes"]);
     }
 }

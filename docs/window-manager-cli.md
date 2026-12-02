@@ -280,7 +280,7 @@ Hooks run only while Nimble manages windows, paused or not. While a bench launch
 
 ### Workspace actions
 
-Each Workspace can also run ordered `enter` and `leave` actions in `~/.config/nimble/tiling.toml`, or from **When you switch to** and **When you leave** in the **Workspaces** inspector:
+On macOS, each Workspace can also run ordered `enter` and `leave` actions, set in `~/.config/nimble/tiling.toml`, or from **When you switch to** and **When you leave** in the **Workspaces** inspector:
 
 ```toml
 [[workspaces.named]]
@@ -306,12 +306,16 @@ command = 'shortcuts run "Focus: Off"'
 
 | Field | Action |
 | --- | --- |
-| `command` | Runs a shell command with `sh -c` (`cmd /C` on Windows), one at a time, with a 60-second limit and process-group stop. Receives `NIMBLE_WORKSPACE`, `NIMBLE_WORKSPACE_EVENT` (`enter` or `leave`), `NIMBLE_FOCUSED_WORKSPACE` and `NIMBLE_PREVIOUS_WORKSPACE`. |
+| `command` | Runs a shell command with `sh -c`, one at a time, with a 60-second limit and process-group stop. Receives `NIMBLE_WORKSPACE`, `NIMBLE_WORKSPACE_EVENT` (`enter` or `leave`), `NIMBLE_FOCUSED_WORKSPACE` and `NIMBLE_PREVIOUS_WORKSPACE`. |
 | `bench` | Warmly switches to a saved Bench by name, opening missing apps and leaving open windows in place. |
-| `app` | Opens an app by bundle ID or name on macOS, desktop entry ID on Linux, or executable/AUMID on Windows. Optional `label` sets its display name in the app. |
-| `url` | Hands a full URL (including app deeplinks) to the system handler. |
+| `app` | Opens an app by bundle ID or name. Optional `label` sets the name **Workspaces** shows. |
+| `url` | Hands an `http://`, `https://` or `mailto:` URL to the system handler. Other schemes, such as `file:` or `smb:`, are refused. |
 
-Workspace actions run only for a switch you made, once focus settles on the new Workspace for 300 ms, so a quick run of switches runs only the left Workspace's `leave` actions followed by the final Workspace's `enter` actions. Unlike hooks, Workspace actions do not run while management is paused or off, and turning management on does not fire them. A Bench switched by a Workspace action never triggers Workspace actions again for the switch it causes. Actions run top to bottom; one failing action is reported on its row in **Workspaces** and does not stop the rest. Renaming a Workspace carries its actions with it, and removing a Workspace drops them in the same revision-checked save. Every action is one you configured and chose to run by switching; Nimble makes no network request on its own.
+Workspace actions run only for a switch you made, once focus settles on the new Workspace for 300 ms, so a quick run of switches runs only the left Workspace's `leave` actions followed by the final Workspace's `enter` actions. Unlike hooks, Workspace actions do not run while management is paused or off, and turning management on does not fire them.
+
+Switches made while actions run never run more actions: not one a command makes with `nimble workspace-switch`, not focus an app moves to another display's Workspace, and not the landing Workspace of a Bench an action switched to, even if that Bench takes longer than the action's 60-second wait. Nimble then carries on from the Workspace in focus. Pausing, turning management off or quitting stops the remaining actions; one already running finishes within its limit.
+
+Actions run top to bottom; one failing action is reported on its row in **Workspaces** and does not stop the rest. Renaming a Workspace carries its actions with it, and removing a Workspace drops them in the same revision-checked save. On Windows and Linux, Workspace actions are kept in `tiling.toml` and shown in **Workspaces**, but they don't run. Every action is one you configured and chose to run by switching; Nimble makes no network request on its own.
 
 ## Upgrading an existing configuration
 
