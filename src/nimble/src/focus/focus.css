@@ -118,13 +118,14 @@ html.highlight-window #root {
   inset: 0;
 }
 
-/* Focus */
+/* Focus: on one screen. The preview on the left; presets, the controls
+   and when it shows are tabs on the right, so only one set shows at once. */
 .focus-page {
   display: grid;
-  gap: 22px;
+  gap: 14px;
   max-width: 980px;
   margin: 0 auto;
-  padding: 22px 24px 40px;
+  padding: 16px 24px 20px;
 }
 
 .focus-head {
@@ -136,24 +137,39 @@ html.highlight-window #root {
 
 .focus-head h1 {
   margin: 0;
+  font-size: 24px;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
 }
 
-.focus-section {
+.focus-head .sub {
+  margin-top: 2px;
+}
+
+.focus-body {
   display: grid;
-  gap: 12px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 20px;
+  align-items: start;
 }
 
-.focus-section h2 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+.focus-stage,
+.focus-panel {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.focus-tab {
+  display: grid;
+  gap: 10px;
+  align-content: start;
 }
 
 .focus-presets {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+  gap: 8px;
 }
 
 .focus-preset {
@@ -184,7 +200,7 @@ html.highlight-window #root {
   width: 100%;
   height: 100%;
   align-content: start;
-  padding: 10px;
+  padding: 6px 6px 8px;
   border: 0;
   border-radius: inherit;
   background: none;
@@ -200,31 +216,27 @@ html.highlight-window #root {
 
 .focus-preset .name {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 2px 6px;
   min-width: 0;
-  margin-top: 2px;
+  padding: 0 2px;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
 .focus-preset .badge {
   height: 16px;
-  padding: 0 5px;
+  padding: 0 4px;
   font-size: 9px;
-}
-
-.focus-preset .hint {
-  color: var(--ink-3);
-  font-size: 12px;
-  line-height: 1.35;
+  letter-spacing: 0.04em;
 }
 
 /* The chosen preset's tick, over its preview's corner. */
 .focus-preset-check {
   position: absolute;
-  top: 14px;
-  right: 14px;
+  top: 10px;
+  right: 10px;
   width: 16px;
   height: 16px;
   padding: 2px;
@@ -236,8 +248,8 @@ html.highlight-window #root {
 
 .focus-preset-delete {
   position: absolute;
-  right: 6px;
-  bottom: 6px;
+  right: 4px;
+  bottom: 4px;
   display: grid;
   place-items: center;
   width: 24px;
@@ -274,11 +286,13 @@ html.highlight-window #root {
 }
 
 .focus-thumb {
-  height: 70px;
+  height: 66px;
 }
 
+/* The preview's windows scale to its size. */
 .focus-preview {
-  height: 260px;
+  aspect-ratio: 446 / 260;
+  max-height: 260px;
 }
 
 .focus-window {
@@ -292,33 +306,29 @@ html.highlight-window #root {
   opacity: 0.85;
 }
 
-.focus-body {
-  display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-  gap: 20px;
-  align-items: start;
-}
-
-/* The preview stays in view while the controls scroll past. */
-.focus-stage {
-  position: sticky;
-  top: 16px;
-  display: grid;
-  gap: 10px;
-}
-
 .focus-now {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
   min-height: 28px;
+}
+
+.focus-now p {
+  display: grid;
+  gap: 1px;
+  margin: 0;
   color: var(--ink-2);
 }
 
 .focus-now b {
   color: var(--ink);
   font-weight: 600;
+}
+
+.focus-now .hint {
+  color: var(--ink-3);
+  font-size: 12.5px;
 }
 
 .focus-save {
@@ -337,27 +347,99 @@ html.highlight-window #root {
   flex-basis: 100%;
 }
 
-.focus-controls {
-  display: grid;
-  gap: 16px;
+/* Under the presets: where to go to change one. */
+.focus-next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px 0;
 }
 
-.focus-group {
-  display: grid;
-  gap: 6px;
+.focus-next p {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  line-height: 1.4;
 }
 
-.focus-group .eyebrow {
-  margin: 0 2px;
-  font-weight: 500;
+.focus-next .i {
+  width: 14px;
+  height: 14px;
+  margin-right: -2px;
+}
+
+/* Customise: Shape, Colour and Effects, one open at a time. */
+.focus-section + .focus-section {
+  border-top: 1px solid var(--line);
+}
+
+.focus-section h3 {
+  margin: 0;
+  font: inherit;
+}
+
+.focus-section h3 button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px 0 14px;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  color: var(--ink);
+  font-weight: 600;
+  text-align: left;
+}
+
+.focus-section h3 button:hover {
+  background: var(--sunk);
+}
+
+.focus-section h3 .summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-weight: 400;
+  font-size: 12.5px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.focus-section h3 .i {
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+  color: var(--ink-3);
+  transform: rotate(90deg);
+  transition: transform var(--d2) var(--ease);
+}
+
+.focus-section[data-open] h3 .i {
+  transform: rotate(-90deg);
+}
+
+.focus-section[data-open] h3 button {
+  border-radius: 13px 13px 0 0;
+}
+
+.focus-section [role="region"] > .focus-row,
+.focus-section [role="region"] > .focus-note {
+  border-top: 1px solid var(--line);
 }
 
 .focus-row {
   display: grid;
-  grid-template-columns: 7.5rem minmax(0, 1fr);
+  grid-template-columns: 6.5rem minmax(0, 1fr);
   align-items: center;
-  gap: 4px 14px;
-  padding: 12px 16px;
+  gap: 2px 12px;
+  min-height: 40px;
+  padding: 3px 6px 3px 14px;
+  box-sizing: border-box;
 }
 
 .focus-row + .focus-row {
@@ -370,7 +452,7 @@ html.highlight-window #root {
 
 .focus-row > p {
   grid-column: 2;
-  margin: 0;
+  margin: 0 0 4px;
   color: var(--ink-3);
   font-size: 12px;
   line-height: 1.4;
@@ -382,29 +464,76 @@ html.highlight-window #root {
   min-width: 0;
 }
 
+/* When it shows: each switch beside its name and what it does. */
+.focus-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 14px;
+}
+
+.focus-toggle + .focus-toggle {
+  border-top: 1px solid var(--line);
+}
+
+.focus-toggle b {
+  font-weight: 600;
+}
+
+.focus-toggle p {
+  margin: 1px 0 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 /* A setting whose control needs the whole row, under its name. */
-.focus-row.focus-wide {
-  grid-template-columns: minmax(0, 1fr);
+.focus-toggle.focus-wide {
+  display: block;
 }
 
-.focus-row.focus-wide > p {
-  grid-column: 1;
-}
-
-.focus-row.focus-wide textarea {
+.focus-toggle.focus-wide textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
   height: auto;
-  padding: 8px 10px;
+  min-height: 56px;
+  padding: 6px 10px;
   margin-top: 6px;
   resize: vertical;
 }
 
-@media (max-width: 820px) {
+.focus-note {
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+/* A narrow window: the preview above the tabs. */
+@media (max-width: 760px) {
   .focus-body {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* The preview and what it shows side by side, to leave the tabs room. */
   .focus-stage {
-    position: static;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    align-items: start;
+  }
+
+  .focus-preview {
+    aspect-ratio: auto;
+    height: 140px;
+  }
+
+  .focus-now {
+    flex-direction: column;
+  }
+
+  .focus-save {
+    grid-column: 2;
   }
 }
 
@@ -432,7 +561,7 @@ html.highlight-window #root {
 
 .focus-range {
   flex: 1;
-  max-width: 260px;
+  max-width: 240px;
 }
 
 .focus-round {
@@ -460,7 +589,8 @@ html.highlight-window #root {
 
 @media (prefers-reduced-motion: reduce) {
   .focus-preset,
-  .focus-preset-delete {
+  .focus-preset-delete,
+  .focus-section h3 .i {
     transition: none;
   }
 }

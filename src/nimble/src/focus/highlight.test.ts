@@ -4,12 +4,16 @@ import {
   PRESETS,
   applyLook,
   applyPreset,
+  colorName,
+  controlsFor,
   currentChoice,
   customLook,
   deletePreset,
   hexOf,
   lookOf,
+  lookSummary,
   markColor,
+  previewRects,
   normalise,
   parseIgnore,
   presetNameProblem,
@@ -145,5 +149,31 @@ describe("highlight settings", () => {
     expect(waylandSnippet("niri", DEFAULT_HIGHLIGHT)).toContain("#4b62e3ff");
     expect(waylandSnippet("other", s)).toBeNull();
     expect(waylandSnippet(null, s)).toBeNull();
+  });
+
+  it("scales the preview's windows to its size", () => {
+    expect(previewRects(446, 260)).toEqual({ focused: { x: 70, y: 58, width: 270, height: 160 }, other: { x: 236, y: 26, width: 210, height: 130 } });
+    expect(previewRects(223, 130).focused).toEqual({ x: 35, y: 29, width: 135, height: 80 });
+  });
+
+  it("shows only the controls that change what the look draws", () => {
+    expect(controlsFor(DEFAULT_HIGHLIGHT)).toEqual({ mark: true, blend: true, dimming: false });
+    expect(controlsFor({ ...DEFAULT_HIGHLIGHT, mark: "tag" }).blend).toBe(true);
+    expect(controlsFor({ ...DEFAULT_HIGHLIGHT, mark: "aura" }).blend).toBe(false);
+    expect(controlsFor({ ...DEFAULT_HIGHLIGHT, mark: "corners" }).blend).toBe(false);
+    expect(controlsFor({ ...DEFAULT_HIGHLIGHT, mark: "none", dimOthers: 20 })).toEqual({ mark: false, blend: false, dimming: true });
+  });
+
+  it("sums up each part of a look in a line", () => {
+    expect(lookSummary(DEFAULT_HIGHLIGHT)).toEqual({ shape: "Frame · 2 px · Outside", colour: "Accent · 100%", effects: "No dimming · Jump" });
+    expect(lookSummary({ ...DEFAULT_HIGHLIGHT, placement: "center", color: "#AA0000", opacity: 60, blend: 30, dimOthers: 45, motion: "glide" })).toEqual({
+      shape: "Frame · 2 px · On the edge",
+      colour: "#aa0000 · 60% · 30% blend",
+      effects: "Dims others 45% · Glide",
+    });
+    // Aura draws no blend, so its summary leaves it out.
+    expect(lookSummary({ ...DEFAULT_HIGHLIGHT, mark: "aura", blend: 30 }).colour).toBe("Accent · 100%");
+    expect(lookSummary({ ...DEFAULT_HIGHLIGHT, mark: "none", dimOthers: 40 })).toMatchObject({ shape: "None", effects: "Dims others 40%" });
+    expect([colorName("system"), colorName("desk")]).toEqual(["System", "Desk"]);
   });
 });

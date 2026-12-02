@@ -416,7 +416,7 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .seg { position: relative; display: inline-flex; padding: 3px; border-radius: 9px; background: var(--surface); border: 1px solid var(--line); max-width: 100%; }
 .seg button { position: relative; z-index: 1; border: 0; background: transparent; height: 28px; padding: 0 16px; border-radius: 6px; font-weight: 500; font-size: 13px; color: var(--ink-2); white-space: nowrap; transition: color var(--d2) var(--ease); }
 .seg button:hover { color: var(--ink); }
-.seg button[aria-pressed="true"], .seg button[aria-current="page"], .seg button[aria-checked="true"] { color: var(--ink); }
+.seg button[aria-pressed="true"], .seg button[aria-current="page"], .seg button[aria-checked="true"], .seg button[aria-selected="true"] { color: var(--ink); }
 .seg button:disabled { opacity: 0.38; cursor: not-allowed; }
 .seg-thumb { position: absolute; top: 3px; bottom: 3px; left: 0; width: 0; border-radius: 6px; background: var(--seg-on); box-shadow: 0 0 0 1px var(--line), 0 1px 2px var(--key-shade); transition: transform 220ms var(--ease), width 220ms var(--ease); }
 .seg:not(.ready) .seg-thumb { transition: none; }

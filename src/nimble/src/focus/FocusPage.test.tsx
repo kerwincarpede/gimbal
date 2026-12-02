@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HostContext } from "../app/platform";
 import { ToastProvider } from "../app/toasts";
@@ -39,8 +39,15 @@ function start(support: HighlightSupport = { backend: "macos", compositor: null,
 
 const lastSaved = (saved: () => { value: unknown }[]) => { const all = saved(); return all[all.length - 1]?.value as typeof DEFAULT_HIGHLIGHT; };
 
+/** Opens one of Focus's tabs, and with Customise, one of its parts. */
+function show(tab: "Presets" | "Customise" | "When it shows", part?: "Shape" | "Colour" | "Effects") {
+  fireEvent.click(screen.getByRole("tab", { name: tab }));
+  if (part) fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${part}`) }));
+}
+
 describe("FocusPage", () => {
   beforeEach(() => {
+    localStorage.clear();
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn(() => Promise.resolve()) } });
   });
 
@@ -72,8 +79,10 @@ describe("FocusPage", () => {
 
   it("keeps your changes as Custom while you try presets, and goes back to them", async () => {
     const { saved } = start(undefined, { enabled: true });
+    show("Customise", "Shape");
     fireEvent.change(screen.getByRole("slider", { name: "Width" }), { target: { value: "7" } });
     await waitFor(() => expect(lastSaved(saved)).toMatchObject({ width: 7, custom: expect.objectContaining({ width: 7 }) }));
+    show("Presets");
     const presets = screen.getByRole("radiogroup", { name: "Presets" });
     expect(within(presets).getByRole("radio", { name: "Custom" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByText("Custom", { selector: "b" })).toBeInTheDocument();
@@ -101,16 +110,18 @@ describe("FocusPage", () => {
     expect(within(presets).getByRole("radio", { name: "Bold corners" })).toHaveAttribute("aria-checked", "true");
     expect(within(presets).queryByRole("radio", { name: "Custom" })).toBeNull();
     // Saving again under the same name replaces it.
+    show("Customise");
     fireEvent.change(screen.getByRole("slider", { name: "Width" }), { target: { value: "8" } });
     fireEvent.click(await screen.findByRole("button", { name: "Save as preset" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Preset name" }), { target: { value: "bold corners" } });
     expect(screen.getByText("Replaces your preset of the same name.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Replace" }));
     await waitFor(() => expect(lastSaved(saved).presets).toEqual([expect.objectContaining({ name: "bold corners", width: 8 })]));
+    show("Presets");
     fireEvent.click(screen.getByRole("button", { name: "Delete bold corners" }));
     await waitFor(() => expect(lastSaved(saved).presets).toEqual([]));
     // The look stays, now as Custom.
-    expect(within(presets).getByRole("radio", { name: "Custom" })).toHaveAttribute("aria-checked", "true");
+    expect(within(screen.getByRole("radiogroup", { name: "Presets" })).getByRole("radio", { name: "Custom" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("closes the name field on Cancel or Escape", () => {
@@ -138,36 +149,48 @@ describe("FocusPage", () => {
   });
 
   it("fills each slider's track up to its value", () => {
-    start(undefined, { enabled: true, blend: 25, width: 12, opacity: 10, dimOthers: 30 });
-    expect(screen.getByLabelText("Blend").style.getPropertyValue("--p")).toBe("25%");
+    start(undefined, { enabled: true, blend: 25, width: 12, opacity: 10, dimOthers: 60 });
+    show("Customise", "Shape");
     expect(screen.getByLabelText("Width").style.getPropertyValue("--p")).toBe("100%");
+    show("Customise", "Colour");
+    expect(screen.getByLabelText("Blend").style.getPropertyValue("--p")).toBe("25%");
     expect(screen.getByLabelText("Opacity").style.getPropertyValue("--p")).toBe("0%");
-    expect(screen.getByLabelText("Dim other windows").style.getPropertyValue("--p")).toBe("50%");
+    show("Customise", "Effects");
+    expect(screen.getByLabelText("Dim other windows").style.getPropertyValue("--p")).toBe("100%");
     expect(rangeFill(5, 5, 5)).toBe(0);
     expect(rangeFill(99, 0, 60)).toBe(100);
   });
 
   it("tunes every control, and the Frame preset goes back to the default", async () => {
     const { saved } = start(undefined, { enabled: true });
+    show("Customise", "Shape");
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Style" })).getByRole("radio", { name: "Aura" }));
     await waitFor(() => expect(lastSaved(saved).mark).toBe("aura"));
     fireEvent.change(screen.getByRole("slider", { name: "Width" }), { target: { value: "7" } });
     await waitFor(() => expect(lastSaved(saved).width).toBe(7));
-    fireEvent.change(screen.getByRole("slider", { name: "Opacity" }), { target: { value: "50" } });
-    fireEvent.change(screen.getByRole("slider", { name: "Blend" }), { target: { value: "30" } });
-    fireEvent.change(screen.getByRole("slider", { name: "Dim other windows" }), { target: { value: "20" } });
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Placement" })).getByRole("radio", { name: "Inside" }));
-    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Motion" })).getByRole("radio", { name: "Jump" }));
+    fireEvent.change(screen.getByRole("slider", { name: "Roundness" }), { target: { value: "4" } });
+    // Aura glows rather than fading out, so it has no blend: Frame has.
+    show("Customise", "Colour");
+    expect(screen.queryByRole("slider", { name: "Blend" })).toBeNull();
+    fireEvent.change(screen.getByRole("slider", { name: "Opacity" }), { target: { value: "50" } });
+    expect(screen.queryByLabelText("Custom colour")).toBeNull();
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Colour" })).getByRole("radio", { name: "Custom" }));
+    fireEvent.change(screen.getByLabelText("Custom colour"), { target: { value: "#ff8800" } });
+    show("Customise", "Effects");
+    expect(screen.queryByRole("slider", { name: "Dim other windows" })).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "Dim others" }));
+    await waitFor(() => expect(lastSaved(saved).dimOthers).toBe(30));
+    fireEvent.change(screen.getByRole("slider", { name: "Dim other windows" }), { target: { value: "20" } });
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Motion" })).getByRole("radio", { name: "Glide" }));
+    show("When it shows");
     fireEvent.click(screen.getByRole("switch", { name: "Signals" }));
     fireEvent.click(screen.getByRole("switch", { name: "Hide in full screen" }));
     fireEvent.click(screen.getByRole("switch", { name: "Hide while moving" }));
-    fireEvent.change(screen.getByRole("slider", { name: "Roundness" }), { target: { value: "4" } });
-    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Colour" })).getByRole("radio", { name: "Custom" }));
-    fireEvent.change(screen.getByLabelText("Custom colour"), { target: { value: "#ff8800" } });
     const ignore = screen.getByRole("textbox", { name: "Skip these apps" });
     fireEvent.change(ignore, { target: { value: "Slack, zoom" } });
     fireEvent.blur(ignore);
-    const look = { mark: "aura", width: 7, opacity: 50, blend: 30, dimOthers: 20, placement: "inside", motion: "jump", roundness: 4, color: "#ff8800" } as const;
+    const look = { mark: "aura", width: 7, opacity: 50, blend: 0, dimOthers: 20, placement: "inside", motion: "glide", roundness: 4, color: "#ff8800" } as const;
     await waitFor(() => expect(lastSaved(saved)).toEqual({
       ...DEFAULT_HIGHLIGHT,
       enabled: true,
@@ -179,11 +202,120 @@ describe("FocusPage", () => {
       custom: { ...lookOf(DEFAULT_HIGHLIGHT), ...look },
     }));
     expect(screen.getByText("Custom", { selector: "b" })).toBeInTheDocument();
+    show("Customise", "Shape");
     fireEvent.click(screen.getByRole("switch", { name: "Match the window's corners" }));
     await waitFor(() => expect(lastSaved(saved).roundness).toBe("auto"));
-    expect(screen.getByText("Follows the window's own corners.")).toBeInTheDocument();
+    expect(screen.queryByRole("slider", { name: "Roundness" })).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "Match the window's corners" }));
+    await waitFor(() => expect(lastSaved(saved).roundness).toBe(16));
+    show("Customise", "Effects");
+    fireEvent.click(screen.getByRole("switch", { name: "Dim others" }));
+    await waitFor(() => expect(lastSaved(saved).dimOthers).toBe(0));
+    show("Presets");
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Presets" })).getByRole("radio", { name: "Frame" }));
     await waitFor(() => expect(lastSaved(saved)).toMatchObject({ ...lookOf(DEFAULT_HIGHLIGHT), signals: false, ignore: ["Slack", "zoom"] }));
+  });
+
+  it("leads with presets and keeps the other settings a tab away", () => {
+    start(undefined, { enabled: true });
+    expect(screen.getByRole("tab", { name: "Presets" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: "Presets" })).toBeInTheDocument();
+    expect(screen.getByText("A thin line around the window.")).toBeInTheDocument();
+    expect(screen.queryByRole("slider")).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Signals" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Customise" }));
+    expect(screen.getByRole("tab", { name: "Customise" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("radiogroup", { name: "Presets" })).toBeNull();
+  });
+
+  it("opens one part of Customise at a time and sums up the others", () => {
+    start(undefined, { enabled: true, dimOthers: 45, width: 3 });
+    show("Customise");
+    const shape = screen.getByRole("button", { name: /^Shape/ });
+    expect(shape).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("region", { name: "Shape" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Colour/ })).toHaveTextContent("Accent · 100%");
+    expect(screen.getByRole("button", { name: /^Effects/ })).toHaveTextContent("Dims others 45% · Jump");
+    show("Customise", "Colour");
+    expect(shape).toHaveAttribute("aria-expanded", "false");
+    expect(shape).toHaveTextContent("Frame · 3 px · Outside");
+    expect(screen.queryByRole("slider", { name: "Width" })).toBeNull();
+    expect(screen.getByRole("slider", { name: "Opacity" })).toBeInTheDocument();
+  });
+
+  it("explains the desk colour only when it is chosen", () => {
+    start(undefined, { enabled: true, color: "desk" });
+    show("Customise", "Colour");
+    expect(screen.getByText(/Each desk's own colour/)).toBeInTheDocument();
+  });
+
+  it("shows only dimming when there is no mark", () => {
+    start(undefined, { enabled: true, mark: "none", dimOthers: 40 });
+    localStorage.setItem("nimble.focus.part", "colour");
+    show("Customise");
+    // Colour has nothing to colour, so Effects is open instead.
+    expect(screen.queryByRole("button", { name: /^Colour/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Effects/ })).toHaveAttribute("aria-expanded", "false");
+    show("Customise", "Shape");
+    expect(screen.getByRole("radiogroup", { name: "Style" })).toBeInTheDocument();
+    expect(screen.queryByRole("slider", { name: "Width" })).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Placement" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Match the window's corners" })).toBeNull();
+    expect(screen.getByText(/only dimming under Effects/)).toBeInTheDocument();
+    show("Customise", "Effects");
+    expect(screen.getByRole("slider", { name: "Dim other windows" })).toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup", { name: "Motion" })).toBeNull();
+  });
+
+  it("remembers the tab and the part of Customise last open", () => {
+    start(undefined, { enabled: true });
+    show("Customise", "Effects");
+    expect(localStorage.getItem("nimble.focus.tab")).toBe("customise");
+    expect(localStorage.getItem("nimble.focus.part")).toBe("effects");
+    cleanup();
+    start(undefined, { enabled: true });
+    expect(screen.getByRole("tab", { name: "Customise" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: /^Effects/ })).toHaveAttribute("aria-expanded", "true");
+    show("When it shows");
+    cleanup();
+    start(undefined, { enabled: true });
+    expect(screen.getByRole("tab", { name: "When it shows" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("starts on Presets when what it remembers is not a tab", () => {
+    localStorage.setItem("nimble.focus.tab", "elsewhere");
+    start(undefined, { enabled: true });
+    expect(screen.getByRole("tab", { name: "Presets" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("scales the preview's windows to its size once measured", () => {
+    const callbacks: (() => void)[] = [];
+    const resize = () => callbacks.forEach((callback) => callback());
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) {
+        callbacks.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    });
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(0);
+    const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(0);
+    try {
+      start(undefined, { enabled: true });
+      // Nothing is drawn before the preview has a size.
+      expect(screen.queryByTestId("focus-window")).toBeNull();
+      width.mockReturnValue(223);
+      height.mockReturnValue(130);
+      act(() => resize());
+      expect(screen.getByTestId("focus-window")).toHaveStyle({ left: "35px", top: "29px", width: "135px", height: "80px" });
+      // The same size again changes nothing.
+      act(() => resize());
+      expect(screen.getByTestId("focus-window")).toHaveStyle({ width: "135px" });
+    } finally {
+      vi.unstubAllGlobals();
+      width.mockRestore();
+      height.mockRestore();
+    }
   });
 
   it("goes back and says why when a save fails", async () => {
