@@ -498,6 +498,18 @@ fn process_start(pid: i32) -> Result<Option<(u64, u64)>, String> {
     Err("Could not verify the original app process.".into())
 }
 
+// The all-window list includes off-screen windows on this login and carries
+// window numbers only. A missing or empty list is too little evidence.
+fn server_has_window(number: u32) -> Option<bool> {
+    use core_graphics::window::{create_window_list, kCGNullWindowID, kCGWindowListOptionAll};
+    let numbers = create_window_list(kCGWindowListOptionAll, kCGNullWindowID)?;
+    (!numbers.is_empty()).then(|| numbers.iter().any(|candidate| *candidate == number))
+}
+
+fn gone_from_sessions(ax_has_number: bool, server_has_number: Option<bool>) -> bool {
+    !ax_has_number && server_has_number == Some(false)
+}
+
 fn identity_window(identity: &Identity) -> Result<Option<(CFType, Rect)>, String> {
     // SAFETY: Checks accessibility permission without prompting.
     if !unsafe { AXIsProcessTrusted() } {
@@ -535,6 +547,7 @@ fn identity_window(identity: &Identity) -> Result<Option<(CFType, Rect)>, String
         .and_then(|value| value.downcast::<CFArray>())
         .ok_or_else(unavailable)?;
     let mut found = None;
+    let mut ax_has_number = false;
     for raw in windows.get_all_values() {
         if Instant::now() >= deadline || raw.is_null() {
             return Err(unavailable());
@@ -547,16 +560,23 @@ fn identity_window(identity: &Identity) -> Result<Option<(CFType, Rect)>, String
         }
         set_timeout(&element)?;
         let identifier = string(&element, "AXIdentifier").map_err(|_| unavailable())?;
+        let number = window_number(&element);
+        ax_has_number |= number == Some(identity.number);
         if identifier.as_deref() == Some(identity.identifier.as_str())
-            && found.replace(element).is_some()
+            && found.replace((element, number)).is_some()
         {
             return Err("The window's Accessibility identifier is ambiguous.".into());
         }
     }
-    let element = found.ok_or("The original window could not be identified.")?;
-    if window_number(&element) != Some(identity.number) {
-        return Err("The window server no longer confirms the original window.".into());
-    }
+    let element = match found {
+        Some((element, Some(number))) if number == identity.number => element,
+        None | Some((_, Some(_)))
+            if gone_from_sessions(ax_has_number, server_has_window(identity.number)) =>
+        {
+            return Ok(None);
+        }
+        _ => return Err("The original window could not be identified.".into()),
+    };
     let frame = eligible(&element, false)
         .map_err(|_| unavailable())?
         .ok_or("The original window is minimised, fullscreen or otherwise protected.")?;
@@ -636,12 +656,16 @@ impl Desktop for AxDesktop {
                 .map(|id| id.to_string())
         })
         .ok_or_else(unavailable)?;
+        let number = known
+            .number
+            .filter(|&number| server_has_window(number) == Some(true))
+            .ok_or_else(unavailable)?;
         Ok(Identity {
             pid: known.pid,
             started,
             bundle_id,
             identifier,
-            number: known.number.ok_or_else(unavailable)?,
+            number,
         })
     }
 
@@ -950,5 +974,18 @@ impl Desktop for AxDesktop {
             }
         }
         error.map_or(Ok(()), Err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gone_from_sessions;
+
+    #[test]
+    fn closing_a_window_requires_agreement_from_ax_and_the_window_server() {
+        assert!(gone_from_sessions(false, Some(false)));
+        assert!(!gone_from_sessions(true, Some(false)));
+        assert!(!gone_from_sessions(false, Some(true)));
+        assert!(!gone_from_sessions(false, None));
     }
 }

@@ -115,15 +115,7 @@ fn save(path: &Path, journal: &Journal) -> Result<(), String> {
 /// A QA build accepts only its explicitly supplied native display snapshot.
 /// A release build has no admitted arrangement until real hardware passes QA.
 pub(crate) fn verified(topology: &Topology, screens: &[Screen]) -> bool {
-    if !cfg!(all(debug_assertions, target_os = "macos"))
-        || topology.is_empty()
-        || topology.len() != screens.len()
-        || !screens.iter().all(|screen| {
-            topology
-                .iter()
-                .any(|(_, bounds)| fits(screen.work_area, *bounds))
-        })
-    {
+    if !cfg!(all(debug_assertions, target_os = "macos")) || !matches_screens(topology, screens) {
         return false;
     }
     let fingerprint = topology
@@ -132,6 +124,25 @@ pub(crate) fn verified(topology: &Topology, screens: &[Screen]) -> bool {
         .collect::<Vec<_>>()
         .join(";");
     option_env!("NIMBLE_QA_DESK_TOPOLOGY") == Some(fingerprint.as_str())
+}
+
+fn matches_screens(topology: &Topology, screens: &[Screen]) -> bool {
+    !topology.is_empty()
+        && topology.len() == screens.len()
+        && topology.iter().all(|(_, bounds)| {
+            screens
+                .iter()
+                .filter(|screen| fits(screen.work_area, *bounds))
+                .count()
+                == 1
+        })
+        && screens.iter().all(|screen| {
+            topology
+                .iter()
+                .filter(|(_, bounds)| fits(screen.work_area, *bounds))
+                .count()
+                == 1
+        })
 }
 
 fn fits(frame: Rect, bounds: Rect) -> bool {
@@ -266,6 +277,25 @@ impl Isolation {
         self.declined.as_deref()
     }
 
+    pub(crate) fn visible_inactive_windows(
+        &self,
+        topology: &Topology,
+        view: &DeskView,
+        candidates: &[Observed],
+    ) -> bool {
+        candidates.iter().any(|window| {
+            !self.parked.contains_key(&window.id)
+                && view.members.get(&window.id).is_some_and(|desk| {
+                    view.displays.get(desk).is_some_and(|display| {
+                        view.selected
+                            .get(display)
+                            .is_some_and(|shown| shown != desk)
+                    })
+                })
+                && !offscreen(window.frame, topology)
+        })
+    }
+
     pub(crate) fn admitted(&self, topology: &Topology, screens: &[Screen]) -> bool {
         self.path.is_some()
             && !self.pending
@@ -302,6 +332,15 @@ impl Isolation {
         &mut self,
         desktop: &mut dyn Desktop,
         request: Switch<'_>,
+    ) -> Result<(), String> {
+        self.switch_with_store(desktop, request, save)
+    }
+
+    fn switch_with_store(
+        &mut self,
+        desktop: &mut dyn Desktop,
+        request: Switch<'_>,
+        mut store: impl FnMut(&Path, &Journal) -> Result<(), String>,
     ) -> Result<(), String> {
         let Switch {
             topology,
@@ -413,13 +452,26 @@ impl Isolation {
             entries: self.parked.values().cloned().chain(new_entries).collect(),
             pending: changes.clone(),
         };
-        save(path, &in_progress)?;
+        store(path, &in_progress)?;
         self.used = true;
         let committed = Journal {
             entries: next.values().cloned().collect(),
             pending: Vec::new(),
         };
         let mut attempted = Vec::new();
+        let mut finalizing = false;
+        let verify_frames = |desktop: &mut dyn Desktop, target: fn(&Transition) -> Rect| {
+            for change in &changes {
+                if desktop
+                    .resolve_isolation(&change.identity)?
+                    .map(|(_, frame)| frame)
+                    != Some(target(change))
+                {
+                    return Err("A desk window changed frame during the desk move.".to_owned());
+                }
+            }
+            Ok(())
+        };
         let result = (|| {
             for change in &changes {
                 if desktop
@@ -432,23 +484,38 @@ impl Isolation {
                 attempted.push(change);
                 move_verified(desktop, change, change.after)?;
             }
+            verify_frames(desktop, |change| change.after)?;
             if desktop.isolation_topology()? != topology {
                 return Err("The display arrangement changed during the desk move.".into());
             }
-            save(path, &committed)
+            finalizing = true;
+            store(path, &committed)
         })();
         if let Err(error) = result {
-            let mut undone = true;
-            for change in attempted.into_iter().rev() {
-                undone &= move_verified(desktop, change, change.before).is_ok();
+            // A save can fail after rename. Before rolling back to parked
+            // frames, make every frame rollback may write recoverable again.
+            // If that write fails, leave the frames in place. Both possible
+            // on-disk journals can recover every window still parked.
+            let rollback_journal_ready = desktop
+                .isolation_topology()
+                .is_ok_and(|now| now == topology)
+                && (!finalizing || store(path, &in_progress).is_ok());
+            if rollback_journal_ready {
+                let mut undone = true;
+                for change in attempted.into_iter().rev() {
+                    undone &= move_verified(desktop, change, change.before).is_ok();
+                }
+                if undone
+                    && verify_frames(desktop, |change| change.before).is_ok()
+                    && store(path, &self.journal).is_ok()
+                {
+                    self.require_recovery();
+                    return Err(error);
+                }
             }
-            if !undone || save(path, &self.journal).is_err() {
-                self.journal = in_progress;
-                self.pending = true;
-                return Err(format!("{error} Desk recovery is pending."));
-            }
-            self.require_recovery();
-            return Err(error);
+            self.journal = in_progress;
+            self.pending = true;
+            return Err(format!("{error} Desk recovery is pending."));
         }
         self.journal = committed;
         self.parked = next;
@@ -460,6 +527,7 @@ impl Isolation {
         &mut self,
         desktop: &mut dyn Desktop,
         screens: &[Screen],
+        observed_topology: Option<&Topology>,
     ) -> Result<(), String> {
         if !self.has_entries() {
             return Ok(());
@@ -468,23 +536,50 @@ impl Isolation {
             return Err(format!("Could not read the desk recovery journal: {error}"));
         }
         self.pending = true;
+        let topology = desktop.isolation_topology()?;
+        let changed = || "Desk recovery is waiting for a fresh display arrangement.".to_owned();
+        if observed_topology != Some(&topology) || !matches_screens(&topology, screens) {
+            return Err(changed());
+        }
         let mut unresolved = Vec::new();
+        let mut restored = Vec::new();
         for entry in &self.journal.entries {
+            if desktop.isolation_topology()? != topology {
+                return Err(changed());
+            }
             let returned = match desktop.resolve_isolation(&entry.identity) {
                 Ok(None) => true,
                 Ok(Some((_, before))) => restore_frame(entry, screens).is_ok_and(|after| {
+                    if offscreen(after, &topology) {
+                        return false;
+                    }
                     let change = Transition {
                         identity: entry.identity.clone(),
                         before,
                         after,
                     };
-                    move_verified(desktop, &change, after).is_ok()
+                    if move_verified(desktop, &change, after).is_ok() {
+                        restored.push((entry, after));
+                        true
+                    } else {
+                        false
+                    }
                 }),
                 Err(_) => false,
             };
             if !returned {
                 unresolved.push(entry.clone());
             }
+        }
+        for (entry, after) in restored {
+            match desktop.resolve_isolation(&entry.identity) {
+                Ok(None) => {}
+                Ok(Some((_, frame))) if frame == after => {}
+                _ => unresolved.push(entry.clone()),
+            }
+        }
+        if desktop.isolation_topology()? != topology {
+            return Err(changed());
         }
         let remaining =
             "Some desk windows still need to be restored. Choose Bring all windows back to retry.";
@@ -565,6 +660,8 @@ mod tests {
         reject_undo: Option<WindowId>,
         permission_lost: bool,
         journal_path: Option<PathBuf>,
+        disturb: Option<(WindowId, WindowId, Rect)>,
+        change_topology_after_move: Option<Topology>,
     }
 
     impl Desktop for Fake {
@@ -587,6 +684,17 @@ mod tests {
                     continue;
                 }
                 self.frames.insert(movement.id, frame);
+                if self
+                    .disturb
+                    .as_ref()
+                    .is_some_and(|(trigger, _, _)| *trigger == movement.id)
+                {
+                    let (_, disturbed, frame) = self.disturb.take().unwrap();
+                    self.frames.insert(disturbed, frame);
+                }
+                if let Some(topology) = self.change_topology_after_move.take() {
+                    self.topology = topology;
+                }
             }
         }
 
@@ -735,6 +843,122 @@ mod tests {
     }
 
     #[test]
+    fn verifies_the_whole_transaction_after_a_later_move_disturbs_an_earlier_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path.clone()));
+        let (mut fake, windows, screens) = window_setup();
+        let before = fake.frames.clone();
+        fake.disturb = Some((2, 1, rect(-40, 20, 90, 80)));
+        assert!(
+            switch(&mut isolation, &mut fake, &windows, &screens, &view())
+                .unwrap_err()
+                .contains("changed frame")
+        );
+        assert_eq!(fake.frames, before);
+        assert!(read(&path).unwrap().entries.is_empty());
+    }
+
+    #[test]
+    fn failure_after_rename_cannot_repark_windows_without_a_durable_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path.clone()));
+        let (mut fake, windows, screens) = window_setup();
+        let mut view = view();
+        switch(&mut isolation, &mut fake, &windows, &screens, &view).unwrap();
+        view.selected.insert("A".into(), "1".into());
+        fake.written.clear();
+        let topology = fake.topology.clone();
+        let request = Switch {
+            topology,
+            screens: &screens,
+            view: &view,
+            windows: &windows,
+            display: "A",
+            transfers: &[],
+        };
+        let mut writes = 0;
+        let store = |path: &Path, journal: &Journal| {
+            writes += 1;
+            match writes {
+                1 => save(path, journal),
+                2 => {
+                    save(path, journal)?;
+                    Err("Directory sync failed after rename.".into())
+                }
+                _ => Err("Could not rearm the rollback journal.".into()),
+            }
+        };
+        assert!(
+            isolation
+                .switch_with_store(&mut fake, request, store)
+                .is_err()
+        );
+        assert_eq!(writes, 3);
+        assert!(isolation.needs_recovery());
+        // Both incoming windows are already safe. No rollback reparked them
+        // after the renamed journal dropped their entries.
+        assert_eq!(
+            fake.written,
+            [
+                Move {
+                    id: 1,
+                    frame: windows[0].frame
+                },
+                Move {
+                    id: 2,
+                    frame: windows[1].frame
+                },
+            ]
+        );
+        assert!(read(&path).unwrap().entries.is_empty());
+    }
+
+    #[test]
+    fn keeps_records_when_work_areas_are_stale_or_a_display_changes_during_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path.clone()));
+        let (mut fake, windows, screens) = window_setup();
+        switch(&mut isolation, &mut fake, &windows, &screens, &view()).unwrap();
+        fake.written.clear();
+        let topology = fake.topology.clone();
+        fake.topology.remove(0);
+        isolation
+            .recover(&mut fake, &screens, Some(&topology))
+            .unwrap_err();
+        assert!(fake.written.is_empty());
+
+        fake.topology = topology.clone();
+        fake.change_topology_after_move = Some(vec![topology[1]]);
+        isolation
+            .recover(&mut fake, &screens, Some(&topology))
+            .unwrap_err();
+        assert_eq!(fake.written.len(), 1);
+        assert_eq!(read(&path).unwrap().entries.len(), 2);
+        assert!(isolation.needs_recovery());
+    }
+
+    #[test]
+    fn detects_a_visible_inactive_window_after_resume_or_unminimise() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path));
+        let (mut fake, windows, screens) = window_setup();
+        let view = view();
+        assert!(isolation.visible_inactive_windows(&fake.topology, &view, &windows));
+        switch(&mut isolation, &mut fake, &windows[..1], &screens, &view).unwrap();
+        assert!(!isolation.visible_inactive_windows(&fake.topology, &view, &windows[..1]));
+        assert!(isolation.visible_inactive_windows(&fake.topology, &view, &windows));
+        let topology = fake.topology.clone();
+        isolation
+            .recover(&mut fake, &screens, Some(&topology))
+            .unwrap();
+        assert!(isolation.visible_inactive_windows(&fake.topology, &view, &windows[..1]));
+    }
+
+    #[test]
     fn crash_replay_waits_for_permission_and_protected_windows() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("recovery.json");
@@ -748,38 +972,54 @@ mod tests {
         let mut restarted = Isolation::open(Ok(path.clone()));
         fake.permission_lost = true;
         fake.written.clear();
-        restarted.recover(&mut fake, &screens).unwrap_err();
+        let topology = fake.topology.clone();
+        restarted
+            .recover(&mut fake, &screens, Some(&topology))
+            .unwrap_err();
         assert!(fake.written.is_empty());
         assert_eq!(read(&path).unwrap().entries.len(), 2);
 
         fake.permission_lost = false;
         fake.unavailable.insert(1);
         fake.reject_undo = None;
-        restarted.recover(&mut fake, &screens).unwrap_err();
+        restarted
+            .recover(&mut fake, &screens, Some(&topology))
+            .unwrap_err();
         assert_eq!(read(&path).unwrap().entries.len(), 1);
         assert!(fake.written.is_empty());
 
         fake.unavailable.clear();
         let smaller = screen("C", rect(900, 20, 60, 60), true);
-        restarted.recover(&mut fake, &[smaller]).unwrap();
+        let topology = vec![(3, rect(900, 0, 60, 100))];
+        fake.topology = topology.clone();
+        restarted
+            .recover(&mut fake, &[smaller], Some(&topology))
+            .unwrap();
         assert_eq!(fake.frames[&1], rect(900, 20, 60, 60));
         assert_eq!(fake.frames[&4], windows[3].frame);
         assert!(!restarted.needs_recovery());
     }
 
     #[test]
-    fn display_change_requires_recovery_and_a_gone_app_is_not_replaced() {
+    fn display_change_recovers_surviving_windows_and_ignores_a_closed_windows_replacement() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("recovery.json");
         let mut isolation = Isolation::open(Ok(path.clone()));
         let (mut fake, windows, screens) = window_setup();
         switch(&mut isolation, &mut fake, &windows, &screens, &view()).unwrap();
         fake.frames.remove(&1);
+        // All fixture windows belong to the same still-running process.
+        // A replacement with a different window server number stays put.
+        let replacement = window(5, 20, 20);
+        fake.frames.insert(replacement.id, replacement.frame);
         fake.written.clear();
         fake.topology.pop();
         isolation.check_topology(Some(&fake.topology));
         assert!(isolation.needs_recovery());
-        isolation.recover(&mut fake, &screens[..1]).unwrap();
+        let topology = fake.topology.clone();
+        isolation
+            .recover(&mut fake, &screens[..1], Some(&topology))
+            .unwrap();
         assert_eq!(
             fake.written,
             [Move {
@@ -788,5 +1028,6 @@ mod tests {
             }]
         );
         assert!(read(&path).unwrap().entries.is_empty());
+        assert_eq!(fake.frames[&replacement.id], replacement.frame);
     }
 }

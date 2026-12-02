@@ -177,12 +177,15 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
         "enable" | "disable" => {
             let enable = req.command == "enable";
             if enable
-                && (!state.observation.supported
+                && (state.quitting
+                    || !state.observation.supported
                     || state.observation.conflict.is_some()
                     || !state.observation.permission)
             {
                 let mut reply = state.snapshot();
-                reply["error"] = json!(if !state.observation.supported {
+                reply["error"] = json!(if state.quitting {
+                    "quitting"
+                } else if !state.observation.supported {
                     "unsupported"
                 } else if state.observation.conflict.is_some() {
                     "conflict"
