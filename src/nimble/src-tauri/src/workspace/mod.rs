@@ -134,11 +134,12 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
         }
         WorkspaceRequest::DeskNames => {
             let names = blocking(move || {
-                let store = app.state::<RuntimeState>().store();
+                let runtime = app.state::<RuntimeState>();
+                let store = runtime.store();
                 let value = store
                     .read_namespace("desks")
                     .map_err(|error| error.to_string())?;
-                crate::manager::desk_names(value.as_ref())
+                crate::manager::desk_names(runtime.desks(&store, value).as_ref())
             })
             .await?;
             Ok(json!(names))

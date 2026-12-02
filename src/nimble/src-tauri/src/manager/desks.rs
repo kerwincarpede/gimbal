@@ -998,10 +998,11 @@ mod tests {
         );
         for invalid in [
             json!({"named":[{"name":" " }]}),
-            json!({"named":[{"name":"Edit"},{"name":"edit"}]}),
+            json!({"named":[{"name":"Edit"},{"name":"Edit"}]}),
         ] {
             assert!(Config::parse(Some(&invalid)).is_err());
         }
+        assert!(Config::parse(Some(&json!({"named":[{"name":"Edit"},{"name":"edit"}]}))).is_ok());
     }
 
     #[test]

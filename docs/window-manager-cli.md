@@ -54,7 +54,7 @@ A Workspace falls back to the primary display when its preferred display is abse
 
 Use **Workspaces** to add or rename a Workspace, reorder it, choose a colour and assign a preferred display. **On this Mac** sets a display override for that computer. A rename carries direct and service shortcuts, Bench targets and display overrides. Review any listed shell commands by hand. Removing a Workspace requires a destination while others remain. Removing the last leaves each display with its own tiling group.
 
-New installs start empty. For an older install that used the implicit seven Workspaces, Nimble writes them to `tiling.toml` once with their display preferences and overlay. You can remove them in the app or set `named = []` under `[workspaces]` (or legacy `[desks]`) in the file. Review any old bindings and Bench targets if you remove them by hand.
+New installs start empty. For a configuration from an older release that has no Workspace list, Nimble writes the seven Workspaces that release used to `tiling.toml` with their display preferences and overlay. If it can't write them yet, for example while `tiling.toml` has a mistake, Nimble keeps using them and **Workspaces** explains why. You can remove them in the app or set `named = []` under `[workspaces]` (or legacy `[desks]`) in the file. Review any old bindings and Bench targets if you remove them by hand.
 
 You can also set names, order, display and the overlay app in `~/.config/nimble/tiling.toml`.
 

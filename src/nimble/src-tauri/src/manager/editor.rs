@@ -1,8 +1,11 @@
 //! The app's editor for named groups of live windows. Benches keep their own
 //! request and configuration namespace.
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager as _};
 
@@ -10,59 +13,137 @@ use super::desk_config::{Config, Named, is_hex_color};
 use crate::{
     runtime::{
         RuntimeState, announce_change,
-        config::{ConfigError, ConfigStore, write_atomic},
+        config::{ConfigError, ConfigStore, workspace_edit_notice, write_atomic},
     },
     tiling::actions::DeskCommand,
 };
 
 const MIGRATION: &str = "named-workspaces-v1.json";
 
-/// Materialise the former implicit Workspaces once for existing installations.
-/// An empty array in tiling.toml is an explicit decision and survives restarts.
-pub(crate) fn initialise(store: &ConfigStore, data: &Path) -> Result<(), ConfigError> {
-    store.recover_workspace_edit(data)?;
-    let marker = data.join(MIGRATION);
-    if marker
-        .try_exists()
-        .map_err(|error| ConfigError::Io(error.to_string()))?
-    {
+/// How this computer settled the Workspaces earlier releases implied, by
+/// configuration folder.
+#[derive(Default, Serialize, Deserialize)]
+struct Migration {
+    /// Folders that were brand new here, so they start with no Workspaces.
+    #[serde(default)]
+    fresh: BTreeSet<String>,
+    /// Folders Nimble wrote the earlier built-in Workspaces to.
+    #[serde(default)]
+    seeded: BTreeSet<String>,
+}
+
+fn folder_key(store: &ConfigStore) -> String {
+    store.folder().display().to_string()
+}
+
+fn migration(data: &Path) -> Migration {
+    std::fs::read(data.join(MIGRATION))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn remember(data: &Path, update: impl FnOnce(&mut Migration) -> bool) -> Result<(), ConfigError> {
+    let mut record = migration(data);
+    if !update(&mut record) {
         return Ok(());
     }
-    let revision = store.current_revision()?;
-    let mut seeded = false;
-    if !store.is_new()
-        || store.folder().join("tiling.schema.json").exists()
-        || data.join("desk-recovery.json").exists()
-    {
-        store.edit_workspaces(
-            &revision,
-            &["desks"],
-            data,
-            None,
-            |namespaces| {
-                let desks = object(
-                    namespaces
-                        .entry("desks".into())
-                        .or_insert_with(|| json!({})),
-                )?;
-                Config::parse(Some(&Value::Object(desks.clone()))).map_err(ConfigError::Invalid)?;
-                let legacy = Config::legacy();
-                if !desks.contains_key("named") {
-                    desks.insert("named".into(), json!(legacy.named));
-                    seeded = true;
-                }
-                desks
-                    .entry("overlay")
-                    .or_insert_with(|| json!(legacy.overlay));
-                Ok(())
-            },
-            || Ok(None),
-        )?;
-    }
     write_atomic(
-        &marker,
-        &serde_json::to_vec(&seeded).expect("a boolean serialises"),
+        &data.join(MIGRATION),
+        &serde_json::to_vec(&record).expect("the record serialises"),
     )
+}
+
+/// Whether the folder has never held anything, on this computer or before.
+fn brand_new(store: &ConfigStore, data: &Path) -> bool {
+    store.is_new()
+        && !store.folder().join("tiling.schema.json").exists()
+        && !data.join("desk-recovery.json").exists()
+}
+
+/// Whether the folder still relies on the seven Workspaces earlier releases
+/// implied: it holds an earlier configuration but no Workspace list.
+fn implied(store: &ConfigStore, data: &Path, desks: Option<&Value>) -> bool {
+    desks.is_none_or(|desks| desks.get("named").is_none())
+        && !migration(data).fresh.contains(&folder_key(store))
+        && !brand_new(store, data)
+}
+
+/// Adds the earlier built-in Workspaces and overlay to a `desks` table that
+/// has no Workspace list.
+fn seed_rows(desks: &mut Value) -> Result<(), ConfigError> {
+    let desks = object(desks)?;
+    let legacy = Config::legacy();
+    if !desks.contains_key("named") {
+        desks.insert("named".into(), json!(legacy.named));
+    }
+    desks
+        .entry("overlay")
+        .or_insert_with(|| json!(legacy.overlay));
+    Ok(())
+}
+
+/// The `desks` namespace as Nimble uses it. A folder that still relies on
+/// the Workspaces earlier releases implied keeps them in memory until they
+/// are saved, so keys and Bench targets keep working.
+pub(crate) fn with_implied(
+    store: &ConfigStore,
+    data: &Path,
+    desks: Option<Value>,
+) -> Option<Value> {
+    if !implied(store, data, desks.as_ref()) {
+        return desks;
+    }
+    let mut seeded = desks.clone().unwrap_or_else(|| json!({}));
+    seed_rows(&mut seeded).map_or(desks, |()| Some(seeded))
+}
+
+/// Writes the Workspaces earlier releases implied to a folder that still
+/// relies on them, and remembers a brand-new folder so it starts with none.
+/// An empty list in tiling.toml is an explicit decision and is kept. Until
+/// the write succeeds, [`with_implied`] supplies them and the editor tries
+/// again.
+pub(crate) fn seed(store: &ConfigStore, data: &Path) -> Result<(), ConfigError> {
+    let key = folder_key(store);
+    if brand_new(store, data) {
+        return remember(data, |record| record.fresh.insert(key));
+    }
+    let desks = store.read_namespace("desks")?;
+    if !implied(store, data, desks.as_ref()) {
+        return Ok(());
+    }
+    store.edit_workspaces(
+        &store.current_revision()?,
+        &["desks"],
+        data,
+        None,
+        |namespaces| {
+            seed_rows(
+                namespaces
+                    .entry("desks".into())
+                    .or_insert_with(|| json!({})),
+            )
+        },
+        || Ok(None),
+    )?;
+    remember(data, |record| record.seeded.insert(key))
+}
+
+/// Carries a brand-new folder's empty start to the folder it moved to, when
+/// that folder took its tiling.toml.
+pub(crate) fn relocated(from: &ConfigStore, to: &ConfigStore, data: &Path, copied_tiling: bool) {
+    if copied_tiling && migration(data).fresh.contains(&folder_key(from)) {
+        let _ = remember(data, |record| record.fresh.insert(folder_key(to)));
+    }
+}
+
+/// Settles an edit a crash interrupted, then writes the earlier implicit
+/// Workspaces to an existing configuration that relies on them.
+pub(crate) fn initialise(store: &ConfigStore, data: &Path) -> Result<(), ConfigError> {
+    if let Some(notice) = store.recover_workspace_edit()? {
+        eprintln!("{notice}");
+    }
+    seed(store, data)
 }
 
 /// Mirrors `WorkspaceEdit` in src/live-workspaces/api.ts.
@@ -450,6 +531,12 @@ fn handle(app: &AppHandle, request: Request) -> Result<Value, String> {
     }
 }
 
+/// The live manager an edit remaps, where there is one.
+#[cfg(unix)]
+type Host = super::Manager;
+#[cfg(not(unix))]
+type Host = ();
+
 fn save(
     runtime: &RuntimeState,
     folder: &str,
@@ -457,17 +544,34 @@ fn save(
     edit: &Edit,
 ) -> Result<String, String> {
     #[cfg(unix)]
-    let manager = super::MANAGER.get();
+    let manager = super::MANAGER.get().map(|manager| &**manager);
+    #[cfg(not(unix))]
+    let manager = None;
     #[cfg(target_os = "macos")]
     if manager.is_none() {
         return Err("Window management is starting. Try again in a moment.".into());
     }
+    commit(manager, runtime, folder, based_on, edit)
+}
+
+/// Saves `edit`, first bringing back the windows a removed Workspace has
+/// parked, then carries the change into the live manager's memory.
+pub(super) fn commit(
+    manager: Option<&Host>,
+    runtime: &RuntimeState,
+    folder: &str,
+    based_on: &str,
+    edit: &Edit,
+) -> Result<String, String> {
+    #[cfg(not(unix))]
+    let _ = manager;
     // Do not let a sample taken before the edit replace the remapped live state.
     #[cfg(unix)]
     let _observe = manager.map(|manager| manager.observe.lock().unwrap());
     #[cfg(unix)]
     let mut state = manager.map(|manager| manager.state.lock().unwrap());
     let computer = runtime.computer();
+    let data = runtime.workspace_data();
     let store = runtime.lock();
     if store.folder().as_os_str() != std::ffi::OsStr::new(folder) {
         return Err("The configuration folder changed. Reload before saving.".into());
@@ -478,12 +582,21 @@ fn save(
     }
     #[cfg(unix)]
     let mut config = Config::default();
+    let mut seeded = false;
     let result = store.edit_workspaces(
         based_on,
         edit.files(),
-        runtime.workspace_data(),
+        data,
         edit.rename(),
         |namespaces| {
+            if implied(&store, data, namespaces.get("desks")) {
+                seed_rows(
+                    namespaces
+                        .entry("desks".into())
+                        .or_insert_with(|| json!({})),
+                )?;
+                seeded = true;
+            }
             let updated = edit_file(namespaces, &computer, edit)?;
             #[cfg(unix)]
             {
@@ -519,7 +632,7 @@ fn save(
         .inspect_err(|_| {
             #[cfg(unix)]
             if let (Some(manager), Some(state)) = (manager, state.as_mut())
-                && store.check_workspace_edit().is_err()
+                && store.has_workspace_edit()
             {
                 state.workspace_edit_pending = true;
                 state.revision += 1;
@@ -528,6 +641,9 @@ fn save(
             }
         })
         .map_err(|error| error.to_string())?;
+    if seeded {
+        let _ = remember(data, |record| record.seeded.insert(folder_key(&store)));
+    }
     #[cfg(unix)]
     if let (Some(manager), Some(state)) = (manager, state.as_mut()) {
         let screens = crate::tiling::screens(&state.observation.displays);
@@ -562,6 +678,7 @@ fn save(
             .desks
             .replace_config(config.with_displays(overrides), &screens);
         state.desk_error = None;
+        state.workspace_edit_pending = false;
         state.revision += 1;
         manager.changed.notify_all();
         manager.wake();
@@ -569,11 +686,19 @@ fn save(
     Ok(revision)
 }
 
+/// The files a Workspace edit saves to, by namespace.
+const EDITED: [&str; 3] = ["desks", "workspace", "computers"];
+
 fn snapshot(app: &AppHandle, runtime: &RuntimeState) -> Result<Value, String> {
     let store = runtime.store();
+    let data = runtime.workspace_data();
+    // Try again to save the Workspaces earlier releases implied.
+    let seed_error = seed(&store, data).err().map(|error| error.to_string());
     let snapshot = store.load().map_err(|error| error.to_string())?;
     let values = &snapshot.document.namespaces;
-    let config = Config::parse(values.get("desks"))?;
+    let pending = implied(&store, data, values.get("desks"));
+    let desks = with_implied(&store, data, values.get("desks").cloned());
+    let config = Config::parse(desks.as_ref())?;
     let computer = runtime.computer();
     let overrides = values
         .get("computers")
@@ -582,8 +707,11 @@ fn snapshot(app: &AppHandle, runtime: &RuntimeState) -> Result<Value, String> {
     Ok(json!({
         "folder": snapshot.folder,
         "revision": snapshot.revision,
-        "problem": snapshot.recovered_from.or(snapshot.bench_error),
-        "upgraded": std::fs::read(runtime.workspace_data().join(MIGRATION)).is_ok_and(|bytes| bytes == b"true"),
+        // Only a problem in a file an edit saves to stops editing.
+        "problem": store.problem_with(&EDITED).map_err(|error| error.to_string())?,
+        "notice": workspace_edit_notice(),
+        "upgraded": pending || migration(data).seeded.contains(&folder_key(&store)),
+        "upgradeError": seed_error.filter(|_| pending),
         "workspaces": config.named.iter().map(|desk| describe(desk, values, overrides)).collect::<Vec<_>>(),
         "status": status(app),
     }))
@@ -637,7 +765,7 @@ fn describe(desk: &Named, values: &BTreeMap<String, Value>, overrides: Option<&V
                         keys.push(json!({"chord": chord, "scope": kind, "command": binding}));
                     } else if binding["run"]
                         .as_str()
-                        .is_some_and(|script| script.contains(&desk.name))
+                        .is_some_and(|script| mentions(script, &desk.name))
                     {
                         commands.push(format!("Command key {chord}"));
                     }
@@ -648,7 +776,7 @@ fn describe(desk: &Named, values: &BTreeMap<String, Value>, overrides: Option<&V
             for (hook, script) in hooks {
                 if script
                     .as_str()
-                    .is_some_and(|script| script.contains(&desk.name))
+                    .is_some_and(|script| mentions(script, &desk.name))
                 {
                     commands.push(format!("Hook {hook}"));
                 }
@@ -705,15 +833,15 @@ fn command_links(items: &Value, name: &str, path: &str, found: &mut Vec<String>)
                     let command = &target["command"];
                     command["script"]
                         .as_str()
-                        .is_some_and(|script| script.contains(name))
+                        .is_some_and(|script| mentions(script, name))
                         || command["program"]
                             .as_str()
-                            .is_some_and(|program| program.contains(name))
+                            .is_some_and(|program| mentions(program, name))
                         || command["args"]
                             .as_array()
                             .into_iter()
                             .flatten()
-                            .any(|arg| arg.as_str().is_some_and(|arg| arg.contains(name)))
+                            .any(|arg| arg.as_str().is_some_and(|arg| mentions(arg, name)))
                 })
             })
         {
@@ -721,6 +849,21 @@ fn command_links(items: &Value, name: &str, path: &str, found: &mut Vec<String>)
         }
         command_links(&item["items"], name, &path, found);
     }
+}
+
+/// Whether a shell command names the Workspace as a whole word or argument,
+/// so a Workspace called `1` is not found inside `sleep 10`.
+fn mentions(command: &str, name: &str) -> bool {
+    let name = name.trim();
+    if name.is_empty() {
+        return false;
+    }
+    let separates =
+        |c: Option<char>| c.is_none_or(|c| c.is_whitespace() || "'\"`=,;:()[]{}<>|&".contains(c));
+    command.match_indices(name).any(|(at, found)| {
+        separates(command[..at].chars().next_back())
+            && separates(command[at + found.len()..].chars().next())
+    })
 }
 
 #[cfg(test)]
@@ -750,6 +893,7 @@ mod tests {
         initialise(&fresh, &local).unwrap();
         assert!(fresh.is_new(), "a first run does not create a config file");
         fs::create_dir_all(fresh.folder()).unwrap();
+        fs::write(fresh.folder().join("tiling.schema.json"), "{}").unwrap();
         fs::write(
             fresh.file("tiling"),
             "# made after the upgrade\ninner = 5\n",
@@ -757,6 +901,7 @@ mod tests {
         .unwrap();
         initialise(&fresh, &local).unwrap();
         assert!(fresh.peek_namespace("desks").unwrap().is_none());
+        assert_eq!(with_implied(&fresh, &local, None), None);
 
         let upgraded = ConfigStore::new(root.path().join("upgraded"));
         let local = root.path().join("old-local");
@@ -773,7 +918,7 @@ mod tests {
             Config::parse(upgraded.peek_namespace("desks").unwrap().as_ref()).unwrap(),
             Config::legacy()
         );
-        assert_eq!(fs::read(local.join(MIGRATION)).unwrap(), b"true");
+        assert!(migration(&local).seeded.contains(&folder_key(&upgraded)));
         fs::write(
             upgraded.file("tiling"),
             "version = 1\n[workspaces]\nnamed = []\n",
@@ -784,6 +929,184 @@ mod tests {
             crate::manager::desk_names(upgraded.peek_namespace("desks").unwrap().as_ref())
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn an_unwritten_seed_keeps_the_old_defaults_in_memory_and_retries() {
+        let root = tempfile::tempdir().unwrap();
+        let local = root.path().join("local");
+        let store = ConfigStore::new(root.path().join("old"));
+        fs::create_dir_all(store.folder()).unwrap();
+        let keys = "version = 1\n[shortcuts.direct]\n\"Alt+1\" = 'desk-switch 1'\n";
+        fs::write(
+            store
+                .folder()
+                .join(crate::runtime::config::last_good_name("tiling")),
+            keys,
+        )
+        .unwrap();
+        fs::write(store.file("tiling"), format!("{keys}[hooks\n")).unwrap();
+        assert!(matches!(
+            initialise(&store, &local),
+            Err(ConfigError::Broken(_))
+        ));
+        let desks = store.read_namespace("desks").unwrap();
+        assert_eq!(desks, None);
+        let desks = with_implied(&store, &local, desks);
+        assert_eq!(Config::parse(desks.as_ref()).unwrap(), Config::legacy());
+        assert!(!migration(&local).seeded.contains(&folder_key(&store)));
+
+        fs::write(store.file("tiling"), keys).unwrap();
+        seed(&store, &local).unwrap();
+        let written = store.read_namespace("desks").unwrap();
+        assert_eq!(Config::parse(written.as_ref()).unwrap(), Config::legacy());
+        assert_eq!(with_implied(&store, &local, written.clone()), written);
+        assert!(migration(&local).seeded.contains(&folder_key(&store)));
+    }
+
+    #[test]
+    fn a_folder_adopted_later_is_seeded_by_its_contents() {
+        let root = tempfile::tempdir().unwrap();
+        let local = root.path().join("local");
+        let fresh = ConfigStore::new(root.path().join("fresh"));
+        initialise(&fresh, &local).unwrap();
+        fs::create_dir_all(fresh.folder()).unwrap();
+        fs::write(fresh.file("tiling"), "inner = 5\n").unwrap();
+
+        // An earlier release's folder, chosen later on this computer.
+        let old = ConfigStore::new(root.path().join("dotfiles"));
+        fs::create_dir_all(old.folder()).unwrap();
+        fs::write(old.file("leaders"), "version = 1\n").unwrap();
+        seed(&old, &local).unwrap();
+        assert_eq!(
+            crate::manager::desk_names(old.peek_namespace("desks").unwrap().as_ref())
+                .unwrap()
+                .len(),
+            7
+        );
+
+        // A brand-new folder's empty start moves with its tiling.toml.
+        let moved = ConfigStore::new(root.path().join("moved"));
+        fs::create_dir_all(moved.folder()).unwrap();
+        fs::copy(fresh.file("tiling"), moved.file("tiling")).unwrap();
+        relocated(&fresh, &moved, &local, true);
+        seed(&moved, &local).unwrap();
+        assert!(moved.peek_namespace("desks").unwrap().is_none());
+    }
+
+    #[test]
+    fn an_edit_on_the_implied_workspaces_keeps_them() {
+        let root = tempfile::tempdir().unwrap();
+        let local = root.path().join("local");
+        let store = ConfigStore::new(root.path().join("old"));
+        fs::create_dir_all(store.folder()).unwrap();
+        fs::write(store.file("tiling"), "version = 1\n").unwrap();
+        let edit = Edit::Create {
+            name: "Mail".into(),
+            color: None,
+            display: "".into(),
+            position: 7,
+        };
+        let mut seeded = false;
+        store
+            .edit_workspaces(
+                &store.current_revision().unwrap(),
+                edit.files(),
+                &local,
+                None,
+                |values| {
+                    if implied(&store, &local, values.get("desks")) {
+                        seed_rows(values.entry("desks".into()).or_insert_with(|| json!({})))?;
+                        seeded = true;
+                    }
+                    edit_file(values, "Work Mac", &edit).map(|_| ())
+                },
+                || Ok(None),
+            )
+            .unwrap();
+        assert!(seeded);
+        let names =
+            crate::manager::desk_names(store.peek_namespace("desks").unwrap().as_ref()).unwrap();
+        assert_eq!(names, ["1", "2", "3", "4", "5", "6", "7", "Mail"]);
+    }
+
+    #[test]
+    fn names_differing_in_case_still_load_but_new_ones_must_differ() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(root.path());
+        fs::write(
+            store.file("tiling"),
+            "version = 1\n[hooks]\nfocus-changed = 'echo hi'\n[workspaces]\nnamed = [{ name = 'code' }, { name = 'Code' }]\n",
+        )
+        .unwrap();
+        let snapshot = store.load().unwrap();
+        assert_eq!(snapshot.recovered_from, None);
+        assert_eq!(
+            snapshot.document.namespaces["tiling"]["hooks"]["focus-changed"],
+            "echo hi"
+        );
+        assert_eq!(
+            crate::manager::desk_names(snapshot.document.namespaces.get("desks")).unwrap(),
+            ["code", "Code"]
+        );
+        let create = Edit::Create {
+            name: "CODE".into(),
+            color: None,
+            display: "".into(),
+            position: 0,
+        };
+        assert!(apply(&store, root.path(), create).is_err());
+        let rename = Edit::Rename {
+            name: "code".into(),
+            target: "CoDe".into(),
+        };
+        assert!(apply(&store, root.path(), rename).is_err());
+        let recolour = Edit::Color {
+            name: "Code".into(),
+            color: Some("#112233".into()),
+        };
+        apply(&store, root.path(), recolour).unwrap();
+    }
+
+    #[test]
+    fn shell_commands_mention_a_workspace_only_as_a_whole_word() {
+        for (command, name) in [
+            ("nimble desk-switch 1", "1"),
+            ("nimble workspace-send '1'", "1"),
+            ("open --workspace=1 && echo done", "1"),
+            ("nimble desk-switch \"Deep Work\"", "Deep Work"),
+        ] {
+            assert!(mentions(command, name), "{command}");
+        }
+        for (command, name) in [
+            ("sleep 10", "1"),
+            ("open -a App1", "1"),
+            ("echo $1", "1"),
+            ("cd ~/Code/project", "Code"),
+            ("codesign --verify", "code"),
+            ("anything", " "),
+        ] {
+            assert!(!mentions(command, name), "{command}");
+        }
+        let desk = Named {
+            name: "1".into(),
+            color: None,
+            display: String::new(),
+        };
+        let values = BTreeMap::from([(
+            "tiling".to_owned(),
+            json!({
+                "shortcuts": {"direct": {
+                    "Alt+S": {"run": "sleep 10 && say 11"},
+                    "Alt+1": {"run": "nimble desk-switch 1"},
+                }},
+                "hooks": {"focus-changed": "sketchybar --trigger 10"},
+            }),
+        )]);
+        assert_eq!(
+            describe(&desk, &values, None)["commands"],
+            json!(["Command key Alt+1"])
         );
     }
 

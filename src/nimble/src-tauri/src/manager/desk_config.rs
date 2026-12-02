@@ -102,11 +102,13 @@ impl Config {
         };
         let config: Self = serde_json::from_value(value.clone())
             .map_err(|e| format!("Invalid workspace settings: {e}"))?;
+        // Names differing only in case stay readable, as in earlier releases.
+        // The editor refuses them for new and renamed Workspaces.
         let mut names = BTreeSet::new();
         if config
             .named
             .iter()
-            .any(|d| d.name.trim().is_empty() || !names.insert(d.name.trim().to_lowercase()))
+            .any(|d| d.name.trim().is_empty() || !names.insert(&d.name))
         {
             return Err("Each workspace needs a unique, non-empty name.".into());
         }

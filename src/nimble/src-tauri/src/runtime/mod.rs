@@ -120,7 +120,7 @@ impl RuntimeState {
     }
 
     /// Opens the configuration in the folder the user chose, or `default`.
-    fn open_in(
+    pub(crate) fn open_in(
         app_config: PathBuf,
         app_data: PathBuf,
         workspace_data: PathBuf,
@@ -129,7 +129,7 @@ impl RuntimeState {
         let folder = config::read_location(&app_config, default);
         // Commands no longer need trusting; drop the list earlier versions kept.
         let _ = std::fs::remove_file(app_data.join(RETIRED_TRUST_FILE));
-        let store = ConfigStore::new(folder);
+        let store = ConfigStore::new(folder).with_local(&workspace_data);
         if let Err(error) = crate::manager::editor::initialise(&store, &workspace_data) {
             eprintln!("Nimble could not initialise Workspaces: {error}");
         }
@@ -174,9 +174,16 @@ impl RuntimeState {
         &self.app_data
     }
 
-    /// Local storage for Workspace migration and parked windows.
+    /// Local storage for Workspace migration, unfinished Workspace edits and
+    /// parked windows.
     pub(crate) fn workspace_data(&self) -> &Path {
         &self.workspace_data
+    }
+
+    /// The `desks` namespace as Nimble uses it, including the Workspaces an
+    /// earlier release implied until they are saved.
+    pub(crate) fn desks(&self, store: &ConfigStore, desks: Option<Value>) -> Option<Value> {
+        crate::manager::editor::with_implied(store, &self.workspace_data, desks)
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, ConfigStore> {
@@ -190,8 +197,15 @@ impl RuntimeState {
 
     fn relocate(&self, to: &std::path::Path) -> Result<ConfigSnapshot, String> {
         let mut inner = self.lock();
+        let copied_tiling = std::fs::symlink_metadata(inner.file("tiling")).is_ok()
+            && std::fs::symlink_metadata(ConfigStore::new(to).file("tiling")).is_err();
         let moved = inner.relocate(to).map_err(|e| e.to_string())?;
         config::write_location(&self.app_config, to).map_err(|e| e.to_string())?;
+        crate::manager::editor::relocated(&inner, &moved, &self.workspace_data, copied_tiling);
+        // A folder an earlier release used gets its implied Workspaces written.
+        if let Err(error) = crate::manager::editor::seed(&moved, &self.workspace_data) {
+            eprintln!("Nimble could not save the earlier Workspaces: {error}");
+        }
         *inner = moved;
         inner.load().map_err(|e| e.to_string())
     }
