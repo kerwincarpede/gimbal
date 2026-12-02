@@ -4,7 +4,9 @@ Nimble can mark the window you're typing into, so you can see where your keys go
 
 ## Presets
 
-**Focus** starts with six presets. Each sets the whole look: style, colour, width, roundness, placement, opacity, blend, dimming and motion. Choose one, then change any control below it; the preview shows the result at once.
+**Focus** fits on one screen: the switch that turns the highlight on, a live preview, and three tabs beside it. **Presets** is open at first, **Customise** tunes the look, and **When it shows** holds **Signals**, **Hide in full screen**, **Hide while moving** and **Skip these apps**. Focus remembers the tab you last had open.
+
+**Presets** has six presets. Each sets the whole look: style, colour, width, roundness, placement, opacity, blend, dimming and motion. Choose one, then change any part of it under **Customise**; the preview shows the result at once.
 
 | Preset | Style | Width | Opacity | Motion | Colour |
 | --- | --- | --- | --- | --- | --- |
@@ -16,6 +18,8 @@ Nimble can mark the window you're typing into, so you can see where your keys go
 | **Flash** | frame | 5 px | 100% | flash | accent |
 
 Every preset has 16 px corners, sits outside the window and has no blend. Choosing a preset keeps whether the highlight is on, **Signals**, **Hide in full screen** and **Skip these apps**.
+
+**Customise** splits the look into **Shape** (style, width, roundness and placement), **Colour** (colour, opacity and blend) and **Effects** (dimming and motion). One part is open at a time; the others show a line saying what they hold. Controls that would change nothing stay hidden: the colour picker shows once the colour is **Custom**, **Blend** only for Frame and Tag, which fade their edge, and the dimming slider once **Dim others** is on. With the style set to **None**, nothing is drawn around the window, so only dimming is left to tune.
 
 Once you change a control, your look shows as **Custom**. It stays there while you try other presets, so choosing **Custom** again brings your changes back. To keep it for good, choose **Save as preset** under the preview and give it a name. Your presets sit beside the built-in ones; saving under the name of one of your presets replaces it, and the bin on its card deletes it.
 

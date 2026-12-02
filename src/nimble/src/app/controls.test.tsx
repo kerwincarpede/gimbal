@@ -70,6 +70,25 @@ describe("Segmented", () => {
     render(<Segmented label="Count" options={[...options]} value="one" onChange={() => {}} />);
     expect(screen.getByRole("radiogroup", { name: "Count" })).toBeInTheDocument();
   });
+  it("makes each option a tab of its panel, moved between with the arrow keys", () => {
+    const onChange = vi.fn();
+    render(<Segmented label="Parts" role="tablist" id="parts" options={[...options]} value="one" onChange={onChange} />);
+    const list = screen.getByRole("tablist", { name: "Parts" });
+    const one = screen.getByRole("tab", { name: "One" });
+    expect(one).toHaveAttribute("aria-selected", "true");
+    expect(one).toHaveAttribute("id", "parts-tab-one");
+    expect(one).toHaveAttribute("aria-controls", "parts-one");
+    expect(one).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("tab", { name: "Two" })).toHaveAttribute("tabindex", "-1");
+    fireEvent.keyDown(list, { key: "ArrowRight" });
+    expect(onChange).toHaveBeenLastCalledWith("two");
+    expect(screen.getByRole("tab", { name: "Two" })).toHaveFocus();
+    // Three is disabled, so going back from One wraps round to Two.
+    fireEvent.keyDown(list, { key: "ArrowLeft" });
+    expect(onChange).toHaveBeenLastCalledWith("two");
+    fireEvent.keyDown(list, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("Switch", () => {

@@ -339,6 +339,55 @@ export function waylandSnippet(compositor: Compositor | null, settings: Highligh
 
 export const COMPOSITOR_NAMES: Record<Compositor, string> = { hyprland: "Hyprland", sway: "sway", niri: "niri", other: "This compositor" };
 
+/** The size Focus's preview is laid out for; a preview of another size scales its windows to fit. */
+export const PREVIEW_SIZE = { width: 446, height: 260 };
+
+/** The focused window and the one behind it in a preview `width` by `height` pixels. */
+export function previewRects(width: number, height: number): { focused: HighlightRect; other: HighlightRect } {
+  const sx = width / PREVIEW_SIZE.width;
+  const sy = height / PREVIEW_SIZE.height;
+  const scale = (rect: HighlightRect): HighlightRect => ({
+    x: Math.round(rect.x * sx),
+    y: Math.round(rect.y * sy),
+    width: Math.round(rect.width * sx),
+    height: Math.round(rect.height * sy),
+  });
+  return { focused: scale({ x: 70, y: 58, width: 270, height: 160 }), other: scale({ x: 236, y: 26, width: 210, height: 130 }) };
+}
+
+/** Which of Focus's controls apply to a look: the rest change nothing you can see, so Focus hides them. */
+export function controlsFor(look: Look): { mark: boolean; blend: boolean; dimming: boolean } {
+  return {
+    mark: look.mark !== "none",
+    // Only Frame and Tag fade their edge out; Aura is a glow already.
+    blend: look.mark === "frame" || look.mark === "tag",
+    dimming: look.dimOthers > 0,
+  };
+}
+
+/** What Focus calls each style, placement and motion. */
+export const MARK_NAMES: Record<Mark, string> = { frame: "Frame", aura: "Aura", corners: "Corners", tag: "Tag", none: "None" };
+export const PLACEMENT_NAMES: Record<Placement, string> = { outside: "Outside", center: "On the edge", inside: "Inside" };
+export const MOTION_NAMES: Record<Motion, string> = { jump: "Jump", glide: "Glide", flash: "Flash" };
+
+/** The colour setting as Focus names it: Accent, System, Desk or the hex code. */
+export function colorName(color: string): string {
+  if (color === "accent") return "Accent";
+  if (color === "system") return "System";
+  if (color === "desk") return "Desk";
+  return color.toLowerCase();
+}
+
+/** One line each for Customise's closed sections, so you see what they hold without opening them. */
+export function lookSummary(look: Look): { shape: string; colour: string; effects: string } {
+  const shown = controlsFor(look);
+  const shape = shown.mark ? [MARK_NAMES[look.mark], `${look.width} px`, PLACEMENT_NAMES[look.placement]] : [MARK_NAMES.none];
+  const colour = [colorName(look.color), `${look.opacity}%`, ...(shown.blend && look.blend > 0 ? [`${look.blend}% blend`] : [])];
+  const dim = look.dimOthers > 0 ? `Dims others ${look.dimOthers}%` : "No dimming";
+  const effects = shown.mark ? [dim, MOTION_NAMES[look.motion]] : [dim];
+  return { shape: shape.join(" · "), colour: colour.join(" · "), effects: effects.join(" · ") };
+}
+
 /** How far `value` sits along `min`–`max`, as a percentage for the track's fill. */
 export function rangeFill(value: number, min: number, max: number): number {
   if (max <= min) return 0;

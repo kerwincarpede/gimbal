@@ -1,5 +1,6 @@
 import { seconds } from "./format";
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { tabIds } from "./tabs";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 
 export interface SegmentOption<T extends string> {
   value: T;
@@ -15,12 +16,19 @@ interface SegmentedProps<T extends string> {
   onChange: (value: T) => void;
   size?: "sm";
   full?: boolean;
-  /** `nav` marks the current page instead of a checked radio. */
-  role?: "radiogroup" | "nav";
+  /**
+   * `nav` marks the current page instead of a checked radio. `tablist` makes
+   * each option a tab that shows the panel `tabIds(id, value)` names, and the
+   * arrow keys move between them.
+   */
+  role?: "radiogroup" | "nav" | "tablist";
+  /** With `tablist`: the prefix of each tab's and panel's id. */
+  id?: string;
 }
 
+
 /** A segmented control whose thumb slides into its detent. */
-export function Segmented<T extends string>({ label, options, value, onChange, size, full, role = "radiogroup" }: SegmentedProps<T>) {
+export function Segmented<T extends string>({ label, options, value, onChange, size, full, role = "radiogroup", id = "seg" }: SegmentedProps<T>) {
   const root = useRef<HTMLDivElement>(null);
   const [thumb, setThumb] = useState<{ width: number; left: number } | null>(null);
   const [ready, setReady] = useState(false);
@@ -43,7 +51,12 @@ export function Segmented<T extends string>({ label, options, value, onChange, s
   const className = ["seg", size, full ? "full" : "", ready ? "ready" : ""].filter(Boolean).join(" ");
   const buttons = options.map((option) => {
     const on = option.value === value;
-    const state = role === "nav" ? { "aria-current": on ? ("page" as const) : undefined } : { role: "radio", "aria-checked": on };
+    const ids = tabIds(id, option.value);
+    const state = role === "nav"
+      ? { "aria-current": on ? ("page" as const) : undefined }
+      : role === "tablist"
+        ? { role: "tab", id: ids.tab, "aria-selected": on, "aria-controls": ids.panel, tabIndex: on ? 0 : -1 }
+        : { role: "radio", "aria-checked": on };
     return (
       <button
         key={option.value}
@@ -61,6 +74,25 @@ export function Segmented<T extends string>({ label, options, value, onChange, s
   const thumbEl = (
     <span className="seg-thumb" aria-hidden="true" style={thumb ? { width: thumb.width, transform: `translateX(${thumb.left - 3}px)` } : undefined} />
   );
+  // Tabs take one stop in the tab order; the arrow keys choose the next one.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    const usable = options.filter((option) => !option.disabled);
+    const at = usable.findIndex((option) => option.value === value);
+    const next = usable[(at + step + usable.length) % usable.length];
+    event.preventDefault();
+    onChange(next.value);
+    root.current?.querySelector<HTMLButtonElement>(`button[data-value="${CSS.escape(next.value)}"]`)?.focus();
+  };
+  if (role === "tablist") {
+    return (
+      <div ref={root} className={className} role="tablist" aria-label={label} onKeyDown={onKeyDown}>
+        {thumbEl}
+        {buttons}
+      </div>
+    );
+  }
   return role === "nav" ? (
     <nav ref={root} className={className} aria-label={label}>
       {thumbEl}
