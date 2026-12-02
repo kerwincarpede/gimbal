@@ -48,10 +48,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
-        ))
+        .plugin(background::autostart_plugin())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(leader::shortcut::on_shortcut)
@@ -68,10 +65,10 @@ pub fn run() {
             ));
             appearance::start(app.handle());
             runtime::start_watch(app.handle());
-            manager::start(app.handle().clone());
+            let args: Vec<String> = std::env::args().collect();
+            manager::start(app.handle().clone(), &args);
             background::start(app.handle());
             leader::start(app.handle());
-            let args: Vec<String> = std::env::args().collect();
             background::on_first_launch(app.handle(), &args);
             Ok(())
         })

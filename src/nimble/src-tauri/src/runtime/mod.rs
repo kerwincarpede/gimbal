@@ -249,6 +249,10 @@ pub enum RuntimeRequest {
     StartAtLogin,
     /// Turns starting at login on or off.
     SetStartAtLogin { enabled: bool },
+    /// Whether this Mac resumes window management at login.
+    ResumeWindowManagementAtLogin,
+    /// Saves this Mac’s choice without changing either login or ownership now.
+    SetResumeWindowManagementAtLogin { enabled: bool },
     /// Quits Nimble, rather than closing to the background.
     Quit,
     /// Whether the tray or menu-bar icon could be shown.
@@ -455,6 +459,22 @@ pub async fn handle<R: Runtime>(
         RuntimeRequest::StartAtLogin => to_value(crate::background::start_at_login(app)?),
         RuntimeRequest::SetStartAtLogin { enabled } => {
             to_value(crate::background::set_start_at_login(app, enabled)?)
+        }
+        RuntimeRequest::ResumeWindowManagementAtLogin => {
+            let folder = state.data_folder().to_path_buf();
+            to_value(
+                blocking(move || crate::background::resume_window_management_at_login(&folder))
+                    .await?,
+            )
+        }
+        RuntimeRequest::SetResumeWindowManagementAtLogin { enabled } => {
+            let folder = state.data_folder().to_path_buf();
+            to_value(
+                blocking(move || {
+                    crate::background::set_resume_window_management_at_login(&folder, enabled)
+                })
+                .await??,
+            )
         }
         RuntimeRequest::Quit => {
             crate::background::quit(app);

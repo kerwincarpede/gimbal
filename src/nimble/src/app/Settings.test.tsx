@@ -21,6 +21,7 @@ const SNAPSHOT: ConfigSnapshot = { folder: "/home/me/.config/nimble", revision: 
 interface Backend {
   permissions?: Permissions | (() => Permissions);
   startAtLogin?: boolean;
+  resumeAtLogin?: boolean;
   setStartAtLogin?: (enabled: boolean) => boolean;
   tray?: boolean;
   quit?: () => null;
@@ -46,6 +47,10 @@ function backend(options: Backend = {}): CommandCall[] {
           return options.startAtLogin ?? false;
         case "setStartAtLogin":
           return options.setStartAtLogin ? options.setStartAtLogin(request.enabled) : request.enabled;
+        case "resumeWindowManagementAtLogin":
+          return options.resumeAtLogin ?? false;
+        case "setResumeWindowManagementAtLogin":
+          return request.enabled;
         case "background":
           return { tray: options.tray ?? true };
         case "quit":
@@ -61,10 +66,6 @@ function backend(options: Backend = {}): CommandCall[] {
           return options.importConfig ? options.importConfig() : null;
         case "files":
           return FILES;
-        case "computer":
-          return "studio";
-        case "renameComputer":
-          return request.name.trim();
         case "openFile":
           return null;
         case "export":
@@ -214,6 +215,42 @@ describe("Settings", () => {
       fireEvent.click(toggle);
       await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
       expect(requests(calls, "setStartAtLogin")).toEqual([{ kind: "setStartAtLogin", enabled: false }]);
+      expect(screen.queryByRole("switch", { name: "Resume window management at login" })).toBeNull();
+      expect(requests(calls, "resumeWindowManagementAtLogin")).toEqual([]);
+    });
+
+    it("saves the two login preferences separately on macOS", async () => {
+      const calls = backend();
+      settings({ platform: "macos" });
+      const start = screen.getByRole("switch", { name: "Start at login" });
+      const resume = screen.getByRole("switch", { name: "Resume window management at login" });
+      await waitFor(() => expect(resume).toBeEnabled());
+      expect(resume).toHaveAttribute("aria-checked", "false");
+      expect(screen.getByText(/Requires Start at login/)).toBeInTheDocument();
+
+      fireEvent.click(resume);
+      await waitFor(() => expect(resume).toHaveAttribute("aria-checked", "true"));
+      expect(start).toHaveAttribute("aria-checked", "false");
+      expect(requests(calls, "setStartAtLogin")).toEqual([]);
+
+      fireEvent.click(start);
+      await waitFor(() => expect(start).toHaveAttribute("aria-checked", "true"));
+      fireEvent.click(resume);
+      await waitFor(() => expect(resume).toHaveAttribute("aria-checked", "false"));
+      expect(start).toHaveAttribute("aria-checked", "true");
+      expect(requests(calls, "setStartAtLogin")).toEqual([{ kind: "setStartAtLogin", enabled: true }]);
+      expect(requests(calls, "setResumeWindowManagementAtLogin")).toEqual([
+        { kind: "setResumeWindowManagementAtLogin", enabled: true },
+        { kind: "setResumeWindowManagementAtLogin", enabled: false },
+      ]);
+    });
+
+    it("loads this Mac's saved resume preference when Start at login is off", async () => {
+      backend({ resumeAtLogin: true });
+      settings({ platform: "macos" });
+      await waitFor(() => expect(screen.getByRole("switch", { name: "Resume window management at login" }))
+        .toHaveAttribute("aria-checked", "true"));
+      expect(screen.getByRole("switch", { name: "Start at login" })).toHaveAttribute("aria-checked", "false");
     });
 
     it("says why Start at login could not change", async () => {
@@ -382,17 +419,15 @@ describe("Settings", () => {
       expect(requests(calls, "import")).toEqual([{ kind: "import", basedOn: "r1" }, { kind: "import", basedOn: "r2" }]);
     });
 
-    it("renames this computer", async () => {
+    it.each<Platform>(["macos", "windows", "linux"])("does not expose computer naming on %s", async (platform) => {
       const calls = backend();
-      settings({ section: "general" });
-      const input = await screen.findByRole("textbox", { name: "Computer name" });
-      await waitFor(() => expect(input).toHaveValue("studio"));
-      expect(screen.getByRole("button", { name: "Rename" })).toBeDisabled();
-      fireEvent.change(input, { target: { value: "Work laptop " } });
-      fireEvent.click(screen.getByRole("button", { name: "Rename" }));
-      expect(await screen.findByText("Computer renamed")).toBeInTheDocument();
-      expect(requests(calls, "renameComputer")).toEqual([{ kind: "renameComputer", name: "Work laptop " }]);
-      expect(input).toHaveValue("Work laptop");
+      settings({ section: "general", platform });
+      await waitFor(() => expect(requests(calls, "background")).toHaveLength(1));
+      expect(screen.queryByText("Computer name")).not.toBeInTheDocument();
+      expect(screen.queryByRole("textbox", { name: "Computer name" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Rename" })).not.toBeInTheDocument();
+      expect(requests(calls, "computer")).toEqual([]);
+      expect(requests(calls, "renameComputer")).toEqual([]);
     });
 
     it("keeps the files and imports usable while a workspace save is refused, but not while one is pending", async () => {

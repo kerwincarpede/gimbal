@@ -64,8 +64,9 @@ fn listen(dir: &Path) -> io::Result<(UnixListener, fs::File)> {
     Ok((UnixListener::bind(socket)?, lock))
 }
 
-pub(super) fn host(manager: Arc<Manager>) -> io::Result<()> {
+pub(super) fn host(manager: Arc<Manager>, before_serving: impl FnOnce()) -> io::Result<()> {
     let (listener, lock) = listen(&directory()?)?;
+    before_serving();
     thread::spawn(move || {
         let _lock = lock;
         let clients = Arc::new(AtomicUsize::new(0));

@@ -324,6 +324,12 @@ mod tests {
         let computers = schema("computers").to_string();
         assert!(computers.contains("deskDisplays"));
         assert!(computers.contains("keyboard"));
+        assert!(!computers.contains("resumeWindowManagementAtLogin"));
+        assert!(
+            settings["properties"]
+                .get("resumeWindowManagementAtLogin")
+                .is_none()
+        );
         assert!(computers.contains("textScale"));
     }
 
