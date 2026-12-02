@@ -71,7 +71,7 @@ Under the system's reduced-motion setting the mark always jumps.
 
 ## Platforms
 
-- **macOS:** the mark has a see-through window of its own, just around the focused window, which macOS moves as it moves the window. While you drag a window by its title bar, Nimble places the mark from the mouse and checks it against the app every 100 ms. A see-through window on each display only dims the other windows.
+- **macOS:** the mark has a see-through window of its own, just around the focused window, which macOS moves as it moves the window. While you drag a window by its title bar, each of the mouse's own drag events moves the mark's window with it, and Nimble checks it against the app every 100 ms. Nimble only listens to those events; it never changes or keeps them. A see-through window on each display only dims the other windows.
 - **Windows and Linux on X11:** Nimble draws the mark in a see-through window on each display that ignores the pointer.
 - **Windows 11:** a Frame 1 px wide, at 100% opacity, with no blend, no dimming and a custom `#rrggbb` colour uses the system's own window border instead, restored when focus moves and when Nimble quits. Accent, system and desk colours use the overlay. The native border is skipped for ignored apps, full-screen windows and Nimble's leader menu, and while a signal shows.
 - **X11 without a compositor:** the mark is drawn solid, without glow or fading.

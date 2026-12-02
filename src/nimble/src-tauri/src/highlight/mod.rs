@@ -454,13 +454,25 @@ fn mark_state(inner: &Inner) -> HighlightState {
 /// for the mark, or nowhere while there is no mark.
 fn mark_frame(inner: &Inner) -> Option<Rect> {
     let focused = inner.focused.as_ref().filter(|_| marked(inner))?;
-    let rect = focused.rect;
-    Some(Rect {
+    Some(around(focused.rect))
+}
+
+/// The mark's own window around a window at `rect`.
+fn around(rect: Rect) -> Rect {
+    Rect {
         x: rect.x - MARK_MARGIN,
         y: rect.y - MARK_MARGIN,
         width: rect.width + MARK_MARGIN * 2.0,
         height: rect.height + MARK_MARGIN * 2.0,
-    })
+    }
+}
+
+/// The mouse let go of a window it was moving the mark's window with:
+/// `publish` puts the mark's window again, wherever the mouse left it.
+#[cfg(target_os = "macos")]
+fn release_mark<R: Runtime>(app: &AppHandle<R>) {
+    lock().mark_frame = None;
+    publish(app);
 }
 
 #[cfg(target_os = "linux")]

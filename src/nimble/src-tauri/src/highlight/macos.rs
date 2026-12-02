@@ -16,18 +16,22 @@ use std::{
     ptr,
     sync::{
         Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
 
+use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes};
 use core_foundation::{
     base::{CFType, CFTypeID, CFTypeRef, TCFType},
     boolean::CFBoolean,
     string::{CFString, CFStringRef},
 };
 use core_graphics::{
-    event::CGEvent,
+    event::{
+        CGEvent, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement,
+        CGEventType, CallbackResult,
+    },
     event_source::{CGEventSource, CGEventSourceStateID},
     geometry::{CGPoint, CGSize},
 };
@@ -128,6 +132,21 @@ const DOCK_NOTIFICATIONS: [&str; 4] = [
     "AXExposeShowDesktop",
     "AXExposeExit",
 ];
+
+/// The title-bar drag the main thread follows straight from the mouse's
+/// events, moving the mark's window in the same instant; `None` when no
+/// window is being dragged that way.
+static GLUED: Mutex<Option<Grab>> = Mutex::new(None);
+/// The mark's own NSWindow, for the main thread's mouse tap; `0` until it
+/// is first placed. The window is only ever hidden, never released.
+static MARK_WINDOW: AtomicUsize = AtomicUsize::new(0);
+/// Whether the main thread's mouse tap is listening.
+static TAP_READY: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// The main thread's mouse tap, kept for as long as Nimble runs.
+    static TAP: RefCell<Option<CGEventTap<'static>>> = const { RefCell::new(None) };
+}
 
 /// The running tracker's generation; `0` when none runs. A tracker thread
 /// ends when the generation is no longer its own.
@@ -368,6 +387,7 @@ unsafe extern "C" fn on_notification(
 }
 
 fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
+    let _ = app.run_on_main_thread(listen_for_drags);
     let mut observer: Option<Observer> = None;
     let mut dock: Option<Observer> = None;
     let mut dock_checked: Option<Instant> = None;
@@ -445,6 +465,17 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
             last = Some(Some(moved));
             events.moved = true;
         }
+        // Once the window is known to move with the mouse, the main thread
+        // moves the mark's window on each of the mouse's own events.
+        let glued =
+            grab.filter(|grab| pressed && grab.following && TAP_READY.load(Ordering::SeqCst));
+        let was_glued = {
+            let mut current = GLUED.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::replace(&mut *current, glued).is_some()
+        };
+        if was_glued && glued.is_none() {
+            super::release_mark(app);
+        }
         let now = Instant::now();
         if events.moved
             && let Some(dragging) = drag.moved(now)
@@ -470,6 +501,7 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
     if drag.last_move.is_some() {
         super::report_drag(app, false);
     }
+    *GLUED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     if overview {
         super::report_overview(app, false);
     }
@@ -517,10 +549,16 @@ pub(super) fn place_mark<R: Runtime>(window: &WebviewWindow<R>, frame: Option<Re
     // SAFETY: Tauri returns the live NSWindow of this webview window, and
     // this runs on the main thread.
     let ns: &NSWindow = unsafe { &*pointer.cast::<NSWindow>() };
+    MARK_WINDOW.store(pointer as usize, Ordering::SeqCst);
     let Some(frame) = frame else {
         ns.orderOut(None);
         return;
     };
+    // The mouse's own events move it during a title-bar drag; a placement
+    // from the tracker would only be older.
+    if GLUED.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+        return;
+    }
     let Some(primary) = NSScreen::screens(mtm).firstObject() else {
         return;
     };
@@ -529,6 +567,71 @@ pub(super) fn place_mark<R: Runtime>(window: &WebviewWindow<R>, frame: Option<Re
     if !ns.isVisible() {
         ns.orderFrontRegardless();
     }
+}
+
+/// Listens, on the main thread, to the mouse dragging: while a window is
+/// dragged by its title bar, each event moves the mark's window to match at
+/// once, with no thread or page in between. Listening only; nothing is
+/// changed or kept.
+fn listen_for_drags() {
+    if TAP.with_borrow(Option::is_some) {
+        return;
+    }
+    let Ok(tap) = CGEventTap::new(
+        CGEventTapLocation::Session,
+        CGEventTapPlacement::TailAppendEventTap,
+        CGEventTapOptions::ListenOnly,
+        vec![CGEventType::LeftMouseDragged],
+        |_proxy, event_type, event| {
+            if matches!(
+                event_type,
+                CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
+            ) {
+                TAP.with_borrow(|tap| {
+                    if let Some(tap) = tap {
+                        tap.enable();
+                    }
+                });
+            } else {
+                let point = event.location();
+                follow_mouse((point.x, point.y));
+            }
+            CallbackResult::Keep
+        },
+    ) else {
+        return;
+    };
+    let Ok(source) = tap.mach_port().create_runloop_source(0) else {
+        return;
+    };
+    // SAFETY: Reads a constant CoreFoundation mode name.
+    CFRunLoop::get_current().add_source(&source, unsafe { kCFRunLoopCommonModes });
+    tap.enable();
+    TAP.with_borrow_mut(|slot| *slot = Some(tap));
+    TAP_READY.store(true, Ordering::SeqCst);
+}
+
+/// Moves the mark's window with the mouse at `mouse`, during a title-bar
+/// drag. Runs on the main thread, from the mouse tap.
+fn follow_mouse(mouse: (f64, f64)) {
+    let Some(grab) = *GLUED.lock().unwrap_or_else(|e| e.into_inner()) else {
+        return;
+    };
+    let pointer = MARK_WINDOW.load(Ordering::SeqCst);
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    if pointer == 0 {
+        return;
+    }
+    let Some(primary) = NSScreen::screens(mtm).firstObject() else {
+        return;
+    };
+    // SAFETY: The mark's NSWindow lives as long as Nimble (it is only ever
+    // hidden), and this runs on the main thread.
+    let ns: &NSWindow = unsafe { &*(pointer as *const NSWindow) };
+    let frame = super::around(grab.predict(mouse));
+    ns.setFrame_display(appkit_frame(frame, primary.frame().size.height), false);
 }
 
 /// A top-left frame as AppKit's, whose origin is the bottom left of the
