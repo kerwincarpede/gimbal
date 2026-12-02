@@ -80,6 +80,14 @@ pub enum WorkspaceRequest {
     AppRules,
     /// Which of these apps are excluded on this computer, in the same order.
     ExcludedApps { apps: Vec<AppId> },
+    /// Changes one app's rule, if tiling.toml is still at `based_on`.
+    SaveAppRule {
+        folder: String,
+        based_on: String,
+        change: crate::tiling::rule_edit::RuleChange,
+    },
+    /// The app used last before Nimble, for App rules to offer first.
+    LastApp,
     /// Starts the selected saved profile, if the page still shows the current configuration.
     Activate {
         profile_id: String,
@@ -125,6 +133,13 @@ pub enum WorkspaceRequest {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AppRulesSnapshot {
+    /// The configuration folder the rules were read from.
+    folder: String,
+    /// The configuration's revision, for the next rule change.
+    revision: String,
+    /// Why the rules can't be changed in the app now: tiling.toml can't be
+    /// read, so they come from its last good copy, or from no file.
+    problem: Option<String>,
     float: Vec<crate::tiling::AppRule>,
     exclude: Vec<crate::tiling::AppRule>,
     pending_releases: Vec<crate::tiling::PendingExclusionRelease>,
@@ -133,20 +148,86 @@ struct AppRulesSnapshot {
 }
 
 /// The app rules a Bench run or capture honours, read fresh so they apply
-/// even while window management is off or paused.
-fn read_tiling_config(store: &ConfigStore) -> crate::tiling::TilingConfig {
-    if let Ok(value) = store.peek_namespace("tiling")
-        && let Ok(config) = crate::tiling::TilingConfig::from_namespace(value.as_ref())
-    {
-        return config;
-    }
+/// even while window management is off or paused, and why tiling.toml
+/// itself couldn't give them.
+fn read_tiling(store: &ConfigStore) -> (crate::tiling::TilingConfig, Option<String>) {
+    use crate::tiling::TilingConfig;
+    let current = store
+        .peek_namespace("tiling")
+        .map_err(|error| error.to_string())
+        .and_then(|value| TilingConfig::from_namespace(value.as_ref()));
+    let error = match current {
+        Ok(config) => return (config, None),
+        Err(error) => error,
+    };
     // A broken file falls back to its last good copy without writing it.
     if let Ok(value) = store.read_namespace("tiling")
-        && let Ok(config) = crate::tiling::TilingConfig::from_namespace(value.as_ref())
+        && let Ok(config) = TilingConfig::from_namespace(value.as_ref())
     {
-        return config;
+        let problem = format!(
+            "{error} Nimble is using the rules from its last good copy. Fix tiling.toml with Edit as code to change them."
+        );
+        return (config, Some(problem));
     }
-    crate::tiling::TilingConfig::default()
+    let problem = format!("{error} Fix tiling.toml with Edit as code to change the rules.");
+    (TilingConfig::default(), Some(problem))
+}
+
+/// The app rules a Bench run or capture honours.
+fn read_tiling_config(store: &ConfigStore) -> crate::tiling::TilingConfig {
+    read_tiling(store).0
+}
+
+/// The rules as App rules shows them, with `pending` parked releases.
+fn app_rules(
+    store: &ConfigStore,
+    pending: Vec<crate::tiling::PendingExclusionRelease>,
+) -> Result<AppRulesSnapshot, String> {
+    let revision = store
+        .current_revision()
+        .map_err(|error| error.to_string())?;
+    let (tiling, problem) = read_tiling(store);
+    Ok(AppRulesSnapshot {
+        folder: store.folder().to_string_lossy().into_owned(),
+        revision,
+        problem,
+        problems: tiling.rule_problems(),
+        float: tiling.float,
+        exclude: tiling.exclude,
+        pending_releases: pending,
+    })
+}
+
+/// Changes one app's rule on tiling.toml as it is on disk, keeping the rest
+/// of the file as written, if the file is still at `based_on`.
+fn save_app_rule(
+    store: &ConfigStore,
+    based_on: &str,
+    change: &crate::tiling::rule_edit::RuleChange,
+) -> Result<(), String> {
+    let mut refused = None;
+    store
+        .update_namespace("tiling", based_on, |raw| {
+            change.apply(raw).map_err(|error| {
+                refused = Some(error.clone());
+                crate::runtime::config::ConfigError::Invalid(error)
+            })
+        })
+        .map(|_| ())
+        .map_err(|error| refused.unwrap_or_else(|| error.to_string()))
+}
+
+/// The app used last before Nimble, where this platform can tell.
+fn last_app() -> Option<apps::InstalledApp> {
+    #[cfg(target_os = "macos")]
+    {
+        layout::last_app().map(|(name, id)| apps::InstalledApp {
+            name,
+            app: AppId::BundleId { id },
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 /// Handles one workspace request, with configuration and desktop I/O on a blocking worker.
@@ -181,13 +262,7 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
         WorkspaceRequest::AppRules => {
             let rules = blocking(move || {
                 let store = app.state::<RuntimeState>().store();
-                let tiling = read_tiling_config(&store);
-                Ok(AppRulesSnapshot {
-                    problems: tiling.rule_problems(),
-                    float: tiling.float,
-                    exclude: tiling.exclude,
-                    pending_releases: crate::manager::pending_exclusion_releases(),
-                })
+                app_rules(&store, crate::manager::pending_exclusion_releases())
             })
             .await?;
             Ok(json!(rules))
@@ -200,6 +275,28 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
             .await?;
             Ok(json!(excluded))
         }
+        WorkspaceRequest::SaveAppRule {
+            folder,
+            based_on,
+            change,
+        } => {
+            let handle = app.clone();
+            let rules = blocking(move || {
+                in_current_folder(
+                    || handle.state::<RuntimeState>().store(),
+                    &folder,
+                    |store| {
+                        save_app_rule(store, &based_on, &change)?;
+                        app_rules(store, crate::manager::pending_exclusion_releases())
+                    },
+                )
+            })
+            .await?;
+            announce_change(&app, &rules.revision);
+            crate::manager::rules_changed();
+            Ok(json!(rules))
+        }
+        WorkspaceRequest::LastApp => Ok(json!(blocking(|| Ok(last_app())).await?)),
         WorkspaceRequest::Activate {
             profile_id,
             folder,
@@ -1029,9 +1126,30 @@ mod tests {
         assert!(
             matches!(request, WorkspaceRequest::Activity { profile_id } if profile_id == "work")
         );
-        for kind in ["apps", "openWindows"] {
+        for kind in ["apps", "openWindows", "appRules", "lastApp"] {
             assert!(serde_json::from_value::<WorkspaceRequest>(json!({ "kind": kind })).is_ok());
         }
+        let save = serde_json::from_value::<WorkspaceRequest>(json!({
+            "kind": "saveAppRule",
+            "folder": "/config",
+            "basedOn": "r1",
+            "change": {"label": "Rider", "apps": [{"bundleId": "com.jetbrains.rider"}], "rule": "excludeFromManagement"},
+        }))
+        .unwrap();
+        assert!(matches!(
+            save,
+            WorkspaceRequest::SaveAppRule { change, .. }
+                if change.rule == crate::tiling::rules::AppPlacementRule::ExcludeFromManagement
+                    && change.remove.is_empty()
+        ));
+        // The page names the rule; an unknown one is refused.
+        assert!(
+            serde_json::from_value::<WorkspaceRequest>(json!({
+                "kind": "saveAppRule", "folder": "/config", "basedOn": "r1",
+                "change": {"label": null, "apps": [], "rule": "tile"},
+            }))
+            .is_err()
+        );
         assert!(check_profile_id("work").is_ok());
         assert!(check_profile_id(" ").is_err());
         assert!(check_profile_id(&"x".repeat(activity::MAX_PROFILE_ID + 1)).is_err());

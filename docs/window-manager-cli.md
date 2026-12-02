@@ -142,6 +142,11 @@ appName = "Calculator"
 
 [[exclude]]
 bundleId = "com.grabit.app"
+label = "Grab-it"
+
+[[exclude]]
+bundleId = "com.grabit.helper"
+label = "Grab-it"
 
 [[exclude]]
 platform = "windows"
@@ -161,6 +166,13 @@ desktopId = "org.example.GrabIt"
 | `displays` | Per-display `inner` gaps and `outer` edges. A rule with `id` matches the display UUID that `nimble snapshot` reports. A rule without `id` matches the display `name`, ignoring case, or a part of the name that exactly one connected display contains. An `id` match wins. Each omitted axis or edge uses the corresponding global value. | None |
 | `float` | Apps whose windows float on their Workspace instead of tiling (**Float on its Workspace**). Rules match one platform by exact identity: `bundleId` or `appName` (ignoring case) on macOS, `exe` (full path or bare `.exe` name) or `aumid` on Windows, or `desktopId` / `wmClass` on Linux X11, with optional `platform` (`macos`, `windows`, `linux`). | None |
 | `exclude` | Apps excluded from management (**Exclude from management**) across tiling, Workspace commands, Capture and Benches, using the same single-platform exact identities as `float`. `[[exclude]]` wins over `[[float]]`, `[workspaces].overlay` and `toggle-float`. Removing a rule restores the default (**Use Workspace layout**). A rule that can't be read, has no ID or an empty ID, or uses fields from more than one platform matches nothing; the other rules and settings keep working. | None |
+| `label` | In a `float` or `exclude` rule, the name **App rules** shows for the app. Rules with the same label and table show as one app with several IDs, such as an app and its helper. It never matches windows. | The installed app's name, or the ID |
+
+### App rules
+
+**Workspaces › Setup › App rules** edits `[[float]]` and `[[exclude]]` for you. **Add rule** offers the app you used last before switching to Nimble (on macOS), a search of installed apps that shows each app's rule, and a field for a bundle ID or app name (an `.exe` or AUMID on Windows, a desktop entry ID or window class on Linux) when an app isn't found. It offers **Float on its Workspace** and **Exclude from management**. Choosing an app that already has a rule opens that rule to change instead of adding a second one. Each rule's button changes it in place; **Use Workspace layout** removes the rule. A row can cover more IDs, added or removed under the rule.
+
+App rules saves to `tiling.toml` only if nothing else changed it since the list was read, and keeps the rest of the file, comments included, as written. When `tiling.toml` can't be read, the list shows the rules from its last good copy and can't be changed until the file is fixed. Rules for other platforms' apps are kept and shown when you use Nimble there. Rules that match nothing are listed with the reason. An excluded app with parked windows shows **Releasing** until every window is back in view, or **Not released yet** with the reason, **Try again** and **Bring all windows back**. The overlay card chooses the overlay app, or turns it off.
 
 ### App placement exclusions and recovery
 

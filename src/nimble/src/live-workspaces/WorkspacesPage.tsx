@@ -3,10 +3,13 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, ty
 import { Icon } from "../app/icons";
 import { keyLabel } from "../app/keys";
 import { useHost } from "../app/platform";
+import { useInstalledApps } from "../workspace/apps";
 import PanelRow from "../leader/PanelRow";
 import { remember, remembered } from "../leader/storage";
 import { CONFIG_CHANGED_EVENT } from "../runtime/api";
 import CodeEditor from "../runtime/CodeEditor";
+import AppRulesPanel from "./AppRules";
+import { ruleRows } from "./appRules";
 import { liveWorkspaces, saveTiling, type Management, type WorkspaceEdit, type WorkspaceSnapshot } from "./api";
 import EventsSetup from "./EventsSetup";
 import { chordsFor } from "./keyBindings";
@@ -17,12 +20,13 @@ import type { SetupProps } from "./SetupControls";
 import SpacingSetup from "./SpacingSetup";
 import WorkspaceDialog, { type WorkspaceDialogue } from "./WorkspaceDialog";
 import WorkspaceInspector, { WorkspaceStatus } from "./WorkspaceInspector";
+import { useAppRules, type SaveQueue } from "./useAppRules";
 import { displayState, plateStyle } from "./presentation";
 import { linked } from "./tiling";
 import "./workspaces.css";
 import "./setup.css";
 
-type SetupPage = "displays" | "layout" | "keys" | "spacing" | "events";
+type SetupPage = "displays" | "layout" | "keys" | "rules" | "spacing" | "events";
 type Selection = { workspace: string } | { setup: SetupPage } | null;
 
 /** Set once the upgrade notice is dismissed on this computer. */
@@ -112,10 +116,14 @@ function useWorkspaceSnapshot() {
   return { snapshot, loading, error, accept, reload: load };
 }
 
-export default function WorkspacesPage() {
+export default function WorkspacesPage({ start = null }: {
+  /** A Setup page to open first, such as App rules from a Bench's Arrange warning. */
+  start?: "rules" | null;
+} = {}) {
   const { platform } = useHost();
   const { snapshot, loading, error, accept: show, reload } = useWorkspaceSnapshot();
-  const [selection, setSelection] = useState<Selection>(null);
+  const installed = useInstalledApps();
+  const [selection, setSelection] = useState<Selection>(start ? { setup: start } : null);
   const [cursor, setCursor] = useState<number | null>(null);
   const [dialogue, setDialogue] = useState<{ value: WorkspaceDialogue; base: WorkspaceSnapshot } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -123,12 +131,18 @@ export default function WorkspacesPage() {
   const [announcement, setAnnouncement] = useState("");
   const [code, setCode] = useState(false);
   const [compact, setCompact] = useState(() => window.innerWidth < 860);
-  const [detail, setDetail] = useState(false);
+  const [detail, setDetail] = useState(!!start);
   const list = useRef<HTMLDivElement>(null);
   const setupButtons = useRef<Partial<Record<SetupPage, HTMLButtonElement | null>>>({});
   // The latest snapshot, so queued setup saves build on each other.
   const latest = useRef<WorkspaceSnapshot | null>(null);
   const saves = useRef<Promise<unknown>>(Promise.resolve());
+  /** Runs a tiling.toml save after the ones before it. */
+  const queue: SaveQueue = useCallback((task) => {
+    const run = saves.current.catch(() => {}).then(task);
+    saves.current = run;
+    return run;
+  }, []);
   const backButton = useRef<HTMLButtonElement>(null);
   const drag = useRef<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
@@ -150,10 +164,15 @@ export default function WorkspacesPage() {
   }, [snapshot]);
   // A saved snapshot is the base of the next queued save at once, before
   // the page renders it.
-  const accept = (next: WorkspaceSnapshot) => {
+  const accept = useCallback((next: WorkspaceSnapshot) => {
     latest.current = next;
     show(next);
-  };
+  }, [show]);
+  // Rule saves share the queue; the page reads the new rules before the
+  // next setup save writes tiling.toml.
+  const rulesRevision = useCallback(() => latest.current?.revision, []);
+  const rulesSaved = useCallback(async () => accept(await liveWorkspaces({ kind: "load" })), [accept]);
+  const rules = useAppRules({ queue, revision: rulesRevision, saved: rulesSaved });
 
   const rows = snapshot?.workspaces ?? [];
   const selected = selection && "workspace" in selection
@@ -182,14 +201,13 @@ export default function WorkspacesPage() {
   };
 
   const save = (edit: WorkspaceEdit) => {
-    // Switching mode is a setup save too, so it waits for the ones before it.
-    if (edit.kind !== "mode") return saveEdit(edit);
-    const run = saves.current.catch(() => {}).then(() => saveEdit(edit));
-    saves.current = run;
-    return run;
+    // Switching mode and the overlay app are setup saves too, so they wait
+    // for the ones before them.
+    if (edit.kind !== "mode" && edit.kind !== "overlay") return saveEdit(edit);
+    return queue(() => saveEdit(edit));
   };
   const saveEdit = async (edit: WorkspaceEdit) => {
-    const base = edit.kind === "mode" ? latest.current : dialogue?.base ?? latest.current ?? snapshot;
+    const base = edit.kind === "mode" || edit.kind === "overlay" ? latest.current : dialogue?.base ?? latest.current ?? snapshot;
     if (!base || saving) return;
     setSaving(true);
     setFailure(null);
@@ -199,6 +217,10 @@ export default function WorkspacesPage() {
       setDialogue(null);
       if (edit.kind === "mode") {
         setAnnouncement(`Switching set to ${edit.mode === "isolated" ? "Isolated" : "Focus only"}.`);
+        return;
+      }
+      if (edit.kind === "overlay") {
+        setAnnouncement(edit.app ? "Overlay app saved." : "Overlay app turned off.");
         return;
       }
       const name = edit.kind === "rename" ? edit.target : edit.kind === "remove" ? edit.target : edit.name;
@@ -232,27 +254,23 @@ export default function WorkspacesPage() {
     }
   };
   /** Saves the tiling namespace from the setup screens, one save at a time. */
-  const saveSettings: SetupProps["save"] = (update) => {
-    const run = saves.current.catch(() => {}).then(async () => {
-      const base = latest.current;
-      if (!base) return false;
-      const next = update(base.tiling ?? {});
-      setFailure(null);
-      try {
-        const { revision } = await saveTiling(next, base.revision);
-        accept({ ...base, tiling: next, revision });
-        setAnnouncement("Saved to tiling.toml.");
-        // Keys and links in the list come from the backend.
-        void reload();
-        return true;
-      } catch (error) {
-        setFailure(String(error));
-        return false;
-      }
-    });
-    saves.current = run;
-    return run;
-  };
+  const saveSettings: SetupProps["save"] = (update) => queue(async () => {
+    const base = latest.current;
+    if (!base) return false;
+    const next = update(base.tiling ?? {});
+    setFailure(null);
+    try {
+      const { revision } = await saveTiling(next, base.revision);
+      accept({ ...base, tiling: next, revision });
+      setAnnouncement("Saved to tiling.toml.");
+      // Keys and links in the list come from the backend.
+      void reload();
+      return true;
+    } catch (error) {
+      setFailure(String(error));
+      return false;
+    }
+  });
   const reorder = (name: string, position: number) => {
     if (!saving && position >= 0 && position < rows.length && rows[position].name !== name) void save({ kind: "reorder", name, position });
   };
@@ -287,10 +305,12 @@ export default function WorkspacesPage() {
     + (["previous", "next", "back"] as const).reduce((count, kind) => count + chordsFor(tiling, { kind }).length, 0);
   const hookCount = [tiling?.hooks?.deskChanged, tiling?.hooks?.focusChanged].filter((hook) => hook?.trim()).length;
   const failedHooks = Object.values(snapshot.status.hooks ?? {}).filter((result) => result && !result.ok).length;
-  const setupEntries: { page: SetupPage; icon: "display" | "config" | "key" | "blank" | "play"; title: string; summary: string }[] = [
+  const ruleCount = rules.rules ? ruleRows(rules.rules, platform, installed).length : null;
+  const setupEntries: { page: SetupPage; icon: "display" | "config" | "key" | "exclude" | "blank" | "play"; title: string; summary: string }[] = [
     { page: "displays", icon: "display", title: "Displays", summary: `${snapshot.status.displays.length} connected` },
     { page: "layout", icon: "config", title: "Layout and switching", summary: `${tiling?.layout === "accordion" ? "Accordion" : "Tiles"} · ${snapshot.mode === "isolated" ? "Isolated" : "Focus only"}` },
     { page: "keys", icon: "key", title: "Keys", summary: keyCount ? `${keyCount} set` : "None set" },
+    { page: "rules", icon: "exclude", title: "App rules", summary: ruleCount === null ? "Float or exclude apps" : ruleCount === 0 ? "No rules" : `${ruleCount} ${ruleCount === 1 ? "rule" : "rules"}` },
     { page: "spacing", icon: "blank", title: "Spacing", summary: `${linked(tiling?.inner) ? "Same both ways" : "Separate gaps"}${tiling?.displays?.length ? ` · ${tiling.displays.length} ${tiling.displays.length === 1 ? "display" : "displays"}` : ""}` },
     { page: "events", icon: "play", title: "Events", summary: failedHooks ? `${failedHooks} failed` : hookCount ? `${hookCount} set` : "None set" },
   ];
@@ -300,6 +320,9 @@ export default function WorkspacesPage() {
       case "displays": return <DisplaysInspector snapshot={snapshot} />;
       case "layout": return <LayoutSetup {...setupProps} edit={(edit) => void save(edit)} manage={(action) => void manage(action)} />;
       case "keys": return <KeysSetup {...setupProps} />;
+      case "rules": return <AppRulesPanel state={rules} platform={platform} overlay={snapshot.overlay} status={snapshot.status}
+        editable={!snapshot.problem} busy={saving} onOverlay={(app) => void save({ kind: "overlay", app })}
+        onRecover={() => void manage("recover")} onRetry={() => void manage("retryRelease")} onCode={() => setCode(true)} />;
       case "spacing": return <SpacingSetup {...setupProps} />;
       case "events": return <EventsSetup {...setupProps} openWorkspace={(name) => {
         const index = rows.findIndex((row) => row.name === name);

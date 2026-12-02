@@ -18,6 +18,7 @@
 .app-pick { width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; border: 1px solid transparent; background: transparent; text-align: left; font-size: 13px; min-width: 0; }
 .app-pick span:not(.tile) { min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.25; }
 .app-pick:hover { background: var(--sunk); border-color: var(--line); }
+.app-pick.hl { background: var(--accent-soft); border-color: var(--accent-edge); }
 .app-pick:disabled { opacity: 0.5; cursor: default; background: transparent; }
 .app-pick .tile { flex: none; }
 .app-pick small { flex: none; margin-left: auto; font-size: 11px; color: var(--ink-3); }

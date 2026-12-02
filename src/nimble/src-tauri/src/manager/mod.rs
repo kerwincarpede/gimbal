@@ -54,6 +54,15 @@ pub(crate) fn pending_exclusion_releases() -> Vec<PendingExclusionRelease> {
     Vec::new()
 }
 
+/// Asks the manager to read the app rules again now, so a rule changed in
+/// the app applies within a second instead of at the next sample.
+pub(crate) fn rules_changed() {
+    #[cfg(unix)]
+    if let Some(manager) = MANAGER.get() {
+        manager.wake();
+    }
+}
+
 /// The JSON Schema of the `desks` namespace, the same on every system.
 pub fn desks_schema() -> schemars::Schema {
     schemars::schema_for!(desk_config::Config)

@@ -40,6 +40,8 @@ const PATHS = {
   bulb: <><path d="M5.5 10.5a4 4 0 1 1 5 0V12h-5z" /><path d="M6 14h4" /></>,
   bench: <><path d="M8 2.2l6 3.3L8 8.8 2 5.5z" /><path d="M2 8.8L8 12.1l6-3.3" /></>,
   exclude: <><circle cx="8" cy="8" r="5.5" /><path d="M4.2 4.2l7.6 7.6" /></>,
+  float: <><rect x="2" y="2.7" width="8" height="6.6" rx="1" strokeDasharray="1.7 1.7" /><rect x="6" y="6.7" width="8" height="6.6" rx="1" /></>,
+  tiles: <><rect x="2" y="3" width="5.5" height="10" rx="1" /><rect x="8.5" y="3" width="5.5" height="4.5" rx="1" /><rect x="8.5" y="8.5" width="5.5" height="4.5" rx="1" /></>,
 } as const;
 
 export type IconName = keyof typeof PATHS;

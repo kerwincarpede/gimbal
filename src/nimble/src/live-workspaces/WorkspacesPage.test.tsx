@@ -91,6 +91,9 @@ function backend(workspaces: NamedWorkspace[] = [], overrides: Partial<Workspace
       if (request.kind === "apps") {
         return [{ name: "Spotify", app: { kind: "bundleId", id: "com.spotify.client" } }];
       }
+      if (request.kind === "appRules") {
+        return { folder: "/test/nimble", revision: "r1", problem: null, float: [], exclude: [], pendingReleases: [], problems: [] };
+      }
       return [];
     },
   });

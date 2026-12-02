@@ -98,6 +98,23 @@ export interface AppRule {
   aumid?: string;
   desktopId?: string;
   wmClass?: string;
+  /** The name App rules shows, which also groups an app's IDs into one row. Never matches windows. */
+  label?: string;
+}
+
+/** Mirrors `AppPlacementRule` in src-tauri/src/tiling/rules.rs. */
+export type AppPlacementRule = "useWorkspaceLayout" | "floatOnWorkspace" | "excludeFromManagement";
+
+/** Mirrors `RuleChange` in src-tauri/src/tiling/rule_edit.rs. */
+export interface RuleChange {
+  /** The name the rule shows; never used to match windows. */
+  label: string | null;
+  /** Every ID of the app the rule covers. */
+  apps: AppRule[];
+  /** `useWorkspaceLayout` removes the app's rules. */
+  rule: AppPlacementRule;
+  /** IDs to take out of the app's rule. */
+  remove?: AppRule[];
 }
 
 /** Mirrors `ReleaseState` in src-tauri/src/tiling/rules.rs. */
@@ -114,6 +131,10 @@ export interface PendingExclusionRelease {
 
 /** Mirrors `AppRulesSnapshot` in src-tauri/src/workspace/mod.rs. */
 export interface AppRulesSnapshot {
+  folder: string;
+  revision: string;
+  /** Why the rules can't be changed in the app now. */
+  problem: string | null;
   float: AppRule[];
   exclude: AppRule[];
   pendingReleases: PendingExclusionRelease[];
@@ -205,6 +226,8 @@ export type WorkspaceRequest =
   | { kind: "deskNames" }
   | { kind: "appRules" }
   | { kind: "excludedApps"; apps: AppId[] }
+  | { kind: "saveAppRule"; folder: string; basedOn: string; change: RuleChange }
+  | { kind: "lastApp" }
   | { kind: "activate"; profileId: string; folder: string; basedOn: string }
   | { kind: "switch"; profileId: string; folder: string; basedOn: string }
   | { kind: "restore"; profileId: string; folder: string; basedOn: string }
@@ -224,6 +247,8 @@ export interface WorkspaceResults {
   deskNames: string[];
   appRules: AppRulesSnapshot;
   excludedApps: boolean[];
+  saveAppRule: AppRulesSnapshot;
+  lastApp: InstalledApp | null;
   activate: Activation;
   switch: Activation;
   restore: Activation;
