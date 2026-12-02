@@ -582,7 +582,13 @@ fn sync_windows<R: Runtime>(app: &AppHandle<R>, enabled: bool) {
     for (index, (display, position, size)) in displays.iter().enumerate() {
         let label = format!("{LABEL_PREFIX}{index}");
         let window = match app.get_webview_window(&label) {
-            Some(window) => Some(window),
+            Some(window) => {
+                // A macOS overlay is hidden, not destroyed, when not needed.
+                if !window.is_visible().unwrap_or(true) {
+                    let _ = window.show();
+                }
+                Some(window)
+            }
             None => create_overlay(app, &label),
         };
         if let Some(window) = window {
@@ -592,10 +598,22 @@ fn sync_windows<R: Runtime>(app: &AppHandle<R>, enabled: bool) {
     }
     for (label, window) in app.webview_windows() {
         if label.starts_with(LABEL_PREFIX) && !overlays.iter().any(|(l, _)| *l == label) {
-            let _ = window.destroy();
+            retire(&window);
         }
     }
     lock().overlays = overlays;
+}
+
+/// Takes away an overlay no display needs. On macOS it only hides: the
+/// overlay became a panel after AppKit had started observing it, so
+/// releasing it makes AppKit throw and Nimble quit. The hidden overlay is
+/// shown again when the highlight or its display comes back.
+fn retire<R: Runtime>(window: &WebviewWindow<R>) {
+    if cfg!(target_os = "macos") {
+        let _ = window.hide();
+    } else {
+        let _ = window.destroy();
+    }
 }
 
 /// Puts an overlay over its display. macOS converts a physical frame with
