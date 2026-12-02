@@ -16,6 +16,15 @@ pub(crate) struct Named {
     pub(crate) display: String,
 }
 
+/// How an explicit desk switch presents the selected desk.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Mode {
+    #[default]
+    Focus,
+    Isolated,
+}
+
 // Only macOS and Linux read the fields and run desks.
 #[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
@@ -23,6 +32,7 @@ pub(crate) struct Named {
 pub(crate) struct Config {
     pub(crate) named: Vec<Named>,
     pub overlay: String,
+    pub(crate) mode: Mode,
 }
 
 impl Default for Config {
@@ -35,6 +45,7 @@ impl Default for Config {
                 })
                 .collect(),
             overlay: "OpenWhispr".into(),
+            mode: Mode::Focus,
         }
     }
 }

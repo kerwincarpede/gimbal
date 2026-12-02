@@ -337,7 +337,10 @@ pub async fn install_update(
         )
         .await;
     match installed {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            crate::manager::prepare_for_restart().await;
+            Ok(())
+        }
         Err(err) => {
             pending.put_back(update);
             Err(format!("The update could not be installed: {err}"))

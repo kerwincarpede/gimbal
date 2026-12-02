@@ -100,10 +100,13 @@ pub fn run() {
             if let tauri::RunEvent::Reopen { .. } = event {
                 background::reopen(app);
             }
-            // Give Caps Lock back before Nimble goes.
-            if let tauri::RunEvent::Exit = event {
-                manager::restore_on_exit();
-                leader::hyper::restore(app);
+            match event {
+                tauri::RunEvent::ExitRequested { code, api, .. } => {
+                    manager::recover_before_exit(app, code, &api);
+                }
+                // Give Caps Lock back before Nimble goes.
+                tauri::RunEvent::Exit => leader::hyper::restore(app),
+                _ => {}
             }
         });
 }

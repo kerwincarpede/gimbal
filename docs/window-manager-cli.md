@@ -15,7 +15,7 @@ Put the PATH line in your shell profile if needed. The link follows app upgrades
 | `nimble status`, `nimble snapshot` | One JSON record describing the current host. |
 | `nimble subscribe` | One full snapshot immediately, then a fresh snapshot on change and a heartbeat every 30 seconds of inactivity. |
 | `nimble enable` | Requests placement ownership until the app quits and starts tiling visible windows. Requires macOS Accessibility access and checks for AeroSpace and yabai. |
-| `nimble pause` | Keeps ownership but stops moving windows. |
+| `nimble pause` | Brings back any parked windows and stops automatic placement while keeping ownership. |
 | `nimble resume` | Tiles again, putting every window back into its tile. |
 | `nimble restore` | Returns each tiled window to where it was before Nimble first tiled it, then releases ownership. |
 | `nimble desk-switch NAME` | Focuses the last eligible window on a named desk. Empty desks can be selected. |
@@ -24,17 +24,17 @@ Put the PATH line in your shell profile if needed. The link follows app upgrades
 | `nimble desk-send NAME` | Sends the focused window to a desk and stays on the current desk, focusing its last-focused remaining window. |
 | `nimble desk-send-and-follow NAME` | Sends the focused window to a desk and follows it. |
 | `nimble desk-move-all-then-switch NAME` | Sends the current desk’s eligible windows together and switches to their destination. |
-| `nimble bring-all-back` | Restores session frames, brings stranded eligible windows onto a connected display and releases ownership. |
+| `nimble bring-all-back` | Recovers journalled windows and restores session frames, then releases ownership. In focus-only sessions without a desk journal, also brings stranded eligible windows onto a connected display. |
 | `nimble bench-switch NAME` | Warmly switches to a saved bench by exact name (case-insensitive, trimmed). |
 | `nimble bench-back` | Switches back to the previous bench active in this session. |
 | `nimble bench-reapply` | Reapplies the current bench's saved window placements, including Workspace targets on macOS. |
-| `nimble disable` | Releases ownership and ends a pause. Windows stay where they are. |
+| `nimble disable` | Brings back any parked windows, releases ownership and ends a pause. |
 
 Management starts disabled. **Launch** and **Rearrange windows** temporarily take precedence as `workspaceRecipe`; bench switch and reapply leave tiling running. While another detected tiler runs, Nimble yields ownership. `bench-switch`, `bench-back` and `bench-reapply` run across macOS and Linux (Unix builds) without enabling tiling or requiring window-manager support. Linux hosts expose inspection and report unsupported tiling management; Windows returns an unsupported-session error for CLI commands.
 
 ## Persistent desks on macOS
 
-Run `nimble enable` and then `nimble desk-switch 2`. A desk stays in the list when empty. Each desk keeps its own tiling layout and its last-focused window, and each display shows one selected desk. Only the selected desk's windows are tiled. Switching desks tiles the new desk's windows on its display, brings them to the front and focuses the desk's last-focused window. The previous desk's windows stay visible where they are and keep their place in its layout for when you switch back; Nimble never hides them. New windows join the selected desk on their display. Clicking a member window makes its desk current. Each display keeps its own selected desk when you switch on another display. Switching desks runs no bench items and opens no apps.
+Run `nimble enable` and then `nimble desk-switch 2`. A desk stays in the list when empty. Each desk keeps its own tiling layout and its last-focused window, and each display shows one selected desk. Only the selected desk's windows are tiled. Switching desks tiles the new desk's windows on its display, brings them to the front and focuses the desk's last-focused window. In the default focus-only mode, windows on the previous desk stay visible and keep their place in its layout. New windows join the selected desk on their display. Clicking a member window makes its desk current. Each display keeps its own selected desk when you switch on another display. Switching desks runs no bench items and opens no apps.
 
 `nimble desk-send NAME` moves the focused window to the end of another desk's layout without switching to it, brings the current desk's other windows back to the front and focuses the most recently focused of them. `nimble desk-send-and-follow NAME` does the same and then switches to that desk. `nimble desk-move-all-then-switch NAME` adds every window of the current desk to the end of the destination's layout.
 
@@ -57,9 +57,15 @@ display = "built-in"
 
 Use a display UUID from `nimble snapshot`, a display name, or `built-in`. Displays differ between computers, so a computer can name its own in `computers.toml`, for example `deskDisplays = { Code = "DELL U2720Q" }` under its name. Omit `display` to prefer the primary display. The overlay matches an app name or bundle ID. Set it to an empty string to turn following off. Invalid desk settings leave the last valid list in use and appear in `deskError`.
 
-Choose **Bring all windows back** from the menu bar or run `nimble bring-all-back` to restore the frames Nimble recorded for this session. An original frame whose centre is outside every connected work area goes onto the primary display. Nimble reads each window back after moving it. A window that macOS leaves short of its frame is reported in `recoveryError` and kept for another attempt. If Accessibility access was revoked, recovery reports the problem and keeps the frames for another attempt. Restore access in **System Settings → Privacy & Security → Accessibility** and run the command again.
+### Desk mode and recovery
 
-Nimble also attempts to restore its placements on a normal quit, using the displays connected at that moment. After a forced quit, the next session reads the configured desks and assigns live eligible windows from their current displays when you enable management. It never reuses window identities from a previous process. You can run **Bring all windows back** after a restart to bring eligible windows whose centres lie outside all connected work areas back into view. Desk switching uses focus only. The [recovery experiment](desk-recovery.md) describes the limits of off-screen parking.
+Set `mode = "isolated"` under `[desks]` in `tiling.toml` to request isolation. Omit it or set `mode = "focus"` to use focus-only switching. On an admitted setup, Nimble moves inactive desk windows off the switched display and restores them when you select their desk. Floating windows, the overlay and windows Nimble cannot manage remain visible. Minimised or native-fullscreen windows are left alone. No display arrangement has passed isolation testing for release builds, so those builds use focus-only switching.
+
+Run `nimble status` to see `deskRequestedMode`, the effective `deskMode` and any `deskFallbackReason`. If a window on an inactive desk returns to view, such as after you unminimise it or resume management, status reports focus-only mode until you switch desks or the window is no longer visible. While `deskMode` is `recoveryPending`, Nimble waits for journalled windows to return before it places windows again.
+
+Choose **Bring all windows back** from the menu bar or run `nimble bring-all-back` to recover windows even with management off. Before an isolated move, Nimble saves the original frames in local app data. A restart, display change or return of Accessibility access lets Nimble retry a pending recovery. If the original display is gone, the restored frame fits on a connected display. Nimble confirms the window's identity and reads back its frame before removing it from the journal. If you revoked access, restore it in **System Settings → Privacy & Security → Accessibility**. Any outstanding error appears in `recoveryError`.
+
+Nimble also attempts recovery on normal quit. In a focus-only session with no desk journal, **Bring all windows back** can bring eligible windows whose centres lie outside all connected work areas back into view. The [recovery results](desk-recovery.md) describe which macOS scenarios have been tested.
 
 ## Bench Workspace targets
 
@@ -84,7 +90,7 @@ While Nimble owns placement and is not paused, it tiles the visible windows of e
 - **Permission loss.** If Accessibility access is revoked, Nimble moves nothing and reports `permissionRequired`. When access returns, it places every window again.
 - **Focus.** Automatic tiling preserves focus. Window focus commands explicitly raise the selected window.
 
-Nimble never parks windows off screen. Each Accessibility request to an app or window times out after 100 ms, and a read of the desktop stops starting new windows after 500 ms; an app that does not answer in time keeps its last known windows. `nimble restore` returns windows to the frame they had when Nimble first saw them, even if they were hidden or minimised in between.
+Each Accessibility request to an app or window times out after 100 ms, and a read of the desktop stops starting new windows after 500 ms; an app that does not answer in time keeps its last known windows. `nimble restore` returns windows to the frame they had when Nimble first saw them, even if they were hidden or minimised in between.
 
 ### Settings
 

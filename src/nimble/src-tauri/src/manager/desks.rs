@@ -35,6 +35,8 @@ impl Named {
 
 pub(super) struct Switch {
     pub moves: Vec<Move>,
+    /// The destination display affected by this command.
+    pub display: String,
     /// Windows to bring to the front, bottom first, so the desk shown is on
     /// top of the windows of other desks on its display.
     pub raise: Vec<WindowId>,
@@ -118,7 +120,18 @@ impl Desks {
         }
     }
 
+    #[cfg(test)]
     pub fn observe(&mut self, windows: &[Observed], focused: Option<WindowId>, screens: &[Screen]) {
+        self.observe_with_mode(windows, focused, screens, false);
+    }
+
+    pub fn observe_with_mode(
+        &mut self,
+        windows: &[Observed],
+        focused: Option<WindowId>,
+        screens: &[Screen],
+        isolated: bool,
+    ) {
         if screens.is_empty() {
             return;
         }
@@ -141,8 +154,17 @@ impl Desks {
             if let Some((id, desk)) =
                 focused.and_then(|id| self.members.get(&id).cloned().map(|d| (id, d)))
             {
-                self.select(&desk, screens);
-                self.remember(&desk, id);
+                let already_selected = self
+                    .config
+                    .index(&desk)
+                    .and_then(|index| self.config.named[index].screen(screens))
+                    .is_some_and(|screen| {
+                        self.active_on(&screen.id, screens) == Some(desk.as_str())
+                    });
+                if !isolated || already_selected {
+                    self.select(&desk, screens);
+                    self.remember(&desk, id);
+                }
             }
         }
     }
@@ -314,6 +336,7 @@ impl Desks {
         }
         Ok(Switch {
             moves,
+            display: screen.id.clone(),
             raise,
             focus,
         })
