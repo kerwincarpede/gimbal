@@ -13,8 +13,8 @@ Nimble can mark the window you're typing into, so you can see where your keys go
 | **Frame** (the default) | frame | 2 px | 100% | jump | accent |
 | **Aura** | aura | 4 px | 65% | jump | accent |
 | **Spotlight** | frame, other windows dimmed 45% | 1 px | 60% | jump | accent |
-| **Corners** | corners | 3 px | 100% | jump | desk |
-| **Tag** | tag | 2 px | 100% | jump | desk |
+| **Corners** | corners | 3 px | 100% | jump | Workspace |
+| **Tag** | tag | 2 px | 100% | jump | Workspace |
 | **Flash** | frame | 5 px | 100% | flash | accent |
 
 Every preset has 16 px corners, sits outside the window and has no blend. Choosing a preset keeps whether the highlight is on, **Signals**, **Hide in full screen** and **Skip these apps**.
@@ -29,17 +29,17 @@ With **Signals** on, the mark turns amber while a leader menu is open and dashed
 
 The mark moves to a newly focused window at once; choose **Glide** under **Motion** to have it slide there instead. It stays on a window while you drag or resize it, as if part of it; turn on **Hide while moving** to have it hide instead and come back once the window is still. It hides over full-screen windows (unless **Hide in full screen** is off), for apps in **Skip these apps**, while Mission Control, App Exposé or Show Desktop is open on macOS, and when no window has focus. Dialogs, alerts and system prompts are never marked: on macOS only standard windows are, on Windows dialog boxes are skipped, and on X11 windows of the dialog type are. Nimble's own window is marked too, so you can watch the mark change as you tune it; its leader menu never is.
 
-## Desk colours
+## Workspace colours
 
-With the colour set to **Desk**, the mark takes the colour of the desk the window is on. A desk in `tiling.toml` can name its own:
+With the colour set to **Workspace**, the mark takes the colour of the Workspace the window is on. A Workspace in `tiling.toml` can name its own:
 
 ```toml
-[[desks.named]]
+[[workspaces.named]]
 name = "Code"
 color = "#2c7a68"
 ```
 
-A desk without a colour uses the plate colours in turn, by its position. A window on no desk uses the accent.
+A Workspace without a colour uses the plate colours in turn, by its position. A window with no Workspace uses the accent.
 
 ## settings.toml
 
@@ -49,7 +49,7 @@ The same settings live under `[highlight]` in `settings.toml`, and a computer ca
 [highlight]
 enabled = true
 mark = "frame"          # frame, aura, corners, tag or none
-color = "accent"        # accent, system, desk or "#rrggbb"
+color = "accent"        # accent, system, desk (Workspace) or "#rrggbb"
 blend = 0               # 0 to 100
 width = 2               # 1 to 12 pixels
 opacity = 100           # 10 to 100

@@ -1,0 +1,27 @@
+#:schema ./workspaces.schema.json
+version = 1
+futureSetting = "keep me"
+
+# This ID is used by a Leader Cut.
+[[profiles]]
+id = "bench-code"
+name = "Code bench"
+landingDesk = "Code" # Keep this landing target.
+
+[[profiles.items]]
+id = "editor"
+label = "Editor"
+targets = { macos = { type = "app", app = { kind = "bundleId", id = "com.example.Editor" } }, windows = { type = "unavailable" }, linux = { type = "unavailable" } }
+
+[[profiles.layouts]]
+platform = "macos"
+displays = ["main"]
+
+[[profiles.layouts.placements]]
+id = "slot-editor"
+itemId = "editor"
+title = "Editor"
+displayId = "main"
+rect = { x = 0, y = 0, width = 50, height = 100 }
+desk = "Code" # Keep this slot target.
+futureSlot = true

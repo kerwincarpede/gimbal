@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import FileText from "./FileText";
 import { listen } from "@tauri-apps/api/event";
 import { CONFIG_CHANGED_EVENT, runtime } from "../runtime/api";
@@ -35,7 +35,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
 
 /** Where Nimble lives online. Shown to copy, never opened from here. */
 const LINKS = [
-  { label: "Documentation", text: "Guides for benches, workspaces, Leader Cuts and the Hyper key.", url: "https://kerwincarpede.github.io/nimble/" },
+  { label: "Documentation", text: "Guides for Benches, Workspaces, Leader Cuts and the Hyper key.", url: "https://kerwincarpede.github.io/nimble/" },
   { label: "Source code", text: "Nimble's code, issues and discussions on GitHub.", url: "https://github.com/kerwincarpede/nimble" },
   { label: "Releases", text: "What changed in each version, Stable and Edge.", url: "https://github.com/kerwincarpede/nimble/releases" },
 ];
@@ -310,7 +310,7 @@ function PermissionsSection({ permissions, onChange }: { permissions: Permission
   if (platform === "macos") {
     rows = (
       <>
-        <PermissionRow name="accessibility" title="Accessibility" text="Lets Nimble move and resize windows." state={permissions?.accessibility ?? "needed"} onOpen={open} />
+        <PermissionRow name="accessibility" title="Accessibility" text="Lets Nimble move, resize and park windows for Workspaces and Benches." state={permissions?.accessibility ?? "needed"} onOpen={open} />
         <PermissionRow name="inputMonitoring" title="Input Monitoring" text="Needed for Tap and Hold leaders, such as Right ⌘ and Hold Tab." state={permissions?.inputMonitoring ?? "needed"} onOpen={open} />
       </>
     );
@@ -368,6 +368,12 @@ function PermissionsSection({ permissions, onChange }: { permissions: Permission
   );
 }
 
+const FILE_HELP: Record<string, string> = {
+  "tiling.toml": "Workspaces, displays, keys, layout and app rules.",
+  "benches.toml": "Benches, their apps and their window targets.",
+  "workspaces.toml": "Benches. This is the older filename.",
+};
+
 function Configuration() {
   const { platform } = useHost();
   const { dirty: leadersDirty } = useLeaders();
@@ -380,19 +386,33 @@ function Configuration() {
   const [message, setMessage] = useState<string | null>(null);
   const [files, setFiles] = useState<ConfigFile[]>([]);
   const [asCode, setAsCode] = useState<string | null>(null);
-  const listFiles = () => runtime({ kind: "files" }).then(setFiles);
-  const load = () => runtime({ kind: "load" }).then((snapshot) => {
-    setFolder(snapshot.folder);
-    setRevision(snapshot.revision);
-    return listFiles();
-  });
+  const [renaming, setRenaming] = useState(false);
+  const locked = dirty || renaming;
+  const listFiles = useCallback(() => runtime({ kind: "files" }).then(setFiles), []);
+  const load = useCallback(() => Promise.all([
+    listFiles(),
+    runtime({ kind: "load" }).then((snapshot) => {
+      setFolder(snapshot.folder);
+      setRevision(snapshot.revision);
+      setMessage(snapshot.recoveredFrom);
+    }),
+  ]), [listFiles]);
   useEffect(() => {
     load().catch((e: unknown) => setMessage(String(e)));
     // Any change, from Nimble or outside it, moves the revision imports use.
     const stop = listen(CONFIG_CHANGED_EVENT, () => void load().catch((e: unknown) => setMessage(String(e))));
     return () => void stop.then((unlisten) => unlisten()).catch(() => {});
-  }, []);
+  }, [load]);
   const fail = (e: unknown) => setMessage(String(e));
+  const renameBenchFile = (basedOn: string) => {
+    setRenaming(true);
+    runtime({ kind: "renameBenchFile", basedOn }).then(({ revision }) => {
+      setRevision(revision);
+      setMessage(null);
+      toast("Renamed to benches.toml");
+      return listFiles();
+    }).catch(fail).finally(() => setRenaming(false));
+  };
   const replaced = (next: { folder: string; revision: string } | null, text: string) => {
     if (!next) return;
     setFolder(next.folder);
@@ -415,7 +435,7 @@ function Configuration() {
             <code className="path">{folder ?? "…"}</code>
           </div>
           <div className="row">
-            <button type="button" className="btn sm" disabled={dirty} onClick={() => runtime({ kind: "chooseFolder" }).then((next) => replaced(next, "Configuration folder changed")).catch(fail)}>
+            <button type="button" className="btn sm" disabled={locked} onClick={() => runtime({ kind: "chooseFolder" }).then((next) => replaced(next, "Configuration folder changed")).catch(fail)}>
               Change…
             </button>
             <button type="button" className="btn sm" onClick={() => runtime({ kind: "revealFolder" }).catch(fail)}>
@@ -426,16 +446,26 @@ function Configuration() {
         <div className="set-row">
           <div className="set-wide">
             <b>Files</b>
-            <p>Edit them in any text editor. Nimble keeps your comments and reloads a file when it changes.</p>
+            <p>Edit them in any text editor. Nimble keeps your comments and reloads a file when it changes. Linked files stay linked when Nimble saves.</p>
             <ul className="cfg-files">
               {files.map((file) => (
                 <li key={file.name}>
-                  <code className="path">{file.name}</code>
+                  <div>
+                    <code className="path">{file.name}</code>
+                    {file.linked && <span className="faint small"> · Linked</span>}
+                    {FILE_HELP[file.name] && <div className="faint small">{FILE_HELP[file.name]}</div>}
+                    {file.canRename && <div className="faint small">Rename it back in your file manager to undo.</div>}
+                  </div>
                   <span className="row">
-                    <button type="button" className="btn sm" aria-label={`Edit ${file.name} as code`} disabled={dirty} onClick={() => setAsCode(file.name.replace(/\.toml$/, ""))}>
+                    {file.canRename && (
+                      <button type="button" className="btn sm" disabled={locked || !revision} onClick={() => revision && renameBenchFile(revision)}>
+                        Rename to benches.toml
+                      </button>
+                    )}
+                    <button type="button" className="btn sm" aria-label={`Edit ${file.name} as code`} disabled={locked} onClick={() => setAsCode(file.name.replace(/\.toml$/, ""))}>
                       Edit as code
                     </button>
-                    <button type="button" className="btn sm" aria-label={`Open ${file.name} in editor`} disabled={dirty} onClick={() => runtime({ kind: "openFile", file: file.name.replace(/\.toml$/, "") }).then(load).catch(fail)}>
+                    <button type="button" className="btn sm" aria-label={`Open ${file.name} in editor`} disabled={locked} onClick={() => runtime({ kind: "openFile", file: file.name.replace(/\.toml$/, "") }).then(load).catch(fail)}>
                       Open in editor
                     </button>
                   </span>
@@ -450,20 +480,20 @@ function Configuration() {
             <p>Export saves every file in one zip. Importing a zip or a folder replaces your whole configuration, including its commands, and runs nothing.</p>
           </div>
           <div className="row">
-            <button type="button" className="btn sm" disabled={dirty || !revision} onClick={() => revision && runtime({ kind: "import", basedOn: revision }).then((next) => replaced(next, "Configuration imported")).catch(fail)}>
+            <button type="button" className="btn sm" disabled={locked || !revision} onClick={() => revision && runtime({ kind: "import", basedOn: revision }).then((next) => replaced(next, "Configuration imported")).catch(fail)}>
               Import…
             </button>
-            <button type="button" className="btn sm" disabled={dirty || !revision} onClick={() => revision && runtime({ kind: "importFolder", basedOn: revision }).then((next) => replaced(next, "Configuration imported")).catch(fail)}>
+            <button type="button" className="btn sm" disabled={locked || !revision} onClick={() => revision && runtime({ kind: "importFolder", basedOn: revision }).then((next) => replaced(next, "Configuration imported")).catch(fail)}>
               Import folder…
             </button>
-            <button type="button" className="btn sm" onClick={() => runtime({ kind: "export" }).then((saved) => saved && toast("Configuration exported")).catch(fail)}>
+            <button type="button" className="btn sm" disabled={renaming} onClick={() => runtime({ kind: "export" }).then((saved) => saved && toast("Configuration exported")).catch(fail)}>
               Export…
             </button>
           </div>
         </div>
       </section>
       {asCode && <CodeEditor file={asCode} onClose={() => { setAsCode(null); load().catch(fail); }} />}
-      {dirty && <p className="msg warn">Save or discard your Leader Cuts changes before importing or changing the folder.</p>}
+      {dirty && <p className="msg warn">Save or discard your changes before editing or replacing the configuration files.</p>}
       {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
     </>
   );

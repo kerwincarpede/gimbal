@@ -246,7 +246,7 @@ describe("FocusPage", () => {
   it("explains the desk colour only when it is chosen", () => {
     start(undefined, { enabled: true, color: "desk" });
     show("Customise", "Colour");
-    expect(screen.getByText(/Each desk's own colour/)).toBeInTheDocument();
+    expect(screen.getByText(/Uses the Workspace colour/)).toBeInTheDocument();
   });
 
   it("shows only dimming when there is no mark", () => {

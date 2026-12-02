@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::runtime::{
     action::{Action, CommandSpec, Target},
-    config::ConfigStore,
+    config::{ConfigError, ConfigStore},
 };
 
 use super::layout::{self, SavedLayout};
@@ -34,12 +34,14 @@ pub struct Profile {
     /// The plate shape, one of [`GLYPHS`], so colour is never the only cue.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glyph: Option<String>,
-    /// Named workspace (`[desks]` in `tiling.toml`) to switch to when this bench finishes.
+    /// Named workspace (`[workspaces]` in `tiling.toml`) to switch to when this bench finishes.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        rename = "landingDesk"
+        rename = "landingDesk",
+        alias = "landingWorkspace"
     )]
+    #[schemars(rename = "landingWorkspace")]
     pub landing_desk: Option<String>,
     /// Item IDs (folders, websites or commands) to run again on a warm bench switch.
     #[serde(
@@ -218,7 +220,7 @@ pub(super) fn save(
     }
     let value = serde_json::to_value(&config).map_err(|error| error.to_string())?;
     let revision = store
-        .save_namespace(NAMESPACE, value, based_on)
+        .update_namespace(NAMESPACE, based_on, |raw| preserve_unknown(raw, value))
         .map_err(|error| error.to_string())?;
     Ok(WorkspaceSnapshot {
         folder,
@@ -229,11 +231,205 @@ pub(super) fn save(
     })
 }
 
+/// Applies the typed editor's changes to the raw configuration. Comparing
+/// with the old typed projection distinguishes a deleted known property
+/// from one this version of the editor never saw.
+fn preserve_unknown(
+    raw: Option<serde_json::Value>,
+    edited: serde_json::Value,
+) -> Result<serde_json::Value, ConfigError> {
+    let Some(raw) = raw else { return Ok(edited) };
+    let project = || {
+        let typed = serde_json::from_value::<WorkspaceConfig>(raw.clone())?;
+        serde_json::to_value(typed)
+    };
+    let previous = project().map_err(|error| ConfigError::Invalid(error.to_string()))?;
+    Ok(apply_edits(&raw, &previous, edited))
+}
+
+fn apply_edits(
+    raw: &serde_json::Value,
+    previous: &serde_json::Value,
+    edited: serde_json::Value,
+) -> serde_json::Value {
+    use serde_json::Value;
+    if *previous == edited {
+        return raw.clone();
+    }
+    match (raw, previous, edited) {
+        (Value::Object(raw), Value::Object(previous), Value::Object(edited)) => {
+            let mut result = raw.clone();
+            for key in previous.keys().filter(|key| !edited.contains_key(*key)) {
+                result.remove(key);
+            }
+            for (key, value) in edited {
+                let old = previous.get(&key);
+                if old != Some(&value) {
+                    let value = match (raw.get(&key), old) {
+                        (Some(raw), Some(old)) => apply_edits(raw, old, value),
+                        _ => value,
+                    };
+                    result.insert(key, value);
+                }
+            }
+            Value::Object(result)
+        }
+        (Value::Array(raw), Value::Array(previous), Value::Array(edited)) => Value::Array(
+            edited
+                .into_iter()
+                .map(|entry| {
+                    let old = previous.iter().position(|old| same_entry(&entry, old));
+                    match old.and_then(|i| raw.get(i).zip(previous.get(i))) {
+                        Some((raw, previous)) => apply_edits(raw, previous, entry),
+                        None => entry,
+                    }
+                })
+                .collect(),
+        ),
+        (_, _, edited) => edited,
+    }
+}
+
+fn same_entry(entry: &serde_json::Value, old: &serde_json::Value) -> bool {
+    if let Some(id) = entry.get("id") {
+        return old.get("id") == Some(id);
+    }
+    fn topology(value: &serde_json::Value) -> Option<std::collections::BTreeSet<&str>> {
+        value
+            .get("displays")?
+            .as_array()?
+            .iter()
+            .map(serde_json::Value::as_str)
+            .collect()
+    }
+    entry
+        .get("platform")
+        .is_some_and(|platform| old.get("platform") == Some(platform))
+        && topology(entry).is_some_and(|displays| topology(old).as_ref() == Some(&displays))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::runtime::action::{PlatformTargets, Target};
     use serde_json::json;
+
+    #[test]
+    fn editing_a_bench_keeps_existing_targets_spelling_comments_and_unknown_fields() {
+        let (dir, store) = {
+            let dir = tempfile::tempdir().unwrap();
+            let store = ConfigStore::new(dir.path());
+            (dir, store)
+        };
+        let legacy = include_str!("../../tests/fixtures/workspace-names/v1/workspaces.toml");
+        let canonical = legacy
+            .replace("landingDesk", "landingWorkspace")
+            .replace("desk =", "workspace =");
+        for (file, text, landing, slot) in [
+            ("workspaces.toml", legacy, "landingDesk", "desk"),
+            (
+                "benches.toml",
+                canonical.as_str(),
+                "landingWorkspace",
+                "workspace",
+            ),
+        ] {
+            let path = dir.path().join(file);
+            std::fs::write(&path, text).unwrap();
+            let mut before = load(&store).unwrap();
+            assert!(
+                before.profile_errors.is_empty(),
+                "{:?}",
+                before.profile_errors
+            );
+            let profile = &mut before.config.profiles[0];
+            assert_eq!(profile.landing_desk.as_deref(), Some("Code"));
+            assert_eq!(
+                profile.layouts[0].placements[0].desk.as_deref(),
+                Some("Code")
+            );
+            profile.name = "Edited".into();
+            profile.layouts[0].placements[0].desk = Some("Review".into());
+            let saved = save(&store, before.config, before.folder, &before.revision).unwrap();
+            let again = load(&store).unwrap();
+            assert_eq!(again.config.profiles, saved.config.profiles);
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(
+                text.contains(&format!("{landing} = \"Code\" # Keep this landing target.")),
+                "{text}"
+            );
+            assert!(
+                text.contains(&format!("{slot} = \"Review\" # Keep this slot target.")),
+                "{text}"
+            );
+            assert!(text.contains("futureSlot = true"), "{text}");
+            assert!(text.contains("futureSetting = \"keep me\""), "{text}");
+            assert!(text.contains("itemId = \"editor\""), "{text}");
+            assert!(text.contains("id = \"bench-code\""), "{text}");
+
+            let mut cleared = again.config;
+            cleared.profiles[0].landing_desk = None;
+            save(&store, cleared, again.folder, &again.revision).unwrap();
+            assert!(!std::fs::read_to_string(&path).unwrap().contains(landing));
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn reordering_same_platform_layouts_keeps_each_slots_spelling_and_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let path = dir.path().join("benches.toml");
+        let fixture = include_str!("../../tests/fixtures/workspace-names/v1/workspaces.toml");
+        let mut source = fixture.to_owned();
+        source.push_str(
+            r#"
+
+# External layout
+[[profiles.layouts]]
+platform = "macos"
+displays = ["external"]
+
+[[profiles.layouts.placements]]
+id = "slot-editor"
+itemId = "editor"
+title = "Editor"
+displayId = "external"
+rect = { x = 0, y = 0, width = 50, height = 100 }
+workspace = "External" # External comment
+futureSlot = false
+"#,
+        );
+        std::fs::write(&path, source).unwrap();
+        let mut snapshot = load(&store).unwrap();
+        let layouts = &mut snapshot.config.profiles[0].layouts;
+        layouts.swap(0, 1);
+        layouts[0].placements[0].desk = Some("Review".into());
+        save(&store, snapshot.config, snapshot.folder, &snapshot.revision).unwrap();
+        let written = std::fs::read_to_string(path).unwrap();
+        let external = written.find("# External layout").unwrap();
+        let original = written.find("displays = [\"main\"]").unwrap();
+        assert!(external < original, "{written}");
+        assert!(written[external..original].contains("workspace = \"Review\" # External comment"));
+        assert!(written[external..original].contains("futureSlot = false"));
+        assert!(written[original..].contains("desk = \"Code\" # Keep this slot target."));
+        assert!(written[original..].contains("futureSlot = true"));
+    }
+
+    #[test]
+    fn new_benches_write_the_public_filename_and_target_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let mut bench = config();
+        bench.profiles[0].landing_desk = Some("Code".into());
+        save(&store, bench, dir.path().display().to_string(), "none").unwrap();
+        assert!(!dir.path().join("workspaces.toml").exists());
+        assert!(
+            std::fs::read_to_string(dir.path().join("benches.toml"))
+                .unwrap()
+                .contains("landingWorkspace")
+        );
+    }
 
     fn config() -> WorkspaceConfig {
         WorkspaceConfig {

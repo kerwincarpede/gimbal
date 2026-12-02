@@ -56,6 +56,7 @@ pub struct ComputerSettings {
     /// The keyboard Leader Cuts draws.
     pub keyboard: Option<String>,
     /// The display each workspace prefers on this computer, by workspace name.
+    #[serde(rename = "workspaceDisplays", alias = "deskDisplays")]
     pub desk_displays: Option<std::collections::BTreeMap<String, String>>,
 }
 
@@ -157,9 +158,16 @@ fn overrides(store: &ConfigStore, computer: &str) -> Map<String, Value> {
     }
 }
 
+fn override_key(key: &str) -> &str {
+    match key {
+        "workspaceDisplays" => "deskDisplays",
+        _ => key,
+    }
+}
+
 /// `computer`'s own override for `key`, if any.
 pub fn own(store: &ConfigStore, computer: &str, key: &str) -> Option<Value> {
-    overrides(store, computer).remove(key)
+    overrides(store, computer).remove(override_key(key))
 }
 
 /// The setting `key` for `computer`: its override, then the shared value.
@@ -171,7 +179,7 @@ pub fn resolve(store: &ConfigStore, computer: &str, key: &str) -> Option<Value> 
 
 /// Whether `computer` overrides `key`.
 pub fn overridden(store: &ConfigStore, computer: &str, key: &str) -> bool {
-    overrides(store, computer).contains_key(key)
+    overrides(store, computer).contains_key(override_key(key))
 }
 
 /// Saves the setting `key`: to `computer`'s override when it has one,
@@ -215,7 +223,7 @@ pub fn save_override(
             *entry = Value::Object(Map::new());
         }
         if let Some(fields) = entry.as_object_mut() {
-            fields.insert(key.to_owned(), value);
+            fields.insert(override_key(key).to_owned(), value);
         }
         *current = Some(Value::Object(computers));
     })

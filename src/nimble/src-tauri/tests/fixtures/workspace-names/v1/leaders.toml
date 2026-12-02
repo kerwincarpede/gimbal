@@ -1,0 +1,7 @@
+version = 1
+
+[leaders.main]
+name = "Main"
+
+[leaders.main.keys]
+c = { type = "bench", profileId = "bench-code", mode = "switch" }

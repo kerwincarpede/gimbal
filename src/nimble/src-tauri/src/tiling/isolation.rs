@@ -65,7 +65,7 @@ fn read(path: &Path) -> Result<Journal, String> {
     let (version, journal) =
         serde_json::from_slice::<(u8, Journal)>(&bytes).map_err(|error| error.to_string())?;
     if version != 1 {
-        return Err("Unknown desk recovery journal version.".into());
+        return Err("Unknown Workspace recovery journal version.".into());
     }
     let valid_frame = |frame: Rect| {
         frame.width > 0
@@ -384,10 +384,12 @@ impl Isolation {
     /// Whether desks may isolate now, or why they stay focus-only.
     pub(crate) fn admission(&self, topology: &Topology, screens: &[Screen]) -> Result<(), String> {
         if self.path.is_none() {
-            return Err("Desk recovery storage is unavailable.".into());
+            return Err("Workspace recovery storage is unavailable.".into());
         }
         if self.pending {
-            return Err("Restore the pending desk windows before isolating desks.".into());
+            return Err(
+                "Restore the pending Workspace windows before isolating Workspaces.".into(),
+            );
         }
         if let Some(error) = &self.declined {
             return Err(error.clone());
@@ -445,7 +447,7 @@ impl Isolation {
         let path = self
             .path
             .as_ref()
-            .ok_or("Desk recovery storage is unavailable.")?;
+            .ok_or("Workspace recovery storage is unavailable.")?;
         let mut next = self.parked.clone();
         let mut changes = Vec::new();
         // Include entries missing from the current AX observation. Hidden,
@@ -628,7 +630,7 @@ impl Isolation {
             }
             self.journal = in_progress;
             self.pending = true;
-            return Err(format!("{error} Desk recovery is pending."));
+            return Err(format!("{error} Workspace recovery is pending."));
         }
         self.journal = committed;
         self.parked = next;
@@ -650,7 +652,8 @@ impl Isolation {
         }
         self.pending = true;
         let topology = desktop.recovery_topology()?;
-        let changed = || "Desk recovery is waiting for a fresh display arrangement.".to_owned();
+        let changed =
+            || "Workspace recovery is waiting for a fresh display arrangement.".to_owned();
         if observed_topology != Some(&topology) {
             return Err(changed());
         }
@@ -721,7 +724,7 @@ impl Isolation {
         let path = self
             .path
             .as_ref()
-            .ok_or("Desk recovery storage is unavailable.")?;
+            .ok_or("Workspace recovery storage is unavailable.")?;
         save(path, &journal)?;
         self.pending = !journal.entries.is_empty();
         self.journal = journal;

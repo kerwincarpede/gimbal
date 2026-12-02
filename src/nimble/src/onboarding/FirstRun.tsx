@@ -29,7 +29,7 @@ interface Props {
 
 /**
  * First-run setup in a dialog over the window: Welcome, Permissions (macOS
- * and Wayland only), Main leader, First workspace, Done. Skip setup is on
+ * and Wayland only), Main leader, First Bench, Done. Skip setup is on
  * every step before Done, and finishing or skipping is remembered.
  */
 export default function FirstRun({ existing, onDone }: Props) {
@@ -196,7 +196,7 @@ export default function FirstRun({ existing, onDone }: Props) {
         <div className="ob-card">
           {title("Two permissions on macOS")}
           <p>Nimble asks for these only when you click. macOS then shows its prompt and opens the right page of System Settings, where you turn Nimble on.</p>
-          {permRow("accessibility", "Accessibility", "Lets Nimble move and resize windows when a bench opens. Without it, benches still open their apps, folders and websites.")}
+          {permRow("accessibility", "Accessibility", "Lets Nimble move, resize and park windows for Workspaces and Benches. Benches can still open apps, folders and websites without it.")}
           {permRow("inputMonitoring", "Input Monitoring", "Lets Nimble notice when you tap or hold a leader key, such as Right ⌘ or Hold Tab. Shortcut leaders work without it.")}
           {waiting && (
             <div className="perm-back">
@@ -260,7 +260,7 @@ export default function FirstRun({ existing, onDone }: Props) {
     case "workspace":
       body = (
         <div className="ob-card">
-          {title("Make your first bench")}
+          {title("Make your first Bench")}
           <p>Start from the apps you have open right now, or start blank. You can change everything later.</p>
           <div className="sugg">
             <button type="button" className="tmpl" onClick={() => setCreating("capture")}>
@@ -272,7 +272,7 @@ export default function FirstRun({ existing, onDone }: Props) {
               <small>Pick everything yourself</small>
             </button>
           </div>
-          <p className="faint small">This is optional. Choose Not now to make one later from Benches.</p>
+          <p className="faint small">This is optional. Choose <b>Not now</b> to make one later from Benches.</p>
         </div>
       );
       break;
@@ -287,7 +287,7 @@ export default function FirstRun({ existing, onDone }: Props) {
             <button type="button" className="btn" disabled={!chosen.key} onClick={() => void keep().then((id) => {
               if (id) void request({ kind: "open", leaderId: id }).catch(() => {});
             })}>Try it now</button>
-            <button type="button" className="btn signal" disabled={closing} onClick={() => void finish("workspaces")}>Go to benches</button>
+            <button type="button" className="btn signal" disabled={closing} onClick={() => void finish("workspaces")}>Go to Benches</button>
           </div>
         </div>
       );

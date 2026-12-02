@@ -75,6 +75,8 @@ export interface ConfigFile {
   name: string;
   path: string;
   exists: boolean;
+  linked: boolean;
+  canRename: boolean;
 }
 
 /** Mirrors `TextError` in src-tauri/src/runtime/config.rs: a problem at a 1-based line and column. */

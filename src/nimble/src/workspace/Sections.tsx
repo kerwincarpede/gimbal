@@ -164,7 +164,7 @@ export function WindowsSection({ profile, displays, deskNames = null, onChange, 
           ))}
         </div>
       </div>
-      <p className="sub">With macOS management, workspace targets use tiling membership, not exact rectangles. The display and rectangle are the fallback when routing is unavailable.</p>
+      <p className="sub">With window management on macOS, a Workspace target puts the window in that Workspace’s layout. If the Workspace is unavailable, Nimble uses the saved display and position.</p>
       {ambiguousPlacements(profile, setup).size > 0 && <p className="msg bad">Some same-app windows need distinct, non-empty titles. Their placements are saved but skipped when running this bench.</p>}
       <Canvas profile={profile} layout={setup} live={displays} platform={platform} mini />
       {onChange && setup.placements.map((placement) => {

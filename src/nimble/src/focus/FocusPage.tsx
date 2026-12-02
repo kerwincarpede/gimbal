@@ -467,13 +467,13 @@ export default function FocusPage() {
 
                 {shown.mark && (
                   <Section id={`${id}-colour`} title="Colour" summary={summary.colour} open={showing === "colour"} onOpen={() => openPart("colour")}>
-                    <Row title="Colour" hint={colour === "desk" ? "Each desk's own colour; windows on no desk use the accent." : undefined}>
+                    <Row title="Colour" hint={colour === "desk" ? "Uses the Workspace colour. Windows without a Workspace use the accent." : undefined}>
                       <span className="focus-color">
                         {colour === "custom" && <input type="color" aria-label="Custom colour" value={hexOf(settings.color)} onChange={(event) => shape({ color: event.target.value.toLowerCase() })} />}
                         <Segmented<ColorChoice> size="sm" label="Colour" value={colour} onChange={(next) => shape({ color: next === "custom" ? hexOf(settings.color) : next })} options={[
                           { value: "accent", label: "Accent" },
                           { value: "system", label: "System" },
-                          { value: "desk", label: "Desk" },
+                          { value: "desk", label: "Workspace" },
                           { value: "custom", label: "Custom" },
                         ]} />
                       </span>

@@ -674,7 +674,7 @@ pub trait Desktop: Send {
         &mut self,
         _: &isolation::Identity,
     ) -> Result<Option<(WindowId, Rect)>, String> {
-        Err("Desk recovery is unavailable on this system.".into())
+        Err("Workspace recovery is unavailable on this system.".into())
     }
     /// Returns placement failures to explicit desk and recovery requests.
     fn place(&mut self, moves: &[Move]) -> Result<(), String> {

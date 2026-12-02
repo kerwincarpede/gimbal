@@ -130,6 +130,7 @@ pub struct ShortcutConfig {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct HookConfig {
     /// Runs when another desk becomes the focused desk.
+    #[serde(rename = "workspaceChanged", alias = "deskChanged")]
     pub desk_changed: Option<String>,
     /// Runs when another window or app takes focus.
     pub focus_changed: Option<String>,

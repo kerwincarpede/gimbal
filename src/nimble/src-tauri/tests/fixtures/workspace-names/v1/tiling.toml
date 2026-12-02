@@ -1,0 +1,17 @@
+version = 1
+inner = 8
+futureTiling = "keep me"
+
+[desks]
+overlay = ""
+mode = "focus"
+
+[[desks.named]]
+name = "Code"
+display = "main"
+
+[shortcuts.direct]
+"Alt+1" = "desk-switch Code"
+
+[hooks]
+deskChanged = 'printf "%s" "$NIMBLE_FOCUSED_DESK"'

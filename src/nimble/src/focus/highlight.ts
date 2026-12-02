@@ -109,8 +109,8 @@ export const PRESETS: Preset[] = [
   { id: "frame", name: "Frame", hint: "A thin line around the window.", look: FRAME },
   { id: "aura", name: "Aura", hint: "A soft glow that spills past the edge.", look: { ...FRAME, mark: "aura", width: 4, opacity: 65 } },
   { id: "spotlight", name: "Spotlight", hint: "A hairline, with every other window dimmed.", look: { ...FRAME, width: 1, opacity: 60, dimOthers: 45 } },
-  { id: "corners", name: "Corners", hint: "Brackets at the corners, in the desk's colour.", look: { ...FRAME, mark: "corners", width: 3, color: "desk" } },
-  { id: "tag", name: "Tag", hint: "A thin line with a tab in the desk's colour.", look: { ...FRAME, mark: "tag", color: "desk" } },
+  { id: "corners", name: "Corners", hint: "Brackets at the corners, in the Workspace colour.", look: { ...FRAME, mark: "corners", width: 3, color: "desk" } },
+  { id: "tag", name: "Tag", hint: "A thin line with a tab in the Workspace colour.", look: { ...FRAME, mark: "tag", color: "desk" } },
   { id: "flash", name: "Flash", hint: "A bold frame that pulses when focus moves.", look: { ...FRAME, width: 5, motion: "flash" } },
 ];
 
@@ -370,11 +370,11 @@ export const MARK_NAMES: Record<Mark, string> = { frame: "Frame", aura: "Aura", 
 export const PLACEMENT_NAMES: Record<Placement, string> = { outside: "Outside", center: "On the edge", inside: "Inside" };
 export const MOTION_NAMES: Record<Motion, string> = { jump: "Jump", glide: "Glide", flash: "Flash" };
 
-/** The colour setting as Focus names it: Accent, System, Desk or the hex code. */
+/** The colour setting as Focus names it: Accent, System, Workspace or the hex code. */
 export function colorName(color: string): string {
   if (color === "accent") return "Accent";
   if (color === "system") return "System";
-  if (color === "desk") return "Desk";
+  if (color === "desk") return "Workspace";
   return color.toLowerCase();
 }
 

@@ -117,6 +117,17 @@ mod tests {
         assert!(!touches_config(&batch(folder.join("nimble.json")), folder));
     }
 
+    #[test]
+    fn watches_both_bench_filenames() {
+        let folder = Path::new("/c");
+        for (file, stem) in [
+            ("benches.toml", "benches"),
+            ("workspaces.toml", "workspaces"),
+        ] {
+            assert_eq!(touched_files(&batch(folder.join(file)), folder), [stem]);
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_symlinked_folder_matches_as_given_or_resolved_paths() {

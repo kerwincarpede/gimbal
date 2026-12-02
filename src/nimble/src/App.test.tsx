@@ -268,7 +268,7 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "Choose your main leader" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Go to benches" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Go to Benches" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Set up Nimble" })).not.toBeInTheDocument());
     expect(screen.getByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
     expect(within(sections()).getByRole("button", { name: "Benches" })).toHaveAttribute("aria-current", "page");

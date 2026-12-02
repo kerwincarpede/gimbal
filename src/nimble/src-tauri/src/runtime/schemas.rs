@@ -187,13 +187,30 @@ fn leaders() -> Value {
     builder.finish("leaders", "Nimble leaders", body)
 }
 
+fn alias(schema: &mut Value, canonical: &str, legacy: &str) {
+    let mut property = schema["properties"][canonical].clone();
+    property["deprecated"] = json!(true);
+    schema["properties"][legacy] = property;
+    let constraint = json!({"not": {"required": [canonical, legacy]}});
+    match schema.get_mut("allOf").and_then(Value::as_array_mut) {
+        Some(rules) => rules.push(constraint),
+        None => schema["allOf"] = json!([constraint]),
+    }
+}
+
 /// The schema for the configuration file `name`.
 pub fn schema(name: &str) -> Value {
     match name {
         "leaders" => leaders(),
-        "workspaces" => {
+        "benches" | "workspaces" => {
             let mut builder = Builder { defs: Map::new() };
             let body = builder.part(crate::workspace::namespace_schema());
+            if let Some(profile) = builder.defs.get_mut("Profile") {
+                alias(profile, "landingWorkspace", "landingDesk");
+            }
+            if let Some(placement) = builder.defs.get_mut("Placement") {
+                alias(placement, "workspace", "desk");
+            }
             builder.finish(name, "Nimble benches", body)
         }
         "tiling" => {
@@ -211,13 +228,18 @@ pub fn schema(name: &str) -> Value {
                 .and_then(|b| b.get_mut("properties"))
                 .and_then(Value::as_object_mut)
             {
-                properties.insert("desks".into(), desks);
+                properties.insert("workspaces".into(), desks);
+            }
+            alias(&mut body, "workspaces", "desks");
+            if let Some(hooks) = builder.defs.get_mut("HookConfig") {
+                alias(hooks, "workspaceChanged", "deskChanged");
             }
             builder.finish(name, "Nimble tiling", body)
         }
         "computers" => {
             let mut builder = Builder { defs: Map::new() };
-            let entry = builder.part(schemars::schema_for!(super::settings::ComputerSettings));
+            let mut entry = builder.part(schemars::schema_for!(super::settings::ComputerSettings));
+            alias(&mut entry, "workspaceDisplays", "deskDisplays");
             builder.finish(
                 name,
                 "Nimble computers",
@@ -277,6 +299,7 @@ mod tests {
     fn schemas_are_derived_from_the_model() {
         let tiling = schema("tiling");
         for field in [
+            "workspaces",
             "inner",
             "outer",
             "layout",
@@ -295,10 +318,11 @@ mod tests {
                 .is_some()
         );
         let tiling_text = tiling.to_string();
+        assert!(tiling_text.contains("workspaceChanged"));
         assert!(tiling_text.contains("deskChanged"));
         assert!(tiling_text.contains("focusChanged"));
         assert!(tiling_text.contains("\"run\""));
-        let workspaces = schema("workspaces");
+        let workspaces = schema("benches");
         assert!(workspaces["properties"].get("profiles").is_some());
         assert!(workspaces["$defs"].get("Profile").is_some());
         let leaders = schema("leaders").to_string();
@@ -308,9 +332,9 @@ mod tests {
         assert!(leaders.contains("\"switch\""));
         assert!(leaders.contains("\"back\""));
         assert!(leaders.contains("\"reapply\""));
-        assert!(workspaces.to_string().contains("\"landingDesk\""));
+        assert!(workspaces.to_string().contains("\"landingWorkspace\""));
         assert!(workspaces.to_string().contains("\"rerunOnSwitch\""));
-        assert!(workspaces.to_string().contains("\"desk\""));
+        assert!(workspaces.to_string().contains("\"workspace\""));
     }
 
     #[test]
@@ -328,6 +352,7 @@ mod tests {
             assert!(settings["properties"].get(field).is_some(), "{field}");
         }
         let computers = schema("computers").to_string();
+        assert!(computers.contains("workspaceDisplays"));
         assert!(computers.contains("deskDisplays"));
         assert!(computers.contains("keyboard"));
         assert!(!computers.contains("resumeWindowManagementAtLogin"));
