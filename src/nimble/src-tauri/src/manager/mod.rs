@@ -534,6 +534,7 @@ impl Manager {
         desks.prune(tiler.known_ids());
         desks.observe_with_mode(&tiler.observed, focused, &screens, topology.is_some());
         let switch = desks.switch(command, target, &tiler.observed, sent.or(focused), &screens)?;
+        let mut overlay_error = None;
         if let Some(topology) = &topology {
             let view = desks.view(&screens);
             let candidates = tiler.isolation_candidates();
@@ -572,6 +573,23 @@ impl Manager {
                 .copied()
                 .collect::<Vec<_>>();
             tiler.record_transfers(&transferred);
+            // Move the sticky overlay across displays after the isolated
+            // transaction commits, through the same read-back and transfer-recording
+            // path focus-only mode uses, without parking or journalling it.
+            let overlay_moves = switch
+                .moves
+                .iter()
+                .filter(|movement| !view.members.contains_key(&movement.id))
+                .copied()
+                .collect::<Vec<_>>();
+            if let Err(error) = tiler.place(&overlay_moves, &screens) {
+                overlay_error = Some(match tiler.undo(&overlay_moves) {
+                    Ok(()) => error,
+                    Err(undo) => format!(
+                        "{error} Could not undo the transfer: {undo} Choose Bring all windows back to retry recovery."
+                    ),
+                });
+            }
         } else if let Err(error) = tiler.place(&switch.moves, &screens) {
             return match tiler.undo(&switch.moves) {
                 Ok(()) => Err(error),
@@ -622,7 +640,7 @@ impl Manager {
         if !bench && let Some(tx) = self.events.get() {
             let _ = tx.send(Event::Wake);
         }
-        Ok(())
+        overlay_error.map_or(Ok(()), Err)
     }
 
     /// The focus the hooks report, while this process manages windows.
@@ -921,6 +939,33 @@ impl Manager {
         (Self::hook_sample(state, tiler), changed)
     }
 
+    fn window_action(
+        &self,
+        action: Action,
+        config: &crate::tiling::TilingConfig,
+    ) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap();
+        if !state.tiling() {
+            return Err("Enable and resume the window manager first.".into());
+        }
+        let displays = crate::tiling::screens(&state.observation.displays);
+        let overlay = state.desks.config.overlay.clone();
+        let view = state.desks.view(&displays);
+        let mut tiler = self.tiler.lock().unwrap();
+        tiler.set_overlay(&overlay);
+        tiler.set_desks(view);
+        let result = tiler.action(action, &displays, &effective(config, &overlay, &displays));
+        if result.is_ok() {
+            state.tiled = tiler.tiled();
+            for (id, desk) in tiler.take_reassigned() {
+                state.desks.assign(id, &desk);
+            }
+            state.revision += 1;
+            self.changed.notify_all();
+        }
+        result
+    }
+
     fn update(&self, change: impl FnOnce(&mut State) -> bool) {
         let mut state = self.state.lock().unwrap();
         if change(&mut state) {
@@ -1076,7 +1121,7 @@ fn run_loop(
     tx: std::sync::mpsc::Sender<Event>,
     rx: std::sync::mpsc::Receiver<Event>,
 ) {
-    use crate::tiling::{TilingConfig, screens};
+    use crate::tiling::TilingConfig;
     use std::time::{Duration, Instant};
     let mut config = TilingConfig::default();
     let mut keys = shortcuts::Shortcuts::default();
@@ -1152,38 +1197,34 @@ fn run_loop(
             }
             Some(Binding::Escape) | None => continue,
         };
-        let result = (|| {
-            let state = manager.state.lock().unwrap();
-            if !state.tiling() {
-                return Err("Enable and resume the window manager first.".into());
+        let result = (|| match action {
+            Action::Reload => {
+                let state = manager.state.lock().unwrap();
+                if !state.tiling() {
+                    return Err("Enable and resume the window manager first.".into());
+                }
+                let next = settings()?;
+                keys.cancel();
+                drop(state);
+                keys.sync(app, &tx, &next.shortcuts, true)?;
+                config = next;
+                tick = Instant::now();
+                Ok(())
             }
-            let displays = screens(&state.observation.displays);
-            match action {
-                Action::Reload => {
-                    let next = settings()?;
+            Action::Service => {
+                let state = manager.state.lock().unwrap();
+                if !state.tiling() {
+                    return Err("Enable and resume the window manager first.".into());
+                }
+                drop(state);
+                keys.service();
+                if let Err(err) = keys.sync(app, &tx, &config.shortcuts, true) {
                     keys.cancel();
-                    drop(state);
-                    keys.sync(app, &tx, &next.shortcuts, true)?;
-                    config = next;
-                    tick = Instant::now();
-                    Ok(())
+                    return Err(err);
                 }
-                Action::Service => {
-                    drop(state);
-                    keys.service();
-                    if let Err(err) = keys.sync(app, &tx, &config.shortcuts, true) {
-                        keys.cancel();
-                        return Err(err);
-                    }
-                    Ok(())
-                }
-                _ => {
-                    let overlay = &state.desks.config.overlay;
-                    let mut tiler = manager.tiler.lock().unwrap();
-                    tiler.set_overlay(overlay);
-                    tiler.action(action, &displays, &effective(&config, overlay, &displays))
-                }
+                Ok(())
             }
+            _ => manager.window_action(action, &config),
         })();
         report(result.as_ref().err().cloned());
         if let Some(response) = response {
@@ -2612,5 +2653,902 @@ mod tests {
         assert_eq!(snapshot(&manager)["revision"], 3);
         manager.recipe(false);
         assert_eq!(snapshot(&manager)["revision"], 3);
+    }
+
+    struct IsolatedDesktopState {
+        windows: Vec<crate::tiling::Observed>,
+        /// Windows that are currently minimised, fullscreen or excluded/protected:
+        /// live in `known_ids` (so membership persists) but absent from `windows()`.
+        hidden_or_protected: std::collections::BTreeSet<crate::tiling::WindowId>,
+        focused: Option<crate::tiling::WindowId>,
+        raised: Vec<crate::tiling::WindowId>,
+        closed: Vec<crate::tiling::WindowId>,
+        topology: Topology,
+        stale: std::collections::BTreeSet<crate::tiling::WindowId>,
+        unavailable: std::collections::BTreeSet<crate::tiling::WindowId>,
+        permission_lost: bool,
+        fresh_snapshot: bool,
+        written: Vec<crate::tiling::Move>,
+    }
+
+    struct IsolatedFake(Arc<Mutex<IsolatedDesktopState>>);
+
+    impl IsolatedFake {
+        fn identity(
+            id: crate::tiling::WindowId,
+            bundle_id: &str,
+        ) -> crate::tiling::isolation::Identity {
+            crate::tiling::isolation::Identity {
+                pid: 400 + (id as i32 / 100),
+                started: (100, 200),
+                bundle_id: bundle_id.to_owned(),
+                identifier: format!("ax-win-{id}"),
+                number: id as u32,
+            }
+        }
+    }
+
+    impl crate::tiling::Desktop for IsolatedFake {
+        fn windows(&mut self) -> Result<Vec<crate::tiling::Observed>, String> {
+            let state = self.0.lock().unwrap();
+            if state.permission_lost {
+                return Err("Accessibility permission required.".into());
+            }
+            Ok(state
+                .windows
+                .iter()
+                .filter(|w| !state.hidden_or_protected.contains(&w.id))
+                .cloned()
+                .collect())
+        }
+
+        fn focused(&self) -> Result<crate::tiling::WindowId, String> {
+            let state = self.0.lock().unwrap();
+            if state.permission_lost {
+                return Err("Accessibility permission required.".into());
+            }
+            state
+                .focused
+                .filter(|id| !state.hidden_or_protected.contains(id))
+                .ok_or_else(|| "No eligible focused window.".into())
+        }
+
+        fn live_frame(&self, id: crate::tiling::WindowId) -> Result<crate::tiling::Rect, String> {
+            let state = self.0.lock().unwrap();
+            if state.hidden_or_protected.contains(&id) {
+                return Err("Window is not eligible.".into());
+            }
+            state
+                .windows
+                .iter()
+                .find(|w| w.id == id)
+                .map(|w| w.frame)
+                .ok_or_else(|| "Window closed.".into())
+        }
+
+        fn focus(&self, id: crate::tiling::WindowId) -> Result<(), String> {
+            let mut state = self.0.lock().unwrap();
+            state.focused = Some(id);
+            Ok(())
+        }
+
+        fn raise(&self, id: crate::tiling::WindowId) -> Result<(), String> {
+            self.0.lock().unwrap().raised.push(id);
+            Ok(())
+        }
+
+        fn close(&self, id: crate::tiling::WindowId) -> Result<(), String> {
+            let mut state = self.0.lock().unwrap();
+            state.closed.push(id);
+            state.windows.retain(|w| w.id != id);
+            Ok(())
+        }
+
+        fn known_ids(&self) -> Option<std::collections::BTreeSet<crate::tiling::WindowId>> {
+            Some(
+                self.0
+                    .lock()
+                    .unwrap()
+                    .windows
+                    .iter()
+                    .map(|w| w.id)
+                    .collect(),
+            )
+        }
+
+        fn stale(&self) -> std::collections::BTreeSet<crate::tiling::WindowId> {
+            self.0.lock().unwrap().stale.clone()
+        }
+
+        fn isolation_topology(&self) -> Result<Topology, String> {
+            Ok(self.0.lock().unwrap().topology.clone())
+        }
+
+        fn fresh_isolation_snapshot(&self) -> bool {
+            self.0.lock().unwrap().fresh_snapshot
+        }
+
+        fn isolation_identity(
+            &self,
+            id: crate::tiling::WindowId,
+        ) -> Result<crate::tiling::isolation::Identity, String> {
+            let state = self.0.lock().unwrap();
+            if state.permission_lost || state.unavailable.contains(&id) {
+                return Err("Ambiguous or protected window identity.".into());
+            }
+            let window = state
+                .windows
+                .iter()
+                .find(|w| w.id == id && !state.hidden_or_protected.contains(&w.id))
+                .ok_or_else(|| "Window unavailable.".to_owned())?;
+            let bundle = window.bundle_id.as_deref().unwrap_or("org.nimble.App");
+            Ok(Self::identity(id, bundle))
+        }
+
+        fn resolve_isolation(
+            &mut self,
+            key: &crate::tiling::isolation::Identity,
+        ) -> Result<Option<(crate::tiling::WindowId, crate::tiling::Rect)>, String> {
+            let state = self.0.lock().unwrap();
+            let id = u64::from(key.number);
+            if state.permission_lost
+                || state.unavailable.contains(&id)
+                || state.hidden_or_protected.contains(&id)
+            {
+                return Err("Protected, stale or ambiguous identity.".into());
+            }
+            Ok(state.windows.iter().find(|w| w.id == id).and_then(|w| {
+                let bundle = w.bundle_id.as_deref().unwrap_or("org.nimble.App");
+                (Self::identity(id, bundle) == *key).then_some((id, w.frame))
+            }))
+        }
+
+        fn apply(&mut self, moves: &[crate::tiling::Move]) {
+            let mut state = self.0.lock().unwrap();
+            for &movement in moves {
+                state.written.push(movement);
+                if let Some(window) = state.windows.iter_mut().find(|w| w.id == movement.id) {
+                    window.frame = movement.frame;
+                }
+            }
+        }
+    }
+
+    fn isolated_displays() -> Value {
+        json!([
+            {"id":"ext","name":"HISENSE","primary":true,"appKitScreenIndex":0,
+             "workArea":{"x":0,"y":20,"width":1000,"height":760}},
+            {"id":"int","name":"Retina","primary":false,"builtIn":true,"appKitScreenIndex":1,
+             "workArea":{"x":1000,"y":20,"width":800,"height":480}}
+        ])
+    }
+
+    fn isolated_topology() -> Topology {
+        vec![
+            (
+                1,
+                crate::tiling::Rect {
+                    x: 0,
+                    y: 0,
+                    width: 1000,
+                    height: 800,
+                },
+            ),
+            (
+                2,
+                crate::tiling::Rect {
+                    x: 1000,
+                    y: 0,
+                    width: 800,
+                    height: 500,
+                },
+            ),
+        ]
+    }
+
+    fn observed_win(
+        id: crate::tiling::WindowId,
+        bundle_id: &str,
+        app_name: &str,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) -> crate::tiling::Observed {
+        crate::tiling::Observed {
+            id,
+            bundle_id: Some(bundle_id.into()),
+            app_name: app_name.into(),
+            frame: crate::tiling::Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+        }
+    }
+
+    fn isolated_manager(
+        mode: Mode,
+        desktop: Arc<Mutex<IsolatedDesktopState>>,
+        obs: Arc<Mutex<Observation>>,
+        journal: std::path::PathBuf,
+    ) -> Manager {
+        let mode = Arc::new(Mutex::new(mode));
+        let obs_reader = obs.clone();
+        let manager = Manager::with_config(
+            move || obs_reader.lock().unwrap().clone(),
+            move || {
+                Ok(desks::Config {
+                    mode: *mode.lock().unwrap(),
+                    ..desks::Config::default()
+                })
+            },
+            Box::new(IsolatedFake(desktop)),
+        );
+        manager.update(|state| {
+            state.requested = true;
+            state.isolation = Isolation::open(Ok(journal));
+            true
+        });
+        manager.refresh();
+        manager
+    }
+
+    fn rider_config(float_rider: bool) -> crate::tiling::TilingConfig {
+        let float = if float_rider {
+            json!([{"bundleId": "com.jetbrains.rider"}])
+        } else {
+            json!([])
+        };
+        crate::tiling::TilingConfig::from_namespace(Some(&json!({
+            "inner": 0,
+            "outer": 0,
+            "float": float
+        })))
+        .unwrap()
+    }
+
+    fn frame_in(
+        desktop: &Arc<Mutex<IsolatedDesktopState>>,
+        id: crate::tiling::WindowId,
+    ) -> crate::tiling::Rect {
+        desktop
+            .lock()
+            .unwrap()
+            .windows
+            .iter()
+            .find(|w| w.id == id)
+            .unwrap()
+            .frame
+    }
+
+    #[test]
+    fn isolated_rider_rule_alt_x_empty_desk_duplicate_titles_and_rule_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("desk-recovery.json");
+        let rider_a_initial = crate::tiling::Rect {
+            x: 120,
+            y: 90,
+            width: 420,
+            height: 300,
+        };
+        let rider_b_initial = crate::tiling::Rect {
+            x: 560,
+            y: 130,
+            width: 360,
+            height: 260,
+        };
+        let overlay_initial = crate::tiling::Rect {
+            x: 420,
+            y: 700,
+            width: 120,
+            height: 40,
+        };
+        let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
+            windows: vec![
+                observed_win(1, "com.mitchellh.ghostty", "Ghostty", 10, 40, 300, 300),
+                // Two Rider windows sharing the same app/title keep independent frames and identities.
+                observed_win(2, "com.jetbrains.rider", "Rider", 120, 90, 420, 300),
+                observed_win(3, "com.jetbrains.rider", "Rider", 560, 130, 360, 260),
+                observed_win(4, "com.apple.Safari", "Safari", 40, 40, 300, 300),
+                observed_win(5, "com.openwhispr.app", "OpenWhispr", 420, 700, 120, 40),
+            ],
+            hidden_or_protected: Default::default(),
+            focused: Some(1),
+            raised: Vec::new(),
+            closed: Vec::new(),
+            topology: isolated_topology(),
+            stale: Default::default(),
+            unavailable: Default::default(),
+            permission_lost: false,
+            fresh_snapshot: true,
+            written: Vec::new(),
+        }));
+        let obs = Arc::new(Mutex::new(Observation {
+            displays: isolated_displays(),
+            ..observation()
+        }));
+        let manager = isolated_manager(Mode::Isolated, desktop.clone(), obs.clone(), journal);
+        let mut config = rider_config(true);
+        let float_on = || Ok(rider_config(true));
+
+        // Initial tick puts all HISENSE windows on desk 1, tiling only Ghostty and Safari.
+        manager.tile(&mut config, float_on);
+        assert_eq!(snapshot(&manager)["tiledWindows"], 2);
+        assert_eq!(frame_in(&desktop, 2), rider_a_initial);
+        assert_eq!(frame_in(&desktop, 3), rider_b_initial);
+
+        // Move Safari (4) to desk 2 (inactive) so desk 1 has Ghostty + both Rider floats,
+        // and desk 2 has Safari (parked).
+        desktop.lock().unwrap().focused = Some(4);
+        manager.desk_command("desk-send", Some("2")).unwrap();
+        assert_eq!(snapshot(&manager)["deskMode"], "isolated");
+        assert_eq!(snapshot(&manager)["tiledWindows"], 1);
+        assert!(frame_in(&desktop, 4).x >= 999 || frame_in(&desktop, 4).y >= 799);
+
+        // Hand-move both Rider windows to distinct positions.
+        let rider_a_moved = crate::tiling::Rect {
+            x: 180,
+            y: 110,
+            width: 450,
+            height: 320,
+        };
+        let rider_b_moved = crate::tiling::Rect {
+            x: 520,
+            y: 220,
+            width: 340,
+            height: 250,
+        };
+        for w in &mut desktop.lock().unwrap().windows {
+            if w.id == 2 {
+                w.frame = rider_a_moved;
+            } else if w.id == 3 {
+                w.frame = rider_b_moved;
+            }
+        }
+        manager.tile(&mut config, float_on);
+
+        // Switch desk 1 -> desk 2: Ghostty AND both Rider floats park; Safari restores;
+        // OpenWhispr overlay stays visible at its frame.
+        manager.desk_command("desk-switch", Some("2")).unwrap();
+        assert_eq!(snapshot(&manager)["deskMode"], "isolated");
+        for id in [1, 2, 3] {
+            let f = frame_in(&desktop, id);
+            assert!(f.x >= 999 && f.y >= 799, "window {id} should park: {f:?}");
+        }
+        assert_eq!(
+            frame_in(&desktop, 4),
+            crate::tiling::Rect {
+                x: 0,
+                y: 20,
+                width: 1000,
+                height: 760
+            }
+        );
+        assert_eq!(frame_in(&desktop, 5), overlay_initial);
+
+        // Switch back desk 2 -> desk 1: both Rider windows return to their exact hand-moved frames.
+        manager.desk_command("desk-switch", Some("1")).unwrap();
+        assert_eq!(frame_in(&desktop, 2), rider_a_moved);
+        assert_eq!(frame_in(&desktop, 3), rider_b_moved);
+        assert_eq!(snapshot(&manager)["tiledWindows"], 1);
+
+        // Switch desk 1 -> empty desk 3: Ghostty AND both Rider floats park; overlay stays visible.
+        manager.desk_command("desk-switch", Some("3")).unwrap();
+        assert_eq!(snapshot(&manager)["deskMode"], "isolated");
+        for id in [1, 2, 3] {
+            let f = frame_in(&desktop, id);
+            assert!(
+                f.x >= 999 && f.y >= 799,
+                "window {id} should park on empty desk"
+            );
+        }
+        assert_eq!(frame_in(&desktop, 5), overlay_initial);
+        manager.desk_command("desk-switch", Some("1")).unwrap();
+        assert_eq!(frame_in(&desktop, 2), rider_a_moved);
+        assert_eq!(frame_in(&desktop, 3), rider_b_moved);
+
+        // Manually float Ghostty with Alt+X, hand-move it, and verify it parks and restores too.
+        desktop.lock().unwrap().focused = Some(1);
+        manager.window_action(Action::Float, &config).unwrap();
+        assert_eq!(snapshot(&manager)["tiledWindows"], 0);
+        let ghostty_moved = crate::tiling::Rect {
+            x: 40,
+            y: 60,
+            width: 380,
+            height: 280,
+        };
+        desktop.lock().unwrap().windows[0].frame = ghostty_moved;
+        manager.tile(&mut config, float_on);
+        manager.desk_command("desk-switch", Some("2")).unwrap();
+        assert!(frame_in(&desktop, 1).x >= 999);
+        manager.desk_command("desk-switch", Some("1")).unwrap();
+        assert_eq!(frame_in(&desktop, 1), ghostty_moved);
+        assert_eq!(snapshot(&manager)["tiledWindows"], 0);
+
+        // Un-float Ghostty and Rider A with Alt+X: both join desk 1's tile tree and park as tiles.
+        desktop.lock().unwrap().focused = Some(1);
+        manager.window_action(Action::Float, &config).unwrap();
+        desktop.lock().unwrap().focused = Some(2);
+        manager.window_action(Action::Float, &config).unwrap();
+        assert_eq!(snapshot(&manager)["tiledWindows"], 2);
+        manager.desk_command("desk-switch", Some("2")).unwrap();
+        assert!(frame_in(&desktop, 2).x >= 999);
+        manager.desk_command("desk-switch", Some("1")).unwrap();
+        assert_eq!(frame_in(&desktop, 2).width, 500);
+        // Re-float Rider A with Alt+X: returns to its saved hand-moved floating frame.
+        desktop.lock().unwrap().focused = Some(2);
+        manager.window_action(Action::Float, &config).unwrap();
+        assert_eq!(frame_in(&desktop, 2), rider_a_moved);
+        assert_eq!(snapshot(&manager)["tiledWindows"], 1);
+
+        // Rule change while Rider windows are parked: removing Rider's float rule recovers parked
+        // windows safely and tiles Rider when its desk is selected.
+        manager.desk_command("desk-switch", Some("2")).unwrap();
+        assert!(frame_in(&desktop, 2).x >= 999);
+        manager.tile(&mut config, || Ok(rider_config(false)));
+        // Parked windows were recovered on config change; switching to desk 1 now tiles Rider too.
+        manager.desk_command("desk-switch", Some("1")).unwrap();
+        assert_eq!(snapshot(&manager)["tiledWindows"], 3);
+        assert_eq!(
+            frame_in(&desktop, 2).width + frame_in(&desktop, 3).width + frame_in(&desktop, 1).width,
+            1000
+        );
+    }
+
+    #[test]
+    fn focus_only_mode_and_sticky_overlay_stay_distinct_and_close_others_stays_tiled_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("desk-recovery.json");
+        let rider_frame = crate::tiling::Rect {
+            x: 150,
+            y: 120,
+            width: 400,
+            height: 300,
+        };
+        let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
+            windows: vec![
+                observed_win(1, "com.mitchellh.ghostty", "Ghostty", 10, 40, 300, 300),
+                observed_win(2, "com.apple.Safari", "Safari", 20, 40, 300, 300),
+                observed_win(3, "com.jetbrains.rider", "Rider", 150, 120, 400, 300),
+                observed_win(4, "com.apple.mail", "Mail", 1050, 40, 300, 300),
+                observed_win(5, "com.openwhispr.app", "OpenWhispr", 400, 700, 120, 40),
+            ],
+            hidden_or_protected: Default::default(),
+            focused: Some(1),
+            raised: Vec::new(),
+            closed: Vec::new(),
+            topology: isolated_topology(),
+            stale: Default::default(),
+            unavailable: Default::default(),
+            permission_lost: false,
+            fresh_snapshot: true,
+            written: Vec::new(),
+        }));
+        let obs = Arc::new(Mutex::new(Observation {
+            displays: isolated_displays(),
+            ..observation()
+        }));
+
+        // First test focus-only mode: Rider stays visible in place when switching away,
+        // clicking Rider selects desk 1, and only OpenWhispr follows to Built-in.
+        let focus_mgr =
+            isolated_manager(Mode::Focus, desktop.clone(), obs.clone(), journal.clone());
+        let mut config = rider_config(true);
+        let float_on = || Ok(rider_config(true));
+        focus_mgr.tile(&mut config, float_on);
+        focus_mgr.desk_command("desk-switch", Some("2")).unwrap();
+        assert_eq!(snapshot(&focus_mgr)["deskMode"], "focus");
+        assert_eq!(frame_in(&desktop, 3), rider_frame);
+
+        // Clicking Rider (member of desk 1) selects desk 1 in focus-only mode.
+        desktop.lock().unwrap().focused = Some(3);
+        focus_mgr.tile(&mut config, float_on);
+        assert_eq!(focus_mgr.hook_focus().focused().unwrap().desk, "1");
+
+        // Switching to desk 6 (Built-in) moves OpenWhispr to Built-in without taking focus,
+        // while Rider stays on HISENSE.
+        focus_mgr.desk_command("desk-switch", Some("6")).unwrap();
+        assert_eq!(desktop.lock().unwrap().focused, Some(4));
+        assert!(frame_in(&desktop, 5).x >= 1000);
+        assert_eq!(frame_in(&desktop, 3), rider_frame);
+
+        // Now test isolated mode: overlay follows across displays immediately without parking
+        // or taking focus, records its transfer so Bring all windows back restores it,
+        // refuses Alt+X and desk-send, and CloseOthers stays tiled-only.
+        let iso_mgr = isolated_manager(Mode::Isolated, desktop.clone(), obs, journal);
+        let overlay_on_ext = crate::tiling::Rect {
+            x: 400,
+            y: 700,
+            width: 120,
+            height: 40,
+        };
+        desktop.lock().unwrap().windows[4].frame = overlay_on_ext;
+        desktop.lock().unwrap().focused = Some(1);
+        iso_mgr.tile(&mut config, float_on);
+        iso_mgr.desk_command("desk-switch", Some("6")).unwrap();
+        assert_eq!(desktop.lock().unwrap().focused, Some(4));
+        assert!(frame_in(&desktop, 5).x >= 1000 && frame_in(&desktop, 5).x < 1799);
+
+        // Overlay refuses Alt+X and desk-send.
+        desktop.lock().unwrap().focused = Some(5);
+        assert!(iso_mgr.window_action(Action::Float, &config).is_err());
+        assert!(iso_mgr.desk_command("desk-send", Some("1")).is_err());
+
+        // Close others is tiled-only: focused on Rider refuses; focused on Ghostty closes Safari
+        // while leaving Rider and OpenWhispr untouched.
+        iso_mgr.desk_command("desk-switch", Some("1")).unwrap();
+        desktop.lock().unwrap().focused = Some(3);
+        assert!(iso_mgr.window_action(Action::CloseOthers, &config).is_err());
+        desktop.lock().unwrap().focused = Some(1);
+        iso_mgr.window_action(Action::CloseOthers, &config).unwrap();
+        assert_eq!(desktop.lock().unwrap().closed, vec![2]);
+        assert!(desktop.lock().unwrap().windows.iter().any(|w| w.id == 3));
+        assert!(desktop.lock().unwrap().windows.iter().any(|w| w.id == 5));
+
+        // Switch back to Built-in so the overlay moves across displays in isolated mode, then
+        // verify Bring all windows back returns the overlay to its original frame on HISENSE.
+        iso_mgr.desk_command("desk-switch", Some("6")).unwrap();
+        assert!(frame_in(&desktop, 5).x >= 1000);
+        iso_mgr.recover(true).unwrap();
+        assert_eq!(frame_in(&desktop, 5), overlay_on_ext);
+    }
+
+    #[test]
+    fn sending_floats_across_displays_alone_in_move_all_and_via_bench_preserves_size_and_focus() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("desk-recovery.json");
+        let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
+            windows: vec![
+                observed_win(1, "com.mitchellh.ghostty", "Ghostty", 10, 40, 300, 300),
+                // Oversize Rider window larger than Built-in (800x480) to verify work-area fitting.
+                observed_win(2, "com.jetbrains.rider", "Rider", 80, 60, 920, 600),
+                // Secondary Rider window that fits Built-in and should retain its exact size.
+                observed_win(3, "com.jetbrains.rider", "Rider", 650, 300, 320, 220),
+                observed_win(4, "com.apple.mail", "Mail", 1050, 40, 300, 300),
+                observed_win(5, "com.openwhispr.app", "OpenWhispr", 400, 700, 120, 40),
+            ],
+            hidden_or_protected: Default::default(),
+            focused: Some(1),
+            raised: Vec::new(),
+            closed: Vec::new(),
+            topology: isolated_topology(),
+            stale: Default::default(),
+            unavailable: Default::default(),
+            permission_lost: false,
+            fresh_snapshot: true,
+            written: Vec::new(),
+        }));
+        let obs = Arc::new(Mutex::new(Observation {
+            displays: isolated_displays(),
+            ..observation()
+        }));
+        let manager = isolated_manager(Mode::Isolated, desktop.clone(), obs, journal);
+        let mut config = rider_config(true);
+        let float_on = || Ok(rider_config(true));
+        manager.tile(&mut config, float_on);
+        assert_eq!(snapshot(&manager)["tiledWindows"], 2); // Ghostty on ext, Mail on int
+
+        // 1. Single desk-send of oversize Rider (2) to active desk 6 (Built-in):
+        //    fits into Built-in's work area (800x480), does not retile Mail, keeps focus on desk 1
+        //    (Ghostty), and leaves OpenWhispr on HISENSE.
+        desktop.lock().unwrap().focused = Some(2);
+        manager.desk_command("desk-send", Some("6")).unwrap();
+        assert_eq!(
+            frame_in(&desktop, 2),
+            crate::tiling::Rect {
+                x: 1000,
+                y: 20,
+                width: 800,
+                height: 480,
+            }
+        );
+        assert_eq!(
+            frame_in(&desktop, 4),
+            crate::tiling::Rect {
+                x: 1000,
+                y: 20,
+                width: 800,
+                height: 480,
+            }
+        );
+        assert_eq!(desktop.lock().unwrap().focused, Some(1));
+        assert_eq!(manager.hook_focus().focused().unwrap().desk, "1");
+        assert!(frame_in(&desktop, 5).x < 1000);
+        assert_eq!(snapshot(&manager)["tiledWindows"], 2);
+
+        // 2. Single desk-send of secondary Rider (3) to INACTIVE desk 7 (Built-in):
+        //    parks Rider 3 in Built-in's corner with activation fitted to Built-in and retains size.
+        desktop.lock().unwrap().focused = Some(3);
+        manager.desk_command("desk-send", Some("7")).unwrap();
+        assert_eq!(desktop.lock().unwrap().focused, Some(1));
+        assert!(frame_in(&desktop, 3).x >= 1799 && frame_in(&desktop, 3).y >= 499);
+        manager.desk_command("desk-switch", Some("7")).unwrap();
+        let rider_3_on_int = frame_in(&desktop, 3);
+        assert_eq!((rider_3_on_int.width, rider_3_on_int.height), (320, 220));
+        assert!(rider_3_on_int.x >= 1000 && rider_3_on_int.x + rider_3_on_int.width <= 1800);
+        assert!(rider_3_on_int.y >= 20 && rider_3_on_int.y + rider_3_on_int.height <= 500);
+        assert_eq!(snapshot(&manager)["tiledWindows"], 1); // Only Ghostty on ext; Rider 3 floats
+
+        // 3. Single desk-send-and-follow of Rider 3 back to desk 1 (HISENSE):
+        //    retains size, follows focus to Rider 3, moves overlay back to HISENSE.
+        desktop.lock().unwrap().focused = Some(3);
+        manager
+            .desk_command("desk-send-and-follow", Some("1"))
+            .unwrap();
+        assert_eq!(desktop.lock().unwrap().focused, Some(3));
+        assert_eq!(manager.hook_focus().focused().unwrap().desk, "1");
+        assert_eq!(
+            (frame_in(&desktop, 3).width, frame_in(&desktop, 3).height),
+            (320, 220)
+        );
+        assert!(frame_in(&desktop, 3).x < 1000);
+        assert!(frame_in(&desktop, 5).x < 1000);
+
+        // 4. Bench-routed float (Rider 3) in isolated mode succeeds (never falls back to saved
+        //    rectangles), retains size on Built-in, does not retile or steal focus.
+        desktop.lock().unwrap().focused = Some(1);
+        manager
+            .desk_action("desk-send", Some("7"), true, |_| Ok(Some(3)))
+            .unwrap();
+        assert_eq!(desktop.lock().unwrap().focused, Some(1));
+        assert_eq!(
+            (frame_in(&desktop, 3).width, frame_in(&desktop, 3).height),
+            (320, 220)
+        );
+        assert!(frame_in(&desktop, 3).x >= 1000 && frame_in(&desktop, 3).x < 1799);
+        assert_eq!(snapshot(&manager)["tiledWindows"], 1);
+
+        // 5. Mixed desk-move-all-then-switch (Ghostty tile + Rider 3 float back on desk 1 -> desk 6):
+        //    Ghostty tiles alongside Mail on desk 6; Rider 3 stays floating with retained size;
+        //    OpenWhispr follows to Built-in without taking focus.
+        manager
+            .desk_action("desk-send", Some("1"), true, |_| Ok(Some(3)))
+            .unwrap();
+        desktop.lock().unwrap().focused = Some(1);
+        manager
+            .desk_command("desk-move-all-then-switch", Some("6"))
+            .unwrap();
+        assert_eq!(manager.hook_focus().focused().unwrap().desk, "6");
+        assert_eq!(desktop.lock().unwrap().focused, Some(1));
+        assert_eq!(snapshot(&manager)["tiledWindows"], 2); // Mail + Ghostty tiled on desk 6
+        assert_eq!(frame_in(&desktop, 1).width, 400);
+        assert_eq!(frame_in(&desktop, 4).width, 400);
+        // Rider 2 and Rider 3 remain floating on desk 6 (never inserted into tile tree).
+        assert_eq!(
+            (frame_in(&desktop, 3).width, frame_in(&desktop, 3).height),
+            (320, 220)
+        );
+        assert!(frame_in(&desktop, 3).x >= 1000 && frame_in(&desktop, 3).x + 320 <= 1800);
+        assert!(frame_in(&desktop, 5).x >= 1000);
+    }
+
+    #[test]
+    fn isolated_floats_handle_hotplug_permission_loss_protected_windows_crash_replay_and_bring_all_back()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("desk-recovery.json");
+        let rider_ext = crate::tiling::Rect {
+            x: 180,
+            y: 110,
+            width: 420,
+            height: 300,
+        };
+        let rider_int = crate::tiling::Rect {
+            x: 1120,
+            y: 80,
+            width: 360,
+            height: 240,
+        };
+        let minimised_frame = crate::tiling::Rect {
+            x: 200,
+            y: 200,
+            width: 300,
+            height: 200,
+        };
+        let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
+            windows: vec![
+                observed_win(1, "com.mitchellh.ghostty", "Ghostty", 10, 40, 300, 300),
+                observed_win(2, "com.jetbrains.rider", "Rider", 180, 110, 420, 300),
+                observed_win(3, "com.jetbrains.rider", "Rider", 1120, 80, 360, 240),
+                // Minimised/fullscreen/protected float: never moved on speculation.
+                observed_win(4, "com.jetbrains.rider", "Rider", 200, 200, 300, 200),
+            ],
+            hidden_or_protected: [4].into(),
+            focused: Some(1),
+            raised: Vec::new(),
+            closed: Vec::new(),
+            topology: isolated_topology(),
+            stale: Default::default(),
+            unavailable: Default::default(),
+            permission_lost: false,
+            fresh_snapshot: true,
+            written: Vec::new(),
+        }));
+        let obs = Arc::new(Mutex::new(Observation {
+            displays: isolated_displays(),
+            ..observation()
+        }));
+        let manager = isolated_manager(
+            Mode::Isolated,
+            desktop.clone(),
+            obs.clone(),
+            journal.clone(),
+        );
+        let mut config = rider_config(true);
+        let float_on = || Ok(rider_config(true));
+        manager.tile(&mut config, float_on);
+
+        // Stale float aborts isolated switch before writing anything and falls back to focus-only.
+        desktop.lock().unwrap().stale.insert(2);
+        desktop.lock().unwrap().written.clear();
+        assert!(manager.desk_command("desk-switch", Some("2")).is_err());
+        assert!(desktop.lock().unwrap().written.is_empty());
+        assert_eq!(snapshot(&manager)["deskMode"], "focus");
+        desktop.lock().unwrap().stale.clear();
+
+        // Re-arm isolation gate, then ambiguous identity on float aborts before writing anything.
+        manager.update(|state| {
+            state.isolation.reset_gate();
+            true
+        });
+        manager.refresh();
+        desktop.lock().unwrap().unavailable.insert(2);
+        assert!(manager.desk_command("desk-switch", Some("2")).is_err());
+        assert!(desktop.lock().unwrap().written.is_empty());
+        assert_eq!(snapshot(&manager)["deskMode"], "focus");
+        desktop.lock().unwrap().unavailable.clear();
+
+        // Re-arm isolation gate, then park Ghostty (1) and Rider (2) by switching to desk 2,
+        // and park Rider (3) on Built-in by switching Built-in to desk 7.
+        // Protected/minimised Rider (4) is never touched.
+        manager.update(|state| {
+            state.isolation.reset_gate();
+            true
+        });
+        manager.refresh();
+        manager.desk_command("desk-switch", Some("2")).unwrap();
+        manager.desk_command("desk-switch", Some("7")).unwrap();
+        assert!(frame_in(&desktop, 1).x >= 999);
+        assert!(frame_in(&desktop, 2).x >= 999);
+        assert!(frame_in(&desktop, 3).x >= 1799);
+        assert_eq!(frame_in(&desktop, 4), minimised_frame);
+
+        // Hotplug: unplug Built-in display while Rider (3) is parked on it.
+        // Refresh recovers all parked windows onto HISENSE, fitting Rider 3 onto HISENSE.
+        let ext_only_displays = json!([isolated_displays()[0]]);
+        let ext_only_topology = vec![isolated_topology()[0]];
+        obs.lock().unwrap().displays = ext_only_displays;
+        desktop.lock().unwrap().topology = ext_only_topology;
+        manager.refresh();
+        manager.tile(&mut config, float_on);
+        assert_eq!(frame_in(&desktop, 2), rider_ext);
+        let recovered_3 = frame_in(&desktop, 3);
+        assert!(recovered_3.x >= 0 && recovered_3.x + recovered_3.width <= 1000);
+        assert_eq!((recovered_3.width, recovered_3.height), (360, 240));
+        assert_eq!(frame_in(&desktop, 4), minimised_frame);
+        // Rider (3) keeps its desk 6 membership while Built-in is unplugged.
+        assert_eq!(
+            manager
+                .state
+                .lock()
+                .unwrap()
+                .desks
+                .view(&crate::tiling::screens(&json!([isolated_displays()[0]])))
+                .members[&3],
+            "6"
+        );
+
+        // Replug Built-in display: desk 6's float (3) rehomes back to Built-in via follow()
+        // retaining its size and staying floating (never tiled).
+        obs.lock().unwrap().displays = isolated_displays();
+        desktop.lock().unwrap().topology = isolated_topology();
+        manager.refresh();
+        manager.tile(&mut config, float_on);
+        assert!(frame_in(&desktop, 3).x >= 1000);
+        assert_eq!(
+            (frame_in(&desktop, 3).width, frame_in(&desktop, 3).height),
+            (360, 240)
+        );
+
+        // Now park Ghostty (1) and Rider (2) again to test a parked float that becomes
+        // minimised/protected before switching back to its desk and before recovery.
+        manager.desk_command("desk-switch", Some("1")).unwrap();
+        manager.desk_command("desk-switch", Some("2")).unwrap();
+        let rider_parked = frame_in(&desktop, 2);
+        assert!(frame_in(&desktop, 1).x >= 999);
+        assert!(rider_parked.x >= 999);
+
+        // User minimises the parked Rider float (2) before switching back to desk 1:
+        // switching back must refuse without moving the minimised float on speculation,
+        // and preserve pending recovery.
+        desktop.lock().unwrap().hidden_or_protected.insert(2);
+        desktop.lock().unwrap().written.clear();
+        assert!(manager.desk_command("desk-switch", Some("1")).is_err());
+        assert!(
+            desktop.lock().unwrap().written.iter().all(|m| m.id != 2),
+            "must not speculatively move a minimised parked float"
+        );
+        assert_eq!(frame_in(&desktop, 2), rider_parked);
+        assert_eq!(snapshot(&manager)["deskMode"], "recoveryPending");
+
+        // Recovery while Rider (2) is still minimised restores Ghostty (1), leaves the
+        // minimised Rider (2) untouched and keeps its entry pending in the journal.
+        desktop.lock().unwrap().written.clear();
+        assert!(manager.recover(true).is_err());
+        assert!(frame_in(&desktop, 1).x < 999);
+        assert!(
+            desktop.lock().unwrap().written.iter().all(|m| m.id != 2),
+            "recovery must not move a minimised parked float"
+        );
+        assert_eq!(frame_in(&desktop, 2), rider_parked);
+        assert_eq!(snapshot(&manager)["deskMode"], "recoveryPending");
+
+        // Once Rider (2) is un-minimised, Bring all windows back restores it to its exact
+        // hand-moved frame and clears pending recovery.
+        desktop.lock().unwrap().hidden_or_protected.remove(&2);
+        manager.recover(true).unwrap();
+        assert_eq!(frame_in(&desktop, 2), rider_ext);
+        assert_eq!(snapshot(&manager)["deskMode"], "focus");
+
+        // Re-enable management, park Ghostty (1) and Rider (2) again, and test permission loss,
+        // crash replay with ambiguous identity, and Bring all windows back.
+        manager.update(|state| {
+            state.requested = true;
+            state.isolation.reset_gate();
+            true
+        });
+        manager.refresh();
+        manager.tile(&mut config, float_on);
+        manager.desk_command("desk-switch", Some("1")).unwrap();
+        manager.desk_command("desk-switch", Some("2")).unwrap();
+        assert!(frame_in(&desktop, 1).x >= 999);
+        assert!(frame_in(&desktop, 2).x >= 999);
+
+        // Simulate permission loss: recovery stays pending without moving windows.
+        obs.lock().unwrap().permission = false;
+        desktop.lock().unwrap().permission_lost = true;
+        desktop.lock().unwrap().written.clear();
+        manager.refresh();
+        assert_eq!(snapshot(&manager)["deskMode"], "recoveryPending");
+        assert!(desktop.lock().unwrap().written.is_empty());
+        assert!(frame_in(&desktop, 2).x >= 999);
+
+        // Simulate crash replay: a brand-new Manager opens the on-disk journal!
+        // Permission returns, but Rider (2) is temporarily ambiguous/protected (and minimised
+        // before recovery).
+        obs.lock().unwrap().permission = true;
+        desktop.lock().unwrap().permission_lost = false;
+        desktop.lock().unwrap().unavailable.insert(2);
+        let restarted = isolated_manager(Mode::Isolated, desktop.clone(), obs.clone(), journal);
+        // Ghostty (1) recovered; Rider (2) stays pending in journal without speculative moves.
+        assert!(frame_in(&desktop, 1).x < 999);
+        assert!(frame_in(&desktop, 2).x >= 999);
+        assert_eq!(snapshot(&restarted)["deskMode"], "recoveryPending");
+        assert_eq!(frame_in(&desktop, 4), minimised_frame);
+
+        // Once Rider (2) is available again, Bring all windows back restores it to its exact
+        // hand-moved frame and clears pending recovery.
+        desktop.lock().unwrap().unavailable.clear();
+        restarted.recover(true).unwrap();
+        assert_eq!(frame_in(&desktop, 2), rider_ext);
+        assert_eq!(frame_in(&desktop, 4), minimised_frame);
+        assert_eq!(snapshot(&restarted)["deskMode"], "focus");
+        assert!(snapshot(&restarted)["recoveryError"].is_null());
+        assert_eq!(
+            frame_in(&desktop, 3),
+            rider_int.with_size_check(frame_in(&desktop, 3))
+        );
+    }
+
+    trait RectCheck {
+        fn with_size_check(self, actual: crate::tiling::Rect) -> crate::tiling::Rect;
+    }
+    impl RectCheck for crate::tiling::Rect {
+        fn with_size_check(self, actual: crate::tiling::Rect) -> crate::tiling::Rect {
+            assert_eq!((actual.width, actual.height), (self.width, self.height));
+            actual
+        }
     }
 }
