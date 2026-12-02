@@ -112,18 +112,25 @@ fn save(path: &Path, journal: &Journal) -> Result<(), String> {
     Ok(())
 }
 
-/// A QA build accepts only its explicitly supplied native display snapshot.
-/// A release build has no admitted arrangement until real hardware passes QA.
-pub(crate) fn verified(topology: &Topology, screens: &[Screen]) -> bool {
-    if !cfg!(all(debug_assertions, target_os = "macos")) || !matches_screens(topology, screens) {
-        return false;
+/// Admits isolation when the native display sample matches AppKit's screens
+/// and every display has a bottom corner free of other displays, where a
+/// window as large as the display can be parked.
+pub(crate) fn admit(topology: &Topology, screens: &[Screen]) -> Result<(), String> {
+    if !matches_screens(topology, screens) {
+        return Err("The display arrangement does not match the screens macOS reports.".into());
     }
-    let fingerprint = topology
-        .iter()
-        .map(|(id, r)| format!("{id}:{},{},{},{}", r.x, r.y, r.width, r.height))
-        .collect::<Vec<_>>()
-        .join(";");
-    option_env!("NIMBLE_QA_DESK_TOPOLOGY") == Some(fingerprint.as_str())
+    for &(id, bounds) in topology {
+        if parking_frame(bounds, (id, bounds), topology).is_none() {
+            let name = screens
+                .iter()
+                .find(|screen| fits(screen.work_area, bounds))
+                .map_or("a display", |screen| screen.name.as_str());
+            return Err(format!(
+                "Other displays touch both bottom corners of {name}, so desks use focus-only mode."
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn matches_screens(topology: &Topology, screens: &[Screen]) -> bool {
@@ -165,10 +172,80 @@ fn offscreen(frame: Rect, topology: &Topology) -> bool {
     })
 }
 
-fn parking_frame(frame: Rect, topology: &Topology) -> Option<Rect> {
-    let left = topology.iter().map(|(_, bounds)| bounds.x).min()?;
-    let x = left.checked_sub(frame.width)?.checked_sub(64)?;
-    Some(Rect { x, ..frame }).filter(|parked| offscreen(*parked, topology))
+/// How far inside its corner macOS may leave a parked window. macOS clamps
+/// moves that would leave too little of a window on screen.
+const SLIVER: i64 = 64;
+
+fn intersects(a: Rect, b: Rect) -> bool {
+    i64::from(a.x) < i64::from(b.x) + i64::from(b.width)
+        && i64::from(b.x) < i64::from(a.x) + i64::from(a.width)
+        && i64::from(a.y) < i64::from(b.y) + i64::from(b.height)
+        && i64::from(b.y) < i64::from(a.y) + i64::from(a.height)
+}
+
+/// Whether a frame stays clear of every display other than `display`.
+fn clear_of_others(frame: Rect, display: u32, topology: &Topology) -> bool {
+    topology
+        .iter()
+        .all(|&(id, bounds)| id == display || !intersects(frame, bounds))
+}
+
+/// Parks a window as AeroSpace does: its top-left 1 point inside the
+/// display's bottom-right corner, or with its top-right 1 point inside the
+/// bottom-left corner when another display adjoins the bottom-right one.
+fn parking_frame(frame: Rect, (id, bounds): (u32, Rect), topology: &Topology) -> Option<Rect> {
+    let y = bounds.y.checked_add(bounds.height)?.checked_sub(1)?;
+    let right = bounds.x.checked_add(bounds.width)?.checked_sub(1);
+    let left = bounds.x.checked_sub(frame.width)?.checked_add(1);
+    [right, left]
+        .into_iter()
+        .flatten()
+        .map(|x| Rect { x, y, ..frame })
+        .find(|parked| {
+            parked.x.checked_add(parked.width).is_some()
+                && parked.y.checked_add(parked.height).is_some()
+                && clear_of_others(*parked, id, topology)
+        })
+}
+
+/// Whether a frame sits in a bottom corner of `display` as parking leaves
+/// it, allowing for the sliver macOS keeps on screen.
+fn in_corner(frame: Rect, (id, bounds): (u32, Rect), topology: &Topology) -> bool {
+    let (x, y) = (i64::from(frame.x), i64::from(frame.y));
+    let (right, bottom) = (x + i64::from(frame.width), y + i64::from(frame.height));
+    let left_edge = i64::from(bounds.x);
+    let right_edge = left_edge + i64::from(bounds.width);
+    let bottom_edge = i64::from(bounds.y) + i64::from(bounds.height);
+    let low = (bottom_edge - SLIVER..bottom_edge).contains(&y) && bottom > bottom_edge;
+    let bottom_right = (right_edge - SLIVER..right_edge).contains(&x) && right > right_edge;
+    let bottom_left = (left_edge + 1..=left_edge + SLIVER).contains(&right) && x < left_edge;
+    low && (bottom_right || bottom_left) && clear_of_others(frame, id, topology)
+}
+
+/// Whether a window is parked: entirely off screen, or in a display corner.
+fn hidden(frame: Rect, topology: &Topology) -> bool {
+    offscreen(frame, topology)
+        || topology
+            .iter()
+            .any(|&display| in_corner(frame, display, topology))
+}
+
+/// The display a desk's windows park on: the desk's own display when it is
+/// connected, else the display holding the window.
+fn parking_display(
+    screens: &[Screen],
+    topology: &Topology,
+    display: &str,
+    frame: Rect,
+) -> Option<(u32, Rect)> {
+    let screen = screens
+        .iter()
+        .find(|screen| screen.id == display)
+        .unwrap_or_else(|| screen_for(screens, frame));
+    topology
+        .iter()
+        .copied()
+        .find(|&(_, bounds)| fits(screen.work_area, bounds))
 }
 
 fn restore_frame(entry: &Entry, screens: &[Screen]) -> Result<Rect, String> {
@@ -198,22 +275,34 @@ fn restore_frame(entry: &Entry, screens: &[Screen]) -> Result<Rect, String> {
     })
 }
 
+/// Moves a window and reads it back. A parked window may come back clamped
+/// within its corner, and the frame it reached is returned.
 fn move_verified(
     desktop: &mut dyn Desktop,
     change: &Transition,
     frame: Rect,
-) -> Result<(), String> {
+    topology: &Topology,
+) -> Result<Rect, String> {
+    let accepts = |actual: Rect| {
+        actual == frame
+            || topology.iter().any(|&display| {
+                in_corner(frame, display, topology) && in_corner(actual, display, topology)
+            })
+    };
     let (id, current) = desktop
         .resolve_isolation(&change.identity)?
         .ok_or("The window closed during the desk change.")?;
-    if current != frame {
-        let placement = desktop.place(&[Move { id, frame }]);
-        if desktop.resolve_isolation(&change.identity)? != Some((id, frame)) {
-            return Err("A window did not reach its requested frame.".into());
-        }
-        placement?;
+    if accepts(current) {
+        return Ok(current);
     }
-    Ok(())
+    let placement = desktop.place(&[Move { id, frame }]);
+    match desktop.resolve_isolation(&change.identity)? {
+        Some((resolved, actual)) if resolved == id && accepts(actual) => {
+            placement?;
+            Ok(actual)
+        }
+        _ => Err("A window did not reach its requested frame.".into()),
+    }
 }
 
 pub(crate) struct Switch<'a> {
@@ -273,10 +362,6 @@ impl Isolation {
             .map(|entry| (entry.activation, entry.parked))
     }
 
-    pub(crate) fn declined(&self) -> Option<&str> {
-        self.declined.as_deref()
-    }
-
     pub(crate) fn visible_inactive_windows(
         &self,
         topology: &Topology,
@@ -292,15 +377,22 @@ impl Isolation {
                             .is_some_and(|shown| shown != desk)
                     })
                 })
-                && !offscreen(window.frame, topology)
+                && !hidden(window.frame, topology)
         })
     }
 
-    pub(crate) fn admitted(&self, topology: &Topology, screens: &[Screen]) -> bool {
-        self.path.is_some()
-            && !self.pending
-            && self.declined.is_none()
-            && verified(topology, screens)
+    /// Whether desks may isolate now, or why they stay focus-only.
+    pub(crate) fn admission(&self, topology: &Topology, screens: &[Screen]) -> Result<(), String> {
+        if self.path.is_none() {
+            return Err("Desk recovery storage is unavailable.".into());
+        }
+        if self.pending {
+            return Err("Restore the pending desk windows before isolating desks.".into());
+        }
+        if let Some(error) = &self.declined {
+            return Err(error.clone());
+        }
+        admit(topology, screens)
     }
 
     pub(crate) fn decline(&mut self, error: String) {
@@ -369,7 +461,7 @@ impl Isolation {
                 continue;
             }
             if let Some((_, before)) = desktop.resolve_isolation(&entry.identity)? {
-                if before != entry.parked || !offscreen(before, &topology) {
+                if before != entry.parked || !hidden(before, &topology) {
                     return Err("A parked window no longer has its parked frame.".into());
                 }
                 changes.push(Transition {
@@ -412,7 +504,7 @@ impl Isolation {
             let (id, before) = desktop
                 .resolve_isolation(&identity)?
                 .ok_or("A desk window closed.")?;
-            if id != window.id || before != window.frame || offscreen(before, &topology) {
+            if id != window.id || before != window.frame || hidden(before, &topology) {
                 return Err("A desk window changed during preflight.".into());
             }
             let after = if visible {
@@ -420,7 +512,9 @@ impl Isolation {
                     .expect("visible unchanged windows were skipped")
                     .frame
             } else {
-                parking_frame(before, &topology).ok_or("No safe frame is available for parking.")?
+                parking_display(screens, &topology, destination, before)
+                    .and_then(|parking| parking_frame(before, parking, &topology))
+                    .ok_or("Other displays touch both bottom corners of this desk's display.")?
             };
             let entry = Entry {
                 identity: identity.clone(),
@@ -455,26 +549,24 @@ impl Isolation {
         };
         store(path, &in_progress)?;
         self.used = true;
-        let committed = Journal {
-            entries: next.values().cloned().collect(),
-            pending: Vec::new(),
-        };
-        let mut attempted = Vec::new();
+        let mut committed = Journal::default();
+        let mut attempted = 0;
         let mut finalizing = false;
-        let verify_frames = |desktop: &mut dyn Desktop, target: fn(&Transition) -> Rect| {
-            for change in &changes {
-                if desktop
-                    .resolve_isolation(&change.identity)?
-                    .map(|(_, frame)| frame)
-                    != Some(target(change))
-                {
-                    return Err("A desk window changed frame during the desk move.".to_owned());
+        let verify_frames =
+            |desktop: &mut dyn Desktop, changes: &[Transition], target: fn(&Transition) -> Rect| {
+                for change in changes {
+                    if desktop
+                        .resolve_isolation(&change.identity)?
+                        .map(|(_, frame)| frame)
+                        != Some(target(change))
+                    {
+                        return Err("A desk window changed frame during the desk move.".to_owned());
+                    }
                 }
-            }
-            Ok(())
-        };
+                Ok(())
+            };
         let result = (|| {
-            for change in &changes {
+            for change in &mut changes {
                 if desktop
                     .resolve_isolation(&change.identity)?
                     .map(|(_, frame)| frame)
@@ -482,13 +574,23 @@ impl Isolation {
                 {
                     return Err("A desk window changed before it could be moved.".into());
                 }
-                attempted.push(change);
-                move_verified(desktop, change, change.after)?;
+                attempted += 1;
+                change.after = move_verified(desktop, change, change.after, &topology)?;
             }
-            verify_frames(desktop, |change| change.after)?;
+            verify_frames(desktop, &changes, |change| change.after)?;
             if desktop.isolation_topology()? != topology {
                 return Err("The display arrangement changed during the desk move.".into());
             }
+            // Record where macOS actually left each parked window.
+            for entry in next.values_mut() {
+                if let Some(change) = changes
+                    .iter()
+                    .find(|change| change.identity == entry.identity)
+                {
+                    entry.parked = change.after;
+                }
+            }
+            committed.entries = next.values().cloned().collect();
             finalizing = true;
             store(path, &committed)
         })();
@@ -503,7 +605,7 @@ impl Isolation {
                 && (!finalizing || store(path, &in_progress).is_ok());
             if rollback_journal_ready {
                 let mut undone = true;
-                for change in attempted.into_iter().rev() {
+                for change in changes[..attempted].iter().rev() {
                     if !desktop
                         .isolation_topology()
                         .is_ok_and(|now| now == topology)
@@ -511,10 +613,10 @@ impl Isolation {
                         undone = false;
                         break;
                     }
-                    undone &= move_verified(desktop, change, change.before).is_ok();
+                    undone &= move_verified(desktop, change, change.before, &topology).is_ok();
                 }
                 if undone
-                    && verify_frames(desktop, |change| change.before).is_ok()
+                    && verify_frames(desktop, &changes, |change| change.before).is_ok()
                     && desktop
                         .isolation_topology()
                         .is_ok_and(|now| now == topology)
@@ -576,7 +678,7 @@ impl Isolation {
             let returned = match desktop.resolve_isolation(&entry.identity) {
                 Ok(None) => true,
                 Ok(Some((_, before))) => restore_frame(entry, &screens).is_ok_and(|after| {
-                    if offscreen(after, &topology) {
+                    if hidden(after, &topology) {
                         return false;
                     }
                     let change = Transition {
@@ -584,7 +686,7 @@ impl Isolation {
                         before,
                         after,
                     };
-                    if move_verified(desktop, &change, after).is_ok() {
+                    if move_verified(desktop, &change, after, &topology).is_ok() {
                         restored.push((entry, after));
                         true
                     } else {
@@ -683,6 +785,7 @@ mod tests {
         unavailable: BTreeSet<WindowId>,
         stale: BTreeSet<WindowId>,
         clamp: Option<WindowId>,
+        sliver: Option<(i32, i32)>,
         reject_undo: Option<WindowId>,
         permission_lost: bool,
         journal_path: Option<PathBuf>,
@@ -704,11 +807,16 @@ mod tests {
                     assert!(!disk.entries.is_empty());
                 }
                 self.written.push(movement);
+                let parking = hidden(movement.frame, &self.topology);
                 let mut frame = movement.frame;
-                if frame.x < 0 && self.clamp == Some(movement.id) {
-                    frame.x = -50;
+                if parking && self.clamp == Some(movement.id) {
+                    frame.x -= 200;
                 }
-                if frame.x >= 0 && self.reject_undo == Some(movement.id) {
+                if let Some((dx, dy)) = self.sliver.filter(|_| parking) {
+                    frame.x -= dx;
+                    frame.y -= dy;
+                }
+                if !parking && self.reject_undo == Some(movement.id) {
                     continue;
                 }
                 self.frames.insert(movement.id, frame);
@@ -723,9 +831,7 @@ mod tests {
                 if let Some(topology) = self.change_topology_after_move.take() {
                     self.topology = topology;
                 }
-                if movement.frame.x >= 0
-                    && let Some(topology) = self.change_topology_after_undo.take()
-                {
+                if !parking && let Some(topology) = self.change_topology_after_undo.take() {
                     self.topology = topology;
                 }
             }
@@ -829,8 +935,8 @@ mod tests {
         fake.journal_path = Some(path.clone());
         let mut view = view();
         switch(&mut isolation, &mut fake, &windows, &screens, &view).unwrap();
-        assert!(offscreen(fake.frames[&1], &fake.topology));
-        assert!(offscreen(fake.frames[&2], &fake.topology));
+        assert!(hidden(fake.frames[&1], &fake.topology));
+        assert!(hidden(fake.frames[&2], &fake.topology));
         assert_eq!(fake.frames[&3], windows[2].frame);
         assert_eq!(fake.frames[&4], windows[3].frame);
         let bytes = std::fs::read_to_string(&path).unwrap();
@@ -877,7 +983,7 @@ mod tests {
             )
             .unwrap();
 
-        assert!(offscreen(fake.frames[&1], &topology));
+        assert!(hidden(fake.frames[&1], &topology));
         assert_eq!(isolation.parked_ids(), [1].into());
         assert_eq!(fake.written.len(), 1);
         let journal = read(&path).unwrap();
@@ -944,7 +1050,7 @@ mod tests {
             [1, 2, 2]
         );
         assert_eq!(fake.frames[&2], windows[1].frame);
-        assert!(offscreen(fake.frames[&2], &fake.topology));
+        assert!(hidden(fake.frames[&2], &fake.topology));
     }
 
     #[test]
@@ -1155,5 +1261,156 @@ mod tests {
         );
         assert!(read(&path).unwrap().entries.is_empty());
         assert_eq!(fake.frames[&replacement.id], replacement.frame);
+    }
+
+    #[test]
+    fn parks_in_the_bottom_right_corner_or_bottom_left_beside_a_neighbour() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path.clone()));
+        let (mut fake, windows, screens) = window_setup();
+        let mut view = view();
+        switch(&mut isolation, &mut fake, &windows, &screens, &view).unwrap();
+        // Display A's bottom-right corner is free.
+        assert_eq!(fake.frames[&1], rect(999, 639, 90, 80));
+        assert_eq!(fake.frames[&2], rect(999, 639, 90, 80));
+        assert_eq!(
+            isolation.parked_geometry(1),
+            Some((windows[0].frame, rect(999, 639, 90, 80)))
+        );
+
+        // Display A adjoins B's bottom-right corner, so B parks bottom-left.
+        view.selected.insert("B".into(), "7".into());
+        view.displays.insert("7".into(), "B".into());
+        let topology = fake.topology.clone();
+        isolation
+            .switch(
+                &mut fake,
+                Switch {
+                    topology,
+                    screens: &screens,
+                    view: &view,
+                    windows: &windows,
+                    display: "B",
+                    transfers: &[],
+                },
+            )
+            .unwrap();
+        assert_eq!(fake.frames[&3], rect(-389, 549, 90, 80));
+        assert!(hidden(fake.frames[&3], &fake.topology));
+        assert_eq!(isolation.parked_ids(), [1, 2, 3].into());
+        assert_eq!(read(&path).unwrap().entries.len(), 3);
+    }
+
+    #[test]
+    fn accepts_the_frame_macos_clamps_within_the_corner() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path.clone()));
+        let (mut fake, windows, screens) = window_setup();
+        fake.sliver = Some((39, 39));
+        let mut view = view();
+        switch(&mut isolation, &mut fake, &windows, &screens, &view).unwrap();
+        let clamped = rect(960, 600, 90, 80);
+        assert_eq!(fake.frames[&1], clamped);
+        assert_eq!(
+            isolation.parked_geometry(1),
+            Some((windows[0].frame, clamped))
+        );
+        let journal = read(&path).unwrap();
+        assert!(journal.pending.is_empty());
+        assert!(journal.entries.iter().all(|entry| entry.parked == clamped));
+        assert!(!isolation.visible_inactive_windows(
+            &fake.topology,
+            &view,
+            &[Observed {
+                frame: clamped,
+                ..windows[0].clone()
+            }]
+        ));
+
+        view.selected.insert("A".into(), "1".into());
+        switch(&mut isolation, &mut fake, &windows, &screens, &view).unwrap();
+        assert_eq!(fake.frames[&1], windows[0].frame);
+        assert_eq!(fake.frames[&2], windows[1].frame);
+        assert!(!isolation.has_entries());
+    }
+
+    #[test]
+    fn rejects_a_clamp_that_leaves_more_than_a_sliver_visible() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path.clone()));
+        let (mut fake, windows, screens) = window_setup();
+        let before = fake.frames.clone();
+        fake.sliver = Some((0, 100));
+        let error = switch(&mut isolation, &mut fake, &windows, &screens, &view()).unwrap_err();
+        assert!(error.contains("requested frame"));
+        assert_eq!(fake.frames, before);
+        assert!(read(&path).unwrap().entries.is_empty());
+    }
+
+    #[test]
+    fn admits_any_arrangement_with_a_free_bottom_corner_on_every_display() {
+        let (_, _, screens) = window_setup();
+        let topology = vec![(1, rect(0, 0, 1000, 640)), (2, rect(-300, 0, 300, 550))];
+        assert_eq!(admit(&topology, &screens), Ok(()));
+        assert!(admit(&topology, &screens[..1]).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let mut isolation = Isolation::open(Ok(dir.path().join("recovery.json")));
+        assert_eq!(isolation.admission(&topology, &screens), Ok(()));
+        isolation.decline("A move failed.".into());
+        assert_eq!(
+            isolation.admission(&topology, &screens),
+            Err("A move failed.".into())
+        );
+        assert!(Isolation::default().admission(&topology, &screens).is_err());
+
+        // A centre display flanked below on both sides has no free corner.
+        let screens = vec![
+            screen("M", rect(0, 25, 1000, 575), true),
+            screen("L", rect(-1000, 300, 1000, 600), false),
+            screen("R", rect(1000, 300, 1000, 600), false),
+        ];
+        let topology = vec![
+            (1, rect(0, 0, 1000, 600)),
+            (2, rect(-1000, 300, 1000, 600)),
+            (3, rect(1000, 300, 1000, 600)),
+        ];
+        let error = admit(&topology, &screens).unwrap_err();
+        assert!(error.contains("both bottom corners of M"));
+        assert!(error.contains("focus-only"));
+    }
+
+    #[test]
+    fn falls_back_before_any_write_when_a_window_cannot_park() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path.clone()));
+        let (mut fake, windows, screens) = window_setup();
+        // A display below and to the right of A, reached only by window 1's
+        // corner frame, and one touching A's bottom-left corner.
+        let topology = vec![
+            (1, rect(0, 0, 1000, 640)),
+            (2, rect(-300, 0, 300, 700)),
+            (3, rect(1050, 700, 100, 100)),
+        ];
+        fake.topology = topology.clone();
+        let error = isolation
+            .switch(
+                &mut fake,
+                Switch {
+                    topology,
+                    screens: &screens,
+                    view: &view(),
+                    windows: &windows,
+                    display: "A",
+                    transfers: &[],
+                },
+            )
+            .unwrap_err();
+        assert!(error.contains("both bottom corners"));
+        assert!(fake.written.is_empty());
+        assert!(!path.exists());
     }
 }
