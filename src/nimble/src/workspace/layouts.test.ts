@@ -527,7 +527,7 @@ describe("captureItems", () => {
     expect(layouts[0].placements.map(({ itemId, title, displayId, rect: r }) => ({ itemId, title, displayId, rect: r }))).toEqual([
       { itemId: items[0].id, title: "Docs", displayId: "DP-1", rect: { x: 10, y: 10, width: 40, height: 80 } },
       { itemId: items[0].id, title: "Notes", displayId: "eDP-1", rect: { x: 10, y: 10, width: 40, height: 80 } },
-      { itemId: items[1].id, title: "", displayId: "DP-1", rect: { x: 70, y: 0, width: 30, height: 100 } },
+      { itemId: items[1].id, title: "General", displayId: "DP-1", rect: { x: 70, y: 0, width: 30, height: 100 } },
     ]);
     expect(layoutProblem({ id: "new", name: "New", items, layouts })).toBeNull();
   });
@@ -575,12 +575,34 @@ describe("captureItems", () => {
     const next = mergeCapturedWindows(profile, managed, selected, "linux", true);
     expect(next.landingDesk).toBe("Mail");
     expect(next.items).toEqual(profile.items);
-    expect(next.layouts![0].placements.map((p) => p.title)).toEqual(["Notes", "", "Docs"]);
+    expect(next.layouts![0].placements.map((p) => p.title)).toEqual(["Notes", "General", "Docs"]);
     expect(next.layouts![0].placements[1]).toBe(untouched);
     expect(next.layouts![0].placements[2].desk).toBe("Code");
     const skipped = mergeCapturedWindows(profile, open, new Set(["w1"]), "linux", true);
     expect(skipped.layouts![0].placements[0].desk).toBe("Old");
     expect(skipped.layouts![0].placements[1]).toBe(untouched);
+  });
+
+  it("keeps skipped rows in their saved order when enumeration is reversed", () => {
+    const base = captureItems(open, new Set(["w1", "w2", "w3"]), "linux");
+    const profile: Profile = { id: "work", name: "Work", ...base };
+    const reversed = { ...open, windows: [...open.windows].reverse() };
+    const next = mergeCapturedWindows(profile, reversed, new Set(["w1", "w2", "w3"]), "linux", true);
+    expect(next.layouts![0].placements.map((p) => p.id)).toEqual(profile.layouts![0].placements.map((p) => p.id));
+  });
+
+  it("uses exact selectors for one chosen window while preserving its unticked same-app peer", () => {
+    const base = captureItems(open, new Set(["w2"]), "linux");
+    const profile: Profile = { id: "work", name: "Work", ...base };
+    const untouched = profile.layouts![0].placements[0];
+    const next = mergeCapturedWindows(profile, open, new Set(["w1"]), "linux", false);
+    expect(next.layouts![0].placements[0]).toBe(untouched);
+    expect(next.layouts![0].placements.map((p) => p.title)).toEqual(["Notes", "Docs"]);
+    expect(ambiguousPlacements(next, next.layouts![0]).size).toBe(0);
+    // Even if the peer has since closed, its saved exact selector is retained.
+    const closedPeer = { ...open, windows: [open.windows[0]] };
+    const afterClose = mergeCapturedWindows(profile, closedPeer, new Set(["w1"]), "linux", false);
+    expect(afterClose.layouts![0].placements.map((p) => p.title)).toEqual(["Notes", "Docs"]);
   });
 
   it("adds chosen apps and setups, reuses a unique wildcard and handles absent displays", () => {

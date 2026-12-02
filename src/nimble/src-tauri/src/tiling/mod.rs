@@ -810,12 +810,12 @@ impl Tiler {
                 tree.windows()
                     .into_iter()
                     .enumerate()
-                    .filter_map(|(order, id)| {
-                        (self.engine.desks.members.get(&id) == Some(desk)
-                            && self.observed.iter().any(|window| window.id == id)
-                            && !stale.contains(&id))
-                        .then(|| (id, desk.clone(), order))
+                    .filter(|(_, id)| {
+                        self.engine.desks.members.get(id) == Some(desk)
+                            && self.observed.iter().any(|window| window.id == *id)
+                            && !stale.contains(id)
                     })
+                    .map(|(order, id)| (id, desk.clone(), order))
             })
             .collect()
     }

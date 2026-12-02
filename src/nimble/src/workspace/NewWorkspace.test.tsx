@@ -229,7 +229,7 @@ describe("NewWorkspace", () => {
     const made = onCreate.mock.lastCall?.[0];
     expect(made?.name).toBe("Design");
     expect(made?.items.map((item) => item.label)).toEqual(["Figma"]);
-    expect(made?.layouts?.[0].placements).toEqual([expect.objectContaining({ title: "", displayId: "d1", rect: { x: 50, y: 0, width: 50, height: 100 } })]);
+    expect(made?.layouts?.[0].placements).toEqual([expect.objectContaining({ title: "Icons", displayId: "d1", rect: { x: 50, y: 0, width: 50, height: 100 } })]);
 
     // Back from capture goes to the start screen.
     await act(async () => {});

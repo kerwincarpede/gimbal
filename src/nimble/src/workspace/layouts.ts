@@ -420,6 +420,7 @@ export function mergeCapturedWindows(profile: Profile, open: OpenWindows, chosen
   const placements = [...before.placements];
   const used = new Set<string>();
   const changed: Placement[] = [];
+  const reorder = new Set<string>();
   const picked = orderedCapture(open, chosen, assignments);
   layout.placements.forEach((placement, row) => {
     const itemId = itemIds.get(placement.itemId)!;
@@ -429,16 +430,20 @@ export function mergeCapturedWindows(profile: Profile, open: OpenWindows, chosen
     const peers = open.windows.filter((other) => sameAppIdentity(other.app, window.app));
     const match = candidates.length === 1 ? candidates[0] : peers.length === 1 && wildcard.length === 1 ? wildcard[0] : undefined;
     const next = match ? { ...match, displayId: placement.displayId, rect: placement.rect,
-      ...(placement.desk ? { desk: placement.desk, title: window.title } : {}) } : { ...placement, itemId };
+      ...(placement.desk ? { desk: placement.desk, title: window.title } : {}) }
+      : { ...placement, itemId, title: peers.length > 1 || before.placements.some((other) => other.itemId === itemId) ? window.title : placement.title };
     used.add(next.id);
     if (match) placements[placements.indexOf(match)] = next;
     else placements.push(next);
-    changed.push(next);
+    if (assignments && !captureAssignmentProblem(window, open.windows)) {
+      reorder.add(next.id);
+      changed.push(next);
+    }
   });
-  // Selected rows can exchange only selected slots. Unticked rows are untouched.
+  // Only successful assignments exchange slots; unticked and skipped rows stay put.
   let row = 0;
   layouts[index] = { ...before, displayNames: { ...before.displayNames, ...layout.displayNames },
-    placements: assignments ? placements.map((placement) => used.has(placement.id) ? changed[row++] : placement) : placements };
+    placements: assignments ? placements.map((placement) => reorder.has(placement.id) ? changed[row++] : placement) : placements };
   return { ...profile, items, layouts };
 }
 
@@ -463,7 +468,7 @@ export function captureItems(open: OpenWindows, chosen: Set<string>, platform: S
     return {
       id: crypto.randomUUID(),
       itemId: items[index].id,
-      title: groups[index].windows.length > 1 || assignments ? window.title : "",
+      title: open.windows.filter((other) => sameAppIdentity(other.app, window.app)).length > 1 || assignments ? window.title : "",
       displayId: window.displayId,
       rect: clampRect(window.rect),
       ...(assignments && !captureAssignmentProblem(window, open.windows) && window.assignment?.state === "managed" ? { desk: window.assignment.desk } : {}),
