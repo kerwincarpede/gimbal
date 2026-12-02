@@ -498,13 +498,14 @@ mod tests {
             }
 
             fn focused_window_app(&self) -> Option<FocusedWindowApp> {
-                let (name, bundle_id) = match self.0.load(Ordering::Relaxed) {
-                    1 => ("Editor", Some("app.editor".into())),
-                    2 => ("Mail", Some("app.mail".into())),
-                    3 => ("Unmanaged App", None),
+                let (window, name, bundle_id) = match self.0.load(Ordering::Relaxed) {
+                    1 => (Some(1), "Editor", Some("app.editor".into())),
+                    2 => (Some(2), "Mail", Some("app.mail".into())),
+                    3 => (None, "Unmanaged App", None),
                     _ => return None,
                 };
                 Some(FocusedWindowApp {
+                    window,
                     name: Some(name.into()),
                     bundle_id,
                 })
@@ -575,6 +576,13 @@ mod tests {
         assert_eq!(no_window.get("focusedWindowAppName"), Some(&Value::Null));
         assert_eq!(no_window.get("focusedWindowBundleId"), Some(&Value::Null));
         assert_eq!(no_window["focusedApp"], "app.frontmost");
+
+        focus.store(1, Ordering::Relaxed);
+        manager.tick(true, &mut config, read_settings);
+        let editor = response(&mut reader);
+        assert_eq!(editor["focusedWindowAppName"], "Editor");
+        assert_eq!(selected(&editor, "focused"), [json!("1")]);
+
         let empty = response(&mut target_request(
             manager.clone(),
             1,
@@ -582,10 +590,14 @@ mod tests {
             Some("7"),
         ));
         assert_eq!(selected(&empty, "focused"), [json!("7")]);
+        assert_eq!(focus.load(Ordering::Relaxed), 1);
         assert_eq!(empty["desks"][6]["lastFocusedWindow"], Value::Null);
-        assert_eq!(empty["focusedWindowAppName"], Value::Null);
+        assert_eq!(empty.get("focusedWindowAppName"), Some(&Value::Null));
+        assert_eq!(empty.get("focusedWindowBundleId"), Some(&Value::Null));
+        assert_eq!(empty["focusedApp"], "app.frontmost");
         assert_eq!(response(&mut reader), empty);
 
+        manager.tick(true, &mut config, read_settings);
         drop(reader);
         assert_eq!(response(&mut request(manager.clone(), 1, "status")), empty);
         assert_eq!(response(&mut request(manager, 1, "subscribe")), empty);

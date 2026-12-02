@@ -263,7 +263,7 @@ fn attribute(element: &CFType, name: &str) -> Result<Option<CFType>, i32> {
 
 /// Reads the actual AX focus. Placement's main-window and front-window
 /// fallbacks can select a window even when the frontmost app has no focus.
-fn focused_window_app() -> Option<FocusedWindowApp> {
+fn focused_window_app(known: &[Known]) -> Option<FocusedWindowApp> {
     // SAFETY: Create returns an owned system-wide Accessibility element.
     let system = unsafe { CFType::wrap_under_create_rule(AXUIElementCreateSystemWide()) };
     set_timeout(&system).ok()?;
@@ -297,10 +297,22 @@ fn focused_window_app() -> Option<FocusedWindowApp> {
             return None;
         }
         Some(FocusedWindowApp {
+            window: matching_window(known.iter().filter(|k| k.pid == pid), &window),
             name: app.localizedName().map(|name| name.to_string()),
             bundle_id: app.bundleIdentifier().map(|id| id.to_string()),
         })
     })
+}
+
+/// Matches an AX element or its window server number when wrappers compare unequal.
+fn matching_window<'a>(
+    mut known: impl Iterator<Item = &'a Known>,
+    window: &CFType,
+) -> Option<WindowId> {
+    let number = window_number(window);
+    known
+        .find(|k| k.element == *window || (number.is_some() && k.number == number))
+        .map(|k| k.id)
 }
 
 fn string(element: &CFType, name: &str) -> Result<Option<String>, i32> {
@@ -883,20 +895,13 @@ impl Desktop for AxDesktop {
         // SAFETY: Create returns an owned system-wide Accessibility element.
         let system = unsafe { CFType::wrap_under_create_rule(AXUIElementCreateSystemWide()) };
         set_timeout(&system)?;
-        let matching = |window: &CFType| {
-            let number = window_number(window);
-            self.known
-                .iter()
-                .find(|k| k.element == *window || (number.is_some() && k.number == number))
-                .map(|k| k.id)
-        };
         if let Some(app) = attribute(&system, "AXFocusedApplication").ok().flatten() {
             set_timeout(&app)?;
             for name in ["AXFocusedWindow", "AXMainWindow"] {
                 if let Some(id) = attribute(&app, name)
                     .ok()
                     .flatten()
-                    .and_then(|window| matching(&window))
+                    .and_then(|window| matching_window(self.known.iter(), &window))
                 {
                     return Ok(id);
                 }
@@ -918,7 +923,7 @@ impl Desktop for AxDesktop {
             .ok_or_else(|| "Focus an eligible visible window first.".into())
     }
     fn focused_window_app(&self) -> Option<FocusedWindowApp> {
-        focused_window_app()
+        focused_window_app(&self.known)
     }
     fn live_frame(&self, id: WindowId) -> Result<Rect, String> {
         let known = self

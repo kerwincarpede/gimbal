@@ -584,6 +584,8 @@ fn unplaced(
 #[cfg(unix)]
 #[derive(Debug, PartialEq, Eq)]
 pub struct FocusedWindowApp {
+    /// The tiler's session ID, when it knows this exact window.
+    pub window: Option<WindowId>,
     pub name: Option<String>,
     pub bundle_id: Option<String>,
 }

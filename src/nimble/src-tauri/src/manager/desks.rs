@@ -86,6 +86,13 @@ impl Desks {
         (self.current(), self.observed_focus)
     }
 
+    /// Whether this window belongs to a desk other than the focused one.
+    pub fn belongs_to_other_desk(&self, id: WindowId) -> bool {
+        self.members
+            .get(&id)
+            .is_some_and(|desk| desk != self.current() && self.config.index(desk).is_some())
+    }
+
     fn current(&self) -> &str {
         if self.config.index(&self.current).is_some() {
             &self.current

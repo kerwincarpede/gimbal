@@ -139,7 +139,15 @@ impl State {
             "recoveryError":self.isolation_recovery_error.as_ref().or(self.recovery_error.as_ref()),
             "deskMode":mode,"deskRequestedMode":requested,"deskFallbackReason":self.isolation_reason,
             "focusedApp":env.focused,"deskError":self.desk_error,"desks":if env.supported { self.desks.snapshot(&crate::tiling::screens(&env.displays)) } else {json!([])},"displays":env.displays});
-        let app = self.focused_window_app.as_ref();
+        // macOS can keep focus on the previous desk's window after an empty
+        // desk is selected. Only suppress a window Nimble can identify.
+        let app = self.focused_window_app.as_ref().filter(|app| {
+            self.ownership() != "manager"
+                || !app.window.is_some_and(|id| {
+                    self.desks.belongs_to_other_desk(id)
+                        || self.isolation.parked_frame(id).is_some()
+                })
+        });
         snapshot["focusedWindowAppName"] = json!(app.and_then(|app| app.name.as_deref()));
         snapshot["focusedWindowBundleId"] = json!(app.and_then(|app| app.bundle_id.as_deref()));
         if let Some(reason) = &self.login_management_reason {
