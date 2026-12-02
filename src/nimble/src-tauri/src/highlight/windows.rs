@@ -29,10 +29,7 @@ use windows::{
         },
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
-            HiDpi::{
-                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
-                SetThreadDpiAwarenessContext,
-            },
+            HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
             WindowsAndMessaging::{
                 DispatchMessageW, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE,
                 EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
@@ -70,7 +67,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 struct Sink {
     report: Box<dyn Fn(Option<Focused>)>,
     drag: Box<dyn Fn(bool)>,
-    border: Box<dyn Fn() -> Option<u32>>,
+    border: Box<dyn Fn(&Focused) -> Option<u32>>,
     foreground: isize,
     last: Option<Option<Focused>>,
 }
@@ -128,7 +125,7 @@ fn run<R: Runtime>(app: AppHandle<R>) {
         *sink = Some(Sink {
             report: Box::new(move |focused| super::report(&report_app, focused)),
             drag: Box::new(move |dragging| super::report_drag(&drag_app, dragging)),
-            border: Box::new(move || super::native_border(&border_app)),
+            border: Box::new(move |focused| super::native_border(&border_app, focused)),
             foreground: 0,
             last: None,
         });
@@ -232,22 +229,26 @@ unsafe extern "system" fn on_event(
 
 /// Reports `hwnd` as the focused window, or colours its border instead.
 fn refresh(hwnd: HWND) {
-    let border = SINK.with_borrow(|sink| sink.as_ref().and_then(|sink| (sink.border)()));
-    let previous = BORDERED.load(Ordering::SeqCst);
-    if previous != 0 && (previous != hwnd.0 as isize || border.is_none()) {
-        restore_border();
-    }
     let focused = if hwnd.0.is_null() {
-        None
-    } else if let Some(color) = border
-        && set_border(hwnd, color)
-    {
-        BORDERED.store(hwnd.0 as isize, Ordering::SeqCst);
-        // The window draws its own mark; the overlay draws nothing.
         None
     } else {
         describe(hwnd)
     };
+    // The highlight's rules (ignore list, full screen, Nimble's own
+    // windows, drags, signals) decide whether the border may stand in.
+    let border = focused.as_ref().and_then(|focused| {
+        SINK.with_borrow(|sink| sink.as_ref().and_then(|sink| (sink.border)(focused)))
+    });
+    let previous = BORDERED.load(Ordering::SeqCst);
+    if previous != 0 && (previous != hwnd.0 as isize || border.is_none()) {
+        restore_border();
+    }
+    let native = border.is_some_and(|color| set_border(hwnd, color));
+    if native {
+        BORDERED.store(hwnd.0 as isize, Ordering::SeqCst);
+    }
+    // With the border drawn, the overlay draws nothing for this window.
+    super::report_native(native);
     SINK.with_borrow_mut(|sink| {
         if let Some(sink) = sink {
             sink.foreground = hwnd.0 as isize;
@@ -304,13 +305,13 @@ fn describe(hwnd: HWND) -> Option<Focused> {
         let screen = GetMonitorInfoW(monitor, &raw mut info)
             .as_bool()
             .then_some(edges(info.rcMonitor));
-        let (mut dpi_x, mut dpi_y) = (96, 96);
-        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &raw mut dpi_x, &raw mut dpi_y);
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd, Some(&raw mut pid));
         let window = edges(bounds);
         Some(Focused {
-            rect: to_logical(window, f64::from(dpi_x) / 96.0),
+            // Physical pixels: one space across displays of mixed scale,
+            // which the highlight converts per display.
+            rect: to_logical(window, 1.0),
             app: exe_name(pid).unwrap_or_default(),
             title: title(hwnd),
             full_screen: screen.is_some_and(|screen| covers(window, screen)),

@@ -11,8 +11,6 @@ interface Props {
   platform: string;
   /** No compositor: no glow, no see-through. */
   solid?: boolean;
-  /** Dims everything around the window by `dimOthers`. */
-  dim?: boolean;
   /** Changes on each focus change, so Flash plays again. */
   serial?: number;
 }
@@ -28,8 +26,8 @@ function offset(settings: HighlightSettings): number {
  * The mark around the focused window, drawn the same in the overlay and in
  * Focus's preview. Every look is CSS on one box.
  */
-export default function Mark({ settings, rect, deskColor, signal, platform, solid = false, dim = false, serial = 0 }: Props) {
-  if (settings.mark === "none" && !(dim && settings.dimOthers > 0)) return null;
+export default function Mark({ settings, rect, deskColor, signal, platform, solid = false, serial = 0 }: Props) {
+  if (settings.mark === "none") return null;
   const out = offset(settings);
   const r = radius(settings, platform);
   const paused = settings.signals && signal === "paused";
@@ -43,7 +41,6 @@ export default function Mark({ settings, rect, deskColor, signal, platform, soli
     "--hl-r": `${r + out}px`,
     "--hl-o": solid ? 1 : settings.opacity / 100,
     "--hl-blend": solid ? 0 : settings.blend / 100,
-    "--hl-dim": dim ? settings.dimOthers / 100 : 0,
   } as CSSProperties;
   const className = [
     "hl-mark",
@@ -52,7 +49,6 @@ export default function Mark({ settings, rect, deskColor, signal, platform, soli
     paused ? "hl-paused" : "",
     signal === "leader" && settings.signals ? "hl-leader" : "",
     solid ? "hl-solid" : "",
-    dim && settings.dimOthers > 0 ? "hl-dimming" : "",
   ].filter(Boolean).join(" ");
   return (
     <div key={settings.motion === "flash" ? serial : undefined} className={className} style={style} data-testid="highlight-mark" aria-hidden="true">
@@ -67,4 +63,26 @@ export default function Mark({ settings, rect, deskColor, signal, platform, soli
       {settings.mark === "tag" && <span className="hl-tab" />}
     </div>
   );
+}
+
+interface DimProps {
+  settings: HighlightSettings;
+  /** The focused window, or null when it is on another display: then the whole surface dims. */
+  rect: HighlightRect | null;
+  platform: string;
+}
+
+/**
+ * Dims everything but the focused window by `dimOthers`. Drawn below the
+ * mark, so the mark stays bright over the window's edge.
+ */
+export function Dim({ settings, rect, platform }: DimProps) {
+  if (settings.dimOthers <= 0) return null;
+  const style = {
+    "--hl-dim": settings.dimOthers / 100,
+    ...(rect
+      ? { left: rect.x, top: rect.y, width: rect.width, height: rect.height, borderRadius: radius(settings, platform) }
+      : {}),
+  } as CSSProperties;
+  return <div className={rect ? "hl-dimming" : "hl-dimming hl-dim-all"} style={style} data-testid="highlight-dim" aria-hidden="true" />;
 }

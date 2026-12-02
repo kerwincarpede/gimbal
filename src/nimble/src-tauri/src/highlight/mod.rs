@@ -10,8 +10,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{
-    AppHandle, Emitter, Listener, LogicalPosition, LogicalSize, Manager, Runtime, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, Listener, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
 #[cfg(target_os = "macos")]
@@ -257,6 +256,33 @@ pub struct HighlightState {
     pub serial: u64,
 }
 
+/// A display an overlay window covers. `area` is in the trackers' desktop
+/// units: points on macOS, physical pixels on Windows and X11, so displays
+/// of mixed scale share one space. `css` turns those units into the
+/// overlay's CSS pixels.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Display {
+    area: Rect,
+    css: f64,
+}
+
+impl Display {
+    fn holds(&self, rect: Rect) -> bool {
+        let (cx, cy) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+        cx >= self.area.x
+            && cx < self.area.x + self.area.width
+            && cy >= self.area.y
+            && cy < self.area.y + self.area.height
+    }
+
+    fn overlaps(&self, rect: Rect) -> bool {
+        rect.x < self.area.x + self.area.width
+            && rect.x + rect.width > self.area.x
+            && rect.y < self.area.y + self.area.height
+            && rect.y + rect.height > self.area.y
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     settings: HighlightSettings,
@@ -266,8 +292,10 @@ struct Inner {
     leader: bool,
     serial: u64,
     running: bool,
+    /// Windows 11 draws the mark as the window's own border.
+    native: bool,
     /// Each overlay window's label and the display it covers.
-    overlays: Vec<(String, Rect)>,
+    overlays: Vec<(String, Display)>,
 }
 
 static STATE: LazyLock<Mutex<Inner>> = LazyLock::new(Mutex::default);
@@ -303,29 +331,37 @@ fn signal(settings: &HighlightSettings, leader: bool, paused: bool) -> Option<&'
     }
 }
 
-/// `rect` moved into the space of a display whose top left is `origin`.
-fn relative(rect: Rect, origin: Rect) -> Rect {
+/// `rect` moved into `display`'s CSS pixels.
+fn relative(rect: Rect, display: Display) -> Rect {
     Rect {
-        x: rect.x - origin.x,
-        y: rect.y - origin.y,
-        ..rect
+        x: (rect.x - display.area.x) * display.css,
+        y: (rect.y - display.area.y) * display.css,
+        width: rect.width * display.css,
+        height: rect.height * display.css,
     }
 }
 
-fn state_for(inner: &Inner, display: Rect) -> HighlightState {
-    let visible = shows(&inner.settings, inner.focused.as_ref(), inner.dragging);
+fn state_for(inner: &Inner, display: Display) -> HighlightState {
+    let signal = signal(&inner.settings, inner.leader, inner.context.paused);
+    // The native border stands in for the mark until a signal shows.
+    let native = inner.native && signal.is_none();
+    let visible = !native && shows(&inner.settings, inner.focused.as_ref(), inner.dragging);
+    let dim = inner.settings.dim_others > 0;
+    // A display without the window draws no mark there, but still dims
+    // all over when dimming is on; one it reaches into draws its part.
+    let rect = inner
+        .focused
+        .as_ref()
+        .filter(|f| visible && (display.holds(f.rect) || display.overlaps(f.rect)))
+        .map(|f| relative(f.rect, display));
     HighlightState {
-        visible,
-        rect: inner
-            .focused
-            .as_ref()
-            .filter(|_| visible)
-            .map(|f| relative(f.rect, display)),
+        visible: visible && (rect.is_some() || dim),
+        rect,
         settings: inner.settings.clone(),
         desk_color: inner.context.desk_color.clone(),
-        signal: signal(&inner.settings, inner.leader, inner.context.paused),
+        signal,
         solid: solid(),
-        dim: inner.settings.dim_others > 0,
+        dim,
         serial: inner.serial,
     }
 }
@@ -354,10 +390,7 @@ fn publish<R: Runtime>(app: &AppHandle<R>) {
         if let Some(window) = app.get_webview_window(&label) {
             #[cfg(target_os = "linux")]
             if state.solid {
-                let ring = state
-                    .rect
-                    .map(|rect| (rect, f64::from(state.settings.width)));
-                x11::shape_overlay(&window, ring);
+                x11::shape_overlay(&window, &state);
             }
             let _ = window.emit_to(label.as_str(), STATE_EVENT, &state);
         }
@@ -369,23 +402,61 @@ fn publish<R: Runtime>(app: &AppHandle<R>) {
 pub fn report<R: Runtime>(app: &AppHandle<R>, focused: Option<Focused>) {
     {
         let mut inner = lock();
-        let changed =
-            inner.focused.as_ref().map(|f| f.window) != focused.as_ref().map(|f| f.window);
-        if changed {
-            inner.serial += 1;
+        if !take(&mut inner, focused, crate::manager::highlight_context) {
+            return;
         }
-        match focused.as_ref() {
-            // A busy manager keeps the last answer for the same window.
-            Some(f) => match crate::manager::highlight_context(f.window) {
-                Some(context) => inner.context = context,
-                None if changed => inner.context.desk_color = None,
-                None => {}
-            },
-            None => inner.context.desk_color = None,
-        }
-        inner.focused = focused;
     }
     publish(app);
+}
+
+/// Takes a tracker's report into `inner`, asking `context` about the new
+/// window. False when the report changes nothing.
+fn take(
+    inner: &mut Inner,
+    focused: Option<Focused>,
+    context: impl Fn(u64) -> Option<Context>,
+) -> bool {
+    // A leader menu takes focus on Windows and X11; the mark stays on the
+    // window the menu was opened over so it can turn amber.
+    if inner.leader
+        && focused
+            .as_ref()
+            .is_some_and(|f| f.pid == std::process::id())
+    {
+        return false;
+    }
+    let changed = inner.focused.as_ref().map(|f| f.window) != focused.as_ref().map(|f| f.window);
+    if changed {
+        inner.serial += 1;
+    }
+    match focused.as_ref() {
+        Some(f) => match context(f.window) {
+            Some(found) => inner.context = found,
+            // A busy manager: keep the last answer for the same window,
+            // and let the next refresh ask again for a new one.
+            None if changed => inner.context.desk_color = None,
+            None => {}
+        },
+        None => inner.context.desk_color = None,
+    }
+    inner.focused = focused;
+    true
+}
+
+/// Asks the manager again about the focused window, since pausing, desk
+/// moves and desk colours change without a focus event. True when the
+/// answer changed.
+fn refresh_context(inner: &mut Inner, context: impl Fn(u64) -> Option<Context>) -> bool {
+    let Some(window) = inner.focused.as_ref().map(|f| f.window) else {
+        return false;
+    };
+    match context(window) {
+        Some(found) if found != inner.context => {
+            inner.context = found;
+            true
+        }
+        _ => false,
+    }
 }
 
 /// A window drag started or ended; the mark hides while it lasts.
@@ -419,10 +490,25 @@ pub fn current_settings<R: Runtime>(_app: &AppHandle<R>) -> HighlightSettings {
 }
 
 /// Windows 11 draws a thin Frame itself: the colour as a COLORREF
-/// (`0x00BBGGRR`) when the settings ask for exactly what DWM can draw.
-pub fn native_border<R: Runtime>(_app: &AppHandle<R>) -> Option<u32> {
-    let inner = lock();
-    native_color(&inner.settings)
+/// (`0x00BBGGRR`) when the settings ask for exactly what DWM can draw and
+/// `focused` would be marked, with no signal showing.
+pub fn native_border<R: Runtime>(_app: &AppHandle<R>, focused: &Focused) -> Option<u32> {
+    native_for(&lock(), focused)
+}
+
+fn native_for(inner: &Inner, focused: &Focused) -> Option<u32> {
+    let quiet = signal(&inner.settings, inner.leader, inner.context.paused).is_none();
+    if quiet && shows(&inner.settings, Some(focused), inner.dragging) {
+        native_color(&inner.settings)
+    } else {
+        None
+    }
+}
+
+/// Whether the focused window's own border draws the mark, so the overlay
+/// draws nothing for it.
+pub fn report_native(native: bool) {
+    lock().native = native;
 }
 
 fn native_color(settings: &HighlightSettings) -> Option<u32> {
@@ -472,35 +558,38 @@ fn apply<R: Runtime>(app: &AppHandle<R>) {
 /// One overlay window per display while the highlight is on, none while
 /// it is off.
 fn sync_windows<R: Runtime>(app: &AppHandle<R>, enabled: bool) {
-    let displays: Vec<Rect> = if enabled {
-        app.available_monitors()
-            .unwrap_or_default()
-            .iter()
-            .map(|monitor| {
-                let scale = monitor.scale_factor();
-                let position = monitor.position().to_logical::<f64>(scale);
-                let size = monitor.size().to_logical::<f64>(scale);
-                Rect {
-                    x: position.x,
-                    y: position.y,
-                    width: size.width,
-                    height: size.height,
-                }
-            })
-            .collect()
+    let monitors = if enabled {
+        app.available_monitors().unwrap_or_default()
     } else {
         Vec::new()
     };
+    let displays: Vec<(
+        Display,
+        tauri::PhysicalPosition<i32>,
+        tauri::PhysicalSize<u32>,
+    )> = monitors
+        .iter()
+        .map(|monitor| {
+            let (position, size) = (*monitor.position(), *monitor.size());
+            let display = display_in_desktop_units(
+                (position.x, position.y, size.width, size.height),
+                monitor.scale_factor(),
+            );
+            (display, position, size)
+        })
+        .collect();
     let mut overlays = Vec::new();
-    for (index, display) in displays.iter().enumerate() {
+    for (index, (display, position, size)) in displays.iter().enumerate() {
         let label = format!("{LABEL_PREFIX}{index}");
         let window = match app.get_webview_window(&label) {
             Some(window) => Some(window),
-            None => create_overlay(app, &label, *display),
+            None => create_overlay(app, &label),
         };
         if let Some(window) = window {
-            let _ = window.set_position(LogicalPosition::new(display.x, display.y));
-            let _ = window.set_size(LogicalSize::new(display.width, display.height));
+            // Physical, so each overlay lands on its own display whatever
+            // the scale of the display it was made on.
+            let _ = window.set_position(*position);
+            let _ = window.set_size(*size);
             overlays.push((label, *display));
         }
     }
@@ -512,11 +601,86 @@ fn sync_windows<R: Runtime>(app: &AppHandle<R>, enabled: bool) {
     lock().overlays = overlays;
 }
 
-fn create_overlay<R: Runtime>(
-    app: &AppHandle<R>,
-    label: &str,
-    display: Rect,
-) -> Option<WebviewWindow<R>> {
+/// A monitor's physical frame in the trackers' desktop units.
+fn display_in_desktop_units(physical: (i32, i32, u32, u32), scale: f64) -> Display {
+    let (x, y, width, height) = physical;
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let area = Rect {
+        x: f64::from(x),
+        y: f64::from(y),
+        width: f64::from(width),
+        height: f64::from(height),
+    };
+    if cfg!(target_os = "macos") {
+        // AppKit's points are one space across displays of any scale, and
+        // the overlay's CSS pixels are points.
+        Display {
+            area: Rect {
+                x: area.x / scale,
+                y: area.y / scale,
+                width: area.width / scale,
+                height: area.height / scale,
+            },
+            css: 1.0,
+        }
+    } else {
+        Display {
+            area,
+            css: 1.0 / scale,
+        }
+    }
+}
+
+/// The monitors' physical frames and scales, to notice displays coming,
+/// going or changing.
+fn monitor_key<R: Runtime>(app: &AppHandle<R>) -> Vec<(i32, i32, u32, u32, u64)> {
+    app.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let (p, s) = (m.position(), m.size());
+            (p.x, p.y, s.width, s.height, m.scale_factor().to_bits())
+        })
+        .collect()
+}
+
+/// How often the highlight checks for display changes and asks the manager
+/// again about pausing and desks.
+const REFRESH: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// While the highlight is on: re-syncs the overlays when displays change,
+/// and republishes when the manager's answer for the focused window does.
+fn watch<R: Runtime>(app: AppHandle<R>) {
+    std::thread::spawn(move || {
+        let mut monitors = monitor_key(&app);
+        loop {
+            std::thread::sleep(REFRESH);
+            if !lock().running {
+                monitors.clear();
+                continue;
+            }
+            let now = monitor_key(&app);
+            if now != monitors {
+                monitors = now;
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    let running = lock().running;
+                    sync_windows(&handle, running);
+                    publish(&handle);
+                });
+            }
+            if refresh_context(&mut lock(), crate::manager::highlight_context) {
+                publish(&app);
+            }
+        }
+    });
+}
+
+fn create_overlay<R: Runtime>(app: &AppHandle<R>, label: &str) -> Option<WebviewWindow<R>> {
     let window = WebviewWindowBuilder::new(
         app,
         label,
@@ -532,8 +696,6 @@ fn create_overlay<R: Runtime>(
     .skip_taskbar(true)
     .focused(false)
     .focusable(false)
-    .position(display.x, display.y)
-    .inner_size(display.width, display.height)
     .build()
     .ok()?;
     let _ = window.set_ignore_cursor_events(true);
@@ -544,6 +706,7 @@ fn create_overlay<R: Runtime>(
 /// change.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
     apply(app);
+    watch(app.clone());
     let handle = app.clone();
     app.listen_any(crate::runtime::CONFIG_CHANGED_EVENT, move |_| {
         apply(&handle)
@@ -753,12 +916,7 @@ mod tests {
             serial: 3,
             ..Inner::default()
         };
-        let display = Rect {
-            x: 1920.0,
-            y: 0.0,
-            width: 1920.0,
-            height: 1080.0,
-        };
+        let display = screen(1920.0, 1.0);
         let state = state_for(&inner, display);
         assert!(state.visible);
         assert_eq!(state.rect.unwrap().x, 20.0);
@@ -775,6 +933,166 @@ mod tests {
             display,
         );
         assert!(!hidden.visible && hidden.rect.is_none());
+    }
+
+    fn screen(x: f64, css: f64) -> Display {
+        Display {
+            area: Rect {
+                x,
+                y: 0.0,
+                width: 1920.0,
+                height: 1080.0,
+            },
+            css,
+        }
+    }
+
+    #[test]
+    fn other_displays_dim_all_over_and_draw_no_mark() {
+        let spotlight = HighlightSettings {
+            dim_others: 45,
+            ..on()
+        };
+        let inner = Inner {
+            settings: spotlight,
+            focused: Some(window(2600.0)),
+            ..Inner::default()
+        };
+        let first = state_for(&inner, screen(0.0, 1.0));
+        assert!(first.visible && first.dim && first.rect.is_none());
+        let plain = Inner {
+            settings: on(),
+            focused: Some(window(2600.0)),
+            ..Inner::default()
+        };
+        assert!(!state_for(&plain, screen(0.0, 1.0)).visible);
+    }
+
+    #[test]
+    fn mixed_scales_share_one_space_and_convert_per_display() {
+        // A 150% display to the right of a 100% one, in physical pixels.
+        let inner = Inner {
+            settings: on(),
+            focused: Some(window(2000.0)),
+            ..Inner::default()
+        };
+        assert!(state_for(&inner, screen(0.0, 1.0)).rect.is_none());
+        let second = state_for(&inner, screen(1920.0, 1.0 / 1.5));
+        let rect = second.rect.unwrap();
+        assert!((rect.x - 80.0 / 1.5).abs() < 1e-9);
+        assert!((rect.width - 800.0 / 1.5).abs() < 1e-9);
+        let display = display_in_desktop_units((1920, 0, 2880, 1620), 1.5);
+        if cfg!(target_os = "macos") {
+            assert_eq!(display.area.x, 1280.0);
+            assert_eq!(display.css, 1.0);
+        } else {
+            assert_eq!(display.area.x, 1920.0);
+            assert!((display.css - 1.0 / 1.5).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn an_open_leader_menu_keeps_the_mark_on_the_window_it_opened_over() {
+        let mut inner = Inner {
+            settings: on(),
+            ..Inner::default()
+        };
+        let none = |_| Some(Context::default());
+        assert!(take(&mut inner, Some(window(0.0)), none));
+        inner.leader = true;
+        let own = Focused {
+            pid: std::process::id(),
+            window: 99,
+            ..window(0.0)
+        };
+        assert!(!take(&mut inner, Some(own.clone()), none));
+        assert_eq!(inner.focused.as_ref().unwrap().window, 7);
+        let state = state_for(&inner, screen(0.0, 1.0));
+        assert!(state.visible);
+        assert_eq!(state.signal, Some("leader"));
+        inner.leader = false;
+        assert!(take(&mut inner, Some(own), none));
+        assert!(!state_for(&inner, screen(0.0, 1.0)).visible);
+    }
+
+    #[test]
+    fn a_busy_manager_keeps_the_answer_for_the_same_window_and_is_asked_again() {
+        let mut inner = Inner {
+            settings: on(),
+            ..Inner::default()
+        };
+        let desk = |_| {
+            Some(Context {
+                paused: false,
+                desk_color: Some("var(--c2)".into()),
+            })
+        };
+        let busy = |_| None;
+        take(&mut inner, Some(window(0.0)), desk);
+        assert_eq!(inner.context.desk_color.as_deref(), Some("var(--c2)"));
+        // The same window moved while the manager was busy.
+        take(&mut inner, Some(window(10.0)), busy);
+        assert_eq!(inner.context.desk_color.as_deref(), Some("var(--c2)"));
+        // A new window while busy: no colour until the manager answers.
+        let other = Focused {
+            window: 8,
+            ..window(0.0)
+        };
+        take(&mut inner, Some(other), busy);
+        assert_eq!(inner.context.desk_color, None);
+        assert!(refresh_context(&mut inner, desk));
+        assert_eq!(inner.context.desk_color.as_deref(), Some("var(--c2)"));
+        assert!(!refresh_context(&mut inner, desk));
+        // Pausing shows on the next refresh, without a focus change.
+        let paused = |_| {
+            Some(Context {
+                paused: true,
+                desk_color: Some("var(--c2)".into()),
+            })
+        };
+        assert!(refresh_context(&mut inner, paused));
+        assert_eq!(state_for(&inner, screen(0.0, 1.0)).signal, Some("paused"));
+    }
+
+    #[test]
+    fn the_native_border_follows_the_marking_rules_and_yields_to_signals() {
+        let thin = HighlightSettings {
+            width: 1,
+            color: "#112233".into(),
+            ignore: vec!["Code.exe".into()],
+            ..on()
+        };
+        let mut inner = Inner {
+            settings: thin,
+            ..Inner::default()
+        };
+        assert_eq!(native_for(&inner, &window(0.0)), Some(0x0033_2211));
+        let code = Focused {
+            app: "Code.exe".into(),
+            ..window(0.0)
+        };
+        assert_eq!(native_for(&inner, &code), None);
+        let full = Focused {
+            full_screen: true,
+            ..window(0.0)
+        };
+        assert_eq!(native_for(&inner, &full), None);
+        let own = Focused {
+            pid: std::process::id(),
+            ..window(0.0)
+        };
+        assert_eq!(native_for(&inner, &own), None);
+        inner.dragging = true;
+        assert_eq!(native_for(&inner, &window(0.0)), None);
+        inner.dragging = false;
+        inner.context.paused = true;
+        assert_eq!(native_for(&inner, &window(0.0)), None);
+        // While the border draws, the overlay draws only for a signal.
+        inner.native = true;
+        inner.focused = Some(window(0.0));
+        assert!(state_for(&inner, screen(0.0, 1.0)).visible);
+        inner.context.paused = false;
+        assert!(!state_for(&inner, screen(0.0, 1.0)).visible);
     }
 
     #[test]

@@ -22,8 +22,19 @@
   100% { opacity: var(--hl-o); }
 }
 
+/* Everything but the focused window dims. The spread reaches past any
+   display, whichever corner the window sits in. */
 .hl-dimming {
-  box-shadow: 0 0 0 100vmax rgb(0 0 0 / calc(var(--hl-dim) * 100%));
+  position: absolute;
+  pointer-events: none;
+  box-shadow: 0 0 0 100000px rgb(0 0 0 / calc(var(--hl-dim) * 100%));
+}
+
+/* The focused window is on another display: dim this one whole. */
+.hl-dim-all {
+  inset: 0;
+  box-shadow: none;
+  background: rgb(0 0 0 / calc(var(--hl-dim) * 100%));
 }
 
 .hl-frame,
@@ -39,10 +50,6 @@
 .hl-aura {
   border: 1px solid var(--hl-color);
   box-shadow: 0 0 calc(var(--hl-w) * 3) var(--hl-w) var(--hl-color), inset 0 0 calc(var(--hl-w) * 2) 0 var(--hl-color);
-}
-
-.hl-aura.hl-dimming {
-  box-shadow: 0 0 calc(var(--hl-w) * 3) var(--hl-w) var(--hl-color), 0 0 0 100vmax rgb(0 0 0 / calc(var(--hl-dim) * 100%));
 }
 
 .hl-aura.hl-solid {

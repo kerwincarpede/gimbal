@@ -59,7 +59,7 @@ Under the system's reduced-motion setting the mark always jumps.
 ## Platforms
 
 - **macOS, Windows and Linux on X11:** Nimble draws the mark in a see-through window on each display that ignores the pointer.
-- **Windows 11:** a 1 px, fully opaque Frame with no blend uses the system's own window border colour instead, restored when focus moves and when Nimble quits.
+- **Windows 11:** a Frame 1 px wide, at 100% opacity, with no blend, no dimming and a custom `#rrggbb` colour uses the system's own window border instead, restored when focus moves and when Nimble quits. Accent, system and desk colours use the overlay. The native border is skipped for ignored apps, full-screen windows and Nimble's own windows, and while a signal shows.
 - **X11 without a compositor:** the mark is drawn solid, without glow or fading.
 - **Wayland:** apps can't draw over other windows, so **Focus** shows a snippet for Hyprland, sway or niri to copy into the compositor's config. Other compositors get a note, and nothing is drawn.
 

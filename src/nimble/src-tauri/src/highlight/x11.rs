@@ -10,7 +10,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -29,7 +29,7 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
-use super::{Focused, Rect};
+use super::{Focused, HighlightSettings, HighlightState, Mark, Placement, Rect};
 
 x11rb::atom_manager! {
     Atoms: AtomCookies {
@@ -119,12 +119,9 @@ pub(super) fn stop() {
     }
 }
 
-/// Cuts the overlay window to the mark's ring, or to nothing, and always
+/// Cuts the overlay window to the mark it draws, or to nothing, and always
 /// leaves it no input region so clicks pass through.
-pub(super) fn shape_overlay<R: Runtime>(
-    window: &tauri::WebviewWindow<R>,
-    ring: Option<(Rect, f64)>,
-) {
+pub(super) fn shape_overlay<R: Runtime>(window: &tauri::WebviewWindow<R>, state: &HighlightState) {
     let Ok(handle) = window.window_handle() else {
         return;
     };
@@ -145,8 +142,11 @@ pub(super) fn shape_overlay<R: Runtime>(
     let Some(conn) = shared.as_ref() else {
         return;
     };
-    let rectangles: Vec<Rectangle> = ring
-        .map(|(rect, thickness)| ring_rectangles(rect, thickness))
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let rectangles: Vec<Rectangle> = state
+        .rect
+        .filter(|_| state.visible)
+        .map(|rect| mark_rectangles(rect, &state.settings, scale))
         .unwrap_or_default()
         .into_iter()
         .map(|(x, y, width, height)| Rectangle {
@@ -209,20 +209,93 @@ pub(crate) fn ring_rectangles(rect: Rect, thickness: f64) -> Vec<(i32, i32, u32,
     ]
 }
 
-/// A physical rectangle in logical points, by the scale of the monitor
-/// that holds its centre.
-pub(crate) fn to_logical(rect: (i32, i32, i32, i32), scale: f64) -> Rect {
+/// The tab the Tag mark draws above the window, in CSS pixels: its gap from
+/// the box's left edge inside the border, its width and its height
+/// (`.hl-tab` in `focus.css`).
+const TAB_LEFT: f64 = 14.0;
+const TAB_WIDTH: f64 = 34.0;
+const TAB_HEIGHT: f64 = 6.0;
+
+/// How far the mark's box sits outside the window's edge, as `Mark.tsx`'s
+/// `offset` places it.
+fn offset(settings: &HighlightSettings) -> f64 {
+    let width = f64::from(settings.width);
+    match settings.placement {
+        Placement::Outside => width,
+        Placement::Center => width / 2.0,
+        Placement::Inside => 0.0,
+    }
+}
+
+/// The physical rectangles a solid (uncomposited) mark paints around
+/// `rect`, given in the overlay's CSS pixels: the same box and border
+/// `Mark.tsx` draws, scaled by `scale`. Without a compositor there is no
+/// glow or dimming, so Aura is its solid border too.
+pub(crate) fn mark_rectangles(
+    rect: Rect,
+    settings: &HighlightSettings,
+    scale: f64,
+) -> Vec<(i32, i32, u32, u32)> {
+    if settings.mark == Mark::None {
+        return Vec::new();
+    }
     let scale = if scale.is_finite() && scale > 0.0 {
         scale
     } else {
         1.0
     };
-    let (x, y, width, height) = rect;
-    Rect {
-        x: f64::from(x) / scale,
-        y: f64::from(y) / scale,
-        width: f64::from(width) / scale,
-        height: f64::from(height) / scale,
+    let out = offset(settings);
+    let width = f64::from(settings.width);
+    let boxed = Rect {
+        x: (rect.x - out) * scale,
+        y: (rect.y - out) * scale,
+        width: (rect.width + out * 2.0) * scale,
+        height: (rect.height + out * 2.0) * scale,
+    };
+    let mut rectangles = ring_rectangles(boxed, width * scale);
+    if settings.mark == Mark::Tag && !rectangles.is_empty() {
+        let x = (rect.x - out + width + TAB_LEFT) * scale;
+        let y = (rect.y - out - TAB_HEIGHT) * scale;
+        rectangles.push((
+            x.floor() as i32,
+            y.floor() as i32,
+            (TAB_WIDTH * scale).ceil() as u32,
+            (TAB_HEIGHT * scale).ceil() as u32,
+        ));
+    }
+    rectangles
+}
+
+/// When a move or resize of the focused window counts as a drag: from the
+/// first change until [`Drag::QUIET`] passes without one.
+#[derive(Debug, Default)]
+pub(crate) struct Drag {
+    last: Option<Instant>,
+}
+
+impl Drag {
+    const QUIET: Duration = Duration::from_millis(250);
+
+    /// The window moved or resized; `Some(true)` when a drag starts.
+    pub(crate) fn moved(&mut self, now: Instant) -> Option<bool> {
+        let started = self.last.is_none();
+        self.last = Some(now);
+        started.then_some(true)
+    }
+
+    /// Checked often; `Some(false)` once the window has been still long
+    /// enough to end the drag.
+    pub(crate) fn tick(&mut self, now: Instant) -> Option<bool> {
+        let last = self.last?;
+        (now.duration_since(last) >= Self::QUIET).then(|| {
+            self.last = None;
+            false
+        })
+    }
+
+    /// Focus moved to another window: any drag is over at once.
+    pub(crate) fn reset(&mut self) -> Option<bool> {
+        self.last.take().map(|_| false)
     }
 }
 
@@ -244,8 +317,7 @@ struct Tracker {
     /// The active client window and the top-level frame that holds it.
     active: Option<(Window, Window)>,
     last: Option<Option<Focused>>,
-    /// Each monitor's physical left, top, width, height and scale.
-    monitors: Vec<(i32, i32, i32, i32, f64)>,
+    drag: Drag,
 }
 
 fn track<R: Runtime>(app: &AppHandle<R>, display: &str, stop: &AtomicBool) -> Result<()> {
@@ -263,7 +335,7 @@ fn track<R: Runtime>(app: &AppHandle<R>, display: &str, stop: &AtomicBool) -> Re
         atoms,
         active: None,
         last: None,
-        monitors: Vec::new(),
+        drag: Drag::default(),
     };
     tracker.follow_active(app)?;
     while !stop.load(Ordering::SeqCst) {
@@ -297,7 +369,13 @@ fn track<R: Runtime>(app: &AppHandle<R>, display: &str, stop: &AtomicBool) -> Re
         } else if changed {
             tracker.send(app);
         }
+        if let Some(dragging) = tracker.drag.tick(Instant::now()) {
+            super::report_drag(app, dragging);
+        }
         thread::sleep(Duration::from_millis(12));
+    }
+    if tracker.drag.reset().is_some() {
+        super::report_drag(app, false);
     }
     tracker.unwatch();
     Ok(())
@@ -377,7 +455,9 @@ impl Tracker {
                 self.conn.flush()?;
             }
             self.active = next;
-            self.monitors = monitors(app);
+            if let Some(dragging) = self.drag.reset() {
+                super::report_drag(app, dragging);
+            }
         }
         self.send(app);
         Ok(())
@@ -415,7 +495,13 @@ impl Tracker {
         }
         let class = self.text(client, AtomEnum::WM_CLASS.into(), AtomEnum::STRING.into());
         Some(Focused {
-            rect: to_logical(physical, scale_at(&self.monitors, physical)),
+            // Physical root pixels; the highlight converts them per display.
+            rect: Rect {
+                x: f64::from(physical.0),
+                y: f64::from(physical.1),
+                width: f64::from(physical.2),
+                height: f64::from(physical.3),
+            },
             app: wm_class(&class),
             title: String::from_utf8_lossy(&name).into_owned(),
             full_screen: state.contains(&self.atoms._NET_WM_STATE_FULLSCREEN),
@@ -430,39 +516,19 @@ impl Tracker {
 
     fn send<R: Runtime>(&mut self, app: &AppHandle<R>) {
         let focused = self.focused();
+        // The same window at a new place or size is being moved or resized.
+        if let (Some(Some(before)), Some(now)) = (self.last.as_ref(), focused.as_ref())
+            && before.window == now.window
+            && before.rect != now.rect
+            && let Some(dragging) = self.drag.moved(Instant::now())
+        {
+            super::report_drag(app, dragging);
+        }
         if self.last.as_ref() != Some(&focused) {
             self.last = Some(focused.clone());
             super::report(app, focused);
         }
     }
-}
-
-fn monitors<R: Runtime>(app: &AppHandle<R>) -> Vec<(i32, i32, i32, i32, f64)> {
-    app.available_monitors()
-        .unwrap_or_default()
-        .iter()
-        .map(|monitor| {
-            let position = monitor.position();
-            let size = monitor.size();
-            (
-                position.x,
-                position.y,
-                size.width as i32,
-                size.height as i32,
-                monitor.scale_factor(),
-            )
-        })
-        .collect()
-}
-
-/// The scale of the monitor holding the rectangle's centre, else 1.
-pub(crate) fn scale_at(monitors: &[(i32, i32, i32, i32, f64)], rect: (i32, i32, i32, i32)) -> f64 {
-    let (x, y, width, height) = rect;
-    let (cx, cy) = (x + width / 2, y + height / 2);
-    monitors
-        .iter()
-        .find(|(mx, my, mw, mh, _)| cx >= *mx && cx < mx + mw && cy >= *my && cy < my + mh)
-        .map_or(1.0, |monitor| monitor.4)
 }
 
 #[cfg(test)]
@@ -501,20 +567,65 @@ mod tests {
         assert!(ring_rectangles(rect(0.0, 0.0, 0.0, 40.0), 2.0).is_empty());
     }
 
+    fn frame(placement: Placement, mark: Mark) -> HighlightSettings {
+        HighlightSettings {
+            enabled: true,
+            mark,
+            width: 4,
+            placement,
+            ..HighlightSettings::default()
+        }
+    }
+
     #[test]
-    fn physical_pixels_become_points_by_the_monitor_s_scale() {
+    fn an_outside_frame_is_cut_around_the_window_at_its_scale() {
+        let window = rect(100.0, 50.0, 400.0, 300.0);
         assert_eq!(
-            to_logical((200, 100, 800, 600), 2.0),
-            rect(100.0, 50.0, 400.0, 300.0)
+            mark_rectangles(window, &frame(Placement::Outside, Mark::Frame), 2.0),
+            vec![
+                (192, 92, 816, 8),
+                (192, 700, 816, 8),
+                (192, 100, 8, 600),
+                (1000, 100, 8, 600),
+            ]
+        );
+        // Inside sits on the window's own edge; centre straddles it.
+        assert_eq!(
+            mark_rectangles(window, &frame(Placement::Inside, Mark::Frame), 1.0)[0],
+            (100, 50, 400, 4)
         );
         assert_eq!(
-            to_logical((10, 10, 10, 10), 0.0),
-            rect(10.0, 10.0, 10.0, 10.0)
+            mark_rectangles(window, &frame(Placement::Center, Mark::Frame), 1.0)[0],
+            (98, 48, 404, 4)
         );
-        let monitors = [(0, 0, 1920, 1080, 1.0), (1920, 0, 3840, 2160, 2.0)];
-        assert_eq!(scale_at(&monitors, (2000, 100, 400, 300)), 2.0);
-        assert_eq!(scale_at(&monitors, (100, 100, 400, 300)), 1.0);
-        assert_eq!(scale_at(&monitors, (-900, 100, 400, 300)), 1.0);
+    }
+
+    #[test]
+    fn a_tag_adds_its_tab_and_none_cuts_everything() {
+        let window = rect(100.0, 50.0, 400.0, 300.0);
+        let tag = mark_rectangles(window, &frame(Placement::Outside, Mark::Tag), 1.0);
+        assert_eq!(tag.len(), 5);
+        assert_eq!(tag[4], (114, 40, 34, 6));
+        assert!(mark_rectangles(window, &frame(Placement::Outside, Mark::None), 1.0).is_empty());
+        assert_eq!(
+            mark_rectangles(window, &frame(Placement::Outside, Mark::Aura), 1.0).len(),
+            4
+        );
+    }
+
+    #[test]
+    fn a_drag_starts_on_the_first_move_and_ends_after_a_quiet_spell() {
+        let start = Instant::now();
+        let mut drag = Drag::default();
+        assert_eq!(drag.tick(start), None);
+        assert_eq!(drag.moved(start), Some(true));
+        assert_eq!(drag.moved(start + Duration::from_millis(100)), None);
+        assert_eq!(drag.tick(start + Duration::from_millis(300)), None);
+        assert_eq!(drag.tick(start + Duration::from_millis(350)), Some(false));
+        assert_eq!(drag.tick(start + Duration::from_millis(900)), None);
+        assert_eq!(drag.moved(start + Duration::from_secs(1)), Some(true));
+        assert_eq!(drag.reset(), Some(false));
+        assert_eq!(drag.reset(), None);
     }
 
     #[test]

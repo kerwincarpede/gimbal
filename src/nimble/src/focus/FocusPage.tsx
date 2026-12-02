@@ -19,7 +19,7 @@ import {
   type Motion,
   type Placement,
 } from "./highlight";
-import Mark from "./Mark";
+import Mark, { Dim } from "./Mark";
 import { useHighlight } from "./useHighlight";
 
 type ColorChoice = "accent" | "system" | "desk" | "custom";
@@ -56,8 +56,10 @@ function Preview({ settings, platform, small = false }: { settings: HighlightSet
   return (
     <div className={small ? "focus-thumb" : "focus-preview"} aria-hidden={small || undefined} data-testid={small ? undefined : "focus-preview"}>
       <div className="focus-window other" style={other} />
-      <Mark settings={{ ...settings, width: small ? Math.min(settings.width, 3) : settings.width }} rect={focused} deskColor="var(--c1)" signal={null} platform={platform} dim />
+      <Dim settings={settings} rect={focused} platform={platform} />
       <div className="focus-window" style={focused} />
+      {/* After the window, so a mark inside or on its edge stays in view, as the overlay draws it. */}
+      <Mark settings={{ ...settings, width: small ? Math.min(settings.width, 3) : settings.width }} rect={focused} deskColor="var(--c1)" signal={null} platform={platform} />
     </div>
   );
 }

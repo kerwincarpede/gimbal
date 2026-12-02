@@ -58,10 +58,12 @@ unsafe extern "C" {
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     static kCFRunLoopDefaultMode: CFStringRef;
-    fn CFRunLoopGetCurrent() -> CFTypeRef;
+    // Typed as leader::hyper and leader::input declare them, so the
+    // declarations never clash.
+    fn CFRunLoopGetCurrent() -> *mut c_void;
     fn CFRunLoopAddSource(run_loop: CFTypeRef, source: CFTypeRef, mode: CFStringRef);
     fn CFRunLoopRemoveSource(run_loop: CFTypeRef, source: CFTypeRef, mode: CFStringRef);
-    fn CFRunLoopRunInMode(mode: CFStringRef, seconds: f64, return_after_source: u8) -> i32;
+    fn CFRunLoopRunInMode(mode: *const c_void, seconds: f64, return_after_source: u8) -> i32;
 }
 
 /// `kAXValueCGPointType` and `kAXValueCGSizeType`.
@@ -194,7 +196,7 @@ impl Observer {
         // lives as long as the observer.
         let (source, run_loop) = unsafe {
             let source = AXObserverGetRunLoopSource(observer.as_CFTypeRef());
-            let run_loop = CFRunLoopGetCurrent();
+            let run_loop = CFRunLoopGetCurrent() as CFTypeRef;
             if !source.is_null() {
                 CFRunLoopAddSource(run_loop, source, kCFRunLoopDefaultMode);
             }
@@ -263,7 +265,7 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
             changed = true;
         }
         // SAFETY: Runs this thread's own run loop for one short slice.
-        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, SLICE, 0) };
+        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode as *const c_void, SLICE, 0) };
         let events = EVENTS.with(|events| std::mem::take(&mut *events.borrow_mut()));
         let now = Instant::now();
         if events.moved

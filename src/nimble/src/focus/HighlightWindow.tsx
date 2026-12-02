@@ -4,7 +4,7 @@ import { runtime } from "../runtime/api";
 import type { Platform } from "../runtime/types";
 import { HIGHLIGHT_STATE_EVENT, highlight } from "./api";
 import { normalise, type HighlightState } from "./highlight";
-import Mark from "./Mark";
+import Mark, { Dim } from "./Mark";
 
 /** A state from the backend with its settings made safe to draw. */
 function usable(state: HighlightState): HighlightState {
@@ -45,10 +45,13 @@ export default function HighlightWindow() {
     };
   }, []);
 
-  const shown = state && state.visible && state.rect && state.settings.enabled;
+  // A focused window on another display leaves no rect here: this display
+  // only dims, when the settings dim others.
+  const on = !!state && state.visible && state.settings.enabled;
   return (
     <div className="hl-surface">
-      {shown && state.rect && (
+      {on && state.dim && <Dim settings={state.settings} rect={state.rect} platform={platform} />}
+      {on && state.rect && (
         <Mark
           settings={state.settings}
           rect={state.rect}
@@ -56,7 +59,6 @@ export default function HighlightWindow() {
           signal={state.signal}
           platform={platform}
           solid={state.solid}
-          dim={state.dim}
           serial={state.serial}
         />
       )}

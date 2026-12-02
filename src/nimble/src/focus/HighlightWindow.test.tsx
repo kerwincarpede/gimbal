@@ -66,7 +66,16 @@ describe("HighlightWindow", () => {
     await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ settings: { ...DEFAULT_HIGHLIGHT, enabled: true, mark: "none" } })));
     expect(mark()).toBeNull();
     await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ settings: { ...DEFAULT_HIGHLIGHT, enabled: true, mark: "none", dimOthers: 30 } })));
-    await waitFor(() => expect(mark()).toHaveClass("hl-dimming"));
+    await waitFor(() => expect(screen.getByTestId("highlight-dim")).toHaveStyle({ left: "100px", top: "50px" }));
+    expect(mark()).toBeNull();
+  });
+
+  it("dims the whole display and draws no mark when the focused window is on another display", async () => {
+    const spotlight = { ...DEFAULT_HIGHLIGHT, enabled: true, dimOthers: 45 };
+    start(state({ settings: spotlight, rect: null }));
+    await waitFor(() => expect(screen.getByTestId("highlight-dim")).toHaveClass("hl-dim-all"));
+    expect(mark()).toBeNull();
+    expect(screen.getByTestId("highlight-dim").style.getPropertyValue("--hl-dim")).toBe("0.45");
   });
 
   it("replays Flash on each focus change", async () => {

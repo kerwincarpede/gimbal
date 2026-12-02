@@ -63,7 +63,18 @@ describe("FocusPage", () => {
     fireEvent.click(within(designs).getByRole("radio", { name: /Spotlight/ }));
     await waitFor(() => expect(lastSaved(saved)).toMatchObject({ enabled: true, mark: "frame", width: 1, opacity: 60, dimOthers: 45 }));
     expect(within(designs).getByRole("radio", { name: /Spotlight/ })).toHaveAttribute("aria-checked", "true");
-    expect(within(screen.getByTestId("focus-preview")).getByTestId("highlight-mark")).toHaveClass("hl-dimming");
+    expect(within(screen.getByTestId("focus-preview")).getByTestId("highlight-dim")).toBeInTheDocument();
+  });
+
+  it("draws the preview's mark above the window, so an inside mark stays visible", () => {
+    start(undefined, { enabled: true, placement: "inside", dimOthers: 30 });
+    const preview = screen.getByTestId("focus-preview");
+    const mark = within(preview).getByTestId("highlight-mark");
+    const windows = preview.querySelectorAll(".focus-window");
+    const focused = windows[windows.length - 1];
+    expect(focused.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const dim = within(preview).getByTestId("highlight-dim");
+    expect(dim.compareDocumentPosition(focused) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("tunes every control, and Reset goes back to Frame", async () => {
