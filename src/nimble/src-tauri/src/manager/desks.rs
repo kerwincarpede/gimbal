@@ -25,7 +25,7 @@ impl Named {
     /// The display this desk prefers: by ID, exact name or `built-in`, else
     /// the one display whose name contains the configured part, else the
     /// primary display.
-    fn screen<'a>(&self, screens: &'a [Screen]) -> Option<&'a Screen> {
+    fn preferred_screen<'a>(&self, screens: &'a [Screen]) -> Option<&'a Screen> {
         screens
             .iter()
             .find(|s| {
@@ -34,6 +34,10 @@ impl Named {
                     || (self.display == "built-in" && s.built_in)
             })
             .or_else(|| named_display(&self.display, screens, |s| &s.name))
+    }
+
+    fn screen<'a>(&self, screens: &'a [Screen]) -> Option<&'a Screen> {
+        self.preferred_screen(screens)
             .or_else(|| screens.iter().find(|s| s.primary))
             .or_else(|| screens.first())
     }
@@ -165,6 +169,10 @@ impl Desks {
         }
         self.members
             .retain(|_, name| self.config.index(name).is_some());
+        if self.config.named.is_empty() {
+            self.observed_focus = focused;
+            return;
+        }
         for w in windows {
             if self.config.overlay(w) {
                 self.members.remove(&w.id);
@@ -230,6 +238,45 @@ impl Desks {
         }
     }
 
+    /// Carries membership and focus history through a rename or removal.
+    pub fn retarget(&mut self, old: &str, target: Option<&str>, removing: bool) {
+        self.members.retain(|id, name| {
+            if name != old {
+                return true;
+            }
+            let Some(target) = target else {
+                self.pending.remove(id);
+                return false;
+            };
+            *name = target.into();
+            if removing {
+                self.pending.insert(*id, 0);
+            }
+            true
+        });
+        for name in [&mut self.current, &mut self.previous] {
+            if name == old {
+                *name = target.unwrap_or_default().into();
+            }
+        }
+        for history in self.active.values_mut() {
+            for name in history.iter_mut().filter(|name| *name == old) {
+                *name = target.unwrap_or_default().into();
+            }
+            let mut seen = BTreeSet::new();
+            history.reverse();
+            history.retain(|name| !name.is_empty() && seen.insert(name.clone()));
+            history.reverse();
+        }
+        if let Some(history) = self.last.remove(old)
+            && let Some(target) = target
+        {
+            let destination = self.last.entry(target.into()).or_default();
+            destination.extend(history);
+            destination.truncate(HISTORY);
+        }
+    }
+
     /// A surviving display keeps its current desk when another is unplugged.
     /// A display that never recorded a selection keeps the desk it showed
     /// before, so desks falling back onto it do not take its place.
@@ -263,6 +310,28 @@ impl Desks {
         }
     }
 
+    /// Rehomes members when an edit changes their resolved display.
+    pub fn replace_config(&mut self, config: Config, screens: &[Screen]) {
+        if self.config == config {
+            return;
+        }
+        for (id, name) in &self.members {
+            let display = |config: &Config| {
+                config
+                    .named
+                    .iter()
+                    .find(|desk| &desk.name == name)
+                    .and_then(|desk| desk.screen(screens))
+                    .map(|screen| &screen.id)
+            };
+            if display(&config) != display(&self.config) {
+                self.pending.insert(*id, 0);
+            }
+        }
+        self.members.retain(|_, name| config.index(name).is_some());
+        self.config = config;
+    }
+
     pub fn snapshot(&self, screens: &[Screen]) -> Value {
         self.config
             .named
@@ -273,6 +342,8 @@ impl Desks {
                 "appKitScreenIndex": screen.and_then(|s| s.app_kit_screen_index),
                 "active":screen.is_some_and(|s| self.active_on(&s.id, screens) == Some(&d.name)),
                 "focused":self.current() == d.name,
+                "fallback":!d.display.is_empty() && d.preferred_screen(screens).is_none() && screen.is_some(),
+                "members":self.members.values().filter(|name| *name == &d.name).count(),
                 "lastFocusedWindow":self.last.get(&d.name).and_then(|h| h.first())})
             })
             .collect()
@@ -295,6 +366,9 @@ impl Desks {
         }
         let current = self.current().to_owned();
         let count = self.config.named.len();
+        if count == 0 {
+            return Err("Add a Workspace first.".into());
+        }
         let index = self.config.index(&current).unwrap_or(0);
         let name = match command {
             "desk-next" => {
@@ -532,7 +606,10 @@ mod tests {
             window(3, "OpenWhispr", 80),
         ];
         let screens = screens();
-        let mut desks = Desks::default();
+        let mut desks = Desks {
+            config: Config::legacy(),
+            ..Desks::default()
+        };
         desks.observe(&windows, Some(2), &screens);
         let sent = desks
             .switch(
@@ -585,7 +662,10 @@ mod tests {
     fn unplug_keeps_the_surviving_active_desk_and_recovers_visible_frames() {
         let screens = screens();
         let windows = [window(1, "Editor", 23), window(2, "Editor", 1090)];
-        let mut desks = Desks::default();
+        let mut desks = Desks {
+            config: Config::legacy(),
+            ..Desks::default()
+        };
         desks.observe(&windows, Some(2), &screens);
         desks
             .switch("desk-switch", Some("3"), false, &windows, None, &screens)
@@ -616,7 +696,10 @@ mod tests {
         let screens = screens();
         let editor = window(1, "Editor", 23);
         let mut chat = window(2, "Editor", 1090);
-        let mut desks = Desks::default();
+        let mut desks = Desks {
+            config: Config::legacy(),
+            ..Desks::default()
+        };
         desks.observe(&[editor.clone(), chat.clone()], Some(2), &screens);
         assert!(
             desks
@@ -681,7 +764,10 @@ mod tests {
             window(3, "Editor", 1100),
         ];
         let screens = screens();
-        let mut desks = Desks::default();
+        let mut desks = Desks {
+            config: Config::legacy(),
+            ..Desks::default()
+        };
         desks.observe(&windows, Some(2), &screens);
         desks.observe(&windows, Some(1), &screens);
         let sent = desks
@@ -717,7 +803,10 @@ mod tests {
             window(4, "C", 1100),
         ];
         let screens = screens();
-        let mut desks = Desks::default();
+        let mut desks = Desks {
+            config: Config::legacy(),
+            ..Desks::default()
+        };
         desks.observe(&windows, Some(3), &screens);
         desks.observe(&windows, Some(2), &screens);
         desks.assign(4, "1");

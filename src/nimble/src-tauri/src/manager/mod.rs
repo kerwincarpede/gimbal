@@ -3,6 +3,7 @@
 pub(crate) mod desk_config;
 #[cfg(unix)]
 mod desks;
+pub(crate) mod editor;
 
 /// This computer's override naming the display each desk prefers, by desk
 /// name. Displays differ between computers, so they live in computers.toml.
@@ -78,6 +79,7 @@ struct State {
     paused: bool,
     desks: desks::Desks,
     desk_error: Option<String>,
+    workspace_edit_pending: bool,
     isolation: Isolation,
     isolation_reason: Option<String>,
     isolation_visibility: Option<&'static str>,
@@ -114,7 +116,10 @@ impl State {
 
     /// Whether windows should be tiled this tick.
     fn tiling(&self) -> bool {
-        self.ownership() == "manager" && !self.paused && !self.isolation.needs_recovery()
+        self.ownership() == "manager"
+            && !self.paused
+            && !self.workspace_edit_pending
+            && !self.isolation.needs_recovery()
     }
 
     fn snapshot(&self) -> Value {
@@ -132,7 +137,17 @@ impl State {
             "focus"
         };
         let workspaces = if env.supported {
-            self.desks.snapshot(&crate::tiling::screens(&env.displays))
+            let mut rows = self.desks.snapshot(&crate::tiling::screens(&env.displays));
+            if let Some(rows) = rows.as_array_mut() {
+                for row in rows {
+                    row["parked"] = json!(
+                        row["name"]
+                            .as_str()
+                            .map_or(0, |name| self.isolation.count_for(name))
+                    );
+                }
+            }
+            rows
         } else {
             json!([])
         };
@@ -185,7 +200,7 @@ impl Manager {
     fn new(observe: impl Fn() -> Observation + Send + 'static) -> Self {
         Self::with_config(
             observe,
-            || Ok(desks::Config::default()),
+            || Ok(desks::Config::legacy()),
             Box::new(TestDesktop),
         )
     }
@@ -205,6 +220,7 @@ impl Manager {
                 paused: false,
                 desks: Default::default(),
                 desk_error: None,
+                workspace_edit_pending: false,
                 isolation: Isolation::default(),
                 isolation_reason: None,
                 isolation_visibility: Some("Waiting for a fresh Workspace visibility sample."),
@@ -243,13 +259,72 @@ impl Manager {
     fn bench_command(&self, command: &str, target: Option<&str>) -> Result<(), String> {
         (self.run_bench)(command, target)
     }
+    fn wake(&self) {
+        if let Some(tx) = self.events.get() {
+            let _ = tx.send(Event::Wake);
+        }
+    }
+
+    fn management(&self, enable: bool) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap();
+        if enable {
+            if state.workspace_edit_pending {
+                return Err("Restart Nimble to finish the Workspace edit.".into());
+            }
+            if state.quitting {
+                return Err("quitting".into());
+            }
+            if !state.observation.supported {
+                return Err("unsupported".into());
+            }
+            if state.observation.conflict.is_some() {
+                return Err("conflict".into());
+            }
+            if !state.observation.permission {
+                return Err("permissionRequired".into());
+            }
+        }
+        if state.requested != enable || (!enable && state.paused) {
+            state.requested = enable;
+            state.paused &= enable;
+            if !enable {
+                self.check_after_pause(&mut state);
+            }
+            state.revision += 1;
+            self.changed.notify_all();
+        }
+        self.wake();
+        Ok(())
+    }
+
+    fn pause(&self, pause: bool) {
+        let mut state = self.state.lock().unwrap();
+        if state.paused != pause {
+            state.paused = pause;
+            if pause {
+                self.check_after_pause(&mut state);
+            }
+            state.revision += 1;
+            self.changed.notify_all();
+        }
+        self.wake();
+    }
+
+    fn check_after_pause(&self, state: &mut State) {
+        state.isolation.require_recovery();
+        let screens = crate::tiling::screens(&state.observation.displays);
+        Self::check_isolation(state, &mut self.tiler.lock().unwrap(), &screens);
+    }
+
     /// Restore journalled windows only while no other process owns placement.
     fn recover_isolation(
         state: &mut State,
         tiler: &mut Tiler,
         screens: &[Screen],
     ) -> Result<(), String> {
-        let result = if !state.isolation.has_entries() {
+        let result = if state.workspace_edit_pending {
+            Err("Restart Nimble to finish the Workspace edit before recovering windows.".into())
+        } else if !state.isolation.has_entries() {
             Ok(())
         } else if !state.observation.permission {
             Err("Workspace recovery needs Accessibility permission.".into())
@@ -393,7 +468,10 @@ impl Manager {
                     if changed_config {
                         state.isolation.reset_gate();
                     }
-                    state.desks.config = config;
+                    state.desks.replace_config(
+                        config,
+                        &crate::tiling::screens(&state.observation.displays),
+                    );
                     state.desk_error = None;
                 }
                 Err(error) => {
@@ -519,6 +597,9 @@ impl Manager {
         let mut state = self.state.lock().unwrap();
         if state.ownership() != "manager" {
             return Err(state.ownership().into());
+        }
+        if state.workspace_edit_pending {
+            return Err("Restart Nimble to finish the Workspace edit.".into());
         }
         if bench && state.paused {
             return Err("Window management is paused.".into());
@@ -1083,12 +1164,11 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
         #[cfg(target_os = "macos")]
         {
             use tauri::Manager as _;
-            let path = app
-                .path()
-                .app_local_data_dir()
-                .map(|folder| folder.join("desk-recovery.json"))
-                .map_err(|error| error.to_string());
-            manager.state.lock().unwrap().isolation = Isolation::open(path);
+            let runtime = app.state::<crate::runtime::RuntimeState>();
+            let path = runtime.workspace_data().join("desk-recovery.json");
+            let mut state = manager.state.lock().unwrap();
+            state.workspace_edit_pending = runtime.store().check_workspace_edit().is_err();
+            state.isolation = Isolation::open(Ok(path));
         }
         let manager = {
             let early_recipes = EARLY_RECIPES.lock().unwrap();

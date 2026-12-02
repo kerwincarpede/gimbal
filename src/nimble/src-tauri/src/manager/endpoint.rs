@@ -183,70 +183,30 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
     }
     match req.command.as_str() {
         "status" | "snapshot" | "subscribe" => {}
-        "enable" | "disable" => {
-            let enable = req.command == "enable";
-            if enable
-                && (state.quitting
-                    || !state.observation.supported
-                    || state.observation.conflict.is_some()
-                    || !state.observation.permission)
-            {
-                let mut reply = state.snapshot();
-                reply["error"] = json!(if state.quitting {
-                    "quitting"
-                } else if !state.observation.supported {
-                    "unsupported"
-                } else if state.observation.conflict.is_some() {
-                    "conflict"
-                } else {
-                    "permissionRequired"
-                });
-                drop(state);
-                return write_json(&mut stream, &reply);
-            }
-            if state.requested != enable || (!enable && state.paused) {
-                state.requested = enable;
-                // Disabling ends a pause, so the next enable tiles at once.
-                state.paused &= enable;
-                if !enable {
-                    state.isolation.require_recovery();
-                    let screens = crate::tiling::screens(&state.observation.displays);
-                    Manager::check_isolation(
-                        &mut state,
-                        &mut manager.tiler.lock().unwrap(),
-                        &screens,
-                    );
+        "enable" | "disable" | "pause" | "resume" => {
+            drop(state);
+            let result = match req.command.as_str() {
+                "enable" => manager.management(true),
+                "disable" => manager.management(false),
+                "pause" => {
+                    manager.pause(true);
+                    Ok(())
                 }
-                state.revision += 1;
-                manager.changed.notify_all();
-            }
-        }
-        "pause" | "resume" => {
-            let pause = req.command == "pause";
-            if state.paused != pause {
-                state.paused = pause;
-                if pause {
-                    state.isolation.require_recovery();
-                    let screens = crate::tiling::screens(&state.observation.displays);
-                    Manager::check_isolation(
-                        &mut state,
-                        &mut manager.tiler.lock().unwrap(),
-                        &screens,
-                    );
+                _ => {
+                    manager.pause(false);
+                    Ok(())
                 }
-                state.revision += 1;
-                manager.changed.notify_all();
+            };
+            let mut reply = manager.state.lock().unwrap().snapshot();
+            if let Err(error) = result {
+                reply["error"] = json!(error);
             }
+            return write_json(&mut stream, &reply);
         }
         _ => {
             drop(state);
             return write_json(&mut stream, &json!({"version":1,"error":"unknownCommand"}));
         }
-    }
-    if !matches!(req.command.as_str(), "status" | "snapshot" | "subscribe")
-        && let Some(tx) = manager.events.get()
-    {
-        let _ = tx.send(super::Event::Wake);
     }
     loop {
         let revision = state.revision;

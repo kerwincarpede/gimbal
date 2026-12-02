@@ -4,12 +4,12 @@
 
 use std::collections::BTreeSet;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 // Only macOS and Linux read the fields and run desks.
 #[cfg_attr(not(unix), allow(dead_code))]
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub(crate) struct Named {
     pub(crate) name: String,
     #[serde(default)]
@@ -43,7 +43,9 @@ pub(crate) fn is_hex_color(color: &str) -> bool {
 }
 
 /// How an explicit desk switch presents the selected desk.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Mode {
     #[default]
@@ -53,7 +55,7 @@ pub(crate) enum Mode {
 
 // Only macOS and Linux read the fields and run desks.
 #[cfg_attr(not(unix), allow(dead_code))]
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default)]
 pub(crate) struct Config {
     pub(crate) named: Vec<Named>,
@@ -61,8 +63,9 @@ pub(crate) struct Config {
     pub(crate) mode: Mode,
 }
 
-impl Default for Config {
-    fn default() -> Self {
+impl Config {
+    /// Defaults used by releases before Workspaces became opt-in.
+    pub(crate) fn legacy() -> Self {
         Self {
             named: (1..=7)
                 .map(|i| Named {
@@ -80,7 +83,6 @@ impl Default for Config {
 impl Config {
     /// Uses this computer's displays for the desks it names, from its
     /// `deskDisplays` override in computers.toml (desk name to display).
-    #[cfg_attr(not(unix), allow(dead_code))]
     pub fn with_displays(mut self, displays: Option<&Value>) -> Self {
         let Some(displays) = displays.and_then(Value::as_object) else {
             return self;
@@ -100,11 +102,10 @@ impl Config {
         let config: Self = serde_json::from_value(value.clone())
             .map_err(|e| format!("Invalid workspace settings: {e}"))?;
         let mut names = BTreeSet::new();
-        if config.named.is_empty()
-            || config
-                .named
-                .iter()
-                .any(|d| d.name.trim().is_empty() || !names.insert(&d.name))
+        if config
+            .named
+            .iter()
+            .any(|d| d.name.trim().is_empty() || !names.insert(d.name.trim().to_lowercase()))
         {
             return Err("Each workspace needs a unique, non-empty name.".into());
         }
@@ -138,9 +139,13 @@ mod tests {
         );
         assert_eq!(
             super::super::desk_names(None).unwrap(),
-            ["1", "2", "3", "4", "5", "6", "7"]
+            Vec::<String>::new()
         );
-        assert!(super::super::desk_names(Some(&json!({"named": []}))).is_err());
+        assert!(
+            super::super::desk_names(Some(&json!({"named": []})))
+                .unwrap()
+                .is_empty()
+        );
         assert!(
             super::super::desk_names(Some(
                 &json!({"named": [{"name": "Code"}, {"name": "Code"}]})

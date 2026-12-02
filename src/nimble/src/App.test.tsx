@@ -42,6 +42,7 @@ const DEFAULT_LEADERS = { leaders: [MAIN, DEV] };
 function backend({ platform = "linux", firstRun = false, update = null, leaders = DEFAULT_LEADERS, textScale = 110, saveFails = false }: Backend = {}): CommandCall[] {
   // Setup opens on any computer that hasn't dismissed it; `firstRun` stands
   // for one that hasn't, with nothing saved yet.
+  localStorage.setItem("nimble.view", "workspaces");
   if (!firstRun) localStorage.setItem("nimble.setupDismissed", "1");
   if (firstRun && leaders === DEFAULT_LEADERS) leaders = { leaders: [] };
   let revision = 1;

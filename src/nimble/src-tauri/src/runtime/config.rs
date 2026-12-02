@@ -1042,6 +1042,7 @@ impl ConfigStore {
     /// copy, which is reported; a missing file holds nothing.
     pub fn load(&self) -> Result<ConfigSnapshot, ConfigError> {
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let revision = self.current_revision()?;
         let mut document = ConfigDocument::default();
         let mut recovered = Vec::new();
@@ -1066,6 +1067,7 @@ impl ConfigStore {
     /// that poll often. A missing file holds nothing.
     pub fn peek(&self) -> Result<ConfigDocument, ConfigError> {
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let mut document = ConfigDocument::default();
         for (name, _) in Self::active_files(self.benches_if_unambiguous()?) {
             if let Some(bytes) = self.read(name)? {
@@ -1079,6 +1081,8 @@ impl ConfigStore {
     /// last good copy, for callers that poll often: a broken file elsewhere
     /// never stops it. A missing file or namespace is `None`.
     pub fn peek_namespace(&self, namespace: &str) -> Result<Option<Value>, ConfigError> {
+        let _guard = write_guard();
+        self.check_workspace_edit()?;
         let file = self.namespace_file(namespace)?;
         Ok(match self.read(file)? {
             None => None,
@@ -1090,6 +1094,8 @@ impl ConfigStore {
     /// last good copy when it is broken, without writing anything. A missing
     /// file or namespace is `None`.
     pub fn read_namespace(&self, namespace: &str) -> Result<Option<Value>, ConfigError> {
+        let _guard = write_guard();
+        self.check_workspace_edit()?;
         let file = self.namespace_file(namespace)?;
         Ok(self.load_file(file, false)?.0.remove(namespace))
     }
@@ -1105,6 +1111,7 @@ impl ConfigStore {
     ) -> Result<String, ConfigError> {
         check_namespace(namespace)?;
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let file = self.namespace_file(namespace)?;
         let mut namespaces = self.writable(file)?;
         let mut value = namespaces.remove(namespace);
@@ -1165,6 +1172,7 @@ impl ConfigStore {
             check_namespace(name)?;
         }
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let on_disk = self.current_revision()?;
         for (name, _) in FILES {
             if revision_part(&on_disk, name) != revision_part(based_on, name) {
@@ -1216,6 +1224,7 @@ impl ConfigStore {
     ) -> Result<String, ConfigError> {
         check_namespace(name)?;
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let file = self.namespace_file(name)?;
         let related = if bench_file(file) {
             &[BENCHES, LEGACY_BENCHES][..]
@@ -1253,6 +1262,7 @@ impl ConfigStore {
     /// Backs up every configuration file in one zip. A Bench filename conflict blocks export.
     pub fn export(&self, path: &Path) -> Result<(), ConfigError> {
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let mut buffer = std::io::Cursor::new(Vec::new());
         {
             let mut archive = zip::ZipWriter::new(&mut buffer);
@@ -1316,6 +1326,7 @@ impl ConfigStore {
             parse(name, bytes)?;
         }
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let on_disk = self.current_revision()?;
         for (name, _) in FILES {
             if revision_part(&on_disk, name) != revision_part(based_on, name) {
@@ -1420,6 +1431,7 @@ impl ConfigStore {
             return Ok(Err(errors));
         }
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let on_disk = self.file_revision(name)?;
         if on_disk != based_on {
             return Err(ConfigError::Conflict { on_disk });
@@ -1454,6 +1466,7 @@ impl ConfigStore {
     /// must be renamed by its owner so the source and link agree.
     pub fn rename_bench_file(&self, based_on: &str) -> Result<(), ConfigError> {
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let on_disk = self.current_revision()?;
         if revision_part(&on_disk, LEGACY_BENCHES) != revision_part(based_on, LEGACY_BENCHES)
             || revision_part(&on_disk, BENCHES) != revision_part(based_on, BENCHES)
@@ -1494,6 +1507,7 @@ impl ConfigStore {
     pub fn relocate(&self, to: &Path) -> Result<ConfigStore, ConfigError> {
         let target = ConfigStore::new(to);
         let _guard = write_guard();
+        self.check_workspace_edit()?;
         let from = Self::active_files(Some(self.bench_file()?));
         let target_benches = target.bench_file()?;
         for (name, _) in from {
@@ -1508,6 +1522,261 @@ impl ConfigStore {
         target.load()?;
         Ok(target)
     }
+}
+
+/// One replacement in a Workspace edit. The revision prevents replay from
+/// overwriting an outside change, including an edit made after a crash.
+#[derive(Serialize, Deserialize)]
+struct WorkspaceWrite {
+    name: String,
+    before: String,
+    after: Vec<u8>,
+}
+
+const WORKSPACE_EDITS: &str = ".workspace-edit.json";
+const RECOVERY_JOURNAL: &str = "desk-recovery.json";
+
+impl ConfigStore {
+    /// Prevent other saves from passing an unfinished Workspace edit.
+    pub(crate) fn check_workspace_edit(&self) -> Result<(), ConfigError> {
+        match fs::symlink_metadata(self.folder.join(WORKSPACE_EDITS)) {
+            Ok(_) => Err(ConfigError::Invalid(
+                "A Workspace edit needs to finish. Restart Nimble to recover it.".into(),
+            )),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(io(error)),
+        }
+    }
+
+    fn workspace_path(&self, name: &str, data: &Path) -> Result<PathBuf, ConfigError> {
+        if name == RECOVERY_JOURNAL {
+            return Ok(data.join(RECOVERY_JOURNAL));
+        }
+        check_file(name)?;
+        Ok(self.file(name))
+    }
+
+    fn finish_workspace_edit(
+        &self,
+        data: &Path,
+        writes: &[WorkspaceWrite],
+        mut after_write: impl FnMut() -> Result<(), ConfigError>,
+    ) -> Result<(), ConfigError> {
+        for write in writes {
+            let path = self.workspace_path(&write.name, data)?;
+            let current = path_revision(&path)?;
+            if current != write.before && current != revision(Some(&write.after)) {
+                return Err(ConfigError::Conflict { on_disk: current });
+            }
+        }
+        for write in writes {
+            let path = self.workspace_path(&write.name, data)?;
+            let written = revision(Some(&write.after));
+            let current = path_revision(&path)?;
+            if current != written {
+                if current != write.before {
+                    return Err(ConfigError::Conflict { on_disk: current });
+                }
+                note_seen(&path, &written);
+                write_durable(&path, &write.after)?;
+                after_write()?;
+            }
+            if write.name != RECOVERY_JOURNAL {
+                write_atomic(&self.last_good(&write.name), &write.after)?;
+            }
+        }
+        fs::remove_file(self.folder.join(WORKSPACE_EDITS)).map_err(io)?;
+        Ok(())
+    }
+
+    /// Replay a committed Workspace edit before the manager opens its window journal.
+    pub(crate) fn recover_workspace_edit(&self, data: &Path) -> Result<(), ConfigError> {
+        let _guard = write_guard();
+        let bytes = match fs::read(self.folder.join(WORKSPACE_EDITS)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(io(error)),
+        };
+        let writes: Vec<WorkspaceWrite> = serde_json::from_slice(&bytes)
+            .map_err(|error| ConfigError::Invalid(error.to_string()))?;
+        self.finish_workspace_edit(data, &writes, || Ok(()))
+    }
+
+    /// Checks and edits the relevant files together. A durable intent is the
+    /// commit point. Startup finishes it before either the configuration or
+    /// parked-window journal is consumed.
+    pub(crate) fn edit_workspaces(
+        &self,
+        based_on: &str,
+        related: &[&str],
+        data: &Path,
+        rename: Option<(&str, &str)>,
+        edit: impl FnOnce(&mut BTreeMap<String, Value>) -> Result<(), ConfigError>,
+        prepare: impl FnOnce() -> Result<Option<Vec<u8>>, ConfigError>,
+    ) -> Result<String, ConfigError> {
+        let _guard = write_guard();
+        self.check_workspace_edit()?;
+        let on_disk = self.current_revision()?;
+        let files: Vec<_> = related
+            .iter()
+            .map(|name| self.namespace_file(name))
+            .collect::<Result<_, _>>()?;
+        let stale = |name| revision_part(&on_disk, name) != revision_part(based_on, name);
+        if files.iter().any(|name| stale(name))
+            || (files.iter().any(|name| bench_file(name))
+                && [BENCHES, LEGACY_BENCHES].into_iter().any(stale))
+        {
+            return Err(ConfigError::Conflict { on_disk });
+        }
+        let mut before = BTreeMap::new();
+        for name in &files {
+            before.extend(self.writable(name)?);
+        }
+        let mut after = before.clone();
+        edit(&mut after)?;
+        let mut writes = Vec::new();
+        for name in files {
+            let namespaces = held(name);
+            if namespaces
+                .iter()
+                .all(|key| before.get(*key) == after.get(*key))
+            {
+                continue;
+            }
+            let mut existing = self
+                .read(name)?
+                .map(String::from_utf8)
+                .transpose()
+                .map_err(|error| ConfigError::Invalid(error.to_string()))?;
+            if name == "tiling" {
+                existing =
+                    existing.map(|text| align_workspace_tables(text, after.get("desks"), rename));
+            }
+            let text = render(name, existing.as_deref(), &after)?;
+            writes.push(WorkspaceWrite {
+                name: name.into(),
+                before: revision_part(&on_disk, name),
+                after: text.into_bytes(),
+            });
+            resolve_link(&self.file(name))?;
+        }
+        let journal = data.join(RECOVERY_JOURNAL);
+        if let Some(after) = prepare()? {
+            let journal_revision = path_revision(&journal)?;
+            writes.push(WorkspaceWrite {
+                name: RECOVERY_JOURNAL.into(),
+                before: journal_revision,
+                after,
+            });
+        }
+        if writes.is_empty() {
+            return Ok(on_disk);
+        }
+        for write in &writes {
+            let current = path_revision(&self.workspace_path(&write.name, data)?)?;
+            if current != write.before {
+                return Err(ConfigError::Conflict { on_disk: current });
+            }
+        }
+        let intent =
+            serde_json::to_vec(&writes).map_err(|error| ConfigError::Invalid(error.to_string()))?;
+        write_durable(&self.folder.join(WORKSPACE_EDITS), &intent)?;
+        self.finish_workspace_edit(data, &writes, || Ok(()))?;
+        self.current_revision()
+    }
+}
+
+fn path_revision(path: &Path) -> Result<String, ConfigError> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(revision(Some(&bytes))),
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && matches!(fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            Ok(revision(None))
+        }
+        Err(error) => Err(io(error)),
+    }
+}
+
+fn write_durable(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
+    let target = resolve_link(path)?;
+    write_atomic(path, bytes)?;
+    #[cfg(unix)]
+    if let Some(folder) = target.parent() {
+        fs::File::open(folder)
+            .and_then(|directory| directory.sync_all())
+            .map_err(io)?;
+    }
+    #[cfg(not(unix))]
+    let _ = target;
+    Ok(())
+}
+
+/// Align named entries before the general TOML merge so comments follow
+/// their Workspace even when the position or name changes.
+fn align_workspace_tables(
+    text: String,
+    desks: Option<&Value>,
+    rename: Option<(&str, &str)>,
+) -> String {
+    let Some(named) = desks.and_then(|desks| desks["named"].as_array()) else {
+        return text;
+    };
+    let Ok(mut doc) = text.parse::<DocumentMut>() else {
+        return text;
+    };
+    let key = if doc.contains_key("workspaces") {
+        "workspaces"
+    } else {
+        "desks"
+    };
+    let Some(item) = doc.get_mut(key).and_then(|desks| desks.get_mut("named")) else {
+        return text;
+    };
+    let old_name = |row: &Value| {
+        let name = row["name"].as_str().unwrap_or_default();
+        rename
+            .filter(|(_, new)| *new == name)
+            .map_or(name.to_owned(), |(old, _)| old.to_owned())
+    };
+    if let Some(tables) = item.as_array_of_tables_mut() {
+        let mut rows = BTreeMap::new();
+        for table in tables.iter() {
+            if let Some(name) = table.get("name").and_then(Item::as_str) {
+                rows.insert(name, table.clone());
+            }
+        }
+        let same_order = tables
+            .iter()
+            .map(|row| row["name"].as_str().unwrap_or_default())
+            .eq(named
+                .iter()
+                .map(old_name)
+                .collect::<Vec<_>>()
+                .iter()
+                .map(String::as_str));
+        let mut result = ArrayOfTables::new();
+        for row in named {
+            let mut table = rows.remove(old_name(row).as_str()).unwrap_or_default();
+            if !same_order {
+                clear_positions(&mut table);
+            }
+            result.push(table);
+        }
+        *tables = result;
+        return if named.is_empty() {
+            *item = toml_edit::value(toml_edit::Array::new());
+            doc.to_string()
+        } else {
+            // Empty placeholder tables have no fields to render. Fill in the
+            // edited fields before re-parsing the aligned document.
+            let values = to_toml(&Value::Array(named.clone())).expect("named rows are TOML");
+            merge_item(item, &values, 2);
+            doc.to_string()
+        };
+    }
+    text
 }
 
 /// Where the chosen folder is remembered, in the app's own config folder.

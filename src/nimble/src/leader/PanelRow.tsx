@@ -9,6 +9,7 @@ const LEGACY_INSPECTOR_DEFAULT = 460;
 const LEGACY_INSPECTOR_MAX = 800;
 
 const panels = {
+  workspaces: { initial: 300, min: 240, max: 560, direction: 1, row: "ws-panel-row", fold: "Workspaces" },
   leaders: { initial: 300 as number | null, min: 190, max: 560 as number | null, direction: 1, row: "lc-top", fold: null },
   inspector: { initial: null as number | null, min: 280, max: null as number | null, direction: -1, row: "lc-bottom", fold: "Details" },
 };
@@ -35,15 +36,17 @@ function readStoredWidth(panel: PanelName, storageKey: string, customKey: string
  * column that folds to a thin rail, and remembers intentional widths and the
  * fold state on this computer.
  */
-export default function PanelRow({ panel, first, second }: {
+export default function PanelRow({ panel, first, second, compact = false }: {
   panel: PanelName;
-  first: ReactNode;
+  first: ReactNode | ((fold: ReactNode) => ReactNode);
   second: ReactNode;
+  compact?: boolean;
 }) {
   const { initial, min, max, direction, row, fold } = panels[panel];
-  const storageKey = `nimble.leaderCuts.${panel}Width`;
+  const prefix = panel === "workspaces" ? "nimble.workspaces.list" : `nimble.leaderCuts.${panel}`;
+  const storageKey = `${prefix}Width`;
   const customKey = `nimble.leaderCuts.${panel}WidthCustom`;
-  const foldKey = `nimble.leaderCuts.${panel}Folded`;
+  const foldKey = `${prefix}Folded`;
   const [preferred, setPreferred] = useState<number | null>(() => readStoredWidth(panel, storageKey, customKey));
   const [folded, setFolded] = useState(() => !!fold && remembered(foldKey) === "true");
   // Folding swaps the Hide button for the rail and back, so focus follows the
@@ -97,14 +100,24 @@ export default function PanelRow({ panel, first, second }: {
     }
   };
 
-  if (fold && folded) {
+  const firstFolds = panel === "workspaces";
+  const foldControl = fold && !compact && (
+    <button ref={foldButton} type="button" className="icon-btn lc-fold" aria-expanded={true} aria-label={`Hide ${fold.toLowerCase()}`} title={`Hide ${fold.toLowerCase()}`} onClick={() => toggle(true)}>
+      <Icon name={firstFolds ? "back" : "chev"} />
+    </button>
+  );
+  const firstPanel = typeof first === "function" ? first(foldControl) : first;
+  if (fold && folded && !compact) {
+    const foldedRail = (
+      <button ref={rail} type="button" className="lc-rail" aria-expanded={false} aria-label={`Show ${fold.toLowerCase()}`} title={`Show ${fold.toLowerCase()}`} onClick={() => toggle(false)}>
+        <Icon name={firstFolds ? "chev" : "back"} />
+        <span>{fold}</span>
+      </button>
+    );
     return (
       <div className={`${row} folded`} ref={container}>
-        {first}
-        <button ref={rail} type="button" className="lc-rail" aria-expanded={false} aria-label={`Show ${fold.toLowerCase()}`} title={`Show ${fold.toLowerCase()}`} onClick={() => toggle(false)}>
-          <Icon name="back" />
-          <span>{fold}</span>
-        </button>
+        {firstFolds ? foldedRail : firstPanel}
+        {firstFolds ? second : foldedRail}
       </div>
     );
   }
@@ -115,8 +128,8 @@ export default function PanelRow({ panel, first, second }: {
 
   return (
     <div className={row} ref={container} style={{ "--panel-width": panelWidth } as CSSProperties}>
-      {first}
-      <div role="separator" aria-label={`Resize ${panel}`} aria-orientation="vertical"
+      {firstPanel}
+      {!compact && <div role="separator" aria-label={`Resize ${panel}`} aria-orientation="vertical"
         aria-valuemin={min} aria-valuemax={limit} aria-valuenow={width} aria-valuetext={`${width} pixels`}
         tabIndex={0} className="lc-resizer" title="Drag to resize · double-click to reset"
         onPointerDown={(event) => {
@@ -147,14 +160,12 @@ export default function PanelRow({ panel, first, second }: {
           event.preventDefault();
           event.stopPropagation();
         }}
-      />
-      {fold ? (
+      />}
+      {fold && !firstFolds ? (
         <div className="lc-col">
           <div className="lc-col-head">
             <span>{fold}</span>
-            <button ref={foldButton} type="button" className="icon-btn lc-fold" aria-expanded={true} aria-label={`Hide ${fold.toLowerCase()}`} title={`Hide ${fold.toLowerCase()}`} onClick={() => toggle(true)}>
-              <Icon name="chev" />
-            </button>
+            {foldControl}
           </div>
           {second}
         </div>

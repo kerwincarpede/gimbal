@@ -814,6 +814,12 @@ pub fn check_namespace(value: &serde_json::Value) -> Result<(), String> {
     profiles::check_namespace(value)
 }
 
+/// The display inspection shared by Bench pickers and the Workspace editor.
+#[cfg(not(unix))]
+pub(crate) fn inspect_displays(app: &AppHandle) -> Value {
+    json!(layout::inspect(app))
+}
+
 #[cfg(unix)]
 pub(crate) fn manager_observation(app: &AppHandle) -> crate::manager::Observation {
     let info = layout::inspect(app);

@@ -6,6 +6,7 @@ import type { Theme } from "../app/theme";
 import type { InstallProgress, UpdateChannel, UpdateInfo } from "../app/updates";
 import type { HighlightRequest, HighlightResults } from "../focus/api";
 import type { LeaderRequest, LeaderResults } from "../leader/api";
+import type { LiveWorkspaceRequest, LiveWorkspaceResults } from "../live-workspaces/api";
 import type { RuntimeRequest, RuntimeResults } from "../runtime/api";
 import type { WorkspaceRequest, WorkspaceResults } from "../workspace/api";
 
@@ -30,6 +31,7 @@ type Commands = {
   set_update_channel: (args: { channel: UpdateChannel }) => null;
   /** `relaunch()` from @tauri-apps/plugin-process. */
   "plugin:process|restart": () => null;
+  live_workspace_request: RequestCommand<LiveWorkspaceRequest, LiveWorkspaceResults>;
   runtime_request: RequestCommand<RuntimeRequest, RuntimeResults>;
   leader_request: RequestCommand<LeaderRequest, LeaderResults>;
   workspace_request: RequestCommand<WorkspaceRequest, WorkspaceResults>;
