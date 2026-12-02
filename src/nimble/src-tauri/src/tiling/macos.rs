@@ -636,6 +636,13 @@ fn display_topology(allow_mirrors: bool) -> Result<Topology, String> {
 }
 
 impl Desktop for AxDesktop {
+    fn capture_elements(&self) -> Vec<(WindowId, CFType)> {
+        self.known
+            .iter()
+            .map(|known| (known.id, known.element.clone()))
+            .collect()
+    }
+
     fn identify(&mut self, pid: i32, element: CFType) -> Result<WindowId, String> {
         Ok(AxDesktop::identify(self, pid, element))
     }

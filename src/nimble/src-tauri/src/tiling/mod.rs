@@ -591,6 +591,11 @@ pub trait Desktop: Send {
     ) -> Result<WindowId, String> {
         Err("Window identity is unavailable.".into())
     }
+    /// Retained AX identities for read-only bench capture. Never registers a window.
+    #[cfg(target_os = "macos")]
+    fn capture_elements(&self) -> Vec<(WindowId, core_foundation::base::CFType)> {
+        Vec::new()
+    }
     /// The eligible windows now, or why they cannot be read.
     fn windows(&mut self) -> Result<Vec<Observed>, String>;
     fn focused(&self) -> Result<WindowId, String> {
@@ -789,6 +794,49 @@ impl Tiler {
                     })
             })
             .cloned()
+            .collect()
+    }
+
+    /// Live desk tree order, including desks not currently shown. Floating,
+    /// stale and unobserved windows have no capturable tree position.
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn capture_order(&self) -> Vec<(WindowId, String, usize)> {
+        let stale = self.desktop.stale();
+        self.engine
+            .trees
+            .iter()
+            .filter(|(desk, _)| self.engine.desks.is_desk(desk))
+            .flat_map(|(desk, tree)| {
+                tree.windows()
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, id)| {
+                        self.engine.desks.members.get(id) == Some(desk)
+                            && self.observed.iter().any(|window| window.id == *id)
+                            && !stale.contains(id)
+                    })
+                    .map(|(order, id)| (id, desk.clone(), order))
+            })
+            .collect()
+    }
+
+    /// Every retained Accessibility element the manager knows, by window.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn capture_elements(&self) -> Vec<(WindowId, core_foundation::base::CFType)> {
+        self.desktop.capture_elements()
+    }
+
+    /// Retained Accessibility elements and their live tree positions.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn capture_windows(&self) -> Vec<(core_foundation::base::CFType, String, usize)> {
+        let order = self.capture_order();
+        self.desktop
+            .capture_elements()
+            .into_iter()
+            .filter_map(|(id, element)| {
+                let (_, desk, index) = order.iter().find(|(candidate, _, _)| *candidate == id)?;
+                Some((element, desk.clone(), *index))
+            })
             .collect()
     }
 
@@ -1829,6 +1877,45 @@ mod tests {
             displays: owned(displays),
             selected: owned(selected),
         }
+    }
+
+    #[test]
+    fn capture_reads_both_desk_trees_without_placing_or_registering_windows() {
+        struct CaptureDesktop;
+        impl Desktop for CaptureDesktop {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                panic!("capture must not enumerate")
+            }
+            fn apply(&mut self, _: &[Move]) {
+                panic!("capture must not place")
+            }
+            fn stale(&self) -> BTreeSet<WindowId> {
+                BTreeSet::from([2])
+            }
+        }
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let windows = vec![
+            window(1, "Editor", rect(10, 10, 100, 100)),
+            window(2, "Editor", rect(20, 20, 100, 100)),
+            window(3, "Mail", rect(30, 30, 100, 100)),
+        ];
+        let mut tiler = Tiler::new(Box::new(CaptureDesktop));
+        tiler.engine.desks = desks(
+            &[(1, "1"), (2, "1"), (3, "2")],
+            &[("1", "A"), ("2", "A")],
+            &[("A", "1")],
+        );
+        tiler.engine.step(&screens, &windows, &no_gaps());
+        tiler.observed = windows;
+        assert_eq!(
+            tiler.capture_order(),
+            [(1, "1".into(), 0), (3, "2".into(), 0)]
+        );
+        // A newly floating or reassigned window is not inferred from its frame.
+        tiler.engine.desks.members.remove(&1);
+        assert_eq!(tiler.capture_order(), [(3, "2".into(), 0)]);
+        tiler.observed.clear();
+        assert!(tiler.capture_order().is_empty());
     }
 
     #[test]

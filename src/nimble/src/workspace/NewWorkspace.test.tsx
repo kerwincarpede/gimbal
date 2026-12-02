@@ -188,7 +188,11 @@ describe("NewWorkspace", () => {
     expect(calls.map((call) => call.payload)).toContainEqual({ request: { kind: "openWindows" } });
     const boxes = within(list).getAllByRole("checkbox");
     expect(boxes).toHaveLength(3);
-    for (const box of boxes) expect(box).toHaveAttribute("aria-checked", "true");
+    for (const box of boxes) {
+      expect(box).toHaveAttribute("aria-checked", "false");
+      fireEvent.click(box);
+    }
+    expect(screen.getByLabelText("Capture workspace and order")).not.toBeChecked();
     expect(boxes[0]).toHaveTextContent("Homepage · Built-in");
     // A window on a display that is not connected shows no display name.
     expect(boxes[2]).not.toHaveTextContent("·");
@@ -225,10 +229,23 @@ describe("NewWorkspace", () => {
     const made = onCreate.mock.lastCall?.[0];
     expect(made?.name).toBe("Design");
     expect(made?.items.map((item) => item.label)).toEqual(["Figma"]);
-    expect(made?.layouts?.[0].placements).toEqual([expect.objectContaining({ title: "", displayId: "d1", rect: { x: 50, y: 0, width: 50, height: 100 } })]);
+    expect(made?.layouts?.[0].placements).toEqual([expect.objectContaining({ title: "Icons", displayId: "d1", rect: { x: 50, y: 0, width: 50, height: 100 } })]);
 
     // Back from capture goes to the start screen.
     await act(async () => {});
+  });
+
+  it("captures workspace and order only for ticked rows when opted in", async () => {
+    backend(() => ({ ...windowsOpen, windows: windowsOpen.windows.map((window, index) => ({ ...window, assignment: { state: "managed", desk: "Code", order: 2 - index } })) }));
+    const { onCreate } = show("capture");
+    const rows = within(await screen.findByRole("list", { name: "Open now" })).getAllByRole("checkbox");
+    fireEvent.click(rows[0]);
+    fireEvent.click(rows[1]);
+    fireEvent.click(screen.getByLabelText("Capture workspace and order"));
+    fireEvent.click(screen.getByRole("button", { name: "Continue with 1 thing" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Coding" } });
+    fireEvent.click(create());
+    expect(onCreate.mock.lastCall?.[0].layouts?.[0].placements.map((p) => [p.title, p.desk])).toEqual([["Icons", "Code"], ["Homepage", "Code"]]);
   });
 
   it("goes from the capture screen back to the start screen", async () => {

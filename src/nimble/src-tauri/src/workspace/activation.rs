@@ -1,6 +1,7 @@
 //! Serialises bench runs and layout restores, reporting only what was observed.
 
 use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -16,7 +17,8 @@ use super::{
     apps,
     layout::{
         Display, LayoutOutcome, Placement, PlacementResult, WAYLAND_GUIDANCE, WindowAccess,
-        inspect_existing_on, restore_on_with_focus, select, summarize_placements,
+        ambiguous_placements, inspect_existing_on, restore_on_with_focus, select,
+        summarize_placements,
     },
     profiles::Profile,
 };
@@ -747,6 +749,7 @@ pub(super) enum LayoutPlan<'a, D> {
         desktop: D,
         displays: Vec<Display>,
         placements: &'a [Placement],
+        ambiguous: HashSet<String>,
         exact_topology: bool,
     },
 }
@@ -782,12 +785,14 @@ pub(super) fn plan_layout<'a, D>(
             desktop,
             displays,
             placements: &saved.placements,
+            ambiguous: ambiguous_placements(profile, saved),
             exact_topology,
         },
         Ok(None) if profile.landing_desk.is_some() => LayoutPlan::Selected {
             desktop,
             displays,
             placements: &[],
+            ambiguous: Default::default(),
             exact_topology: true,
         },
         Ok(None) => LayoutPlan::None,
@@ -847,6 +852,32 @@ pub(super) fn restore_items<D>(
         .collect()
 }
 
+fn with_unambiguous<H>(
+    placements: &[&Placement],
+    ambiguous: &HashSet<String>,
+    run: impl FnOnce(&[&Placement]) -> (Vec<PlacementResult>, Option<H>),
+) -> (Vec<PlacementResult>, Option<H>) {
+    let safe: Vec<_> = placements
+        .iter()
+        .copied()
+        .filter(|placement| !ambiguous.contains(&placement.id))
+        .collect();
+    let (results, focus) = if safe.is_empty() {
+        (Vec::new(), None)
+    } else {
+        run(&safe)
+    };
+    let mut results = results.into_iter();
+    let all = placements.iter().map(|placement| {
+        if ambiguous.contains(&placement.id) {
+            PlacementResult::skipped("Several placements could match this window. Give each placement a unique, exact title.")
+        } else {
+            results.next().expect("each safe placement reports a result")
+        }
+    }).collect();
+    (all, focus)
+}
+
 pub(super) fn restore_item_placements<D: WindowAccess>(
     plan: &LayoutPlan<'_, D>,
     item: &Action,
@@ -859,6 +890,7 @@ pub(super) fn restore_item_placements<D: WindowAccess>(
         desktop,
         displays,
         placements,
+        ambiguous,
         ..
     } = plan
     else {
@@ -873,10 +905,16 @@ pub(super) fn restore_item_placements<D: WindowAccess>(
     }
     match (item.targets.for_platform(platform), item_result) {
         (Target::App { app }, ItemResult::Reused) => {
-            restore_on_with_focus(desktop, displays, app, &matching, false, check).0
+            with_unambiguous(&matching, ambiguous, |safe| {
+                restore_on_with_focus(desktop, displays, app, safe, false, check)
+            })
+            .0
         }
         (Target::App { app }, ItemResult::HandedOff | ItemResult::AlreadyRequested) => {
-            restore_on_with_focus(desktop, displays, app, &matching, waiting, check).0
+            with_unambiguous(&matching, ambiguous, |safe| {
+                restore_on_with_focus(desktop, displays, app, safe, waiting, check)
+            })
+            .0
         }
         _ => matching
             .iter()
@@ -901,6 +939,7 @@ pub(super) fn switch_item_placements<D: WindowAccess>(
         desktop,
         displays,
         placements,
+        ambiguous,
         ..
     } = plan
     else {
@@ -926,12 +965,15 @@ pub(super) fn switch_item_placements<D: WindowAccess>(
     }
     match item_result {
         ItemResult::Reused => {
-            let (results, focus) = inspect_existing_on(desktop, app, &matching, check);
+            let (results, focus) = with_unambiguous(&matching, ambiguous, |safe| {
+                inspect_existing_on(desktop, app, safe, check)
+            });
             (results, focus.map(|h| (app.clone(), h)))
         }
         ItemResult::HandedOff | ItemResult::AlreadyRequested => {
-            let (results, focus) =
-                restore_on_with_focus(desktop, displays, app, &matching, waiting, check);
+            let (results, focus) = with_unambiguous(&matching, ambiguous, |safe| {
+                restore_on_with_focus(desktop, displays, app, safe, waiting, check)
+            });
             (results, focus.map(|h| (app.clone(), h)))
         }
         _ => (
@@ -1097,6 +1139,47 @@ mod tests {
     use super::*;
     use crate::runtime::action::{CommandMode, CommandSpec, PlatformTargets};
     use crate::workspace::layout::{Rect, RelativeRect, SavedLayout, Window};
+
+    #[test]
+    fn overlapping_saved_selectors_never_reach_window_operations() {
+        let placement = |id: &str| Placement {
+            id: id.into(),
+            item_id: "editor".into(),
+            title: "".into(),
+            display_id: "A".into(),
+            rect: RelativeRect {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100,
+            },
+            desk: Some("Code".into()),
+        };
+        let a = placement("a");
+        let b = placement("b");
+        let c = placement("c");
+        let ambiguous = HashSet::from(["a".into(), "c".into()]);
+        let (results, focus) = with_unambiguous(&[&a, &b, &c], &ambiguous, |safe| {
+            assert_eq!(
+                safe.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+                ["b"]
+            );
+            (
+                vec![PlacementResult::Restored {
+                    message: "safe".into(),
+                }],
+                Some(2),
+            )
+        });
+        assert!(matches!(&results[0], PlacementResult::Skipped { .. }));
+        assert!(matches!(&results[1], PlacementResult::Restored { .. }));
+        assert!(matches!(&results[2], PlacementResult::Skipped { .. }));
+        assert_eq!(focus, Some(2));
+        let (_, focus): (_, Option<u32>) = with_unambiguous(&[&a, &c], &ambiguous, |_| {
+            panic!("ambiguous windows must not be read or moved")
+        });
+        assert_eq!(focus, None);
+    }
 
     #[derive(Default)]
     struct FakeLauncher(Cell<usize>);
@@ -1693,6 +1776,7 @@ mod tests {
             },
             displays: Vec::new(),
             placements: &[],
+            ambiguous: Default::default(),
             exact_topology: true,
         };
         assert_eq!(
@@ -1911,6 +1995,7 @@ mod tests {
                 app_kit: None,
             }],
             placements: &placements,
+            ambiguous: Default::default(),
             exact_topology: true,
         };
         let editor = action("Editor", app("org.example.Editor"));
@@ -2162,6 +2247,7 @@ mod tests {
             desktop,
             displays,
             placements: &placements,
+            ambiguous: Default::default(),
             exact_topology: true,
         };
         let editor = action("Editor", app("org.example.Editor"));

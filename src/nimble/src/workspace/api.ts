@@ -74,11 +74,15 @@ export interface InstalledApp {
   app: AppId;
 }
 
+/** Mirrors `CapturedAssignment` in src-tauri/src/workspace/layout/mod.rs. */
+export type CapturedAssignment = { state: "managed"; desk: string; order: number } | { state: "skipped"; reason: string };
+
 /** Mirrors `OpenWindow` in src-tauri/src/workspace/layout/mod.rs. */
 export interface OpenWindow {
   id: string;
   app: AppId;
   appName: string;
+  assignment?: CapturedAssignment;
   title: string;
   displayId: string;
   rect: RelativeRect;
@@ -165,6 +169,7 @@ export type WorkspaceRequest =
   | { kind: "status" }
   | { kind: "load" }
   | { kind: "displays" }
+  | { kind: "deskNames" }
   | { kind: "activate"; profileId: string; folder: string; basedOn: string }
   | { kind: "switch"; profileId: string; folder: string; basedOn: string }
   | { kind: "restore"; profileId: string; folder: string; basedOn: string }
@@ -181,6 +186,7 @@ export interface WorkspaceResults {
   status: { profiles: boolean };
   load: WorkspaceSnapshot;
   displays: Displays;
+  deskNames: string[];
   activate: Activation;
   switch: Activation;
   restore: Activation;

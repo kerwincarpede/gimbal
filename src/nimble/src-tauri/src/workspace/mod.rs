@@ -74,6 +74,8 @@ pub enum WorkspaceRequest {
     Load,
     /// Reads connected displays and native placement capability for this session.
     Displays,
+    /// Lists the configured workspace names on any platform.
+    DeskNames,
     /// Starts the selected saved profile, if the page still shows the current configuration.
     Activate {
         profile_id: String,
@@ -129,6 +131,17 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
             let handle = app.clone();
             let displays = blocking(move || Ok(layout::inspect(&handle))).await?;
             Ok(json!(displays))
+        }
+        WorkspaceRequest::DeskNames => {
+            let names = blocking(move || {
+                let store = app.state::<RuntimeState>().store();
+                let value = store
+                    .peek_namespace("desks")
+                    .map_err(|error| error.to_string())?;
+                crate::manager::desk_names(value.as_ref())
+            })
+            .await?;
+            Ok(json!(names))
         }
         WorkspaceRequest::Activate {
             profile_id,
@@ -479,11 +492,13 @@ fn wrap_bench_plan<D>(plan: LayoutPlan<'_, D>, routing: bool) -> LayoutPlan<'_, 
             desktop,
             displays,
             placements,
+            ambiguous,
             exact_topology,
         } => LayoutPlan::Selected {
             desktop: BenchDesktop { desktop, routing },
             displays,
             placements,
+            ambiguous,
             exact_topology,
         },
         LayoutPlan::None => LayoutPlan::None,
@@ -1033,6 +1048,7 @@ mod tests {
             desktop,
             displays: Vec::new(),
             placements: &[],
+            ambiguous: Default::default(),
             exact_topology: true,
         };
         let target = (app_id, 42);

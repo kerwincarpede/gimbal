@@ -8,6 +8,7 @@ import { useLeaders } from "../leader/useLeaders";
 import { workspacePaths } from "../leader/triggers";
 import type { Activation, Displays, Profile } from "./api";
 import { Adder, AddMenu } from "./AddItem";
+import { WorkspacePicker } from "./Destinations";
 import type { Health } from "./health";
 import Items from "./Items";
 import Plate from "./Plate";
@@ -20,6 +21,7 @@ interface Props {
   profile: Profile;
   profiles: Profile[];
   displays: Displays | null;
+  deskNames?: string[] | null;
   save: SaveState;
   health: (item: Profile["items"][number]) => Health;
   activation: Activation | null;
@@ -214,7 +216,11 @@ export default function Inspector(props: Props) {
           }}
         />
       </section>
-      <WindowsSection profile={profile} displays={displays} onAdjust={props.onAdjust} />
+      <div className="wi-sec">
+        <WorkspacePicker label="Landing workspace" empty="No landing workspace" names={props.deskNames ?? null} value={profile.landingDesk}
+          onChange={(landingDesk) => props.onChange({ ...profile, landingDesk })} />
+      </div>
+      <WindowsSection profile={profile} displays={displays} deskNames={props.deskNames} onChange={props.onChange} onAdjust={props.onAdjust} />
       <LeaderCutsSection profile={profile} onShowLeader={props.onShowLeader} />
       <Activity profileId={profile.id} version={props.activityVersion} />
     </div>

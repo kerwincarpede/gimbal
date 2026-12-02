@@ -91,6 +91,28 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn lists_workspace_names_on_every_platform() {
+        assert_eq!(
+            super::super::desk_names(Some(
+                &json!({"named": [{"name": "Mail"}, {"name": "Code"}]})
+            ))
+            .unwrap(),
+            ["Mail", "Code"]
+        );
+        assert_eq!(
+            super::super::desk_names(None).unwrap(),
+            ["1", "2", "3", "4", "5", "6", "7"]
+        );
+        assert!(super::super::desk_names(Some(&json!({"named": []}))).is_err());
+        assert!(
+            super::super::desk_names(Some(
+                &json!({"named": [{"name": "Code"}, {"name": "Code"}]})
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
     fn this_computer_s_displays_win_for_the_desks_it_names() {
         let config = Config::parse(Some(&json!({"named": [
             {"name": "Code", "display": "HISENSE"},

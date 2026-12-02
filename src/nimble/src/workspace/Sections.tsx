@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import Dialog from "../app/Dialog";
+import CaptureWindows from "./CaptureWindows";
 import { Segmented } from "../app/controls";
 import { Icon } from "../app/icons";
 import { keyLabel } from "../app/keys";
@@ -14,9 +16,10 @@ import type { LeaderFocus } from "../leader/LeaderPage";
 import { RESERVED_ITEM_KEYS } from "../leader/keymap";
 import { keyText } from "../leader/menuKeys";
 import { activityText, when } from "./activity";
-import { workspace, type ActivityEntry, type Displays, type Profile } from "./api";
+import { workspace, type ActivityEntry, type Displays, type OpenWindows, type Profile } from "./api";
+import { PlacementDestination } from "./Destinations";
 import { Canvas } from "./Arrange";
-import { layoutTopologyLabel, placeFromWindows, sameTopology } from "./layouts";
+import { ambiguousPlacements, layoutTopologyLabel, mergeCapturedWindows, sameAppIdentity, sameTopology } from "./layouts";
 import { canRearrange, plural, targetSummary } from "./profile";
 
 /** The last few launches and rearranges, kept on this computer only. */
@@ -57,15 +60,20 @@ export function Activity({ profileId, version }: { profileId: string; version: n
 interface WindowsProps {
   profile: Profile;
   displays: Displays | null;
+  deskNames?: string[] | null;
+  onChange?: (profile: Profile) => void;
   onAdjust: () => void;
 }
 
 /** Thumbnails of each display setup, with Update from what's open and Adjust. */
-export function WindowsSection({ profile, displays, onAdjust }: WindowsProps) {
+export function WindowsSection({ profile, displays, deskNames = null, onChange, onAdjust }: WindowsProps) {
   const { platform, wayland } = useHost();
   const { change } = useWorkspaces();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const [capture, setCapture] = useState<OpenWindows | null>(null);
+  const [selectedWindows, setSelectedWindows] = useState<Set<string>>(new Set());
+  const [assignments, setAssignments] = useState(false);
   const mine = (profile.layouts ?? []).filter((layout) => layout.platform === platform);
   const connected = displays?.displays.map((display) => display.id) ?? [];
   const [chosen, setChosen] = useState<number | null>(null);
@@ -101,19 +109,26 @@ export function WindowsSection({ profile, displays, onAdjust }: WindowsProps) {
           toast(open.reason ?? "Nimble can't see the open windows here.", "warn");
           return;
         }
-        const { placed } = placeFromWindows(profile, platform, open.displays, open.windows);
-        if (!placed) {
-          toast(`None of ${profile.name}'s apps has a window open.`, "warn");
-          return;
-        }
-        // Apply to the workspace as it is now: edits made while windows were read stay.
-        change((list) => list.map((p) => (p.id === profile.id ? { ...p, layouts: placeFromWindows(p, platform, open.displays, open.windows).layouts } : p)));
-        setChosen(null);
-        toast(`Saved where ${plural(placed, "window")} ${placed === 1 ? "is" : "are"} now`);
+        setSelectedWindows(new Set(open.windows.filter((window) => profile.items.some((item) => {
+          const target = item.targets[platform];
+          return target.type === "app" && sameAppIdentity(target.app, window.app);
+        })).map((window) => window.id)));
+        setAssignments(false);
+        setCapture(open);
       })
       .catch((reason: unknown) => toast(String(reason), "warn"))
       .finally(() => setBusy(false));
   };
+
+  const captureDialog = capture && <Dialog title="Update from what's open" onClose={() => setCapture(null)} footer={
+      <><button type="button" className="btn ghost" onClick={() => setCapture(null)}>Cancel</button>
+        <button type="button" className="btn" disabled={!selectedWindows.size} onClick={() => {
+          change((list) => list.map((p) => p.id === profile.id ? mergeCapturedWindows(p, capture, selectedWindows, platform, assignments) : p));
+          setCapture(null);
+          setChosen(null);
+          toast(`Saved ${plural(selectedWindows.size, "chosen window")}`);
+        }}>Save chosen windows</button></>
+    }><div className="dlg-body"><CaptureWindows open={capture} chosen={selectedWindows} onChoose={setSelectedWindows} assignments={assignments} onAssignments={setAssignments} /></div></Dialog>;
 
   if (!setup) {
     return (
@@ -128,6 +143,7 @@ export function WindowsSection({ profile, displays, onAdjust }: WindowsProps) {
           <button type="button" className="btn sm" disabled={busy || !profile.items.length} onClick={update}><Icon name="capture" />Capture from what's open</button>
           <button type="button" className="btn sm ghost" onClick={onAdjust}>Arrange by hand…</button>
         </div>
+        {captureDialog}
       </section>
     );
   }
@@ -148,7 +164,23 @@ export function WindowsSection({ profile, displays, onAdjust }: WindowsProps) {
           ))}
         </div>
       </div>
+      <p className="sub">With macOS management, workspace targets use tiling membership, not exact rectangles. The display and rectangle are the fallback when routing is unavailable.</p>
+      {ambiguousPlacements(profile, setup).size > 0 && <p className="msg bad">Some same-app windows need distinct, non-empty titles. Their placements are saved but skipped when running this bench.</p>}
       <Canvas profile={profile} layout={setup} live={displays} platform={platform} mini />
+      {onChange && setup.placements.map((placement) => {
+        const item = profile.items.find(({ id }) => id === placement.itemId);
+        if (!item) return null;
+        const label = placement.title ? `${item.label} · ${placement.title}` : item.label;
+        return (
+          <div className="field" key={placement.id}>
+            <span className="label">{label}</span>
+            <PlacementDestination placement={placement} label={label} layout={setup} displays={displays} names={deskNames} onChange={(patch) => {
+              const next = { ...setup, placements: setup.placements.map((row) => row === placement ? { ...row, ...patch } : row) };
+              onChange({ ...profile, layouts: profile.layouts?.map((layout) => layout === setup ? next : layout) });
+            }} />
+          </div>
+        );
+      })}
       <div className="win-acts">
         <button type="button" className="btn sm" disabled={busy} onClick={update}>
           {busy ? <span className="spin" /> : <Icon name="update" />}
@@ -157,6 +189,7 @@ export function WindowsSection({ profile, displays, onAdjust }: WindowsProps) {
         <button type="button" className="btn sm ghost" onClick={onAdjust}>Adjust…</button>
         <span className="faint">{plural(setup.placements.length, "window")} placed on {name}</span>
       </div>
+      {captureDialog}
     </section>
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import Dialog from "../app/Dialog";
 import { Icon } from "../app/icons";
 import { fileManager, useHost } from "../app/platform";
-import { AppTile } from "../runtime/TargetFields";
+import CaptureWindows from "./CaptureWindows";
 import { workspace, type Displays, type OpenWindows, type Profile } from "./api";
 import { Adder } from "./AddItem";
 import Arrange, { Canvas } from "./Arrange";
@@ -17,6 +17,7 @@ export type Start = "start" | "capture" | "blank";
 interface Props {
   profiles: Profile[];
   displays: Displays | null;
+  deskNames?: string[] | null;
   /** Where to begin: the start screen, or straight into one way of starting. */
   start?: Start;
   onCreate: (profile: Profile) => void;
@@ -31,7 +32,7 @@ function nextColour(profiles: Profile[]): number {
 }
 
 /** New workspace: start blank or from what's open now, then Name, What opens and Arrange windows. */
-export default function NewWorkspace({ profiles, displays, start = "start", onCreate, onClose }: Props) {
+export default function NewWorkspace({ profiles, displays, deskNames, start = "start", onCreate, onClose }: Props) {
   const { platform } = useHost();
   const ids = useId();
   const [phase, setPhase] = useState<"start" | "capture" | "steps">(start === "blank" ? "steps" : start);
@@ -40,23 +41,23 @@ export default function NewWorkspace({ profiles, displays, start = "start", onCr
   const [adding, setAdding] = useState<AddKind | null>(null);
   const [open, setOpen] = useState<OpenWindows | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [assignments, setAssignments] = useState(false);
   const [profile, setProfile] = useState<Profile>(() => ({ id: crypto.randomUUID(), name: "", items: [], layouts: [], waylandCommand: null, color: nextColour(profiles), glyph: "ring" }));
   const checks = useHealthChecks(profile.items, platform);
 
   useEffect(() => {
-    if (phase !== "start" && phase !== "capture") return;
+    if ((phase !== "start" && phase !== "capture") || open !== null) return;
     let current = true;
     workspace({ kind: "openWindows" })
       .then((next) => {
         if (!current) return;
         setOpen(next);
-        setChosen((before) => (before.size ? before : new Set(next.windows.map((window) => window.id))));
       })
       .catch((reason: unknown) => current && setOpen({ available: false, reason: String(reason), displays: [], windows: [] }));
     return () => {
       current = false;
     };
-  }, [phase]);
+  }, [phase, open]);
 
   const name = profile.name.trim();
   const nameProblem = !name ? "Name this bench to create it." : duplicateName(profiles, name) ? `Another bench is already called “${name}”.` : null;
@@ -116,7 +117,7 @@ export default function NewWorkspace({ profiles, displays, start = "start", onCr
 
   if (phase === "capture") {
     const shown = open?.windows ?? [];
-    const preview = open?.available && open.displays.length ? captureItems(open, chosen, platform) : null;
+    const preview = open?.available && open.displays.length ? captureItems(open, chosen, platform, assignments) : null;
     const apps = new Set(shown.filter((window) => chosen.has(window.id)).map((window) => JSON.stringify(window.app))).size;
     return (
       <Dialog title="Keep what you have open" eyebrow="From what's open now" onClose={onClose} footer={
@@ -125,7 +126,7 @@ export default function NewWorkspace({ profiles, displays, start = "start", onCr
           <button type="button" className="btn" onClick={back}><Icon name="back" />Back</button>
           <button type="button" className="btn signal" disabled={!apps} onClick={() => {
             if (!open) return;
-            const captured = captureItems(open, chosen, platform);
+            const captured = captureItems(open, chosen, platform, assignments);
             setProfile({ ...profile, items: captured.items, layouts: captured.layouts });
             setPhase("steps");
             setStep(0);
@@ -149,29 +150,7 @@ export default function NewWorkspace({ profiles, displays, start = "start", onCr
             <>
               <p className="sub" style={{ margin: 0 }}>Tick what this bench should open. Nimble saves where each window is, for the displays you have now.</p>
               <div className="cap-grid">
-                <ul className="cap-list" aria-label="Open now">
-                  {!shown.length && <li className="faint">No windows are open.</li>}
-                  {shown.map((window) => {
-                    const on = chosen.has(window.id);
-                    const display = open.displays.find(({ id }) => id === window.displayId)?.name;
-                    return (
-                      <li key={window.id}>
-                        <button type="button" className="cap-row" role="checkbox" aria-checked={on} onClick={() => setChosen((before) => {
-                          const next = new Set(before);
-                          if (!next.delete(window.id)) next.add(window.id);
-                          return next;
-                        })}>
-                          <span className="cbx"><Icon name="check" /></span>
-                          <AppTile name={window.appName} size={26} />
-                          <span style={{ minWidth: 0 }}>
-                            <b>{window.appName}</b>
-                            <small>{[window.title, display].filter(Boolean).join(" · ")}</small>
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
+                <div><CaptureWindows open={open} chosen={chosen} onChoose={setChosen} assignments={assignments} onAssignments={setAssignments} /></div>
                 {preview && preview.layouts[0] && (
                   <Canvas profile={{ ...profile, items: preview.items }} layout={preview.layouts[0]} live={{ platform, displays: open.displays, wayland: false, unavailable: null }} platform={platform} mini />
                 )}
@@ -294,7 +273,7 @@ export default function NewWorkspace({ profiles, displays, start = "start", onCr
             />
           </>
         )}
-        {step === 2 && <Arrange profile={profile} displays={displays} onChange={setProfile} />}
+        {step === 2 && <Arrange profile={profile} displays={displays} deskNames={deskNames} onChange={setProfile} />}
       </div>
     </Dialog>
   );

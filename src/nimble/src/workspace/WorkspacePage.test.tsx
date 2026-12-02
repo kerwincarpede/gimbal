@@ -102,6 +102,8 @@ function backend(options: Options = {}) {
           revision += 1;
           config = request.config;
           return snapshot();
+        case "deskNames":
+          return ["Code", "Mail"];
         case "displays":
           return { platform: "macos", displays: [builtIn], wayland: false, unavailable: null };
         case "openWindows":
@@ -234,7 +236,7 @@ describe("WorkspacePage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "From what's open now" }));
     expect(screen.getByRole("dialog", { name: "Keep what you have open" })).toBeInTheDocument();
-    expect(await screen.findByRole("checkbox", { name: /Figma/ })).toBeChecked();
+    expect(await screen.findByRole("checkbox", { name: /Figma/ })).not.toBeChecked();
   });
 
   it("creates a bench from what's open and selects it", async () => {
@@ -243,7 +245,8 @@ describe("WorkspacePage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "New" }));
     const dialog = screen.getByRole("dialog", { name: "How do you want to start?" });
     fireEvent.click(within(dialog).getByRole("button", { name: /From what's open now/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Continue with 1 thing" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Figma/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue with 1 thing" }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Design" } });
     fireEvent.click(screen.getByRole("button", { name: "Create bench" }));
 
@@ -609,7 +612,9 @@ describe("WorkspacePage", () => {
 
     open = () => openWindows([]);
     fireEvent.click(within(windows).getByRole("button", { name: "Update from what's open" }));
-    expect(await within(toasts()).findByText("None of Client work's apps has a window open.")).toBeInTheDocument();
+    expect(await screen.findByText("No windows are open.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save chosen windows" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     open = () => {
       throw new Error("capture failed");
@@ -622,15 +627,49 @@ describe("WorkspacePage", () => {
       { id: "w2", app: SLACK, appName: "Slack", title: "", displayId: "d1", rect: { x: 60, y: 0, width: 40, height: 100 } },
     ]);
     fireEvent.click(within(windows).getByRole("button", { name: "Update from what's open" }));
-    expect(await within(toasts()).findByText("Saved where 2 windows are now")).toBeInTheDocument();
-    expect(lastSaved(calls)[0].layouts?.[0].placements.map((p) => p.rect.width)).toEqual([60, 40]);
+    expect(await screen.findByRole("checkbox", { name: /Figma/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /Slack/ })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Save chosen windows" }));
+    expect(await within(toasts()).findByText("Saved 2 chosen windows")).toBeInTheDocument();
+    await waitFor(() => expect(lastSaved(calls)[0].layouts?.[0].placements.map((p) => p.rect.width)).toEqual([60, 40]));
 
     fireEvent.click(row("Writing"));
     const empty = screen.getByRole("region", { name: "Windows" });
     expect(within(empty).getByText("No layout yet, so windows open wherever their apps put them.")).toBeInTheDocument();
     open = () => openWindows();
     fireEvent.click(within(empty).getByRole("button", { name: "Capture from what's open" }));
-    expect(await within(toasts()).findByText("None of Writing's apps has a window open.")).toBeInTheDocument();
+    expect(await screen.findByRole("checkbox", { name: /Figma/ })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Save chosen windows" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  });
+
+  it("saves workspace edits, landing and opt-in capture without touching unticked windows", async () => {
+    const untouched = { ...desk.placements[0], id: "p2", itemId: "slack", desk: "Mail" };
+    const calls = backend({ profiles: [{ ...clientWork, landingDesk: "Old", layouts: [{ ...desk, placements: [...desk.placements, untouched] }] }], open: () => openWindows([
+      { ...openWindows().windows[0], assignment: { state: "managed", desk: "Code", order: 0 } },
+      { ...openWindows().windows[0], id: "w2", app: SLACK, appName: "Slack", title: "Chat", assignment: { state: "skipped", reason: "Unmanaged window" } },
+    ]) });
+    renderPage();
+    expect(await screen.findByText("Workspace “Old” is no longer configured.")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Landing workspace"), { target: { value: "Code" } });
+    await waitFor(() => expect(lastSaved(calls)[0].landingDesk).toBe("Code"));
+    fireEvent.change(screen.getByLabelText("Figma workspace"), { target: { value: "Mail" } });
+    await waitFor(() => expect(lastSaved(calls)[0].layouts![0].placements[0].desk).toBe("Mail"));
+    fireEvent.change(screen.getByLabelText("Figma workspace"), { target: { value: "" } });
+    await waitFor(() => expect(lastSaved(calls)[0].layouts![0].placements[0].desk).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Update from what's open" }));
+    const row = await screen.findByRole("checkbox", { name: /Slack/ });
+    expect(row).toBeChecked();
+    fireEvent.click(row);
+    fireEvent.click(screen.getByLabelText("Capture workspace and order"));
+    expect(screen.getByText("Code · position 1")).toBeInTheDocument();
+    expect(screen.getByText("Unmanaged window")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save chosen windows" }));
+    await waitFor(() => expect(lastSaved(calls)[0].layouts![0].placements[0].desk).toBe("Code"));
+    expect(lastSaved(calls)[0].layouts![0].placements[1]).toEqual(untouched);
+    expect(lastSaved(calls)[0].landingDesk).toBe("Code");
+    fireEvent.change(screen.getByLabelText("Landing workspace"), { target: { value: "" } });
+    await waitFor(() => expect(lastSaved(calls)[0].landingDesk).toBeNull());
   });
 
   it("opens the arrange dialog from Adjust…", async () => {
