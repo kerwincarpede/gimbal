@@ -1,0 +1,460 @@
+//! Follows the focused window on macOS through Accessibility notifications.
+//!
+//! One thread keeps an `AXObserver` on the frontmost app and runs its run
+//! loop in short slices. Between slices it checks which app is frontmost and
+//! moves the observer when that changes; every focus, move, resize,
+//! minimise or close notification reads the focused window again and
+//! reports it. A burst of moves or resizes counts as a drag until the window
+//! has been still for [`DRAG_QUIET`].
+
+use std::{
+    cell::RefCell,
+    ffi::c_void,
+    ptr,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use core_foundation::{
+    base::{CFType, CFTypeID, CFTypeRef, TCFType},
+    boolean::CFBoolean,
+    string::{CFString, CFStringRef},
+};
+use core_graphics::geometry::{CGPoint, CGSize};
+use objc2::rc::autoreleasepool;
+use objc2_app_kit::{NSRunningApplication, NSWorkspace};
+use tauri::{AppHandle, Runtime};
+
+use super::{Focused, Rect};
+
+type AxObserverCallback = unsafe extern "C" fn(CFTypeRef, CFTypeRef, CFStringRef, *mut c_void);
+type AxGetWindow = unsafe extern "C" fn(CFTypeRef, *mut u32) -> i32;
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXIsProcessTrusted() -> bool;
+    fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
+    fn AXUIElementSetMessagingTimeout(element: CFTypeRef, seconds: f32) -> i32;
+    fn AXUIElementCopyAttributeValue(
+        element: CFTypeRef,
+        attribute: CFStringRef,
+        value: *mut CFTypeRef,
+    ) -> i32;
+    fn AXValueGetTypeID() -> CFTypeID;
+    fn AXValueGetValue(value: CFTypeRef, kind: u32, data: *mut c_void) -> bool;
+    fn AXObserverCreate(pid: i32, callback: AxObserverCallback, observer: *mut CFTypeRef) -> i32;
+    fn AXObserverAddNotification(
+        observer: CFTypeRef,
+        element: CFTypeRef,
+        notification: CFStringRef,
+        refcon: *mut c_void,
+    ) -> i32;
+    fn AXObserverGetRunLoopSource(observer: CFTypeRef) -> CFTypeRef;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    static kCFRunLoopDefaultMode: CFStringRef;
+    // Typed as leader::hyper and leader::input declare them, so the
+    // declarations never clash.
+    fn CFRunLoopGetCurrent() -> *mut c_void;
+    fn CFRunLoopAddSource(run_loop: CFTypeRef, source: CFTypeRef, mode: CFStringRef);
+    fn CFRunLoopRemoveSource(run_loop: CFTypeRef, source: CFTypeRef, mode: CFStringRef);
+    fn CFRunLoopRunInMode(mode: *const c_void, seconds: f64, return_after_source: u8) -> i32;
+}
+
+/// `kAXValueCGPointType` and `kAXValueCGSizeType`.
+const POSITION: u32 = 1;
+const SIZE: u32 = 2;
+/// How long one run-loop slice lasts before the frontmost app is checked.
+const SLICE: f64 = 0.03;
+/// How long a window must stay still before a drag counts as over.
+const DRAG_QUIET: Duration = Duration::from_millis(250);
+/// How long one Accessibility call may wait for a busy app.
+const TIMEOUT: f32 = 0.25;
+
+/// The notifications that may change the focused window or its frame.
+const APP_NOTIFICATIONS: [&str; 8] = [
+    "AXFocusedWindowChanged",
+    "AXMainWindowChanged",
+    "AXWindowMoved",
+    "AXWindowResized",
+    "AXWindowMiniaturized",
+    "AXWindowDeminiaturized",
+    "AXApplicationHidden",
+    "AXApplicationShown",
+];
+
+/// The running tracker's generation; `0` when none runs. A tracker thread
+/// ends when the generation is no longer its own.
+static RUNNING: AtomicU64 = AtomicU64::new(0);
+static NEXT: Mutex<u64> = Mutex::new(0);
+
+#[derive(Default)]
+struct Events {
+    changed: bool,
+    moved: bool,
+}
+
+thread_local! {
+    /// What the observer callback saw since the tracker last looked.
+    static EVENTS: RefCell<Events> = RefCell::new(Events::default());
+}
+
+/// Accessibility is always there on macOS; without permission the tracker
+/// simply finds no focused window.
+pub(super) fn supported() -> bool {
+    true
+}
+
+/// Starts following the focused window, unless already following it.
+pub(super) fn start<R: Runtime>(app: AppHandle<R>) {
+    let generation = {
+        let mut next = NEXT.lock().unwrap_or_else(|e| e.into_inner());
+        if RUNNING.load(Ordering::SeqCst) != 0 {
+            return;
+        }
+        *next += 1;
+        RUNNING.store(*next, Ordering::SeqCst);
+        *next
+    };
+    let spawned = std::thread::Builder::new()
+        .name("nimble-highlight".into())
+        .spawn(move || track(&app, generation));
+    if spawned.is_err() {
+        let _ = RUNNING.compare_exchange(generation, 0, Ordering::SeqCst, Ordering::SeqCst);
+    }
+}
+
+/// Stops following the focused window; the tracker removes its observer and
+/// ends within one run-loop slice.
+pub(super) fn stop() {
+    let _next = NEXT.lock().unwrap_or_else(|e| e.into_inner());
+    RUNNING.store(0, Ordering::SeqCst);
+}
+
+/// Whether a drag is under way, from the times windows moved.
+#[derive(Debug, Default)]
+struct Drag {
+    last_move: Option<Instant>,
+}
+
+impl Drag {
+    /// A window moved or resized at `now`: `Some(true)` when this starts a drag.
+    fn moved(&mut self, now: Instant) -> Option<bool> {
+        let started = self.last_move.is_none();
+        self.last_move = Some(now);
+        started.then_some(true)
+    }
+
+    /// Time passed: `Some(false)` when the drag just ended.
+    fn tick(&mut self, now: Instant) -> Option<bool> {
+        let last = self.last_move?;
+        (now.duration_since(last) >= DRAG_QUIET).then(|| {
+            self.last_move = None;
+            false
+        })
+    }
+}
+
+/// An observer on one app, added to this thread's run loop.
+struct Observer {
+    pid: i32,
+    observer: CFType,
+    source: CFTypeRef,
+    run_loop: CFTypeRef,
+}
+
+impl Observer {
+    fn new(pid: i32) -> Option<Self> {
+        let mut observer: CFTypeRef = ptr::null();
+        // SAFETY: The callback matches AXObserverCallback and the out
+        // pointer is local.
+        let created = unsafe { AXObserverCreate(pid, on_notification, &raw mut observer) };
+        if created != 0 || observer.is_null() {
+            return None;
+        }
+        // SAFETY: A successful create returns an owned observer.
+        let observer = unsafe { CFType::wrap_under_create_rule(observer) };
+        let element = app_element(pid)?;
+        for name in APP_NOTIFICATIONS {
+            let name = CFString::new(name);
+            // SAFETY: Both are live AX objects; no refcon is used.
+            unsafe {
+                AXObserverAddNotification(
+                    observer.as_CFTypeRef(),
+                    element.as_CFTypeRef(),
+                    name.as_concrete_TypeRef(),
+                    ptr::null_mut(),
+                );
+            }
+        }
+        // SAFETY: The observer is live; the source follows the get rule and
+        // lives as long as the observer.
+        let (source, run_loop) = unsafe {
+            let source = AXObserverGetRunLoopSource(observer.as_CFTypeRef());
+            let run_loop = CFRunLoopGetCurrent() as CFTypeRef;
+            if !source.is_null() {
+                CFRunLoopAddSource(run_loop, source, kCFRunLoopDefaultMode);
+            }
+            (source, run_loop)
+        };
+        Some(Self {
+            pid,
+            observer,
+            source,
+            run_loop,
+        })
+    }
+
+    /// Also hears the focused window closing, which only that window reports.
+    fn watch_window(&self, window: &CFType) {
+        let name = CFString::new("AXUIElementDestroyed");
+        // SAFETY: Both are live AX objects; adding twice only returns an error.
+        unsafe {
+            AXObserverAddNotification(
+                self.observer.as_CFTypeRef(),
+                window.as_CFTypeRef(),
+                name.as_concrete_TypeRef(),
+                ptr::null_mut(),
+            );
+        }
+    }
+}
+
+impl Drop for Observer {
+    fn drop(&mut self) {
+        if !self.source.is_null() {
+            // SAFETY: The source was added to this run loop on this thread.
+            unsafe { CFRunLoopRemoveSource(self.run_loop, self.source, kCFRunLoopDefaultMode) };
+        }
+    }
+}
+
+unsafe extern "C" fn on_notification(
+    _observer: CFTypeRef,
+    _element: CFTypeRef,
+    notification: CFStringRef,
+    _refcon: *mut c_void,
+) {
+    if notification.is_null() {
+        return;
+    }
+    // SAFETY: Accessibility passes a live CFString it keeps for the call.
+    let name = unsafe { CFString::wrap_under_get_rule(notification) }.to_string();
+    let moved = matches!(name.as_str(), "AXWindowMoved" | "AXWindowResized");
+    let _ = EVENTS.try_with(|events| {
+        let mut events = events.borrow_mut();
+        events.changed = true;
+        events.moved |= moved;
+    });
+}
+
+fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
+    let mut observer: Option<Observer> = None;
+    let mut drag = Drag::default();
+    let mut last: Option<Option<Focused>> = None;
+    while RUNNING.load(Ordering::SeqCst) == generation {
+        let pid = frontmost_pid();
+        let mut changed = false;
+        if observer.as_ref().map(|o| o.pid) != pid {
+            observer = pid.filter(|_| trusted()).and_then(Observer::new);
+            changed = true;
+        }
+        // SAFETY: Runs this thread's own run loop for one short slice.
+        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode as *const c_void, SLICE, 0) };
+        let events = EVENTS.with(|events| std::mem::take(&mut *events.borrow_mut()));
+        let now = Instant::now();
+        if events.moved
+            && let Some(dragging) = drag.moved(now)
+        {
+            super::report_drag(app, dragging);
+        } else if !events.moved
+            && let Some(dragging) = drag.tick(now)
+        {
+            super::report_drag(app, dragging);
+            changed = true;
+        }
+        if !(changed || events.changed) {
+            continue;
+        }
+        let focused = pid.and_then(|pid| focused_window(pid, observer.as_ref()));
+        if last.as_ref() != Some(&focused) {
+            super::report(app, focused.clone());
+            last = Some(focused);
+        }
+    }
+    if drag.last_move.is_some() {
+        super::report_drag(app, false);
+    }
+}
+
+fn trusted() -> bool {
+    // SAFETY: Reads this process's Accessibility permission.
+    unsafe { AXIsProcessTrusted() }
+}
+
+fn frontmost_pid() -> Option<i32> {
+    autoreleasepool(|_| {
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .map(|app| app.processIdentifier())
+    })
+}
+
+fn bundle_id(pid: i32) -> String {
+    autoreleasepool(|_| {
+        NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+            .and_then(|app| app.bundleIdentifier())
+            .map(|id| id.to_string())
+            .unwrap_or_default()
+    })
+}
+
+fn app_element(pid: i32) -> Option<CFType> {
+    // SAFETY: Creates an owned AX element for the process.
+    let element = unsafe { AXUIElementCreateApplication(pid) };
+    if element.is_null() {
+        return None;
+    }
+    // SAFETY: A non-null create result is owned.
+    let element = unsafe { CFType::wrap_under_create_rule(element) };
+    // SAFETY: The element is live.
+    unsafe { AXUIElementSetMessagingTimeout(element.as_CFTypeRef(), TIMEOUT) };
+    Some(element)
+}
+
+fn attribute(element: &CFType, name: &str) -> Option<CFType> {
+    let name = CFString::new(name);
+    let mut value = ptr::null();
+    // SAFETY: element is an Accessibility object; the API fills a live out pointer.
+    let result = unsafe {
+        AXUIElementCopyAttributeValue(
+            element.as_CFTypeRef(),
+            name.as_concrete_TypeRef(),
+            &raw mut value,
+        )
+    };
+    // SAFETY: A non-null copy result is owned.
+    (result == 0 && !value.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(value) })
+}
+
+fn flag(element: &CFType, name: &str) -> bool {
+    attribute(element, name)
+        .and_then(|value| value.downcast::<CFBoolean>())
+        .is_some_and(bool::from)
+}
+
+fn geometry<T: Default>(element: &CFType, name: &str, kind: u32) -> Option<T> {
+    let value = attribute(element, name)?;
+    let mut data = T::default();
+    // SAFETY: Each kind is paired with its CGPoint or CGSize output, and only
+    // an AXValue is passed to AXValueGetValue.
+    let read = unsafe {
+        value.type_of() == AXValueGetTypeID()
+            && AXValueGetValue(value.as_CFTypeRef(), kind, (&raw mut data).cast())
+    };
+    read.then_some(data)
+}
+
+/// The window server's number for an Accessibility window, from a private
+/// call that may be missing on some macOS versions.
+fn window_number(element: &CFType) -> Option<u32> {
+    static GET: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let found = *GET.get_or_init(|| {
+        // SAFETY: dlsym searches the loaded images for a NUL-terminated name.
+        unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"_AXUIElementGetWindow".as_ptr()) as usize }
+    });
+    if found == 0 {
+        return None;
+    }
+    // SAFETY: The symbol is `_AXUIElementGetWindow`, of this type.
+    let get: AxGetWindow = unsafe { std::mem::transmute::<usize, AxGetWindow>(found) };
+    let mut number = 0u32;
+    // SAFETY: The element is a live AX window and the out pointer is local.
+    (unsafe { get(element.as_CFTypeRef(), &raw mut number) } == 0 && number != 0).then_some(number)
+}
+
+/// The focused window of the app `pid`, or none when it has no visible one.
+fn focused_window(pid: i32, observer: Option<&Observer>) -> Option<Focused> {
+    let element = app_element(pid)?;
+    if flag(&element, "AXHidden") {
+        return None;
+    }
+    let window =
+        attribute(&element, "AXFocusedWindow").or_else(|| attribute(&element, "AXMainWindow"))?;
+    if flag(&window, "AXMinimized") {
+        return None;
+    }
+    if let Some(observer) = observer {
+        observer.watch_window(&window);
+    }
+    let origin: CGPoint = geometry(&window, "AXPosition", POSITION)?;
+    let size: CGSize = geometry(&window, "AXSize", SIZE)?;
+    let rect = window_rect(origin, size)?;
+    Some(Focused {
+        rect,
+        app: bundle_id(pid),
+        title: attribute(&window, "AXTitle")
+            .and_then(|value| value.downcast::<CFString>())
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+        full_screen: flag(&window, "AXFullScreen"),
+        pid: pid as u32,
+        window: window_number(&window).map_or(0, u64::from),
+    })
+}
+
+/// The window's frame in top-left global points, or none for an empty one.
+fn window_rect(origin: CGPoint, size: CGSize) -> Option<Rect> {
+    (size.width > 0.0 && size.height > 0.0).then_some(Rect {
+        x: origin.x,
+        y: origin.y,
+        width: size.width,
+        height: size.height,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_burst_of_moves_is_one_drag_that_ends_after_a_quiet_spell() {
+        let start = Instant::now();
+        let mut drag = Drag::default();
+        assert_eq!(drag.tick(start), None);
+        assert_eq!(drag.moved(start), Some(true));
+        assert_eq!(drag.moved(start + Duration::from_millis(100)), None);
+        assert_eq!(drag.tick(start + Duration::from_millis(300)), None);
+        assert_eq!(drag.moved(start + Duration::from_millis(320)), None);
+        assert_eq!(drag.tick(start + Duration::from_millis(570)), Some(false));
+        assert_eq!(drag.tick(start + Duration::from_millis(900)), None);
+        assert_eq!(drag.moved(start + Duration::from_millis(950)), Some(true));
+    }
+
+    #[test]
+    fn an_empty_window_has_no_frame() {
+        let origin = CGPoint::new(10.0, 20.0);
+        assert_eq!(
+            window_rect(origin, CGSize::new(300.0, 200.0)),
+            Some(Rect {
+                x: 10.0,
+                y: 20.0,
+                width: 300.0,
+                height: 200.0
+            })
+        );
+        assert_eq!(window_rect(origin, CGSize::new(0.0, 200.0)), None);
+    }
+
+    #[test]
+    fn start_and_stop_are_idempotent() {
+        stop();
+        stop();
+        assert_eq!(RUNNING.load(Ordering::SeqCst), 0);
+    }
+}

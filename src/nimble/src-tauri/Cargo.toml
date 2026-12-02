@@ -84,6 +84,8 @@ windows = { version = "0.62", features = [
   "Win32_Graphics_Gdi",
   "Win32_UI_HiDpi",
   "Win32_UI_WindowsAndMessaging",
+  # SetWinEventHook, for the focus highlight.
+  "Win32_UI_Accessibility",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_System_LibraryLoader",
   "Win32_System_Threading",
@@ -99,7 +101,9 @@ windows = { version = "0.62", features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # X11 key grabs and XTest replay; connects only when DISPLAY is set.
-x11rb = { version = "0.13", features = ["randr", "xtest"] }
+x11rb = { version = "0.13", features = ["randr", "shape", "xtest"] }
+# The focus highlight's overlay X window, for its XShape cut.
+raw-window-handle = "0.6"
 # The Wayland GlobalShortcuts portal; 0.13 reuses the zbus 5 tauri locks.
 ashpd = { version = "0.13", default-features = false, features = ["tokio", "global_shortcuts"] }
 # Reads the portal's activation stream.

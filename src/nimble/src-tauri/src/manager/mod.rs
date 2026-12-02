@@ -1,6 +1,6 @@
 //! Per-login placement ownership and the versioned local command interface.
 
-mod desk_config;
+pub(crate) mod desk_config;
 #[cfg(unix)]
 mod desks;
 
@@ -1025,6 +1025,26 @@ pub(crate) struct Recipe;
 impl Drop for Recipe {
     fn drop(&mut self) {
         recipe(false);
+    }
+}
+
+/// What the focus highlight needs to know about `window`: whether tiling
+/// is paused and its desk's colour. Never waits on a busy manager; `None`
+/// then means "keep what you had".
+pub(crate) fn highlight_context(window: u64) -> Option<crate::highlight::Context> {
+    #[cfg(unix)]
+    {
+        let manager = MANAGER.get()?;
+        let state = manager.state.try_lock().ok()?;
+        Some(crate::highlight::Context {
+            paused: state.paused && state.requested,
+            desk_color: state.desks.color_of(window),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = window;
+        Some(crate::highlight::Context::default())
     }
 }
 

@@ -1,0 +1,239 @@
+/* The focus highlight's mark, shared by the overlay and Focus's preview. */
+.hl-mark {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: var(--hl-r);
+  pointer-events: none;
+  opacity: var(--hl-o);
+}
+
+.hl-glide {
+  transition: left 140ms cubic-bezier(0.2, 0.8, 0.2, 1), top 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    width 140ms cubic-bezier(0.2, 0.8, 0.2, 1), height 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.hl-flash {
+  animation: hl-flash 520ms ease-out both;
+}
+
+@keyframes hl-flash {
+  0% { opacity: 0; transform: scale(1.03); }
+  25% { opacity: 1; transform: scale(1); }
+  100% { opacity: var(--hl-o); }
+}
+
+/* Everything but the focused window dims. The spread reaches past any
+   display, whichever corner the window sits in. */
+.hl-dimming {
+  position: absolute;
+  pointer-events: none;
+  box-shadow: 0 0 0 100000px rgb(0 0 0 / calc(var(--hl-dim) * 100%));
+}
+
+/* The focused window is on another display: dim this one whole. */
+.hl-dim-all {
+  inset: 0;
+  box-shadow: none;
+  background: rgb(0 0 0 / calc(var(--hl-dim) * 100%));
+}
+
+.hl-frame,
+.hl-tag {
+  border: var(--hl-w) solid var(--hl-color);
+}
+
+.hl-frame:not(.hl-solid),
+.hl-tag:not(.hl-solid) {
+  filter: drop-shadow(0 0 calc(var(--hl-w) * var(--hl-blend) * 4) var(--hl-color));
+}
+
+.hl-aura {
+  border: 1px solid var(--hl-color);
+  box-shadow: 0 0 calc(var(--hl-w) * 3) var(--hl-w) var(--hl-color), inset 0 0 calc(var(--hl-w) * 2) 0 var(--hl-color);
+}
+
+.hl-aura.hl-solid {
+  box-shadow: none;
+  border-width: var(--hl-w);
+}
+
+.hl-c {
+  position: absolute;
+  width: clamp(12px, 14%, 28px);
+  height: clamp(12px, 14%, 28px);
+  border: 0 solid var(--hl-color);
+}
+
+.hl-c.tl { top: 0; left: 0; border-top-width: var(--hl-w); border-left-width: var(--hl-w); border-top-left-radius: var(--hl-r); }
+.hl-c.tr { top: 0; right: 0; border-top-width: var(--hl-w); border-right-width: var(--hl-w); border-top-right-radius: var(--hl-r); }
+.hl-c.bl { bottom: 0; left: 0; border-bottom-width: var(--hl-w); border-left-width: var(--hl-w); border-bottom-left-radius: var(--hl-r); }
+.hl-c.br { bottom: 0; right: 0; border-bottom-width: var(--hl-w); border-right-width: var(--hl-w); border-bottom-right-radius: var(--hl-r); }
+
+.hl-tab {
+  position: absolute;
+  top: calc(var(--hl-w) * -1 - 6px);
+  left: 14px;
+  width: 34px;
+  height: 6px;
+  border-radius: 3px 3px 0 0;
+  background: var(--hl-color);
+}
+
+/* Without a compositor the overlay is cut to the mark's rectangles, so
+   solid marks stay square: rounded corners would show the cut's edges. */
+.hl-solid,
+.hl-solid .hl-c {
+  border-radius: 0;
+}
+
+/* Window management paused: the mark turns dashed. */
+.hl-paused,
+.hl-paused .hl-c {
+  border-style: dashed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hl-mark {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* The overlay window: nothing but the mark, and nothing to click. */
+html.highlight-window,
+html.highlight-window body,
+html.highlight-window #root {
+  background: transparent;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.hl-surface {
+  position: fixed;
+  inset: 0;
+}
+
+/* Focus */
+.focus-page {
+  display: grid;
+  gap: 18px;
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 22px 24px 40px;
+}
+
+.focus-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.focus-head h1 {
+  margin: 0;
+}
+
+.focus-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 10px;
+}
+
+.focus-preset {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.focus-preset[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.focus-preset .name {
+  font-weight: 600;
+}
+
+.focus-preset .hint {
+  color: var(--ink-3);
+  font-size: 0.85em;
+}
+
+.focus-thumb,
+.focus-preview {
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--screen);
+}
+
+.focus-thumb {
+  height: 64px;
+}
+
+.focus-preview {
+  height: 220px;
+}
+
+.focus-window {
+  position: absolute;
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: var(--lift);
+}
+
+.focus-window.other {
+  opacity: 0.85;
+}
+
+.focus-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+@media (max-width: 760px) {
+  .focus-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.focus-controls input[type="range"] {
+  width: 100%;
+}
+
+.focus-snippet pre {
+  overflow-x: auto;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--sunk);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.85em;
+}
+
+.focus-page .msg.warn { color: var(--warn); }
+
+.focus-range,
+.focus-color,
+.focus-round {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.focus-range input[type="range"] {
+  width: 160px;
+}
+
+.focus-range output {
+  min-width: 4.5ch;
+  text-align: right;
+  color: var(--ink-2);
+}

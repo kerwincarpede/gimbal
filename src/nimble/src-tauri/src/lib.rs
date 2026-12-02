@@ -3,6 +3,7 @@ use tauri::Manager;
 
 pub mod appearance;
 pub mod background;
+pub mod highlight;
 pub mod leader;
 pub mod manager;
 pub mod runtime;
@@ -69,6 +70,7 @@ pub fn run() {
             manager::start(app.handle().clone(), &args);
             background::start(app.handle());
             leader::start(app.handle());
+            highlight::start(app.handle());
             background::on_first_launch(app.handle(), &args);
             Ok(())
         })
@@ -88,6 +90,7 @@ pub fn run() {
             runtime::runtime_request,
             leader::leader_request,
             workspace::workspace_request,
+            highlight::highlight_request,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Nimble")
@@ -102,7 +105,11 @@ pub fn run() {
                     manager::recover_before_exit(app, code, &api);
                 }
                 // Give Caps Lock back before Nimble goes.
-                tauri::RunEvent::Exit => leader::hyper::restore(app),
+                tauri::RunEvent::Exit => {
+                    leader::hyper::restore(app);
+                    // Give windows their own borders back.
+                    highlight::stop();
+                }
                 _ => {}
             }
         });

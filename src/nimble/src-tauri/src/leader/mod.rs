@@ -416,6 +416,7 @@ fn present_menu<R: Runtime>(app: &AppHandle<R>, live: Snapshot, path: &[String])
     {
         *lock(&app.state::<LeaderState>().reported) = None;
         app.state::<LeaderState>().native.menu(true);
+        crate::highlight::report_leader(app, true);
         let _ = overlay.emit(ACTIVATE_EVENT, activation);
         // Out of sight until the overlay asks to be seen.
         panel::reveal(&overlay, false);
@@ -493,6 +494,7 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>) {
     // Any still-deferred press was never delivered. The hooks suppress
     // its matching release, while ordinary keyboard input keeps passing.
     app.state::<LeaderState>().native.menu(false);
+    crate::highlight::report_leader(app, false);
     if let Some(overlay) = app.get_webview_window(OVERLAY) {
         let _ = overlay.hide();
     }

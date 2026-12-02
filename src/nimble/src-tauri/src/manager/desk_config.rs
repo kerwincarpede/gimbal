@@ -14,6 +14,32 @@ pub(crate) struct Named {
     pub(crate) name: String,
     #[serde(default)]
     pub(crate) display: String,
+    /// The desk's colour for the focus highlight, as `#rrggbb`. Without
+    /// one, desks cycle the plate colours by position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) color: Option<String>,
+}
+
+/// The plate colours desks without their own colour cycle through.
+// Only macOS and Linux run desks.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) const PLATE_COLORS: usize = 6;
+
+/// The colour the focus highlight uses for the desk at `position` in
+/// `[[desks.named]]`: its own `#rrggbb`, else the plate colour its position
+/// cycles to, as a CSS variable.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn desk_color(named: &[Named], position: usize) -> Option<String> {
+    let desk = named.get(position)?;
+    Some(match &desk.color {
+        Some(color) => color.to_ascii_lowercase(),
+        None => format!("var(--c{})", position % PLATE_COLORS + 1),
+    })
+}
+
+/// Whether `color` is `#rrggbb`.
+pub(crate) fn is_hex_color(color: &str) -> bool {
+    color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// How an explicit desk switch presents the selected desk.
@@ -42,6 +68,7 @@ impl Default for Config {
                 .map(|i| Named {
                     name: i.to_string(),
                     display: if i < 6 { "HISENSE" } else { "built-in" }.into(),
+                    color: None,
                 })
                 .collect(),
             overlay: "OpenWhispr".into(),
@@ -80,6 +107,16 @@ impl Config {
                 .any(|d| d.name.trim().is_empty() || !names.insert(&d.name))
         {
             return Err("Each workspace needs a unique, non-empty name.".into());
+        }
+        if let Some(desk) = config
+            .named
+            .iter()
+            .find(|d| d.color.as_deref().is_some_and(|c| !is_hex_color(c)))
+        {
+            return Err(format!(
+                "The workspace \"{}\" needs its color as #rrggbb.",
+                desk.name
+            ));
         }
         Ok(config)
     }
@@ -123,5 +160,27 @@ mod tests {
         assert_eq!(config.named[0].display, "DELL");
         assert_eq!(config.named[1].display, "built-in");
         assert_eq!(Config::default().with_displays(None), Config::default());
+    }
+
+    #[test]
+    fn desks_use_their_own_colour_or_cycle_the_plate_colours() {
+        let config = Config::parse(Some(&json!({"named": [
+            {"name": "Code", "color": "#FF8800"},
+            {"name": "Notes"},
+            {"name": "3"}, {"name": "4"}, {"name": "5"}, {"name": "6"}, {"name": "7"}
+        ]})))
+        .unwrap();
+        assert_eq!(desk_color(&config.named, 0).as_deref(), Some("#ff8800"));
+        assert_eq!(desk_color(&config.named, 1).as_deref(), Some("var(--c2)"));
+        assert_eq!(desk_color(&config.named, 6).as_deref(), Some("var(--c1)"));
+        assert_eq!(desk_color(&config.named, 7), None);
+    }
+
+    #[test]
+    fn a_desk_colour_must_be_hex() {
+        for bad in ["red", "#fff", "#12345g", "#1234567"] {
+            let parsed = Config::parse(Some(&json!({"named": [{"name": "Code", "color": bad}]})));
+            assert!(parsed.is_err(), "{bad}");
+        }
     }
 }
