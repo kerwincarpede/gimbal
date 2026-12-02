@@ -5,14 +5,19 @@
 //! moves the observer when that changes; every focus, move, resize,
 //! minimise or close notification reads the focused window again and
 //! reports it. A burst of moves or resizes counts as a drag until the window
-//! has been still for [`DRAG_QUIET`].
+//! has been still for [`DRAG_QUIET`]. The window server's own move and
+//! resize events for the focused window ([`skylight`]) put the mark at each
+//! step of any move, by the mouse, the keyboard or a tiler, as they happen;
+//! Accessibility reports those late or only at their end. A second observer
+//! on the Dock hears Mission Control, App Exposé and Show Desktop open and
+//! close.
 
 use std::{
     cell::RefCell,
     ffi::c_void,
     ptr,
     sync::{
-        Mutex,
+        Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -24,11 +29,13 @@ use core_foundation::{
     string::{CFString, CFStringRef},
 };
 use core_graphics::geometry::{CGPoint, CGSize};
+use objc2::MainThreadMarker;
 use objc2::rc::autoreleasepool;
-use objc2_app_kit::{NSRunningApplication, NSWorkspace};
-use tauri::{AppHandle, Runtime};
+use objc2_app_kit::{NSRunningApplication, NSScreen, NSWindow, NSWorkspace};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use tauri::{AppHandle, Runtime, WebviewWindow};
 
-use super::{Focused, Rect};
+use super::{Focused, Rect, skylight};
 
 type AxObserverCallback = unsafe extern "C" fn(CFTypeRef, CFTypeRef, CFStringRef, *mut c_void);
 type AxGetWindow = unsafe extern "C" fn(CFTypeRef, *mut u32) -> i32;
@@ -71,8 +78,10 @@ const POSITION: u32 = 1;
 const SIZE: u32 = 2;
 /// How long one run-loop slice lasts before the frontmost app is checked.
 const SLICE: f64 = 0.03;
+/// How often the Dock is looked for again, in case it restarted.
+const DOCK_CHECK: Duration = Duration::from_secs(2);
 /// How long a window must stay still before a drag counts as over.
-const DRAG_QUIET: Duration = Duration::from_millis(250);
+const DRAG_QUIET: Duration = Duration::from_millis(150);
 /// How long one Accessibility call may wait for a busy app.
 const TIMEOUT: f32 = 0.25;
 
@@ -88,15 +97,49 @@ const APP_NOTIFICATIONS: [&str; 8] = [
     "AXApplicationShown",
 ];
 
+/// The Dock's notifications as Mission Control, App Exposé or Show Desktop
+/// opens, and as it closes.
+const DOCK_NOTIFICATIONS: [&str; 4] = [
+    "AXExposeShowAllWindows",
+    "AXExposeShowFrontWindows",
+    "AXExposeShowDesktop",
+    "AXExposeExit",
+];
+
+/// When the window server last moved or resized the focused window, in
+/// milliseconds since [`EPOCH`]; `0` before it ever has.
+static NATIVE_MOVE: AtomicU64 = AtomicU64::new(0);
+static EPOCH: OnceLock<Instant> = OnceLock::new();
+
+fn millis() -> u64 {
+    EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
+}
+
 /// The running tracker's generation; `0` when none runs. A tracker thread
 /// ends when the generation is no longer its own.
 static RUNNING: AtomicU64 = AtomicU64::new(0);
 static NEXT: Mutex<u64> = Mutex::new(0);
 
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq)]
 struct Events {
     changed: bool,
     moved: bool,
+    /// Mission Control or another overview opened (`true`) or closed.
+    overview: Option<bool>,
+}
+
+impl Events {
+    /// Takes in one notification by name.
+    fn hear(&mut self, name: &str) {
+        match name {
+            "AXExposeExit" => self.overview = Some(false),
+            name if name.starts_with("AXExposeShow") => self.overview = Some(true),
+            name => {
+                self.changed = true;
+                self.moved |= matches!(name, "AXWindowMoved" | "AXWindowResized");
+            }
+        }
+    }
 }
 
 thread_local! {
@@ -169,7 +212,7 @@ struct Observer {
 }
 
 impl Observer {
-    fn new(pid: i32) -> Option<Self> {
+    fn new(pid: i32, notifications: &[&str]) -> Option<Self> {
         let mut observer: CFTypeRef = ptr::null();
         // SAFETY: The callback matches AXObserverCallback and the out
         // pointer is local.
@@ -180,7 +223,7 @@ impl Observer {
         // SAFETY: A successful create returns an owned observer.
         let observer = unsafe { CFType::wrap_under_create_rule(observer) };
         let element = app_element(pid)?;
-        for name in APP_NOTIFICATIONS {
+        for name in notifications {
             let name = CFString::new(name);
             // SAFETY: Both are live AX objects; no refcon is used.
             unsafe {
@@ -245,28 +288,54 @@ unsafe extern "C" fn on_notification(
     }
     // SAFETY: Accessibility passes a live CFString it keeps for the call.
     let name = unsafe { CFString::wrap_under_get_rule(notification) }.to_string();
-    let moved = matches!(name.as_str(), "AXWindowMoved" | "AXWindowResized");
-    let _ = EVENTS.try_with(|events| {
-        let mut events = events.borrow_mut();
-        events.changed = true;
-        events.moved |= moved;
-    });
+    let _ = EVENTS.try_with(|events| events.borrow_mut().hear(&name));
 }
 
 fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || follow_window_server(handle));
     let mut observer: Option<Observer> = None;
+    let mut dock: Option<Observer> = None;
+    let mut dock_checked: Option<Instant> = None;
+    let mut overview = false;
     let mut drag = Drag::default();
     let mut last: Option<Option<Focused>> = None;
+    let mut native_seen = NATIVE_MOVE.load(Ordering::SeqCst);
     while RUNNING.load(Ordering::SeqCst) == generation {
         let pid = frontmost_pid();
         let mut changed = false;
         if observer.as_ref().map(|o| o.pid) != pid {
-            observer = pid.filter(|_| trusted()).and_then(Observer::new);
+            observer = pid
+                .filter(|_| trusted())
+                .and_then(|pid| Observer::new(pid, &APP_NOTIFICATIONS));
             changed = true;
+        }
+        if dock_checked.is_none_or(|at| at.elapsed() >= DOCK_CHECK) {
+            dock_checked = Some(Instant::now());
+            let found = dock_pid();
+            if dock.as_ref().map(|o| o.pid) != found {
+                dock = found
+                    .filter(|_| trusted())
+                    .and_then(|pid| Observer::new(pid, &DOCK_NOTIFICATIONS));
+            }
         }
         // SAFETY: Runs this thread's own run loop for one short slice.
         unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode as *const c_void, SLICE, 0) };
-        let events = EVENTS.with(|events| std::mem::take(&mut *events.borrow_mut()));
+        let mut events = EVENTS.with(|events| std::mem::take(&mut *events.borrow_mut()));
+        if let Some(open) = events.overview
+            && open != overview
+        {
+            overview = open;
+            super::report_overview(app, open);
+            // Leaving it may have chosen another window.
+            changed |= !open;
+        }
+        // The window server's moves count toward the drag as well.
+        let native = NATIVE_MOVE.load(Ordering::SeqCst);
+        if native != native_seen {
+            native_seen = native;
+            events.moved = true;
+        }
         let now = Instant::now();
         if events.moved
             && let Some(dragging) = drag.moved(now)
@@ -283,6 +352,17 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
         }
         let focused = pid.and_then(|pid| focused_window(pid, observer.as_ref()));
         if last.as_ref() != Some(&focused) {
+            let window = focused.as_ref().map_or(0, |f| f.window);
+            if last
+                .as_ref()
+                .and_then(Option::as_ref)
+                .map_or(0, |f| f.window)
+                != window
+            {
+                let _ = app.run_on_main_thread(move || {
+                    super::native_window(skylight::watch(window as u32).then_some(window));
+                });
+            }
             super::report(app, focused.clone());
             last = Some(focused);
         }
@@ -290,6 +370,76 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
     if drag.last_move.is_some() {
         super::report_drag(app, false);
     }
+    if overview {
+        super::report_overview(app, false);
+    }
+}
+
+/// Starts hearing the window server move and resize the focused window,
+/// once; on the main thread, where its events arrive.
+fn follow_window_server<R: Runtime>(app: AppHandle<R>) {
+    skylight::start(move |window, rect| {
+        NATIVE_MOVE.store(millis(), Ordering::SeqCst);
+        super::moved_natively(&app, u64::from(window), rect);
+    });
+}
+
+/// Whether this runs on the main thread, where the mark's window can be
+/// moved at once.
+pub(super) fn on_main_thread() -> bool {
+    MainThreadMarker::new().is_some()
+}
+
+/// Puts the mark's own window at `frame`, in top-left global points, or
+/// hides it. AppKit moves it as it moves any window, so it keeps up with the
+/// window it marks without the page drawing anything. Runs on the main
+/// thread.
+pub(super) fn place_mark<R: Runtime>(window: &WebviewWindow<R>, frame: Option<Rect>, glide: bool) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Ok(pointer) = window.ns_window() else {
+        return;
+    };
+    if pointer.is_null() {
+        return;
+    }
+    // SAFETY: Tauri returns the live NSWindow of this webview window, and
+    // this runs on the main thread.
+    let ns: &NSWindow = unsafe { &*pointer.cast::<NSWindow>() };
+    let Some(frame) = frame else {
+        ns.orderOut(None);
+        return;
+    };
+    let Some(primary) = NSScreen::screens(mtm).firstObject() else {
+        return;
+    };
+    let rect = appkit_frame(frame, primary.frame().size.height);
+    ns.setFrame_display_animate(rect, true, glide);
+    if !ns.isVisible() {
+        ns.orderFrontRegardless();
+    }
+}
+
+/// A top-left frame as AppKit's, whose origin is the bottom left of the
+/// primary display.
+fn appkit_frame(frame: Rect, primary_height: f64) -> NSRect {
+    NSRect::new(
+        NSPoint::new(frame.x, primary_height - frame.y - frame.height),
+        NSSize::new(frame.width, frame.height),
+    )
+}
+
+/// The Dock's process, which runs Mission Control.
+fn dock_pid() -> Option<i32> {
+    autoreleasepool(|_| {
+        NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(
+            "com.apple.dock",
+        ))
+        .iter()
+        .map(|app| app.processIdentifier())
+        .find(|pid| *pid > 0)
+    })
 }
 
 fn trusted() -> bool {
@@ -378,7 +528,29 @@ fn window_number(element: &CFType) -> Option<u32> {
     (unsafe { get(element.as_CFTypeRef(), &raw mut number) } == 0 && number != 0).then_some(number)
 }
 
-/// The focused window of the app `pid`, or none when it has no visible one.
+fn text(element: &CFType, name: &str) -> Option<String> {
+    attribute(element, name)
+        .and_then(|value| value.downcast::<CFString>())
+        .map(|value| value.to_string())
+}
+
+/// Whether a window with this role and subrole gets a mark: an app's own
+/// windows do, but not dialogs, alerts, system prompts, panels or sheets.
+/// A window that names no subrole is taken as a standard one.
+fn markable(role: Option<&str>, subrole: Option<&str>) -> bool {
+    role.is_none_or(|role| role == "AXWindow")
+        && subrole.is_none_or(|subrole| subrole == "AXStandardWindow")
+}
+
+/// The window's frame, read again.
+fn frame(window: &CFType) -> Option<Rect> {
+    let origin: CGPoint = geometry(window, "AXPosition", POSITION)?;
+    let size: CGSize = geometry(window, "AXSize", SIZE)?;
+    window_rect(origin, size)
+}
+
+/// The focused window of the app `pid`, or none when it has no visible
+/// window to mark.
 fn focused_window(pid: i32, observer: Option<&Observer>) -> Option<Focused> {
     let element = app_element(pid)?;
     if flag(&element, "AXHidden") {
@@ -392,16 +564,16 @@ fn focused_window(pid: i32, observer: Option<&Observer>) -> Option<Focused> {
     if let Some(observer) = observer {
         observer.watch_window(&window);
     }
-    let origin: CGPoint = geometry(&window, "AXPosition", POSITION)?;
-    let size: CGSize = geometry(&window, "AXSize", SIZE)?;
-    let rect = window_rect(origin, size)?;
+    let role = text(&window, "AXRole");
+    let subrole = text(&window, "AXSubrole");
+    if !markable(role.as_deref(), subrole.as_deref()) {
+        return None;
+    }
+    let rect = frame(&window)?;
     Some(Focused {
         rect,
         app: bundle_id(pid),
-        title: attribute(&window, "AXTitle")
-            .and_then(|value| value.downcast::<CFString>())
-            .map(|value| value.to_string())
-            .unwrap_or_default(),
+        title: text(&window, "AXTitle").unwrap_or_default(),
         full_screen: flag(&window, "AXFullScreen"),
         pid: pid as u32,
         window: window_number(&window).map_or(0, u64::from),
@@ -429,11 +601,57 @@ mod tests {
         assert_eq!(drag.tick(start), None);
         assert_eq!(drag.moved(start), Some(true));
         assert_eq!(drag.moved(start + Duration::from_millis(100)), None);
-        assert_eq!(drag.tick(start + Duration::from_millis(300)), None);
-        assert_eq!(drag.moved(start + Duration::from_millis(320)), None);
-        assert_eq!(drag.tick(start + Duration::from_millis(570)), Some(false));
+        assert_eq!(drag.tick(start + Duration::from_millis(200)), None);
+        assert_eq!(drag.moved(start + Duration::from_millis(220)), None);
+        assert_eq!(drag.tick(start + Duration::from_millis(370)), Some(false));
         assert_eq!(drag.tick(start + Duration::from_millis(900)), None);
         assert_eq!(drag.moved(start + Duration::from_millis(950)), Some(true));
+    }
+
+    #[test]
+    fn a_frame_turns_over_into_appkit_s_coordinates() {
+        let rect = appkit_frame(
+            Rect {
+                x: 100.0,
+                y: 50.0,
+                width: 400.0,
+                height: 300.0,
+            },
+            1000.0,
+        );
+        assert_eq!((rect.origin.x, rect.origin.y), (100.0, 650.0));
+        assert_eq!((rect.size.width, rect.size.height), (400.0, 300.0));
+    }
+
+    #[test]
+    fn only_an_app_s_own_windows_are_marked() {
+        assert!(markable(Some("AXWindow"), Some("AXStandardWindow")));
+        assert!(markable(None, None));
+        for subrole in [
+            "AXDialog",
+            "AXSystemDialog",
+            "AXFloatingWindow",
+            "AXSystemFloatingWindow",
+            "AXUnknown",
+        ] {
+            assert!(!markable(Some("AXWindow"), Some(subrole)), "{subrole}");
+        }
+        assert!(!markable(Some("AXSheet"), None));
+    }
+
+    #[test]
+    fn the_dock_s_notifications_open_and_close_the_overview() {
+        let mut events = Events::default();
+        events.hear("AXExposeShowAllWindows");
+        assert_eq!(events.overview, Some(true));
+        assert!(!events.changed);
+        events.hear("AXExposeExit");
+        assert_eq!(events.overview, Some(false));
+        events.hear("AXWindowMoved");
+        assert!(events.changed && events.moved);
+        let mut focus = Events::default();
+        focus.hear("AXFocusedWindowChanged");
+        assert!(focus.changed && !focus.moved && focus.overview.is_none());
     }
 
     #[test]

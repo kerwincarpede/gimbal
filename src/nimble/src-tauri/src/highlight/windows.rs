@@ -34,9 +34,9 @@ use windows::{
                 DispatchMessageW, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE,
                 EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
                 EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART,
-                GetForegroundWindow, GetMessageW, GetWindowTextW, GetWindowThreadProcessId,
-                IsIconic, IsWindowVisible, MSG, OBJID_WINDOW, PostThreadMessageW,
-                WINEVENT_OUTOFCONTEXT, WM_APP, WM_QUIT,
+                GetClassNameW, GetForegroundWindow, GetMessageW, GetWindowTextW,
+                GetWindowThreadProcessId, IsIconic, IsWindowVisible, MSG, OBJID_WINDOW,
+                PostThreadMessageW, WINEVENT_OUTOFCONTEXT, WM_APP, WM_QUIT,
             },
         },
     },
@@ -237,8 +237,8 @@ fn refresh(hwnd: HWND) {
     } else {
         describe(hwnd)
     };
-    // The highlight's rules (ignore list, full screen, Nimble's own
-    // windows, drags, signals) decide whether the border may stand in.
+    // The highlight's rules (ignore list, full screen, Nimble's helper
+    // windows, signals) decide whether the border may stand in.
     let border = focused.as_ref().and_then(|focused| {
         SINK.with_borrow(|sink| sink.as_ref().and_then(|sink| (sink.border)(focused)))
     });
@@ -289,7 +289,7 @@ fn describe(hwnd: HWND) -> Option<Focused> {
     // SAFETY: Each call takes a window handle that may be stale, which
     // Windows reports as failure, and writes only to live locals.
     unsafe {
-        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || dialog(&class(hwnd)) {
             return None;
         }
         let mut bounds = RECT::default();
@@ -322,6 +322,19 @@ fn describe(hwnd: HWND) -> Option<Focused> {
             window: hwnd.0 as usize as u64,
         })
     }
+}
+
+fn class(hwnd: HWND) -> String {
+    let mut text = [0u16; 256];
+    // SAFETY: GetClassNameW takes the output length from the live slice.
+    let length = unsafe { GetClassNameW(hwnd, &mut text) };
+    String::from_utf16_lossy(&text[..length.max(0) as usize])
+}
+
+/// Whether a window class is the system's dialog box, as message boxes,
+/// prompts and file pickers use: those get no mark.
+pub(crate) fn dialog(class: &str) -> bool {
+    class == "#32770"
 }
 
 fn title(hwnd: HWND) -> String {
@@ -408,6 +421,13 @@ mod tests {
             }
         );
         assert_eq!(to_logical((10, 10, 5, 5), 0.0).width, 0.0);
+    }
+
+    #[test]
+    fn dialog_boxes_get_no_mark() {
+        assert!(dialog("#32770"));
+        assert!(!dialog("Chrome_WidgetWin_1"));
+        assert!(!dialog("Notepad"));
     }
 
     #[test]

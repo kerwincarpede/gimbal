@@ -16,6 +16,8 @@ use tauri::{
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
+mod skylight;
+#[cfg(target_os = "macos")]
 use macos as platform;
 #[cfg(target_os = "windows")]
 mod windows;
@@ -43,6 +45,14 @@ pub const SETTING: &str = "highlight";
 pub const STATE_EVENT: &str = "highlight://state";
 /// The overlay windows are `highlight-0`, `highlight-1`, … one per display.
 pub const LABEL_PREFIX: &str = "highlight-";
+/// On macOS the mark has a window of its own, just around the focused
+/// window, which moves with it as AppKit moves windows: the display
+/// overlays only dim. Elsewhere the display overlays draw the mark.
+pub const MARK_LABEL: &str = "highlight-mark";
+const SEPARATE_MARK: bool = cfg!(target_os = "macos");
+/// The room the mark's window leaves around the focused window, in points,
+/// for the widest mark outside it and its glow.
+pub const MARK_MARGIN: f64 = 64.0;
 
 /// The widest mark, the most see-through, the roundest and the most dimming
 /// the highlight allows, mirrored by `src/focus/highlight.ts`.
@@ -83,8 +93,8 @@ pub enum Placement {
 )]
 #[serde(rename_all = "lowercase")]
 pub enum Motion {
-    Jump,
     #[default]
+    Jump,
     Glide,
     Flash,
 }
@@ -115,6 +125,9 @@ impl Default for Roundness {
 
 /// The `[highlight]` table. Mirrored by `HighlightSettings` in
 /// `src/focus/highlight.ts`; a missing key is its default, the Frame preset.
+///
+/// `presets` and `custom` belong to Focus, which reads them: the overlay
+/// never draws from them, and a broken one never makes the rest unreadable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HighlightSettings {
@@ -138,8 +151,17 @@ pub struct HighlightSettings {
     pub signals: bool,
     /// No mark over a full-screen window.
     pub hide_in_full_screen: bool,
+    /// No mark while the focused window is being moved or resized; it comes
+    /// back once the window is still.
+    pub hide_while_moving: bool,
     /// Apps never marked: bundle IDs, executable names or window classes.
     pub ignore: Vec<String>,
+    /// The user's own presets, each a name and a look. Mirrored by
+    /// `SavedPreset` in `src/focus/highlight.ts`.
+    pub presets: Vec<Value>,
+    /// The look last tuned by hand, kept while a preset is tried. Mirrored
+    /// by `Look` in `src/focus/highlight.ts`.
+    pub custom: Option<Value>,
 }
 
 impl Default for HighlightSettings {
@@ -149,15 +171,18 @@ impl Default for HighlightSettings {
             mark: Mark::Frame,
             color: "accent".into(),
             blend: 0,
-            width: 4,
+            width: 2,
             opacity: 100,
-            roundness: Roundness::default(),
+            roundness: Roundness::Pixels(16),
             placement: Placement::Outside,
             dim_others: 0,
-            motion: Motion::Glide,
+            motion: Motion::Jump,
             signals: true,
             hide_in_full_screen: true,
+            hide_while_moving: false,
             ignore: Vec::new(),
+            presets: Vec::new(),
+            custom: None,
         }
     }
 }
@@ -252,6 +277,17 @@ pub struct HighlightState {
     /// X11 without a compositor: no blur, opacity or glow.
     pub solid: bool,
     pub dim: bool,
+    /// The window is being dragged or resized: the mark keeps up with it
+    /// instead of gliding.
+    pub moving: bool,
+    /// Whether this window draws the mark; a macOS display overlay only dims.
+    pub mark: bool,
+    /// The mark's own window: the mark fills it, this far in from each edge,
+    /// so the window's size and place alone put it around the focused one.
+    pub fill: Option<f64>,
+    /// The window this state is for: a page hears every overlay's states and
+    /// keeps only its own.
+    pub label: String,
     /// Counts focus changes, so Flash plays again on each.
     pub serial: u64,
 }
@@ -288,7 +324,11 @@ struct Inner {
     settings: HighlightSettings,
     focused: Option<Focused>,
     context: Context,
-    dragging: bool,
+    /// The focused window is being dragged or resized: the mark follows it
+    /// without gliding.
+    moving: bool,
+    /// Mission Control, App Exposé or Show Desktop is open: no mark.
+    overview: bool,
     leader: bool,
     serial: u64,
     running: bool,
@@ -296,6 +336,14 @@ struct Inner {
     native: bool,
     /// Each overlay window's label and the display it covers.
     overlays: Vec<(String, Display)>,
+    /// The last state each window was sent, so an unchanged one is not sent
+    /// again.
+    sent: Vec<(String, HighlightState)>,
+    /// Where the mark's own window was last put, and for which focus change.
+    mark_frame: Option<(Option<Rect>, u64)>,
+    /// The focused window whose moves come from the window server (macOS):
+    /// its frame is that one, never an older one Accessibility reports late.
+    native_window: Option<u64>,
 }
 
 static STATE: LazyLock<Mutex<Inner>> = LazyLock::new(Mutex::default);
@@ -304,14 +352,24 @@ fn lock() -> MutexGuard<'static, Inner> {
     STATE.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+/// The titles of Nimble's own helper windows: the leader menu (in
+/// tauri.conf.json) and the highlight's overlays. They never get a mark;
+/// Nimble's main window does, so its look can be tuned while watching it.
+const HELPER_TITLES: [&str; 2] = ["Nimble leader", OVERLAY_TITLE];
+const OVERLAY_TITLE: &str = "Nimble focus";
+
+/// Whether `focused` is one of Nimble's helper windows.
+fn helper(focused: &Focused) -> bool {
+    focused.pid == std::process::id() && HELPER_TITLES.contains(&focused.title.as_str())
+}
+
 /// Whether `focused` gets a mark under `settings`.
-fn shows(settings: &HighlightSettings, focused: Option<&Focused>, dragging: bool) -> bool {
+fn shows(settings: &HighlightSettings, focused: Option<&Focused>) -> bool {
     let Some(focused) = focused else {
         return false;
     };
     settings.enabled
-        && !dragging
-        && focused.pid != std::process::id()
+        && !helper(focused)
         && !(settings.hide_in_full_screen && focused.full_screen)
         && !settings.ignores(&focused.app)
         && focused.rect.width > 0.0
@@ -341,29 +399,109 @@ fn relative(rect: Rect, display: Display) -> Rect {
     }
 }
 
-fn state_for(inner: &Inner, display: Display) -> HighlightState {
+/// Whether the focused window gets a mark now.
+fn marked(inner: &Inner) -> bool {
     let signal = signal(&inner.settings, inner.leader, inner.context.paused);
     // The native border stands in for the mark until a signal shows.
     let native = inner.native && signal.is_none();
-    let visible = !native && shows(&inner.settings, inner.focused.as_ref(), inner.dragging);
+    !native
+        && !inner.overview
+        && !(inner.settings.hide_while_moving && inner.moving)
+        && shows(&inner.settings, inner.focused.as_ref())
+}
+
+fn state_for(inner: &Inner, display: Display) -> HighlightState {
+    state_on(inner, display, !SEPARATE_MARK)
+}
+
+/// What a display overlay draws; `mark` is false where the mark has its
+/// own window, leaving the overlay only to dim.
+fn state_on(inner: &Inner, display: Display, mark: bool) -> HighlightState {
+    let signal = signal(&inner.settings, inner.leader, inner.context.paused);
+    let visible = marked(inner);
     let dim = inner.settings.dim_others > 0;
     // A display without the window draws no mark there, but still dims
     // all over when dimming is on; one it reaches into draws its part.
     let rect = inner
         .focused
         .as_ref()
-        .filter(|f| visible && (display.holds(f.rect) || display.overlaps(f.rect)))
+        .filter(|f| visible && (mark || dim) && (display.holds(f.rect) || display.overlaps(f.rect)))
         .map(|f| relative(f.rect, display));
     HighlightState {
-        visible: visible && (rect.is_some() || dim),
+        visible: visible && ((mark && rect.is_some()) || dim),
         rect,
-        settings: inner.settings.clone(),
+        // The overlay only draws the look; presets stay with Focus.
+        settings: HighlightSettings {
+            presets: Vec::new(),
+            custom: None,
+            ignore: Vec::new(),
+            ..inner.settings.clone()
+        },
         desk_color: inner.context.desk_color.clone(),
         signal,
         solid: solid(),
         dim,
+        moving: inner.moving,
+        mark,
+        fill: None,
+        label: String::new(),
         serial: inner.serial,
     }
+}
+
+/// What the mark's own window draws: the mark, filling it.
+fn mark_state(inner: &Inner) -> HighlightState {
+    HighlightState {
+        visible: marked(inner),
+        rect: None,
+        dim: false,
+        solid: false,
+        mark: true,
+        fill: Some(MARK_MARGIN),
+        ..state_on(inner, Display::default(), false)
+    }
+}
+
+/// Where the mark's own window goes: around the focused window with room
+/// for the mark, or nowhere while there is no mark.
+fn mark_frame(inner: &Inner) -> Option<Rect> {
+    let focused = inner.focused.as_ref().filter(|_| marked(inner))?;
+    Some(around(focused.rect))
+}
+
+/// The mark's own window around a window at `rect`.
+fn around(rect: Rect) -> Rect {
+    Rect {
+        x: rect.x - MARK_MARGIN,
+        y: rect.y - MARK_MARGIN,
+        width: rect.width + MARK_MARGIN * 2.0,
+        height: rect.height + MARK_MARGIN * 2.0,
+    }
+}
+
+/// The window server moved or resized `window` to `rect` (macOS). When it
+/// is the focused window, the mark follows at once: this runs on the main
+/// thread, so the mark's window moves in the same pass.
+#[cfg(target_os = "macos")]
+fn moved_natively<R: Runtime>(app: &AppHandle<R>, window: u64, rect: Rect) {
+    {
+        let mut inner = lock();
+        let Some(focused) = inner.focused.as_mut().filter(|f| f.window == window) else {
+            return;
+        };
+        if focused.rect == rect {
+            return;
+        }
+        focused.rect = rect;
+        inner.moving = true;
+    }
+    publish(app);
+}
+
+/// The focused window whose moves now come from the window server, or none.
+#[cfg(target_os = "macos")]
+fn native_window(window: Option<u64>) {
+    lock().native_window = window;
 }
 
 #[cfg(target_os = "linux")]
@@ -376,16 +514,62 @@ fn solid() -> bool {
     false
 }
 
-/// Tells every overlay window what to draw.
+/// Tells every overlay window what to draw, and puts the mark's own window
+/// around the focused one. Only what changed is sent: while a window moves,
+/// that is just where the mark's window goes.
 fn publish<R: Runtime>(app: &AppHandle<R>) {
-    let states: Vec<(String, HighlightState)> = {
-        let inner = lock();
-        inner
+    let (states, placement) = {
+        let mut inner = lock();
+        let mut states: Vec<(String, HighlightState)> = inner
             .overlays
             .iter()
             .map(|(label, display)| (label.clone(), state_for(&inner, *display)))
-            .collect()
+            .collect();
+        if SEPARATE_MARK {
+            states.push((MARK_LABEL.into(), mark_state(&inner)));
+        }
+        for (label, state) in &mut states {
+            state.label = label.clone();
+        }
+        states.retain(|(label, state)| {
+            !inner
+                .sent
+                .iter()
+                .any(|(sent, before)| sent == label && before == state)
+        });
+        for (label, state) in &states {
+            match inner.sent.iter_mut().find(|(sent, _)| sent == label) {
+                Some((_, before)) => *before = state.clone(),
+                None => inner.sent.push((label.clone(), state.clone())),
+            }
+        }
+        let frame = mark_frame(&inner);
+        let placement = (SEPARATE_MARK
+            && inner.mark_frame.map(|(before, _)| before) != Some(frame))
+        .then(|| {
+            // Glide only between windows, never while one is dragged.
+            let glide = inner.settings.motion == Motion::Glide
+                && !inner.moving
+                && inner
+                    .mark_frame
+                    .is_some_and(|(before, serial)| before.is_some() && serial != inner.serial);
+            inner.mark_frame = Some((frame, inner.serial));
+            (frame, glide)
+        });
+        (states, placement)
     };
+    #[cfg(target_os = "macos")]
+    if let Some((frame, glide)) = placement
+        && let Some(window) = app.get_webview_window(MARK_LABEL)
+    {
+        if macos::on_main_thread() {
+            macos::place_mark(&window, frame, glide);
+        } else {
+            let _ = app.run_on_main_thread(move || macos::place_mark(&window, frame, glide));
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = placement;
     for (label, state) in states {
         if let Some(window) = app.get_webview_window(&label) {
             #[cfg(target_os = "linux")]
@@ -429,6 +613,15 @@ fn take(
     if changed {
         inner.serial += 1;
     }
+    // The window server's frame for the same window is newer than any
+    // Accessibility reports.
+    let mut focused = focused;
+    if !changed
+        && let (Some(next), Some(before)) = (focused.as_mut(), inner.focused.as_ref())
+        && inner.native_window == Some(next.window)
+    {
+        next.rect = before.rect;
+    }
     match focused.as_ref() {
         Some(f) => match context(f.window) {
             Some(found) => inner.context = found,
@@ -459,14 +652,29 @@ fn refresh_context(inner: &mut Inner, context: impl Fn(u64) -> Option<Context>) 
     }
 }
 
-/// A window drag started or ended; the mark hides while it lasts.
+/// A window drag started or ended. The mark stays on the window while it
+/// moves, and only stops gliding, so it never lags behind.
 pub fn report_drag<R: Runtime>(app: &AppHandle<R>, dragging: bool) {
     {
         let mut inner = lock();
-        if inner.dragging == dragging {
+        if inner.moving == dragging {
             return;
         }
-        inner.dragging = dragging;
+        inner.moving = dragging;
+    }
+    publish(app);
+}
+
+/// Mission Control, App Exposé or Show Desktop opened or closed; the mark
+/// hides while one is open, since the windows are not where it would draw.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn report_overview<R: Runtime>(app: &AppHandle<R>, open: bool) {
+    {
+        let mut inner = lock();
+        if inner.overview == open {
+            return;
+        }
+        inner.overview = open;
     }
     publish(app);
 }
@@ -498,7 +706,7 @@ pub fn native_border<R: Runtime>(_app: &AppHandle<R>, focused: &Focused) -> Opti
 
 fn native_for(inner: &Inner, focused: &Focused) -> Option<u32> {
     let quiet = signal(&inner.settings, inner.leader, inner.context.paused).is_none();
-    if quiet && shows(&inner.settings, Some(focused), inner.dragging) {
+    if quiet && shows(&inner.settings, Some(focused)) {
         native_color(&inner.settings)
     } else {
         None
@@ -596,12 +804,22 @@ fn sync_windows<R: Runtime>(app: &AppHandle<R>, enabled: bool) {
             overlays.push((label, *display));
         }
     }
+    // The mark's own window is placed and shown by `publish`.
+    let mark = SEPARATE_MARK && enabled;
+    if mark && app.get_webview_window(MARK_LABEL).is_none() {
+        create_overlay(app, MARK_LABEL);
+    }
     for (label, window) in app.webview_windows() {
-        if label.starts_with(LABEL_PREFIX) && !overlays.iter().any(|(l, _)| *l == label) {
+        let kept = overlays.iter().any(|(l, _)| *l == label) || (mark && label == MARK_LABEL);
+        if label.starts_with(LABEL_PREFIX) && !kept {
             retire(&window);
         }
     }
-    lock().overlays = overlays;
+    let mut inner = lock();
+    inner.overlays = overlays;
+    // New or moved windows are told everything again.
+    inner.sent.clear();
+    inner.mark_frame = None;
 }
 
 /// Takes away an overlay no display needs. On macOS it only hides: the
@@ -719,9 +937,10 @@ fn create_overlay<R: Runtime>(app: &AppHandle<R>, label: &str) -> Option<Webview
     let window = WebviewWindowBuilder::new(
         app,
         label,
-        WebviewUrl::App("index.html?window=highlight".into()),
+        // The label tells the page which window's states are its own.
+        WebviewUrl::App(format!("index.html?window=highlight&label={label}").into()),
     )
-    .title("Nimble focus")
+    .title(OVERLAY_TITLE)
     .transparent(true)
     .decorations(false)
     .shadow(false)
@@ -824,6 +1043,13 @@ pub fn highlight_request<R: Runtime>(
         }
         HighlightRequest::State => {
             let inner = lock();
+            if window.label() == MARK_LABEL {
+                let state = HighlightState {
+                    label: MARK_LABEL.into(),
+                    ..mark_state(&inner)
+                };
+                return serde_json::to_value(state).map_err(|e| e.to_string());
+            }
             let display = inner
                 .overlays
                 .iter()
@@ -838,6 +1064,99 @@ pub fn highlight_request<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a display overlay draws where it also draws the mark, as on
+    /// Windows and X11, whatever the platform the tests run on.
+    fn state_for(inner: &Inner, display: Display) -> HighlightState {
+        state_on(inner, display, true)
+    }
+
+    #[test]
+    fn the_mark_can_hide_while_its_window_moves() {
+        let mut inner = Inner {
+            settings: on(),
+            focused: Some(window(100.0)),
+            moving: true,
+            ..Inner::default()
+        };
+        // By default it stays on the window as it moves.
+        assert!(marked(&inner));
+        inner.settings.hide_while_moving = true;
+        assert!(!marked(&inner));
+        assert!(!state_for(&inner, screen(0.0, 1.0)).visible);
+        assert_eq!(mark_frame(&inner), None);
+        // Back once the window is still.
+        inner.moving = false;
+        assert!(marked(&inner));
+        let value = serde_json::to_value(HighlightSettings::default()).unwrap();
+        assert_eq!(value["hideWhileMoving"], json!(false));
+    }
+
+    #[test]
+    fn the_window_server_s_frame_wins_over_a_late_accessibility_one() {
+        let mut inner = Inner {
+            settings: on(),
+            ..Inner::default()
+        };
+        let none = |_| Some(Context::default());
+        assert!(take(&mut inner, Some(window(100.0)), none));
+        inner.native_window = Some(7);
+        inner.focused.as_mut().unwrap().rect.x = 400.0;
+        // Accessibility reports the same window where it was a moment ago.
+        take(&mut inner, Some(window(120.0)), none);
+        assert_eq!(inner.focused.as_ref().unwrap().rect.x, 400.0);
+        // Another window takes its own frame.
+        let other = Focused {
+            window: 8,
+            ..window(50.0)
+        };
+        take(&mut inner, Some(other), none);
+        assert_eq!(inner.focused.as_ref().unwrap().rect.x, 50.0);
+        // Without the window server, Accessibility's frame is the one.
+        inner.native_window = None;
+        take(
+            &mut inner,
+            Some(Focused {
+                window: 8,
+                ..window(60.0)
+            }),
+            none,
+        );
+        assert_eq!(inner.focused.as_ref().unwrap().rect.x, 60.0);
+    }
+
+    #[test]
+    fn where_the_mark_has_its_own_window_the_display_overlays_only_dim() {
+        let mut inner = Inner {
+            settings: on(),
+            focused: Some(window(100.0)),
+            serial: 4,
+            ..Inner::default()
+        };
+        let overlay = state_on(&inner, screen(0.0, 1.0), false);
+        assert!(!overlay.visible && !overlay.mark && overlay.rect.is_none());
+        let mark = mark_state(&inner);
+        assert!(mark.visible && mark.mark && !mark.dim);
+        assert_eq!(mark.fill, Some(MARK_MARGIN));
+        assert_eq!(mark.serial, 4);
+        assert_eq!(
+            mark_frame(&inner),
+            Some(Rect {
+                x: 100.0 - MARK_MARGIN,
+                y: 40.0 - MARK_MARGIN,
+                width: 800.0 + MARK_MARGIN * 2.0,
+                height: 600.0 + MARK_MARGIN * 2.0,
+            })
+        );
+        // Dimming still needs the window's place on each display.
+        inner.settings.dim_others = 30;
+        let dimming = state_on(&inner, screen(0.0, 1.0), false);
+        assert!(dimming.visible && dimming.dim && dimming.rect.is_some());
+        // No mark: the window goes away.
+        inner.overview = true;
+        assert!(!mark_state(&inner).visible);
+        assert_eq!(mark_frame(&inner), None);
+    }
 
     fn window(x: f64) -> Focused {
         Focused {
@@ -868,11 +1187,15 @@ mod tests {
         assert_eq!(settings, HighlightSettings::default());
         assert!(!settings.enabled);
         assert_eq!(settings.mark, Mark::Frame);
-        assert_eq!(settings.width, 4);
-        assert_eq!(settings.roundness, Roundness::Auto(Auto::Auto));
+        assert_eq!(settings.width, 2);
+        assert_eq!(settings.roundness, Roundness::Pixels(16));
         assert!(settings.signals && settings.hide_in_full_screen);
         let value = serde_json::to_value(&settings).unwrap();
-        assert_eq!(value["roundness"], json!("auto"));
+        assert_eq!(value["roundness"], json!(16));
+        assert_eq!(
+            HighlightSettings::from_value(Some(json!({"roundness": "auto"}))).roundness,
+            Roundness::Auto(Auto::Auto)
+        );
         assert_eq!(value["dimOthers"], json!(0));
         assert_eq!(value["hideInFullScreen"], json!(true));
     }
@@ -906,36 +1229,46 @@ mod tests {
     }
 
     #[test]
-    fn the_mark_hides_while_dragging_in_full_screen_for_ignored_apps_and_nimble() {
+    fn the_mark_hides_in_full_screen_for_ignored_apps_and_nimble() {
         let settings = on();
-        assert!(shows(&settings, Some(&window(0.0)), false));
-        assert!(!shows(&settings, None, false));
-        assert!(!shows(&settings, Some(&window(0.0)), true));
-        assert!(!shows(
-            &HighlightSettings::default(),
-            Some(&window(0.0)),
-            false
-        ));
+        assert!(shows(&settings, Some(&window(0.0))));
+        assert!(!shows(&settings, None));
+        assert!(!shows(&HighlightSettings::default(), Some(&window(0.0))));
         let full = Focused {
             full_screen: true,
             ..window(0.0)
         };
-        assert!(!shows(&settings, Some(&full), false));
+        assert!(!shows(&settings, Some(&full)));
         let kept = HighlightSettings {
             hide_in_full_screen: false,
             ..on()
         };
-        assert!(shows(&kept, Some(&full), false));
+        assert!(shows(&kept, Some(&full)));
         let ignoring = HighlightSettings {
             ignore: vec!["COM.APPLE.SAFARI".into()],
             ..on()
         };
-        assert!(!shows(&ignoring, Some(&window(0.0)), false));
+        assert!(!shows(&ignoring, Some(&window(0.0))));
+        // Nimble's own window is marked, but never its leader menu or overlays.
         let own = Focused {
             pid: std::process::id(),
+            title: "Nimble".into(),
             ..window(0.0)
         };
-        assert!(!shows(&settings, Some(&own), false));
+        assert!(shows(&settings, Some(&own)));
+        for title in ["Nimble leader", "Nimble focus"] {
+            let helper = Focused {
+                title: title.into(),
+                ..own.clone()
+            };
+            assert!(!shows(&settings, Some(&helper)), "{title}");
+        }
+        // Another app's window of the same title is still marked.
+        let other = Focused {
+            title: "Nimble leader".into(),
+            ..window(0.0)
+        };
+        assert!(shows(&settings, Some(&other)));
     }
 
     #[test]
@@ -968,14 +1301,52 @@ mod tests {
         let json = serde_json::to_value(&state).unwrap();
         assert_eq!(json["deskColor"], Value::Null);
         assert_eq!(json["signal"], Value::Null);
+        // A drag keeps the mark on the window, and only stops the glide.
+        let moving = state_for(
+            &Inner {
+                moving: true,
+                ..Inner {
+                    settings: on(),
+                    focused: Some(window(1990.0)),
+                    ..Inner::default()
+                }
+            },
+            display,
+        );
+        assert!(moving.visible && moving.moving);
+        assert_eq!(moving.rect.unwrap().x, 70.0);
+        // Mission Control hides it.
         let hidden = state_for(
             &Inner {
-                dragging: true,
+                overview: true,
                 ..inner
             },
             display,
         );
         assert!(!hidden.visible && hidden.rect.is_none());
+    }
+
+    #[test]
+    fn presets_belong_to_focus_and_never_spoil_the_settings() {
+        let settings = HighlightSettings::from_value(Some(json!({
+            "enabled": true,
+            "width": 3,
+            "presets": [{"name": "Mine", "mark": "neon"}, "broken"],
+            "custom": {"mark": "aura"}
+        })));
+        assert!(settings.enabled);
+        assert_eq!(settings.width, 3);
+        assert_eq!(settings.presets.len(), 2);
+        let inner = Inner {
+            settings,
+            focused: Some(window(0.0)),
+            ..Inner::default()
+        };
+        let state = state_for(&inner, screen(0.0, 1.0));
+        assert!(state.settings.presets.is_empty() && state.settings.custom.is_none());
+        let json = serde_json::to_value(&state).unwrap();
+        assert_eq!(json["settings"]["width"], json!(3));
+        assert_eq!(json["moving"], json!(false));
     }
 
     fn screen(x: f64, css: f64) -> Display {
@@ -1045,6 +1416,7 @@ mod tests {
         inner.leader = true;
         let own = Focused {
             pid: std::process::id(),
+            title: "Nimble leader".into(),
             window: 99,
             ..window(0.0)
         };
@@ -1122,12 +1494,14 @@ mod tests {
         assert_eq!(native_for(&inner, &full), None);
         let own = Focused {
             pid: std::process::id(),
+            title: "Nimble leader".into(),
             ..window(0.0)
         };
         assert_eq!(native_for(&inner, &own), None);
-        inner.dragging = true;
-        assert_eq!(native_for(&inner, &window(0.0)), None);
-        inner.dragging = false;
+        // The window's own border follows a drag by itself.
+        inner.moving = true;
+        assert_eq!(native_for(&inner, &window(0.0)), Some(0x0033_2211));
+        inner.moving = false;
         inner.context.paused = true;
         assert_eq!(native_for(&inner, &window(0.0)), None);
         // While the border draws, the overlay draws only for a signal.

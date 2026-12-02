@@ -40,6 +40,8 @@ x11rb::atom_manager! {
         _NET_WM_STATE,
         _NET_WM_STATE_FULLSCREEN,
         _NET_WM_STATE_HIDDEN,
+        _NET_WM_WINDOW_TYPE,
+        _NET_WM_WINDOW_TYPE_DIALOG,
         UTF8_STRING,
     }
 }
@@ -333,6 +335,12 @@ impl Drag {
     }
 }
 
+/// Whether a window's `_NET_WM_WINDOW_TYPE` makes it a dialog, such as a
+/// prompt or a file picker: those get no mark.
+pub(crate) fn dialog(types: &[u32], dialog: u32) -> bool {
+    types.contains(&dialog)
+}
+
 /// The application class in `WM_CLASS`, which holds the instance and the
 /// class, each nul-terminated.
 pub(crate) fn wm_class(value: &[u8]) -> String {
@@ -503,6 +511,10 @@ impl Tracker {
         if state.contains(&self.atoms._NET_WM_STATE_HIDDEN) {
             return None;
         }
+        let types = self.values(client, self.atoms._NET_WM_WINDOW_TYPE, AtomEnum::ATOM);
+        if dialog(&types, self.atoms._NET_WM_WINDOW_TYPE_DIALOG) {
+            return None;
+        }
         let geometry = self.conn.get_geometry(client).ok()?.reply().ok()?;
         let origin = self
             .conn
@@ -654,6 +666,13 @@ mod tests {
             mark_rectangles(window, &frame(Placement::Outside, Mark::Aura), 1.0).len(),
             4
         );
+    }
+
+    #[test]
+    fn dialogs_get_no_mark() {
+        assert!(dialog(&[5, 9], 9));
+        assert!(!dialog(&[5], 9));
+        assert!(!dialog(&[], 9));
     }
 
     #[test]

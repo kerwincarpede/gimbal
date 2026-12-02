@@ -2,47 +2,105 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_HIGHLIGHT,
   PRESETS,
+  applyLook,
   applyPreset,
+  currentChoice,
+  customLook,
+  deletePreset,
   hexOf,
+  lookOf,
   markColor,
-  matchingPreset,
   normalise,
   parseIgnore,
+  presetNameProblem,
   radius,
-  resetHighlight,
+  savePreset,
+  tune,
   validColor,
   waylandSnippet,
 } from "./highlight";
 
 describe("highlight settings", () => {
-  it("starts off with the Frame design", () => {
+  it("starts off with a thin, rounded Frame", () => {
     expect(normalise(undefined)).toEqual(DEFAULT_HIGHLIGHT);
-    expect(DEFAULT_HIGHLIGHT.enabled).toBe(false);
-    expect(matchingPreset(DEFAULT_HIGHLIGHT)).toBe("frame");
+    expect(DEFAULT_HIGHLIGHT).toMatchObject({ enabled: false, mark: "frame", width: 2, roundness: 16, opacity: 100, placement: "outside", presets: [], custom: null });
+    expect(currentChoice(DEFAULT_HIGHLIGHT)).toEqual({ kind: "preset", id: "frame" });
+    expect(customLook(DEFAULT_HIGHLIGHT)).toBeNull();
   });
 
   it("fills in what is missing and pulls values back into range", () => {
     const settings = normalise({ enabled: true, mark: "glow", color: "#ABCDEF", width: 40, opacity: 2, dimOthers: 90, blend: -4, roundness: 30, placement: "middle", motion: "bounce", ignore: [" com.apple.Finder ", 3, ""] });
-    expect(settings).toMatchObject({ enabled: true, mark: "frame", color: "#abcdef", width: 12, opacity: 10, dimOthers: 60, blend: 0, roundness: 24, placement: "outside", motion: "glide", ignore: ["com.apple.Finder"] });
-    expect(normalise({ color: "red", roundness: "round" })).toMatchObject({ color: "accent", roundness: "auto" });
+    expect(settings).toMatchObject({ enabled: true, mark: "frame", color: "#abcdef", width: 12, opacity: 10, dimOthers: 60, blend: 0, roundness: 24, placement: "outside", motion: "jump", ignore: ["com.apple.Finder"] });
+    expect(normalise({ color: "red", roundness: "round" })).toMatchObject({ color: "accent", roundness: 16 });
+    expect(normalise({ roundness: "auto" }).roundness).toBe("auto");
+    expect(normalise({ hideWhileMoving: true }).hideWhileMoving).toBe(true);
+    expect(normalise({ hideWhileMoving: "yes" }).hideWhileMoving).toBe(false);
     expect(normalise("broken")).toEqual(DEFAULT_HIGHLIGHT);
   });
 
   it("applies each preset and recognises it, keeping the switch and the ignore list", () => {
     const base = { ...DEFAULT_HIGHLIGHT, enabled: true, ignore: ["Slack"] };
+    expect(new Set(PRESETS.map((preset) => JSON.stringify(preset.look))).size).toBe(PRESETS.length);
     for (const preset of PRESETS) {
       const applied = applyPreset(base, preset.id);
-      expect(matchingPreset(applied)).toBe(preset.id);
+      expect(currentChoice(applied)).toEqual({ kind: "preset", id: preset.id });
       expect(applied.enabled).toBe(true);
       expect(applied.ignore).toEqual(["Slack"]);
     }
     expect(applyPreset(base, "spotlight")).toMatchObject({ mark: "frame", width: 1, opacity: 60, dimOthers: 45 });
     expect(applyPreset(base, "corners").color).toBe("desk");
-    expect(matchingPreset({ ...base, width: 7 })).toBeNull();
+    expect(currentChoice({ ...base, width: 7 })).toEqual({ kind: "custom" });
   });
 
-  it("resets to the defaults but stays on", () => {
-    expect(resetHighlight({ ...DEFAULT_HIGHLIGHT, enabled: true, width: 9 })).toEqual({ ...DEFAULT_HIGHLIGHT, enabled: true });
+  it("keeps a tuned look as Custom while presets are tried", () => {
+    const tuned = tune(DEFAULT_HIGHLIGHT, { width: 7, color: "#ff8800" });
+    expect(currentChoice(tuned)).toEqual({ kind: "custom" });
+    expect(customLook(tuned)).toEqual(lookOf(tuned));
+    const trying = applyPreset(tuned, "aura");
+    expect(currentChoice(trying)).toEqual({ kind: "preset", id: "aura" });
+    expect(customLook(trying)).toMatchObject({ width: 7, color: "#ff8800" });
+    const back = applyLook(trying, customLook(trying)!);
+    expect(lookOf(back)).toEqual(lookOf(tuned));
+    // Tuned back onto a preset, Custom has nothing of its own to show.
+    expect(customLook(tune(tuned, { width: 2, color: "accent" }))).toBeNull();
+    // A look edited by hand into the file is Custom too.
+    expect(customLook({ ...DEFAULT_HIGHLIGHT, opacity: 50 })).toMatchObject({ opacity: 50 });
+  });
+
+  it("saves, replaces and deletes presets of your own", () => {
+    const tuned = tune(DEFAULT_HIGHLIGHT, { mark: "corners", width: 6 });
+    const saved = savePreset(tuned, "  Bold corners ");
+    expect(saved.presets).toEqual([{ name: "Bold corners", ...lookOf(tuned) }]);
+    expect(saved.custom).toBeNull();
+    expect(currentChoice(saved)).toEqual({ kind: "saved", name: "Bold corners" });
+    expect(customLook(saved)).toBeNull();
+    const replaced = savePreset(tune(saved, { width: 8 }), "bold corners");
+    expect(replaced.presets).toHaveLength(1);
+    expect(replaced.presets[0]).toMatchObject({ name: "bold corners", width: 8 });
+    // A built-in name or an empty one is refused.
+    expect(savePreset(tuned, "Frame")).toBe(tuned);
+    expect(presetNameProblem("frame")).toMatch(/built-in/);
+    expect(presetNameProblem("  ")).toMatch(/name/);
+    expect(presetNameProblem("x".repeat(40))).toMatch(/32/);
+    expect(presetNameProblem("Mine")).toBeNull();
+    // Deleting the preset in use keeps its look, as Custom.
+    const deleted = deletePreset(replaced, "bold corners");
+    expect(deleted.presets).toEqual([]);
+    expect(currentChoice(deleted)).toEqual({ kind: "custom" });
+    expect(deleted.custom).toMatchObject({ width: 8 });
+    // Deleting one not in use leaves the rest alone.
+    const two = savePreset(savePreset(tuned, "A"), "B");
+    expect(deletePreset(applyPreset(two, "frame"), "A")).toMatchObject({ presets: [expect.objectContaining({ name: "B" })], custom: null });
+  });
+
+  it("reads presets and the custom look from the file, skipping broken ones", () => {
+    const settings = normalise({
+      presets: [{ name: "Mine", mark: "aura", width: 99 }, { name: "mine", mark: "tag" }, { name: "" }, { name: "Frame" }, "broken", { mark: "tag" }],
+      custom: { opacity: 40 },
+    });
+    expect(settings.presets).toEqual([{ ...lookOf(DEFAULT_HIGHLIGHT), name: "Mine", mark: "aura", width: 12 }]);
+    expect(settings.custom).toEqual({ ...lookOf(DEFAULT_HIGHLIGHT), opacity: 40 });
+    expect(normalise({ presets: "x", custom: [] })).toMatchObject({ presets: [], custom: null });
   });
 
   it("colours the mark by setting, desk and signal", () => {
@@ -62,9 +120,11 @@ describe("highlight settings", () => {
   });
 
   it("follows each platform's window corners unless set", () => {
-    expect(radius(DEFAULT_HIGHLIGHT, "macos")).toBe(10);
-    expect(radius(DEFAULT_HIGHLIGHT, "windows")).toBe(8);
-    expect(radius(DEFAULT_HIGHLIGHT, "linux")).toBe(6);
+    const auto = { ...DEFAULT_HIGHLIGHT, roundness: "auto" as const };
+    expect(radius(auto, "macos")).toBe(10);
+    expect(radius(auto, "windows")).toBe(8);
+    expect(radius(auto, "linux")).toBe(6);
+    expect(radius(DEFAULT_HIGHLIGHT, "windows")).toBe(16);
     expect(radius({ ...DEFAULT_HIGHLIGHT, roundness: 0 }, "macos")).toBe(0);
   });
 
