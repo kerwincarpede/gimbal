@@ -237,8 +237,8 @@ fn refresh(hwnd: HWND) {
     } else {
         describe(hwnd)
     };
-    // The highlight's rules (ignore list, full screen, Nimble's own
-    // windows, drags, signals) decide whether the border may stand in.
+    // The highlight's rules (ignore list, full screen, Nimble's helper
+    // windows, signals) decide whether the border may stand in.
     let border = focused.as_ref().and_then(|focused| {
         SINK.with_borrow(|sink| sink.as_ref().and_then(|sink| (sink.border)(focused)))
     });

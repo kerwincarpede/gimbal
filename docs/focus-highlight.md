@@ -23,7 +23,7 @@ Once you change a control, your look shows as **Custom**. It stays there while y
 
 With **Signals** on, the mark turns amber while a leader menu is open and dashed while window management is paused.
 
-The mark stays on a window while you drag or resize it, following it without gliding. It hides over full-screen windows (unless **Hide in full screen** is off), for apps in **Skip these apps**, while Mission Control, App Exposé or Show Desktop is open on macOS, and when no window has focus. Dialogs, alerts and system prompts are never marked: on macOS only standard windows are, on Windows dialog boxes are skipped, and on X11 windows of the dialog type are. Nimble's own windows are never marked.
+The mark stays on a window while you drag or resize it, following it without gliding. It hides over full-screen windows (unless **Hide in full screen** is off), for apps in **Skip these apps**, while Mission Control, App Exposé or Show Desktop is open on macOS, and when no window has focus. Dialogs, alerts and system prompts are never marked: on macOS only standard windows are, on Windows dialog boxes are skipped, and on X11 windows of the dialog type are. Nimble's own window is marked too, so you can watch the mark change as you tune it; its leader menu never is.
 
 ## Desk colours
 
@@ -72,7 +72,7 @@ Under the system's reduced-motion setting the mark always jumps.
 ## Platforms
 
 - **macOS, Windows and Linux on X11:** Nimble draws the mark in a see-through window on each display that ignores the pointer.
-- **Windows 11:** a Frame 1 px wide, at 100% opacity, with no blend, no dimming and a custom `#rrggbb` colour uses the system's own window border instead, restored when focus moves and when Nimble quits. Accent, system and desk colours use the overlay. The native border is skipped for ignored apps, full-screen windows and Nimble's own windows, and while a signal shows.
+- **Windows 11:** a Frame 1 px wide, at 100% opacity, with no blend, no dimming and a custom `#rrggbb` colour uses the system's own window border instead, restored when focus moves and when Nimble quits. Accent, system and desk colours use the overlay. The native border is skipped for ignored apps, full-screen windows and Nimble's leader menu, and while a signal shows.
 - **X11 without a compositor:** the mark is drawn solid, without glow or fading.
 - **Wayland:** apps can't draw over other windows, so **Focus** shows a snippet for Hyprland, sway or niri to copy into the compositor's config. Other compositors get a note, and nothing is drawn.
 

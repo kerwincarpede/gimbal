@@ -322,13 +322,24 @@ fn lock() -> MutexGuard<'static, Inner> {
     STATE.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+/// The titles of Nimble's own helper windows: the leader menu (in
+/// tauri.conf.json) and the highlight's overlays. They never get a mark;
+/// Nimble's main window does, so its look can be tuned while watching it.
+const HELPER_TITLES: [&str; 2] = ["Nimble leader", OVERLAY_TITLE];
+const OVERLAY_TITLE: &str = "Nimble focus";
+
+/// Whether `focused` is one of Nimble's helper windows.
+fn helper(focused: &Focused) -> bool {
+    focused.pid == std::process::id() && HELPER_TITLES.contains(&focused.title.as_str())
+}
+
 /// Whether `focused` gets a mark under `settings`.
 fn shows(settings: &HighlightSettings, focused: Option<&Focused>) -> bool {
     let Some(focused) = focused else {
         return false;
     };
     settings.enabled
-        && focused.pid != std::process::id()
+        && !helper(focused)
         && !(settings.hide_in_full_screen && focused.full_screen)
         && !settings.ignores(&focused.app)
         && focused.rect.width > 0.0
@@ -760,7 +771,7 @@ fn create_overlay<R: Runtime>(app: &AppHandle<R>, label: &str) -> Option<Webview
         label,
         WebviewUrl::App("index.html?window=highlight".into()),
     )
-    .title("Nimble focus")
+    .title(OVERLAY_TITLE)
     .transparent(true)
     .decorations(false)
     .shadow(false)
@@ -969,11 +980,26 @@ mod tests {
             ..on()
         };
         assert!(!shows(&ignoring, Some(&window(0.0))));
+        // Nimble's own window is marked, but never its leader menu or overlays.
         let own = Focused {
             pid: std::process::id(),
+            title: "Nimble".into(),
             ..window(0.0)
         };
-        assert!(!shows(&settings, Some(&own)));
+        assert!(shows(&settings, Some(&own)));
+        for title in ["Nimble leader", "Nimble focus"] {
+            let helper = Focused {
+                title: title.into(),
+                ..own.clone()
+            };
+            assert!(!shows(&settings, Some(&helper)), "{title}");
+        }
+        // Another app's window of the same title is still marked.
+        let other = Focused {
+            title: "Nimble leader".into(),
+            ..window(0.0)
+        };
+        assert!(shows(&settings, Some(&other)));
     }
 
     #[test]
@@ -1121,6 +1147,7 @@ mod tests {
         inner.leader = true;
         let own = Focused {
             pid: std::process::id(),
+            title: "Nimble leader".into(),
             window: 99,
             ..window(0.0)
         };
@@ -1198,6 +1225,7 @@ mod tests {
         assert_eq!(native_for(&inner, &full), None);
         let own = Focused {
             pid: std::process::id(),
+            title: "Nimble leader".into(),
             ..window(0.0)
         };
         assert_eq!(native_for(&inner, &own), None);
