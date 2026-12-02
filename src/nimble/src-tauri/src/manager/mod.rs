@@ -323,7 +323,7 @@ impl Manager {
                 .lock()
                 .unwrap()
                 .desktop()
-                .isolation_topology()
+                .recovery_topology()
                 .ok()
         };
         let before = track_topology.then(native_topology).flatten();
@@ -1005,6 +1005,20 @@ pub(crate) fn recover() -> Result<(), String> {
     Err("Window management is unavailable in this session.".into())
 }
 
+/// Attempt to return session frames before the updater requests a restart.
+pub(crate) async fn prepare_for_restart() {
+    #[cfg(unix)]
+    if let Some(manager) = MANAGER.get() {
+        match tauri::async_runtime::spawn_blocking(move || manager.exit()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                eprintln!("Could not recover Nimble's windows before restarting: {error}")
+            }
+            Err(error) => eprintln!("Could not complete restart recovery: {error}"),
+        }
+    }
+}
+
 /// Wait for recovery on a worker thread before honouring a normal quit.
 pub(crate) fn recover_before_exit(
     app: &tauri::AppHandle,
@@ -1023,8 +1037,8 @@ pub(crate) fn recover_before_exit(
             return;
         };
         if code == Some(tauri::RESTART_EXIT_CODE) {
-            // Tauri handles restarts directly. The next session can replay
-            // any journal already on disk.
+            // The updater already recovered before allowing this restart.
+            // Tauri does not let listeners delay its restart event.
             return;
         }
         let begin = match EXIT_STATE.compare_exchange(

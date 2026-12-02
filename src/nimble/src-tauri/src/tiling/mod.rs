@@ -630,6 +630,13 @@ pub trait Desktop: Send {
     fn isolation_topology(&self) -> Result<isolation::Topology, String> {
         Err("Isolated desks are unavailable on this system.".into())
     }
+    /// Full bounds of drawable desktops, including the display sharing a
+    /// desktop with a mirrored group. Recovery can use a visible display
+    /// even when the whole arrangement does not permit parking.
+    #[cfg(unix)]
+    fn recovery_topology(&self) -> Result<isolation::Topology, String> {
+        self.isolation_topology()
+    }
     /// Whether all apps in the latest Accessibility sample were read.
     #[cfg(unix)]
     fn fresh_isolation_snapshot(&self) -> bool {

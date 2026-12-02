@@ -586,7 +586,7 @@ fn identity_window(identity: &Identity) -> Result<Option<(CFType, Rect)>, String
     Ok(Some((element, frame)))
 }
 
-fn full_topology() -> Result<Topology, String> {
+fn display_topology(allow_mirrors: bool) -> Result<Topology, String> {
     let mut displays = [0; 32];
     let mut count = 0;
     // SAFETY: Core Graphics receives the capacity and an equally sized writable buffer.
@@ -598,10 +598,17 @@ fn full_topology() -> Result<Topology, String> {
     let mut topology = Vec::new();
     for &id in &displays[..count as usize] {
         let display = core_graphics::display::CGDisplay::new(id);
-        if display.is_in_mirror_set() || !display.is_active() {
+        if !allow_mirrors && (display.is_in_mirror_set() || !display.is_active()) {
             return Err(
                 "The online display arrangement includes a mirrored or inactive display.".into(),
             );
+        }
+        if allow_mirrors
+            && (!display.is_active()
+                || display.mirrors_display() != 0
+                || (display.is_in_hw_mirror_set() && display.primary_display() != id))
+        {
+            continue;
         }
         let bounds = display.bounds();
         let x = bounds.origin.x.floor() as i32;
@@ -621,6 +628,9 @@ fn full_topology() -> Result<Topology, String> {
             },
         ));
     }
+    if topology.is_empty() {
+        return Err("No drawable display is available for desk recovery.".into());
+    }
     topology.sort_unstable_by_key(|&(id, _)| id);
     Ok(topology)
 }
@@ -631,7 +641,11 @@ impl Desktop for AxDesktop {
     }
 
     fn isolation_topology(&self) -> Result<Topology, String> {
-        full_topology()
+        display_topology(false)
+    }
+
+    fn recovery_topology(&self) -> Result<Topology, String> {
+        display_topology(true)
     }
 
     fn fresh_isolation_snapshot(&self) -> bool {

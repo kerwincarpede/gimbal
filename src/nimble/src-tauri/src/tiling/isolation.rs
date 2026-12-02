@@ -503,10 +503,20 @@ impl Isolation {
             if rollback_journal_ready {
                 let mut undone = true;
                 for change in attempted.into_iter().rev() {
+                    if !desktop
+                        .isolation_topology()
+                        .is_ok_and(|now| now == topology)
+                    {
+                        undone = false;
+                        break;
+                    }
                     undone &= move_verified(desktop, change, change.before).is_ok();
                 }
                 if undone
                     && verify_frames(desktop, |change| change.before).is_ok()
+                    && desktop
+                        .isolation_topology()
+                        .is_ok_and(|now| now == topology)
                     && store(path, &self.journal).is_ok()
                 {
                     self.require_recovery();
@@ -536,20 +546,35 @@ impl Isolation {
             return Err(format!("Could not read the desk recovery journal: {error}"));
         }
         self.pending = true;
-        let topology = desktop.isolation_topology()?;
+        let topology = desktop.recovery_topology()?;
         let changed = || "Desk recovery is waiting for a fresh display arrangement.".to_owned();
-        if observed_topology != Some(&topology) || !matches_screens(&topology, screens) {
+        if observed_topology != Some(&topology) {
+            return Err(changed());
+        }
+        // In a mirrored arrangement AppKit can also report a screen for a
+        // display sharing another display's desktop. Only use work areas
+        // fully within a currently drawable desktop.
+        let screens = screens
+            .iter()
+            .filter(|screen| {
+                topology
+                    .iter()
+                    .any(|(_, bounds)| fits(screen.work_area, *bounds))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if screens.is_empty() {
             return Err(changed());
         }
         let mut unresolved = Vec::new();
         let mut restored = Vec::new();
         for entry in &self.journal.entries {
-            if desktop.isolation_topology()? != topology {
+            if desktop.recovery_topology()? != topology {
                 return Err(changed());
             }
             let returned = match desktop.resolve_isolation(&entry.identity) {
                 Ok(None) => true,
-                Ok(Some((_, before))) => restore_frame(entry, screens).is_ok_and(|after| {
+                Ok(Some((_, before))) => restore_frame(entry, &screens).is_ok_and(|after| {
                     if offscreen(after, &topology) {
                         return false;
                     }
@@ -578,7 +603,7 @@ impl Isolation {
                 _ => unresolved.push(entry.clone()),
             }
         }
-        if desktop.isolation_topology()? != topology {
+        if desktop.recovery_topology()? != topology {
             return Err(changed());
         }
         let remaining =
@@ -662,6 +687,8 @@ mod tests {
         journal_path: Option<PathBuf>,
         disturb: Option<(WindowId, WindowId, Rect)>,
         change_topology_after_move: Option<Topology>,
+        change_topology_after_undo: Option<Topology>,
+        mirrored: bool,
     }
 
     impl Desktop for Fake {
@@ -695,10 +722,22 @@ mod tests {
                 if let Some(topology) = self.change_topology_after_move.take() {
                     self.topology = topology;
                 }
+                if movement.frame.x >= 0
+                    && let Some(topology) = self.change_topology_after_undo.take()
+                {
+                    self.topology = topology;
+                }
             }
         }
 
         fn isolation_topology(&self) -> Result<Topology, String> {
+            if self.mirrored {
+                return Err("Mirroring prevents parking.".into());
+            }
+            Ok(self.topology.clone())
+        }
+
+        fn recovery_topology(&self) -> Result<Topology, String> {
             Ok(self.topology.clone())
         }
 
@@ -840,6 +879,50 @@ mod tests {
         );
         assert!(read(&path).unwrap().entries.is_empty());
         assert!(!isolation.needs_recovery());
+    }
+
+    #[test]
+    fn keeps_the_transaction_journal_if_a_display_unplugs_during_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path.clone()));
+        let (mut fake, windows, screens) = window_setup();
+        fake.clamp = Some(2);
+        fake.change_topology_after_undo = Some(vec![fake.topology[1]]);
+        let error = switch(&mut isolation, &mut fake, &windows, &screens, &view()).unwrap_err();
+        assert!(error.contains("recovery is pending"));
+        assert_eq!(read(&path).unwrap().entries.len(), 2);
+        assert_eq!(read(&path).unwrap().pending.len(), 2);
+        assert_eq!(
+            fake.written
+                .iter()
+                .map(|movement| movement.id)
+                .collect::<Vec<_>>(),
+            [1, 2, 2]
+        );
+        assert_eq!(fake.frames[&2], windows[1].frame);
+        assert!(offscreen(fake.frames[&2], &fake.topology));
+    }
+
+    #[test]
+    fn recovers_to_a_drawable_mirror_source_while_parking_stays_disallowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path.clone()));
+        let (mut fake, windows, screens) = window_setup();
+        switch(&mut isolation, &mut fake, &windows, &screens, &view()).unwrap();
+        fake.mirrored = true;
+        let topology = vec![fake.topology[1]];
+        fake.topology = topology.clone();
+        assert!(fake.isolation_topology().is_err());
+        isolation.check_topology(None);
+        assert!(isolation.needs_recovery());
+        isolation
+            .recover(&mut fake, &screens, Some(&topology))
+            .unwrap();
+        assert!(fits(fake.frames[&1], screens[1].work_area));
+        assert!(fits(fake.frames[&2], screens[1].work_area));
+        assert!(read(&path).unwrap().entries.is_empty());
     }
 
     #[test]
