@@ -17,7 +17,7 @@ Nimble is built with Rust and [Tauri 2](https://tauri.app/), with a React + Type
 
 ## Prerequisites
 
-1. Install [Node.js 22](https://nodejs.org/) and the stable Rust toolchain via [rustup](https://rustup.rs/), with `rustup component add rustfmt clippy`.
+1. Install [Node.js 22.23.4 or a newer LTS release](https://nodejs.org/) and the stable Rust toolchain via [rustup](https://rustup.rs/), with `rustup component add rustfmt clippy`.
 2. Install the Tauri system dependencies for your OS, see [Tauri prerequisites](https://tauri.app/start/prerequisites/). On Debian/Ubuntu:
 
    ```sh
