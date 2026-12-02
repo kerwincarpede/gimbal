@@ -2,63 +2,31 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Icon } from "../app/icons";
 import { keyLabel } from "../app/keys";
-import { useOpenSettings } from "../app/openSettings";
 import { useHost } from "../app/platform";
 import PanelRow from "../leader/PanelRow";
 import { remember, remembered } from "../leader/storage";
 import { CONFIG_CHANGED_EVENT } from "../runtime/api";
 import CodeEditor from "../runtime/CodeEditor";
-import { liveWorkspaces, type Management, type ManagementStatus, type WorkspaceEdit, type WorkspaceSnapshot } from "./api";
+import { liveWorkspaces, saveTiling, type Management, type WorkspaceEdit, type WorkspaceSnapshot } from "./api";
+import EventsSetup from "./EventsSetup";
+import { chordsFor } from "./keyBindings";
+import KeysSetup from "./KeysSetup";
+import LayoutSetup from "./LayoutSetup";
+import ManagementStrip from "./ManagementStrip";
+import type { SetupProps } from "./SetupControls";
+import SpacingSetup from "./SpacingSetup";
 import WorkspaceDialog, { type WorkspaceDialogue } from "./WorkspaceDialog";
 import WorkspaceInspector, { WorkspaceStatus } from "./WorkspaceInspector";
 import { displayState, plateStyle } from "./presentation";
+import { linked } from "./tiling";
 import "./workspaces.css";
+import "./setup.css";
 
-type Selection = { workspace: string } | { setup: "displays" } | null;
+type SetupPage = "displays" | "layout" | "keys" | "spacing" | "events";
+type Selection = { workspace: string } | { setup: SetupPage } | null;
 
 /** Set once the upgrade notice is dismissed on this computer. */
 const UPGRADE_DISMISSED_KEY = "nimble.workspaces.upgradeNoticeDismissed";
-
-function ManagementStrip({ status, empty, busy, manage }: {
-  status: ManagementStatus;
-  empty: boolean;
-  busy: boolean;
-  manage: (action: Management) => void;
-}) {
-  const openSettings = useOpenSettings();
-  if (status.ownership === "unsupported") return <div className="ws-strip">Live window management is available on macOS. Your Workspaces are editable here.</div>;
-  const managing = status.ownership === "manager";
-  const reason = status.recoveryError ?? (status.ownership === "permissionRequired" || status.permission === false
-    ? "Turn on Accessibility access in Settings to manage windows."
-    : status.conflict ? `Another window manager is running · ${status.conflict}`
-      : status.ownership === "workspaceRecipe" ? "A Bench is placing windows."
-        : managing ? `${status.displays.length} displays · ${status.tiledWindows ?? 0} windows tiled`
-          : empty ? "With no Workspaces, each display tiles as one group." : "Turn on management when you’re ready.");
-  const heading = status.workspaceMode === "recoveryPending" ? "Workspace recovery needed" :
-    status.paused ? "Paused" : managing ? "Managing windows" : "Window management is off";
-  return (
-    <section className="ws-strip" aria-label="Window management">
-      <div>
-        <strong><span className={managing && !status.paused ? "ws-state" : "ws-muted"} aria-hidden="true">{managing && !status.paused ? "● " : "○ "}</span>{heading}</strong>
-        {managing && <span className="ws-mode">{status.workspaceMode === "isolated" ? "Isolated" : "Focus only"}</span>}
-        <div className="ws-muted">{reason}</div>
-      </div>
-      <div className="ws-actions">
-        {status.permission === false ? (
-          <button className="btn" type="button" onClick={() => openSettings("permissions")}>Open permissions</button>
-        ) : !status.enabled && (
-          <button className="btn primary" type="button" disabled={busy || !!status.conflict} onClick={() => manage("enable")}>Turn on</button>
-        )}
-        {managing && <button className="btn" type="button" disabled={busy} onClick={() => manage(status.paused ? "resume" : "pause")}>{status.paused ? "Resume" : "Pause"}</button>}
-        {(status.enabled || status.recoveryError) && <details className="ws-menu">
-          <summary aria-label="More window management actions">More</summary>
-          {status.enabled && <button className="btn" type="button" disabled={busy} onClick={() => manage("disable")}>Turn off</button>}
-          <button className="btn" type="button" disabled={busy} onClick={() => manage("recover")}>Bring all windows back</button>
-        </details>}
-      </div>
-    </section>
-  );
-}
 
 function DisplaysInspector({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   const { workspaces, status } = snapshot;
@@ -146,7 +114,7 @@ function useWorkspaceSnapshot() {
 
 export default function WorkspacesPage() {
   const { platform } = useHost();
-  const { snapshot, loading, error, accept, reload } = useWorkspaceSnapshot();
+  const { snapshot, loading, error, accept: show, reload } = useWorkspaceSnapshot();
   const [selection, setSelection] = useState<Selection>(null);
   const [cursor, setCursor] = useState<number | null>(null);
   const [dialogue, setDialogue] = useState<{ value: WorkspaceDialogue; base: WorkspaceSnapshot } | null>(null);
@@ -157,7 +125,10 @@ export default function WorkspacesPage() {
   const [compact, setCompact] = useState(() => window.innerWidth < 860);
   const [detail, setDetail] = useState(false);
   const list = useRef<HTMLDivElement>(null);
-  const setup = useRef<HTMLButtonElement>(null);
+  const setupButtons = useRef<Partial<Record<SetupPage, HTMLButtonElement | null>>>({});
+  // The latest snapshot, so queued setup saves build on each other.
+  const latest = useRef<WorkspaceSnapshot | null>(null);
+  const saves = useRef<Promise<unknown>>(Promise.resolve());
   const backButton = useRef<HTMLButtonElement>(null);
   const drag = useRef<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
@@ -174,6 +145,16 @@ export default function WorkspacesPage() {
     if (compact && detail) backButton.current?.focus();
   }, [compact, detail]);
 
+  useEffect(() => {
+    latest.current = snapshot;
+  }, [snapshot]);
+  // A saved snapshot is the base of the next queued save at once, before
+  // the page renders it.
+  const accept = (next: WorkspaceSnapshot) => {
+    latest.current = next;
+    show(next);
+  };
+
   const rows = snapshot?.workspaces ?? [];
   const selected = selection && "workspace" in selection
     ? rows.findIndex((row) => row.name === selection.workspace)
@@ -182,7 +163,7 @@ export default function WorkspacesPage() {
   const back = () => {
     setDetail(false);
     requestAnimationFrame(() => {
-      (selection && "setup" in selection ? setup.current : list.current)?.focus();
+      (selection && "setup" in selection ? setupButtons.current[selection.setup] : list.current)?.focus();
     });
   };
   const open = (index: number) => {
@@ -195,13 +176,20 @@ export default function WorkspacesPage() {
     setFailure(null);
     setDialogue({ value, base: snapshot });
   };
-  const showDisplays = () => {
-    setSelection({ setup: "displays" });
+  const showSetup = (page: SetupPage) => {
+    setSelection({ setup: page });
     setDetail(true);
   };
 
-  const save = async (edit: WorkspaceEdit) => {
-    const base = dialogue?.base ?? snapshot;
+  const save = (edit: WorkspaceEdit) => {
+    // Switching mode is a setup save too, so it waits for the ones before it.
+    if (edit.kind !== "mode") return saveEdit(edit);
+    const run = saves.current.catch(() => {}).then(() => saveEdit(edit));
+    saves.current = run;
+    return run;
+  };
+  const saveEdit = async (edit: WorkspaceEdit) => {
+    const base = edit.kind === "mode" ? latest.current : dialogue?.base ?? latest.current ?? snapshot;
     if (!base || saving) return;
     setSaving(true);
     setFailure(null);
@@ -209,6 +197,10 @@ export default function WorkspacesPage() {
       const next = await liveWorkspaces({ kind: "edit", edit, folder: base.folder, basedOn: base.revision });
       accept(next);
       setDialogue(null);
+      if (edit.kind === "mode") {
+        setAnnouncement(`Switching set to ${edit.mode === "isolated" ? "Isolated" : "Focus only"}.`);
+        return;
+      }
       const name = edit.kind === "rename" ? edit.target : edit.kind === "remove" ? edit.target : edit.name;
       const index = next.workspaces.findIndex((row) => row.name === name);
       setSelection(index >= 0 ? { workspace: next.workspaces[index].name } : null);
@@ -239,6 +231,28 @@ export default function WorkspacesPage() {
       setSaving(false);
     }
   };
+  /** Saves the tiling namespace from the setup screens, one save at a time. */
+  const saveSettings: SetupProps["save"] = (update) => {
+    const run = saves.current.catch(() => {}).then(async () => {
+      const base = latest.current;
+      if (!base) return false;
+      const next = update(base.tiling ?? {});
+      setFailure(null);
+      try {
+        const { revision } = await saveTiling(next, base.revision);
+        accept({ ...base, tiling: next, revision });
+        setAnnouncement("Saved to tiling.toml.");
+        // Keys and links in the list come from the backend.
+        void reload();
+        return true;
+      } catch (error) {
+        setFailure(String(error));
+        return false;
+      }
+    });
+    saves.current = run;
+    return run;
+  };
   const reorder = (name: string, position: number) => {
     if (!saving && position >= 0 && position < rows.length && rows[position].name !== name) void save({ kind: "reorder", name, position });
   };
@@ -266,6 +280,33 @@ export default function WorkspacesPage() {
     {loading ? <p role="status">Loading Workspaces…</p> : <div className="ws-notice" role="alert">{error} <button className="btn" type="button" onClick={() => void reload()}>Reload</button> {codeButton}</div>}
     {code && <CodeEditor file="tiling" onClose={() => { setCode(false); void reload(); }} />}
   </section>;
+
+  const tiling = snapshot.tiling;
+  const keyCount = rows.reduce((count, row) => count + chordsFor(tiling, { kind: "switch", workspace: row.name }).length
+    + chordsFor(tiling, { kind: "send", workspace: row.name }).length, 0)
+    + (["previous", "next", "back"] as const).reduce((count, kind) => count + chordsFor(tiling, { kind }).length, 0);
+  const hookCount = [tiling?.hooks?.deskChanged, tiling?.hooks?.focusChanged].filter((hook) => hook?.trim()).length;
+  const failedHooks = Object.values(snapshot.status.hooks ?? {}).filter((result) => result && !result.ok).length;
+  const setupEntries: { page: SetupPage; icon: "display" | "config" | "key" | "blank" | "play"; title: string; summary: string }[] = [
+    { page: "displays", icon: "display", title: "Displays", summary: `${snapshot.status.displays.length} connected` },
+    { page: "layout", icon: "config", title: "Layout and switching", summary: `${tiling?.layout === "accordion" ? "Accordion" : "Tiles"} · ${snapshot.mode === "isolated" ? "Isolated" : "Focus only"}` },
+    { page: "keys", icon: "key", title: "Keys", summary: keyCount ? `${keyCount} set` : "None set" },
+    { page: "spacing", icon: "blank", title: "Spacing", summary: `${linked(tiling?.inner) ? "Same both ways" : "Separate gaps"}${tiling?.displays?.length ? ` · ${tiling.displays.length} ${tiling.displays.length === 1 ? "display" : "displays"}` : ""}` },
+    { page: "events", icon: "play", title: "Events", summary: failedHooks ? `${failedHooks} failed` : hookCount ? `${hookCount} set` : "None set" },
+  ];
+  const setupProps: SetupProps = { snapshot, disabled: !!snapshot.problem, save: saveSettings };
+  const setupPage = (page: SetupPage) => {
+    switch (page) {
+      case "displays": return <DisplaysInspector snapshot={snapshot} />;
+      case "layout": return <LayoutSetup {...setupProps} edit={(edit) => void save(edit)} manage={(action) => void manage(action)} />;
+      case "keys": return <KeysSetup {...setupProps} />;
+      case "spacing": return <SpacingSetup {...setupProps} />;
+      case "events": return <EventsSetup {...setupProps} openWorkspace={(name) => {
+        const index = rows.findIndex((row) => row.name === name);
+        if (index >= 0) open(index);
+      }} />;
+    }
+  };
 
   const drawList = (fold: ReactNode) => (
     <aside className="ws-list-pane" hidden={compact && detail}>
@@ -297,14 +338,20 @@ export default function WorkspacesPage() {
       ) : <button type="button" className="ws-add" disabled={saving || !!snapshot.problem} onClick={() => openDialog({ kind: "create" })}>+ Add a Workspace <small>Name, colour and display</small></button>}
       <section className="ws-setup">
         <h2>Setup</h2>
-        <button type="button" className="ws-row" ref={setup} onClick={showDisplays}><Icon name="display" /><span className="ws-row-text"><strong>Displays</strong><small>{snapshot.status.displays.length} connected</small></span><Icon name="chev" /></button>
+        {setupEntries.map(({ page, icon, title, summary }) => (
+          <button key={page} type="button" className="ws-row" aria-current={selection && "setup" in selection && selection.setup === page ? "page" : undefined}
+            ref={(element) => { setupButtons.current[page] = element; }} onClick={() => showSetup(page)}>
+            <Icon name={icon} /><span className="ws-row-text"><strong>{title}</strong><small>{summary}</small></span><Icon name="chev" />
+          </button>
+        ))}
       </section>
     </aside>
   );
 
   return (
     <div className="ws-page">
-      <ManagementStrip status={snapshot.status} empty={!rows.length} busy={saving} manage={(action) => void manage(action)} />
+      <ManagementStrip status={snapshot.status} empty={!rows.length} busy={saving} manage={(action) => void manage(action)}
+        refresh={() => void reload()} openCode={() => setCode(true)} openKeys={() => showSetup("keys")} />
       {(snapshot.problem || error || (failure && !dialogue)) && <div role="alert" className="ws-notice">
         {failure ?? snapshot.problem ?? error} <button type="button" className="btn" onClick={() => { setFailure(null); void reload(); }}>Reload</button> {codeButton}
       </div>}
@@ -323,7 +370,7 @@ export default function WorkspacesPage() {
         <article className="ws-inspector" hidden={compact && !detail && rows.length > 0}
           onKeyDown={(event) => { if (compact && event.key === "Escape") back(); }}>
           {compact && detail && <button ref={backButton} type="button" className="btn ws-back" onClick={back}><Icon name="back" /> Workspaces</button>}
-          {selection && "setup" in selection ? <DisplaysInspector snapshot={snapshot} /> : rows[selected] ? (
+          {selection && "setup" in selection ? setupPage(selection.setup) : rows[selected] ? (
             <WorkspaceInspector key={rows[selected].name} row={rows[selected]} index={selected} total={rows.length} status={snapshot.status}
               benches={snapshot.benches} disabled={saving || !!snapshot.problem} edit={(edit) => void save(edit)}
               rename={() => openDialog({ kind: "rename", row: rows[selected] })}

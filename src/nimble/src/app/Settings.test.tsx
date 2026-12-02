@@ -32,6 +32,7 @@ interface Backend {
   load?: () => ConfigSnapshot;
   files?: () => RuntimeResults["files"];
   renameBenchFile?: () => { revision: string };
+  loginReason?: string;
 }
 
 const FILES = ["leaders", "workspaces", "tiling", "settings"].map((name) => ({ name: `${name}.toml`, path: `/home/me/.config/nimble/${name}.toml`, exists: name !== "tiling", linked: false, canRename: false }));
@@ -39,6 +40,10 @@ const FILES = ["leaders", "workspaces", "tiling", "settings"].map((name) => ({ n
 function backend(options: Backend = {}): CommandCall[] {
   return mockCommands({
     app_info: () => ({ name: "Nimble", version: "0.4.0" }),
+    live_workspace_request: ({ request }) => {
+      if (request.kind !== "status") throw new Error(`Unexpected ${request.kind}`);
+      return { ownership: "disabled", displays: [], loginManagementReason: options.loginReason };
+    },
     runtime_request: ({ request }) => {
       switch (request.kind) {
         case "permissions": {
@@ -247,6 +252,13 @@ describe("Settings", () => {
         { kind: "setResumeWindowManagementAtLogin", enabled: true },
         { kind: "setResumeWindowManagementAtLogin", enabled: false },
       ]);
+    });
+
+    it("says why management stayed off at the last login", async () => {
+      backend({ loginReason: "Another window manager was running at login: AeroSpace." });
+      settings({ platform: "macos" });
+      expect(await screen.findByText(/At the last login, management stayed off\. Another window manager was running at login: AeroSpace\./))
+        .toBeInTheDocument();
     });
 
     it("loads this Mac's saved resume preference when Start at login is off", async () => {

@@ -14,6 +14,9 @@ pub const DESK_DISPLAYS: &str = "deskDisplays";
 /// Why Workspace commands wait while an edit can be neither finished nor undone.
 #[cfg(unix)]
 const EDIT_PENDING: &str = "Nimble couldn't finish or undo a Workspace edit. Check that your Nimble folder can be written, then try again.";
+/// How long Nimble's keys stay released for the app's key recorder.
+#[cfg(unix)]
+const RECORD_KEYS_FOR: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Why nothing is placed while no usable tiling settings have been read.
 #[cfg(unix)]
@@ -141,6 +144,9 @@ struct State {
     tiled: usize,
     tiling_error: Option<String>,
     shortcut_error: Option<String>,
+    /// While a key is being recorded in the app, Nimble's keys stay released
+    /// until then so the chord reaches the recorder.
+    keys_held_until: Option<std::time::Instant>,
     recipes: usize,
     #[cfg(test)]
     recipe_starts: usize,
@@ -177,6 +183,11 @@ impl State {
             && !self.workspace_edit_pending
             && !self.tiling_unread
             && !self.recovery_pending()
+    }
+
+    /// Whether Nimble's keys should be registered at `now`.
+    fn keys_active(&self, now: std::time::Instant) -> bool {
+        self.tiling() && self.keys_held_until.is_none_or(|until| now >= until)
     }
 
     fn snapshot(&self) -> Value {
@@ -305,6 +316,7 @@ impl Manager {
                 recipes: 0,
                 #[cfg(test)]
                 recipe_starts: 0,
+                keys_held_until: None,
                 revision: 0,
             }),
             changed: Condvar::new(),
@@ -524,6 +536,14 @@ impl Manager {
         }
         self.wake();
         Ok(())
+    }
+
+    /// Releases Nimble's keys while the app records one, for at most
+    /// `RECORD_KEYS_FOR` in case the app never says it stopped.
+    fn record_keys(&self, recording: bool) {
+        self.state.lock().unwrap().keys_held_until =
+            recording.then(|| std::time::Instant::now() + RECORD_KEYS_FOR);
+        self.wake();
     }
 
     fn pause(&self, pause: bool) {
@@ -1917,15 +1937,22 @@ fn run_loop(
             tick = Instant::now() + Duration::from_secs(1);
         }
         manager.poll_actions(Instant::now());
-        let active = manager.state.lock().unwrap().tiling();
-        if let Err(e) = keys.sync(app, &tx, &config.shortcuts, active) {
-            // A failed one-shot registration must release all temporary keys.
-            keys.cancel();
-            let _ = keys.sync(app, &tx, &config.shortcuts, false);
-            report(Some(e));
-            registration_failed = true;
-        } else if std::mem::take(&mut registration_failed) {
-            report(None);
+        let active = manager.state.lock().unwrap().keys_active(Instant::now());
+        match keys.sync(app, &tx, &config.shortcuts, active, Instant::now()) {
+            // Chords the system refused are skipped; the others still work.
+            Ok(refused) => {
+                if refused.is_some() || std::mem::take(&mut registration_failed) {
+                    registration_failed = refused.is_some();
+                    report(refused);
+                }
+            }
+            Err(e) => {
+                // A failed one-shot registration must release all temporary keys.
+                keys.cancel();
+                let _ = keys.sync(app, &tx, &config.shortcuts, false, Instant::now());
+                report(Some(e));
+                registration_failed = true;
+            }
         }
         let until = [Some(tick), keys.repeat_at(), manager.action_settle_at()]
             .into_iter()
@@ -1975,7 +2002,7 @@ fn run_loop(
                 let next = settings()?;
                 keys.cancel();
                 drop(state);
-                keys.sync(app, &tx, &next.shortcuts, true)?;
+                keys.sync(app, &tx, &next.shortcuts, true, Instant::now())?;
                 config = next;
                 tick = Instant::now();
                 Ok(())
@@ -1987,7 +2014,7 @@ fn run_loop(
                 }
                 drop(state);
                 keys.service();
-                if let Err(err) = keys.sync(app, &tx, &config.shortcuts, true) {
+                if let Err(err) = keys.sync(app, &tx, &config.shortcuts, true, Instant::now()) {
                     keys.cancel();
                     return Err(err);
                 }
@@ -2498,6 +2525,26 @@ mod tests {
                 .unwrap_err()
                 .contains("pending Workspace windows")
         );
+    }
+
+    #[test]
+    fn recording_a_key_releases_nimble_s_keys_for_a_while() {
+        let manager = Manager::new(observation);
+        manager.update(|state| {
+            state.requested = true;
+            true
+        });
+        let now = std::time::Instant::now();
+        assert!(manager.state.lock().unwrap().keys_active(now));
+        manager.record_keys(true);
+        let state = manager.state.lock().unwrap();
+        assert!(!state.keys_active(now));
+        assert!(state.keys_active(now + RECORD_KEYS_FOR + std::time::Duration::from_secs(1)));
+        drop(state);
+        manager.record_keys(false);
+        assert!(manager.state.lock().unwrap().keys_active(now));
+        manager.pause(true);
+        assert!(!manager.state.lock().unwrap().keys_active(now));
     }
 
     #[test]
