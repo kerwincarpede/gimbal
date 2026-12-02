@@ -56,9 +56,21 @@ fn desk_commands_check_their_desk_name_before_reaching_nimble() {
         &["desk-switch"][..],
         &["desk-send-and-follow"],
         &["desk-next", "2"],
+        &["desk-next", "--wrap"],
+        &["desk-previous", "--wrap"],
+        &["desk-next", "--no-wrap", "2"],
+        &["desk-previous", "--no-wrap", "--no-wrap"],
         &["desk-back", "1"],
+        &["desk-back", "--no-wrap"],
+        &["desk-switch", "1", "--no-wrap"],
         &["workspace-switch"],
         &["workspace-next", "2"],
+        &["workspace-next", "--wrap"],
+        &["workspace-previous", "--wrap"],
+        &["workspace-next", "--no-wrap", "2"],
+        &["workspace-previous", "--no-wrap", "--no-wrap"],
+        &["workspace-back", "--no-wrap"],
+        &["workspace-switch", "1", "--no-wrap"],
     ] {
         let output = run(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
@@ -71,8 +83,14 @@ fn desk_commands_check_their_desk_name_before_reaching_nimble() {
     for args in [
         &["desk-switch", "1"][..],
         &["desk-previous"],
+        &["desk-next"],
+        &["desk-previous", "--no-wrap"],
+        &["desk-next", "--no-wrap"],
         &["workspace-switch", "1"],
         &["workspace-previous"],
+        &["workspace-next"],
+        &["workspace-previous", "--no-wrap"],
+        &["workspace-next", "--no-wrap"],
     ] {
         let output = run(args);
         assert_eq!(output.status.code(), Some(1), "{args:?}");

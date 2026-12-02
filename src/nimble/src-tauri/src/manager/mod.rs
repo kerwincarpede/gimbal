@@ -482,16 +482,35 @@ impl Manager {
         });
     }
 
-    fn desk_command(&self, command: &str, target: Option<&str>) -> Result<(), String> {
-        self.desk_action(command, target, false, |_| Ok(None))
+    fn desk_command(
+        &self,
+        command: &str,
+        target: Option<&str>,
+        no_wrap: bool,
+    ) -> Result<(), String> {
+        self.execute_desk_action(command, target, no_wrap, false, |_| Ok(None))
     }
 
     /// Bench sends share desk-send's transfer and rollback, without raising or
     /// focusing windows. A landing selection uses desk-switch's focus history.
+    #[cfg(any(target_os = "macos", test))]
     fn desk_action(
         &self,
         command: &str,
         target: Option<&str>,
+        bench: bool,
+        identify: impl FnOnce(
+            &mut crate::tiling::Tiler,
+        ) -> Result<Option<crate::tiling::WindowId>, String>,
+    ) -> Result<(), String> {
+        self.execute_desk_action(command, target, false, bench, identify)
+    }
+
+    fn execute_desk_action(
+        &self,
+        command: &str,
+        target: Option<&str>,
+        no_wrap: bool,
         bench: bool,
         identify: impl FnOnce(
             &mut crate::tiling::Tiler,
@@ -533,7 +552,17 @@ impl Manager {
         };
         desks.prune(tiler.known_ids());
         desks.observe_with_mode(&tiler.observed, focused, &screens, topology.is_some());
-        let switch = desks.switch(command, target, &tiler.observed, sent.or(focused), &screens)?;
+        let Some(switch) = desks.switch(
+            command,
+            target,
+            no_wrap,
+            &tiler.observed,
+            sent.or(focused),
+            &screens,
+        )?
+        else {
+            return Ok(());
+        };
         let mut overlay_error = None;
         if let Some(topology) = &topology {
             let view = desks.view(&screens);
@@ -1182,7 +1211,7 @@ fn run_loop(
             // A key queued just before a pause does nothing once paused.
             Some(Binding::Desk(desk)) => {
                 let result = if manager.state.lock().unwrap().tiling() {
-                    manager.desk_command(desk.command, desk.desk.as_deref())
+                    manager.desk_command(desk.command, desk.desk.as_deref(), desk.no_wrap)
                 } else {
                     Err("Enable and resume the window manager first.".into())
                 };
@@ -1519,7 +1548,7 @@ pub fn dispatch() -> Option<i32> {
             return Some(2);
         }
         #[cfg(unix)]
-        let result = endpoint::client(&text, None);
+        let result = endpoint::client(&text, None, false);
         #[cfg(not(unix))]
         let result: Result<(), String> =
             Err("Window management is unsupported in this session.".into());
@@ -1531,7 +1560,36 @@ pub fn dispatch() -> Option<i32> {
             }
         });
     }
-    use crate::tiling::actions::{desk_needs_name, desk_verb};
+    use crate::tiling::actions::{DeskCommand, desk_verb};
+    if desk_verb(command).is_some() {
+        let raw: Vec<_> = args.collect();
+        let Some(rest) = raw
+            .iter()
+            .map(|arg| arg.to_str())
+            .collect::<Option<Vec<_>>>()
+        else {
+            eprintln!("Invalid arguments for nimble {command}.");
+            return Some(2);
+        };
+        let Some(desk) = DeskCommand::from_args(command, &rest) else {
+            eprintln!("Invalid arguments for nimble {command}.");
+            return Some(2);
+        };
+        #[cfg(unix)]
+        let result = endpoint::client(desk.command, desk.desk.as_deref(), desk.no_wrap);
+        #[cfg(not(unix))]
+        let result: Result<(), String> = {
+            let _ = desk;
+            Err("Window management is unsupported in this session.".into())
+        };
+        return Some(match result {
+            Ok(()) => 0,
+            Err(message) => {
+                eprintln!("{message}");
+                1
+            }
+        });
+    }
     if !matches!(
         command,
         "status"
@@ -1548,11 +1606,10 @@ pub fn dispatch() -> Option<i32> {
             | "bench-reapply"
             | "install-cli"
             | "uninstall-cli"
-    ) && desk_verb(command).is_none()
-    {
+    ) {
         return None;
     }
-    let needs_target = command == "bench-switch" || desk_needs_name(command);
+    let needs_target = command == "bench-switch";
     let argument = args.next();
     let target = argument.as_deref().and_then(|s| s.to_str());
     if needs_target != argument.is_some()
@@ -1566,7 +1623,7 @@ pub fn dispatch() -> Option<i32> {
     let result = match command {
         "install-cli" => install::change(true),
         "uninstall-cli" => install::change(false),
-        _ => endpoint::client(command, target),
+        _ => endpoint::client(command, target, false),
     };
     #[cfg(not(unix))]
     let result: Result<(), String> =
@@ -2068,7 +2125,7 @@ mod tests {
             true
         });
         manager
-            .desk_command("desk-send-and-follow", Some("7"))
+            .desk_command("desk-send-and-follow", Some("7"), false)
             .unwrap();
         let applied = applied.lock().unwrap();
         assert_eq!(applied.len(), 1, "the send must not be undone");
@@ -2177,16 +2234,20 @@ mod tests {
             state.requested = true;
             true
         });
-        manager.desk_command("desk-switch", Some("7")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("7"), false)
+            .unwrap();
         // A switch wakes the loop, so the hooks see it at once.
         assert!(matches!(events.try_recv(), Ok(Event::Wake)));
         manager
-            .desk_command("desk-send-and-follow", Some("2"))
+            .desk_command("desk-send-and-follow", Some("2"), false)
             .unwrap();
         assert_eq!(*focused.lock().unwrap(), 2);
 
         for (desk, window) in [("1", 1), ("2", 2)].into_iter().cycle().take(10) {
-            manager.desk_command("desk-switch", Some(desk)).unwrap();
+            manager
+                .desk_command("desk-switch", Some(desk), false)
+                .unwrap();
             assert_eq!(*focused.lock().unwrap(), window);
             let state = snapshot(&manager);
             let active = state["desks"]
@@ -2205,7 +2266,11 @@ mod tests {
         assert_eq!(focus.window, Some(2));
         assert_eq!(focus.app, "Editor");
         assert_eq!(focus.bundle_id, "test.editor");
-        assert!(manager.desk_command("desk-switch", Some("Absent")).is_err());
+        assert!(
+            manager
+                .desk_command("desk-switch", Some("Absent"), false)
+                .is_err()
+        );
         assert_eq!(manager.hook_focus().focused().unwrap().desk, "2");
     }
 
@@ -2306,7 +2371,7 @@ mod tests {
         // Sending without following keeps desk 1 selected and focuses the
         // window left on it, which now fills the display.
         let sent = frame(1);
-        manager.desk_command("desk-send", Some("2")).unwrap();
+        manager.desk_command("desk-send", Some("2"), false).unwrap();
         assert_eq!(*focused.lock().unwrap(), 2);
         assert_eq!(active(&manager), ["1", "6"]);
         assert_eq!(frame(1), sent);
@@ -2315,14 +2380,16 @@ mod tests {
 
         // Sending and following merges the window into desk 6's tree.
         manager
-            .desk_command("desk-send-and-follow", Some("6"))
+            .desk_command("desk-send-and-follow", Some("6"), false)
             .unwrap();
         assert_eq!(*focused.lock().unwrap(), 2);
         assert_eq!((frame(3).x, frame(3).width), (1000, 400));
         assert_eq!((frame(2).x, frame(2).width), (1400, 400));
 
         // Switching to desk 2 tiles the window sent there and focuses it.
-        manager.desk_command("desk-switch", Some("2")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("2"), false)
+            .unwrap();
         assert_eq!(*focused.lock().unwrap(), 1);
         assert_eq!(active(&manager), ["2", "6"]);
         assert_eq!((frame(1).x, frame(1).width), (0, 1000));
@@ -2523,11 +2590,13 @@ mod tests {
             true
         });
         manager.tile(&mut Default::default(), || Ok(Default::default()));
-        manager.desk_command("desk-send", Some("2")).unwrap();
+        manager.desk_command("desk-send", Some("2"), false).unwrap();
         assert_eq!(*focused.lock().unwrap(), 1);
         // Desk 1 keeps windows 1 and 3; 3 rises under the focused window 1.
         assert_eq!(*raised.lock().unwrap(), [3]);
-        manager.desk_command("desk-switch", Some("2")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("2"), false)
+            .unwrap();
         assert_eq!(*focused.lock().unwrap(), 3);
         assert_eq!(first().as_deref(), Some("2"));
         manager.tile(&mut Default::default(), || Ok(Default::default()));
@@ -2605,7 +2674,7 @@ mod tests {
         let mut config = Default::default();
         manager.tile(&mut config, no_gaps);
         manager
-            .desk_command("desk-send-and-follow", Some("7"))
+            .desk_command("desk-send-and-follow", Some("7"), false)
             .unwrap();
         for _ in 0..4 {
             manager.tile(&mut config, no_gaps);
@@ -2982,7 +3051,7 @@ mod tests {
         // Move Safari (4) to desk 2 (inactive) so desk 1 has Ghostty + both Rider floats,
         // and desk 2 has Safari (parked).
         desktop.lock().unwrap().focused = Some(4);
-        manager.desk_command("desk-send", Some("2")).unwrap();
+        manager.desk_command("desk-send", Some("2"), false).unwrap();
         assert_eq!(snapshot(&manager)["deskMode"], "isolated");
         assert_eq!(snapshot(&manager)["tiledWindows"], 1);
         assert!(frame_in(&desktop, 4).x >= 999 || frame_in(&desktop, 4).y >= 799);
@@ -3011,7 +3080,9 @@ mod tests {
 
         // Switch desk 1 -> desk 2: Ghostty AND both Rider floats park; Safari restores;
         // OpenWhispr overlay stays visible at its frame.
-        manager.desk_command("desk-switch", Some("2")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("2"), false)
+            .unwrap();
         assert_eq!(snapshot(&manager)["deskMode"], "isolated");
         for id in [1, 2, 3] {
             let f = frame_in(&desktop, id);
@@ -3029,13 +3100,17 @@ mod tests {
         assert_eq!(frame_in(&desktop, 5), overlay_initial);
 
         // Switch back desk 2 -> desk 1: both Rider windows return to their exact hand-moved frames.
-        manager.desk_command("desk-switch", Some("1")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("1"), false)
+            .unwrap();
         assert_eq!(frame_in(&desktop, 2), rider_a_moved);
         assert_eq!(frame_in(&desktop, 3), rider_b_moved);
         assert_eq!(snapshot(&manager)["tiledWindows"], 1);
 
         // Switch desk 1 -> empty desk 3: Ghostty AND both Rider floats park; overlay stays visible.
-        manager.desk_command("desk-switch", Some("3")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("3"), false)
+            .unwrap();
         assert_eq!(snapshot(&manager)["deskMode"], "isolated");
         for id in [1, 2, 3] {
             let f = frame_in(&desktop, id);
@@ -3045,7 +3120,9 @@ mod tests {
             );
         }
         assert_eq!(frame_in(&desktop, 5), overlay_initial);
-        manager.desk_command("desk-switch", Some("1")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("1"), false)
+            .unwrap();
         assert_eq!(frame_in(&desktop, 2), rider_a_moved);
         assert_eq!(frame_in(&desktop, 3), rider_b_moved);
 
@@ -3061,9 +3138,13 @@ mod tests {
         };
         desktop.lock().unwrap().windows[0].frame = ghostty_moved;
         manager.tile(&mut config, float_on);
-        manager.desk_command("desk-switch", Some("2")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("2"), false)
+            .unwrap();
         assert!(frame_in(&desktop, 1).x >= 999);
-        manager.desk_command("desk-switch", Some("1")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("1"), false)
+            .unwrap();
         assert_eq!(frame_in(&desktop, 1), ghostty_moved);
         assert_eq!(snapshot(&manager)["tiledWindows"], 0);
 
@@ -3073,9 +3154,13 @@ mod tests {
         desktop.lock().unwrap().focused = Some(2);
         manager.window_action(Action::Float, &config).unwrap();
         assert_eq!(snapshot(&manager)["tiledWindows"], 2);
-        manager.desk_command("desk-switch", Some("2")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("2"), false)
+            .unwrap();
         assert!(frame_in(&desktop, 2).x >= 999);
-        manager.desk_command("desk-switch", Some("1")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("1"), false)
+            .unwrap();
         assert_eq!(frame_in(&desktop, 2).width, 500);
         // Re-float Rider A with Alt+X: returns to its saved hand-moved floating frame.
         desktop.lock().unwrap().focused = Some(2);
@@ -3085,11 +3170,15 @@ mod tests {
 
         // Rule change while Rider windows are parked: removing Rider's float rule recovers parked
         // windows safely and tiles Rider when its desk is selected.
-        manager.desk_command("desk-switch", Some("2")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("2"), false)
+            .unwrap();
         assert!(frame_in(&desktop, 2).x >= 999);
         manager.tile(&mut config, || Ok(rider_config(false)));
         // Parked windows were recovered on config change; switching to desk 1 now tiles Rider too.
-        manager.desk_command("desk-switch", Some("1")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("1"), false)
+            .unwrap();
         assert_eq!(snapshot(&manager)["tiledWindows"], 3);
         assert_eq!(
             frame_in(&desktop, 2).width + frame_in(&desktop, 3).width + frame_in(&desktop, 1).width,
@@ -3138,7 +3227,9 @@ mod tests {
         let mut config = rider_config(true);
         let float_on = || Ok(rider_config(true));
         focus_mgr.tile(&mut config, float_on);
-        focus_mgr.desk_command("desk-switch", Some("2")).unwrap();
+        focus_mgr
+            .desk_command("desk-switch", Some("2"), false)
+            .unwrap();
         assert_eq!(snapshot(&focus_mgr)["deskMode"], "focus");
         assert_eq!(frame_in(&desktop, 3), rider_frame);
 
@@ -3149,7 +3240,9 @@ mod tests {
 
         // Switching to desk 6 (Built-in) moves OpenWhispr to Built-in without taking focus,
         // while Rider stays on HISENSE.
-        focus_mgr.desk_command("desk-switch", Some("6")).unwrap();
+        focus_mgr
+            .desk_command("desk-switch", Some("6"), false)
+            .unwrap();
         assert_eq!(desktop.lock().unwrap().focused, Some(4));
         assert!(frame_in(&desktop, 5).x >= 1000);
         assert_eq!(frame_in(&desktop, 3), rider_frame);
@@ -3167,18 +3260,22 @@ mod tests {
         desktop.lock().unwrap().windows[4].frame = overlay_on_ext;
         desktop.lock().unwrap().focused = Some(1);
         iso_mgr.tile(&mut config, float_on);
-        iso_mgr.desk_command("desk-switch", Some("6")).unwrap();
+        iso_mgr
+            .desk_command("desk-switch", Some("6"), false)
+            .unwrap();
         assert_eq!(desktop.lock().unwrap().focused, Some(4));
         assert!(frame_in(&desktop, 5).x >= 1000 && frame_in(&desktop, 5).x < 1799);
 
         // Overlay refuses Alt+X and desk-send.
         desktop.lock().unwrap().focused = Some(5);
         assert!(iso_mgr.window_action(Action::Float, &config).is_err());
-        assert!(iso_mgr.desk_command("desk-send", Some("1")).is_err());
+        assert!(iso_mgr.desk_command("desk-send", Some("1"), false).is_err());
 
         // Close others is tiled-only: focused on Rider refuses; focused on Ghostty closes Safari
         // while leaving Rider and OpenWhispr untouched.
-        iso_mgr.desk_command("desk-switch", Some("1")).unwrap();
+        iso_mgr
+            .desk_command("desk-switch", Some("1"), false)
+            .unwrap();
         desktop.lock().unwrap().focused = Some(3);
         assert!(iso_mgr.window_action(Action::CloseOthers, &config).is_err());
         desktop.lock().unwrap().focused = Some(1);
@@ -3189,7 +3286,9 @@ mod tests {
 
         // Switch back to Built-in so the overlay moves across displays in isolated mode, then
         // verify Bring all windows back returns the overlay to its original frame on HISENSE.
-        iso_mgr.desk_command("desk-switch", Some("6")).unwrap();
+        iso_mgr
+            .desk_command("desk-switch", Some("6"), false)
+            .unwrap();
         assert!(frame_in(&desktop, 5).x >= 1000);
         iso_mgr.recover(true).unwrap();
         assert_eq!(frame_in(&desktop, 5), overlay_on_ext);
@@ -3234,7 +3333,7 @@ mod tests {
         //    fits into Built-in's work area (800x480), does not retile Mail, keeps focus on desk 1
         //    (Ghostty), and leaves OpenWhispr on HISENSE.
         desktop.lock().unwrap().focused = Some(2);
-        manager.desk_command("desk-send", Some("6")).unwrap();
+        manager.desk_command("desk-send", Some("6"), false).unwrap();
         assert_eq!(
             frame_in(&desktop, 2),
             crate::tiling::Rect {
@@ -3261,10 +3360,12 @@ mod tests {
         // 2. Single desk-send of secondary Rider (3) to INACTIVE desk 7 (Built-in):
         //    parks Rider 3 in Built-in's corner with activation fitted to Built-in and retains size.
         desktop.lock().unwrap().focused = Some(3);
-        manager.desk_command("desk-send", Some("7")).unwrap();
+        manager.desk_command("desk-send", Some("7"), false).unwrap();
         assert_eq!(desktop.lock().unwrap().focused, Some(1));
         assert!(frame_in(&desktop, 3).x >= 1799 && frame_in(&desktop, 3).y >= 499);
-        manager.desk_command("desk-switch", Some("7")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("7"), false)
+            .unwrap();
         let rider_3_on_int = frame_in(&desktop, 3);
         assert_eq!((rider_3_on_int.width, rider_3_on_int.height), (320, 220));
         assert!(rider_3_on_int.x >= 1000 && rider_3_on_int.x + rider_3_on_int.width <= 1800);
@@ -3275,7 +3376,7 @@ mod tests {
         //    retains size, follows focus to Rider 3, moves overlay back to HISENSE.
         desktop.lock().unwrap().focused = Some(3);
         manager
-            .desk_command("desk-send-and-follow", Some("1"))
+            .desk_command("desk-send-and-follow", Some("1"), false)
             .unwrap();
         assert_eq!(desktop.lock().unwrap().focused, Some(3));
         assert_eq!(manager.hook_focus().focused().unwrap().desk, "1");
@@ -3308,7 +3409,7 @@ mod tests {
             .unwrap();
         desktop.lock().unwrap().focused = Some(1);
         manager
-            .desk_command("desk-move-all-then-switch", Some("6"))
+            .desk_command("desk-move-all-then-switch", Some("6"), false)
             .unwrap();
         assert_eq!(manager.hook_focus().focused().unwrap().desk, "6");
         assert_eq!(desktop.lock().unwrap().focused, Some(1));
@@ -3383,7 +3484,11 @@ mod tests {
         // Stale float aborts isolated switch before writing anything and falls back to focus-only.
         desktop.lock().unwrap().stale.insert(2);
         desktop.lock().unwrap().written.clear();
-        assert!(manager.desk_command("desk-switch", Some("2")).is_err());
+        assert!(
+            manager
+                .desk_command("desk-switch", Some("2"), false)
+                .is_err()
+        );
         assert!(desktop.lock().unwrap().written.is_empty());
         assert_eq!(snapshot(&manager)["deskMode"], "focus");
         desktop.lock().unwrap().stale.clear();
@@ -3395,7 +3500,11 @@ mod tests {
         });
         manager.refresh();
         desktop.lock().unwrap().unavailable.insert(2);
-        assert!(manager.desk_command("desk-switch", Some("2")).is_err());
+        assert!(
+            manager
+                .desk_command("desk-switch", Some("2"), false)
+                .is_err()
+        );
         assert!(desktop.lock().unwrap().written.is_empty());
         assert_eq!(snapshot(&manager)["deskMode"], "focus");
         desktop.lock().unwrap().unavailable.clear();
@@ -3408,8 +3517,12 @@ mod tests {
             true
         });
         manager.refresh();
-        manager.desk_command("desk-switch", Some("2")).unwrap();
-        manager.desk_command("desk-switch", Some("7")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("2"), false)
+            .unwrap();
+        manager
+            .desk_command("desk-switch", Some("7"), false)
+            .unwrap();
         assert!(frame_in(&desktop, 1).x >= 999);
         assert!(frame_in(&desktop, 2).x >= 999);
         assert!(frame_in(&desktop, 3).x >= 1799);
@@ -3454,8 +3567,12 @@ mod tests {
 
         // Now park Ghostty (1) and Rider (2) again to test a parked float that becomes
         // minimised/protected before switching back to its desk and before recovery.
-        manager.desk_command("desk-switch", Some("1")).unwrap();
-        manager.desk_command("desk-switch", Some("2")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("1"), false)
+            .unwrap();
+        manager
+            .desk_command("desk-switch", Some("2"), false)
+            .unwrap();
         let rider_parked = frame_in(&desktop, 2);
         assert!(frame_in(&desktop, 1).x >= 999);
         assert!(rider_parked.x >= 999);
@@ -3465,7 +3582,11 @@ mod tests {
         // and preserve pending recovery.
         desktop.lock().unwrap().hidden_or_protected.insert(2);
         desktop.lock().unwrap().written.clear();
-        assert!(manager.desk_command("desk-switch", Some("1")).is_err());
+        assert!(
+            manager
+                .desk_command("desk-switch", Some("1"), false)
+                .is_err()
+        );
         assert!(
             desktop.lock().unwrap().written.iter().all(|m| m.id != 2),
             "must not speculatively move a minimised parked float"
@@ -3501,8 +3622,12 @@ mod tests {
         });
         manager.refresh();
         manager.tile(&mut config, float_on);
-        manager.desk_command("desk-switch", Some("1")).unwrap();
-        manager.desk_command("desk-switch", Some("2")).unwrap();
+        manager
+            .desk_command("desk-switch", Some("1"), false)
+            .unwrap();
+        manager
+            .desk_command("desk-switch", Some("2"), false)
+            .unwrap();
         assert!(frame_in(&desktop, 1).x >= 999);
         assert!(frame_in(&desktop, 2).x >= 999);
 
@@ -3550,5 +3675,147 @@ mod tests {
             assert_eq!((actual.width, actual.height), (self.width, self.height));
             actual
         }
+    }
+
+    #[test]
+    fn no_wrap_at_boundary_is_a_silent_no_op_for_focus_history_monitors_and_hooks() {
+        use crate::tiling::{Desktop, Move, Observed, Rect, WindowId};
+
+        struct SpyDesktop {
+            focused: Arc<Mutex<WindowId>>,
+            focus_calls: Arc<Mutex<Vec<WindowId>>>,
+            raise_calls: Arc<Mutex<Vec<WindowId>>>,
+            moves: Arc<Mutex<Vec<Move>>>,
+        }
+
+        impl Desktop for SpyDesktop {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                Ok([(1, 10), (2, 1020)]
+                    .into_iter()
+                    .map(|(id, x)| Observed {
+                        id,
+                        bundle_id: Some("test.editor".into()),
+                        app_name: "Editor".into(),
+                        frame: Rect {
+                            x,
+                            y: 20,
+                            width: 100,
+                            height: 100,
+                        },
+                    })
+                    .collect())
+            }
+            fn focused(&self) -> Result<WindowId, String> {
+                Ok(*self.focused.lock().unwrap())
+            }
+            fn focus(&self, id: WindowId) -> Result<(), String> {
+                self.focus_calls.lock().unwrap().push(id);
+                *self.focused.lock().unwrap() = id;
+                Ok(())
+            }
+            fn raise(&self, id: WindowId) -> Result<(), String> {
+                self.raise_calls.lock().unwrap().push(id);
+                Ok(())
+            }
+            fn apply(&mut self, moves: &[Move]) {
+                self.moves.lock().unwrap().extend_from_slice(moves);
+            }
+        }
+
+        let desks_config = desks::Config::parse(Some(&json!({
+            "named": [
+                {"name": "Code", "display": "ext"},
+                {"name": "Docs", "display": "ext"},
+                {"name": "Notes", "display": "int"}
+            ],
+            "overlay": ""
+        })))
+        .unwrap();
+        let focused = Arc::new(Mutex::new(1));
+        let focus_calls = Arc::new(Mutex::new(Vec::new()));
+        let raise_calls = Arc::new(Mutex::new(Vec::new()));
+        let moves = Arc::new(Mutex::new(Vec::new()));
+        let manager = Manager::with_config(
+            || Observation {
+                displays: two_displays(),
+                focused: Some("test.editor".into()),
+                ..observation()
+            },
+            move || Ok(desks_config.clone()),
+            Box::new(SpyDesktop {
+                focused: focused.clone(),
+                focus_calls: focus_calls.clone(),
+                raise_calls: raise_calls.clone(),
+                moves: moves.clone(),
+            }),
+        );
+        let (tx, events) = std::sync::mpsc::channel();
+        manager.events.set(tx).ok().unwrap();
+        manager.refresh();
+        manager.update(|state| {
+            state.requested = true;
+            state.paused = true;
+            true
+        });
+        manager.tile(&mut Default::default(), || Ok(Default::default()));
+
+        // Move Code -> Docs -> Code so back history is Docs.
+        manager.desk_command("desk-next", None, true).unwrap();
+        assert!(matches!(events.try_recv(), Ok(Event::Wake)));
+        assert_eq!(manager.hook_focus().focused().unwrap().desk, "Docs");
+        manager.desk_command("desk-previous", None, true).unwrap();
+        assert!(matches!(events.try_recv(), Ok(Event::Wake)));
+        assert_eq!(manager.hook_focus().focused().unwrap().desk, "Code");
+
+        // Clear recorded desktop calls before hitting the first boundary.
+        focus_calls.lock().unwrap().clear();
+        raise_calls.lock().unwrap().clear();
+        moves.lock().unwrap().clear();
+        let before_snap = snapshot(&manager);
+        let before_hook = manager.hook_focus().focused().unwrap();
+
+        // First end: successful no-op.
+        assert_eq!(manager.desk_command("desk-previous", None, true), Ok(()));
+        assert!(events.try_recv().is_err(), "no-op must not wake hooks");
+        assert!(focus_calls.lock().unwrap().is_empty());
+        assert!(raise_calls.lock().unwrap().is_empty());
+        assert!(moves.lock().unwrap().is_empty());
+        assert_eq!(snapshot(&manager), before_snap);
+        assert_eq!(manager.hook_focus().focused().unwrap(), before_hook);
+        assert_eq!(
+            manager
+                .tile(&mut Default::default(), || Ok(Default::default()))
+                .focused()
+                .unwrap(),
+            before_hook
+        );
+
+        // Back history is preserved: desk-back still returns to Docs.
+        manager.desk_command("desk-back", None, false).unwrap();
+        assert!(matches!(events.try_recv(), Ok(Event::Wake)));
+        assert_eq!(manager.hook_focus().focused().unwrap().desk, "Docs");
+
+        // Step to the last desk (Notes on int) and hit the far boundary.
+        manager.desk_command("desk-next", None, true).unwrap();
+        assert!(matches!(events.try_recv(), Ok(Event::Wake)));
+        assert_eq!(manager.hook_focus().focused().unwrap().desk, "Notes");
+        focus_calls.lock().unwrap().clear();
+        raise_calls.lock().unwrap().clear();
+        moves.lock().unwrap().clear();
+        let end_snap = snapshot(&manager);
+        let end_hook = manager.hook_focus().focused().unwrap();
+
+        assert_eq!(manager.desk_command("desk-next", None, true), Ok(()));
+        assert!(events.try_recv().is_err(), "no-op must not wake hooks");
+        assert!(focus_calls.lock().unwrap().is_empty());
+        assert!(raise_calls.lock().unwrap().is_empty());
+        assert!(moves.lock().unwrap().is_empty());
+        assert_eq!(snapshot(&manager), end_snap);
+        assert_eq!(manager.hook_focus().focused().unwrap(), end_hook);
+
+        // Wrapping without --no-wrap still wraps from Notes to Code.
+        manager.desk_command("desk-next", None, false).unwrap();
+        assert!(matches!(events.try_recv(), Ok(Event::Wake)));
+        assert_eq!(manager.hook_focus().focused().unwrap().desk, "Code");
     }
 }

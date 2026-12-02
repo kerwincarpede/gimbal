@@ -87,10 +87,13 @@ pub(super) fn host(manager: Arc<Manager>, before_serving: impl FnOnce()) -> io::
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Request {
     version: u64,
     command: String,
     target: Option<String>,
+    #[serde(default)]
+    no_wrap: bool,
 }
 
 fn write_json(output: &mut impl Write, value: &Value) -> io::Result<()> {
@@ -116,6 +119,15 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
             &json!({"version":1,"error":"incompatibleVersion"}),
         );
     }
+    if req.no_wrap && !crate::tiling::actions::desk_steps(&req.command) {
+        return write_json(&mut stream, &json!({"version":1,"error":"invalidRequest"}));
+    }
+    if req.target.is_some()
+        && crate::tiling::actions::desk_verb(&req.command).is_some()
+        && !crate::tiling::actions::desk_needs_name(&req.command)
+    {
+        return write_json(&mut stream, &json!({"version":1,"error":"invalidRequest"}));
+    }
     struct Subscription<'a>(&'a AtomicUsize);
     impl Drop for Subscription<'_> {
         fn drop(&mut self) {
@@ -136,7 +148,7 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
             Some(manager.bench_command(&req.command, req.target.as_deref()))
         }
         command => crate::tiling::actions::desk_verb(command).map(|verb| {
-            let result = manager.desk_command(verb, req.target.as_deref());
+            let result = manager.desk_command(verb, req.target.as_deref(), req.no_wrap);
             // Report the focus the command left, not the one before it.
             manager.refresh();
             result
@@ -271,17 +283,17 @@ fn connect(dir: &Path) -> Result<UnixStream, String> {
     UnixStream::connect(dir.join("v1.sock")).map_err(stopped)
 }
 
-pub(super) fn client(command: &str, target: Option<&str>) -> Result<(), String> {
+pub(super) fn client(command: &str, target: Option<&str>, no_wrap: bool) -> Result<(), String> {
     let mut stream = connect(&directory().map_err(stopped)?)?;
     let io_error = |e: io::Error| e.to_string();
     stream
         .set_read_timeout(Some(Duration::from_secs(45)))
         .map_err(io_error)?;
-    write_json(
-        &mut stream,
-        &json!({"version":1,"command":command,"target":target}),
-    )
-    .map_err(io_error)?;
+    let mut request = json!({"version":1,"command":command,"target":target});
+    if no_wrap {
+        request["noWrap"] = json!(true);
+    }
+    write_json(&mut stream, &request).map_err(io_error)?;
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     loop {
@@ -329,6 +341,15 @@ mod tests {
         command: &str,
         target: Option<&str>,
     ) -> BufReader<UnixStream> {
+        desk_request(manager, version, command, target, false)
+    }
+    fn desk_request(
+        manager: Arc<Manager>,
+        version: u64,
+        command: &str,
+        target: Option<&str>,
+        no_wrap: bool,
+    ) -> BufReader<UnixStream> {
         let (mut client, server) = UnixStream::pair().unwrap();
         client
             .set_read_timeout(Some(Duration::from_secs(2)))
@@ -336,11 +357,11 @@ mod tests {
         thread::spawn(move || {
             let _ = serve(server, &manager);
         });
-        write_json(
-            &mut client,
-            &json!({"version":version,"command":command,"target":target}),
-        )
-        .unwrap();
+        let mut req = json!({"version":version,"command":command,"target":target});
+        if no_wrap {
+            req["noWrap"] = json!(true);
+        }
+        write_json(&mut client, &req).unwrap();
         BufReader::new(client)
     }
     fn response(client: &mut BufReader<UnixStream>) -> Value {
@@ -840,5 +861,99 @@ mod tests {
                 ("bench-switch".into(), None),
             ]
         );
+    }
+
+    #[test]
+    fn desk_step_requests_respect_no_wrap_and_reject_unsupported_arguments() {
+        use crate::tiling::{Desktop, Move, Observed, Tiler};
+        struct EmptyDesktop;
+        impl Desktop for EmptyDesktop {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                Ok(Vec::new())
+            }
+            fn apply(&mut self, _moves: &[Move]) {}
+        }
+        let manager = Arc::new(Manager::new(|| Observation {
+            supported: true,
+            permission: true,
+            conflict: None,
+            focused: None,
+            displays: displays(),
+        }));
+        *manager.tiler.lock().unwrap() = Tiler::new(Box::new(EmptyDesktop));
+        let focused_desk = |snap: &Value| {
+            snap["desks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|desk| desk["focused"] == true)
+                .map(|desk| desk["name"].as_str().unwrap().to_owned())
+        };
+        response(&mut request(manager.clone(), 1, "enable"));
+        assert_eq!(
+            focused_desk(&response(&mut request(manager.clone(), 1, "status"))).as_deref(),
+            Some("1")
+        );
+
+        // Bounded previous at the first Workspace stays on 1 with no error,
+        // for both canonical workspace-* and legacy desk-* spellings.
+        for verb in ["workspace-previous", "desk-previous"] {
+            let at_start = response(&mut desk_request(manager.clone(), 1, verb, None, true));
+            assert!(at_start.get("error").is_none(), "{verb}");
+            assert_eq!(focused_desk(&at_start).as_deref(), Some("1"), "{verb}");
+        }
+
+        // Stepping forward with workspace-next and noWrap advances normally.
+        let stepped = response(&mut desk_request(
+            manager.clone(),
+            1,
+            "workspace-next",
+            None,
+            true,
+        ));
+        assert!(stepped.get("error").is_none());
+        assert_eq!(focused_desk(&stepped).as_deref(), Some("2"));
+
+        // Wrapping remains the default without noWrap.
+        response(&mut target_request(
+            manager.clone(),
+            1,
+            "workspace-switch",
+            Some("7"),
+        ));
+        for verb in ["workspace-next", "desk-next"] {
+            let stopped = response(&mut desk_request(manager.clone(), 1, verb, None, true));
+            assert!(stopped.get("error").is_none(), "{verb}");
+            assert_eq!(focused_desk(&stopped).as_deref(), Some("7"), "{verb}");
+        }
+        let wrapped = response(&mut request(manager.clone(), 1, "workspace-next"));
+        assert!(wrapped.get("error").is_none());
+        assert_eq!(focused_desk(&wrapped).as_deref(), Some("1"));
+        let wrapped_back = response(&mut request(manager.clone(), 1, "desk-previous"));
+        assert!(wrapped_back.get("error").is_none());
+        assert_eq!(focused_desk(&wrapped_back).as_deref(), Some("7"));
+
+        // Unsupported arguments and combined strings are rejected.
+        for verb in ["workspace-back", "desk-back", "status"] {
+            assert_eq!(
+                response(&mut desk_request(manager.clone(), 1, verb, None, true))["error"],
+                "invalidRequest",
+                "{verb}"
+            );
+        }
+        for verb in ["workspace-next", "desk-next"] {
+            assert_eq!(
+                response(&mut target_request(manager.clone(), 1, verb, Some("2")))["error"],
+                "invalidRequest",
+                "{verb}"
+            );
+        }
+        for bad in ["workspace-next --no-wrap", "desk-next --wrap"] {
+            assert_eq!(
+                response(&mut request(manager.clone(), 1, bad))["error"],
+                "unknownCommand",
+                "{bad}"
+            );
+        }
     }
 }

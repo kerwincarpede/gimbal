@@ -297,6 +297,34 @@ mod tests {
                 DeskCommand::parse(command).map(Binding::Desk)
             );
         }
+        let mut bounded = config();
+        bounded
+            .direct
+            .insert("Alt+Comma".into(), "workspace-previous --no-wrap".into());
+        bounded
+            .direct
+            .insert("Alt+Period".into(), "workspace-next --no-wrap".into());
+        bounded
+            .direct
+            .insert("Alt+Shift+Comma".into(), "desk-previous --no-wrap".into());
+        bounded
+            .direct
+            .insert("Alt+Shift+Period".into(), "desk-next --no-wrap".into());
+        let mut bounded_keys = Shortcuts {
+            registered: bindings(&bounded, false).unwrap(),
+            ..Default::default()
+        };
+        for (chord, command) in [
+            ("Alt+Comma", "workspace-previous --no-wrap"),
+            ("Alt+Period", "workspace-next --no-wrap"),
+            ("Alt+Shift+Comma", "desk-previous --no-wrap"),
+            ("Alt+Shift+Period", "desk-next --no-wrap"),
+        ] {
+            assert_eq!(
+                bounded_keys.key(parse(chord).unwrap().id(), true, now),
+                DeskCommand::parse(command).map(Binding::Desk)
+            );
+        }
         let run = parse("Alt+C").unwrap().id();
         assert_eq!(
             keys.key(run, true, now),
@@ -323,7 +351,21 @@ mod tests {
         );
         cfg.direct = [("J".into(), "next".into())].into();
         assert!(bindings(&cfg, false).unwrap_err().contains("modifier"));
-        for bad in ["desk-switch", "desk-next 2", "desk-jump 1"] {
+        for bad in [
+            "desk-switch",
+            "workspace-switch",
+            "desk-next 2",
+            "workspace-next 2",
+            "desk-next --wrap",
+            "workspace-next --wrap",
+            "desk-previous --no-wrap 1",
+            "workspace-previous --no-wrap 1",
+            "desk-next --no-wrap --no-wrap",
+            "workspace-next --no-wrap --no-wrap",
+            "desk-back --no-wrap",
+            "workspace-back --no-wrap",
+            "desk-jump 1",
+        ] {
             cfg.direct = [("Alt+J".into(), bad.into())].into();
             assert!(bindings(&cfg, false).unwrap_err().contains(bad), "{bad}");
         }
@@ -337,7 +379,12 @@ mod tests {
                 .unwrap_err()
                 .contains("needs a command")
         );
-        cfg.service = [("D".into(), "desk-next".into())].into();
+        cfg.service = [
+            ("D".into(), "workspace-next".into()),
+            ("E".into(), "workspace-previous --no-wrap".into()),
+            ("F".into(), "desk-next --no-wrap".into()),
+        ]
+        .into();
         assert!(bindings(&cfg, true).is_ok());
     }
 }
