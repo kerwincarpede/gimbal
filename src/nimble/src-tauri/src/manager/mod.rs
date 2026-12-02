@@ -17,6 +17,15 @@ pub fn desks_schema() -> schemars::Schema {
 pub fn check_desks(value: &serde_json::Value) -> Result<(), String> {
     desk_config::Config::parse(Some(value)).map(|_| ())
 }
+/// The configured workspace names in the order they appear in tiling.toml.
+pub(crate) fn desk_names(value: Option<&serde_json::Value>) -> Result<Vec<String>, String> {
+    Ok(desk_config::Config::parse(value)?
+        .named
+        .into_iter()
+        .map(|desk| desk.name)
+        .collect())
+}
+
 #[cfg(unix)]
 mod endpoint;
 #[cfg(unix)]
@@ -973,6 +982,57 @@ pub(crate) fn send_bench_window(
     })
 }
 
+/// Looks up a captured AX element without identifying, managing or moving it.
+/// Exactly one CFEqual match is required; session IDs, titles and frames are
+/// deliberately not used to join the two desktops.
+#[cfg(target_os = "macos")]
+pub(crate) fn capture_bench_window(
+    element: &core_foundation::base::CFType,
+) -> Result<(String, usize), String> {
+    let manager = MANAGER.get().ok_or("Window management is unavailable.")?;
+    let state = manager.state.lock().unwrap();
+    if state.ownership() != "manager" || state.paused {
+        return Err("Enable and unpause window management to capture workspaces and order.".into());
+    }
+    if state.desk_error.is_some() || state.tiling_error.is_some() {
+        return Err("Window management could not read the current workspace layout.".into());
+    }
+    let tiler = manager.tiler.lock().unwrap();
+    let windows = tiler
+        .capture_windows()
+        .into_iter()
+        .filter(|(_, desk, _)| {
+            state
+                .desks
+                .config
+                .named
+                .iter()
+                .any(|named| named.name == *desk)
+        })
+        .collect();
+    match_captured_element(element, windows)
+}
+
+#[cfg(target_os = "macos")]
+fn match_captured_element(
+    element: &core_foundation::base::CFType,
+    windows: Vec<(core_foundation::base::CFType, String, usize)>,
+) -> Result<(String, usize), String> {
+    use core_foundation::base::{CFEqual, TCFType};
+    let matches: Vec<_> = windows
+        .into_iter()
+        .filter(|(candidate, _, _)| {
+            // SAFETY: Both retained CF objects are alive for the comparison.
+            unsafe { CFEqual(candidate.as_CFTypeRef(), element.as_CFTypeRef()) != 0 }
+        })
+        .collect();
+    match matches.as_slice() {
+        [(_, desk, order)] => Ok((desk.clone(), *order)),
+        [] => Err("Unmanaged window, or no live workspace tree position.".into()),
+        _ => Err("More than one managed Accessibility element matched; skipped.".into()),
+    }
+}
+
 /// Places a saved bench frame without overriding desk recovery or treating it as a manual drop.
 #[cfg(target_os = "macos")]
 pub(crate) fn place_bench_frame(
@@ -1171,6 +1231,32 @@ mod tests {
 
     fn snapshot(manager: &Manager) -> Value {
         manager.state.lock().unwrap().snapshot()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn capture_requires_exactly_one_equal_retained_element() {
+        use core_foundation::{base::TCFType, string::CFString};
+        let a = CFString::new("window A").as_CFType();
+        let equal = CFString::new("window A").as_CFType();
+        let other = CFString::new("window B").as_CFType();
+        assert_eq!(
+            match_captured_element(&a, vec![(equal.clone(), "Code".into(), 2)]),
+            Ok(("Code".into(), 2))
+        );
+        assert!(
+            match_captured_element(&a, vec![(other, "Code".into(), 2)])
+                .unwrap_err()
+                .contains("Unmanaged")
+        );
+        assert!(
+            match_captured_element(
+                &a,
+                vec![(a.clone(), "Code".into(), 1), (equal, "Mail".into(), 0)]
+            )
+            .unwrap_err()
+            .contains("More than one")
+        );
     }
 
     #[test]

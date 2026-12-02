@@ -3,6 +3,9 @@ import { unavailableTargets } from "../runtime/types";
 import type { OpenWindow, OpenWindows, Profile, SavedLayout, WorkspaceDisplay } from "./api";
 import {
   appItemsForPlatform,
+  ambiguousPlacements,
+  captureAssignmentProblem,
+  mergeCapturedWindows,
   buildDisplayPreview,
   canvasDisplays,
   captureItems,
@@ -192,7 +195,7 @@ describe("layout helpers", () => {
           },
         ],
       }),
-    ).toContain("distinct window titles");
+    ).toBeNull();
 
     expect(
       layoutProblem({
@@ -327,7 +330,7 @@ describe("more layout validation", () => {
     );
   });
 
-  it("allows the same app twice with distinct titles, but not the same title", () => {
+  it("allows overlapping titles to remain editable while diagnosing them", () => {
     expect(
       layoutProblem(
         withLayouts([
@@ -341,7 +344,9 @@ describe("more layout validation", () => {
           { platform: "linux", displays: ["DP-1"], placements: [placement({ title: "Docs" }), placement({ id: "p2", title: " Docs " })] },
         ]),
       ),
-    ).toContain("distinct window titles");
+    ).toBeNull();
+    const profile = withLayouts([{ platform: "linux", displays: ["DP-1"], placements: [placement({ title: "Docs" }), placement({ id: "p2", title: " Docs " })] }]);
+    expect([...ambiguousPlacements(profile, profile.layouts![0])]).toEqual(["p1", "p2"]);
   });
 
   it("refuses offsets outside 0–100% and sizes that are not finite", () => {
@@ -536,5 +541,59 @@ describe("captureItems", () => {
 
   it("makes nothing when no window is chosen", () => {
     expect(captureItems(open, new Set(), "linux")).toEqual({ items: [], layouts: [{ ...connectedSetup("linux", liveDisplays) }] });
+  });
+
+  it("captures chosen tree order across apps only when opted in", () => {
+    const managed: OpenWindows = { ...open, windows: open.windows.slice(0, 3).map((window, i) => ({ ...window, assignment: { state: "managed", desk: "Code", order: 2 - i } })) };
+    const chosen = new Set(["w1", "w2", "w3"]);
+    expect(captureItems(managed, chosen, "linux").layouts[0].placements.map((p) => p.desk)).toEqual([undefined, undefined, undefined]);
+    const captured = captureItems(managed, chosen, "linux", true);
+    expect(captured.layouts[0].placements.map((p) => [p.title, p.desk])).toEqual([["General", "Code"], ["Notes", "Code"], ["Docs", "Code"]]);
+    expect(captured.items).toHaveLength(2);
+  });
+
+  it("reports unmanaged, unavailable, blank and duplicate same-app rows without assigning them", () => {
+    const duplicate = { ...open.windows[0], id: "duplicate" };
+    expect(captureAssignmentProblem(open.windows[0], [...open.windows, duplicate])).toContain("distinct");
+    expect(captureAssignmentProblem({ ...duplicate, title: " " }, [...open.windows, { ...duplicate, title: " " }])).toContain("distinct");
+    expect(captureAssignmentProblem(open.windows[0], open.windows)).toContain("unavailable");
+    const skipped: OpenWindow = { ...open.windows[0], assignment: { state: "skipped", reason: "Manager disabled" } };
+    expect(captureAssignmentProblem(skipped, [skipped])).toBe("Manager disabled");
+    const result = captureItems({ ...open, windows: [skipped, duplicate] }, new Set([skipped.id, duplicate.id]), "linux", true);
+    expect(result.layouts[0].placements.every((p) => !p.desk)).toBe(true);
+    expect(layoutProblem({ id: "new", name: "New", ...result })).toBeNull();
+  });
+
+  it("merges only chosen placements and orders selected slots without touching unticked rows", () => {
+    const selected = new Set(["w1", "w2"]);
+    const baseCapture = captureItems(open, new Set(["w1", "w2", "w3"]), "linux");
+    const profile: Profile = { id: "work", name: "Work", ...baseCapture, landingDesk: "Mail" };
+    const [first, second, untouched] = profile.layouts![0].placements;
+    profile.layouts![0].placements = [first, untouched, second];
+    first.desk = "Old";
+    const managed: OpenWindows = { ...open, windows: open.windows.map((window, i) => ({ ...window, assignment: { state: "managed", desk: "Code", order: 3 - i } })) };
+    const next = mergeCapturedWindows(profile, managed, selected, "linux", true);
+    expect(next.landingDesk).toBe("Mail");
+    expect(next.items).toEqual(profile.items);
+    expect(next.layouts![0].placements.map((p) => p.title)).toEqual(["Notes", "", "Docs"]);
+    expect(next.layouts![0].placements[1]).toBe(untouched);
+    expect(next.layouts![0].placements[2].desk).toBe("Code");
+    const skipped = mergeCapturedWindows(profile, open, new Set(["w1"]), "linux", true);
+    expect(skipped.layouts![0].placements[0].desk).toBe("Old");
+    expect(skipped.layouts![0].placements[1]).toBe(untouched);
+  });
+
+  it("adds chosen apps and setups, reuses a unique wildcard and handles absent displays", () => {
+    const profile = profileWithApp();
+    const next = mergeCapturedWindows(profile, open, new Set(["w3"]), "linux", false);
+    expect(next.items).toHaveLength(3);
+    expect(next.layouts![0].placements).toHaveLength(1);
+    const single = { ...open, windows: [open.windows[0]] };
+    const first = mergeCapturedWindows(profile, single, new Set(["w1"]), "linux", false);
+    const placement = first.layouts![0].placements[0];
+    const second = mergeCapturedWindows(first, single, new Set(["w1"]), "linux", false);
+    expect(second.layouts![0].placements[0].id).toBe(placement.id);
+    expect(second.layouts![0].placements).toHaveLength(1);
+    expect(mergeCapturedWindows(profile, { ...open, displays: [] }, new Set(["w3"]), "linux", false).layouts).toEqual([]);
   });
 });

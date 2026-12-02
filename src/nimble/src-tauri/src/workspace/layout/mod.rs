@@ -131,6 +131,25 @@ pub(super) struct OpenWindow {
     pub(super) title: String,
     pub(super) display_id: String,
     pub(super) rect: RelativeRect,
+    pub(super) assignment: CapturedAssignment,
+}
+
+/// Read-only live capture metadata, never persisted. Mirrors `CapturedAssignment`
+/// in `src/workspace/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub(super) enum CapturedAssignment {
+    Managed { desk: String, order: usize },
+    Skipped { reason: String },
+}
+
+impl CapturedAssignment {
+    fn unsupported() -> Self {
+        Self::Skipped {
+            reason: "Workspace and order capture is only available with the macOS window manager."
+                .into(),
+        }
+    }
 }
 
 /// The windows open now, or why they cannot be read.
@@ -276,6 +295,7 @@ pub(super) fn capture<D: WindowAccess>(
             if !windows_seen.insert(key) {
                 continue;
             }
+            let assignment = desktop.capture_assignment(&window.handle);
             kept.push(window.handle);
             let Some((display, _)) = target_display(displays, "", window.frame) else {
                 continue;
@@ -287,6 +307,7 @@ pub(super) fn capture<D: WindowAccess>(
                 title: window.title,
                 display_id: display.id.clone(),
                 rect: relative_rect(display.work_area, window.frame),
+                assignment,
             });
         }
     }
@@ -320,6 +341,36 @@ pub(super) fn relative_rect(area: Rect, frame: Rect) -> RelativeRect {
     }
 }
 
+/// Finds saved selectors that could match the same window. Keep them editable,
+/// but skip them when opening, inspecting or restoring a bench.
+pub(super) fn ambiguous_placements(profile: &Profile, layout: &SavedLayout) -> HashSet<String> {
+    let mut seen: Vec<(&Placement, &AppId)> = Vec::new();
+    let mut ambiguous = HashSet::new();
+    for placement in &layout.placements {
+        let Some(Target::App { app }) = profile
+            .items
+            .iter()
+            .find(|item| item.id == placement.item_id)
+            .map(|item| item.targets.for_platform(layout.platform))
+        else {
+            continue;
+        };
+        let title = placement.title.trim();
+        for (other, other_app) in &seen {
+            if apps::same_identity(other_app, app)
+                && (title.is_empty()
+                    || other.title.trim().is_empty()
+                    || title == other.title.trim())
+            {
+                ambiguous.insert(other.id.clone());
+                ambiguous.insert(placement.id.clone());
+            }
+        }
+        seen.push((placement, app));
+    }
+    ambiguous
+}
+
 pub(super) fn validate(profile: &Profile) -> Result<(), String> {
     if let Some(command) = &profile.wayland_command {
         Target::Command {
@@ -346,29 +397,19 @@ pub(super) fn validate(profile: &Profile) -> Result<(), String> {
         }
         topologies.push((layout.platform, topology));
         let mut ids = HashSet::new();
-        let mut selectors: Vec<(&AppId, &str)> = Vec::new();
         for placement in &layout.placements {
             if placement.id.trim().is_empty() || !ids.insert(&placement.id) {
                 return Err("Each window placement needs a unique ID.".into());
             }
-            let Some(Target::App { app }) = profile
-                .items
-                .iter()
-                .find(|item| item.id == placement.item_id)
-                .map(|item| item.targets.for_platform(layout.platform))
-            else {
-                return Err("Each placement needs a bench application on its platform.".into());
-            };
-            let title = placement.title.trim();
-            if selectors.iter().any(|(existing, other)| {
-                apps::same_identity(existing, app)
-                    && (title.is_empty() || other.is_empty() || *other == title)
+            if !profile.items.iter().any(|item| {
+                item.id == placement.item_id
+                    && matches!(
+                        item.targets.for_platform(layout.platform),
+                        Target::App { .. }
+                    )
             }) {
-                return Err(
-                    "Give placements for the same application distinct window titles.".into(),
-                );
+                return Err("Each placement needs a bench application on its platform.".into());
             }
-            selectors.push((app, title));
             if !layout.displays.contains(&placement.display_id) {
                 return Err("Choose a display from this setup for each placement.".into());
             }
@@ -495,6 +536,10 @@ pub(super) struct Window<T> {
 }
 
 pub(super) trait WindowAccess {
+    /// Reads membership without registering or moving this window.
+    fn capture_assignment(&self, _: &Self::Handle) -> CapturedAssignment {
+        CapturedAssignment::unsupported()
+    }
     type Handle;
     fn windows(&self, app: &AppId) -> Result<Vec<Window<Self::Handle>>, String>;
     fn place(&self, window: &Self::Handle, app: &AppId, rect: Rect) -> Result<(), String>;
@@ -1128,14 +1173,22 @@ mod tests {
             "HDMI-1",
             rect(50, 0, 50, 100),
         ));
-        assert!(
-            validate(&ambiguous_selectors)
-                .unwrap_err()
-                .contains("distinct window titles")
+        assert!(validate(&ambiguous_selectors).is_ok());
+        assert_eq!(
+            ambiguous_placements(&ambiguous_selectors, &ambiguous_selectors.layouts[0]).len(),
+            2
         );
 
         ambiguous_selectors.layouts[0].placements[0].title = "Code".into();
         assert!(validate(&ambiguous_selectors).is_ok());
+        assert!(
+            ambiguous_placements(&ambiguous_selectors, &ambiguous_selectors.layouts[0]).is_empty()
+        );
+        ambiguous_selectors.layouts[0].placements[0].title = " Notes ".into();
+        assert_eq!(
+            ambiguous_placements(&ambiguous_selectors, &ambiguous_selectors.layouts[0]).len(),
+            2
+        );
 
         let mut missing_display = valid.clone();
         missing_display.layouts[0].placements[0].display_id = "eDP-1".into();
@@ -1750,6 +1803,7 @@ mod tests {
                     title: "Docs".into(),
                     display_id: "HDMI-1".into(),
                     rect: rect(25, 0, 75, 50),
+                    assignment: CapturedAssignment::unsupported(),
                 },
                 OpenWindow {
                     id: "window-2".into(),
@@ -1760,6 +1814,7 @@ mod tests {
                     title: "main.rs".into(),
                     display_id: "DP-1".into(),
                     rect: rect(0, 0, 50, 100),
+                    assignment: CapturedAssignment::unsupported(),
                 },
             ]
         );

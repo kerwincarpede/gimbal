@@ -312,6 +312,13 @@ fn set_geometry<T>(element: &CFType, name: &str, kind: u32, data: &T) -> Result<
 }
 
 impl WindowAccess for Desktop {
+    fn capture_assignment(&self, (element, _, _): &Self::Handle) -> super::CapturedAssignment {
+        match crate::manager::capture_bench_window(element) {
+            Ok((desk, order)) => super::CapturedAssignment::Managed { desk, order },
+            Err(reason) => super::CapturedAssignment::Skipped { reason },
+        }
+    }
+
     fn routes_desks(&self) -> bool {
         true
     }

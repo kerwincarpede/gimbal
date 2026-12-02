@@ -6,6 +6,7 @@ import type { Platform } from "../runtime/types";
 import type { Displays, Placement, Profile, RelativeRect, SavedLayout } from "./api";
 import {
   LAYOUT_PRESETS,
+  ambiguousPlacements,
   appItemsForPlatform,
   canvasDisplays,
   connectedSetup,
@@ -14,6 +15,7 @@ import {
   sameTopology,
   updateRectField,
 } from "./layouts";
+import { PlacementDestination, WorkspacePicker } from "./Destinations";
 import { plural } from "./profile";
 
 /** A small drawing of a preset's rectangle on a screen. */
@@ -61,7 +63,7 @@ export function Canvas({ profile, layout, live, platform, selected, onSelect, on
                 const style = { left: `${placement.rect.x}%`, top: `${placement.rect.y}%`, width: `${placement.rect.width}%`, height: `${placement.rect.height}%` };
                 const body = (
                   <>
-                    <span className="wr-bar"><i /><i /><i />{item.label}</span>
+                    <span className="wr-bar"><i /><i /><i />{item.label}{!mini && ` · ${placement.desk ?? "No workspace"}`}</span>
                     <span className="wr-body"><AppTile name={item.label} size={mini ? 14 : 20} /></span>
                   </>
                 );
@@ -85,6 +87,7 @@ export function Canvas({ profile, layout, live, platform, selected, onSelect, on
 interface ArrangeProps {
   profile: Profile;
   displays: Displays | null;
+  deskNames?: string[] | null;
   onChange: (profile: Profile, options?: { quiet?: boolean }) => void;
 }
 
@@ -92,7 +95,7 @@ interface ArrangeProps {
  * Arrange windows: pick a display setup, pick an app, then a preset, and the
  * window's rectangle snaps into place. Exact percentages sit under a disclosure.
  */
-export default function Arrange({ profile, displays, onChange }: ArrangeProps) {
+export default function Arrange({ profile, displays, deskNames = null, onChange }: ArrangeProps) {
   const { platform, wayland } = useHost();
   const ids = useId();
   const layouts = profile.layouts ?? [];
@@ -158,6 +161,9 @@ export default function Arrange({ profile, displays, onChange }: ArrangeProps) {
         <h3>Arrange windows</h3>
         <p className="sub">Optional. Save where each app's window goes for a set of displays. When you launch, Nimble uses the setup that matches the displays you have connected.</p>
       </div>
+      <p className="sub">Workspace targets join the macOS manager's tiling layout; rectangles are only the per-display fallback. Capture saves live tree order, but Reapply does not rebuild a global cross-app order.</p>
+      <WorkspacePicker label="Landing workspace" empty="No landing workspace" names={deskNames} value={profile.landingDesk} onChange={(landingDesk) => onChange({ ...profile, landingDesk })} />
+      {current && ambiguousPlacements(profile, current.layout).size > 0 && <p className="msg bad">Some same-app windows need distinct, non-empty titles. Their placements are saved but skipped when running this bench.</p>}
       <div className="setups" role="tablist" aria-label="Display setups">
         {mine.map(({ layout }, index) => (
           <button key={index} type="button" role="tab" className="tab" aria-selected={index === setup} onClick={() => {
@@ -225,6 +231,9 @@ export default function Arrange({ profile, displays, onChange }: ArrangeProps) {
               <p className="msg">{placement ? "Click a display to move the window there." : "Pick an app first."}</p>
             </div>
           </div>
+          {placement && (
+            <PlacementDestination placement={placement} layout={current.layout} displays={displays} names={deskNames} onChange={updatePlacement} />
+          )}
           {placement && (
             <details className="exact-box">
               <summary>Exact position for {profile.items.find(({ id }) => id === placement.itemId)?.label}</summary>

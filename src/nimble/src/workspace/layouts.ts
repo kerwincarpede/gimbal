@@ -107,6 +107,22 @@ export function sameAppIdentity(left: AppId, right: AppId): boolean {
   }
 }
 
+/** Saved selectors that overlap: they remain editable but are never routed. */
+export function ambiguousPlacements(profile: Profile, layout: SavedLayout): Set<string> {
+  const ambiguous = new Set<string>();
+  for (const placement of layout.placements) {
+    const target = profile.items.find((item) => item.id === placement.itemId)?.targets[layout.platform];
+    if (target?.type !== "app") continue;
+    for (const other of layout.placements) {
+      if (other === placement) continue;
+      const otherTarget = profile.items.find((item) => item.id === other.itemId)?.targets[layout.platform];
+      if (otherTarget?.type === "app" && sameAppIdentity(target.app, otherTarget.app)
+        && (!placement.title.trim() || !other.title.trim() || placement.title.trim() === other.title.trim())) ambiguous.add(placement.id);
+    }
+  }
+  return ambiguous;
+}
+
 /** Client-side layout validation mirroring `layout::validate` in Rust. */
 export function layoutProblem(profile: Profile): string | null {
   if (profile.waylandCommand) {
@@ -129,7 +145,6 @@ export function layoutProblem(profile: Profile): string | null {
     seenTopologies.push(layout);
 
     const ids = new Set<string>();
-    const selectors: { app: AppId; title: string }[] = [];
     for (const placement of layout.placements) {
       if (!placement.id.trim() || ids.has(placement.id)) {
         return "Each window placement needs a unique ID.";
@@ -140,17 +155,6 @@ export function layoutProblem(profile: Profile): string | null {
       if (!target || target.type !== "app") {
         return "Each placement needs a bench application on its platform.";
       }
-      const title = placement.title.trim();
-      if (
-        selectors.some(
-          (existing) =>
-            sameAppIdentity(existing.app, target.app) &&
-            (!title || !existing.title || existing.title === title),
-        )
-      ) {
-        return "Give placements for the same application distinct window titles.";
-      }
-      selectors.push({ app: target.app, title });
       if (!layout.displays.includes(placement.displayId)) {
         return "Choose a display from this setup for each placement.";
       }
@@ -368,9 +372,79 @@ export function placeFromWindows(
   return { layouts, placed };
 }
 
-/** What a group of captured windows of one app becomes: one item, a placement per window. */
-export function captureItems(open: OpenWindows, chosen: Set<string>, platform: SavedLayout["platform"]): { items: Action[]; layouts: SavedLayout[] } {
+/** Why this row cannot safely supply a saved workspace selector. */
+export function captureAssignmentProblem(window: OpenWindow, all: OpenWindow[]): string | null {
+  const peers = all.filter((other) => sameAppIdentity(other.app, window.app));
+  if ((peers.length > 1 && !window.title.trim()) || peers.some((other) => other.id !== window.id && other.title.trim() === window.title.trim())) {
+    return "Skipped workspace and order: give same-app windows distinct, non-empty titles.";
+  }
+  if (window.assignment?.state !== "managed") return window.assignment?.reason ?? "Workspace and order are unavailable for this window.";
+  return null;
+}
+
+function orderedCapture(open: OpenWindows, chosen: Set<string>, assignments: boolean): OpenWindow[] {
   const picked = open.windows.filter((window) => chosen.has(window.id));
+  if (!assignments) return picked;
+  // Only managed, unambiguous rows participate; skipped rows keep their slots.
+  const sorted = picked.filter((window) => !captureAssignmentProblem(window, open.windows)).sort((a, b) => {
+    if (a.assignment?.state !== "managed" || b.assignment?.state !== "managed") return 0;
+    return a.assignment.desk.localeCompare(b.assignment.desk) || a.assignment.order - b.assignment.order;
+  });
+  let index = 0;
+  return picked.map((window) => captureAssignmentProblem(window, open.windows) ? window : sorted[index++]);
+}
+
+/** Updates only ticked windows, retaining every unticked placement and its order. */
+export function mergeCapturedWindows(profile: Profile, open: OpenWindows, chosen: Set<string>, platform: SavedLayout["platform"], assignments: boolean): Profile {
+  const captured = captureItems(open, chosen, platform, assignments);
+  const items = [...profile.items];
+  const itemIds = new Map<string, string>();
+  for (const item of captured.items) {
+    const target = item.targets[platform];
+    const existing = items.find((candidate) => {
+      const other = candidate.targets[platform];
+      return target.type === "app" && other.type === "app" && sameAppIdentity(target.app, other.app);
+    });
+    itemIds.set(item.id, existing?.id ?? item.id);
+    if (!existing) items.push(item);
+  }
+  const layout = captured.layouts[0];
+  if (!layout) return { ...profile, items };
+  const layouts = [...(profile.layouts ?? [])];
+  const index = layouts.findIndex((other) => other.platform === platform && sameTopology(other.displays, layout.displays));
+  if (index < 0) {
+    layouts.push({ ...layout, placements: layout.placements.map((placement) => ({ ...placement, itemId: itemIds.get(placement.itemId)! })) });
+    return { ...profile, items, layouts };
+  }
+  const before = layouts[index];
+  const placements = [...before.placements];
+  const used = new Set<string>();
+  const changed: Placement[] = [];
+  const picked = orderedCapture(open, chosen, assignments);
+  layout.placements.forEach((placement, row) => {
+    const itemId = itemIds.get(placement.itemId)!;
+    const window = picked[row];
+    const candidates = placements.filter((other) => !used.has(other.id) && other.itemId === itemId && other.title.trim() === window.title.trim());
+    const wildcard = placements.filter((other) => !used.has(other.id) && other.itemId === itemId && !other.title.trim());
+    const peers = open.windows.filter((other) => sameAppIdentity(other.app, window.app));
+    const match = candidates.length === 1 ? candidates[0] : peers.length === 1 && wildcard.length === 1 ? wildcard[0] : undefined;
+    const next = match ? { ...match, displayId: placement.displayId, rect: placement.rect,
+      ...(placement.desk ? { desk: placement.desk, title: window.title } : {}) } : { ...placement, itemId };
+    used.add(next.id);
+    if (match) placements[placements.indexOf(match)] = next;
+    else placements.push(next);
+    changed.push(next);
+  });
+  // Selected rows can exchange only selected slots. Unticked rows are untouched.
+  let row = 0;
+  layouts[index] = { ...before, displayNames: { ...before.displayNames, ...layout.displayNames },
+    placements: assignments ? placements.map((placement) => used.has(placement.id) ? changed[row++] : placement) : placements };
+  return { ...profile, items, layouts };
+}
+
+/** What a group of captured windows of one app becomes: one item, a placement per window. */
+export function captureItems(open: OpenWindows, chosen: Set<string>, platform: SavedLayout["platform"], assignments = false): { items: Action[]; layouts: SavedLayout[] } {
+  const picked = orderedCapture(open, chosen, assignments);
   const groups: { app: OpenWindow["app"]; name: string; windows: OpenWindow[] }[] = [];
   for (const window of picked) {
     const group = groups.find((candidate) => sameAppIdentity(candidate.app, window.app));
@@ -384,12 +458,16 @@ export function captureItems(open: OpenWindows, chosen: Set<string>, platform: S
   }));
   if (!open.displays.length) return { items, layouts: [] };
   const layout = connectedSetup(platform, open.displays);
-  layout.placements = groups.flatMap((group, index) => group.windows.map((window) => ({
-    id: crypto.randomUUID(),
-    itemId: items[index].id,
-    title: group.windows.length > 1 ? window.title : "",
-    displayId: window.displayId,
-    rect: clampRect(window.rect),
-  })));
+  layout.placements = picked.map((window) => {
+    const index = groups.findIndex((group) => sameAppIdentity(group.app, window.app));
+    return {
+      id: crypto.randomUUID(),
+      itemId: items[index].id,
+      title: groups[index].windows.length > 1 || assignments ? window.title : "",
+      displayId: window.displayId,
+      rect: clampRect(window.rect),
+      ...(assignments && !captureAssignmentProblem(window, open.windows) && window.assignment?.state === "managed" ? { desk: window.assignment.desk } : {}),
+    };
+  });
   return { items, layouts: [layout] };
 }

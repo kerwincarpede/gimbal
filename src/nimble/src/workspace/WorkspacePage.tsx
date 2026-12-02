@@ -39,6 +39,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
   const [arrived, setArrived] = useState<string | null>(null);
   const [creating, setCreating] = useState<Start | null>(initialStart);
   const [adjusting, setAdjusting] = useState(false);
+  const [deskNames, setDeskNames] = useState<string[] | null>(null);
   const [displays, setDisplays] = useState<Displays | null>(null);
   const [open, setOpen] = useState<OpenWindows | null>(null);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
@@ -53,6 +54,14 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
     window.addEventListener("focus", read);
     return () => window.removeEventListener("focus", read);
   }, []);
+
+  useEffect(() => {
+    let current = true;
+    workspace({ kind: "deskNames" })
+      .then((names) => { if (current) setDeskNames(names ?? null); })
+      .catch(() => { if (current) setDeskNames(null); });
+    return () => { current = false; };
+  }, [snapshot?.revision]);
 
   // Open windows feed only the suggestion after a launch, so they are read
   // only while there is one, not on every focus.
@@ -106,7 +115,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
   const dialog = creating && (
     <NewWorkspace
       profiles={profiles}
-      displays={displays}
+      displays={displays} deskNames={deskNames}
       start={creating}
       onClose={() => setCreating(null)}
       onCreate={(profile) => {
@@ -202,7 +211,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
               key={current.id}
               profile={current}
               profiles={profiles}
-              displays={displays}
+              displays={displays} deskNames={deskNames}
               save={save}
               health={health}
               activation={run}
@@ -245,7 +254,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
           </>
         }>
           <div className="dlg-body">
-            <Arrange profile={current} displays={displays} onChange={profileChange} />
+            <Arrange profile={current} displays={displays} deskNames={deskNames} onChange={profileChange} />
           </div>
         </Dialog>
       )}

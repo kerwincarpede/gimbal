@@ -114,6 +114,7 @@ fn plan(
             app_kit: None,
         }],
         placements: slots,
+        ambiguous: Default::default(),
         exact_topology: true,
     }
 }
