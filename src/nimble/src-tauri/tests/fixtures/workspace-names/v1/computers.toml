@@ -1,0 +1,4 @@
+version = 1
+
+["Work Mac"]
+deskDisplays = { Code = "DELL" } # Keep this override.

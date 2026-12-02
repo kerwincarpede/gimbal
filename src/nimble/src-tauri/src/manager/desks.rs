@@ -282,14 +282,14 @@ impl Desks {
             "desk-next" => &self.config.named[(index + 1) % count].name,
             "desk-previous" => &self.config.named[(index + count - 1) % count].name,
             "desk-back" if self.config.index(&self.previous).is_some() => &self.previous,
-            "desk-back" => return Err("There is no previous desk.".into()),
+            "desk-back" => return Err("There is no previous Workspace.".into()),
             "desk-switch" | "desk-send" | "desk-send-and-follow" | "desk-move-all-then-switch" => {
                 let index = target
                     .and_then(|name| self.config.index(name))
-                    .ok_or("Unknown desk.")?;
+                    .ok_or("Unknown Workspace.")?;
                 &self.config.named[index].name
             }
-            _ => return Err("Unknown desk command.".into()),
+            _ => return Err("Unknown Workspace command.".into()),
         }
         .clone();
         let screen = self.config.named[self.config.index(&name).unwrap()]

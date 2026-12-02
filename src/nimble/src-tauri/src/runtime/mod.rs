@@ -15,6 +15,7 @@ pub mod permissions;
 pub mod schemas;
 pub mod settings;
 pub mod watch;
+mod workspace_names;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -245,6 +246,8 @@ pub enum RuntimeRequest {
         text: String,
         based_on: String,
     },
+    /// Renames a v1 Bench file on its existing revision.
+    RenameBenchFile { based_on: String },
     /// Whether Nimble starts at login.
     StartAtLogin,
     /// Turns starting at login on or off.
@@ -393,7 +396,10 @@ pub async fn handle<R: Runtime>(
                 .map_err(|e| e.to_string())?;
             Ok(Value::Bool(true))
         }
-        RuntimeRequest::Files => to_value(files(&state.store())),
+        RuntimeRequest::Files => {
+            let store = state.store();
+            to_value(blocking(move || files(&store)).await?)
+        }
         RuntimeRequest::Computer => Ok(Value::String(state.computer())),
         RuntimeRequest::RenameComputer { name } => {
             let store = state.store();
@@ -456,6 +462,17 @@ pub async fn handle<R: Runtime>(
             }
             Ok(Value::Null)
         }
+        RuntimeRequest::RenameBenchFile { based_on } => {
+            let store = state.store();
+            let revision = blocking(move || {
+                store.rename_bench_file(&based_on)?;
+                store.current_revision()
+            })
+            .await?
+            .map_err(|e| e.to_string())?;
+            announce_change(app, &revision);
+            Ok(json!({ "revision": revision }))
+        }
         RuntimeRequest::StartAtLogin => to_value(crate::background::start_at_login(app)?),
         RuntimeRequest::SetStartAtLogin { enabled } => {
             to_value(crate::background::set_start_at_login(app, enabled)?)
@@ -515,17 +532,34 @@ pub struct ConfigFileInfo {
     pub name: String,
     pub path: String,
     pub exists: bool,
+    pub linked: bool,
+    pub can_rename: bool,
 }
 
 fn files(store: &ConfigStore) -> Vec<ConfigFileInfo> {
+    let benches = store.bench_file();
     config::FILES
         .iter()
+        .filter(|(name, _)| {
+            !matches!(*name, config::BENCHES | config::LEGACY_BENCHES)
+                || benches.as_ref().map_or_else(
+                    |_| store.file(name).exists() || store.is_link(name),
+                    |active| name == active,
+                )
+        })
         .map(|(name, _)| {
             let path = store.file(name);
+            let linked = store.is_link(name);
             ConfigFileInfo {
                 name: config::file_name(name),
                 path: path.to_string_lossy().into_owned(),
-                exists: path.exists(),
+                exists: path.exists() || linked,
+                linked,
+                can_rename: benches
+                    .as_ref()
+                    .is_ok_and(|file| file == &config::LEGACY_BENCHES)
+                    && *name == config::LEGACY_BENCHES
+                    && !linked,
             }
         })
         .collect()
@@ -549,22 +583,25 @@ fn open_file(
     platform: Platform,
     launcher: &dyn Launcher,
 ) -> Result<Option<String>, String> {
-    let Some(namespace) = config::FILES
-        .iter()
-        .find(|(file, _)| *file == name)
-        .and_then(|(_, held)| held.first())
-    else {
+    if !config::FILES.iter().any(|(file, _)| *file == name) {
         return Err(format!("There is no {name} configuration file."));
-    };
+    }
     let path = store.file(name);
     let created = if path.exists() {
         None
     } else {
-        let based_on = store.current_revision().map_err(|e| e.to_string())?;
+        let (text, based_on) = store.read_text(name).map_err(|e| e.to_string())?;
         Some(
             store
-                .save_namespace(namespace, json!({}), &based_on)
-                .map_err(|e| e.to_string())?,
+                .save_text(name, &text, &based_on)
+                .map_err(|e| e.to_string())?
+                .map_err(|errors| {
+                    errors
+                        .into_iter()
+                        .map(|e| e.message)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })?,
         )
     };
     let (program, args) = editor(platform, &path.to_string_lossy());
@@ -684,7 +721,7 @@ mod tests {
         assert_eq!(editor(Platform::Windows, "f").0, "notepad.exe");
         assert_eq!(editor(Platform::Linux, "f").0, "xdg-open");
         let listed = files(&store);
-        assert_eq!(listed.len(), config::FILES.len());
+        assert_eq!(listed.len(), config::FILES.len() - 1);
         assert!(listed.iter().any(|f| f.name == "settings.toml" && f.exists));
     }
 

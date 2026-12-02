@@ -200,6 +200,8 @@ impl Hooks {
             [
                 ("NIMBLE_FOCUSED_DESK", &focus.desk),
                 ("NIMBLE_PREVIOUS_DESK", &self.previous_desk),
+                ("NIMBLE_FOCUSED_WORKSPACE", &focus.desk),
+                ("NIMBLE_PREVIOUS_WORKSPACE", &self.previous_desk),
                 ("NIMBLE_FOCUSED_APP", &focus.app),
                 ("NIMBLE_FOCUSED_BUNDLE_ID", &focus.bundle_id),
             ]
@@ -289,6 +291,8 @@ mod tests {
         assert_eq!(script(&runs[0]), "desk");
         assert_eq!(env(&runs[0], "NIMBLE_FOCUSED_DESK"), "1");
         assert_eq!(env(&runs[0], "NIMBLE_PREVIOUS_DESK"), "");
+        assert_eq!(env(&runs[0], "NIMBLE_FOCUSED_WORKSPACE"), "1");
+        assert_eq!(env(&runs[0], "NIMBLE_PREVIOUS_WORKSPACE"), "");
         assert_eq!(env(&runs[1], "NIMBLE_FOCUSED_APP"), "Editor");
         assert_eq!(
             env(&runs[1], "NIMBLE_FOCUSED_BUNDLE_ID"),
@@ -314,6 +318,9 @@ mod tests {
         assert_eq!(env(&runs[0], "NIMBLE_FOCUSED_DESK"), "2");
         assert_eq!(env(&runs[0], "NIMBLE_PREVIOUS_DESK"), "1");
         assert_eq!(env(&runs[1], "NIMBLE_PREVIOUS_DESK"), "1");
+        assert_eq!(env(&runs[0], "NIMBLE_FOCUSED_WORKSPACE"), "2");
+        assert_eq!(env(&runs[0], "NIMBLE_PREVIOUS_WORKSPACE"), "1");
+        assert_eq!(env(&runs[1], "NIMBLE_PREVIOUS_WORKSPACE"), "1");
         assert_eq!(env(&runs[1], "NIMBLE_FOCUSED_APP"), "");
     }
 

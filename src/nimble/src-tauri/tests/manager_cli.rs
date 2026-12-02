@@ -57,6 +57,8 @@ fn desk_commands_check_their_desk_name_before_reaching_nimble() {
         &["desk-send-and-follow"],
         &["desk-next", "2"],
         &["desk-back", "1"],
+        &["workspace-switch"],
+        &["workspace-next", "2"],
     ] {
         let output = run(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
@@ -66,7 +68,12 @@ fn desk_commands_check_their_desk_name_before_reaching_nimble() {
         );
     }
     // A well-formed command reaches the endpoint, which is not running here.
-    for args in [&["desk-switch", "1"][..], &["desk-previous"]] {
+    for args in [
+        &["desk-switch", "1"][..],
+        &["desk-previous"],
+        &["workspace-switch", "1"],
+        &["workspace-previous"],
+    ] {
         let output = run(args);
         assert_eq!(output.status.code(), Some(1), "{args:?}");
         assert!(String::from_utf8_lossy(&output.stderr).contains("stopped"));

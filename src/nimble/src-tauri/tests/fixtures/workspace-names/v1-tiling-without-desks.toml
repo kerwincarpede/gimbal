@@ -1,0 +1,5 @@
+version = 1
+inner = 8
+
+[shortcuts.direct]
+"Alt+1" = "desk-switch Code"

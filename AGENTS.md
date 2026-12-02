@@ -1,6 +1,11 @@
 # AGENTS.md
 
-Nimble is a Tauri 2 desktop app for managing workspaces and profiles on Windows, macOS and Linux: a Rust backend in `src/nimble/src-tauri/`, a React + TypeScript frontend in `src/nimble/src/`, and a Starlight docs site in `src/nimble-docs/`, served at https://kerwincarpede.github.io/nimble/ with the one-line installer `install.sh`. The root is an npm workspace with the one lockfile.
+Nimble is a Tauri 2 desktop app for managing Workspaces, Benches and Leader Cuts on Windows, macOS and Linux: a Rust backend in `src/nimble/src-tauri/`, a React + TypeScript frontend in `src/nimble/src/`, and a Starlight docs site in `src/nimble-docs/`, served at https://kerwincarpede.github.io/nimble/ with the one-line installer `install.sh`. The root is an npm workspace with the one lockfile.
+
+## Code and UI glossary
+
+- **Workspace** is a named group of live windows. The manager still uses `desk` internally. In new configuration, use `[workspaces]` in `tiling.toml` and `workspace-*` commands.
+- **Bench** is a saved recipe for apps, commands and window placement. The Rust `workspace` module, TypeScript `workspace/` folder and `workspace` config namespace still refer to Bench recipes. New recipes go in `benches.toml`. The old filename `workspaces.toml` also holds Bench recipes.
 
 ## Rules that are never broken
 

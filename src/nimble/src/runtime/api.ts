@@ -17,6 +17,7 @@ export type RuntimeRequest =
   | { kind: "export" }
   | { kind: "files" }
   | { kind: "openFile"; file: string }
+  | { kind: "renameBenchFile"; basedOn: string }
   | { kind: "computer" }
   | { kind: "renameComputer"; name: string }
   | { kind: "setting"; key: string }
@@ -49,6 +50,7 @@ export interface RuntimeResults {
   export: boolean;
   files: ConfigFile[];
   openFile: null;
+  renameBenchFile: { revision: string };
   computer: string;
   renameComputer: string;
   setting: unknown;

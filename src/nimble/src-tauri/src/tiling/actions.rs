@@ -66,7 +66,7 @@ impl Action {
     }
 }
 
-/// The desk commands, in the order the CLI guide lists them.
+/// Internal names for the Workspace commands and their v1 CLI spellings.
 pub const DESK_COMMANDS: [&str; 7] = [
     "desk-switch",
     "desk-next",
@@ -77,11 +77,21 @@ pub const DESK_COMMANDS: [&str; 7] = [
     "desk-move-all-then-switch",
 ];
 
+/// The internal command behind either public CLI spelling.
+pub fn desk_verb(verb: &str) -> Option<&'static str> {
+    if let Some(suffix) = verb.strip_prefix("workspace-") {
+        return DESK_COMMANDS
+            .into_iter()
+            .find(|command| command.strip_prefix("desk-") == Some(suffix));
+    }
+    DESK_COMMANDS.into_iter().find(|command| *command == verb)
+}
+
 /// Whether a desk command acts on a desk it names, such as `desk-switch 1`.
 pub fn desk_needs_name(command: &str) -> bool {
     matches!(
-        command,
-        "desk-switch" | "desk-send" | "desk-send-and-follow" | "desk-move-all-then-switch"
+        desk_verb(command),
+        Some("desk-switch" | "desk-send" | "desk-send-and-follow" | "desk-move-all-then-switch")
     )
 }
 
@@ -102,7 +112,7 @@ impl DeskCommand {
             Some((verb, desk)) => (verb, Some(desk.trim().to_owned())),
             None => (text, None),
         };
-        let command = *DESK_COMMANDS.iter().find(|c| **c == verb)?;
+        let command = desk_verb(verb)?;
         let desk = desk.filter(|d| !d.is_empty());
         (desk_needs_name(command) == desk.is_some()).then_some(Self { command, desk })
     }

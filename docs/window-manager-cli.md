@@ -18,13 +18,13 @@ Put the PATH line in your shell profile if needed. The link follows app upgrades
 | `nimble pause` | Brings back any parked windows and stops automatic placement while keeping ownership. |
 | `nimble resume` | Tiles again, putting every window back into its tile. |
 | `nimble restore` | Returns each tiled window to where it was before Nimble first tiled it, then releases ownership. |
-| `nimble desk-switch NAME` | Focuses the last eligible window on a named desk. Empty desks can be selected. |
-| `nimble desk-next`, `nimble desk-previous` | Steps through the configured order and wraps at either end. |
-| `nimble desk-back` | Returns to the previous focused desk. Repeat to alternate between two desks. |
-| `nimble desk-send NAME` | Sends the focused window to a desk and stays on the current desk, focusing its last-focused remaining window. |
-| `nimble desk-send-and-follow NAME` | Sends the focused window to a desk and follows it. |
-| `nimble desk-move-all-then-switch NAME` | Sends the current desk’s eligible windows together and switches to their destination. |
-| `nimble bring-all-back` | Recovers journalled windows and restores session frames, then releases ownership. In focus-only sessions without a desk journal, also brings stranded eligible windows onto a connected display. |
+| `nimble workspace-switch NAME` | Focuses the last eligible window on a named Workspace. Empty Workspaces can be selected. |
+| `nimble workspace-next`, `nimble workspace-previous` | Steps through the configured order and wraps at either end. |
+| `nimble workspace-back` | Returns to the previous focused Workspace. Repeat to alternate between two Workspaces. |
+| `nimble workspace-send NAME` | Sends the focused window to a Workspace and stays on the current Workspace, focusing its last-focused remaining window. |
+| `nimble workspace-send-and-follow NAME` | Sends the focused window to a Workspace and follows it. |
+| `nimble workspace-move-all-then-switch NAME` | Sends the current Workspace’s eligible windows together and switches to their destination. |
+| `nimble bring-all-back` | Recovers journalled windows and restores session frames, then releases ownership. In focus-only sessions without a recovery journal, also brings stranded eligible windows onto a connected display. |
 | `nimble bench-switch NAME` | Warmly switches to a saved bench by exact name (case-insensitive, trimmed). |
 | `nimble bench-back` | Switches back to the previous bench active in this session. |
 | `nimble bench-reapply` | Reapplies the current bench's saved window placements, including Workspace targets on macOS. |
@@ -34,7 +34,7 @@ Management starts disabled by default. **Launch** and **Rearrange windows** temp
 
 ## Resume management at login on macOS
 
-In **Settings → General**, turn on **Start at login** and **Resume window management at login**. The second choice is off by default and saved only in this installation's local app data, not in shared configuration. It works with focus-only desks and takes effect the next time Nimble starts from its login item. Opening Nimble yourself or restarting after an update leaves management off until you run `nimble enable`. Nimble checks that its login item actually launched the process; a copied launch argument is not enough.
+In **Settings → General**, turn on **Start at login** and **Resume window management at login**. The second choice is off by default and saved only in this installation's local app data, not in shared configuration. It works with focus-only Workspaces and takes effect the next time Nimble starts from its login item. Opening Nimble yourself or restarting after an update leaves management off until you run `nimble enable`. Nimble checks that its login item actually launched the process; a copied launch argument is not enough.
 
 At login, Nimble tries to recover any parked windows first. It starts management only when recovery is clear, it has Accessibility access, and no competing manager or workspace recipe is active. When it stays off after a login launch, `nimble status` reports why in `loginManagementReason`. Once the cause is clear, use `nimble enable` to start managing windows in that session.
 
@@ -42,50 +42,54 @@ To stop resuming management at future logins, turn off **Resume window managemen
 
 Live login-cycle trials are deferred. Automated checks cover local preference storage, the launch marker, login-job process identity and startup ownership guards. Settings captures use a fake backend; a real login session has not yet been verified.
 
-## Persistent desks on macOS
+<a id="persistent-desks-on-macos"></a>
 
-Run `nimble enable` and then `nimble desk-switch 2`. A desk stays in the list when empty. Each desk keeps its own tiling layout and its last-focused window, and each display shows one selected desk. Only the selected desk's windows are tiled. Switching desks tiles the new desk's windows on its display, brings them to the front and focuses the desk's last-focused window. In the default focus-only mode, windows on the previous desk stay visible and keep their place in its layout. New windows join the selected desk on their display. Clicking a member window makes its desk current. Each display keeps its own selected desk when you switch on another display. Switching desks runs no bench items and opens no apps.
+## Persistent Workspaces on macOS
 
-`nimble desk-send NAME` moves the focused window to the end of another desk's layout without switching to it, brings the current desk's other windows back to the front and focuses the most recently focused of them. `nimble desk-send-and-follow NAME` does the same and then switches to that desk. `nimble desk-move-all-then-switch NAME` adds every window of the current desk to the end of the destination's layout.
+Run `nimble enable` and then `nimble workspace-switch 2`. A Workspace stays in the list when empty. Each Workspace keeps its own tiling layout and its last-focused window, and each display shows one selected Workspace. Only the selected Workspace's windows are tiled. Switching Workspaces tiles the new Workspace's windows on its display, brings them to the front and focuses the Workspace's last-focused window. In the default focus-only mode, windows on the previous Workspace stay visible and keep their place in its layout. New windows join the selected Workspace on their display. Clicking a member window makes its Workspace current. Each display keeps its own selected Workspace when you switch on another display. Switching Workspaces runs no bench items and opens no apps.
 
-Desks 1–5 prefer HISENSE. Desks 6 and 7 prefer the built-in display. Each falls back to the primary display when its preferred display is absent. Sending a window across displays keeps it inside the destination work area. If the window does not reach that display, the send is undone and reported. An app that declines focus never undoes a switch or send; the desk stays selected. When displays change, windows of a desk whose display changed move to its new display, including windows that were minimised at the time, once they reappear. Desks keep their windows and layouts when their display is unplugged. The display they fall back to keeps the desk it showed, so their windows are not tiled there until you select their desk on it, and then they use its area. When the display returns, each desk goes back to it with its layout. OpenWhispr floats and follows the current desk across displays without taking focus. `nimble pause` suspends automatic placement while you use the desk commands.
+`nimble workspace-send NAME` moves the focused window to the end of another Workspace's layout without switching to it, brings the current Workspace's other windows back to the front and focuses the most recently focused of them. `nimble workspace-send-and-follow NAME` does the same and then switches to that Workspace. `nimble workspace-move-all-then-switch NAME` adds every window of the current Workspace to the end of the destination's layout.
 
-To name desks or change their order, monitor or overlay app, edit the `[desks]` table in `~/.config/nimble/tiling.toml`:
+Workspaces 1–5 prefer HISENSE. Workspaces 6 and 7 prefer the built-in display. Each falls back to the primary display when its preferred display is absent. Sending a window across displays keeps it inside the destination work area. If the window does not reach that display, the send is undone and reported. An app that declines focus never undoes a switch or send; the Workspace stays selected. When displays change, windows of a Workspace whose display changed move to its new display, including windows that were minimised at the time, once they reappear. Workspaces keep their windows and layouts when their display is unplugged. The display they fall back to keeps the Workspace it showed, so their windows are not tiled there until you select their Workspace on it, and then they use its area. When the display returns, each Workspace goes back to it with its layout. OpenWhispr floats and follows the current Workspace across displays without taking focus. `nimble pause` suspends automatic placement while you use the Workspace commands.
+
+To name Workspaces or change their order, monitor or overlay app, edit the `[workspaces]` table in `~/.config/nimble/tiling.toml`:
 
 ```toml
-[desks]
+[workspaces]
 overlay = "OpenWhispr"
 
-[[desks.named]]
+[[workspaces.named]]
 name = "Code"
 display = "HISENSE"
 
-[[desks.named]]
+[[workspaces.named]]
 name = "Notes"
 display = "built-in"
 ```
 
-Use a display UUID from `nimble snapshot`, a display name, part of a display name, or `built-in`. An exact name, ignoring case, wins. Otherwise part of a name, such as `"U2720"`, picks the one connected display whose name contains it, ignoring case. A part that more than one connected display contains matches none, and the desk prefers the primary display. Displays differ between computers, so a computer can name its own in `computers.toml`, for example `deskDisplays = { Code = "DELL U2720Q" }` under its name. Omit `display` to prefer the primary display. The overlay matches an app name or bundle ID. Set it to an empty string to turn following off. Invalid desk settings leave the last valid list in use and appear in `deskError`.
+Use a display UUID from `nimble snapshot`, a display name, part of a display name, or `built-in`. An exact name, ignoring case, wins. Otherwise part of a name, such as `"U2720"`, picks the one connected display whose name contains it, ignoring case. A part that more than one connected display contains matches none, and the Workspace prefers the primary display. Displays differ between computers, so a computer can name its own in `computers.toml`, for example `workspaceDisplays = { Code = "DELL U2720Q" }` under its name. Omit `display` to prefer the primary display. The overlay matches an app name or bundle ID. Set it to an empty string to turn following off. Invalid Workspace settings leave the last valid list in use and appear in `workspaceError`.
 
-### Desk mode and recovery
+<a id="desk-mode-and-recovery"></a>
 
-Set `mode = "isolated"` under `[desks]` in `tiling.toml` to request isolation. Omit it or set `mode = "focus"` to use focus-only switching. Nimble then parks inactive desk windows in the bottom-right corner of their desk's display, as AeroSpace does, and restores them when you select their desk. macOS keeps a sliver of each parked window on screen. When another display touches that corner, windows park in the bottom-left corner instead. When other displays touch both bottom corners of a display, desks use focus-only mode and `deskFallbackReason` says why. Floating windows, the overlay and windows Nimble cannot manage remain visible. Minimised or native-fullscreen windows are left alone.
+### Workspace mode and recovery
 
-Run `nimble status` to see `deskRequestedMode`, the effective `deskMode` and any `deskFallbackReason`. If a window on an inactive desk returns to view, such as after you unminimise it or resume management, status reports focus-only mode until you switch desks or the window is no longer visible. While `deskMode` is `recoveryPending`, Nimble waits for journalled windows to return before it places windows again.
+Set `mode = "isolated"` under `[workspaces]` in `tiling.toml` to request isolation. Omit it or set `mode = "focus"` to use focus-only switching. In isolated mode, Nimble parks inactive Workspace windows in the bottom-right corner of their Workspace's display, as AeroSpace does, and restores them when you select their Workspace. macOS keeps a sliver of each parked window on screen. When another display touches that corner, windows park in the bottom-left corner instead. When other displays touch both bottom corners of a display, Workspaces use focus-only mode and `workspaceFallbackReason` says why. Floating windows, the overlay and windows Nimble cannot manage remain visible. Minimised or native-fullscreen windows are left alone.
+
+Run `nimble status` to see `workspaceRequestedMode`, the effective `workspaceMode` and any `workspaceFallbackReason`. If a window on an inactive Workspace returns to view, such as after you unminimise it or resume management, status reports focus-only mode until you switch Workspaces or the window is no longer visible. While `workspaceMode` is `recoveryPending`, Nimble waits for journalled windows to return before it places windows again.
 
 Choose **Bring all windows back** from the menu bar or run `nimble bring-all-back` to recover windows even with management off. Before an isolated move, Nimble saves the original frames in local app data. A restart, display change or return of Accessibility access lets Nimble retry a pending recovery. If the original display is gone, the restored frame fits on a connected display. Nimble confirms the window's identity and reads back its frame before removing it from the journal. If you revoked access, restore it in **System Settings → Privacy & Security → Accessibility**. Any outstanding error appears in `recoveryError`.
 
-Nimble also attempts recovery on normal quit. In a focus-only session with no desk journal, **Bring all windows back** can bring eligible windows whose centres lie outside all connected work areas back into view. The [recovery results](desk-recovery.md) describe which macOS scenarios have been tested.
+Nimble also attempts recovery on normal quit. In a focus-only session with no Workspace journal, **Bring all windows back** can bring eligible windows whose centres lie outside all connected work areas back into view. The [recovery results](Workspace-recovery.md) describe which macOS scenarios have been tested.
 
 ## Bench Workspace targets
 
-In `workspaces.toml`, a slot's optional `desk` names a Workspace from `[desks]` in `tiling.toml`. A bench's optional `landingDesk` names the Workspace to select after switching. The names are case-sensitive. See [Workspace targets on macOS](workspaces.md#workspace-targets-on-macos).
+In `benches.toml`, a slot's optional `workspace` names a Workspace from `[workspaces]` in `tiling.toml`. A bench's optional `landingWorkspace` names the Workspace to select after switching. The names are case-sensitive. See [Workspace targets on macOS](workspaces.md#workspace-targets-on-macos).
 
-On macOS with active, unpaused management, `bench-switch` and `bench-back` send only newly launched slot windows to their Workspace's monitor and tiling layout. Open windows keep their desk and position. `bench-reapply` sends every uniquely matched open slot, launching nothing and leaving the landing selection alone. A send uses the slot's PID and Accessibility element, not whichever window happens to have focus.
+On macOS with active, unpaused management, `bench-switch` and `bench-back` send only newly launched slot windows to their Workspace's monitor and tiling layout. Open windows keep their Workspace and position. `bench-reapply` sends every uniquely matched open slot, launching nothing and leaving the landing selection alone. A send uses the slot's PID and Accessibility element, not whichever window happens to have focus.
 
-Only the latest switch selects `landingDesk` and focuses that desk's last-focused eligible window. Late windows from a superseded switch still join their desks without being raised or focused. Switching without `landingDesk` retains the usual bench-window focus behaviour.
+Only the latest switch selects `landingWorkspace` and focuses that Workspace's last-focused eligible window. Late windows from a superseded switch still join their Workspaces without being raised or focused. Switching without `landingWorkspace` retains the usual bench-window focus behaviour.
 
-If management is disabled, paused, conflicted or missing permission, or a desk is unknown, Nimble leaves membership unchanged and tries the saved per-monitor placement instead, reporting why the target was unavailable in bench progress and activity. Missing Accessibility permission can prevent even that fallback. Windows and Linux keep their existing per-monitor or Wayland behaviour and report unsupported desk targets. Bench commands never enable management on their own.
+If management is disabled, paused, conflicted or missing permission, or a Workspace is unknown, Nimble leaves membership unchanged and tries the saved per-monitor placement instead, reporting why the target was unavailable in bench progress and activity. Missing Accessibility permission can prevent even that fallback. Windows and Linux keep their existing per-monitor or Wayland behaviour and report unsupported Workspace targets. Bench commands never enable management on their own.
 
 ## Tiling on macOS
 
@@ -93,10 +97,10 @@ While Nimble owns placement and is not paused, it tiles the visible windows of e
 
 - **Eligible windows** are standard windows of regular, unhidden apps that are not minimised, not full screen, and allow Accessibility to move and resize them. Sheets, dialogs, panels, overlays and Nimble's own windows are left alone.
 - **Identity** lasts while the app runs and comes from the Accessibility element, never the title, so windows that share a title keep separate tiles. A window that is hidden, minimised or full screen for a while leaves its tile and rejoins the end of the layout when it returns.
-- **Layout.** Each desk has its own root, laid out on its display; only each display's selected desk is tiled. A display with no desk configured for it has a root of its own. It lays windows side by side on a landscape area and stacks them on a portrait one. New windows join the end of the root with an equal share. When a window closes, single-window groups collapse and groups running the same way as their parent merge into it. With `"layout": "accordion"`, windows overlap, each offset by the accordion padding.
+- **Layout.** Each Workspace has its own root, laid out on its display; only each display's selected Workspace is tiled. A display with no Workspace configured for it has a root of its own. It lays windows side by side on a landscape area and stacks them on a portrait one. New windows join the end of the root with an equal share. When a window closes, single-window groups collapse and groups running the same way as their parent merge into it. With `"layout": "accordion"`, windows overlap, each offset by the accordion padding.
 - **Reflow** touches only the displays whose windows, visible area or gaps changed, and moves only windows whose tile changed. Changing `float` or `layout` lays every display out again.
-- **Manual moves.** Nimble waits until a moved window has stayed put for a second. A tiled window dropped on another display joins the desk selected there and its layout; one dropped on its own display goes back into its tile once. A window that comes to rest short of its tile, such as one whose size changed while crossing displays, is asked twice more. If it still refuses, as one with a larger minimum size does, it is left there.
-- **Displays.** When a display is removed, its desks keep their layouts as described in [Persistent desks on macOS](#persistent-desks-on-macos). The windows of a display without desks join the display they now sit on, or the primary display.
+- **Manual moves.** Nimble waits until a moved window has stayed put for a second. A tiled window dropped on another display joins the Workspace selected there and its layout; one dropped on its own display goes back into its tile once. A window that comes to rest short of its tile, such as one whose size changed while crossing displays, is asked twice more. If it still refuses, as one with a larger minimum size does, it is left there.
+- **Displays.** When a display is removed, its Workspaces keep their layouts as described in [Persistent Workspaces on macOS](#persistent-workspaces-on-macos). The windows of a display without Workspaces join the display they now sit on, or the primary display.
 - **Permission loss.** If Accessibility access is revoked, Nimble moves nothing and reports `permissionRequired`. When access returns, it places every window again.
 - **Focus.** Automatic tiling preserves focus. Window focus commands explicitly raise the selected window.
 
@@ -136,16 +140,18 @@ appName = "Calculator"
 | --- | --- | --- |
 | `inner` | Gap between tiles. | `8` |
 | `outer` | Gap between tiles and the edge of the visible area: one number, or `top`, `bottom`, `left` and `right`. | `10` |
-| `layout` | `tiles` or `accordion` for each desk's root. | `tiles` |
+| `layout` | `tiles` or `accordion` for each Workspace's root. | `tiles` |
 | `accordionPadding` | Offset between accordion windows. | `30` |
 | `displays` | Per-display `inner` and `outer` sides. A rule with `id` matches the display UUID that `nimble snapshot` reports; otherwise `name` matches the display name, ignoring case, or else part of the name that exactly one connected display contains. An `id` match wins. Sides a rule leaves out keep `outer`. | None |
 | `float` | Apps whose windows are never tiled, by exact `bundleId` or by `appName`, ignoring case. | None |
 
 The visible area excludes the menu bar and Dock. Outer gaps on one axis never take more than half of it, so large overrides shrink in proportion on a small display. If Nimble cannot read the tiling settings, it reports the error in `tilingError`. Tiling, commands and shortcuts keep using the last readable settings until the file is fixed. On first start they use the defaults.
 
-Version 1 emits newline-delimited JSON. Each record includes the host state, a revision, capabilities, permission, requested state and current ownership. The snapshot includes `paused`, the number of `tiledWindows`, any `tilingError`, display IDs and work areas where available, and the configured desks on macOS. Each desk includes its name, resolved `displayId`, zero-based `appKitScreenIndex`, active and focused flags, and the session ID of its last focused window. A missing display produces null display and index values. A failed recovery is reported in `recoveryError`. `capabilities.tiling` is true on macOS. A null value means the information is unavailable.
+Version 1 emits newline-delimited JSON. Each record includes the host state, a revision, capabilities, permission, requested state and current ownership. The snapshot includes `paused`, the number of `tiledWindows`, any `tilingError`, display IDs and work areas where available, and the configured Workspaces on macOS. Each Workspace includes its name, resolved `displayId`, zero-based `appKitScreenIndex`, active and focused flags, and the session ID of its last focused window. A missing display produces null display and index values. Display topology changes refresh subscribers. A failed recovery is reported in `recoveryError`. `capabilities.tiling` is true on macOS. A null value means the information is unavailable. Nimble samples the desktop once per second, and on macOS also as soon as another app or window takes focus. Revisions increase within one process lifetime. Slow subscribers can skip intermediate revisions because every message carries the full state. On disconnect, reconnect and replace your state with the first snapshot, even if its revision is lower.
 
-`focusedApp` continues to report the frontmost app's bundle ID on macOS, including when that app has no focused window. Read `focusedWindowAppName` for the focused window owner's localised name and `focusedWindowBundleId` for its bundle ID. Floating and unmanaged windows can supply both fields. Both are null when Accessibility cannot confirm a focused window or live window focus is unsupported. If an app lacks a name or bundle ID, that field alone is null. While Nimble manages windows, both fields are also null if the window is parked or belongs to another desk. For example, selecting an empty desk clears the app label when macOS leaves focus on a window on the previous desk. `lastFocusedWindow` records desk history.
+`focusedApp` continues to report the frontmost app's bundle ID on macOS, including when that app has no focused window. Read `focusedWindowAppName` for the focused window owner's localised name and `focusedWindowBundleId` for its bundle ID. Floating and unmanaged windows can supply both fields. Both are null when Accessibility cannot confirm a focused window or live window focus is unsupported. If an app lacks a name or bundle ID, that field alone is null. While Nimble manages windows, both fields are also null if the window is parked or belongs to another Workspace. For example, selecting an empty Workspace clears the app label when macOS leaves focus on a window on the previous Workspace. `lastFocusedWindow` records Workspace history.
+
+The v1 names `desks`, `capabilities.desks`, `deskMode`, `deskRequestedMode`, `deskFallbackReason` and `deskError` still carry the same values as their Workspace equivalents.
 
 A stopped host, refused request or lost subscription produces a non-zero exit status. Start the desktop app to establish a new session. The Unix endpoint lives in a private directory at `~/.nimble-ipc/v1.sock`. A client sends a single newline-terminated request such as `{"version":1,"command":"snapshot"}`.
 
@@ -154,17 +160,17 @@ A stopped host, refused request or lost subscription produces a non-zero exit st
 Run one long-lived `nimble subscribe` process for the whole bar under its supervisor. Feed each line to your bar updater and rebuild from that full snapshot. For example, this command selects the fields an updater can use:
 
 ```sh
-nimble subscribe | jq --unbuffered -c '{desks, displays, focusedWindowAppName, focusedWindowBundleId}'
+nimble subscribe | jq --unbuffered -c '{workspaces, displays, focusedWindowAppName, focusedWindowBundleId}'
 ```
 
-- Group desks by their resolved `displayId` UUID. Resolve the current screen positions from each snapshot. `appKitScreenIndex` is the zero-based index in the current AppKit screen list and can change when displays are rearranged or reconnected. Check how your bar maps its screen numbers to AppKit.
-- Highlight the desk whose `focused` flag is true. Each display can also have its own `active` desk. Use `focusedWindowAppName` for the app label and clear the label when it is null.
-- The stream sends initial state, updates when focus, display topology or desk configuration changes, and a heartbeat every 30 seconds of inactivity. Nimble checks the desktop once a second and also listens for macOS focus changes. Each record carries the full state, so a slow consumer can skip revisions.
+- Group Workspaces by their resolved `displayId` UUID. Resolve the current screen positions from each snapshot. `appKitScreenIndex` is the zero-based index in the current AppKit screen list and can change when displays are rearranged or reconnected. Check how your bar maps its screen numbers to AppKit.
+- Highlight the Workspace whose `focused` flag is true. Each display can also have its own `active` Workspace. Use `focusedWindowAppName` for the app label and clear the label when it is null.
+- The stream sends initial state, updates when focus, display topology or Workspace configuration changes, and a heartbeat every 30 seconds of inactivity. Nimble checks the desktop once a second and also listens for macOS focus changes. Each record carries the full state, so a slow consumer can skip revisions.
 - On exit or a broken connection, clear your live indicators and let the supervisor reconnect with a delay. Replace the bar's state with the first snapshot from each connection. Revisions increase within a single Nimble process and reset when Nimble restarts.
 
 ## Window commands and shortcuts
 
-Run `nimble enable` before using window commands. Each command acts on the focused eligible window and the other windows of its desk's layout. Windows of other desks on the same display are left alone. Add the following tables to `~/.config/nimble/tiling.toml` to use the Alt-J/K/I/L layout on macOS.
+Run `nimble enable` before using window commands. Each command acts on the focused eligible window and the other windows of its Workspace's layout. Windows of other Workspaces on the same display are left alone. Add the following tables to `~/.config/nimble/tiling.toml` to use the Alt-J/K/I/L layout on macOS.
 
 ```toml
 [shortcuts.direct]
@@ -196,23 +202,25 @@ F = "toggle-float"
 Backspace = "close-others"
 ```
 
-### Desk and command keys
+<a id="desk-and-command-keys"></a>
 
-A direct shortcut can also run a desk command or a shell command. Write a desk command as you would type it after `nimble`, with the desk name after a space when the command needs one:
+### Workspace and command keys
+
+A direct shortcut can also run a Workspace command or a shell command. Write a Workspace command as you would type it after `nimble`, with the Workspace name after a space when the command needs one:
 
 ```toml
 [shortcuts.direct]
-"Alt+1" = "desk-switch 1"
-"Alt+2" = "desk-switch 2"
-"Alt+Shift+1" = "desk-send 1"
-"Alt+Shift+2" = "desk-send-and-follow 2"
-"Alt+Tab" = "desk-back"
-"Alt+Comma" = "desk-previous"
-"Alt+Period" = "desk-next"
+"Alt+1" = "workspace-switch 1"
+"Alt+2" = "workspace-switch 2"
+"Alt+Shift+1" = "workspace-send 1"
+"Alt+Shift+2" = "workspace-send-and-follow 2"
+"Alt+Tab" = "workspace-back"
+"Alt+Comma" = "workspace-previous"
+"Alt+Period" = "workspace-next"
 "Alt+Enter" = { run = "open -a Terminal" }
 ```
 
-Every desk command in [Persistent desks on macOS](#persistent-desks-on-macos) works this way, and in `[shortcuts.service]` too. `desk-switch`, `desk-send`, `desk-send-and-follow` and `desk-move-all-then-switch` need a desk name; the others take none. A desk key reports a failure, such as an unknown desk, in `shortcutError`.
+Every Workspace command in [Persistent Workspaces on macOS](#persistent-workspaces-on-macos) works this way, and in `[shortcuts.service]` too. `workspace-switch`, `workspace-send`, `workspace-send-and-follow` and `workspace-move-all-then-switch` need a Workspace name; the others take none. A Workspace key reports a failure, such as an unknown Workspace, in `shortcutError`.
 
 `{ run = "..." }` runs a shell command once each time you press the key, as a leader key's `run` does: with `sh -c` and with Homebrew's and other package managers' folders added to `PATH`. Your other keys keep working while it runs. If the command's shell is still running after 60 seconds, Nimble stops it and the processes in its process group, so use a command that returns quickly: `open -a Alacritty` rather than `alacritty`. Nimble writes a failure to its own standard error. Command keys work only in `[shortcuts.direct]`.
 
@@ -226,40 +234,47 @@ Every shortcut value is also a CLI command. In a Leader Key shell action, use th
 | Join with the neighbouring window | `join left`, `join down`, `join up`, `join right` |
 | Previous or next window in depth-first order, wrapping at either end | `previous`, `next` |
 | Shrink or grow the focused tile by 50 points along its split | `resize shrink`, `resize grow` |
-| Balance sizes or flatten the desk's groups | `balance`, `flatten` |
+| Balance sizes or flatten the Workspace's groups | `balance`, `flatten` |
 | Switch the focused group between tiles and accordion | `toggle-layout` |
 | Float the window at its original frame, fitted to a connected display, or tile it again | `toggle-float` |
 | Fill the display's work area or return to the tile | `toggle-fullscreen` |
-| Press the close buttons of the other tiled windows of this desk on this display | `close-others` |
+| Press the close buttons of the other tiled windows of this Workspace on this display | `close-others` |
 | Reread settings and register the direct keys | `reload` |
 
-Nimble checks the file each second while active. Run `nimble reload` for an immediate result. Like the window commands, desk and command keys are registered only while Nimble manages windows and is not paused. An invalid chord, two names for the same chord or an existing registration produces a diagnostic in `shortcutError` in `nimble status`. Change the chord or release it in the other app, then reload. Escape is reserved in service mode.
+Nimble checks the file each second while active. Run `nimble reload` for an immediate result. Like the window commands, Workspace and command keys are registered only while Nimble manages windows and is not paused. An invalid chord, two names for the same chord or an existing registration produces a diagnostic in `shortcutError` in `nimble status`. Change the chord or release it in the other app, then reload. Escape is reserved in service mode.
 
 ## Hooks
 
-Hooks run a shell command of yours when the focused desk or window changes, for example to update a SketchyBar item. Add them to `~/.config/nimble/tiling.toml`:
+Hooks run a shell command of yours when the focused Workspace or window changes, for example to update a SketchyBar item. Add them to `~/.config/nimble/tiling.toml`:
 
 ```toml
 [hooks]
-deskChanged = 'sketchybar --trigger aerospace_workspace_change FOCUSED_WORKSPACE="$NIMBLE_FOCUSED_DESK"'
+workspaceChanged = 'sketchybar --trigger aerospace_workspace_change FOCUSED_WORKSPACE="$NIMBLE_FOCUSED_WORKSPACE"'
 focusChanged = 'sketchybar --trigger front_app_switched INFO="$NIMBLE_FOCUSED_APP"'
 ```
 
 | Hook | Runs when |
 | --- | --- |
-| `deskChanged` | Another desk becomes the focused desk. |
+| `workspaceChanged` | Another Workspace becomes the focused Workspace. |
 | `focusChanged` | Another window or app takes focus. |
 
-Each hook runs with these environment variables:
+Each hook runs with these environment variables.
 
 | Variable | Value |
 | --- | --- |
-| `NIMBLE_FOCUSED_DESK` | The name of the focused desk. |
-| `NIMBLE_PREVIOUS_DESK` | The desk focused before the latest desk change, or empty before the first one. |
+| `NIMBLE_FOCUSED_WORKSPACE` | The name of the focused Workspace. |
+| `NIMBLE_PREVIOUS_WORKSPACE` | The Workspace focused before the latest Workspace change, or empty before the first one. |
+| `NIMBLE_FOCUSED_DESK`, `NIMBLE_PREVIOUS_DESK` | The same values as the corresponding Workspace variables. |
 | `NIMBLE_FOCUSED_APP` | The focused app's name, or empty when Nimble does not know it. |
 | `NIMBLE_FOCUSED_BUNDLE_ID` | The focused app's bundle ID, or empty. |
 
-Hooks run only while Nimble manages windows, paused or not. While a bench launch, another window manager or missing permission holds placement, hooks wait, then run once for anything that changed. When management starts, both hooks run once, so a status bar shows where you start. Adding or changing a hook runs it once for the current desk and focus. A desk command runs `deskChanged` straight away. On macOS, Nimble also notices another app or window taking focus straight away; other changes are noticed within a second. Hooks run like command keys: with `sh -c`, off the window manager, stopped with their process group if the shell is still running after 60 seconds, and with any failure on Nimble's standard error. A hook runs once at a time. Changes while it runs lead to one more run, with the latest values. Leave a hook out or empty to turn it off. Nimble makes no network request for a hook; only your command can.
+Hooks run only while Nimble manages windows, paused or not. While a bench launch, another window manager or missing permission holds placement, hooks wait, then run once for anything that changed. When management starts, both hooks run once, so a status bar shows where you start. Adding or changing a hook runs it once for the current Workspace and focus. A Workspace command runs `workspaceChanged` straight away. On macOS, Nimble also notices another app or window taking focus straight away; other changes are noticed within a second. Hooks run like command keys: with `sh -c`, off the window manager, stopped with their process group if the shell is still running after 60 seconds, and with any failure on Nimble's standard error. A hook runs once at a time. Changes while it runs lead to one more run, with the latest values. Leave a hook out or empty to turn it off. Nimble makes no network request for a hook; only your command can.
+
+## Upgrading an existing configuration
+
+Existing `desk-*` commands still work in scripts, CLI requests and shortcut bindings. Nimble also accepts `[desks]` in `tiling.toml`, `deskChanged` in `[hooks]` and `deskDisplays` in `computers.toml`. Use one spelling for each setting. Ordinary saves and exports keep the spellings already in use. If an existing file has neither spelling, Nimble adds the legacy key so older versions can still read it. New files use the current key.
+
+An existing `workspaces.toml` contains Bench recipes. See [Benches](workspaces.md#bench-configuration) for the filename and target-field aliases.
 
 ## Moving from AeroSpace
 
@@ -267,18 +282,18 @@ Nimble yields placement while AeroSpace runs, so quit AeroSpace and remove it fr
 
 | AeroSpace | Nimble |
 | --- | --- |
-| `alt-1 = 'workspace 1'` | `"Alt+1" = "desk-switch 1"` under `[shortcuts.direct]` |
-| `alt-shift-1 = 'move-node-to-workspace 1'` | `"Alt+Shift+1" = "desk-send 1"`, or `"desk-send-and-follow 1"` to follow the window |
-| `alt-tab = 'workspace-back-and-forth'` | `"Alt+Tab" = "desk-back"` |
-| `workspace prev`, `workspace next` | `"desk-previous"`, `"desk-next"` |
+| `alt-1 = 'workspace 1'` | `"Alt+1" = "workspace-switch 1"` under `[shortcuts.direct]` |
+| `alt-shift-1 = 'move-node-to-workspace 1'` | `"Alt+Shift+1" = "workspace-send 1"`, or `"workspace-send-and-follow 1"` to follow the window |
+| `alt-tab = 'workspace-back-and-forth'` | `"Alt+Tab" = "workspace-back"` |
+| `workspace prev`, `workspace next` | `"workspace-previous"`, `"workspace-next"` |
 | `alt-h = 'focus left'`, `alt-shift-h = 'move left'` | `"Alt+H" = "focus left"`, `"Alt+Shift+H" = "move left"` |
 | `exec-and-forget open -a Terminal` | `"Alt+Enter" = { run = "open -a Terminal" }`. A command whose shell still runs after 60 seconds is stopped, so open apps with `open -a` rather than running their binary. |
-| `[workspace-to-monitor-force-assignment]` | `display` on each `[[desks.named]]`; part of a display name works, as AeroSpace's patterns do |
+| `[workspace-to-monitor-force-assignment]` | `display` on each `[[workspaces.named]]`; part of a display name works, as AeroSpace's patterns do |
 | `[gaps]` and per-monitor gaps | `inner`, `outer` and `[[displays]]` |
 | `[[on-window-detected]]` with `layout floating` | `[[float]]` by `bundleId` or `appName` |
-| `exec-on-workspace-change` | `deskChanged` under `[hooks]`, with `NIMBLE_FOCUSED_DESK` for `AEROSPACE_FOCUSED_WORKSPACE` and `NIMBLE_PREVIOUS_DESK` for `AEROSPACE_PREV_WORKSPACE` |
+| `exec-on-workspace-change` | `workspaceChanged` under `[hooks]`, with `NIMBLE_FOCUSED_WORKSPACE` for `AEROSPACE_FOCUSED_WORKSPACE` and `NIMBLE_PREVIOUS_WORKSPACE` for `AEROSPACE_PREV_WORKSPACE` |
 | `on-focus-changed` | `focusChanged` under `[hooks]` |
 
-A SketchyBar workspace script that reads `$FOCUSED_WORKSPACE` from an `aerospace_workspace_change` trigger keeps working: the [Hooks](#hooks) example sends that trigger with `FOCUSED_WORKSPACE` set to the focused desk. A script that runs `aerospace list-workspaces` or `aerospace list-windows` can read `nimble status` instead: its `desks` list names each desk and marks the focused and active ones.
+A SketchyBar workspace script that reads `$FOCUSED_WORKSPACE` from an `aerospace_workspace_change` trigger keeps working: the [Hooks](#hooks) example sends that trigger with `FOCUSED_WORKSPACE` set to the focused Workspace. A script that runs `aerospace list-workspaces` or `aerospace list-windows` can read `nimble status` instead: its `workspaces` list names each Workspace and marks the focused and active ones.
 
-AeroSpace hides the windows of other workspaces in a corner of the display. Set `mode = "isolated"` under `[desks]` to do the same in Nimble: inactive desks' windows park in the bottom-right corner of their display, or bottom-left when another display touches that corner. Without it, windows of other desks stay where they are, behind the desk you switch to. See [Desk mode and recovery](#desk-mode-and-recovery).
+AeroSpace hides the windows of other workspaces in a corner of the display. Set `mode = "isolated"` under `[workspaces]` to do the same in Nimble: inactive Workspaces' windows park in the bottom-right corner of their display, or bottom-left when another display touches that corner. Without it, windows of other Workspaces stay where they are, behind the Workspace you switch to. See [Workspace mode and recovery](#workspace-mode-and-recovery).

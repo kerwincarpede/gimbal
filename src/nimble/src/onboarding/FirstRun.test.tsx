@@ -177,7 +177,7 @@ describe("FirstRun", () => {
     expect(screen.getAllByRole("status").some((status) => status.textContent === "Hold Space · click the key to choose another")).toBe(true);
 
     next();
-    await waitFor(() => expect(rail("Step 4 of 5: First bench")).toBeInTheDocument());
+    await waitFor(() => expect(rail("Step 4 of 5: First Bench")).toBeInTheDocument());
     const [first] = savedConfigs(calls);
     expect(first.basedOn).toBe("r1");
     expect(first.config.leaders).toEqual([expect.objectContaining({ name: "Main", trigger: { key: "Space", mode: "hold", holdMs: 300 }, items: [] })]);
@@ -194,7 +194,7 @@ describe("FirstRun", () => {
     expect(requests(calls, "open")).toEqual([{ kind: "open", leaderId }]);
 
     expect(setupDismissed()).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Go to benches" }));
+    fireEvent.click(screen.getByRole("button", { name: "Go to Benches" }));
     await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
     expect(savedConfigs(calls)).toHaveLength(3);
     expect(localStorage.getItem(SETUP_DISMISSED_KEY)).toBe("1");
@@ -230,7 +230,7 @@ describe("FirstRun", () => {
     next();
     fireEvent.click(screen.getByRole("button", { name: /^Hold Space/ }));
     next();
-    await waitFor(() => expect(rail("Step 4 of 5: First bench")).toBeInTheDocument());
+    await waitFor(() => expect(rail("Step 4 of 5: First Bench")).toBeInTheDocument());
     next("Skip setup");
     await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
     const held: LeaderConfig = { leaders: [{ ...existing, trigger: { key: "Space", mode: "hold", holdMs: 300 } }] };
@@ -267,7 +267,7 @@ describe("FirstRun", () => {
 
     fail = false;
     next();
-    await waitFor(() => expect(rail("Step 4 of 5: First bench")).toBeInTheDocument());
+    await waitFor(() => expect(rail("Step 4 of 5: First Bench")).toBeInTheDocument());
     expect(savedConfigs(calls).slice(-1)[0]?.config.leaders[0]).toEqual(existing);
     next("Not now");
     expect(screen.getByText("Press ⌃K anywhere to open your menu.")).toBeInTheDocument();
@@ -421,7 +421,7 @@ describe("FirstRun", () => {
     next("Get started");
     next();
     next();
-    await waitFor(() => expect(rail("Step 4 of 5: First bench")).toBeInTheDocument());
+    await waitFor(() => expect(rail("Step 4 of 5: First Bench")).toBeInTheDocument());
 
     // From what's open now opens the dialog on the capture screen; closing it comes back here.
     fireEvent.click(screen.getByRole("button", { name: /From what's open now/ }));
@@ -491,7 +491,7 @@ describe("FirstRun", () => {
       next(name);
       await waitFor(() => expect(within(sheet()).getByRole("button", { name: "Skip setup" })).toBeInTheDocument());
     }
-    await waitFor(() => expect(rail("Step 4 of 5: First bench")).toBeInTheDocument());
+    await waitFor(() => expect(rail("Step 4 of 5: First Bench")).toBeInTheDocument());
     expect(screen.getByText(/This is optional\./)).toBeInTheDocument();
     next("Skip setup");
     await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));

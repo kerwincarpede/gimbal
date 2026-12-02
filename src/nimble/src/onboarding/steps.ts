@@ -8,7 +8,7 @@ export interface SetupStep {
   label: string;
 }
 
-/** Whether a leader and a workspace already existed when setup opened. */
+/** Whether a leader and a Bench already existed when setup opened. */
 export interface SetupExisting {
   leader: boolean;
   workspace: boolean;
@@ -16,7 +16,7 @@ export interface SetupExisting {
 
 /**
  * The steps setup shows on this platform, leaving out the leader and
- * workspace steps when those already existed. macOS asks for two permissions and
+ * Bench steps when those already existed. macOS asks for two permissions and
  * Wayland approves shortcuts; Windows and X11 have nothing to allow, so they
  * skip that step.
  */
@@ -27,7 +27,7 @@ export function setupSteps(platform: Platform, wayland: boolean, existing: Setup
     { id: "welcome", label: "Welcome" },
     ...permissions,
     ...(existing.leader ? [] : [{ id: "leader" as const, label: "Main leader" }]),
-    ...(existing.workspace ? [] : [{ id: "workspace" as const, label: "First bench" }]),
+    ...(existing.workspace ? [] : [{ id: "workspace" as const, label: "First Bench" }]),
     { id: "done", label: "Done" },
   ];
 }

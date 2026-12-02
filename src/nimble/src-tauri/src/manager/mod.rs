@@ -131,14 +131,21 @@ impl State {
         } else {
             "focus"
         };
+        let workspaces = if env.supported {
+            self.desks.snapshot(&crate::tiling::screens(&env.displays))
+        } else {
+            json!([])
+        };
         let mut snapshot = json!({"version":1,"revision":self.revision,"host":"running",
-            "capabilities":{"management":env.supported,"tiling":env.supported,"desks":env.supported},
+            "capabilities":{"management":env.supported,"tiling":env.supported,"desks":env.supported,"workspaces":env.supported},
             "permission":if env.supported {Some(env.permission)} else {None},
             "enabled":self.requested,"ownership":self.ownership(),"conflict":env.conflict,
             "shortcutError":self.shortcut_error,"paused":self.paused,"tiledWindows":self.tiled,"tilingError":self.tiling_error,
             "recoveryError":self.isolation_recovery_error.as_ref().or(self.recovery_error.as_ref()),
             "deskMode":mode,"deskRequestedMode":requested,"deskFallbackReason":self.isolation_reason,
-            "focusedApp":env.focused,"deskError":self.desk_error,"desks":if env.supported { self.desks.snapshot(&crate::tiling::screens(&env.displays)) } else {json!([])},"displays":env.displays});
+            "workspaceMode":mode,"workspaceRequestedMode":requested,"workspaceFallbackReason":self.isolation_reason,
+            "focusedApp":env.focused,"deskError":self.desk_error,"workspaceError":self.desk_error,
+            "desks":workspaces,"workspaces":workspaces,"displays":env.displays});
         // macOS can keep focus on the previous desk's window after an empty
         // desk is selected. Only suppress a window Nimble can identify.
         let app = self.focused_window_app.as_ref().filter(|app| {
@@ -200,7 +207,7 @@ impl Manager {
                 desk_error: None,
                 isolation: Isolation::default(),
                 isolation_reason: None,
-                isolation_visibility: Some("Waiting for a fresh desk visibility sample."),
+                isolation_visibility: Some("Waiting for a fresh Workspace visibility sample."),
                 observed_topology: None,
                 isolation_recovery_error: None,
                 recovery_error: None,
@@ -245,11 +252,11 @@ impl Manager {
         let result = if !state.isolation.has_entries() {
             Ok(())
         } else if !state.observation.permission {
-            Err("Desk recovery needs Accessibility permission.".into())
+            Err("Workspace recovery needs Accessibility permission.".into())
         } else if state.observation.conflict.is_some() || state.recipes > 0 {
-            Err("Desk recovery is waiting for exclusive placement access.".into())
+            Err("Workspace recovery is waiting for exclusive placement access.".into())
         } else {
-            state.isolation_visibility = Some("Waiting for a fresh desk visibility sample.");
+            state.isolation_visibility = Some("Waiting for a fresh Workspace visibility sample.");
             state
                 .isolation
                 .recover(tiler.desktop(), screens, state.observed_topology.as_ref())
@@ -297,14 +304,14 @@ impl Manager {
             None if requested => (
                 None,
                 Some(
-                    "Isolated desks need active placement ownership and valid desk settings."
+                    "Isolated Workspaces need active placement ownership and valid Workspace settings."
                         .into(),
                 ),
             ),
             None => (None, None),
         };
         if topology.is_none() {
-            state.isolation_visibility = Some("Waiting for a fresh desk visibility sample.");
+            state.isolation_visibility = Some("Waiting for a fresh Workspace visibility sample.");
         }
         state.isolation_reason = reason;
         topology
@@ -318,14 +325,14 @@ impl Manager {
     ) {
         let view = state.desks.view(screens);
         state.isolation_visibility = if !tiler.desktop().fresh_isolation_snapshot() {
-            Some("The desk's Accessibility sample is incomplete.")
+            Some("The Workspace’s Accessibility sample is incomplete.")
         } else if state.isolation.visible_inactive_windows(
             topology,
             &view,
             &tiler.isolation_candidates(),
         ) {
             Some(
-                "An inactive desk has a visible window. Select its desk or switch desks to reconcile.",
+                "An inactive Workspace has a visible window. Switch to its Workspace to reconcile.",
             )
         } else {
             None
@@ -434,7 +441,7 @@ impl Manager {
                 Ok(false) => Some("Start at login is off.".into()),
                 Ok(true) if !opted_in => Some("Resume window management at login is off.".into()),
                 Ok(true) if state.isolation.needs_recovery() => {
-                    Some("Desk recovery was pending at login.".into())
+                    Some("Workspace recovery was pending at login.".into())
                 }
                 Ok(true) if !state.observation.supported || !state.observation.permission => {
                     Some("Window management needs Accessibility permission.".into())
@@ -445,7 +452,7 @@ impl Manager {
                             "Another window manager was running at login: {app}."
                         ))
                     } else if state.recipes > 0 {
-                        Some("A workspace recipe was running at login.".into())
+                        Some("A Bench was running at login.".into())
                     } else {
                         None
                     }
@@ -501,7 +508,7 @@ impl Manager {
         let mut tiler = self.tiler.lock().unwrap();
         let topology = Self::check_isolation(&mut state, &mut tiler, &screens);
         if state.isolation.needs_recovery() {
-            return Err("Restore the pending desk windows before changing desks.".into());
+            return Err("Restore the pending Workspace windows before changing Workspaces.".into());
         }
         tiler.set_overlay(&state.desks.config.overlay);
         for (id, desk) in tiler.take_reassigned() {
@@ -531,7 +538,9 @@ impl Manager {
             let view = desks.view(&screens);
             let candidates = tiler.isolation_candidates();
             if sent.is_some_and(|id| !candidates.iter().any(|window| window.id == id)) {
-                return Err("The bench window is ineligible for isolated desk placement.".into());
+                return Err(
+                    "The bench window is ineligible for isolated Workspace placement.".into(),
+                );
             }
             let result = state.isolation.switch(
                 tiler.desktop(),
@@ -673,7 +682,9 @@ impl Manager {
         }
         let topology = Self::check_isolation(&mut state, &mut tiler, &screens);
         if state.isolation.needs_recovery() {
-            return Err("Restore the pending desk windows before placing a bench window.".into());
+            return Err(
+                "Restore the pending Workspace windows before placing a bench window.".into(),
+            );
         }
         let id = identify(&mut tiler);
         if state.isolation.has_entries()
@@ -681,7 +692,9 @@ impl Manager {
                 .as_ref()
                 .map_or(true, |&id| state.isolation.parked_frame(id).is_some())
         {
-            return Err("Bring back the parked desk windows before using saved placement.".into());
+            return Err(
+                "Bring back the parked Workspace windows before using saved placement.".into(),
+            );
         }
         let id = id.ok();
         if !screens.is_empty()
@@ -733,7 +746,7 @@ impl Manager {
                 return Err("Recovery needs Accessibility permission.".to_owned());
             }
             if state.recipes > 0 {
-                return Err("A workspace recipe is running.".into());
+                return Err("A Bench is running.".into());
             }
             if state.observation.conflict.is_some() {
                 return Err("Another window manager owns placement.".into());
@@ -1276,7 +1289,10 @@ impl Manager {
             Err("Enable and unpause window management to capture workspaces and order.".into())
         } else if state.isolation.needs_recovery() {
             // Trees stop updating until recovery finishes, so they may be stale.
-            Err("Restore the pending desk windows before capturing workspaces and order.".into())
+            Err(
+                "Restore the pending Workspace windows before capturing workspaces and order."
+                    .into(),
+            )
         } else if state.desk_error.is_some() || state.tiling_error.is_some() {
             Err("Window management could not read the current workspace layout.".into())
         } else {
@@ -1474,7 +1490,7 @@ pub fn dispatch() -> Option<i32> {
             }
         });
     }
-    use crate::tiling::actions::{DESK_COMMANDS, desk_needs_name};
+    use crate::tiling::actions::{desk_needs_name, desk_verb};
     if !matches!(
         command,
         "status"
@@ -1491,7 +1507,7 @@ pub fn dispatch() -> Option<i32> {
             | "bench-reapply"
             | "install-cli"
             | "uninstall-cli"
-    ) && !DESK_COMMANDS.contains(&command)
+    ) && desk_verb(command).is_none()
     {
         return None;
     }
@@ -1621,7 +1637,11 @@ mod tests {
         manager.refresh();
         assert_eq!(manager.state.lock().unwrap().ownership(), "manager");
         let (assignment, _) = manager.capture_window(&CFString::new("window").as_CFType());
-        assert!(assignment.unwrap_err().contains("pending desk windows"));
+        assert!(
+            assignment
+                .unwrap_err()
+                .contains("pending Workspace windows")
+        );
     }
 
     #[test]
@@ -1697,7 +1717,7 @@ mod tests {
             snapshot(&active_recipe)["loginManagementReason"]
                 .as_str()
                 .unwrap()
-                .contains("recipe")
+                .contains("Bench")
         );
         active_recipe.recipe(false);
         assert_eq!(snapshot(&active_recipe)["ownership"], "disabled");
@@ -1724,7 +1744,7 @@ mod tests {
         );
         assert_eq!(
             snapshot(&manager)["loginManagementReason"],
-            "Desk recovery was pending at login."
+            "Workspace recovery was pending at login."
         );
     }
 
@@ -1758,7 +1778,7 @@ mod tests {
                     || panic!("recovery must finish before writing the saved frame"),
                 )
                 .unwrap_err()
-                .contains("pending desk windows")
+                .contains("pending Workspace windows")
         );
     }
 
@@ -2294,7 +2314,7 @@ mod tests {
         let before = frame(3);
         assert_eq!(
             manager.desk_action("desk-send", Some("missing"), true, |_| Ok(Some(3))),
-            Err("Unknown desk.".into())
+            Err("Unknown Workspace.".into())
         );
         assert_eq!(frame(3), before);
         // The unknown target falls back onto the saved monitor, without

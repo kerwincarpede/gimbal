@@ -174,6 +174,6 @@ describe("highlight settings", () => {
     // Aura draws no blend, so its summary leaves it out.
     expect(lookSummary({ ...DEFAULT_HIGHLIGHT, mark: "aura", blend: 30 }).colour).toBe("Accent · 100%");
     expect(lookSummary({ ...DEFAULT_HIGHLIGHT, mark: "none", dimOthers: 40 })).toMatchObject({ shape: "None", effects: "Dims others 40%" });
-    expect([colorName("system"), colorName("desk")]).toEqual(["System", "Desk"]);
+    expect([colorName("system"), colorName("desk")]).toEqual(["System", "Workspace"]);
   });
 });

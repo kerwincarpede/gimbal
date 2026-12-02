@@ -135,13 +135,12 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
         "bench-switch" | "bench-back" | "bench-reapply" => {
             Some(manager.bench_command(&req.command, req.target.as_deref()))
         }
-        command if crate::tiling::actions::DESK_COMMANDS.contains(&command) => {
-            let result = manager.desk_command(&req.command, req.target.as_deref());
+        command => crate::tiling::actions::desk_verb(command).map(|verb| {
+            let result = manager.desk_command(verb, req.target.as_deref());
             // Report the focus the command left, not the one before it.
             manager.refresh();
-            Some(result)
-        }
-        _ => None,
+            result
+        }),
     };
     let mut state = manager.state.lock().unwrap();
     if let Some(action) = crate::tiling::actions::Action::parse(&req.command) {
@@ -349,6 +348,36 @@ mod tests {
         client.read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap()
     }
+    #[test]
+    fn workspace_verbs_and_v1_subscription_fields_match_their_legacy_names() {
+        let manager = manager();
+        let status = response(&mut request(manager.clone(), 1, "snapshot"));
+        let mut subscription = request(manager.clone(), 1, "subscribe");
+        assert_eq!(response(&mut subscription), status);
+        assert_eq!(status.get("focusedWindowAppName"), Some(&Value::Null));
+        assert_eq!(status.get("focusedWindowBundleId"), Some(&Value::Null));
+        for (canonical, legacy) in [
+            ("workspaces", "desks"),
+            ("workspaceMode", "deskMode"),
+            ("workspaceRequestedMode", "deskRequestedMode"),
+            ("workspaceFallbackReason", "deskFallbackReason"),
+            ("workspaceError", "deskError"),
+        ] {
+            assert_eq!(status[canonical], status[legacy]);
+            assert!(status.get(canonical).is_some());
+        }
+        assert_eq!(
+            status["capabilities"]["workspaces"],
+            status["capabilities"]["desks"]
+        );
+        for command in ["workspace-next", "desk-next"] {
+            assert_eq!(
+                response(&mut request(manager.clone(), 1, command))["error"],
+                "disabled"
+            );
+        }
+    }
+
     #[test]
     fn subscribers_start_with_a_snapshot_and_reconnect_at_the_current_revision() {
         let manager = manager();

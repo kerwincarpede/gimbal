@@ -1,5 +1,5 @@
 //! The whole configuration, as commented TOML files in one folder:
-//! `leaders.toml`, `workspaces.toml`, `tiling.toml` (with `[desks]`) and
+//! `leaders.toml`, `benches.toml`, `tiling.toml` (with `[workspaces]`) and
 //! `settings.toml`. Features still read and save it by namespace
 //! (`leader`, `workspace`, ...); each namespace lives in one file.
 //!
@@ -32,11 +32,21 @@ pub const CONFIG_VERSION: u32 = 1;
 /// table named after them.
 pub const FILES: &[(&str, &[&str])] = &[
     ("leaders", &["leader"]),
-    ("workspaces", &["workspace"]),
+    (BENCHES, &["workspace"]),
+    (LEGACY_BENCHES, &["workspace"]),
     ("tiling", &["tiling", "desks"]),
     ("settings", &["settings"]),
     ("computers", &["computers"]),
 ];
+
+/// The Bench recipe file name on a new install.
+pub const BENCHES: &str = "benches";
+/// The v1 spelling of the Bench recipe file.
+pub const LEGACY_BENCHES: &str = "workspaces";
+
+fn bench_file(name: &str) -> bool {
+    matches!(name, BENCHES | LEGACY_BENCHES)
+}
 
 /// The namespaces features may store. A feature adds its name to [`FILES`].
 pub const NAMESPACES: &[&str] = &[
@@ -108,6 +118,9 @@ pub struct ConfigSnapshot {
     pub document: ConfigDocument,
     /// Set when a file was unreadable and its last good copy was used.
     pub recovered_from: Option<String>,
+    /// Explains why the Bench namespace was omitted from this load.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bench_error: Option<String>,
 }
 
 /// Why the configuration could not be read or written.
@@ -120,6 +133,8 @@ pub enum ConfigError {
         on_disk: String,
     },
     UnknownNamespace(String),
+    /// Both Bench filenames are present, so neither can be chosen.
+    BenchFileConflict,
     NewerVersion(u32),
     /// The file on disk cannot be read, so a save would overwrite it; the
     /// text says where its first problem is.
@@ -134,6 +149,10 @@ impl std::fmt::Display for ConfigError {
             Self::Conflict { .. } => write!(
                 f,
                 "The configuration changed outside Nimble. Reload it before saving."
+            ),
+            Self::BenchFileConflict => write!(
+                f,
+                "Keep only one Bench file in the folder: benches.toml or workspaces.toml."
             ),
             Self::UnknownNamespace(n) => write!(f, "There is no \"{n}\" configuration."),
             Self::NewerVersion(v) => write!(
@@ -218,6 +237,7 @@ fn split(name: &str, mut root: toml::Table) -> Result<BTreeMap<String, Value>, C
             ));
         }
     }
+    normalize_names(name, &mut root)?;
     let held = held(name);
     let mut namespaces = BTreeMap::new();
     for secondary in held.iter().skip(1) {
@@ -238,6 +258,20 @@ fn split(name: &str, mut root: toml::Table) -> Result<BTreeMap<String, Value>, C
         namespaces.insert((*primary).to_owned(), value);
     }
     Ok(namespaces)
+}
+
+fn normalize_names(name: &str, root: &mut toml::Table) -> Result<(), ConfigError> {
+    if name == "tiling"
+        && let Some(workspaces) = root.remove("workspaces")
+    {
+        if root.contains_key("desks") {
+            return Err(ConfigError::Invalid(
+                "Use only one of [workspaces] and [desks] in tiling.toml.".into(),
+            ));
+        }
+        root.insert("desks".into(), workspaces);
+    }
+    super::workspace_names::read_aliases(name, root)
 }
 
 /// A JSON value as TOML; `None` for an unset (null) value, which is
@@ -266,7 +300,7 @@ fn join(
     name: &str,
     namespaces: &BTreeMap<String, Value>,
     existing: Option<&toml::Table>,
-) -> toml::Table {
+) -> Result<toml::Table, ConfigError> {
     let mut root = toml::Table::new();
     root.insert(
         "version".into(),
@@ -301,7 +335,9 @@ fn join(
             }
         }
     }
-    root
+    normalize_names(name, &mut root)?;
+    super::workspace_names::file_spelling(name, &mut root, existing);
+    Ok(root)
 }
 
 /// The text a new file starts with.
@@ -330,7 +366,7 @@ pub fn render(
     let before = existing.and_then(|text| toml::from_str::<toml::Table>(text).ok());
     merge_table(
         document.as_table_mut(),
-        &join(name, namespaces, before.as_ref()),
+        &join(name, namespaces, before.as_ref())?,
         1,
     );
     Ok(document.to_string())
@@ -376,8 +412,8 @@ fn merge_item(item: &mut Item, value: &toml::Value, depth: usize) {
     }
 }
 
-/// Matches array-of-tables entries by `id`, never by position, so moving or
-/// removing one keeps every other entry's comments.
+/// Matches entries with an ID or a saved display setup by their identity,
+/// so moving or removing one keeps every other entry's comments.
 fn merge_tables(tables: &mut ArrayOfTables, values: &[toml::Value], depth: usize) {
     let mut old: Vec<Option<Table>> = tables.iter().cloned().map(Some).collect();
     let mut merged = ArrayOfTables::new();
@@ -387,19 +423,34 @@ fn merge_tables(tables: &mut ArrayOfTables, values: &[toml::Value], depth: usize
         let Some(fields) = value.as_table() else {
             continue;
         };
-        let found = match fields.get("id") {
-            Some(id) => old.iter().position(|t| {
-                t.as_ref()
+        let found = if let Some(id) = fields.get("id") {
+            old.iter().position(|table| {
+                table
+                    .as_ref()
                     .and_then(|t| t.get("id"))
                     .and_then(item_value)
                     .as_ref()
                     == Some(id)
-            }),
-            None => old
-                .get(index)
+            })
+        } else if let (Some(platform), Some(displays)) =
+            (fields.get("platform"), fields.get("displays"))
+        {
+            old.iter().position(|table| {
+                table.as_ref().is_some_and(|t| {
+                    let old_platform = t.get("platform").and_then(item_value);
+                    let old_displays = t.get("displays").and_then(item_value);
+                    old_platform.as_ref() == Some(platform)
+                        && old_displays
+                            .as_ref()
+                            .and_then(super::workspace_names::display_set)
+                            == super::workspace_names::display_set(displays)
+                })
+            })
+        } else {
+            old.get(index)
                 .and_then(Option::as_ref)
                 .is_some_and(|t| t.get("id").is_none())
-                .then_some(index),
+                .then_some(index)
         };
         let mut table = match found.and_then(|i| old[i].take()) {
             Some(table) => {
@@ -693,7 +744,7 @@ pub fn check_text(name: &str, text: &str) -> Vec<TextError> {
                 message: error.message().trim().to_owned(),
             }]
         }
-        Ok(_) => match parse(name, text.as_bytes()) {
+        Ok(root) => match split(name, root.clone()) {
             Ok(namespaces) => namespaces
                 .iter()
                 .filter_map(|(namespace, value)| {
@@ -703,6 +754,8 @@ pub fn check_text(name: &str, text: &str) -> Vec<TextError> {
                     // A secondary namespace sits under its own table.
                     let within = if held(name).first() == Some(&namespace.as_str()) {
                         ""
+                    } else if namespace == "desks" && root.contains_key("workspaces") {
+                        "workspaces"
                     } else {
                         namespace
                     };
@@ -773,7 +826,7 @@ pub fn last_written(file: &Path) -> Option<String> {
 /// Writes `bytes` to `path` so a crash leaves either the old or the new file.
 /// A symlinked file is written through its link, so it stays a link.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
-    let resolved = resolve_link(path);
+    let resolved = resolve_link(path)?;
     let path = resolved.as_path();
     let folder = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(folder).map_err(io)?;
@@ -795,12 +848,12 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
 }
 
 /// Where a symlinked file points, or `path` itself when it is not a link.
-fn resolve_link(path: &Path) -> PathBuf {
-    let is_link = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
-    if is_link {
-        fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-    } else {
-        path.to_path_buf()
+fn resolve_link(path: &Path) -> Result<PathBuf, ConfigError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => fs::canonicalize(path).map_err(io),
+        Ok(_) => Ok(path.to_path_buf()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(path.to_path_buf()),
+        Err(error) => Err(io(error)),
     }
 }
 
@@ -847,6 +900,50 @@ impl ConfigStore {
         self.folder.join(file_name(name))
     }
 
+    fn present(&self, name: &str) -> Result<bool, ConfigError> {
+        match fs::symlink_metadata(self.file(name)) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(io(e)),
+        }
+    }
+
+    /// The Bench recipe filename stem in this folder, including a dangling link.
+    pub fn bench_file(&self) -> Result<&'static str, ConfigError> {
+        if self.present(LEGACY_BENCHES)? {
+            if self.present(BENCHES)? {
+                return Err(ConfigError::BenchFileConflict);
+            }
+            return Ok(LEGACY_BENCHES);
+        }
+        Ok(BENCHES)
+    }
+
+    fn active_files(
+        benches: Option<&str>,
+    ) -> impl Iterator<Item = (&'static str, &'static [&'static str])> + Clone {
+        FILES
+            .iter()
+            .copied()
+            .filter(move |(name, _)| !bench_file(name) || Some(*name) == benches)
+    }
+
+    fn benches_if_unambiguous(&self) -> Result<Option<&'static str>, ConfigError> {
+        match self.bench_file() {
+            Ok(name) => Ok(Some(name)),
+            Err(ConfigError::BenchFileConflict) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn namespace_file(&self, namespace: &str) -> Result<&'static str, ConfigError> {
+        match file_of(namespace) {
+            Some(BENCHES) => self.bench_file(),
+            Some(file) => Ok(file),
+            None => Err(ConfigError::UnknownNamespace(namespace.into())),
+        }
+    }
+
     fn last_good(&self, name: &str) -> PathBuf {
         self.folder.join(last_good_name(name))
     }
@@ -854,22 +951,26 @@ impl ConfigStore {
     /// Whether nothing was ever saved here: no configuration file and no
     /// last good copy, as on the first run.
     pub fn is_new(&self) -> bool {
-        FILES
-            .iter()
-            .all(|(name, _)| !self.file(name).exists() && !self.last_good(name).exists())
+        FILES.iter().all(|(name, _)| {
+            matches!(self.present(name), Ok(false)) && !self.last_good(name).exists()
+        })
     }
 
     fn read(&self, name: &str) -> Result<Option<Vec<u8>>, ConfigError> {
         match fs::read(self.file(name)) {
             Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !self.present(name)? => Ok(None),
             Err(e) => Err(io(e)),
         }
     }
 
     /// The revision of the file `name` on disk now.
     pub fn file_revision(&self, name: &str) -> Result<String, ConfigError> {
-        Ok(revision(self.read(name)?.as_deref()))
+        match self.read(name) {
+            Ok(bytes) => Ok(revision(bytes.as_deref())),
+            Err(_) if self.present(name)? => Ok("unreadable".into()),
+            Err(error) => Err(error),
+        }
     }
 
     /// The configuration's revision now: every file's revision.
@@ -881,21 +982,29 @@ impl ConfigStore {
         Ok(combined)
     }
 
-    fn load_file(&self, name: &str) -> Result<Loaded, ConfigError> {
-        let Some(bytes) = self.read(name)? else {
-            return Ok((BTreeMap::new(), None));
+    fn load_file(&self, name: &str, refresh_backup: bool) -> Result<Loaded, ConfigError> {
+        let bytes = self.read(name);
+        let parsed = match &bytes {
+            Ok(None) => return Ok((BTreeMap::new(), None)),
+            Ok(Some(bytes)) => parse(name, bytes),
+            Err(error) => Err(error.clone()),
         };
-        match parse(name, &bytes) {
+        match parsed {
             Ok(namespaces) => {
-                // Best effort: losing the backup must not stop a good load.
-                let _ = write_atomic(&self.last_good(name), &bytes);
+                if let (true, Ok(Some(bytes))) = (refresh_backup, bytes) {
+                    let _ = write_atomic(&self.last_good(name), &bytes);
+                }
                 Ok((namespaces, None))
             }
             Err(ConfigError::NewerVersion(v)) => Err(ConfigError::NewerVersion(v)),
             Err(error) => {
                 let backup = fs::read(self.last_good(name)).map_err(|_| error.clone())?;
                 let namespaces = parse(name, &backup).map_err(|_| error.clone())?;
-                Ok((namespaces, Some(problem(name, &bytes))))
+                let message = match bytes {
+                    Ok(Some(bytes)) => problem(name, &bytes),
+                    _ => format!("{} could not be read. {error}", file_name(name)),
+                };
+                Ok((namespaces, Some(message)))
             }
         }
     }
@@ -903,11 +1012,13 @@ impl ConfigStore {
     /// Reads every file. An unreadable file falls back to its last good
     /// copy, which is reported; a missing file holds nothing.
     pub fn load(&self) -> Result<ConfigSnapshot, ConfigError> {
+        let _guard = write_guard();
         let revision = self.current_revision()?;
         let mut document = ConfigDocument::default();
         let mut recovered = Vec::new();
-        for (name, _) in FILES {
-            let (namespaces, recovered_from) = self.load_file(name)?;
+        let benches = self.benches_if_unambiguous()?;
+        for (name, _) in Self::active_files(benches) {
+            let (namespaces, recovered_from) = self.load_file(name, true)?;
             document.namespaces.extend(namespaces);
             recovered.extend(recovered_from);
         }
@@ -916,14 +1027,18 @@ impl ConfigStore {
             revision,
             document,
             recovered_from: (!recovered.is_empty()).then(|| recovered.join(" ")),
+            bench_error: benches
+                .is_none()
+                .then(|| ConfigError::BenchFileConflict.to_string()),
         })
     }
 
     /// Reads every file without refreshing the last good copies, for callers
     /// that poll often. A missing file holds nothing.
     pub fn peek(&self) -> Result<ConfigDocument, ConfigError> {
+        let _guard = write_guard();
         let mut document = ConfigDocument::default();
-        for (name, _) in FILES {
+        for (name, _) in Self::active_files(self.benches_if_unambiguous()?) {
             if let Some(bytes) = self.read(name)? {
                 document.namespaces.extend(parse(name, &bytes)?);
             }
@@ -935,8 +1050,7 @@ impl ConfigStore {
     /// last good copy, for callers that poll often: a broken file elsewhere
     /// never stops it. A missing file or namespace is `None`.
     pub fn peek_namespace(&self, namespace: &str) -> Result<Option<Value>, ConfigError> {
-        let file =
-            file_of(namespace).ok_or_else(|| ConfigError::UnknownNamespace(namespace.into()))?;
+        let file = self.namespace_file(namespace)?;
         Ok(match self.read(file)? {
             None => None,
             Some(bytes) => parse(file, &bytes)?.remove(namespace),
@@ -947,21 +1061,8 @@ impl ConfigStore {
     /// last good copy when it is broken, without writing anything. A missing
     /// file or namespace is `None`.
     pub fn read_namespace(&self, namespace: &str) -> Result<Option<Value>, ConfigError> {
-        let file =
-            file_of(namespace).ok_or_else(|| ConfigError::UnknownNamespace(namespace.into()))?;
-        let Some(bytes) = self.read(file)? else {
-            return Ok(None);
-        };
-        match parse(file, &bytes) {
-            Ok(mut namespaces) => Ok(namespaces.remove(namespace)),
-            Err(ConfigError::NewerVersion(v)) => Err(ConfigError::NewerVersion(v)),
-            Err(error) => {
-                let backup = fs::read(self.last_good(file)).map_err(|_| error.clone())?;
-                Ok(parse(file, &backup)
-                    .map_err(|_| error.clone())?
-                    .remove(namespace))
-            }
-        }
+        let file = self.namespace_file(namespace)?;
+        Ok(self.load_file(file, false)?.0.remove(namespace))
     }
 
     /// Changes one namespace as it is on disk now, under the write lock, so
@@ -974,9 +1075,8 @@ impl ConfigStore {
         change: impl FnOnce(&mut Option<Value>),
     ) -> Result<String, ConfigError> {
         check_namespace(namespace)?;
-        let file =
-            file_of(namespace).ok_or_else(|| ConfigError::UnknownNamespace(namespace.into()))?;
         let _guard = write_guard();
+        let file = self.namespace_file(namespace)?;
         let mut namespaces = self.writable(file)?;
         let mut value = namespaces.remove(namespace);
         change(&mut value);
@@ -1041,11 +1141,17 @@ impl ConfigStore {
             if revision_part(&on_disk, name) != revision_part(based_on, name) {
                 return Err(ConfigError::Conflict { on_disk });
             }
-            // Refuse before anything is written, so no file is half saved.
+        }
+        let benches = match document.namespaces.contains_key("workspace") {
+            true => Some(self.bench_file()?),
+            false => self.benches_if_unambiguous()?,
+        };
+        let active = Self::active_files(benches);
+        for (name, _) in active.clone() {
             self.writable(name)?;
         }
         let mut combined = on_disk;
-        for (name, held) in FILES {
+        for (name, held) in active {
             let namespaces: BTreeMap<String, Value> = document
                 .namespaces
                 .iter()
@@ -1069,34 +1175,55 @@ impl ConfigStore {
         value: Value,
         based_on: &str,
     ) -> Result<String, ConfigError> {
+        self.update_namespace(name, based_on, |_| Ok(value))
+    }
+
+    /// Saves a namespace on its existing revision with access to its raw fields.
+    pub fn update_namespace(
+        &self,
+        name: &str,
+        based_on: &str,
+        update: impl FnOnce(Option<Value>) -> Result<Value, ConfigError>,
+    ) -> Result<String, ConfigError> {
         check_namespace(name)?;
-        let file = file_of(name).ok_or_else(|| ConfigError::UnknownNamespace(name.into()))?;
         let _guard = write_guard();
-        let on_disk = self.file_revision(file)?;
-        if on_disk != revision_part(based_on, file) {
-            return Err(ConfigError::Conflict {
-                on_disk: with_revision_part(based_on, file, &on_disk),
-            });
+        let file = self.namespace_file(name)?;
+        let related = if bench_file(file) {
+            &[BENCHES, LEGACY_BENCHES][..]
+        } else {
+            std::slice::from_ref(&file)
+        };
+        let mut current = based_on.to_owned();
+        for name in related {
+            current = with_revision_part(&current, name, &self.file_revision(name)?);
+        }
+        if related
+            .iter()
+            .any(|name| revision_part(&current, name) != revision_part(based_on, name))
+        {
+            return Err(ConfigError::Conflict { on_disk: current });
         }
         let mut namespaces = self.writable(file)?;
+        let value = update(namespaces.remove(name))?;
         namespaces.insert(name.into(), value);
         let written = self.write_file(file, &namespaces)?;
-        Ok(with_revision_part(based_on, file, &written))
+        Ok(with_revision_part(&current, file, &written))
     }
 
     /// The configuration files this folder holds now, by name.
     fn files(&self) -> Result<BTreeMap<&'static str, Vec<u8>>, ConfigError> {
         let mut files = BTreeMap::new();
-        for (name, _) in FILES {
+        for (name, _) in Self::active_files(Some(self.bench_file()?)) {
             if let Some(bytes) = self.read(name)? {
-                files.insert(*name, bytes);
+                files.insert(name, bytes);
             }
         }
         Ok(files)
     }
 
-    /// Writes every configuration file, as it is, into a zip at `path`.
+    /// Backs up every configuration file in one zip. A Bench filename conflict blocks export.
     pub fn export(&self, path: &Path) -> Result<(), ConfigError> {
+        let _guard = write_guard();
         let mut buffer = std::io::Cursor::new(Vec::new());
         {
             let mut archive = zip::ZipWriter::new(&mut buffer);
@@ -1153,6 +1280,9 @@ impl ConfigStore {
                 "No Nimble configuration files were found there.".into(),
             ));
         }
+        if files.contains_key(BENCHES) && files.contains_key(LEGACY_BENCHES) {
+            return Err(ConfigError::BenchFileConflict);
+        }
         for (name, bytes) in files {
             parse(name, bytes)?;
         }
@@ -1163,24 +1293,52 @@ impl ConfigStore {
                 return Err(ConfigError::Conflict { on_disk });
             }
         }
+        let previous_bench = self.bench_file()?;
+        let incoming_bench = [BENCHES, LEGACY_BENCHES]
+            .into_iter()
+            .find(|name| files.contains_key(name));
+        let replace_bench = incoming_bench.is_some_and(|name| name != previous_bench)
+            && self.present(previous_bench)?;
+        if replace_bench && self.is_link(previous_bench) {
+            return Err(ConfigError::Invalid(format!(
+                "Import would replace the linked {}. Use a folder with the same Bench filename.",
+                file_name(previous_bench)
+            )));
+        }
+        for (name, _) in FILES {
+            if self.is_link(name) {
+                resolve_link(&self.file(name))?;
+            }
+        }
         let mut combined = on_disk;
         for (name, _) in FILES {
+            if replace_bench && *name == previous_bench {
+                continue;
+            }
             let file = self.file(name);
             match files.get(name) {
                 Some(bytes) => {
                     let written = revision(Some(bytes.as_slice()));
-                    LAST_WRITTEN
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .insert(file.clone(), written.clone());
+                    let switching_name = replace_bench && Some(*name) == incoming_bench;
+                    if switching_name {
+                        write_atomic(&self.last_good(name), bytes)?;
+                    }
                     write_atomic(&file, bytes)?;
-                    write_atomic(&self.last_good(name), bytes)?;
+                    if switching_name {
+                        if let Err(error) = fs::remove_file(self.file(previous_bench)) {
+                            let _ = fs::remove_file(&file);
+                            return Err(io(error));
+                        }
+                        note_seen(&self.file(previous_bench), "none");
+                        combined = with_revision_part(&combined, previous_bench, "none");
+                    } else {
+                        write_atomic(&self.last_good(name), bytes)?;
+                    }
+                    note_seen(&file, &written);
                     combined = with_revision_part(&combined, name, &written);
                 }
                 None => {
-                    let linked =
-                        fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink());
-                    if linked {
+                    if self.is_link(name) {
                         // Keep a link as given: empty the file it points to.
                         let bytes = new_file(name).into_bytes();
                         let written = revision(Some(bytes.as_slice()));
@@ -1237,6 +1395,16 @@ impl ConfigStore {
         if on_disk != based_on {
             return Err(ConfigError::Conflict { on_disk });
         }
+        if bench_file(name) {
+            let other = if name == BENCHES {
+                LEGACY_BENCHES
+            } else {
+                BENCHES
+            };
+            if self.present(other)? {
+                return Err(ConfigError::BenchFileConflict);
+            }
+        }
         let bytes = text.as_bytes();
         let written = revision(Some(bytes));
         LAST_WRITTEN
@@ -1248,19 +1416,66 @@ impl ConfigStore {
         Ok(Ok(self.current_revision()?))
     }
 
+    /// Whether a config file is linked into this folder.
+    pub fn is_link(&self, name: &str) -> bool {
+        fs::symlink_metadata(self.file(name)).is_ok_and(|m| m.file_type().is_symlink())
+    }
+
+    /// Renames an existing v1 recipe file with its bytes intact. A Stow link
+    /// must be renamed by its owner so the source and link agree.
+    pub fn rename_bench_file(&self, based_on: &str) -> Result<(), ConfigError> {
+        let _guard = write_guard();
+        let on_disk = self.current_revision()?;
+        if revision_part(&on_disk, LEGACY_BENCHES) != revision_part(based_on, LEGACY_BENCHES)
+            || revision_part(&on_disk, BENCHES) != revision_part(based_on, BENCHES)
+        {
+            return Err(ConfigError::Conflict { on_disk });
+        }
+        if self.bench_file()? != LEGACY_BENCHES {
+            return Err(ConfigError::Invalid(
+                "There is no workspaces.toml to rename.".into(),
+            ));
+        }
+        if self.is_link(LEGACY_BENCHES) {
+            return Err(ConfigError::Invalid(
+                "Rename a linked workspaces.toml in your dotfiles and update its link.".into(),
+            ));
+        }
+        let bytes = self
+            .read(LEGACY_BENCHES)?
+            .ok_or(ConfigError::Conflict { on_disk })?;
+        parse(LEGACY_BENCHES, &bytes)?;
+        let old = self.file(LEGACY_BENCHES);
+        let new = self.file(BENCHES);
+        // A hard link claims the new name without overwriting a file created
+        // after the revision check. Both names refer to the original bytes.
+        fs::hard_link(&old, &new).map_err(io)?;
+        if let Err(error) = fs::remove_file(&old) {
+            let _ = fs::remove_file(&new);
+            return Err(io(error));
+        }
+        let _ = write_atomic(&self.last_good(BENCHES), &bytes);
+        note_seen(&old, "none");
+        note_seen(&new, &revision(Some(&bytes)));
+        Ok(())
+    }
+
     /// Moves to `to`. Files `to` already holds are used as they are; only
     /// the missing ones are copied there.
     pub fn relocate(&self, to: &Path) -> Result<ConfigStore, ConfigError> {
         let target = ConfigStore::new(to);
         let _guard = write_guard();
-        for (name, _) in FILES {
-            if target.read(name)?.is_some() {
+        let from = Self::active_files(Some(self.bench_file()?));
+        let target_benches = target.bench_file()?;
+        for (name, _) in from {
+            if (bench_file(name) && target.present(target_benches)?) || target.present(name)? {
                 continue;
             }
             if let Some(bytes) = self.read(name)? {
                 write_atomic(&target.file(name), &bytes)?;
             }
         }
+        drop(_guard);
         target.load()?;
         Ok(target)
     }
@@ -1300,6 +1515,317 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = ConfigStore::new(dir.path());
         (dir, store)
+    }
+
+    fn legacy_fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/workspace-names")
+    }
+
+    #[test]
+    fn v1_folder_and_zip_import_and_export_with_their_original_names_and_bytes() {
+        let fixture = legacy_fixture();
+        let (dir, store) = store();
+        let mut rev = store.import_folder(&fixture.join("v1"), "none").unwrap();
+        let via_folder = store.load().unwrap().document;
+        assert_eq!(
+            via_folder.namespaces["workspace"]["profiles"][0]["id"],
+            "bench-code"
+        );
+        assert_eq!(via_folder.namespaces["desks"]["named"][0]["name"], "Code");
+        assert_eq!(
+            via_folder.namespaces["leader"]["leaders"][0]["items"][0]["profileId"],
+            "bench-code"
+        );
+
+        rev = store.import(&fixture.join("v1.zip"), &rev).unwrap();
+        assert_eq!(store.load().unwrap().document, via_folder);
+        let output = dir.path().join("export.zip");
+        store.export(&output).unwrap();
+        let mut archived = zip::ZipArchive::new(fs::File::open(output).unwrap()).unwrap();
+        assert_eq!(archived.len(), 4);
+        for file in ["workspaces", "tiling", "computers", "leaders"] {
+            let name = file_name(file);
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut archived.by_name(&name).unwrap(), &mut bytes).unwrap();
+            assert_eq!(bytes, fs::read(fixture.join("v1").join(name)).unwrap());
+        }
+        assert!(!store.file(BENCHES).exists());
+
+        // Explicit migration is byte for byte and changes the optimistic revision.
+        store.rename_bench_file(&rev).unwrap();
+        assert!(!store.file(LEGACY_BENCHES).exists());
+        assert_eq!(
+            fs::read(store.file(BENCHES)).unwrap(),
+            fs::read(fixture.join("v1/workspaces.toml")).unwrap()
+        );
+        assert_eq!(store.load().unwrap().document, via_folder);
+        assert!(matches!(
+            store.save_namespace("workspace", json!({}), &rev),
+            Err(ConfigError::Conflict { .. })
+        ));
+        fs::rename(store.file(BENCHES), store.file(LEGACY_BENCHES)).unwrap();
+        assert_eq!(store.load().unwrap().document, via_folder);
+
+        let (canonical_dir, canonical) = self::store();
+        fs::write(canonical.file(BENCHES), "version = 1\nprofiles = []").unwrap();
+        let rev = store.current_revision().unwrap();
+        let rev = store.import_folder(canonical_dir.path(), &rev).unwrap();
+        assert!(!store.file(LEGACY_BENCHES).exists());
+        assert!(store.file(BENCHES).exists());
+        store.import(&fixture.join("v1.zip"), &rev).unwrap();
+        assert!(!store.file(BENCHES).exists());
+        assert_eq!(store.load().unwrap().document, via_folder);
+    }
+
+    #[test]
+    fn mixed_bench_filenames_fail_without_replacing_either_file() {
+        let (dir, store) = store();
+        let (_other_dir, other) = self::store();
+        fs::write(store.file(BENCHES), "version = 1").unwrap();
+        fs::write(store.file(LEGACY_BENCHES), "version = 1").unwrap();
+        fs::write(store.file("settings"), "theme = 'dark'").unwrap();
+        fs::write(store.file("tiling"), "inner = 8").unwrap();
+        let mut snapshot = store.load().unwrap();
+        assert_eq!(
+            snapshot.bench_error,
+            Some(ConfigError::BenchFileConflict.to_string())
+        );
+        assert_eq!(snapshot.document.namespaces["tiling"]["inner"], 8);
+        assert!(!snapshot.document.namespaces.contains_key("workspace"));
+        assert_eq!(store.peek().unwrap(), snapshot.document);
+        assert!(store.peek_namespace("workspace").is_err());
+        assert!(
+            store
+                .save_namespace("workspace", json!({}), &snapshot.revision)
+                .is_err()
+        );
+
+        snapshot.document.namespaces.get_mut("tiling").unwrap()["inner"] = json!(10);
+        store.save(&snapshot.document, &snapshot.revision).unwrap();
+        assert_eq!(
+            store.peek_namespace("tiling").unwrap().unwrap()["inner"],
+            10
+        );
+        let exported = dir.path().join("export.zip");
+        assert_eq!(store.export(&exported), Err(ConfigError::BenchFileConflict));
+        assert!(!exported.exists());
+        fs::write(&exported, b"previous backup").unwrap();
+        assert_eq!(store.export(&exported), Err(ConfigError::BenchFileConflict));
+        assert_eq!(fs::read(&exported).unwrap(), b"previous backup");
+        for file in [BENCHES, LEGACY_BENCHES] {
+            assert_eq!(fs::read_to_string(store.file(file)).unwrap(), "version = 1");
+        }
+        assert!(other.import_folder(dir.path(), "none").is_err());
+
+        let output = dir.path().join("mixed.zip");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&output).unwrap());
+        for name in [BENCHES, LEGACY_BENCHES] {
+            zip.start_file(file_name(name), zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(b"version = 1").unwrap();
+        }
+        zip.finish().unwrap();
+        assert!(other.import(&output, "none").is_err());
+        assert!(!other.file(BENCHES).exists());
+    }
+
+    #[test]
+    fn alias_pairs_are_rejected_in_their_declaring_tables() {
+        for (name, text) in [
+            ("tiling", "[workspaces]\n[desks]"),
+            (
+                "tiling",
+                "[hooks]\ndeskChanged = 'one'\nworkspaceChanged = 'two'",
+            ),
+            (
+                "computers",
+                "[mac]\ndeskDisplays = {}\nworkspaceDisplays = {}",
+            ),
+            (
+                BENCHES,
+                "[[profiles]]\nlandingWorkspace = 'one'\nlandingDesk = 'two'",
+            ),
+            (
+                LEGACY_BENCHES,
+                "[[profiles]]\n[[profiles.layouts]]\n[[profiles.layouts.placements]]\nworkspace = 'one'\ndesk = 'two'",
+            ),
+        ] {
+            let errors = check_text(name, text);
+            assert!(errors[0].message.contains("Use only one"), "{errors:?}");
+        }
+    }
+
+    #[test]
+    fn canonical_raw_toml_loads_and_ordinary_edits_keep_its_spelling() {
+        let (_dir, store) = store();
+        let tiling = "[workspaces]\nmode = 'focus'\n[hooks]\nworkspaceChanged = 'one' # keep\n[shortcuts.direct]\n'Alt+1' = 'workspace-switch 1'\n";
+        let rev = store.save_text("tiling", tiling, "none").unwrap().unwrap();
+        assert_eq!(store.read_text("tiling").unwrap().0, tiling);
+        let parsed = store.peek().unwrap();
+        let config =
+            crate::tiling::TilingConfig::from_namespace(parsed.namespaces.get("tiling")).unwrap();
+        assert_eq!(config.hooks.desk_changed.as_deref(), Some("one"));
+        assert_eq!(
+            config.shortcuts.direct["Alt+1"],
+            "workspace-switch 1".into()
+        );
+        store
+            .save_namespace("desks", json!({"mode": "isolated"}), &rev)
+            .unwrap();
+        let (saved, _) = store.read_text("tiling").unwrap();
+        assert!(saved.contains("workspaceChanged = 'one' # keep"), "{saved}");
+        assert!(saved.contains("[workspaces]"), "{saved}");
+        assert!(!saved.contains("[desks]"), "{saved}");
+
+        let computer = "['Work Mac']\nworkspaceDisplays = { Code = 'DELL' }\n";
+        store
+            .save_text("computers", computer, "none")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            super::super::settings::own(&store, "Work Mac", "deskDisplays"),
+            Some(json!({"Code":"DELL"}))
+        );
+        super::super::settings::save_override(
+            &store,
+            "Work Mac",
+            "workspaceDisplays",
+            json!({"Code":"built-in"}),
+        )
+        .unwrap();
+        assert!(
+            store
+                .read_text("computers")
+                .unwrap()
+                .0
+                .contains("workspaceDisplays")
+        );
+    }
+
+    #[test]
+    fn ui_edits_keep_legacy_spellings_in_existing_files_without_a_desk_table() {
+        let fixture =
+            include_str!("../../tests/fixtures/workspace-names/v1-tiling-without-desks.toml");
+        for (before, expected_table, expected_hook) in [
+            (Some(fixture), "[desks]", "deskChanged"),
+            (Some("version = 1\ninner = 8\n"), "[desks]", "deskChanged"),
+            (
+                Some("[hooks]\ndeskChanged = 'true'\n"),
+                "[desks]",
+                "deskChanged",
+            ),
+            (
+                Some("[shortcuts.service]\nD = 'workspace-next'\n"),
+                "[workspaces]",
+                "workspaceChanged",
+            ),
+            (None, "[workspaces]", "workspaceChanged"),
+        ] {
+            let (_dir, store) = store();
+            if let Some(text) = before {
+                fs::write(store.file("tiling"), text).unwrap();
+            }
+            let mut snapshot = store.load().unwrap();
+            let namespaces = &mut snapshot.document.namespaces;
+            namespaces.insert("desks".into(), json!({"mode": "focus"}));
+            let tiling = namespaces
+                .entry("tiling".into())
+                .or_insert_with(|| json!({}));
+            tiling["hooks"] = json!({"deskChanged": "true"});
+            store.save(&snapshot.document, &snapshot.revision).unwrap();
+            let (saved, _) = store.read_text("tiling").unwrap();
+            assert!(saved.contains(expected_table), "{saved}");
+            assert!(saved.contains(expected_hook), "{saved}");
+        }
+
+        let (_dir, store) = store();
+        fs::write(
+            store.file("computers"),
+            "[Other]\ndeskDisplays = { Code = 'DELL' }",
+        )
+        .unwrap();
+        super::super::settings::save_override(
+            &store,
+            "Mac",
+            "workspaceDisplays",
+            json!({"Code":"built-in"}),
+        )
+        .unwrap();
+        let (saved, _) = store.read_text("computers").unwrap();
+        assert_eq!(saved.matches("deskDisplays").count(), 2, "{saved}");
+    }
+
+    #[test]
+    fn broken_or_unreadable_legacy_file_recovers_using_its_own_last_good() {
+        let (_dir, store) = store();
+        let original = fs::read(legacy_fixture().join("v1/workspaces.toml")).unwrap();
+        let path = store.file(LEGACY_BENCHES);
+        fs::write(&path, original).unwrap();
+        let saved = store.load().unwrap().document;
+        fs::write(
+            &path,
+            b"version = 1\n[[profiles]]\nlandingWorkspace='one'\nlandingDesk='two'",
+        )
+        .unwrap();
+        assert_eq!(store.load().unwrap().document, saved);
+        assert!(
+            store
+                .load()
+                .unwrap()
+                .recovered_from
+                .unwrap()
+                .contains("workspaces.toml")
+        );
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let recovered = store.load().unwrap();
+        assert_eq!(recovered.document, saved);
+        assert!(
+            recovered
+                .recovered_from
+                .unwrap()
+                .contains("workspaces.toml")
+        );
+        assert!(
+            store
+                .save_namespace("workspace", json!({}), &recovered.revision)
+                .is_err()
+        );
+        assert!(!store.file(BENCHES).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_legacy_bench_file_keeps_its_link_and_refuses_rename_and_opposite_import() {
+        let (_dir, store) = store();
+        let (source, fresh) = self::store();
+        let original = source.path().join("linked-recipes.toml");
+        fs::copy(legacy_fixture().join("v1/workspaces.toml"), &original).unwrap();
+        let link = store.file(LEGACY_BENCHES);
+        std::os::unix::fs::symlink(&original, &link).unwrap();
+        let snapshot = store.load().unwrap();
+        let mut benches = snapshot.document.namespaces["workspace"].clone();
+        benches["profiles"][0]["name"] = json!("Edited");
+        let rev = store
+            .save_namespace("workspace", benches, &snapshot.revision)
+            .unwrap();
+        assert_eq!(fs::read_link(&link).unwrap(), original);
+        assert!(
+            fs::read_to_string(&original)
+                .unwrap()
+                .contains("landingDesk = \"Code\" # Keep")
+        );
+        assert!(store.rename_bench_file(&rev).is_err());
+        fs::write(fresh.file(BENCHES), "version = 1").unwrap();
+        assert!(store.import_folder(source.path(), &rev).is_err());
+        assert!(!store.file(BENCHES).exists());
+        fs::remove_file(&original).unwrap();
+        assert!(
+            store
+                .save_text(LEGACY_BENCHES, "version = 1", "unreadable")
+                .is_err()
+        );
+        assert_eq!(fs::read_link(&link).unwrap(), original);
     }
 
     #[test]
@@ -1800,7 +2326,7 @@ mod tests {
         let combined = with_revision_part("", "tiling", "abc");
         assert_eq!(
             combined,
-            "leaders=none;workspaces=none;tiling=abc;settings=none;computers=none"
+            "leaders=none;benches=none;workspaces=none;tiling=abc;settings=none;computers=none"
         );
         assert_eq!(revision_part(&combined, "tiling"), "abc");
         assert_eq!(revision_part("none", "tiling"), "none");

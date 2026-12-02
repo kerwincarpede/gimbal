@@ -64,8 +64,9 @@ pub(super) struct Placement {
     pub(super) title: String,
     pub(super) display_id: String,
     pub(super) rect: RelativeRect,
-    /// Optional named workspace (`[desks]` in `tiling.toml`) for this window.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Optional named workspace (`[workspaces]` in `tiling.toml`) for this window.
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "workspace")]
+    #[schemars(rename = "workspace")]
     pub(super) desk: Option<String>,
 }
 

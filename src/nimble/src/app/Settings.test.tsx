@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { LeadersContext, type Leaders } from "../leader/useLeaders";
 import { WorkspacesContext, type SaveState } from "../workspace/useWorkspaces";
 import type { LeaderConfig, LeaderStatus, PortalStatus } from "../leader/types";
-import { CONFIG_CHANGED_EVENT, type RuntimeRequest } from "../runtime/api";
+import { CONFIG_CHANGED_EVENT, type RuntimeRequest, type RuntimeResults } from "../runtime/api";
 import type { ConfigSnapshot, Permissions, Platform } from "../runtime/types";
 import { mockCommands, type CommandCall } from "../test/mockCommands";
 import type { SettingsSection } from "./openSettings";
@@ -30,9 +30,11 @@ interface Backend {
   exported?: () => boolean;
   revealFolder?: () => null;
   load?: () => ConfigSnapshot;
+  files?: () => RuntimeResults["files"];
+  renameBenchFile?: () => { revision: string };
 }
 
-const FILES = ["leaders", "workspaces", "tiling", "settings"].map((name) => ({ name: `${name}.toml`, path: `/home/me/.config/nimble/${name}.toml`, exists: name !== "tiling" }));
+const FILES = ["leaders", "workspaces", "tiling", "settings"].map((name) => ({ name: `${name}.toml`, path: `/home/me/.config/nimble/${name}.toml`, exists: name !== "tiling", linked: false, canRename: false }));
 
 function backend(options: Backend = {}): CommandCall[] {
   return mockCommands({
@@ -65,7 +67,9 @@ function backend(options: Backend = {}): CommandCall[] {
         case "importFolder":
           return options.importConfig ? options.importConfig() : null;
         case "files":
-          return FILES;
+          return options.files?.() ?? FILES;
+        case "renameBenchFile":
+          return options.renameBenchFile?.() ?? { revision: "r2" };
         case "openFile":
           return null;
         case "export":
@@ -442,6 +446,24 @@ describe("Settings", () => {
       expect(await screen.findByRole("button", { name: "Edit workspaces.toml as code" })).toBeDisabled();
     });
 
+    it("renames a legacy Bench file only when asked", async () => {
+      let renamed = false;
+      const calls = backend({
+        files: () => [{ ...FILES[1], name: renamed ? "benches.toml" : "workspaces.toml", canRename: !renamed }],
+        renameBenchFile: () => {
+          renamed = true;
+          return { revision: "r2" };
+        },
+      });
+      settings({ section: "configuration" });
+      const rename = await screen.findByRole("button", { name: "Rename to benches.toml" });
+      await waitFor(() => expect(rename).toBeEnabled());
+      expect(requests(calls, "renameBenchFile")).toEqual([]);
+      fireEvent.click(rename);
+      expect(await screen.findByRole("button", { name: "Edit benches.toml as code" })).toBeEnabled();
+      expect(requests(calls, "renameBenchFile")).toEqual([{ kind: "renameBenchFile", basedOn: "r1" }]);
+    });
+
     it("imports on the revision after a change, such as an Edit as code save", async () => {
       let revision = "r1";
       const calls = backend({ load: () => ({ ...SNAPSHOT, revision }), importConfig: () => ({ ...SNAPSHOT, revision: "r3" }) });
@@ -509,7 +531,7 @@ describe("Settings", () => {
       expect(screen.getByRole("button", { name: "Change…" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Import…" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Export…" })).toBeEnabled();
-      expect(screen.getByText("Save or discard your Leader Cuts changes before importing or changing the folder.")).toBeInTheDocument();
+      expect(screen.getByText("Save or discard your changes before editing or replacing the configuration files.")).toBeInTheDocument();
     });
   });
 
