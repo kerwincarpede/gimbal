@@ -1,6 +1,7 @@
 import { keyLabel } from "../app/keys";
 import { hereName, useHost } from "../app/platform";
 import type { ManagementStatus, NamedWorkspace, WorkspaceEdit, WorkspaceState } from "./api";
+import WorkspaceActions from "./WorkspaceActions";
 
 import { displayState, matchDisplay, plateStyle, PLATES, type Displays } from "./presentation";
 
@@ -66,21 +67,24 @@ export function DisplayPicker({ label, value, displays, automatic, onChange, dis
 export function WorkspaceLinks({ row, state }: { row: NamedWorkspace; state?: WorkspaceState }) {
   const { platform } = useHost();
   const here = hereName(platform);
+  const actionsCount = row.enter.length + row.leave.length;
   return (
     <ul className="ws-links">
       {row.keys.map((key) => <li key={`${key.scope} ${key.chord}`}><kbd className="kc xs">{keyLabel(key.chord, platform)}</kbd> {key.scope === "service" ? "Service" : "Direct"} · {key.command}</li>)}
       {row.benches.map((bench, index) => <li key={index}>Bench <strong>{bench.name}</strong>{bench.landing ? " · Lands here" : ""}{bench.placements ? ` · ${bench.placements} placements` : ""}</li>)}
       {row.computerDisplay && <li>Display on {here} · {row.computerDisplay}</li>}
+      {actionsCount > 0 && <li>{actionsCount} {actionsCount === 1 ? "Workspace action" : "Workspace actions"}</li>}
       {!!state?.members && <li>{state.members} {state.members === 1 ? "window" : "windows"}{state.parked > 0 ? ` · ${state.parked} parked` : ""}</li>}
     </ul>
   );
 }
 
-export default function WorkspaceInspector({ row, index, total, status, disabled, edit, rename, remove, switchTo }: {
+export default function WorkspaceInspector({ row, index, total, status, benches, disabled, edit, rename, remove, switchTo }: {
   row: NamedWorkspace;
   index: number;
   total: number;
   status: ManagementStatus;
+  benches: string[];
   disabled: boolean;
   edit: (edit: WorkspaceEdit) => void;
   rename: () => void;
@@ -125,11 +129,12 @@ export default function WorkspaceInspector({ row, index, total, status, disabled
       <section className="ws-card">
         <ColourPicker color={row.color} disabled={disabled} onChange={(color) => edit({ kind: "color", name: row.name, color })} />
       </section>
+      <WorkspaceActions row={row} status={status} benches={benches} disabled={disabled} edit={edit} />
       <section className="ws-card">
         <h3>Keys and links</h3>
         <WorkspaceLinks row={row} />
         {row.commands.length > 0 && <ul className="ws-links">{row.commands.map((command) => <li key={command}>{command} · Edit by hand</li>)}</ul>}
-        {!row.keys.length && !row.benches.length && !row.commands.length && <p className="ws-muted">No keys or links yet</p>}
+        {!row.keys.length && !row.benches.length && !row.commands.length && !row.enter.length && !row.leave.length && <p className="ws-muted">No keys or links yet</p>}
       </section>
     </>
   );

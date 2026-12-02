@@ -332,6 +332,9 @@ mod tests {
         assert!(tiling_text.contains("deskChanged"));
         assert!(tiling_text.contains("focusChanged"));
         assert!(tiling_text.contains("\"run\""));
+        assert!(tiling_text.contains("\"enter\""));
+        assert!(tiling_text.contains("\"leave\""));
+        assert!(tiling_text.contains("\"bench\""));
         let workspaces = schema("benches");
         assert!(workspaces["properties"].get("profiles").is_some());
         assert!(workspaces["$defs"].get("Profile").is_some());

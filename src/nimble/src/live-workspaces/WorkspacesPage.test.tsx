@@ -1,20 +1,21 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { HostContext } from "../app/platform";
 import { mockCommands } from "../test/mockCommands";
 import WorkspacesPage from "./WorkspacesPage";
 import type { NamedWorkspace, WorkspaceEdit, WorkspaceSnapshot } from "./api";
 
 const first: NamedWorkspace = {
-  name: "Code", color: null, display: "HISENSE", computerDisplay: null,
+  name: "Code", color: null, display: "HISENSE", computerDisplay: null, enter: [], leave: [],
   keys: [{ chord: "Alt+1", scope: "direct", command: "workspace-switch Code" }],
   benches: [{ name: "Morning", landing: true, placements: 2 }], commands: ["Leader Cut Main › W › 1"],
 };
 const second: NamedWorkspace = {
-  name: "Mail", color: "#123456", display: "built-in", computerDisplay: "DELL", keys: [], benches: [], commands: [],
+  name: "Mail", color: "#123456", display: "built-in", computerDisplay: "DELL", enter: [], leave: [], keys: [], benches: [], commands: [],
 };
 const builtin = { id: "built-in-uuid", name: "Built-in", primary: true, builtIn: true, workArea: { x: 0, y: 0, width: 100, height: 80 } };
 const initial: WorkspaceSnapshot = {
-  folder: "/test/nimble", revision: "r1", upgraded: false, upgradeError: null, problem: null, notice: null,
+  folder: "/test/nimble", revision: "r1", upgraded: false, upgradeError: null, problem: null, notice: null, benches: ["Inbox zero", "Morning"],
   workspaces: [], status: { ownership: "disabled", permission: true, displays: [builtin] },
 };
 
@@ -27,7 +28,7 @@ function backend(workspaces: NamedWorkspace[] = [], overrides: Partial<Workspace
     const index = rows.findIndex((row) => row.name === edit.name);
     switch (edit.kind) {
       case "create":
-        rows.splice(edit.position, 0, { ...edit, computerDisplay: null, keys: [], benches: [], commands: [] });
+        rows.splice(edit.position, 0, { ...edit, computerDisplay: null, enter: [], leave: [], keys: [], benches: [], commands: [] });
         break;
       case "rename":
         rows[index] = { ...rows[index], name: edit.target };
@@ -47,21 +48,44 @@ function backend(workspaces: NamedWorkspace[] = [], overrides: Partial<Workspace
       case "override":
         rows[index] = { ...rows[index], computerDisplay: edit.display };
         break;
+      case "addAction":
+        rows[index] = { ...rows[index], [edit.trigger]: [...rows[index][edit.trigger], edit.action] };
+        break;
+      case "reorderAction": {
+        const list = [...rows[index][edit.trigger]];
+        list.splice(edit.to, 0, list.splice(edit.from, 1)[0]);
+        rows[index] = { ...rows[index], [edit.trigger]: list };
+        break;
+      }
+      case "removeAction": {
+        const list = [...rows[index][edit.trigger]];
+        list.splice(edit.index, 1);
+        rows[index] = { ...rows[index], [edit.trigger]: list };
+        break;
+      }
     }
     value = { ...value, workspaces: rows, revision: "r2" };
   });
-  const calls = mockCommands({ live_workspace_request: ({ request }) => {
-    switch (request.kind) {
-      case "load": return value;
-      case "status": return value.status;
-      case "edit":
-        edits(request.edit);
-        return value;
-      case "manage":
-        value = { ...value, status: { ...value.status, ownership: "manager", enabled: true, paused: request.action === "pause" } };
-        return value;
-    }
-  } });
+  const calls = mockCommands({
+    live_workspace_request: ({ request }) => {
+      switch (request.kind) {
+        case "load": return value;
+        case "status": return value.status;
+        case "edit":
+          edits(request.edit);
+          return value;
+        case "manage":
+          value = { ...value, status: { ...value.status, ownership: "manager", enabled: true, paused: request.action === "pause" } };
+          return value;
+      }
+    },
+    workspace_request: ({ request }) => {
+      if (request.kind === "apps") {
+        return [{ name: "Spotify", app: { kind: "bundleId", id: "com.spotify.client" } }];
+      }
+      return [];
+    },
+  });
   return { calls, edits, reject: (error: string) => { fail = error; } };
 }
 
@@ -253,5 +277,129 @@ describe("Workspaces", () => {
     fireEvent.click(button("Dismiss"));
     expect(screen.queryByText(/undid a Workspace edit/)).toBeNull();
     expect(screen.getByText(/couldn’t save them/)).toBeVisible();
+  });
+
+  it("adds, reorders, removes and reports results on enter and leave actions", async () => {
+    const mail: NamedWorkspace = {
+      ...second,
+      enter: [
+        { bench: "Inbox zero" },
+        { command: 'shortcuts run "Focus: Mail"' },
+        { app: "com.spotify.client", label: "Spotify" },
+      ],
+      leave: [{ command: 'shortcuts run "Focus: Off"' }],
+    };
+    const { edits } = backend([mail], {
+      status: {
+        ...initial.status,
+        ownership: "manager",
+        enabled: true,
+        actionResults: {
+          Mail: {
+            enter: [
+              { ok: true, message: "Switched", atMs: 1000 },
+              null,
+              { ok: false, message: "Spotify isn’t installed.", atMs: 1001 },
+            ],
+            leave: [{ ok: true, message: "Ran · exit 0", atMs: 1002 }],
+          },
+        },
+      },
+    });
+    render(<WorkspacesPage />);
+    const enterSec = await screen.findByRole("region", { name: "When you switch to Mail" });
+    const leaveSec = screen.getByRole("region", { name: "When you leave Mail" });
+
+    // Last results show on their respective rows; failure does not hide other rows.
+    expect(within(enterSec).getByText("Switch to Bench Inbox zero")).toBeVisible();
+    expect(within(enterSec).getByText("Switched")).toBeVisible();
+    expect(within(enterSec).getByText('shortcuts run "Focus: Mail"')).toBeVisible();
+    expect(within(enterSec).getByText(/Failed · Spotify isn’t installed\./)).toBeVisible();
+    expect(within(leaveSec).getByText("Ran · exit 0")).toBeVisible();
+
+    // Keyboard reorder with Alt+ArrowUp on the second enter action.
+    const secondItem = within(enterSec).getByLabelText(/Run a command, action 2 of 3/);
+    fireEvent.keyDown(secondItem, { key: "ArrowUp", altKey: true });
+    await waitFor(() => expect(edits).toHaveBeenCalledWith({
+      kind: "reorderAction", name: "Mail", trigger: "enter", from: 1, to: 0,
+    }));
+
+    // Drag and drop reorder in enter section.
+    const items = within(enterSec).getAllByRole("listitem");
+    const dataTransfer = { effectAllowed: "", setData: vi.fn() };
+    fireEvent.dragStart(items[0], { dataTransfer });
+    fireEvent.dragOver(items[2], { dataTransfer });
+    fireEvent.drop(items[2], { dataTransfer });
+    await waitFor(() => expect(edits).toHaveBeenCalledWith({
+      kind: "reorderAction", name: "Mail", trigger: "enter", from: 0, to: 2,
+    }));
+
+    // Remove an action.
+    fireEvent.click(within(enterSec).getByRole("button", { name: "Remove Open Spotify" }));
+    await waitFor(() => expect(edits).toHaveBeenCalledWith({
+      kind: "removeAction", name: "Mail", trigger: "enter", index: 1,
+    }));
+
+    // Add a URL action with validation, then valid submission.
+    fireEvent.click(within(enterSec).getByRole("button", { name: "Add action" }));
+    fireEvent.click(within(enterSec).getByRole("menuitem", { name: "Open a URL" }));
+    const urlInput = within(enterSec).getByRole("textbox", { name: "URL" });
+    fireEvent.change(urlInput, { target: { value: "not-a-url" } });
+    fireEvent.click(within(enterSec).getByRole("button", { name: "Add" }));
+    expect(within(enterSec).getByRole("alert")).toHaveTextContent("Enter an http://, https:// or mailto: URL.");
+    fireEvent.change(urlInput, { target: { value: "file:///Users/me/notes.txt" } });
+    fireEvent.click(within(enterSec).getByRole("button", { name: "Add" }));
+    expect(within(enterSec).getByRole("alert")).toHaveTextContent("Enter an http://, https:// or mailto: URL.");
+    fireEvent.change(urlInput, { target: { value: "https://mail.example.com" } });
+    fireEvent.click(within(enterSec).getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(edits).toHaveBeenCalledWith({
+      kind: "addAction", name: "Mail", trigger: "enter", action: { url: "https://mail.example.com" },
+    }));
+
+    // Add a Bench action on leave.
+    fireEvent.click(within(leaveSec).getByRole("button", { name: "Add action" }));
+    fireEvent.click(within(leaveSec).getByRole("menuitem", { name: "Switch to a Bench" }));
+    fireEvent.change(within(leaveSec).getByRole("combobox", { name: "Bench" }), { target: { value: "Morning" } });
+    fireEvent.click(within(leaveSec).getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(edits).toHaveBeenCalledWith({
+      kind: "addAction", name: "Mail", trigger: "leave", action: { bench: "Morning" },
+    }));
+
+    // Add an app action via AppPicker.
+    fireEvent.click(within(enterSec).getByRole("button", { name: "Add action" }));
+    fireEvent.click(within(enterSec).getByRole("menuitem", { name: "Open an app" }));
+    fireEvent.click(await within(enterSec).findByRole("button", { name: /Spotify/ }));
+    await waitFor(() => expect(edits).toHaveBeenCalledWith({
+      kind: "addAction", name: "Mail", trigger: "enter", action: { app: "com.spotify.client", label: "Spotify" },
+    }));
+
+    // Add a command action on leave with empty validation.
+    fireEvent.click(within(leaveSec).getByRole("button", { name: "Add action" }));
+    fireEvent.click(within(leaveSec).getByRole("menuitem", { name: "Run a command" }));
+    fireEvent.click(within(leaveSec).getByRole("button", { name: "Add" }));
+    expect(within(leaveSec).getByRole("alert")).toHaveTextContent("Enter a command to run.");
+    fireEvent.change(within(leaveSec).getByRole("textbox", { name: "Command" }), { target: { value: "echo bye" } });
+    fireEvent.click(within(leaveSec).getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(edits).toHaveBeenCalledWith({
+      kind: "addAction", name: "Mail", trigger: "leave", action: { command: "echo bye" },
+    }));
+  });
+
+  it("shows actions without letting you change them on Windows and Linux", async () => {
+    const mail: NamedWorkspace = { ...second, enter: [{ command: "echo hi" }] };
+    backend([mail]);
+    render(
+      <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+        <WorkspacesPage />
+      </HostContext.Provider>,
+    );
+    const enterSec = await screen.findByRole("region", { name: "When you switch to Mail" });
+    const leaveSec = screen.getByRole("region", { name: "When you leave Mail" });
+    expect(screen.getByText("Workspace actions run on macOS.")).toBeVisible();
+    expect(within(enterSec).getByText("echo hi")).toBeVisible();
+    expect(within(enterSec).getByRole("button", { name: "Add action" })).toBeDisabled();
+    expect(within(enterSec).getByRole("button", { name: "Remove Run a command" })).toBeDisabled();
+    expect(within(leaveSec).getByRole("button", { name: "Add action" })).toBeDisabled();
+    expect(screen.queryByText(/after focus settles/)).toBeNull();
   });
 });

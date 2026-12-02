@@ -706,6 +706,48 @@ pub fn run_cli(app: &AppHandle, command: &str, target: Option<&str>) -> Result<(
     }
 }
 
+/// Checks whether each app ID resolves to an installed app on macOS.
+#[cfg(target_os = "macos")]
+pub(crate) fn check_apps(apps: &[AppId]) -> Vec<bool> {
+    apps::check(apps)
+}
+
+/// Warm-switches to a saved bench by name on behalf of a Workspace action.
+/// `on_finish` is owned by the switch's `Hooks::finished` callback so the
+/// caller's re-entry suppression stays active even if the 60-second wait times
+/// out before the switch actually completes.
+#[cfg(unix)]
+pub(crate) fn switch_from_workspace_action(
+    app: &AppHandle,
+    name: &str,
+    on_finish: Box<dyn FnOnce() + Send>,
+) -> Result<(), String> {
+    let store = app.state::<RuntimeState>().store();
+    let snapshot = profiles::load(&store)?;
+    let folder = snapshot.folder.clone();
+    ensure_folder(&store, &folder)?;
+    let profile = resolve_by_name(snapshot, name)?;
+    let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
+    let hooks = Hooks {
+        started: Box::new(|| {}),
+        finished: Box::new(move |shortfall| {
+            let _ = done_tx.send(shortfall);
+            on_finish();
+        }),
+    };
+    begin_switch(app.clone(), profile, folder, hooks)?;
+    match done_rx.recv_timeout(std::time::Duration::from_secs(60)) {
+        Ok(None) => Ok(()),
+        Ok(Some(shortfall)) => Err(shortfall),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            Err("The Bench switch did not finish within 60 seconds.".into())
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err("The Bench switch stopped before finishing.".into())
+        }
+    }
+}
+
 /// Resolves a bench name case-insensitively, rejecting missing, ambiguous or
 /// damaged benches.
 fn resolve_by_name(snapshot: WorkspaceSnapshot, name: &str) -> Result<Profile, String> {

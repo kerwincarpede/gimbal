@@ -46,7 +46,7 @@ Live login-cycle trials are deferred. Automated checks cover local preference st
 
 ## Persistent Workspaces on macOS
 
-Add **Code** in **Workspaces**, run `nimble enable`, then run `nimble workspace-switch Code`. A Workspace stays in the list when empty. Each Workspace keeps its own tiling layout and its last-focused window, and each display shows one selected Workspace. Only the selected Workspace's tiled windows are laid out; floating windows (from `[[float]]` rules or `toggle-float`) belong to their Workspace without joining its tile layout and keep their last hand-moved frame, including secondary windows. Switching Workspaces tiles the new Workspace's tiled windows on its display, brings the Workspace's windows to the front and focuses its last-focused window. In the default focus-only mode, windows on other Workspaces — including floating windows — stay visible behind the active Workspace and keep their place. New windows join the selected Workspace on their display. Clicking a member window makes its Workspace current. Each display keeps its own selected Workspace when you switch on another display. Switching Workspaces runs no bench items and opens no apps.
+Add **Code** in **Workspaces**, run `nimble enable`, then run `nimble workspace-switch Code`. A Workspace stays in the list when empty. Each Workspace keeps its own tiling layout and its last-focused window, and each display shows one selected Workspace. Only the selected Workspace's tiled windows are laid out; floating windows (from `[[float]]` rules or `toggle-float`) belong to their Workspace without joining its tile layout and keep their last hand-moved frame, including secondary windows. Switching Workspaces tiles the new Workspace's tiled windows on its display, brings the Workspace's windows to the front and focuses its last-focused window. In the default focus-only mode, windows on other Workspaces — including floating windows — stay visible behind the active Workspace and keep their place. New windows join the selected Workspace on their display. Clicking a member window makes its Workspace current. Each display keeps its own selected Workspace when you switch on another display. Switching Workspaces runs no bench items and opens no apps unless you add `enter` or `leave` actions to that Workspace.
 
 `nimble workspace-send NAME` moves the focused window to another Workspace without switching to it, brings the current Workspace's remaining windows back to the front and focuses the most recently focused of them. `nimble workspace-send-and-follow NAME` does the same and then switches to that Workspace. `nimble workspace-move-all-then-switch NAME` moves every eligible window of the current Workspace — both tiled and floating — and switches to their destination. Tiled windows join the end of the destination's layout; floating windows stay floating with their size and position fitted into the destination display's work area.
 
@@ -277,6 +277,45 @@ Each hook runs with these environment variables.
 | `NIMBLE_FOCUSED_BUNDLE_ID` | The focused app's bundle ID, or empty. |
 
 Hooks run only while Nimble manages windows, paused or not. While a bench launch, another window manager or missing permission holds placement, hooks wait, then run once for anything that changed. When management starts, both hooks run once, so a status bar shows where you start. Adding or changing a hook runs it once for the current Workspace and focus. A Workspace command runs `workspaceChanged` straight away. On macOS, Nimble also notices another app or window taking focus straight away; other changes are noticed within a second. Hooks run like command keys: with `sh -c`, off the window manager, stopped with their process group if the shell is still running after 60 seconds, and with any failure on Nimble's standard error. A hook runs once at a time. Changes while it runs lead to one more run, with the latest values. Leave a hook out or empty to turn it off. Nimble makes no network request for a hook; only your command can.
+
+### Workspace actions
+
+On macOS, each Workspace can also run ordered `enter` and `leave` actions, set in `~/.config/nimble/tiling.toml`, or from **When you switch to** and **When you leave** in the **Workspaces** inspector:
+
+```toml
+[[workspaces.named]]
+name = "Mail"
+display = "HISENSE"
+
+[[workspaces.named.enter]]
+bench = "Inbox zero"
+
+[[workspaces.named.enter]]
+command = 'shortcuts run "Focus: Mail"'
+
+[[workspaces.named.enter]]
+app = "com.spotify.client"
+label = "Spotify"
+
+[[workspaces.named.enter]]
+url = "https://mail.example.com"
+
+[[workspaces.named.leave]]
+command = 'shortcuts run "Focus: Off"'
+```
+
+| Field | Action |
+| --- | --- |
+| `command` | Runs a shell command with `sh -c`, one at a time, with a 60-second limit and process-group stop. Receives `NIMBLE_WORKSPACE`, `NIMBLE_WORKSPACE_EVENT` (`enter` or `leave`), `NIMBLE_FOCUSED_WORKSPACE` and `NIMBLE_PREVIOUS_WORKSPACE`. |
+| `bench` | Warmly switches to a saved Bench by name, opening missing apps and leaving open windows in place. |
+| `app` | Opens an app by bundle ID or name. Optional `label` sets the name **Workspaces** shows. |
+| `url` | Hands an `http://`, `https://` or `mailto:` URL to the system handler. Other schemes, such as `file:` or `smb:`, are refused. |
+
+Workspace actions run only for a switch you made, once focus settles on the new Workspace for 300 ms, so a quick run of switches runs only the left Workspace's `leave` actions followed by the final Workspace's `enter` actions. Unlike hooks, Workspace actions do not run while management is paused or off, and turning management on does not fire them.
+
+Switches made while actions run never run more actions: not one a command makes with `nimble workspace-switch`, not focus an app moves to another display's Workspace, and not the landing Workspace of a Bench an action switched to, even if that Bench takes longer than the action's 60-second wait. Nimble then carries on from the Workspace in focus. Pausing, turning management off or quitting stops the remaining actions; one already running finishes within its limit.
+
+Actions run top to bottom; one failing action is reported on its row in **Workspaces** and does not stop the rest. Renaming a Workspace carries its actions with it, and removing a Workspace drops them in the same revision-checked save. On Windows and Linux, Workspace actions are kept in `tiling.toml` and shown in **Workspaces**, but they don't run. Every action is one you configured and chose to run by switching; Nimble makes no network request on its own.
 
 ## Upgrading an existing configuration
 

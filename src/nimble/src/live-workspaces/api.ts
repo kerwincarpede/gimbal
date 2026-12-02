@@ -1,12 +1,31 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { WorkspaceDisplay } from "../workspace/api";
 
+/** Mirrors `ActionTrigger` in manager/desk_config.rs. */
+export type ActionTrigger = "enter" | "leave";
+
+/** Mirrors `WorkspaceAction` in manager/desk_config.rs. */
+export type WorkspaceAction =
+  | { command: string }
+  | { bench: string }
+  | { app: string; label?: string | null }
+  | { url: string };
+
+/** Mirrors `ActionResult` in manager/actions.rs. */
+export interface ActionResult {
+  ok: boolean;
+  message: string;
+  atMs: number;
+}
+
 /** Mirrors the editor's Workspace description in manager/editor.rs. */
 export interface NamedWorkspace {
   name: string;
   color: string | null;
   display: string;
   computerDisplay: string | null;
+  enter: WorkspaceAction[];
+  leave: WorkspaceAction[];
   keys: { chord: string; scope: "direct" | "service"; command: string }[];
   benches: { name: string; landing: boolean; placements: number }[];
   commands: string[];
@@ -35,6 +54,7 @@ export interface ManagementStatus {
   workspaceMode?: "focus" | "isolated" | "recoveryPending";
   displays: (WorkspaceDisplay & { builtIn?: boolean })[];
   workspaces?: WorkspaceState[];
+  actionResults?: Record<string, { enter: (ActionResult | null)[]; leave: (ActionResult | null)[] }>;
 }
 
 /** Mirrors the editor snapshot in manager/editor.rs. */
@@ -49,6 +69,8 @@ export interface WorkspaceSnapshot {
   upgraded: boolean;
   /** Why the earlier built-in Workspaces could not be saved yet. */
   upgradeError: string | null;
+  /** The saved Bench names a Bench action can switch to. */
+  benches: string[];
   workspaces: NamedWorkspace[];
   status: ManagementStatus;
 }
@@ -61,7 +83,10 @@ export type WorkspaceEdit =
   | { kind: "reorder"; name: string; position: number }
   | { kind: "color"; name: string; color: string | null }
   | { kind: "preferred"; name: string; display: string }
-  | { kind: "override"; name: string; display: string | null };
+  | { kind: "override"; name: string; display: string | null }
+  | { kind: "addAction"; name: string; trigger: ActionTrigger; action: WorkspaceAction }
+  | { kind: "reorderAction"; name: string; trigger: ActionTrigger; from: number; to: number }
+  | { kind: "removeAction"; name: string; trigger: ActionTrigger; index: number };
 
 /** Mirrors `Management` in manager/editor.rs. */
 export type Management = "enable" | "disable" | "pause" | "resume" | "recover" | { switch: string };

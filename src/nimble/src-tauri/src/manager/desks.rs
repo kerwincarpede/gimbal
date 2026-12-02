@@ -880,6 +880,8 @@ mod tests {
                 name: "1".into(),
                 display: name.into(),
                 color: None,
+                enter: Vec::new(),
+                leave: Vec::new(),
             }
             .screen(&screens)
             .map(|s| s.id.clone())
