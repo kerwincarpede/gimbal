@@ -7,6 +7,98 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Maximum number of `enter` or `leave` actions on one Workspace.
+pub(crate) const MAX_ACTIONS: usize = 50;
+
+/// Whether a Workspace action runs on entering or leaving the Workspace.
+///
+/// Mirrors `ActionTrigger` in `src/live-workspaces/api.ts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ActionTrigger {
+    Enter,
+    Leave,
+}
+
+impl ActionTrigger {
+    pub(crate) const fn field(self) -> &'static str {
+        match self {
+            Self::Enter => "enter",
+            Self::Leave => "leave",
+        }
+    }
+}
+
+/// One action a Workspace runs when you switch to it or leave it.
+///
+/// Mirrors `WorkspaceAction` in `src/live-workspaces/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub(crate) enum WorkspaceAction {
+    /// Run a shell command with `sh -c` (or `cmd /C` on Windows).
+    Command { command: String },
+    /// Warm-switch to a saved Bench by name.
+    Bench { bench: String },
+    /// Open an app by bundle ID, app name, desktop entry ID or executable.
+    App {
+        app: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    /// Open a URL with the system handler.
+    Url { url: String },
+}
+
+impl WorkspaceAction {
+    /// Returns a trimmed copy suitable for saving.
+    pub(crate) fn normalised(&self) -> Self {
+        match self {
+            Self::Command { command } => Self::Command {
+                command: command.trim().to_owned(),
+            },
+            Self::Bench { bench } => Self::Bench {
+                bench: bench.trim().to_owned(),
+            },
+            Self::App { app, label } => Self::App {
+                app: app.trim().to_owned(),
+                label: label
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_owned),
+            },
+            Self::Url { url } => Self::Url {
+                url: url.trim().to_owned(),
+            },
+        }
+    }
+
+    /// Checks this action has a non-empty target (and a valid URL for URL actions).
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Command { command } if command.trim().is_empty() => {
+                Err("Enter a command to run.".into())
+            }
+            Self::Bench { bench } if bench.trim().is_empty() => {
+                Err("Choose a Bench to switch to.".into())
+            }
+            Self::App { app, .. } if app.trim().is_empty() => Err("Choose an app to open.".into()),
+            Self::Url { url } if !crate::runtime::action::valid_url(url.trim()) => {
+                Err("Enter a full URL, such as https://example.com.".into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The command text if this action runs a shell command.
+    pub(crate) fn command_script(&self) -> Option<&str> {
+        match self {
+            Self::Command { command } => Some(command.as_str()),
+            _ => None,
+        }
+    }
+}
+
 // Only macOS and Linux read the fields and run desks.
 #[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
@@ -18,6 +110,12 @@ pub(crate) struct Named {
     /// one, desks cycle the plate colours by position.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) color: Option<String>,
+    /// Actions run in order after settling on this Workspace.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) enter: Vec<WorkspaceAction>,
+    /// Actions run in order after leaving this Workspace.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) leave: Vec<WorkspaceAction>,
 }
 
 /// The plate colours desks without their own colour cycle through.
@@ -72,6 +170,8 @@ impl Config {
                     name: i.to_string(),
                     display: if i < 6 { "HISENSE" } else { "built-in" }.into(),
                     color: None,
+                    enter: Vec::new(),
+                    leave: Vec::new(),
                 })
                 .collect(),
             overlay: "OpenWhispr".into(),
@@ -121,6 +221,24 @@ impl Config {
                 "The workspace \"{}\" needs its color as #rrggbb.",
                 desk.name
             ));
+        }
+        for desk in &config.named {
+            for (kind, actions) in [("enter", &desk.enter), ("leave", &desk.leave)] {
+                if actions.len() > MAX_ACTIONS {
+                    return Err(format!(
+                        "The workspace \"{}\" has more than {MAX_ACTIONS} {kind} actions.",
+                        desk.name
+                    ));
+                }
+                for action in actions {
+                    action.validate().map_err(|problem| {
+                        format!(
+                            "The workspace \"{}\" has an invalid {kind} action: {problem}",
+                            desk.name
+                        )
+                    })?;
+                }
+            }
         }
         Ok(config)
     }
@@ -188,6 +306,47 @@ mod tests {
     fn a_desk_colour_must_be_hex() {
         for bad in ["red", "#fff", "#12345g", "#1234567"] {
             let parsed = Config::parse(Some(&json!({"named": [{"name": "Code", "color": bad}]})));
+            assert!(parsed.is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn workspace_actions_parse_and_validate_every_kind() {
+        let config = Config::parse(Some(&json!({
+            "named": [{
+                "name": "Mail",
+                "enter": [
+                    {"bench": "Inbox zero"},
+                    {"command": "echo hi"},
+                    {"app": "com.spotify.client", "label": "Spotify"},
+                    {"url": "https://mail.example.com"}
+                ],
+                "leave": [
+                    {"command": "echo bye"}
+                ]
+            }]
+        })))
+        .unwrap();
+        assert_eq!(config.named[0].enter.len(), 4);
+        assert_eq!(config.named[0].leave.len(), 1);
+        assert_eq!(
+            config.named[0].enter[0],
+            WorkspaceAction::Bench {
+                bench: "Inbox zero".into()
+            }
+        );
+
+        for bad in [
+            json!({"command": "   "}),
+            json!({"bench": ""}),
+            json!({"app": ""}),
+            json!({"url": "mail.example.com"}),
+            json!({"command": "echo hi", "url": "https://example.com"}),
+            json!({"unknown": "x"}),
+        ] {
+            let parsed = Config::parse(Some(&json!({
+                "named": [{"name": "Mail", "enter": [bad]}]
+            })));
             assert!(parsed.is_err(), "{bad}");
         }
     }

@@ -32,6 +32,8 @@ pub(crate) fn desk_names(value: Option<&serde_json::Value>) -> Result<Vec<String
 }
 
 #[cfg(unix)]
+mod actions;
+#[cfg(unix)]
 mod endpoint;
 #[cfg(all(unix, any(test, target_os = "macos")))]
 mod focus;
@@ -82,6 +84,7 @@ struct State {
     /// Tiling holds still while ownership is kept.
     paused: bool,
     desks: desks::Desks,
+    actions: actions::Tracker,
     desk_error: Option<String>,
     workspace_edit_pending: bool,
     isolation: Isolation,
@@ -186,6 +189,9 @@ struct Manager {
     events: std::sync::OnceLock<std::sync::mpsc::Sender<Event>>,
     subscribers: std::sync::atomic::AtomicUsize,
     tiler: Mutex<crate::tiling::Tiler>,
+    action_results: actions::ResultStore,
+    action_runner: std::sync::OnceLock<actions::ActionRunner>,
+    action_debounce: std::time::Duration,
 }
 
 #[cfg(unix)]
@@ -221,6 +227,7 @@ impl Manager {
                 quitting: false,
                 paused: false,
                 desks,
+                actions: actions::Tracker::default(),
                 desk_error,
                 workspace_edit_pending: false,
                 isolation: Isolation::default(),
@@ -247,6 +254,59 @@ impl Manager {
             subscribers: Default::default(),
             events: Default::default(),
             tiler: Mutex::new(crate::tiling::Tiler::new(desktop)),
+            action_results: actions::ResultStore::default(),
+            action_runner: std::sync::OnceLock::new(),
+            action_debounce: actions::DEBOUNCE,
+        }
+    }
+
+    fn init_action_runner(
+        self: &std::sync::Arc<Self>,
+        run_action_bench: impl Fn(&str) -> Result<(), String> + Send + Sync + 'static,
+    ) {
+        let weak = std::sync::Arc::downgrade(self);
+        let bench = std::sync::Arc::new(move |name: &str| {
+            let Some(manager) = weak.upgrade() else {
+                return Err("Window management stopped.".into());
+            };
+            let _guard = ActionBenchGuard::enter(&manager);
+            run_action_bench(name)
+        });
+        let weak_notify = std::sync::Arc::downgrade(self);
+        let on_result = std::sync::Arc::new(move || {
+            if let Some(manager) = weak_notify.upgrade() {
+                manager.update(|_| true);
+            }
+        });
+        let executors = actions::ActionExecutors::system(bench, on_result);
+        let _ = self.action_runner.set(actions::ActionRunner::new(
+            self.action_results.clone(),
+            executors,
+        ));
+    }
+
+    fn action_settle_at(&self) -> Option<std::time::Instant> {
+        self.state.lock().unwrap().actions.settle_at()
+    }
+
+    fn poll_actions(&self, now: std::time::Instant) {
+        let (active, batch) = {
+            let mut state = self.state.lock().unwrap();
+            let active = state.tiling();
+            let batch = state
+                .actions
+                .take_ready(now, active)
+                .and_then(|(from, to)| {
+                    actions::ActionBatch::build(&state.desks.config.named, from, to)
+                });
+            (active, batch)
+        };
+        if let Some(runner) = self.action_runner.get() {
+            if !active {
+                runner.clear_queued();
+            } else if let Some(batch) = batch {
+                runner.enqueue(batch);
+            }
         }
     }
 
@@ -290,10 +350,15 @@ impl Manager {
             state.requested = enable;
             state.paused &= enable;
             if !enable {
+                state.actions.deactivate();
                 self.check_after_pause(&mut state);
             }
             state.revision += 1;
             self.changed.notify_all();
+        }
+        drop(state);
+        if !enable && let Some(runner) = self.action_runner.get() {
+            runner.clear_queued();
         }
         self.wake();
         Ok(())
@@ -304,10 +369,15 @@ impl Manager {
         if state.paused != pause {
             state.paused = pause;
             if pause {
+                state.actions.deactivate();
                 self.check_after_pause(&mut state);
             }
             state.revision += 1;
             self.changed.notify_all();
+        }
+        drop(state);
+        if pause && let Some(runner) = self.action_runner.get() {
+            runner.clear_queued();
         }
         self.wake();
     }
@@ -459,6 +529,7 @@ impl Manager {
         let observed_topology =
             before.filter(|topology| native_topology().as_ref() == Some(topology));
         self.update(|state| {
+            let before_desk = state.desks.focus().0.to_owned();
             let mut changed = next != state.observation;
             let new_topology = next.displays != state.observation.displays;
             state.observation = next;
@@ -490,6 +561,14 @@ impl Manager {
             if new_topology {
                 state.isolation.reset_gate();
                 state.desks.reconcile_selection(&screens);
+            }
+            let after_desk = state.desks.focus().0.to_owned();
+            if before_desk != after_desk {
+                if state.tiling() {
+                    state.actions.rebase(Some(&after_desk));
+                } else {
+                    state.actions.deactivate();
+                }
             }
             let before = (
                 state.isolation.needs_recovery(),
@@ -750,6 +829,23 @@ impl Manager {
             state.desks.assign(id, &desk);
         }
         Self::sample_window_app(&mut state, &mut tiler);
+        let current_desk = state.desks.focus().0.to_owned();
+        let tiling = state.tiling();
+        if bench && state.actions.in_action_bench() {
+            if tiling {
+                state.actions.rebase(Some(&current_desk));
+            } else {
+                state.actions.deactivate();
+            }
+        } else {
+            state.actions.observe(
+                &current_desk,
+                tiling,
+                !bench,
+                std::time::Instant::now(),
+                self.action_debounce,
+            );
+        }
         state.revision += 1;
         self.changed.notify_all();
         // Run the hooks for the new desk now, not at the next tick. A bench
@@ -862,6 +958,10 @@ impl Manager {
         // tile the windows again while the person restores permission.
         state.requested = false;
         state.paused = false;
+        state.actions.deactivate();
+        if let Some(runner) = self.action_runner.get() {
+            runner.clear_queued();
+        }
         // Held with the state lock, so no tick or desk command can place a
         // window between this check and the restore.
         let mut tiler = self.tiler.lock().unwrap();
@@ -922,6 +1022,10 @@ impl Manager {
             state.quitting = true;
             state.requested = false;
             state.paused = false;
+            state.actions.deactivate();
+            if let Some(runner) = self.action_runner.get() {
+                runner.clear_queued();
+            }
             if !self.tiler.lock().unwrap().has_placements() && !state.isolation.has_entries() {
                 return Ok(());
             }
@@ -940,8 +1044,9 @@ impl Manager {
         settings: impl FnOnce() -> Result<crate::tiling::TilingConfig, String>,
     ) -> hooks::Sample {
         let mut sample = hooks::Sample::Off;
+        let debounce = self.action_debounce;
         let tile = |state: &mut State, tiler: &mut Tiler| {
-            let (next, changed) = Self::tile_state(state, tiler, config, settings);
+            let (next, changed) = Self::tile_state(state, tiler, config, settings, debounce);
             sample = next;
             (refresh && Self::sample_window_app(state, tiler)) || changed
         };
@@ -969,6 +1074,7 @@ impl Manager {
         tiler: &mut Tiler,
         config: &mut crate::tiling::TilingConfig,
         settings: impl FnOnce() -> Result<crate::tiling::TilingConfig, String>,
+        action_debounce: std::time::Duration,
     ) -> (hooks::Sample, bool) {
         use crate::tiling::{Command, screens};
         let mut error = None;
@@ -1053,6 +1159,15 @@ impl Manager {
                 state.isolation_reason.clone(),
                 state.isolation_recovery_error.clone(),
             );
+        let current_desk = state.desks.focus().0.to_owned();
+        let tiling = state.tiling();
+        state.actions.observe(
+            &current_desk,
+            tiling,
+            false,
+            std::time::Instant::now(),
+            action_debounce,
+        );
         (Self::hook_sample(state, tiler), changed)
     }
 
@@ -1089,6 +1204,33 @@ impl Manager {
             state.revision += 1;
             self.changed.notify_all();
         }
+    }
+}
+
+#[cfg(unix)]
+struct ActionBenchGuard {
+    manager: std::sync::Arc<Manager>,
+}
+
+#[cfg(unix)]
+impl ActionBenchGuard {
+    fn enter(manager: &std::sync::Arc<Manager>) -> Self {
+        manager.state.lock().unwrap().actions.begin_action_bench();
+        Self {
+            manager: manager.clone(),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ActionBenchGuard {
+    fn drop(&mut self) {
+        self.manager
+            .state
+            .lock()
+            .unwrap()
+            .actions
+            .end_action_bench();
     }
 }
 
@@ -1197,6 +1339,10 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             manager.state.lock().unwrap().recipes = *early_recipes;
             MANAGER.get_or_init(|| std::sync::Arc::new(manager)).clone()
         };
+        let action_bench_app = app.clone();
+        manager.init_action_runner(move |name: &str| {
+            crate::workspace::switch_from_workspace_action(&action_bench_app, name)
+        });
         let (tx, rx) = std::sync::mpsc::channel();
         if manager.events.set(tx.clone()).is_err() {
             return;
@@ -1283,6 +1429,7 @@ fn run_loop(
             hooks.sample(sample, &config.hooks);
             tick = Instant::now() + Duration::from_secs(1);
         }
+        manager.poll_actions(Instant::now());
         let active = manager.state.lock().unwrap().tiling();
         if let Err(e) = keys.sync(app, &tx, &config.shortcuts, active) {
             // A failed one-shot registration must release all temporary keys.
@@ -1293,7 +1440,11 @@ fn run_loop(
         } else if std::mem::take(&mut registration_failed) {
             report(None);
         }
-        let until = keys.repeat_at().map_or(tick, |at| tick.min(at));
+        let until = [Some(tick), keys.repeat_at(), manager.action_settle_at()]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(tick);
         let event = rx.recv_timeout(until.saturating_duration_since(Instant::now()));
         use shortcuts::Binding;
         let (binding, response) = match event {
@@ -4181,5 +4332,219 @@ mod tests {
         empty.manager.tile(&mut config, || Ok(Default::default()));
         assert_eq!(snapshot(&empty.manager)["tiledWindows"], 2);
         assert_eq!(snapshot(&empty.manager)["workspaces"], json!([]));
+    }
+
+    #[test]
+    fn workspace_actions_debounce_order_pause_failing_command_and_bench_no_reentry() {
+        use crate::tiling::{Desktop, Move, Observed, Rect, WindowId};
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        struct SimpleDesktop {
+            focused: Arc<Mutex<WindowId>>,
+        }
+        impl Desktop for SimpleDesktop {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                Ok([(1, 10), (2, 1020)]
+                    .into_iter()
+                    .map(|(id, x)| Observed {
+                        id,
+                        bundle_id: Some("test.app".into()),
+                        app_name: "App".into(),
+                        frame: Rect {
+                            x,
+                            y: 20,
+                            width: 100,
+                            height: 100,
+                        },
+                    })
+                    .collect())
+            }
+            fn focused(&self) -> Result<WindowId, String> {
+                Ok(*self.focused.lock().unwrap())
+            }
+            fn focus(&self, id: WindowId) -> Result<(), String> {
+                *self.focused.lock().unwrap() = id;
+                Ok(())
+            }
+            fn raise(&self, _: WindowId) -> Result<(), String> {
+                Ok(())
+            }
+            fn apply(&mut self, _: &[Move]) {}
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let log_file = tmp.path().join("order.log");
+        let log_path = log_file.display().to_string();
+
+        let desks_config = desks::Config::parse(Some(&json!({
+            "named": [
+                {
+                    "name": "Code",
+                    "display": "ext",
+                    "enter": [{"command": format!("printf 'enter:Code\\n' >> '{log_path}'")}],
+                    "leave": [{"command": format!("printf 'leave:Code\\n' >> '{log_path}'")}]
+                },
+                {
+                    "name": "Transient",
+                    "display": "ext",
+                    "enter": [{"command": format!("printf 'enter:Transient\\n' >> '{log_path}'")}],
+                    "leave": [{"command": format!("printf 'leave:Transient\\n' >> '{log_path}'")}]
+                },
+                {
+                    "name": "Mail",
+                    "display": "ext",
+                    "enter": [
+                        {"command": "echo 'boom stderr' >&2; exit 42"},
+                        {"bench": "Inbox zero"},
+                        {"command": format!("printf 'enter:Mail:%s:%s\\n' \"$NIMBLE_PREVIOUS_WORKSPACE\" \"$NIMBLE_FOCUSED_WORKSPACE\" >> '{log_path}'")}
+                    ],
+                    "leave": [{"command": format!("printf 'leave:Mail\\n' >> '{log_path}'")}]
+                },
+                {
+                    "name": "Notes",
+                    "display": "int",
+                    "enter": [{"command": format!("printf 'enter:Notes\\n' >> '{log_path}'")}],
+                    "leave": [{"command": format!("printf 'leave:Notes\\n' >> '{log_path}'")}]
+                }
+            ],
+            "overlay": ""
+        })))
+        .unwrap();
+
+        let focused = Arc::new(Mutex::new(1));
+        let mut mgr = Manager::with_config(
+            || Observation {
+                displays: two_displays(),
+                focused: Some("test.app".into()),
+                ..observation()
+            },
+            move || Ok(desks_config.clone()),
+            Box::new(SimpleDesktop {
+                focused: focused.clone(),
+            }),
+        );
+        mgr.action_debounce = Duration::from_millis(300);
+        let manager = Arc::new(mgr);
+
+        // Bench runner that simulates a Bench whose landingWorkspace switches to Notes!
+        let (bench_tx, bench_rx) = mpsc::channel::<String>();
+        let bench_tx = Mutex::new(bench_tx);
+        let bench_mgr = Arc::downgrade(&manager);
+        manager.init_action_runner(move |name: &str| {
+            bench_tx.lock().unwrap().send(name.to_owned()).unwrap();
+            let manager = bench_mgr.upgrade().unwrap();
+            // Simulates `select_bench_desk("Notes")` called by Bench switch.
+            manager.desk_action("desk-switch", Some("Notes"), true, |_| Ok(None))?;
+            Ok(())
+        });
+
+        let wait_idle = |manager: &Arc<Manager>| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !manager.action_runner.get().unwrap().is_idle() {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+
+        // Enable management: first tick sets baseline ("Code") and runs NO actions.
+        manager.management(true).unwrap();
+        manager.tile(&mut Default::default(), || Ok(Default::default()));
+        assert!(manager.action_settle_at().is_none());
+        manager.poll_actions(Instant::now() + Duration::from_secs(1));
+        wait_idle(&manager);
+        assert!(!log_file.exists());
+
+        // Switching while paused runs NOTHING (not even after 300ms or after resume).
+        manager.pause(true);
+        manager
+            .desk_command("desk-switch", Some("Transient"), false)
+            .unwrap();
+        assert!(manager.action_settle_at().is_none());
+        manager.poll_actions(Instant::now() + Duration::from_secs(1));
+        wait_idle(&manager);
+        assert!(!log_file.exists());
+
+        // Resume on Transient -> re-baselines to Transient without running actions.
+        manager.pause(false);
+        manager.tile(&mut Default::default(), || Ok(Default::default()));
+        assert!(manager.action_settle_at().is_none());
+
+        // Switch Transient -> Code and settle.
+        manager
+            .desk_command("desk-switch", Some("Code"), false)
+            .unwrap();
+        let settle = manager.action_settle_at().unwrap();
+        // Before 300ms: nothing runs.
+        manager.poll_actions(settle - Duration::from_millis(1));
+        wait_idle(&manager);
+        assert!(!log_file.exists());
+        // At 300ms: leave Transient, then enter Code.
+        manager.poll_actions(settle);
+        wait_idle(&manager);
+        assert_eq!(
+            std::fs::read_to_string(&log_file).unwrap(),
+            "leave:Transient\nenter:Code\n"
+        );
+        std::fs::remove_file(&log_file).unwrap();
+
+        // Rapid switches Code -> Transient -> Mail within 300 ms:
+        // Transient is skipped; Code's leave runs before Mail's enter;
+        // Mail's first command fails (exit 42), does NOT stop Bench "Inbox zero" or the 3rd command;
+        // Bench "Inbox zero" switches Workspace to Notes, which must NOT trigger Mail's leave or Notes's enter!
+        manager
+            .desk_command("desk-switch", Some("Transient"), false)
+            .unwrap();
+        manager
+            .desk_command("desk-switch", Some("Mail"), false)
+            .unwrap();
+        let settle = manager.action_settle_at().unwrap();
+        manager.poll_actions(settle);
+        assert_eq!(
+            bench_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "Inbox zero"
+        );
+        wait_idle(&manager);
+
+        // Even after ticking and advancing past debounce on Notes, no re-entry actions fire!
+        manager.tile(&mut Default::default(), || Ok(Default::default()));
+        assert!(manager.action_settle_at().is_none());
+        manager.poll_actions(Instant::now() + Duration::from_secs(1));
+        wait_idle(&manager);
+
+        assert_eq!(
+            std::fs::read_to_string(&log_file).unwrap(),
+            "leave:Code\nenter:Mail:Code:Mail\n"
+        );
+
+        // Verify per-row results were recorded for both failing and succeeding actions.
+        let results = {
+            let state = manager.state.lock().unwrap();
+            manager
+                .action_results
+                .snapshot_for(&state.desks.config.named)
+        };
+        assert_eq!(results["Code"]["leave"][0]["ok"], true);
+        assert_eq!(results["Mail"]["enter"][0]["ok"], false);
+        assert_eq!(
+            results["Mail"]["enter"][0]["message"],
+            "Exit 42 · boom stderr"
+        );
+        assert_eq!(results["Mail"]["enter"][1]["ok"], true);
+        assert_eq!(results["Mail"]["enter"][1]["message"], "Switched");
+        assert_eq!(results["Mail"]["enter"][2]["ok"], true);
+
+        // A subsequent real user switch from Notes -> Code runs Notes's leave and Code's enter!
+        std::fs::remove_file(&log_file).unwrap();
+        manager
+            .desk_command("desk-switch", Some("Code"), false)
+            .unwrap();
+        let settle = manager.action_settle_at().unwrap();
+        manager.poll_actions(settle);
+        wait_idle(&manager);
+        assert_eq!(
+            std::fs::read_to_string(&log_file).unwrap(),
+            "leave:Notes\nenter:Code\n"
+        );
     }
 }

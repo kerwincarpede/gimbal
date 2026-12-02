@@ -15,8 +15,8 @@ use crate::tiling::{WindowId, rules::HookConfig};
 
 /// How long a hook or command key may run, and how much output it keeps:
 /// the same bounds as a `{ run = "..." }` leader key.
-const TIMEOUT_MS: u64 = 60_000;
-const MAX_OUTPUT_BYTES: usize = 65_536;
+pub(super) const TIMEOUT_MS: u64 = 60_000;
+pub(super) const MAX_OUTPUT_BYTES: usize = 65_536;
 
 /// What the hooks report: the focused desk, and the focused window and its app.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,7 +28,7 @@ pub(super) struct Focus {
 }
 
 /// A shell command with Nimble's usual bounds.
-fn shell(script: &str, env: Vec<EnvVar>) -> CommandSpec {
+pub(super) fn shell(script: &str, env: Vec<EnvVar>) -> CommandSpec {
     CommandSpec {
         mode: CommandMode::Shell {
             script: script.to_owned(),

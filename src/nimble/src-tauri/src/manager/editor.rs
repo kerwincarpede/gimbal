@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager as _};
 
-use super::desk_config::{Config, Named, is_hex_color};
+use super::desk_config::{
+    ActionTrigger, Config, MAX_ACTIONS, Named, WorkspaceAction, is_hex_color,
+};
 use crate::{
     runtime::{
         RuntimeState, announce_change,
@@ -180,6 +182,22 @@ pub(crate) enum Edit {
         name: String,
         display: Option<String>,
     },
+    AddAction {
+        name: String,
+        trigger: ActionTrigger,
+        action: WorkspaceAction,
+    },
+    ReorderAction {
+        name: String,
+        trigger: ActionTrigger,
+        from: usize,
+        to: usize,
+    },
+    RemoveAction {
+        name: String,
+        trigger: ActionTrigger,
+        index: usize,
+    },
 }
 
 impl Edit {
@@ -199,7 +217,10 @@ impl Edit {
             | Self::Reorder { name, .. }
             | Self::Color { name, .. }
             | Self::Preferred { name, .. }
-            | Self::Override { name, .. } => Some(name),
+            | Self::Override { name, .. }
+            | Self::AddAction { name, .. }
+            | Self::ReorderAction { name, .. }
+            | Self::RemoveAction { name, .. } => Some(name),
         }
     }
 
@@ -321,6 +342,57 @@ fn edit_file(
                     object(&mut rows[index])?.remove("display");
                 } else {
                     rows[index]["display"] = json!(display);
+                }
+            }
+            Edit::AddAction {
+                trigger, action, ..
+            } => {
+                let action = action.normalised();
+                action.validate().map_err(ConfigError::Invalid)?;
+                let field = trigger.field();
+                let list = object(&mut rows[index])?
+                    .entry(field)
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .ok_or_else(|| ConfigError::Invalid("Expected a list of actions.".into()))?;
+                if list.len() >= MAX_ACTIONS {
+                    return Err(ConfigError::Invalid(format!(
+                        "A Workspace can have at most {MAX_ACTIONS} {field} actions."
+                    )));
+                }
+                list.push(json!(action));
+            }
+            Edit::ReorderAction {
+                trigger, from, to, ..
+            } => {
+                let field = trigger.field();
+                let list = object(&mut rows[index])?
+                    .get_mut(field)
+                    .and_then(Value::as_array_mut)
+                    .ok_or_else(|| ConfigError::Invalid("That action no longer exists.".into()))?;
+                if *from >= list.len() || *to >= list.len() {
+                    return Err(ConfigError::Invalid("That action no longer exists.".into()));
+                }
+                let item = list.remove(*from);
+                list.insert(*to, item);
+            }
+            Edit::RemoveAction {
+                trigger,
+                index: pos,
+                ..
+            } => {
+                let field = trigger.field();
+                let row = object(&mut rows[index])?;
+                let list = row
+                    .get_mut(field)
+                    .and_then(Value::as_array_mut)
+                    .ok_or_else(|| ConfigError::Invalid("That action no longer exists.".into()))?;
+                if *pos >= list.len() {
+                    return Err(ConfigError::Invalid("That action no longer exists.".into()));
+                }
+                list.remove(*pos);
+                if list.is_empty() {
+                    row.remove(field);
                 }
             }
             Edit::Override { .. } | Edit::Create { .. } => {}
@@ -655,6 +727,8 @@ pub(super) fn commit(
         if let Some((old, new)) = edit.rename() {
             state.isolation.rename(old, new);
             state.desks.retarget(old, Some(new), false);
+            state.actions.rename(old, new);
+            manager.action_results.rename(old, new);
             if let Some(desk) = state
                 .desks
                 .config
@@ -668,6 +742,31 @@ pub(super) fn commit(
         }
         if let Edit::Remove { name, target } = edit {
             state.desks.retarget(name, target.as_deref(), true);
+            manager.action_results.remove_workspace(name);
+        }
+        if let Edit::ReorderAction {
+            name,
+            trigger,
+            from,
+            to,
+        } = edit
+            && let Some(desk) = config.named.iter().find(|desk| desk.name == *name)
+        {
+            let len = match trigger {
+                ActionTrigger::Enter => desk.enter.len(),
+                ActionTrigger::Leave => desk.leave.len(),
+            };
+            manager
+                .action_results
+                .reorder_action(name, *trigger, *from, *to, len);
+        }
+        if let Edit::RemoveAction {
+            name,
+            trigger,
+            index,
+        } = edit
+        {
+            manager.action_results.remove_action(name, *trigger, *index);
         }
         let settings = store.read_namespace("computers").ok().flatten();
         let overrides = settings
@@ -677,6 +776,14 @@ pub(super) fn commit(
         state
             .desks
             .replace_config(config.with_displays(overrides), &screens);
+        if matches!(edit, Edit::Remove { .. }) {
+            let current = state.desks.focus().0.to_owned();
+            if state.tiling() {
+                state.actions.rebase(Some(&current));
+            } else {
+                state.actions.deactivate();
+            }
+        }
         state.desk_error = None;
         state.workspace_edit_pending = false;
         state.revision += 1;
@@ -704,6 +811,13 @@ fn snapshot(app: &AppHandle, runtime: &RuntimeState) -> Result<Value, String> {
         .get("computers")
         .and_then(|value| value.get(&computer))
         .and_then(|value| value.get(super::DESK_DISPLAYS));
+    let benches: Vec<String> = values
+        .get("workspace")
+        .and_then(|value| value["profiles"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|bench| bench["name"].as_str().map(str::to_owned))
+        .collect();
     Ok(json!({
         "folder": snapshot.folder,
         "revision": snapshot.revision,
@@ -711,8 +825,9 @@ fn snapshot(app: &AppHandle, runtime: &RuntimeState) -> Result<Value, String> {
         "problem": store.problem_with(&EDITED).map_err(|error| error.to_string())?,
         "notice": workspace_edit_notice(),
         "upgraded": pending || migration(data).seeded.contains(&folder_key(&store)),
+        "benches": benches,
         "upgradeError": seed_error.filter(|_| pending),
-        "workspaces": config.named.iter().map(|desk| describe(desk, values, overrides)).collect::<Vec<_>>(),
+        "workspaces": config.named.iter().map(|desk| describe(desk, &config.named, values, overrides)).collect::<Vec<_>>(),
         "status": status(app),
     }))
 }
@@ -732,6 +847,9 @@ fn status(app: &AppHandle) -> Value {
                 state.desks.describe(row, &screens);
             }
         }
+        status["actionResults"] = manager
+            .action_results
+            .snapshot_for(&state.desks.config.named);
         status
     });
     #[cfg(not(unix))]
@@ -750,7 +868,12 @@ fn status(app: &AppHandle) -> Value {
     status
 }
 
-fn describe(desk: &Named, values: &BTreeMap<String, Value>, overrides: Option<&Value>) -> Value {
+fn describe(
+    desk: &Named,
+    all: &[Named],
+    values: &BTreeMap<String, Value>,
+    overrides: Option<&Value>,
+) -> Value {
     let mut keys = Vec::new();
     let mut commands = Vec::new();
     let mut benches = Vec::new();
@@ -816,9 +939,21 @@ fn describe(desk: &Named, values: &BTreeMap<String, Value>, overrides: Option<&V
             );
         }
     }
+    for other in all {
+        for (kind, actions) in [("enter", &other.enter), ("leave", &other.leave)] {
+            if actions.iter().any(|action| {
+                action
+                    .command_script()
+                    .is_some_and(|script| script.contains(&desk.name))
+            }) {
+                commands.push(format!("Workspace {} {kind} action", other.name));
+            }
+        }
+    }
     json!({
         "name": desk.name, "color": desk.color, "display": desk.display,
         "computerDisplay": overrides.and_then(|value| value.get(&desk.name)),
+        "enter": desk.enter, "leave": desk.leave,
         "keys": keys, "benches": benches, "commands": commands,
     })
 }
@@ -1093,6 +1228,8 @@ mod tests {
             name: "1".into(),
             color: None,
             display: String::new(),
+            enter: Vec::new(),
+            leave: Vec::new(),
         };
         let values = BTreeMap::from([(
             "tiling".to_owned(),
@@ -1105,7 +1242,7 @@ mod tests {
             }),
         )]);
         assert_eq!(
-            describe(&desk, &values, None)["commands"],
+            describe(&desk, std::slice::from_ref(&desk), &values, None)["commands"],
             json!(["Command key Alt+1"])
         );
     }
@@ -1328,5 +1465,186 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn workspace_actions_save_reorder_carry_on_rename_drop_on_remove_and_keep_unrelated_toml() {
+        let root = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(root.path());
+        let initial = "\
+version = 1
+# Unrelated top comment
+inner = { horizontal = 8, vertical = 12 }
+
+[shortcuts.direct]
+\"Alt+1\" = 'workspace-switch Mail'
+
+[hooks]
+# Keep hooks byte-for-byte
+workspaceChanged = 'echo \"$NIMBLE_FOCUSED_WORKSPACE\"'
+
+[workspaces]
+# Mail workspace
+[[workspaces.named]]
+name = \"Mail\"
+display = \"HISENSE\"
+
+# Code workspace
+[[workspaces.named]]
+name = \"Code\"
+display = \"built-in\"
+";
+        fs::write(store.file("tiling"), initial).unwrap();
+
+        // Add all 4 action types to Mail (enter + leave).
+        for (trigger, action) in [
+            (
+                ActionTrigger::Enter,
+                WorkspaceAction::Bench {
+                    bench: "Inbox zero".into(),
+                },
+            ),
+            (
+                ActionTrigger::Enter,
+                WorkspaceAction::Command {
+                    command: "echo enter Mail".into(),
+                },
+            ),
+            (
+                ActionTrigger::Enter,
+                WorkspaceAction::App {
+                    app: "com.spotify.client".into(),
+                    label: Some("Spotify".into()),
+                },
+            ),
+            (
+                ActionTrigger::Enter,
+                WorkspaceAction::Url {
+                    url: "https://mail.example.com".into(),
+                },
+            ),
+            (
+                ActionTrigger::Leave,
+                WorkspaceAction::Command {
+                    command: "echo leave".into(),
+                },
+            ),
+        ] {
+            apply(
+                &store,
+                local.path(),
+                Edit::AddAction {
+                    name: "Mail".into(),
+                    trigger,
+                    action,
+                },
+            )
+            .unwrap();
+        }
+
+        // Reorder enter actions: move index 3 (URL) to index 0.
+        apply(
+            &store,
+            local.path(),
+            Edit::ReorderAction {
+                name: "Mail".into(),
+                trigger: ActionTrigger::Enter,
+                from: 3,
+                to: 0,
+            },
+        )
+        .unwrap();
+
+        let after_actions = fs::read_to_string(store.file("tiling")).unwrap();
+        assert!(
+            after_actions
+                .contains("# Unrelated top comment\ninner = { horizontal = 8, vertical = 12 }")
+        );
+        assert!(after_actions.contains(
+            "# Keep hooks byte-for-byte\nworkspaceChanged = 'echo \"$NIMBLE_FOCUSED_WORKSPACE\"'"
+        ));
+        assert!(after_actions.contains("# Code workspace\n[[workspaces.named]]\nname = \"Code\""));
+        let parsed = Config::parse(store.peek_namespace("desks").unwrap().as_ref()).unwrap();
+        assert_eq!(parsed.named[0].enter.len(), 4);
+        assert_eq!(
+            parsed.named[0].enter[0],
+            WorkspaceAction::Url {
+                url: "https://mail.example.com".into()
+            }
+        );
+        assert_eq!(parsed.named[0].leave.len(), 1);
+
+        // Describe reports command actions mentioning the Workspace name.
+        let values = store.load().unwrap().document.namespaces;
+        let desc = describe(&parsed.named[0], &parsed.named, &values, None);
+        assert!(
+            desc["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c == "Workspace Mail enter action")
+        );
+
+        // Rename Mail -> Inbox carries all enter and leave actions in the same revision-checked save.
+        apply(
+            &store,
+            local.path(),
+            Edit::Rename {
+                name: "Mail".into(),
+                target: "Inbox".into(),
+            },
+        )
+        .unwrap();
+        let renamed = Config::parse(store.peek_namespace("desks").unwrap().as_ref()).unwrap();
+        assert_eq!(renamed.named[0].name, "Inbox");
+        assert_eq!(renamed.named[0].enter, parsed.named[0].enter);
+        assert_eq!(renamed.named[0].leave, parsed.named[0].leave);
+
+        // Remove one enter action and the only leave action (omitting empty leave key).
+        apply(
+            &store,
+            local.path(),
+            Edit::RemoveAction {
+                name: "Inbox".into(),
+                trigger: ActionTrigger::Enter,
+                index: 0,
+            },
+        )
+        .unwrap();
+        apply(
+            &store,
+            local.path(),
+            Edit::RemoveAction {
+                name: "Inbox".into(),
+                trigger: ActionTrigger::Leave,
+                index: 0,
+            },
+        )
+        .unwrap();
+        let trimmed_toml = fs::read_to_string(store.file("tiling")).unwrap();
+        assert!(!trimmed_toml.contains("leave"));
+        assert!(trimmed_toml.contains("# Keep hooks byte-for-byte"));
+
+        // Remove Inbox -> Code drops Inbox's actions completely in the same revision-checked save.
+        apply(
+            &store,
+            local.path(),
+            Edit::Remove {
+                name: "Inbox".into(),
+                target: Some("Code".into()),
+            },
+        )
+        .unwrap();
+        let after_remove = fs::read_to_string(store.file("tiling")).unwrap();
+        assert!(!after_remove.contains("Inbox zero"));
+        assert!(!after_remove.contains("com.spotify.client"));
+        assert!(after_remove.contains("# Unrelated top comment"));
+        assert!(after_remove.contains("# Keep hooks byte-for-byte"));
+        let final_cfg = Config::parse(store.peek_namespace("desks").unwrap().as_ref()).unwrap();
+        assert_eq!(final_cfg.named.len(), 1);
+        assert_eq!(final_cfg.named[0].name, "Code");
+        assert!(final_cfg.named[0].enter.is_empty());
+        assert!(final_cfg.named[0].leave.is_empty());
     }
 }

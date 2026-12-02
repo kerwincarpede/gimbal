@@ -216,7 +216,12 @@ export default function WorkspacesPage() {
       if (edit.kind === "create" || edit.kind === "rename") setDetail(true);
       if (edit.kind === "remove" && !next.workspaces.length) setDetail(false);
       setAnnouncement(edit.kind === "reorder" ? `${edit.name} moved to position ${index + 1} of ${next.workspaces.length}.`
-        : edit.kind === "rename" ? `Renamed ${edit.name} to ${edit.target}.` : edit.kind === "remove" ? `Removed ${edit.name}.` : "Workspace saved.");
+        : edit.kind === "rename" ? `Renamed ${edit.name} to ${edit.target}.`
+          : edit.kind === "remove" ? `Removed ${edit.name}.`
+            : edit.kind === "addAction" ? "Action added."
+              : edit.kind === "reorderAction" ? `Action moved to position ${edit.to + 1}.`
+                : edit.kind === "removeAction" ? "Action removed."
+                  : "Workspace saved.");
     } catch (error) {
       setFailure(String(error));
     } finally {
@@ -320,7 +325,7 @@ export default function WorkspacesPage() {
           {compact && detail && <button ref={backButton} type="button" className="btn ws-back" onClick={back}><Icon name="back" /> Workspaces</button>}
           {selection && "setup" in selection ? <DisplaysInspector snapshot={snapshot} /> : rows[selected] ? (
             <WorkspaceInspector key={rows[selected].name} row={rows[selected]} index={selected} total={rows.length} status={snapshot.status}
-              disabled={saving || !!snapshot.problem} edit={(edit) => void save(edit)}
+              benches={snapshot.benches} disabled={saving || !!snapshot.problem} edit={(edit) => void save(edit)}
               rename={() => openDialog({ kind: "rename", row: rows[selected] })}
               remove={() => openDialog({ kind: "remove", row: rows[selected] })}
               switchTo={() => void manage({ switch: rows[selected].name })} />
