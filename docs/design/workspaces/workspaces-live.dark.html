@@ -20,7 +20,7 @@ body{margin:0;background:#050607}
 </head>
 <body>
 <nav class="export-nav" aria-label="Design pages"><a href="index.dark.html">Design index</a><a href="workspaces-live.html">View light</a></nav>
-<div class="nb" data-theme="dark" style="width: 1640px; min-height: 1000px">
+<div class="nb" data-theme="dark" style="width: 1640px; min-height: 1280px">
 <div class="board">
   <div class="bhead">
     <div>
@@ -31,7 +31,7 @@ body{margin:0;background:#050607}
     <div class="issues"><span class="issue">#106</span><span class="issue">#107</span><span class="issue">#109</span></div>
   </div>
 
-  <div class="win" style="height: 850px">
+  <div class="win" style="height: 1010px">
     <div class="nb" data-theme="dark" style="background: var(--chrome); width: 100%; font-family: var(--ui); color: var(--ink)">
   <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span style="margin: 0 auto; padding-right: 50px">Nimble</span></div>
   <header class="toolbar">
@@ -80,8 +80,9 @@ body{margin:0;background:#050607}
         <ul class="wkl">
           <li><button type="button" class="navr"><span class="navic"><span class="ic ic-display"></span></span><span><b>Displays</b><small>2 connected</small></span><span class="ic ic-right faint sm"></span></button></li>
           <li><button type="button" class="navr"><span class="navic"><span class="ic ic-tiles"></span></span><span><b>Layout and switching</b><small>Tiles · Focus only</small></span><span class="ic ic-right faint sm"></span></button></li>
+          <li><button type="button" class="navr"><span class="navic"><span class="ic ic-tiles"></span></span><span><b>Spacing</b><small>8 between · 10 around · 3 displays</small></span><span class="ic ic-right faint sm"></span></button></li>
           <li><button type="button" class="navr"><span class="navic"><span class="ic ic-key"></span></span><span><b>Keys</b><small>17 set</small></span><span class="ic ic-right faint sm"></span></button></li>
-          <li><button type="button" class="navr"><span class="navic"><span class="ic ic-float"></span></span><span><b>App rules</b><small>4 rules</small></span><span class="ic ic-right faint sm"></span></button></li>
+          <li><button type="button" class="navr"><span class="navic"><span class="ic ic-float"></span></span><span><b>App rules</b><small>6 rules</small></span><span class="ic ic-right faint sm"></span></button></li>
           <li><button type="button" class="navr"><span class="navic"><span class="ic ic-play"></span></span><span><b>Events</b><small>2 hooks · 1 failed</small></span><span class="ic ic-right faint sm"></span></button></li>
         </ul>
       </aside>
@@ -128,7 +129,7 @@ body{margin:0;background:#050607}
               <li><span class="ic ic-key faint"></span>Switch to Code<small><kbd class="kc xs">⌥</kbd> <kbd class="kc xs">1</kbd></small></li>
               <li><span class="ic ic-arrow faint"></span>Send window and follow<small><kbd class="kc xs">⌥</kbd> <kbd class="kc xs">⇧</kbd> <kbd class="kc xs">1</kbd></small></li>
               <li><span class="ic ic-bench faint"></span>Bench <b>Deep work</b> lands here and places 2 apps here<small>Benches</small></li>
-              <li><span class="ic ic-key faint"></span>Leader Cut <span class="kc xs">⇪</span> <span class="kc xs">W</span> <span class="kc xs">1</span><small>Leader Cuts</small></li>
+              <li><span class="ic ic-key faint"></span>Leader Cut <span class="kc xs">⇪</span> <span class="kc xs">W</span> <span class="kc xs">1</span><small>Runs a command · edit by hand</small></li>
             </ul>
             <span class="ann at" style="right: -10px; top: 12px">6</span>
           </section>
@@ -139,14 +140,14 @@ body{margin:0;background:#050607}
 
   <aside class="notes" aria-label="Notes">
     <h2>Notes</h2>
-    <div class="note"><span class="ann">1</span><b>Focused and active</b><p>Filled dot and “Focused” for the one Workspace you are in; ring and “Active” for what each other display shows. Rows without either are not on screen.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">1</span><b>Focused and active</b><p>Filled dot and “Focused” for the one Workspace you are in; hollow square and “Active” for what each other display shows. Rows without either are not on screen.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">2</span><b>Switch key on the row</b><p>Only the switch chord shows here, as keycaps, like Benches’ leader keys. The row’s screen-reader label reads name, number, state and keys.</p><span class="st new">new</span></div>
-    <div class="note"><span class="ann">3</span><b>Header</b><p>Click the name to rename. Switch to is disabled for the focused Workspace. More: Move up, Move down, Remove.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">3</span><b>Header</b><p>Click the name to rename. Switch to is disabled for the focused Workspace. More: Rename, Move up, Move down, Remove.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">4</span><b>Preferred, this Mac, actual</b><p>Preferred is shared through dotfiles; “On this Mac” writes a per-computer override; “Showing on” is live and says why when it differs (see 05).</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">5</span><b>Configured vs right now</b><p>The live toggle is visible but never saved, so nobody mistakes ⌥ T for a setting.</p><span class="st new">new</span></div>
-    <div class="note"><span class="ann">6</span><b>What points here</b><p>Bench targets and Leader Cuts that name this Workspace. This is exactly the list a rename carries with it (see 04).</p><span class="st new">new</span></div>
-    <div class="note"><span class="ann">7</span><b>When on</b><p>The effective mode chip, a live count, Pause and a menu with Turn off and Bring all windows back.</p><span class="st new">new</span></div>
-    <div class="note"><span class="ann">8</span><b>Resize or hide the list</b><p>The same panel row as Leader Cuts: drag the pill on the divider (or arrow keys when it has focus), double-click to reset, and the chevron folds the list to a rail. Width and fold are remembered on this Mac (16).</p><span class="st existing">existing pattern</span></div>
+    <div class="note"><span class="ann">6</span><b>What points here</b><p>Keys and Bench targets that name this Workspace move with a rename. Leader Cuts and command keys run shell commands, so one that mentions it is listed but never rewritten (see 04).</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">7</span><b>When on</b><p>The effective mode chip, a live count, Pause and a menu with Turn off, Restore positions and Bring all windows back (11).</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">8</span><b>Resize or hide the list</b><p>The Leader Cuts panel row: drag the divider pill or fold the list to a rail; both are remembered on this Mac (16).</p><span class="st changed">changed PanelRow</span></div>
   </aside>
 </div>
 </div>

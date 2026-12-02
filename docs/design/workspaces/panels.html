@@ -38,9 +38,9 @@ body{margin:0;background:#e9ebee}
 
   <div style="display: grid; gap: 22px">
     <div>
-      <span class="cap">Default · 304 px</span>
+      <span class="cap">Default · 300 px</span>
       <div class="win mini">
-        <div class="split resizable" style="--lw: 304px">
+        <div class="split resizable" style="--lw: 300px">
           <aside class="list-pane" aria-label="Workspaces">
             <div class="lp-head"><h1>Workspaces</h1><div class="row" style="gap: 4px"><button type="button" class="btn signal sm"><span class="ic ic-plus sm"></span>New</button><button type="button" class="icon-btn lc-fold" aria-expanded="true" aria-label="Hide workspaces" title="Hide workspaces" style="position: relative"><span class="ic ic-chevback"></span><span class="ann at" style="right: -14px; top: -12px">1</span></button></div></div>
             <ul class="wkl">
@@ -86,10 +86,10 @@ body{margin:0;background:#e9ebee}
 
   <aside class="notes" aria-label="Notes">
     <h2>Notes</h2>
-    <div class="note"><span class="ann">1</span><b>Hide workspaces</b><p>A chevron in the list header, as in the Leader Cuts Details column. Focus moves to the rail when it folds and back to the chevron when it opens.</p><span class="st existing">PanelRow</span></div>
-    <div class="note"><span class="ann">2</span><b>Resizer pill</b><p>The pill on the divider line. Drag, or focus it and use ← →, ⇧ for bigger steps, Home and End for the limits. Double-click resets to 304 px.</p><span class="st existing">PanelRow</span></div>
+    <div class="note"><span class="ann">1</span><b>Hide workspaces</b><p>A chevron in the list header, as in the Leader Cuts Details column. PanelRow folds only its second panel today; this adds a first-panel fold, as a new <code>workspaces</code> panel entry with its own keys (<code>nimble.workspaces.listWidth</code>, <code>nimble.workspaces.listFolded</code>). Focus moves to the rail when it folds and back to the chevron when it opens.</p><span class="st changed">changed PanelRow</span></div>
+    <div class="note"><span class="ann">2</span><b>Resizer pill</b><p>The pill on the divider line. Drag, or focus it and use ← →, ⇧ for bigger steps, Home and End for the limits. Double-click resets to 300 px, the Leader Cuts list default.</p><span class="st existing">PanelRow</span></div>
     <div class="note"><span class="ann">3</span><b>While dragging</b><p>The pill grows and turns accent. A wider list shows each row’s layout after its display. The inspector keeps at least its minimum width.</p><span class="st new">new row content</span></div>
-    <div class="note"><span class="ann">4</span><b>Rail</b><p>Thin chrome strip with “Workspaces” written down it; click or Enter opens the list again. The inspector uses the full width.</p><span class="st existing">PanelRow</span></div>
+    <div class="note"><span class="ann">4</span><b>Rail</b><p>Thin chrome strip with “Workspaces” written down it, on the left; click or Enter opens the list again. The inspector uses the full width.</p><span class="st changed">changed PanelRow</span></div>
     <div class="note"><b>Remembered</b><p>Width and fold are saved in this Mac’s local app data, not in tiling.toml, like the Leader Cuts panels. In a compact window the row turns into two steps instead (14).</p><span class="st existing">existing</span></div>
   </aside>
 </div>

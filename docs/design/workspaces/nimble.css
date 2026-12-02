@@ -201,7 +201,8 @@ button.chord-btn.err { border-color: var(--bad); background: var(--bad-soft); }
 .live.pause { background: transparent; box-shadow: none; width: 8px; height: 9px; border-left: 2.5px solid var(--ink-2); border-right: 2.5px solid var(--ink-2); border-radius: 0; }
 /* Workspace state marks: shape carries the meaning, colour only repeats it. */
 .mark-focused { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); flex: none; display: inline-block; }
-.mark-active { width: 10px; height: 10px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--ink-2); flex: none; display: inline-block; }
+/* Active is a hollow square so it never reads as the strip's "off" ring. */
+.mark-active { width: 10px; height: 10px; border-radius: 2px; box-shadow: inset 0 0 0 2px var(--ink-2); flex: none; display: inline-block; }
 .mark-idle { width: 10px; height: 2px; background: var(--line-2); flex: none; display: inline-block; border-radius: 1px; }
 .state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
 .state.focused { color: var(--accent); font-weight: 600; }
@@ -219,7 +220,8 @@ button.chord-btn.err { border-color: var(--bad); background: var(--bad-soft); }
 .mgr { flex: none; display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 7px 14px 7px 16px; border-bottom: 1px solid var(--line); background: var(--bg); flex-wrap: wrap; }
 .mgr-state { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 320px; }
 .mgr-state b { font-weight: 600; font-size: 13px; white-space: nowrap; }
-.mgr-state span.why { color: var(--ink-2); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mgr-state { flex-wrap: wrap; }
+.mgr-state span.why { color: var(--ink-2); font-size: 12.5px; text-wrap: pretty; min-width: 0; }
 .mgr-acts { display: flex; align-items: center; gap: 6px; }
 .mgr.warn { background: var(--warn-soft); }
 .mgr.bad { background: var(--bad-soft); }

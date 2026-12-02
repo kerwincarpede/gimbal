@@ -88,7 +88,7 @@ body{margin:0;background:#050607}
               <tr><td>Paused</td><td><span class="live pause"></span></td><td>Paused</td></tr>
               <tr><td>Needs you</td><td><span class="ic ic-warn sm"></span> <span class="ic ic-lock sm"></span></td><td>Says what and why</td></tr>
               <tr><td>Floating rule</td><td><span class="ic ic-float sm"></span></td><td>Float on its Workspace</td></tr>
-              <tr><td>Excluded</td><td><span class="ic ic-exclude sm"></span></td><td>Exclude · not positioned</td></tr>
+              <tr><td>Excluded</td><td><span class="ic ic-exclude sm"></span></td><td>Excluded · not positioned</td></tr>
             </tbody>
           </table>
           <span class="ann at" style="right: -10px; top: -8px">3</span>
@@ -111,15 +111,17 @@ body{margin:0;background:#050607}
         <span class="fo" style="right: 120px; top: 10px">2</span>
         <span class="fo" style="right: 90px; top: 47px">3</span>
         <span class="fo" style="right: 60px; top: 47px">4</span>
+        <div class="b" style="left: 270px; top: 150px; width: 10px; height: 60px; padding: 0; border-radius: 5px"></div>
         <span class="fo" style="left: 220px; top: 82px">5</span>
         <span class="fo" style="left: 226px; top: 116px">6</span>
         <span class="fo" style="left: 226px; top: 230px">7</span>
-        <span class="fo" style="left: 316px; top: 100px">8</span>
-        <span class="fo" style="right: 44px; top: 100px">9</span>
-        <span class="fo" style="left: 316px; top: 160px">10</span>
-        <span class="fo" style="left: 316px; top: 240px">11</span>
+        <span class="fo" style="left: 282px; top: 170px">8</span>
+        <span class="fo" style="left: 316px; top: 100px">9</span>
+        <span class="fo" style="right: 44px; top: 100px">10</span>
+        <span class="fo" style="left: 316px; top: 160px">11</span>
+        <span class="fo" style="left: 316px; top: 240px">12</span>
       </div>
-      <p class="faint small" style="margin-top: 8px">1 Sections · 2 Leaders, Settings, version · 3 Strip primary action · 4 More · 5 New, Hide list, resizer · 6 Workspace list (↑ ↓ move, Enter opens, ⌥ ↑ ⌥ ↓ reorder, Space picks up) · 7 Setup list · 8 Name · 9 Switch to, More · 10 Display controls · 11 the rest in reading order.</p>
+      <p class="faint small" style="margin-top: 8px">1 Sections · 2 Leaders, Settings, version · 3 Strip primary action · 4 More · 5 New, Hide workspaces · 6 Workspace list, one Tab stop (↑ ↓ move, Enter opens, ⌥ ↑ ⌥ ↓ reorder) · 7 Setup list · 8 Resizer (← → resize, Home and End) · 9 Name · 10 Switch to, More · 11 Display controls · 12 the rest in reading order.</p>
     </div>
   </div>
 
@@ -128,7 +130,7 @@ body{margin:0;background:#050607}
     <div class="note"><span class="ann">1</span><b>Strip compresses</b><p>State word and mode stay; actions become icon buttons with labels for screen readers. Reason text moves into a tooltip and the More menu.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">2</span><b>Two steps when narrow</b><p>Choosing a row pushes the inspector with a Back button; Escape goes back too, returning focus to the row you came from. Sections tab collapses extra places into More.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">3</span><b>Non-colour cues</b><p>Every state has a distinct shape and words. Plates carry the Workspace number, so colour is never the only way to tell them apart. Contrast follows App.css tokens in both themes.</p><span class="st new">new</span></div>
-    <div class="note"><b>Lists are composite widgets</b><p>The Workspace list is one Tab stop with arrow keys inside (roving focus), so seven rows don’t mean seven Tab presses. Drag has a keyboard twin.</p><span class="st new">new</span></div>
+    <div class="note"><b>Lists are composite widgets</b><p>The Workspace list is a listbox: one Tab stop, ↑ ↓ move between rows and Enter opens one, so seven rows don’t mean seven Tab presses. ⌥ ↑ and ⌥ ↓ move the focused row, the keyboard twin of dragging. Space has no special meaning.</p><span class="st new">new</span></div>
     <div class="note"><b>Motion</b><p>Row lift, plate renumber and the Releasing spinner respect reduced motion: transitions off, spinner replaced by the word “Working”.</p><span class="st existing">existing rule</span></div>
   </aside>
 </div>

@@ -59,10 +59,9 @@ body{margin:0;background:#e9ebee}
         </div>
 
         <div class="field" style="position: relative"><span class="label">Rule for GarageBand</span>
-          <div class="choices cols3" role="radiogroup" aria-label="Rule">
-            <button type="button" class="choice" role="radio" aria-checked="false"><span class="radio"></span><b><span class="ic ic-tiles sm"></span>Use layout</b><p>Tiles or Accordion, like any app.</p></button>
-            <button type="button" class="choice" role="radio" aria-checked="true"><span class="radio"></span><b><span class="ic ic-float sm"></span>Float</b><p>Stays in its Workspace, where you put it.</p></button>
-            <button type="button" class="choice" role="radio" aria-checked="false"><span class="radio"></span><b><span class="ic ic-exclude sm"></span>Exclude</b><p>Nimble never moves, sizes or hides it.</p></button>
+          <div class="choices cols2" role="radiogroup" aria-label="Rule">
+            <button type="button" class="choice" role="radio" aria-checked="true"><span class="radio"></span><b><span class="ic ic-float sm"></span>Float on its Workspace</b><p>Stays in its Workspace, where you put it.</p></button>
+            <button type="button" class="choice" role="radio" aria-checked="false"><span class="radio"></span><b><span class="ic ic-exclude sm"></span>Exclude from management</b><p>Nimble never moves, sizes or hides it.</p></button>
           </div>
           <span class="ann at" style="right: -10px; top: 0">3</span>
         </div>
@@ -75,7 +74,7 @@ body{margin:0;background:#e9ebee}
         <span class="cap">What each rule means</span>
         <div class="dlg" style="padding: 6px 10px; position: relative">
           <table class="mx">
-            <thead><tr><th></th><th>Use layout</th><th class="col-on">Float</th><th>Exclude</th></tr></thead>
+            <thead><tr><th></th><th>Use Workspace layout</th><th class="col-on">Float on its Workspace</th><th>Exclude from management</th></tr></thead>
             <tbody>
               <tr><td>Tiled</td><td><span class="yes"><span class="ic ic-check sm"></span>Yes</span></td><td class="col-on"><span class="no"><span class="ic ic-x sm"></span>No</span></td><td><span class="no"><span class="ic ic-x sm"></span>No</span></td></tr>
               <tr><td>Hides with its Workspace</td><td><span class="yes"><span class="ic ic-check sm"></span>Yes</span></td><td class="col-on"><span class="yes"><span class="ic ic-check sm"></span>Yes</span></td><td><span class="no"><span class="ic ic-x sm"></span>No</span></td></tr>
@@ -100,9 +99,9 @@ body{margin:0;background:#e9ebee}
 
   <aside class="notes" aria-label="Notes">
     <h2>Notes</h2>
-    <div class="note"><span class="ann">1</span><b>Last app first</b><p>The frontmost app before Nimble took focus. Hidden when it is Nimble itself or already has a rule.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">1</span><b>Last app first</b><p>The frontmost app before Nimble took focus, hidden only when that is Nimble itself. If it already has a rule, choosing it opens that rule to change (see “Rider already floats”).</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">2</span><b>Installed-app search</b><p>Reuses the Benches app picker: arrow keys move the highlight, Enter chooses, focus stays in the field. Existing rules show beside results. Manual entry accepts a bundle ID or app name.</p><span class="st existing">existing picker</span></div>
-    <div class="note"><span class="ann">3</span><b>Three distinct choices</b><p>Equal-weight radio cards with icons and a one-line consequence. Use layout is offered so a rule can be reset without deleting from the list.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">3</span><b>Three distinct choices</b><p>Two equal-weight radio cards with a one-line consequence each. Use Workspace layout is the same as no rule, so Add rule doesn’t offer it; it appears when you change an existing rule, where choosing it removes the rule.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">4</span><b>Consequences side by side</b><p>The selected column is tinted and every cell has a tick or cross plus a word. Exclude wins over a Bench’s saved frame or Workspace target.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">5</span><b>Duplicates, misses, parked windows</b><p>Each has its own message and next step; none blocks the dialog without saying why.</p><span class="st new">new</span></div>
   </aside>

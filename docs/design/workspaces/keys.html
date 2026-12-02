@@ -39,7 +39,7 @@ body{margin:0;background:#e9ebee}
   <div class="surf" style="padding: 22px 28px 26px; display: grid; gap: 16px">
     <div class="row" style="justify-content: space-between; align-items: flex-end">
       <div><p class="crumb">Workspaces <span class="ic ic-right sm"></span> Setup</p><h2 style="font-size: 24px; font-weight: 600; letter-spacing: -0.025em; font-stretch: 86%">Keys</h2><p class="sub">These work anywhere while Nimble manages windows.</p></div>
-      <div class="row" style="gap: 6px; position: relative"><button type="button" class="btn sm">Use ⌥ 1–7 and ⌥ ⇧ 1–7</button><button type="button" class="btn sm ghost">Clear all</button><span class="ann at" style="right: -12px; top: -10px">1</span></div>
+      <div class="row" style="gap: 6px; position: relative"><button type="button" class="btn sm">Use the suggested keys</button><button type="button" class="btn sm ghost">Clear all</button><span class="ann at" style="right: -12px; top: -10px">1</span></div>
     </div>
 
     <section class="wi-sec" aria-label="Workspace keys" style="padding: 8px 12px 10px">
@@ -82,12 +82,12 @@ body{margin:0;background:#e9ebee}
 
   <aside class="notes" aria-label="Notes">
     <h2>Notes</h2>
-    <div class="note"><span class="ann">1</span><b>Quick setup</b><p>Fills empty cells in list order and lists every clash before saving; it never replaces an existing binding silently.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">1</span><b>Quick setup</b><p>Fills empty cells with ⌥ and ⌥ ⇧ plus each Workspace’s number in list order (up to 9), and ⌥ , ⌥ . ⌥ Tab for stepping and back. Lists every clash before saving; never replaces an existing binding silently.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">2</span><b>Recording</b><p>Reuses the Leader Cuts recorder: the cell pulses, the first held modifier shows, Esc cancels, ⌫ clears. Focus stays on the cell after recording.</p><span class="st existing">existing recorder</span></div>
     <div class="note"><span class="ann">3</span><b>Clash with another Nimble key</b><p>Names what the key does today. Use it here moves it (the other action becomes unbound and is listed); Keep restores the old chord. Unrelated bindings are never taken.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">4</span><b>Reserved and taken</b><p>System-reserved chords are refused with a lock icon. A chord another app holds saves, but shows a warning with the OS registration error.</p><span class="st new">new</span></div>
-    <div class="note"><span class="ann">5</span><b>Stop or wrap</b><p>Direct previous and next stop at the ends by default (workspace-next --no-wrap). The diagram changes with the choice. Back alternates between the last two.</p><span class="st new">new #103</span></div>
-    <div class="note"><b>Not here yet</b><p>Focus, move, resize and service keys stay in Edit as code. Preserved untouched when this page saves.</p><span class="st existing">existing</span></div>
+    <div class="note"><span class="ann">5</span><b>Stop or wrap</b><p>Direct previous and next stop at the ends by default (workspace-next --no-wrap). One setting covers both previous and next; the diagram changes with it. Back alternates between the last two.</p><span class="st new">new #103</span></div>
+    <div class="note"><b>Not here yet</b><p>Focus, move, resize and service keys stay in tiling.toml (Settings › Configuration › Edit as code). Preserved untouched when this page saves.</p><span class="st existing">existing</span></div>
   </aside>
 </div>
 </div>

@@ -50,7 +50,7 @@ body{margin:0;background:#050607}
       </div>
       <div>
         <span class="cap">From the keyboard</span>
-        <div class="sr" role="status"><span class="ic ic-reorder sm"></span>Web moved to position 3 of 7. Space to drop, Escape to cancel.</div>
+        <div class="sr" role="status"><span class="ic ic-reorder sm"></span>⌥ ↓ · Web moved to position 3 of 7.</div>
       </div>
       <div class="notice" style="position: relative"><span class="ic ic-info"></span><span><b>Keys stay with the Workspace.</b><p><kbd class="kc xs">⌥</kbd> <kbd class="kc xs">2</kbd> still switches to Web, now third.</p><p style="margin-top: 8px"><button type="button" class="btn sm">Renumber keys to match order</button></p></span><span class="ann at" style="right: -10px; top: -8px">2</span></div>
     </div>
@@ -64,7 +64,7 @@ body{margin:0;background:#050607}
             <div class="field"><label for="nw-name">Name</label><input id="nw-name" type="text" class="focus" value="Research"></div>
             <div class="field"><span class="label">Colour</span>
               <div class="row" role="radiogroup" aria-label="Colour" style="gap: 8px">
-                <button type="button" class="swatch none" role="radio" aria-checked="false" aria-label="No colour"><span class="ic ic-x sm"></span></button>
+                <button type="button" class="swatch none" role="radio" aria-checked="false" aria-label="Auto, colour by position" title="Auto"><span style="font: 600 11px/1 var(--mono)">A</span></button>
                 <button type="button" class="swatch c1" role="radio" aria-checked="false" aria-label="Slate blue"></button>
                 <button type="button" class="swatch c2" role="radio" aria-checked="true" aria-label="Teal"><span class="ic ic-check sm"></span></button>
                 <button type="button" class="swatch c3" role="radio" aria-checked="false" aria-label="Olive"></button>
@@ -75,7 +75,8 @@ body{margin:0;background:#050607}
             </div>
             <div class="field"><label>Preferred display</label><button type="button" class="selectish"><span class="row" style="gap: 8px"><span class="ic ic-laptop sm"></span>Built-in display</span><span class="ic ic-down sm faint"></span></button></div>
             <div class="field"><label>Place it</label><div class="seg sm" role="radiogroup" aria-label="Place it"><button type="button" role="radio" aria-checked="true">At the end</button><button type="button" role="radio" aria-checked="false">After Code</button></div></div>
-            <p class="msg"><span class="ic ic-info sm"></span>No keys yet. Add them in Keys, or use the next free digit: <kbd class="kc xs">⌥</kbd> <kbd class="kc xs">8</kbd></p>
+            <p class="msg"><span class="ic ic-info sm"></span>No keys yet. Add them in Keys, or use the next free digit.</p>
+            <div class="row"><button type="button" class="btn sm">Use <kbd class="kc xs">⌥</kbd> <kbd class="kc xs">8</kbd> and <kbd class="kc xs">⌥</kbd> <kbd class="kc xs">⇧</kbd> <kbd class="kc xs">8</kbd></button></div>
           </div>
           <div class="dlg-foot"><button type="button" class="btn ghost">Cancel</button><button type="button" class="btn signal">Create</button></div>
           <span class="ann at" style="right: -10px; top: 70px">3</span>
@@ -116,9 +117,9 @@ body{margin:0;background:#050607}
 
   <aside class="notes" aria-label="Notes">
     <h2>Notes</h2>
-    <div class="note"><span class="ann">1</span><b>Drag to reorder</b><p>The lifted row tilts slightly, borrowing the mark’s stray tile; a dashed slot shows where it lands. Plates renumber on drop. Under reduced motion the tilt and slide are off.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">1</span><b>Drag to reorder</b><p>The lifted row tilts slightly, borrowing the mark’s stray tile; a dashed slot shows where it lands. Plates renumber as the row moves. Under reduced motion the tilt and slide are off.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">2</span><b>Order versus keys</b><p>Bindings name the Workspace, so reordering never silently retargets a key. One button renumbers digit keys to the new order and shows what changed.</p><span class="st new">new</span></div>
-    <div class="note"><span class="ann">3</span><b>New Workspace</b><p>Name, colour, display and position in one small dialog. Create is disabled until the name is valid; the new row arrives with the Benches flash.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">3</span><b>New Workspace</b><p>Name, colour, display and position in one small dialog. Create is disabled until the name is valid; the new row arrives with the Benches flash. Colour: A (Auto) writes nothing and cycles the plate colours by position, as today; a swatch writes that plate colour as #rrggbb and is drawn in the theme’s shade; a custom hex already in the file shows as an extra swatch with its value.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">4</span><b>Next free digit</b><p>Offered, never assumed. Digits past 9 are not offered.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">5</span><b>Name rules</b><p>Unique ignoring case, trimmed, not empty. Errors sit under the field and are announced; the old name stays until a valid one is confirmed.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">6</span><b>Menu</b><p>Keyboard reorder also works from the list with ⌥ ↑ and ⌥ ↓. Remove asks for a destination (04).</p><span class="st new">new</span></div>

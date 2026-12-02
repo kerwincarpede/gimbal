@@ -38,11 +38,11 @@ body{margin:0;background:#e9ebee}
 <div class="nb" data-theme="light" style="width: 1640px; min-height: 1180px; padding: 48px 52px; display: grid; gap: 28px; align-content: start">
   <div class="bhead">
     <div>
-      <p class="eyebrow">Nimble · Design for issue #101 · Review before #102–#110</p>
+      <p class="eyebrow">Nimble · Design for issue #101 · Review before #102–#110 and #112</p>
       <h1 style="font-size: 40px">Workspaces: live windows, beside Benches</h1>
-      <p class="lede">A Workspaces page to add and set up your own Workspaces, their displays, keys, layout and app rules without opening a TOML file, plus the Bench and Settings surfaces those changes touch. Comment on any artboard to refine it; each annotation says whether it is new, changed or already shipped.</p>
+      <p class="lede">A Workspaces page to add and set up your own Workspaces, their displays, keys, layout and app rules without opening a TOML file, plus the Bench and Settings surfaces those changes touch. Each annotation says whether it is new, changed or already shipped.</p>
     </div>
-    <div class="issues"><span class="issue">#102 names</span><span class="issue">#103 ends</span><span class="issue">#104 floats</span><span class="issue">#105 exclude</span><span class="issue">#106 editor</span><span class="issue">#107 controls</span><span class="issue">#108 rules</span><span class="issue">#109 bar</span><span class="issue">#110 cutover</span></div>
+    <div class="issues"><span class="issue">#102 names</span><span class="issue">#103 ends</span><span class="issue">#104 floats</span><span class="issue">#105 exclude</span><span class="issue">#106 editor</span><span class="issue">#107 controls</span><span class="issue">#108 rules</span><span class="issue">#109 bar</span><span class="issue">#110 cutover</span><span class="issue">#112 actions</span></div>
   </div>
 
   <div class="ia">
@@ -54,13 +54,14 @@ body{margin:0;background:#e9ebee}
         <li><span class="ic ic-grip sm"></span>Your Workspaces in order, resizable and foldable<span class="st new">new</span></li>
         <li><span class="ic ic-display sm"></span>Displays: preferred and actual<span class="st new">new</span></li>
         <li><span class="ic ic-tiles sm"></span>Layout and switching<span class="st new">new</span></li>
+        <li><span class="ic ic-tiles sm"></span>Spacing: gaps, per display<span class="st new">new</span></li>
         <li><span class="ic ic-key sm"></span>Keys: switch, send and follow, step<span class="st new">new</span></li>
         <li><span class="ic ic-float sm"></span>App rules: layout, Float, Exclude<span class="st new">new</span></li>
         <li><span class="ic ic-play sm"></span>Events: hooks and Workspace actions<span class="st new">new</span></li>
       </ul>
     </div>
     <div class="ia-col">
-      <h3><span class="ic ic-bench"></span>Benches <span class="st changed">Renamed tab</span></h3>
+      <h3><span class="ic ic-bench"></span>Benches <span class="st changed">Moves second</span></h3>
       <p class="sub small">Saved setups that launch apps and can target Workspaces. Not repurposed.</p>
       <ul>
         <li>Landing workspace and slot Workspace targets<span class="st existing">existing</span></li>
@@ -98,9 +99,10 @@ body{margin:0;background:#e9ebee}
       <a class="ix-card" href="window-behaviours.html"><span class="ix-num">12</span><b>Float, overlay, release</b><p>Rider float, OpenWhispr, a parked app being excluded.</p></a>
       <a class="ix-card" href="bench-exclusion.html"><span class="ix-num">13</span><b>Benches and excluded apps</b><p>Launch allowed, no placement, no captured frame.</p></a>
       <a class="ix-card" href="compact-access.html"><span class="ix-num">14</span><b>Compact and keyboard</b><p>Narrow window, focus order, non-colour cues.</p></a>
-      <a class="ix-card" href="workspaces-live.dark.html"><span class="ix-num">15</span><b>Dark theme</b><p>Every artboard again in the dark tokens, on the Dark page.</p></a>
+      <a class="ix-card" href="workspaces-live.dark.html"><span class="ix-num">15</span><b>Dark theme</b><p>Every page in the dark theme.</p></a>
       <a class="ix-card" href="panels.html"><span class="ix-num">16</span><b>Resize and fold the list</b><p>The Leader Cuts panel row: drag the divider or fold to a rail.</p></a>
       <a class="ix-card" href="events.html"><span class="ix-num">17</span><b>Events</b><p>Today’s hooks in the app, plus actions when you switch to or leave a Workspace.</p></a>
+      <a class="ix-card" href="spacing.html"><span class="ix-num">18</span><b>Spacing</b><p>Gaps between windows and around the edge, per display, as in AeroSpace.</p></a>
       <a class="ix-card" href="walkthroughs.html"><span class="ix-num">→</span><b>Acceptance walkthroughs</b><p>Setup, display loss, an excluded app in a Bench.</p></a>
     </div>
   </div>
@@ -123,7 +125,7 @@ body{margin:0;background:#e9ebee}
       <div class="row"><span class="ann">1</span><span class="sub small">Redline numbers match the notes column on the right.</span></div>
       <div class="row"><span class="st new">new</span><span class="st changed">changed</span><span class="st existing">existing</span><span class="sub small">What each piece is today.</span></div>
       <div class="row"><span class="state focused"><span class="mark-focused"></span>Focused</span><span class="state"><span class="mark-active"></span>Active</span><span class="state"><span class="mark-idle"></span>Not shown</span></div>
-      <p class="sub small">Status always pairs a shape and a word with its colour, so nothing depends on colour alone. Every artboard has a Theme tweak for light and dark.</p>
+      <p class="sub small">Status always pairs a shape and a word with its colour, so nothing depends on colour alone. Every page has a light and a dark version.</p>
       <p class="sub small">Examples are synthetic: Workspaces 1–5 prefer HISENSE, 6–7 the built-in display. <span class="kc xs">⌥</span> <span class="kc xs">1</span> switches; <span class="kc xs">⌥</span> <span class="kc xs">⇧</span> <span class="kc xs">1</span> sends and follows.</p>
     </div>
     <div class="panel">
@@ -131,7 +133,7 @@ body{margin:0;background:#e9ebee}
       <div class="q"><span class="ann">A</span><span><b>Tab order.</b> Workspaces first, then Benches, Leader Cuts, Focus. Nimble still opens on the last page used.</span></div>
       <div class="q"><span class="ann">B</span><span><b>No window list.</b> Rows show state, not the windows inside (a live inventory is out of scope).</span></div>
       <div class="q"><span class="ann">C</span><span><b>Removal destination</b> defaults to the Workspace above it in the order. With no Workspaces shipped, the last one can be removed too.</span></div>
-      <div class="q"><span class="ann">D</span><span><b>Ends.</b> Direct previous and next stop at the ends by default; each binding can switch to Wrap. Leader Cuts keep wrapping.</span></div>
+      <div class="q"><span class="ann">D</span><span><b>Ends.</b> Direct previous and next stop at the ends by default; one setting switches both to Wrap. Leader Cuts keep wrapping.</span></div>
       <div class="q"><span class="ann">E</span><span><b>Turning on</b> lives on the Workspaces page strip and the menu bar, not in Settings.</span></div>
     </div>
   </div>

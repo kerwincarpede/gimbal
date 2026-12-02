@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Window spacing and gaps (dark)</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.cap{font:500 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin-bottom:8px;display:block}
+.surf{background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:var(--pop);position:relative}
+.crumb{font-size:12.5px;color:var(--ink-3);display:flex;gap:6px;align-items:center}
+.prev{position:relative;height:250px;border-radius:9px;background:var(--disp-bezel);padding:7px}
+.prev-in{position:relative;height:100%;border-radius:4px;background:var(--screen);overflow:hidden}
+.prev-bar{position:absolute;left:0;right:0;top:0;height:22px;background:#111214;color:#c6c9cf;font:500 10px/22px var(--mono);padding:0 8px}
+.prev .t{position:absolute;border-radius:5px;background:var(--bg);box-shadow:0 1px 3px var(--key-shade)}
+.gapm{position:absolute;font:600 10.5px/1 var(--mono);color:var(--redline);display:grid;place-items:center}
+.gapm.h{border-top:1.5px solid var(--redline)}
+.gapm.v{border-left:1.5px solid var(--redline)}
+.gapm span{background:var(--bg);padding:2px 4px;border-radius:4px;box-shadow:0 0 0 1px var(--redline)}
+.fader{display:grid;grid-template-columns:110px minmax(0,1fr) 74px;gap:14px;align-items:center}
+.fader label{font-size:12.5px;font-weight:600;color:var(--ink-2)}
+.track{position:relative;height:6px;border-radius:3px;background:var(--sunk);box-shadow:inset 0 1px 1px var(--key-shade)}
+.track i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:var(--ink)}
+.track b{position:absolute;top:-9px;width:16px;height:24px;margin-left:-8px;border-radius:4px;border:1px solid var(--line-2);background:linear-gradient(var(--ink),var(--ink)) center / 8px 2px no-repeat,var(--key-top);box-shadow:0 2px 0 var(--key-edge)}
+.num{display:flex;align-items:center;height:30px;border:1px solid var(--line-2);border-radius:7px;background:var(--surface);font:500 12.5px/1 var(--mono);padding:0 8px;justify-content:space-between}
+.num small{color:var(--ink-3);font-family:var(--ui);font-size:11px}
+.box{display:grid;grid-template-columns:80px 150px 80px;grid-template-rows:auto 70px auto;gap:8px;align-items:center;justify-items:center}
+.box .mid{grid-column:2;grid-row:2;width:100%;height:100%;border:1.5px dashed var(--line-2);border-radius:6px;display:grid;place-items:center;font-size:11.5px;color:var(--ink-3)}
+.linkbtn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:6px;border:1px solid var(--accent-edge);background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:600}
+.ov{width:100%;border-collapse:collapse;font-size:12.5px}
+.ov th,.ov td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+.ov th{font-size:11.5px;color:var(--ink-3);font-weight:600}
+.ov td.inh{color:var(--ink-3)}
+.ov td.set{font-weight:600;font-family:var(--mono)}
+.ov tr:last-child td{border-bottom:0}
+</style>
+<style>
+body{margin:0;background:#050607}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#101113;border-bottom:1px solid #26282d}
+.export-nav a{color:#8297ff}
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.dark.html">Design index</a><a href="spacing.html">View light</a></nav>
+<div class="nb" data-theme="dark" style="width: 1640px; min-height: 1200px">
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">18 · Workspaces page · Spacing</p>
+      <h1>Gaps between windows and around the edge</h1>
+      <p class="lede">The gaps AeroSpace users expect: between windows horizontally and vertically, around each edge of the screen, and different values for a display, such as room above for SketchyBar. A live preview shows the display you pick.</p>
+    </div>
+    <div class="issues"><span class="issue">#107</span><span class="issue">#102</span></div>
+  </div>
+
+  <div class="surf" style="padding: 20px 24px 24px; display: grid; gap: 16px">
+    <div class="row" style="justify-content: space-between; align-items: flex-end">
+      <div><p class="crumb">Workspaces <span class="ic ic-right sm"></span> Setup</p><h2 style="font-size: 24px; font-weight: 600; letter-spacing: -0.025em; font-stretch: 86%">Spacing</h2><p class="sub">In points. Changes apply within a second while Nimble manages windows.</p></div>
+      <div class="row" style="gap: 8px"><span class="label">Preview</span><button type="button" class="selectish" style="width: 200px"><span class="row" style="gap: 8px"><span class="ic ic-display sm"></span>HISENSE</span><span class="ic ic-down sm faint"></span></button></div>
+    </div>
+
+    <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: start">
+      <div style="display: grid; gap: 14px; position: relative">
+        <div class="prev" aria-label="Preview of HISENSE with current gaps" role="img">
+          <div class="prev-in">
+            <div class="prev-bar">SketchyBar · 1 2 3 4 5</div>
+            <div class="t" style="left: 12px; top: 60px; width: calc(50% - 16px); bottom: 12px"></div>
+            <div class="t" style="left: calc(50% + 4px); top: 60px; right: 12px; height: calc(50% - 40px)"></div>
+            <div class="t" style="left: calc(50% + 4px); bottom: 12px; right: 12px; height: calc(50% - 40px)"></div>
+            <div class="gapm v" style="left: 40%; top: 22px; height: 38px"><span>50 top</span></div>
+            <div class="gapm h" style="left: calc(50% - 4px); width: 8px; top: 45%"><span style="margin-top: 14px">8</span></div>
+            <div class="gapm v" style="left: 75%; top: calc(50% + 20px); height: 8px"><span style="margin-left: 34px">8</span></div>
+            <div class="gapm h" style="left: 0; width: 12px; top: 75%"><span style="margin-top: 14px">10</span></div>
+          </div>
+        </div>
+        <p class="faint small">HISENSE uses its own top gap so the bar never covers a window. Pink labels show the gaps in effect, after any display override.</p>
+        <span class="ann at" style="left: -10px; top: -8px">1</span>
+      </div>
+
+      <div style="display: grid; gap: 14px">
+        <section class="wi-sec" aria-label="Between windows" style="position: relative">
+          <div class="wi-sec-head"><h3>Between windows</h3><button type="button" class="linkbtn" aria-pressed="true"><span class="ic ic-check sm"></span>Same both ways</button></div>
+          <div class="fader"><label>Side by side</label><div class="track" aria-hidden="true"><i style="width: 20%"></i><b style="left: 20%"></b></div><span class="num">8 <small>pt</small></span></div>
+          <div class="fader"><label>Stacked</label><div class="track" aria-hidden="true"><i style="width: 20%"></i><b style="left: 20%"></b></div><span class="num">8 <small>pt</small></span></div>
+          <span class="ann at" style="right: -10px; top: 12px">2</span>
+        </section>
+
+        <section class="wi-sec" aria-label="Around the edge" style="position: relative">
+          <div class="wi-sec-head"><h3>Around the edge</h3><button type="button" class="linkbtn" aria-pressed="true"><span class="ic ic-check sm"></span>Same on every side</button></div>
+          <div class="box">
+            <span style="grid-column: 2; grid-row: 1"><span class="num" style="width: 80px">10 <small>top</small></span></span>
+            <span style="grid-column: 1; grid-row: 2"><span class="num" style="width: 80px">10 <small>left</small></span></span>
+            <div class="mid">Screen</div>
+            <span style="grid-column: 3; grid-row: 2"><span class="num" style="width: 80px">10 <small>right</small></span></span>
+            <span style="grid-column: 2; grid-row: 3"><span class="num" style="width: 80px">10 <small>bottom</small></span></span>
+          </div>
+          <span class="ann at" style="right: -10px; top: 12px">3</span>
+        </section>
+
+        <section class="wi-sec" aria-label="Accordion offset">
+          <div class="fader"><label>Accordion offset</label><div class="track" aria-hidden="true"><i style="width: 45%"></i><b style="left: 45%"></b></div><span class="num">30 <small>pt</small></span></div>
+        </section>
+      </div>
+    </div>
+
+    <section class="wi-sec" aria-label="Per display" style="position: relative">
+      <div class="wi-sec-head"><h3>Per display</h3><button type="button" class="btn sm"><span class="ic ic-plus sm"></span>Add a display</button></div>
+      <table class="ov">
+        <thead><tr><th>Display</th><th>Side by side</th><th>Stacked</th><th>Top</th><th>Bottom</th><th>Left</th><th>Right</th><th></th></tr></thead>
+        <tbody>
+          <tr><td><span class="row" style="gap: 6px"><span class="ic ic-display sm"></span><b>HISENSE</b></span></td><td class="inh">8</td><td class="inh">8</td><td class="set">50</td><td class="inh">10</td><td class="inh">10</td><td class="inh">10</td><td><button type="button" class="icon-btn" aria-label="Remove HISENSE override"><span class="ic ic-x sm"></span></button></td></tr>
+          <tr><td><span class="row" style="gap: 6px"><span class="ic ic-unplug sm"></span><b>SAMSUNG</b><span class="faint small">not connected · kept</span></span></td><td class="inh">8</td><td class="inh">8</td><td class="set">680</td><td class="set">120</td><td class="inh">10</td><td class="inh">10</td><td><button type="button" class="icon-btn" aria-label="Remove SAMSUNG override"><span class="ic ic-x sm"></span></button></td></tr>
+          <tr><td><span class="row" style="gap: 6px"><span class="ic ic-laptop sm"></span><b>Built-in</b></span></td><td class="set">4</td><td class="set">4</td><td class="inh">10</td><td class="inh">10</td><td class="inh">10</td><td class="inh">10</td><td><button type="button" class="icon-btn" aria-label="Remove built-in override"><span class="ic ic-x sm"></span></button></td></tr>
+        </tbody>
+      </table>
+      <p class="faint small">Bold values are this display’s own; grey ones follow the settings above. Gaps around the edge never take more than half the screen, so large values shrink on a small display.</p>
+      <span class="ann at" style="right: -10px; top: 12px">4</span>
+    </section>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>Live preview</b><p>Draws the chosen display with its effective gaps and a placeholder bar. Changing a value redraws it at once; the real windows follow within a second.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">2</span><b>Two inner gaps</b><p>Side by side and stacked, linked by default so one fader moves both. Today tiling.toml has one <code>inner</code>; splitting it is a small backend change, and a single number stays valid.</p><span class="st new">new setting</span></div>
+    <div class="note"><span class="ann">3</span><b>Four edges</b><p>One linked value or each side on its own, laid out where the edge is. Matches the existing <code>outer</code> number or table.</p><span class="st new">new UI · existing setting</span></div>
+    <div class="note"><span class="ann">4</span><b>Per-display overrides</b><p>Existing <code>[[displays]]</code> rules, by name or UUID. Only the values you set are bold and saved; the rest inherit. A display that isn’t connected keeps its row.</p><span class="st new">new UI · existing setting</span></div>
+    <div class="note" style="grid-template-columns: minmax(0, 1fr)"><b>From AeroSpace</b>
+      <table class="ov" style="font-size: 11.5px">
+        <tbody>
+          <tr><td><code>inner.horizontal</code></td><td>Side by side</td></tr>
+          <tr><td><code>inner.vertical</code></td><td>Stacked</td></tr>
+          <tr><td><code>outer.top</code> … <code>outer.right</code></td><td>Around the edge</td></tr>
+          <tr><td><code>[{ monitor.HISENSE = 50 }, 10]</code></td><td>Per display</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </aside>
+</div>
+</div>
+</body>
+</html>

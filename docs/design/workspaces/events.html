@@ -13,7 +13,7 @@ body{margin:0}
 .cmd{width:100%;min-height:54px;padding:8px 10px;border:1px solid var(--line-2);border-radius:7px;background:var(--sunk);font:12px/1.5 var(--mono);color:var(--ink);white-space:pre-wrap;word-break:break-all}
 .vars{display:flex;gap:6px;flex-wrap:wrap}
 .var{font:500 11px/1 var(--mono);height:22px;padding:0 7px;border-radius:5px;display:inline-flex;align-items:center;background:var(--fill);color:var(--ink-2);border:1px solid var(--line)}
-.act{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 10px;border-radius:9px;background:var(--bg);border:1px solid var(--line)}
+.act{display:grid;grid-template-columns:14px 28px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 10px;border-radius:9px;background:var(--bg);border:1px solid var(--line)}
 .act .navic{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;background:var(--surface);border:1px solid var(--line);color:var(--ink-2)}
 .act b{font-size:13px;font-weight:600;display:block}
 .act small{font-size:12px;color:var(--ink-3)}
@@ -35,7 +35,7 @@ body{margin:0;background:#e9ebee}
       <h1>Do something when Workspaces change</h1>
       <p class="lede">Events set up the two hooks Nimble already runs, without editing a file. Each Workspace can also run its own actions when you switch to it or leave it.</p>
     </div>
-    <div class="issues"><span class="issue">#107 hooks UI</span><span class="issue">follow-up · Workspace actions</span></div>
+    <div class="issues"><span class="issue">#107 hooks UI</span><span class="issue">#112 Workspace actions</span></div>
   </div>
 
   <div style="display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 22px; align-items: start">
@@ -71,8 +71,9 @@ body{margin:0;background:#e9ebee}
         <span class="cap">Workspace inspector · Mail · actions</span>
         <section class="wi-sec" style="background: var(--bg)" aria-label="Actions for Mail">
           <div class="wi-sec-head"><h3>When you switch to Mail</h3><span class="st new">new</span></div>
-          <div class="act"><span class="navic"><span class="ic ic-bench sm"></span></span><span><b>Switch to Bench Inbox zero</b><small>Opens anything missing; leaves open windows where they are</small></span><button type="button" class="icon-btn" aria-label="Remove action"><span class="ic ic-x sm"></span></button></div>
-          <div class="act"><span class="navic"><span class="ic ic-code sm"></span></span><span><b>Run a command</b><small><code>shortcuts run "Focus: Mail"</code></small></span><button type="button" class="icon-btn" aria-label="Remove action"><span class="ic ic-x sm"></span></button></div>
+          <div class="act"><span class="ic ic-grip sm faint" aria-hidden="true"></span><span class="navic"><span class="ic ic-bench sm"></span></span><span><b>Switch to Bench Inbox zero</b><small>Opens anything missing; leaves open windows where they are</small></span><button type="button" class="icon-btn" aria-label="Remove action"><span class="ic ic-x sm"></span></button></div>
+          <div class="act"><span class="ic ic-grip sm faint" aria-hidden="true"></span><span class="navic"><span class="ic ic-code sm"></span></span><span><b>Run a command</b><small><code>shortcuts run "Focus: Mail"</code></small></span><button type="button" class="icon-btn" aria-label="Remove action"><span class="ic ic-x sm"></span></button></div>
+          <div class="act" style="border-color: var(--bad)"><span class="ic ic-grip sm faint" aria-hidden="true"></span><span class="navic"><span class="ic ic-display sm"></span></span><span><b>Open Spotify</b><small style="color: var(--bad)"><span class="ic ic-warn sm"></span> Failed · Spotify isn’t installed</small></span><button type="button" class="icon-btn" aria-label="Remove action"><span class="ic ic-x sm"></span></button></div>
           <div style="position: relative"><button type="button" class="btn sm" aria-haspopup="menu" aria-expanded="true"><span class="ic ic-plus sm"></span>Add action</button>
             <div class="pop" role="menu" style="left: 0; top: 36px">
               <button type="button" role="menuitem"><span class="ic ic-code sm"></span>Run a command</button>
@@ -81,9 +82,9 @@ body{margin:0;background:#e9ebee}
               <button type="button" role="menuitem"><span class="ic ic-arrow sm"></span>Open a URL</button>
             </div>
           </div>
-          <div style="height: 136px"></div>
+          <div style="height: 120px"></div>
           <div class="wi-sec-head"><h3>When you leave Mail</h3></div>
-          <div class="act"><span class="navic"><span class="ic ic-code sm"></span></span><span><b>Run a command</b><small><code>shortcuts run "Focus: Off"</code></small></span><button type="button" class="icon-btn" aria-label="Remove action"><span class="ic ic-x sm"></span></button></div>
+          <div class="act"><span class="ic ic-grip sm faint" aria-hidden="true"></span><span class="navic"><span class="ic ic-code sm"></span></span><span><b>Run a command</b><small><code>shortcuts run "Focus: Off"</code></small></span><button type="button" class="icon-btn" aria-label="Remove action"><span class="ic ic-x sm"></span></button></div>
           <span class="ann at" style="right: -10px; top: 12px">3</span>
           <span class="ann at" style="right: -10px; top: 160px">4</span>
         </section>
@@ -99,10 +100,10 @@ body{margin:0;background:#e9ebee}
 
   <aside class="notes" aria-label="Notes">
     <h2>Notes</h2>
-    <div class="note"><span class="ann">1</span><b>Today’s hooks, in the app</b><p>One card per event: plain-language trigger, a command field, the variables it gets as chips you can click to insert, Run now and the last result. Saves to <code>[hooks]</code> in tiling.toml; the old key names keep working (#102).</p><span class="st new">new UI · existing hooks</span></div>
+    <div class="note"><span class="ann">1</span><b>Today’s hooks, in the app</b><p>One card per event: plain-language trigger, a command field, the variables it gets as chips you can click to insert, Run now and the last result. Saves to <code>[hooks]</code> in tiling.toml; the old key names keep working (#102). It saves when you press Enter or leave the field, never on each keystroke, and a save runs it once, as today.</p><span class="st new">new UI · existing hooks</span></div>
     <div class="note"><span class="ann">2</span><b>Failures are visible</b><p>Exit code and the first line of standard error, instead of only Nimble’s log. Run now is how you test a fix.</p><span class="st new">new</span></div>
-    <div class="note"><span class="ann">3</span><b>Per-Workspace actions</b><p>On enter and on leave, per Workspace: run a command, switch to a Bench, open an app or a URL. All are things you configured and chose to run, so they stay within the network rule; the rule gains a line saying so in the same PR.</p><span class="st new">new · follow-up issue</span></div>
-    <div class="note"><span class="ann">4</span><b>Order</b><p>Actions run top to bottom; drag to reorder, like Workspaces. A failing action is reported on its row and doesn’t stop the rest.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">3</span><b>Per-Workspace actions</b><p>On enter and on leave, per Workspace: run a command, switch to a Bench, open an app or a URL. All are things you configured and chose to run, so they stay within the network rule; the rule gains a line saying so in the same PR.</p><span class="st new">new · #112</span></div>
+    <div class="note"><span class="ann">4</span><b>Order</b><p>Actions run top to bottom; drag the handle, or use ⌥ ↑ and ⌥ ↓ on a focused action, like Workspaces. A failing action is reported on its row and doesn’t stop the rest.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">5</span><b>Guards</b><p>Debounce, no actions while paused, and no loops from Bench switches. These decide the backend contract, so the follow-up issue spells them out.</p><span class="st new">new</span></div>
     <div class="note"><b>Variable names</b><p><code>NIMBLE_FOCUSED_WORKSPACE</code> and <code>NIMBLE_PREVIOUS_WORKSPACE</code> are the #102 names; the <code>_DESK</code> spellings keep working.</p><span class="st changed">#102</span></div>
   </aside>

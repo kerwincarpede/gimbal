@@ -40,9 +40,9 @@ body{margin:0;background:#e9ebee}
 
   <div class="states">
     <p class="grp">Getting started</p>
-    <div class="srow"><div><b>Off</b><small>Default after install and after a manual start</small></div>
+    <div class="srow" style="position: relative"><div><b>Off</b><small>Default after install and after a manual start</small></div><span class="ann at" style="left: 206px; top: 12px">1</span>
       <div class="mgr"><div class="mgr-state"><span class="live off"></span><b>Window management is off</b><span class="why">Nothing moves until you turn it on.</span></div><div class="mgr-acts"><button type="button" class="btn ink sm"><span class="ic ic-power sm"></span>Turn on</button><button type="button" class="icon-btn" aria-label="More"><span class="ic ic-more"></span></button></div></div></div>
-    <div class="srow"><div><b>Needs permission</b><small>Accessibility not allowed</small></div>
+    <div class="srow" style="position: relative"><div><b>Needs permission</b><small>Accessibility not allowed</small></div><span class="ann at" style="right: 150px; top: -8px">2</span>
       <div class="mgr warn"><div class="mgr-state"><span class="ic ic-lock" style="color: var(--warn)"></span><b>Needs Accessibility access</b><span class="why">macOS must allow Nimble to move windows.</span></div><div class="mgr-acts"><button type="button" class="btn signal sm">Open System Settings</button><button type="button" class="btn ink sm" disabled>Turn on</button></div></div></div>
     <div class="srow"><div><b>Another tiler</b><small>AeroSpace or yabai running</small></div>
       <div class="mgr warn"><div class="mgr-state"><span class="ic ic-warn" style="color: var(--warn)"></span><b>AeroSpace is managing windows</b><span class="why">Nimble stays out of the way while it runs. Quit it to use Workspaces.</span></div><div class="mgr-acts"><button type="button" class="btn sm">Check again</button></div></div></div>
@@ -52,6 +52,8 @@ body{margin:0;background:#e9ebee}
     <p class="grp">Running</p>
     <div class="srow"><div><b>On · Focus only</b><small>The default switching mode</small></div>
       <div class="mgr"><div class="mgr-state"><span class="live"></span><b>Managing windows</b><span class="mode"><span class="ic ic-tiles sm"></span>Focus only</span><span class="why">2 displays · 14 windows tiled</span></div><div class="mgr-acts"><button type="button" class="btn sm"><span class="ic ic-pause sm"></span>Pause</button><button type="button" class="icon-btn" aria-label="More"><span class="ic ic-more"></span></button></div></div></div>
+    <div class="srow"><div><b>On · no Workspaces</b><small>Before you add any, or after removing the last</small></div>
+      <div class="mgr"><div class="mgr-state"><span class="live"></span><b>Managing windows</b><span class="mode">No Workspaces</span><span class="why">Each display tiles its windows as one group. Add Workspaces to switch between groups.</span></div><div class="mgr-acts"><button type="button" class="btn sm"><span class="ic ic-plus sm"></span>New Workspace</button><button type="button" class="btn sm"><span class="ic ic-pause sm"></span>Pause</button></div></div></div>
     <div class="srow"><div><b>On · Isolated</b><small>Parking works on every display</small></div>
       <div class="mgr"><div class="mgr-state"><span class="live"></span><b>Managing windows</b><span class="mode"><span class="ic ic-tiles sm"></span>Isolated</span><span class="why">5 windows parked on other Workspaces</span></div><div class="mgr-acts"><button type="button" class="btn sm"><span class="ic ic-pause sm"></span>Pause</button><button type="button" class="icon-btn" aria-label="More"><span class="ic ic-more"></span></button></div></div></div>
     <div class="srow"><div><b>Isolation fallback</b><small>Requested Isolated, using Focus only</small></div>
@@ -62,7 +64,7 @@ body{margin:0;background:#e9ebee}
       <div class="mgr"><div class="mgr-state"><span class="live pause"></span><b>Paused</b><span class="why">Parked windows are back. Windows stay where you put them.</span></div><div class="mgr-acts"><button type="button" class="btn ink sm"><span class="ic ic-play sm"></span>Resume</button><button type="button" class="icon-btn" aria-label="More"><span class="ic ic-more"></span></button></div></div></div>
 
     <p class="grp">Something needs you</p>
-    <div class="srow"><div><b>Recovery pending</b><small>Journalled windows not back yet</small></div>
+    <div class="srow" style="position: relative"><div><b>Recovery pending</b><small>Journalled windows not back yet</small></div><span class="ann at" style="right: -10px; top: -8px">3</span>
       <div class="mgr warn"><div class="mgr-state"><span class="spinw" style="border-color: var(--warn); border-right-color: transparent"></span><b>Waiting for 2 windows to come back</b><span class="why">Nimble won’t place windows until they do. It retries after a display or permission change.</span></div><div class="mgr-acts"><button type="button" class="btn sm">Bring all windows back</button></div></div></div>
     <div class="srow"><div><b>Recovery failed</b><small>recoveryError set</small></div>
       <div class="mgr bad"><div class="mgr-state"><span class="ic ic-warn" style="color: var(--bad)"></span><b>1 window couldn’t come back</b><span class="why">Slack “Team” on Chat. Its frame is still saved.</span></div><div class="mgr-acts"><button type="button" class="btn sm">Try again</button><button type="button" class="btn sm">Bring all windows back</button></div></div></div>
@@ -72,8 +74,10 @@ body{margin:0;background:#e9ebee}
       <div class="mgr warn"><div class="mgr-state"><span class="ic ic-code" style="color: var(--warn)"></span><b>tiling.toml has an error on line 14</b><span class="why">Using the last settings that worked.</span></div><div class="mgr-acts"><button type="button" class="btn sm">Edit as code</button></div></div></div>
 
     <p class="grp">Other platforms</p>
-    <div class="srow"><div><b>Windows, Linux</b><small>No live management</small></div>
-      <div class="mgr"><div class="mgr-state"><span class="ic ic-info" style="color: var(--info)"></span><b>Window management is available on macOS</b><span class="why">Workspaces, keys and rules set here are kept, and Benches can still target your Mac’s Workspaces.</span></div></div></div>
+    <div class="srow" style="position: relative"><div><b>Windows</b><small>No live management</small></div>
+      <div class="mgr"><div class="mgr-state"><span class="ic ic-info" style="color: var(--info)"></span><b>Window management is available on macOS</b><span class="why">Workspaces, keys, spacing and events set here are kept for your Mac. App rules still apply here: Bench placement skips excluded apps, matched by exe or AUMID.</span></div></div><span class="ann at" style="left: 190px; top: 10px">4</span></div>
+    <div class="srow"><div><b>Linux</b><small>X11 and Wayland</small></div>
+      <div class="mgr"><div class="mgr-state"><span class="ic ic-info" style="color: var(--info)"></span><b>Window management is available on macOS</b><span class="why">As on Windows, with X11 apps matched by desktop ID or WM class. On Wayland, Bench placement uses your desktop’s own commands, so exclusions can’t be enforced there.</span></div></div></div>
   </div>
 
   <aside class="notes" aria-label="Notes">
@@ -82,7 +86,7 @@ body{margin:0;background:#e9ebee}
       <table class="cmp">
         <thead><tr><th>Action</th><th>What it does</th></tr></thead>
         <tbody>
-          <tr><td>Pause</td><td>Brings parked windows back, stops placing. Keys still switch Workspaces.</td></tr>
+          <tr><td>Pause</td><td>Brings parked windows back and stops placing. Workspace and window keys are released until you resume; hooks keep running.</td></tr>
           <tr><td>Turn off</td><td>Brings parked windows back and lets go. Windows stay put.</td></tr>
           <tr><td>Restore positions</td><td>Puts each window back where it was before Nimble first tiled it, then turns off. Asks first.</td></tr>
           <tr><td>Bring all windows back</td><td>Works even when off: recovers parked and off-screen windows, then lets go.</td></tr>
@@ -91,7 +95,8 @@ body{margin:0;background:#e9ebee}
     </div>
     <div class="note"><span class="ann">1</span><b>Light shapes</b><p>Filled dot: on. Ring: off. Two bars: paused. Spinner: working. Lock or triangle icon: needs you. Each shape has words beside it.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">2</span><b>Safe next action</b><p>Every warn or bad state has exactly one primary action. Turn on stays disabled, never hidden, while permission is missing.</p><span class="st new">new</span></div>
-    <div class="note"><span class="ann">3</span><b>Announced</b><p>The strip is a polite live region: changes in state are read once, not on every count update.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">3</span><b>Announced</b><p>The strip is a polite live region: changes in state are read once, not on every count update. Reasons wrap instead of being cut off, because the words are the non-colour cue.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">4</span><b>On Windows and Linux</b><p>No Turn on, no strip actions. The page still edits Workspaces, keys (saved, registered only on a Mac), spacing, events and app rules; Displays lists this computer’s displays for per-computer overrides. App rules match each platform’s own app identity (#105).</p><span class="st new">new</span></div>
   </aside>
 </div>
 </div>
