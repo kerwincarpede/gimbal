@@ -50,7 +50,12 @@ fn run(spec: &CommandSpec) {
     };
     let problem = match run_command(spec, Platform::current()) {
         Ok(RunOutcome::Exited { code: Some(0), .. } | RunOutcome::HandedOff) => return,
-        Ok(RunOutcome::Exited { code, stderr, .. }) => format!("exited with {code:?}: {stderr}"),
+        Ok(RunOutcome::Exited {
+            code: Some(code),
+            stderr,
+            ..
+        }) => format!("exited with code {code}: {stderr}"),
+        Ok(RunOutcome::Exited { stderr, .. }) => format!("was stopped by a signal: {stderr}"),
         Ok(RunOutcome::TimedOut) => "was stopped after 60 seconds.".into(),
         Err(error) => format!("did not start: {error}"),
     };
@@ -85,17 +90,9 @@ impl Lane {
         drop(slot);
         let lane = self.clone();
         let runner = runner.clone();
+        // Only this worker, with the lock held and nothing queued, frees the
+        // lane, so two runs of one hook never overlap.
         std::thread::spawn(move || {
-            // Frees the lane however the worker ends, even if a run panics,
-            // so later changes still start a run.
-            struct Idle(Lane);
-            impl Drop for Idle {
-                fn drop(&mut self) {
-                    let mut slot = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
-                    slot.busy = false;
-                }
-            }
-            let _idle = Idle(lane.clone());
             loop {
                 let spec = {
                     let mut slot = lane.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -107,9 +104,32 @@ impl Lane {
                         }
                     }
                 };
-                runner(&spec);
+                // A run that panics must not strand the lane or a queued run.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runner(&spec)));
             }
         });
+    }
+}
+
+/// What the manager reports to the hooks on each loop turn.
+pub(super) enum Sample {
+    /// Window management is off: unsupported, disabled or quitting.
+    Off,
+    /// Another owner holds placement for now, such as a bench launch, a
+    /// conflicting window manager or missing permission. The hooks keep
+    /// what they know and catch up when management resumes.
+    Yielded,
+    /// Nimble manages windows, with this focus.
+    Focused(Focus),
+}
+
+#[cfg(test)]
+impl Sample {
+    pub fn focused(self) -> Option<Focus> {
+        match self {
+            Self::Focused(focus) => Some(focus),
+            _ => None,
+        }
     }
 }
 
@@ -143,12 +163,22 @@ impl Hooks {
         }
     }
 
+    /// Passes a manager sample on: a yield changes nothing, so a bench
+    /// launch neither reruns the hooks nor forgets the previous desk.
+    pub fn sample(&mut self, sample: Sample, config: &HookConfig) {
+        match sample {
+            Sample::Off => self.observe(None, config),
+            Sample::Yielded => {}
+            Sample::Focused(focus) => self.observe(Some(focus), config),
+        }
+    }
+
     /// Compares `focus` with the last one seen and runs each hook whose
     /// value changed. The first focus after management starts runs both, so
     /// a status bar shows the state it starts in, and a hook added or
     /// changed runs for the current focus. `None` means Nimble is not
     /// managing windows, and forgets the focus and the previous desk.
-    pub fn observe(&mut self, focus: Option<Focus>, config: &HookConfig) {
+    fn observe(&mut self, focus: Option<Focus>, config: &HookConfig) {
         let Some(focus) = focus else {
             self.last = None;
             self.previous_desk.clear();
@@ -333,25 +363,83 @@ mod tests {
         idle(&rx);
     }
 
+    fn desk_only() -> HookConfig {
+        HookConfig {
+            desk_changed: Some("desk".into()),
+            focus_changed: None,
+        }
+    }
+
     #[test]
-    fn a_run_that_panics_frees_its_hook() {
-        let (tx, rx) = mpsc::channel();
-        let tx = Mutex::new(tx);
+    fn a_run_queued_behind_a_panicking_run_still_runs() {
+        let (started, starts) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let started = Mutex::new(started);
+        let released = Mutex::new(released);
         let mut hooks = Hooks::with_runner(Arc::new(move |spec: &CommandSpec| {
-            tx.lock().unwrap().send(spec.clone()).unwrap();
+            started.lock().unwrap().send(spec.clone()).unwrap();
             if env(spec, "NIMBLE_FOCUSED_DESK") == "1" {
+                released.lock().unwrap().recv().unwrap();
                 panic!("a closed standard error");
             }
         }));
-        let desk_only = HookConfig {
-            desk_changed: Some("desk".into()),
-            focus_changed: None,
-        };
-        hooks.observe(focus("1", 1, "A"), &desk_only);
-        assert_eq!(env(&next(&rx), "NIMBLE_FOCUSED_DESK"), "1");
-        std::thread::sleep(Duration::from_millis(100));
-        hooks.observe(focus("2", 1, "A"), &desk_only);
-        assert_eq!(env(&next(&rx), "NIMBLE_FOCUSED_DESK"), "2");
+        hooks.observe(focus("1", 1, "A"), &desk_only());
+        assert_eq!(env(&next(&starts), "NIMBLE_FOCUSED_DESK"), "1");
+        hooks.observe(focus("2", 1, "A"), &desk_only());
+        release.send(()).unwrap();
+        assert_eq!(env(&next(&starts), "NIMBLE_FOCUSED_DESK"), "2");
+        // And the lane is free for the next change.
+        hooks.observe(focus("3", 1, "A"), &desk_only());
+        assert_eq!(env(&next(&starts), "NIMBLE_FOCUSED_DESK"), "3");
+    }
+
+    #[test]
+    fn rapid_changes_never_run_one_hook_twice_at_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let running = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let runs = Arc::new(AtomicUsize::new(0));
+        let (r, m, n) = (running.clone(), most.clone(), runs.clone());
+        let mut hooks = Hooks::with_runner(Arc::new(move |_: &CommandSpec| {
+            let now = r.fetch_add(1, Ordering::SeqCst) + 1;
+            m.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_micros(200));
+            r.fetch_sub(1, Ordering::SeqCst);
+            n.fetch_add(1, Ordering::SeqCst);
+        }));
+        for i in 0..2000 {
+            hooks.observe(focus(&i.to_string(), 1, "A"), &desk_only());
+            if i % 7 == 0 {
+                std::thread::sleep(Duration::from_micros(150));
+            }
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while running.load(Ordering::SeqCst) > 0 || hooks.desk.0.lock().unwrap().busy {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(most.load(Ordering::SeqCst), 1);
+        assert!(runs.load(Ordering::SeqCst) > 1);
+    }
+
+    #[test]
+    fn a_yield_keeps_the_previous_desk_and_reruns_nothing() {
+        let (mut hooks, rx) = recorded();
+        hooks.sample(Sample::Focused(focus("1", 10, "A").unwrap()), &desk_only());
+        next(&rx);
+        hooks.sample(Sample::Focused(focus("2", 10, "A").unwrap()), &desk_only());
+        next(&rx);
+        // A bench launch yields placement, then management resumes.
+        hooks.sample(Sample::Yielded, &desk_only());
+        hooks.sample(Sample::Focused(focus("2", 10, "A").unwrap()), &desk_only());
+        idle(&rx);
+        // A bench that changed desk reports the real previous desk.
+        hooks.sample(Sample::Yielded, &desk_only());
+        hooks.sample(Sample::Focused(focus("3", 10, "A").unwrap()), &desk_only());
+        assert_eq!(env(&next(&rx), "NIMBLE_PREVIOUS_DESK"), "2");
+        hooks.sample(Sample::Off, &desk_only());
+        hooks.sample(Sample::Focused(focus("3", 10, "A").unwrap()), &desk_only());
+        assert_eq!(env(&next(&rx), "NIMBLE_PREVIOUS_DESK"), "");
     }
 
     #[test]

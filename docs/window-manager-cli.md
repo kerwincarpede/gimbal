@@ -244,7 +244,7 @@ Each hook runs with these environment variables:
 | `NIMBLE_FOCUSED_APP` | The focused app's name, or empty when Nimble does not know it. |
 | `NIMBLE_FOCUSED_BUNDLE_ID` | The focused app's bundle ID, or empty. |
 
-Hooks run only while Nimble manages windows, paused or not. When management starts, both hooks run once, so a status bar shows where you start. Adding or changing a hook runs it once for the current desk and focus. A desk command runs `deskChanged` straight away; other changes are noticed within a second. Hooks run like command keys: with `sh -c`, off the window manager, stopped with every process they started after 60 seconds, with any failure on Nimble's standard error. A hook runs once at a time. Changes while it runs lead to one more run, with the latest values. Leave a hook out or empty to turn it off. Nimble makes no network request for a hook; only your command can.
+Hooks run only while Nimble manages windows, paused or not. While a bench launch, another window manager or missing permission holds placement, hooks wait, then run once for anything that changed. When management starts, both hooks run once, so a status bar shows where you start. Adding or changing a hook runs it once for the current desk and focus. A desk command runs `deskChanged` straight away; other changes are noticed within a second. Hooks run like command keys: with `sh -c`, off the window manager, stopped with every process they started after 60 seconds, with any failure on Nimble's standard error. A hook runs once at a time. Changes while it runs lead to one more run, with the latest values. Leave a hook out or empty to turn it off. Nimble makes no network request for a hook; only your command can.
 
 ## Moving from AeroSpace
 

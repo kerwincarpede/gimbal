@@ -578,8 +578,9 @@ impl Manager {
         }
         state.revision += 1;
         self.changed.notify_all();
-        // Run the hooks for the new desk now, not at the next tick.
-        if let Some(tx) = self.events.get() {
+        // Run the hooks for the new desk now, not at the next tick. A bench
+        // sends many windows without changing focus, so the tick is enough.
+        if !bench && let Some(tx) = self.events.get() {
             let _ = tx.send(Event::Wake);
         }
         Ok(())
@@ -587,10 +588,12 @@ impl Manager {
 
     /// The focus the hooks report, while this process manages windows.
     /// Reads only the last sample, so it never waits on an app.
-    fn hook_focus(&self) -> Option<hooks::Focus> {
+    fn hook_focus(&self) -> hooks::Sample {
         let state = self.state.lock().unwrap();
-        if state.ownership() != "manager" {
-            return None;
+        match state.ownership() {
+            "manager" => {}
+            "unsupported" | "disabled" => return hooks::Sample::Off,
+            _ => return hooks::Sample::Yielded,
         }
         let (desk, window) = state.desks.focus();
         let tiler = self.tiler.lock().unwrap();
@@ -606,7 +609,7 @@ impl Manager {
                     .iter()
                     .find(|w| bundle_id.is_some() && w.bundle_id == bundle_id)
             });
-        Some(hooks::Focus {
+        hooks::Sample::Focused(hooks::Focus {
             desk: desk.to_owned(),
             window,
             app: app.map(|w| w.app_name.clone()).unwrap_or_default(),
@@ -1003,7 +1006,7 @@ fn run_loop(
             manager.tile(&mut config, &settings);
             tick = Instant::now() + Duration::from_secs(1);
         }
-        hooks.observe(manager.hook_focus(), &config.hooks);
+        hooks.sample(manager.hook_focus(), &config.hooks);
         let active = manager.state.lock().unwrap().tiling();
         if let Err(e) = keys.sync(app, &tx, &config.shortcuts, active) {
             // A failed one-shot registration must release all temporary keys.
@@ -1797,7 +1800,10 @@ mod tests {
         manager.tile(&mut config, settings);
         assert_eq!(config.hooks.desk_changed.as_deref(), Some("bar"));
         assert!(applied.lock().unwrap().is_empty());
-        assert_eq!(manager.hook_focus().unwrap().desk, "1");
+        assert_eq!(manager.hook_focus().focused().unwrap().desk, "1");
+        manager.recipe(true);
+        assert!(matches!(manager.hook_focus(), hooks::Sample::Yielded));
+        manager.recipe(false);
     }
 
     #[test]
@@ -2014,7 +2020,7 @@ mod tests {
         }));
         let (tx, events) = std::sync::mpsc::channel();
         manager.events.set(tx).ok().unwrap();
-        assert!(manager.hook_focus().is_none());
+        assert!(matches!(manager.hook_focus(), hooks::Sample::Off));
         manager.update(|state| {
             state.requested = true;
             true
@@ -2042,13 +2048,13 @@ mod tests {
             assert_eq!(state["desks"][6]["appKitScreenIndex"], 1);
         }
         assert_eq!(manager.state.lock().unwrap().recipe_starts, 0);
-        let focus = manager.hook_focus().unwrap();
+        let focus = manager.hook_focus().focused().unwrap();
         assert_eq!(focus.desk, "2");
         assert_eq!(focus.window, Some(2));
         assert_eq!(focus.app, "Editor");
         assert_eq!(focus.bundle_id, "test.editor");
         assert!(manager.desk_command("desk-switch", Some("Absent")).is_err());
-        assert_eq!(manager.hook_focus().unwrap().desk, "2");
+        assert_eq!(manager.hook_focus().focused().unwrap().desk, "2");
     }
 
     #[test]
