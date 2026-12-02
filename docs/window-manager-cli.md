@@ -170,7 +170,7 @@ Excluded apps are never added to Workspace membership, tiling trees, focus/raise
 
 If a window can't come back (for example, it is minimised or protected, the displays are changing, or Accessibility permission is missing), Nimble keeps its journal entry and `nimble status` reports `recoveryPending`, with the window in `pendingExclusionReleases` as `blocked` and the reason. Until it comes back, Nimble stops tiling and refuses Workspace commands, so nothing is placed on a guess. It tries again when the exclude rules or displays change, every 30 seconds, or when App rules asks it to (**Try again**). **Bring all windows back** returns every parked window and releases ownership. Mandatory journal recovery (`nimble bring-all-back`, crash replay and recovery on quit) is never suppressed by `[[exclude]]`.
 
-If `tiling.toml` can't be read, Nimble keeps using its last good copy, rules included, and `tilingError` says so. With no good copy since Nimble started, it places no windows and refuses Workspace commands until you fix the file. A Bench run that can read neither file nor copy treats no app as excluded.
+If `tiling.toml` can't be read, Nimble keeps the rules it last read from the file, and `tilingError` names the mistake. If it hasn't read the file since it started, it uses the file's last good copy, rules included, and `tilingError` says so. With neither, it places no windows and refuses Workspace commands until you fix the file. A Bench run that can read neither file nor copy treats no app as excluded.
 
 `inner = 8` gives both axes an 8-point gap. Ordinary settings saves keep the existing numeric or table form unless you change it.
 
