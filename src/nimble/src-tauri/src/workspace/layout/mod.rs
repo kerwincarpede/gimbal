@@ -139,8 +139,15 @@ pub(super) struct OpenWindow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub(super) enum CapturedAssignment {
-    Managed { desk: String, order: usize },
-    Skipped { reason: String },
+    // Only the macOS manager reads live membership.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Managed {
+        desk: String,
+        order: usize,
+    },
+    Skipped {
+        reason: String,
+    },
 }
 
 impl CapturedAssignment {
