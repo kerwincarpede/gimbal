@@ -816,6 +816,33 @@ impl Tiler {
         }
     }
 
+    /// A per-monitor bench fallback was a programmatic move, not a manual
+    /// drop onto another desk. Accept its live frame until the tree next
+    /// reflows; subsequent manual moves still use normal drop detection.
+    #[cfg(all(unix, any(target_os = "macos", test)))]
+    pub(crate) fn acknowledge_placement(&mut self, id: WindowId) {
+        if let Some(window) = self.observed.iter().find(|w| w.id == id) {
+            self.engine.originals.entry(id).or_insert(window.frame);
+            self.engine.placed.insert(id);
+        }
+        if let Some(tracked) = self.engine.windows.get_mut(&id) {
+            match self.desktop.live_frame(id) {
+                Ok(frame) => {
+                    tracked.last = frame;
+                    tracked.target = Some(frame);
+                    tracked.settled = true;
+                    tracked.retries = 0;
+                }
+                Err(_) => {
+                    // A busy/closing window must not turn into a manual drop
+                    // either; normal reflow can retry when it answers.
+                    tracked.target = None;
+                    tracked.settled = false;
+                }
+            }
+        }
+    }
+
     /// Undo a partial explicit transfer from the same observation. Session
     /// recovery frames stay intact even if the application refuses the undo.
     #[cfg(unix)]

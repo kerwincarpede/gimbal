@@ -278,6 +278,37 @@ impl Manager {
         Ok(())
     }
 
+    /// Serialises a fallback with tiling and observes membership before the
+    /// move, so a saved monitor does not implicitly become a desk-send.
+    #[cfg(any(target_os = "macos", test))]
+    fn bench_fallback(
+        &self,
+        identify: impl FnOnce(&mut crate::tiling::Tiler) -> Result<crate::tiling::WindowId, String>,
+        place: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap();
+        let screens = crate::tiling::screens(&state.observation.displays);
+        let mut tiler = self.tiler.lock().unwrap();
+        for (id, desk) in tiler.take_reassigned() {
+            state.desks.assign(id, &desk);
+        }
+        let id = identify(&mut tiler).ok();
+        if !screens.is_empty()
+            && let Ok(focused) = tiler.sample()
+        {
+            state.desks.prune(tiler.known_ids());
+            state.desks.observe(&tiler.observed, focused, &screens);
+        }
+        let result = place();
+        if let Some(id) = id {
+            // Even a partially refused placement may have moved the window.
+            tiler.acknowledge_placement(id);
+        }
+        state.revision += 1;
+        self.changed.notify_all();
+        result
+    }
+
     /// Returns windows to their saved frames. `sweep` also gathers windows
     /// stranded off every display; without it, as on quit, a session that
     /// never placed a window has nothing to do and needs no permission.
@@ -631,6 +662,20 @@ pub(crate) fn send_bench_window(
     manager.desk_action("desk-send", Some(desk), true, |tiler| {
         tiler.identify(pid, element).map(Some)
     })
+}
+
+/// Records a per-monitor fallback without confusing it with a manual drop.
+#[cfg(target_os = "macos")]
+pub(crate) fn place_bench_fallback(
+    pid: i32,
+    element: core_foundation::base::CFType,
+    place: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if let Some(manager) = MANAGER.get() {
+        manager.bench_fallback(|tiler| tiler.identify(pid, element), place)
+    } else {
+        place()
+    }
 }
 
 /// Selects a bench's landing desk and its most recently focused live window.
@@ -1103,6 +1148,15 @@ mod tests {
             fn windows(&mut self) -> Result<Vec<Observed>, String> {
                 Ok(self.windows.lock().unwrap().clone())
             }
+            fn live_frame(&self, id: WindowId) -> Result<Rect, String> {
+                self.windows
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|w| w.id == id)
+                    .map(|w| w.frame)
+                    .ok_or("Window closed.".into())
+            }
             fn focused(&self) -> Result<WindowId, String> {
                 Ok(*self.focused.lock().unwrap())
             }
@@ -1230,6 +1284,65 @@ mod tests {
             Err("Unknown desk.".into())
         );
         assert_eq!(frame(3), before);
+        // The unknown target falls back onto the saved monitor, without
+        // turning a programmatic move into a manual drop on desk 6.
+        let fallback = Rect {
+            x: 1100,
+            y: 30,
+            width: 200,
+            height: 300,
+        };
+        manager
+            .bench_fallback(
+                |_| Ok(3),
+                || {
+                    windows
+                        .lock()
+                        .unwrap()
+                        .iter_mut()
+                        .find(|w| w.id == 3)
+                        .unwrap()
+                        .frame = fallback;
+                    Ok(())
+                },
+            )
+            .unwrap();
+        for _ in 0..4 {
+            manager.tile(&mut Default::default(), no_gaps);
+        }
+        assert_eq!(frame(3), fallback);
+        assert_eq!(
+            manager
+                .state
+                .lock()
+                .unwrap()
+                .desks
+                .view(&crate::tiling::screens(&two_displays()))
+                .members[&3],
+            "2"
+        );
+        // Later manual changes are still recognised normally.
+        windows
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|w| w.id == 3)
+            .unwrap()
+            .frame
+            .x += 30;
+        for _ in 0..3 {
+            manager.tile(&mut Default::default(), no_gaps);
+        }
+        assert_eq!(
+            manager
+                .state
+                .lock()
+                .unwrap()
+                .desks
+                .view(&crate::tiling::screens(&two_displays()))
+                .members[&3],
+            "6"
+        );
         assert_eq!(manager.state.lock().unwrap().recipe_starts, 0);
     }
 
