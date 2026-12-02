@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Workspace keys</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.surf{background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:var(--pop);position:relative}
+.crumb{font-size:12.5px;color:var(--ink-3);display:flex;gap:6px;align-items:center}
+.resolve{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 10px;border-radius:8px;background:var(--bad-soft);font-size:12.5px;margin-top:6px}
+.resolve .ic{color:var(--bad)}
+.track{display:flex;align-items:center;gap:6px}
+.track .plate{width:26px;height:26px;font-size:11.5px}
+.track .plate.on{outline:2px solid var(--accent);outline-offset:2px}
+.track .ar{color:var(--ink-3)}
+.wallmark{width:3px;height:30px;border-radius:2px;background:var(--ink)}
+</style>
+<style>
+body{margin:0;background:#e9ebee}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#ffffff;border-bottom:1px solid #e3e5e9}
+.export-nav a{color:#4b62e3}
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.html">Design index</a><a href="keys.dark.html">View dark</a></nav>
+<div class="nb" data-theme="light" style="width: 1640px; min-height: 1060px">
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">07 · Workspaces page · Keys</p>
+      <h1>Record a chord, settle a clash, choose what the ends do</h1>
+      <p class="lede">Each Workspace gets a switch key and a send-and-follow key. Clashes are resolved where they happen, and previous and next say whether they stop or wrap.</p>
+    </div>
+    <div class="issues"><span class="issue">#107</span><span class="issue">#103</span></div>
+  </div>
+
+  <div class="surf" style="padding: 22px 28px 26px; display: grid; gap: 16px">
+    <div class="row" style="justify-content: space-between; align-items: flex-end">
+      <div><p class="crumb">Workspaces <span class="ic ic-right sm"></span> Setup</p><h2 style="font-size: 24px; font-weight: 600; letter-spacing: -0.025em; font-stretch: 86%">Keys</h2><p class="sub">These work anywhere while Nimble manages windows.</p></div>
+      <div class="row" style="gap: 6px; position: relative"><button type="button" class="btn sm">Use ⌥ 1–7 and ⌥ ⇧ 1–7</button><button type="button" class="btn sm ghost">Clear all</button><span class="ann at" style="right: -12px; top: -10px">1</span></div>
+    </div>
+
+    <section class="wi-sec" aria-label="Workspace keys" style="padding: 8px 12px 10px">
+      <table class="tbl">
+        <thead><tr><th style="width: 30%">Workspace</th><th>Switch to it</th><th>Send window and follow</th></tr></thead>
+        <tbody>
+          <tr><td><span class="row" style="gap: 8px"><span class="plate xs c1">1</span>Code</span></td><td><button type="button" class="chord-btn" aria-label="Switch to Code: Option 1. Press to change."><kbd class="kc sm">⌥</kbd><kbd class="kc sm">1</kbd></button></td><td><button type="button" class="chord-btn"><kbd class="kc sm">⌥</kbd><kbd class="kc sm">⇧</kbd><kbd class="kc sm">1</kbd></button></td></tr>
+          <tr><td><span class="row" style="gap: 8px"><span class="plate xs c2">2</span>Web</span></td><td><button type="button" class="chord-btn"><kbd class="kc sm">⌥</kbd><kbd class="kc sm">2</kbd></button></td><td><button type="button" class="chord-btn"><kbd class="kc sm">⌥</kbd><kbd class="kc sm">⇧</kbd><kbd class="kc sm">2</kbd></button></td></tr>
+          <tr class="hl"><td><span class="row" style="gap: 8px"><span class="plate xs c3">3</span>Chat</span></td><td style="position: relative"><button type="button" class="chord-btn rec" aria-label="Recording switch key for Chat"><kbd class="kc sm listening">⌥</kbd><kbd class="kc sm empty">…</kbd></button><span class="small faint" style="margin-left: 8px">Press keys · Esc cancels · ⌫ clears</span><span class="ann at" style="left: -14px; top: 8px">2</span></td><td><button type="button" class="chord-btn"><kbd class="kc sm">⌥</kbd><kbd class="kc sm">⇧</kbd><kbd class="kc sm">3</kbd></button></td></tr>
+          <tr class="err"><td style="vertical-align: top; padding-top: 10px"><span class="row" style="gap: 8px"><span class="plate xs c6">4</span>Design</span></td><td colspan="2" style="position: relative">
+            <button type="button" class="chord-btn err" aria-invalid="true" aria-describedby="k4"><kbd class="kc sm bad">⌥</kbd><kbd class="kc sm bad">J</kbd></button>
+            <div class="resolve" id="k4" role="alert"><span class="ic ic-warn"></span><span><b>⌥ J already focuses the window to the left.</b></span><button type="button" class="btn sm">Use it here instead</button><button type="button" class="btn sm ghost">Keep ⌥ 4</button></div>
+            <span class="ann at" style="left: -14px; top: 10px">3</span>
+          </td></tr>
+          <tr><td><span class="row" style="gap: 8px"><span class="plate c4 xs">5</span>Docs</span></td><td><button type="button" class="chord-btn"><kbd class="kc sm">⌥</kbd><kbd class="kc sm">5</kbd></button></td><td><button type="button" class="chord-btn"><kbd class="kc sm">⌥</kbd><kbd class="kc sm">⇧</kbd><kbd class="kc sm">5</kbd></button></td></tr>
+          <tr><td><span class="row" style="gap: 8px"><span class="plate c5 xs">6</span>Mail</span></td><td><button type="button" class="chord-btn"><kbd class="kc sm">⌥</kbd><kbd class="kc sm">6</kbd></button></td><td style="position: relative"><button type="button" class="chord-btn"><kbd class="kc sm bad">⌘</kbd><kbd class="kc sm bad">Tab</kbd></button><span class="msg bad" style="display: inline-flex; margin-left: 8px"><span class="ic ic-lock sm"></span>macOS keeps ⌘ Tab. Pick another.</span><span class="ann at" style="right: 4px; top: 8px">4</span></td></tr>
+          <tr><td><span class="row" style="gap: 8px"><span class="plate c3 xs">7</span>Notes</span></td><td><button type="button" class="chord-btn"><kbd class="kc sm">⌥</kbd><kbd class="kc sm">7</kbd></button><span class="msg warn" style="display: inline-flex; margin-left: 8px"><span class="ic ic-warn sm"></span>Another app holds this key</span></td><td><button type="button" class="chord-btn" aria-label="No key. Press to record."><kbd class="kc sm empty">Add key</kbd></button></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="wi-sec" aria-label="Step through Workspaces" style="position: relative">
+      <div class="wi-sec-head"><h3>Step through Workspaces</h3><span class="sub">In list order, on the focused display</span></div>
+      <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start">
+        <div class="kv" style="grid-template-columns: 110px minmax(0, 1fr)">
+          <span>Previous</span><span><button type="button" class="chord-btn"><kbd class="kc sm">⌥</kbd><kbd class="kc sm">,</kbd></button></span>
+          <span>Next</span><span><button type="button" class="chord-btn"><kbd class="kc sm">⌥</kbd><kbd class="kc sm">.</kbd></button></span>
+          <span>Back</span><span class="row" style="gap: 8px"><button type="button" class="chord-btn"><kbd class="kc sm">⌥</kbd><kbd class="kc sm">Tab</kbd></button><span class="faint small">Last Workspace you were on</span></span>
+          <span>At the ends</span><span><div class="seg sm" role="radiogroup" aria-label="At the ends"><button type="button" role="radio" aria-checked="true"><span class="ic ic-wall sm"></span>Stop</button><button type="button" role="radio" aria-checked="false"><span class="ic ic-wrap sm"></span>Wrap around</button></div></span>
+        </div>
+        <div style="display: grid; gap: 12px">
+          <div><p class="label" style="margin-bottom: 6px">Stop · ⌥ . on Workspace 7 does nothing</p><div class="track"><span class="plate c1">1</span><span class="ar">›</span><span class="plate c2">2</span><span class="ar">›</span><span class="faint small">…</span><span class="ar">›</span><span class="plate c5">6</span><span class="ar">›</span><span class="plate c3 on">7</span><span class="wallmark" aria-hidden="true"></span></div></div>
+          <div><p class="label" style="margin-bottom: 6px">Wrap around · used by the Nimble Leader Cuts menu</p><div class="track"><span class="plate c3">7</span><span class="ar"><span class="ic ic-wrap sm"></span></span><span class="plate c1 on">1</span><span class="ar">›</span><span class="plate c2">2</span><span class="ar">›</span><span class="faint small">…</span></div></div>
+          <p class="faint small">Leader Cuts keep their own setting: Window › Next still wraps.</p>
+        </div>
+      </div>
+      <span class="ann at" style="right: -10px; top: 12px">5</span>
+    </section>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>Quick setup</b><p>Fills empty cells in list order and lists every clash before saving; it never replaces an existing binding silently.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">2</span><b>Recording</b><p>Reuses the Leader Cuts recorder: the cell pulses, the first held modifier shows, Esc cancels, ⌫ clears. Focus stays on the cell after recording.</p><span class="st existing">existing recorder</span></div>
+    <div class="note"><span class="ann">3</span><b>Clash with another Nimble key</b><p>Names what the key does today. Use it here moves it (the other action becomes unbound and is listed); Keep restores the old chord. Unrelated bindings are never taken.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">4</span><b>Reserved and taken</b><p>System-reserved chords are refused with a lock icon. A chord another app holds saves, but shows a warning with the OS registration error.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">5</span><b>Stop or wrap</b><p>Direct previous and next stop at the ends by default (workspace-next --no-wrap). The diagram changes with the choice. Back alternates between the last two.</p><span class="st new">new #103</span></div>
+    <div class="note"><b>Not here yet</b><p>Focus, move, resize and service keys stay in Edit as code. Preserved untouched when this page saves.</p><span class="st existing">existing</span></div>
+  </aside>
+</div>
+</div>
+</body>
+</html>

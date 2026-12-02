@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Workspaces, first run</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#4b62e3}a:hover{color:#3f55d2}
+.todo{list-style:none;margin:0;padding:0;display:grid;gap:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg)}
+.todo li{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 14px}
+.todo li+li{border-top:1px solid var(--line)}
+.todo .n{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:600 11px/1 var(--mono);box-shadow:inset 0 0 0 1.5px var(--line-2);color:var(--ink-2)}
+.todo .n.done{background:var(--ok);color:var(--bg);box-shadow:none}
+.todo b{font-size:13.5px;font-weight:600;display:block}
+.todo small{font-size:12.5px;color:var(--ink-2)}
+</style>
+<style>
+body{margin:0;background:#e9ebee}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#ffffff;border-bottom:1px solid #e3e5e9}
+.export-nav a{color:#4b62e3}
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.html">Design index</a><a href="workspaces-off.dark.html">View dark</a></nav>
+<div class="nb" data-theme="light" style="width: 1640px; min-height: 1000px">
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">01 · Workspaces page · first run</p>
+      <h1>No Workspaces yet, nothing managed</h1>
+      <p class="lede">A fresh install starts with an empty list and management off. You add the Workspaces you need, on the displays you have, before a single window moves.</p>
+    </div>
+    <div class="issues"><span class="issue">#106</span><span class="issue">#107</span><span class="issue">#102</span></div>
+  </div>
+
+  <div class="win" style="height: 850px">
+    <div class="nb" data-theme="light" style="background: var(--chrome); width: 100%; font-family: var(--ui); color: var(--ink)">
+  <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span style="margin: 0 auto; padding-right: 50px">Nimble</span></div>
+  <header class="toolbar">
+    <div class="logo">
+      <svg viewBox="0 0 120 120" role="img" aria-label="Nimble">
+        <rect x="14" y="16" width="42" height="88" rx="11" fill="currentColor"></rect>
+        <rect x="64" y="64" width="42" height="40" rx="11" fill="currentColor" opacity="0.34"></rect>
+        <rect x="64" y="16" width="42" height="40" rx="11" fill="var(--accent)" transform="translate(6 -7) rotate(-13 85 36)"></rect>
+      </svg>
+      <span aria-hidden="true">nimble</span>
+    </div>
+    <nav class="seg" aria-label="Sections">
+      <button type="button" aria-current="page">Workspaces</button>
+      <button type="button" aria-current="false">Benches</button>
+      <button type="button">Leader Cuts</button>
+      <button type="button">Focus</button>
+    </nav>
+    <div class="tb-right">
+      <span class="tb-status"><span>Leaders</span><span class="live"></span><kbd class="kc xs">⇪</kbd></span>
+      <button type="button" class="gear" aria-label="Settings"><span class="ic ic-gear"></span></button>
+      <span class="tb-ver"><span class="mono">0.18.0</span><span class="chan">Edge</span></span>
+    </div>
+  </header>
+</div>
+    <div class="mgr" style="position: relative">
+      <div class="mgr-state"><span class="live off"></span><b>Window management is off</b><span class="why">Add a Workspace first. Nothing moves until you turn it on.</span></div>
+      <div class="mgr-acts"><button type="button" class="btn ink sm" disabled style="opacity: .45"><span class="ic ic-power sm"></span>Turn on</button><button type="button" class="icon-btn" aria-label="More management actions"><span class="ic ic-more"></span></button></div>
+      <span class="ann at" style="left: 6px; top: -10px">1</span>
+    </div>
+    <div class="split resizable">
+      <aside class="list-pane" aria-label="Workspaces" style="position: relative">
+        <div class="lp-head"><h1>Workspaces</h1><div class="row" style="gap: 4px"><button type="button" class="btn signal sm"><span class="ic ic-plus sm"></span>New</button><button type="button" class="icon-btn lc-fold" aria-expanded="true" aria-label="Hide workspaces" title="Hide workspaces"><span class="ic ic-chevback"></span></button></div></div>
+        <p class="lp-sub">No workspaces yet</p>
+        <ul class="wkl" aria-label="Workspace order">
+          <li><button type="button" class="wkr ghost"><span></span><span class="plate ghost"><span class="ic ic-plus sm"></span></span><span class="wkr-txt"><b>Add a Workspace</b><small>Name, colour and display</small></span></button></li>
+        </ul>
+        <span class="ann at" style="left: 2px; top: 92px">2</span>
+        <p class="lp-group">Setup</p>
+        <ul class="wkl" style="position: relative">
+          <li><button type="button" class="navr"><span class="navic"><span class="ic ic-display"></span></span><span><b>Displays</b><small>2 connected</small></span><span class="ic ic-right faint sm"></span></button></li>
+          <li><button type="button" class="navr"><span class="navic"><span class="ic ic-tiles"></span></span><span><b>Layout and switching</b><small>Tiles · Focus only</small></span><span class="ic ic-right faint sm"></span></button></li>
+          <li><button type="button" class="navr"><span class="navic"><span class="ic ic-key"></span></span><span><b>Keys</b><small>None set</small></span><span class="ic ic-right faint sm"></span></button></li>
+          <li><button type="button" class="navr"><span class="navic"><span class="ic ic-float"></span></span><span><b>App rules</b><small>OpenWhispr follows focus</small></span><span class="ic ic-right faint sm"></span></button></li>
+          <span class="ann at" style="left: -10px; top: 6px">3</span>
+        </ul>
+      </aside>
+      <div role="separator" aria-label="Resize workspaces" aria-orientation="vertical" tabindex="0" class="lc-resizer" title="Drag to resize · double-click to reset"></div>
+      <section class="insp-pane" aria-label="Get started" style="position: relative">
+        <div class="wi">
+          <div>
+            <p class="eyebrow">Get started</p>
+            <h2 style="font-size: 24px; font-weight: 600; letter-spacing: -0.025em; font-stretch: 86%">Set up your Workspaces</h2>
+            <p class="sub" style="margin-top: 4px">A Workspace is a group of windows with its own layout, shown on one display at a time. Nimble ships none, so add as many as you need.</p>
+          </div>
+          <ol class="todo" style="position: relative">
+            <li><span class="n">1</span><span><b>Add your Workspaces</b><small>Give each a name, a colour and a display. Add, remove or reorder them any time.</small></span><button type="button" class="btn signal sm"><span class="ic ic-plus sm"></span>New Workspace</button></li>
+            <li><span class="n done" aria-label="Done"><span class="ic ic-check sm"></span></span><span><b>Check each Workspace’s display</b><small>Done · HISENSE and the built-in display found. Each new Workspace picks one.</small></span><button type="button" class="btn sm ghost">Displays</button></li>
+            <li><span class="n">3</span><span><b>Choose keys</b><small>Switch with <kbd class="kc xs">⌥</kbd> and a Workspace’s number, send and follow with <kbd class="kc xs">⌥</kbd> <kbd class="kc xs">⇧</kbd>. Ready once you have a Workspace.</small></span><button type="button" class="btn sm" disabled style="opacity: .45">Use these keys</button></li>
+            <li><span class="n">4</span><span><b>Choose apps to float or leave alone</b><small>Dialogs and small tools usually float. Exclude apps Nimble must never move.</small></span><button type="button" class="btn sm">App rules</button></li>
+            <li><span class="n">5</span><span><b>Turn on window management</b><small>Needs at least one Workspace and Accessibility access. You can pause or bring every window back at any time.</small></span><button type="button" class="btn ink sm" disabled style="opacity: .45">Turn on</button></li>
+            <span class="ann at" style="right: -10px; top: 108px">4</span>
+            <span class="ann at" style="right: -10px; top: 168px">5</span>
+          </ol>
+          <div class="notice"><span class="ic ic-info"></span><span>Changes save to <code>tiling.toml</code> in your Nimble folder as you make them. <button type="button" class="link-btn">Edit as code</button><p>Comments and settings you added by hand are kept.</p></span></div>
+          <span class="ann at" style="left: 4px; bottom: 26px">6</span>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>Management strip</b><p>Spans the page, above the list. Off after install and after every manual start; Turn on stays disabled until at least one Workspace exists, and is always a deliberate press here or in the menu bar.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">2</span><b>Starts empty</b><p>Nimble ships no Workspaces. The list shows one dashed Add row until you create the first; New in the header does the same. You add only the Workspaces you need on this Mac.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">3</span><b>Setup rows</b><p>Displays, Layout and switching, Keys and App rules open in the right-hand pane, like a Workspace does. Each row’s second line is its current value.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">4</span><b>One-press keys</b><p>Use these keys binds ⌥ and ⌥ ⇧ plus each Workspace’s number, in list order, once at least one exists. Conflicts are listed for a decision before anything saves (see 07).</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">5</span><b>Get started</b><p>Shows while setup is unfinished. Adding a Workspace is step one; keys and Turn on wait for it. Done steps keep a tick and the word Done, so state is not colour alone. Dismissable from its menu.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">6</span><b>Edit as code</b><p>Reuses the Benches code editor for <code>tiling.toml</code>. UI edits rewrite only the keys they change.</p><span class="st existing">existing pattern</span></div>
+  </aside>
+</div>
+</div>
+</body>
+</html>

@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Workspaces design index (dark)</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#4b62e3}a:hover{color:#3f55d2}
+.ix-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.ix-card{display:grid;gap:6px;padding:14px;border-radius:12px;background:var(--bg);border:1px solid var(--line);text-decoration:none;color:var(--ink)}
+.ix-card:hover{border-color:var(--accent-edge);box-shadow:var(--lift)}
+.ix-card b{font-size:14px;font-weight:600}
+.ix-card p{font-size:12.5px;color:var(--ink-2)}
+.ix-num{font:500 11px/1 var(--mono);color:var(--ink-3);letter-spacing:.06em}
+.ia{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.ia-col{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:14px;display:grid;gap:8px;align-content:start}
+.ia-col h3{font-size:14px;font-weight:600;display:flex;gap:8px;align-items:center}
+.ia-col ul{margin:0;padding:0;list-style:none;display:grid;gap:4px}
+.ia-col li{display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--ink-2);padding:5px 8px;border-radius:7px;background:var(--surface)}
+.ia-col li .st{margin-left:auto}
+.gloss{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 14px;font-size:12.5px;color:var(--ink-2)}
+.gloss b{color:var(--ink);font-weight:600}
+.panel{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:12px;align-content:start}
+.panel h2{font-size:15px;font-weight:600}
+.q{display:grid;grid-template-columns:22px minmax(0,1fr);gap:4px 10px;font-size:12.5px;color:var(--ink-2)}
+.q b{color:var(--ink)}
+</style>
+<style>
+body{margin:0;background:#050607}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#101113;border-bottom:1px solid #26282d}
+.export-nav a{color:#8297ff}
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.dark.html">Design index</a><a href="index.html">View light</a></nav>
+<div class="nb" data-theme="dark" style="width: 1640px; min-height: 1180px; padding: 48px 52px; display: grid; gap: 28px; align-content: start">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">Nimble · Design for issue #101 · Review before #102–#110</p>
+      <h1 style="font-size: 40px">Workspaces: live windows, beside Benches</h1>
+      <p class="lede">A Workspaces page to add and set up your own Workspaces, their displays, keys, layout and app rules without opening a TOML file, plus the Bench and Settings surfaces those changes touch. Comment on any artboard to refine it; each annotation says whether it is new, changed or already shipped.</p>
+    </div>
+    <div class="issues"><span class="issue">#102 names</span><span class="issue">#103 ends</span><span class="issue">#104 floats</span><span class="issue">#105 exclude</span><span class="issue">#106 editor</span><span class="issue">#107 controls</span><span class="issue">#108 rules</span><span class="issue">#109 bar</span><span class="issue">#110 cutover</span></div>
+  </div>
+
+  <div class="ia">
+    <div class="ia-col">
+      <h3><span class="ic ic-display"></span>Workspaces <span class="st new">New page</span></h3>
+      <p class="sub small">Live windows. Sits left of Benches in the toolbar.</p>
+      <ul>
+        <li><span class="mark-focused"></span>Management strip: state, mode, Pause, Bring all windows back<span class="st new">new</span></li>
+        <li><span class="ic ic-grip sm"></span>Your Workspaces in order, resizable and foldable<span class="st new">new</span></li>
+        <li><span class="ic ic-display sm"></span>Displays: preferred and actual<span class="st new">new</span></li>
+        <li><span class="ic ic-tiles sm"></span>Layout and switching<span class="st new">new</span></li>
+        <li><span class="ic ic-key sm"></span>Keys: switch, send and follow, step<span class="st new">new</span></li>
+        <li><span class="ic ic-float sm"></span>App rules: layout, Float, Exclude<span class="st new">new</span></li>
+        <li><span class="ic ic-play sm"></span>Events: hooks and Workspace actions<span class="st new">new</span></li>
+      </ul>
+    </div>
+    <div class="ia-col">
+      <h3><span class="ic ic-bench"></span>Benches <span class="st changed">Renamed tab</span></h3>
+      <p class="sub small">Saved setups that launch apps and can target Workspaces. Not repurposed.</p>
+      <ul>
+        <li>Landing workspace and slot Workspace targets<span class="st existing">existing</span></li>
+        <li>Capture marks excluded apps, saves no frame<span class="st changed">changed</span></li>
+        <li>Arrange warns on an excluded app<span class="st changed">changed</span></li>
+        <li>Run result: “Excluded · not positioned”<span class="st changed">changed</span></li>
+      </ul>
+    </div>
+    <div class="ia-col">
+      <h3><span class="ic ic-gear"></span>Settings <span class="st changed">Small changes</span></h3>
+      <p class="sub small">Settings stays for how Nimble runs. Workspace setup moves to its own page.</p>
+      <ul>
+        <li>General: Start at login, Resume management at login<span class="st existing">existing</span></li>
+        <li>Permissions: Accessibility explains window management<span class="st changed">changed</span></li>
+        <li>Configuration: tiling.toml and benches.toml names<span class="st changed">changed</span></li>
+        <li>Menu bar: Bring all windows back<span class="st existing">existing</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <div>
+    <p class="eyebrow">Screens</p>
+    <div class="ix-grid">
+      <a class="ix-card" href="workspaces-off.dark.html"><span class="ix-num">01</span><b>First run, management off</b><p>Starts empty; add your own. Nothing managed yet.</p></a>
+      <a class="ix-card" href="workspaces-live.dark.html"><span class="ix-num">02</span><b>Managing seven Workspaces</b><p>Focused and active, preferred and actual display.</p></a>
+      <a class="ix-card" href="workspace-edit.dark.html"><span class="ix-num">03</span><b>New, name, colour, reorder</b><p>Inline editing with drag and keyboard reorder.</p></a>
+      <a class="ix-card" href="rename-remove.dark.html"><span class="ix-num">04</span><b>Rename and remove</b><p>What moves with a rename; a removal needs a destination.</p></a>
+      <a class="ix-card" href="displays.dark.html"><span class="ix-num">05</span><b>Displays and SketchyBar</b><p>HISENSE unplugged and back, with the bar in step.</p></a>
+      <a class="ix-card" href="layout-switching.dark.html"><span class="ix-num">06</span><b>Layout and switching</b><p>Tiles or Accordion; focus only or isolated, as in effect.</p></a>
+      <a class="ix-card" href="keys.dark.html"><span class="ix-num">07</span><b>Keys</b><p>Record, resolve conflicts, stop or wrap at the ends.</p></a>
+      <a class="ix-card" href="app-rules.dark.html"><span class="ix-num">08</span><b>App rules</b><p>Use layout, Float or Exclude, and the overlay app.</p></a>
+      <a class="ix-card" href="add-rule.dark.html"><span class="ix-num">09</span><b>Add or change a rule</b><p>Installed or last-focused app, manual ID fallback.</p></a>
+      <a class="ix-card" href="settings.dark.html"><span class="ix-num">10</span><b>Settings changes</b><p>Login opt-in, permission and file names.</p></a>
+      <a class="ix-card" href="manager-states.dark.html"><span class="ix-num">11</span><b>Management states</b><p>Off to recovery, competing tiler, unsupported platform.</p></a>
+      <a class="ix-card" href="window-behaviours.dark.html"><span class="ix-num">12</span><b>Float, overlay, release</b><p>Rider float, OpenWhispr, a parked app being excluded.</p></a>
+      <a class="ix-card" href="bench-exclusion.dark.html"><span class="ix-num">13</span><b>Benches and excluded apps</b><p>Launch allowed, no placement, no captured frame.</p></a>
+      <a class="ix-card" href="compact-access.dark.html"><span class="ix-num">14</span><b>Compact and keyboard</b><p>Narrow window, focus order, non-colour cues.</p></a>
+      <a class="ix-card" href="workspaces-live.dark.html"><span class="ix-num">15</span><b>Dark theme</b><p>Every artboard again in the dark tokens, on the Dark page.</p></a>
+      <a class="ix-card" href="panels.dark.html"><span class="ix-num">16</span><b>Resize and fold the list</b><p>The Leader Cuts panel row: drag the divider or fold to a rail.</p></a>
+      <a class="ix-card" href="events.dark.html"><span class="ix-num">17</span><b>Events</b><p>Today’s hooks in the app, plus actions when you switch to or leave a Workspace.</p></a>
+      <a class="ix-card" href="walkthroughs.dark.html"><span class="ix-num">→</span><b>Acceptance walkthroughs</b><p>Setup, display loss, an excluded app in a Bench.</p></a>
+    </div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 14px">
+    <div class="panel">
+      <h2>Words on screen</h2>
+      <div class="gloss">
+        <b>Workspace</b><span>A group of live windows with its own layout, shown on one display at a time. Replaces “desk”.</span>
+        <b>Bench</b><span>A saved setup: apps to open, where they go, and which Workspace to land on.</span>
+        <b>Focused</b><span>The one Workspace holding the window you are typing in. One across all displays.</span>
+        <b>Active</b><span>The Workspace a display is showing. One per display.</span>
+        <b>Float</b><span>The window stays a member of its Workspace but sits outside the tiles.</span>
+        <b>Exclude</b><span>Nimble never moves, sizes or parks the app. Benches may still open it.</span>
+        <b>Overlay</b><span>One app, OpenWhispr by default, that follows whichever Workspace is focused.</span>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>How to read the artboards</h2>
+      <div class="row"><span class="ann">1</span><span class="sub small">Redline numbers match the notes column on the right.</span></div>
+      <div class="row"><span class="st new">new</span><span class="st changed">changed</span><span class="st existing">existing</span><span class="sub small">What each piece is today.</span></div>
+      <div class="row"><span class="state focused"><span class="mark-focused"></span>Focused</span><span class="state"><span class="mark-active"></span>Active</span><span class="state"><span class="mark-idle"></span>Not shown</span></div>
+      <p class="sub small">Status always pairs a shape and a word with its colour, so nothing depends on colour alone. Every artboard has a Theme tweak for light and dark.</p>
+      <p class="sub small">Examples are synthetic: Workspaces 1–5 prefer HISENSE, 6–7 the built-in display. <span class="kc xs">⌥</span> <span class="kc xs">1</span> switches; <span class="kc xs">⌥</span> <span class="kc xs">⇧</span> <span class="kc xs">1</span> sends and follows.</p>
+    </div>
+    <div class="panel">
+      <h2>Decisions for the owner</h2>
+      <div class="q"><span class="ann">A</span><span><b>Tab order.</b> Workspaces first, then Benches, Leader Cuts, Focus. Nimble still opens on the last page used.</span></div>
+      <div class="q"><span class="ann">B</span><span><b>No window list.</b> Rows show state, not the windows inside (a live inventory is out of scope).</span></div>
+      <div class="q"><span class="ann">C</span><span><b>Removal destination</b> defaults to the Workspace above it in the order. With no Workspaces shipped, the last one can be removed too.</span></div>
+      <div class="q"><span class="ann">D</span><span><b>Ends.</b> Direct previous and next stop at the ends by default; each binding can switch to Wrap. Leader Cuts keep wrapping.</span></div>
+      <div class="q"><span class="ann">E</span><span><b>Turning on</b> lives on the Workspaces page strip and the menu bar, not in Settings.</span></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

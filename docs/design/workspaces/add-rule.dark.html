@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Add an app rule (dark)</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.cap{font:500 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin-bottom:8px;display:block}
+.recent{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 12px;border-radius:10px;background:var(--accent-soft);border:1px solid var(--accent-edge)}
+.recent .tile{width:32px;height:32px;font-size:12px}
+.results{list-style:none;margin:0;padding:4px;display:grid;gap:2px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.results button{width:100%;display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:center;padding:6px 8px;border:0;border-radius:7px;background:transparent;text-align:left}
+.results button.hi{background:var(--fill-hover);outline:2px solid var(--accent);outline-offset:-2px}
+.results .tile{width:26px;height:26px;font-size:10.5px}
+.results code{font-size:11.5px;color:var(--ink-3)}
+.mx{width:100%;border-collapse:collapse;font-size:12.5px}
+.mx th,.mx td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}
+.mx th{font-weight:600;color:var(--ink-3);font-size:11.5px}
+.mx td:first-child{color:var(--ink-2);font-weight:550}
+.mx tr:last-child td{border-bottom:0}
+.mx .col-on{background:var(--accent-soft)}
+.yes{color:var(--ok);display:inline-flex;gap:4px;align-items:center}
+.no{color:var(--ink-2);display:inline-flex;gap:4px;align-items:center}
+</style>
+<style>
+body{margin:0;background:#050607}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#101113;border-bottom:1px solid #26282d}
+.export-nav a{color:#8297ff}
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.dark.html">Design index</a><a href="add-rule.html">View light</a></nav>
+<div class="nb" data-theme="dark" style="width: 1640px; min-height: 1000px">
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">09 · App rules · add or change</p>
+      <h1>Pick the app, then what Nimble does with it</h1>
+      <p class="lede">The last app you used before switching to Nimble is offered first. Search covers installed apps; a bundle ID or app name works when an app isn’t installed or isn’t found.</p>
+    </div>
+    <div class="issues"><span class="issue">#108</span></div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 24px; align-items: start">
+    <div class="dlg" role="dialog" aria-label="Add rule" style="position: relative">
+      <div class="dlg-head"><div><p class="eyebrow">App rules</p><h2>Add rule</h2></div><button type="button" class="icon-btn" aria-label="Close"><span class="ic ic-x"></span></button></div>
+      <div class="dlg-body">
+        <div class="recent" style="position: relative"><span class="tile t1">Ri</span><span><b>Rider</b><span class="small faint" style="display: block"><span class="ic ic-clock sm"></span> The app you used last · com.jetbrains.rider</span></span><button type="button" class="btn sm ink">Choose Rider</button><span class="ann at" style="left: -10px; top: -8px">1</span></div>
+        <div class="field" style="position: relative"><label for="as">Or search installed apps</label><div style="position: relative"><span class="ic ic-search sm faint" style="position: absolute; left: 10px; top: 9px"></span><input id="as" type="search" class="focus" value="gra" style="padding-left: 30px" aria-controls="ar" aria-activedescendant="ar-2"></div>
+          <ul class="results" id="ar" role="listbox" aria-label="Installed apps">
+            <li><button type="button" role="option" aria-selected="false"><span class="tile t4">Gr</span><span><b>Grab-it</b> <code>com.grabit.app</code></span><span class="tag line small"><span class="ic ic-exclude sm"></span>Excluded</span></button></li>
+            <li><button type="button" role="option" aria-selected="true" id="ar-2" class="hi"><span class="tile t2">Ga</span><span><b>GarageBand</b> <code>com.apple.garageband10</code></span><span class="faint small">No rule</span></button></li>
+            <li><button type="button" role="option" aria-selected="false"><span class="tile t3">Gr</span><span><b>Grapher</b> <code>com.apple.grapher</code></span><span class="faint small">No rule</span></button></li>
+          </ul>
+          <details open><summary class="small" style="font-weight: 600; color: var(--ink-2)">Can’t find it? Enter its bundle ID or name</summary><div class="row" style="margin-top: 8px"><input type="text" class="mono" placeholder="com.example.app or App Name" aria-label="Bundle ID or app name" style="flex: 1 1 240px"></div></details>
+          <span class="ann at" style="right: -10px; top: 0">2</span>
+        </div>
+
+        <div class="field" style="position: relative"><span class="label">Rule for GarageBand</span>
+          <div class="choices cols3" role="radiogroup" aria-label="Rule">
+            <button type="button" class="choice" role="radio" aria-checked="false"><span class="radio"></span><b><span class="ic ic-tiles sm"></span>Use layout</b><p>Tiles or Accordion, like any app.</p></button>
+            <button type="button" class="choice" role="radio" aria-checked="true"><span class="radio"></span><b><span class="ic ic-float sm"></span>Float</b><p>Stays in its Workspace, where you put it.</p></button>
+            <button type="button" class="choice" role="radio" aria-checked="false"><span class="radio"></span><b><span class="ic ic-exclude sm"></span>Exclude</b><p>Nimble never moves, sizes or hides it.</p></button>
+          </div>
+          <span class="ann at" style="right: -10px; top: 0">3</span>
+        </div>
+      </div>
+      <div class="dlg-foot"><span class="why"><span class="ic ic-info sm"></span>Applies within a second. No window moves until management is on.</span><button type="button" class="btn ghost">Cancel</button><button type="button" class="btn signal">Add rule</button></div>
+    </div>
+
+    <div style="display: grid; gap: 18px">
+      <div>
+        <span class="cap">What each rule means</span>
+        <div class="dlg" style="padding: 6px 10px; position: relative">
+          <table class="mx">
+            <thead><tr><th></th><th>Use layout</th><th class="col-on">Float</th><th>Exclude</th></tr></thead>
+            <tbody>
+              <tr><td>Tiled</td><td><span class="yes"><span class="ic ic-check sm"></span>Yes</span></td><td class="col-on"><span class="no"><span class="ic ic-x sm"></span>No</span></td><td><span class="no"><span class="ic ic-x sm"></span>No</span></td></tr>
+              <tr><td>Hides with its Workspace</td><td><span class="yes"><span class="ic ic-check sm"></span>Yes</span></td><td class="col-on"><span class="yes"><span class="ic ic-check sm"></span>Yes</span></td><td><span class="no"><span class="ic ic-x sm"></span>No</span></td></tr>
+              <tr><td>Send to a Workspace</td><td><span class="yes"><span class="ic ic-check sm"></span>Yes</span></td><td class="col-on"><span class="yes"><span class="ic ic-check sm"></span>Yes</span></td><td><span class="no"><span class="ic ic-x sm"></span>No</span></td></tr>
+              <tr><td>Bench opens it</td><td><span class="yes"><span class="ic ic-check sm"></span>Yes</span></td><td class="col-on"><span class="yes"><span class="ic ic-check sm"></span>Yes</span></td><td><span class="yes"><span class="ic ic-check sm"></span>Yes</span></td></tr>
+              <tr><td>Bench places it</td><td><span class="yes"><span class="ic ic-check sm"></span>Yes</span></td><td class="col-on"><span class="yes"><span class="ic ic-check sm"></span>Keeps size</span></td><td><span class="no"><span class="ic ic-x sm"></span>Not positioned</span></td></tr>
+              <tr><td>SketchyBar shows it</td><td><span class="yes"><span class="ic ic-check sm"></span>Yes</span></td><td class="col-on"><span class="yes"><span class="ic ic-check sm"></span>Yes</span></td><td><span class="yes"><span class="ic ic-check sm"></span>App name only</span></td></tr>
+            </tbody>
+          </table>
+          <span class="ann at" style="right: -10px; top: -8px">4</span>
+        </div>
+      </div>
+      <div style="display: grid; gap: 10px; position: relative">
+        <span class="cap">Edge cases</span>
+        <div class="notice"><span class="ic ic-info"></span><span><b>Rider already floats</b><p>Choosing it opens its rule to change instead of adding a second one.</p></span></div>
+        <div class="notice"><span class="ic ic-search"></span><span><b>No installed app matches “grabbit”</b><p>Check the spelling, or enter its bundle ID above.</p></span></div>
+        <div class="notice warn"><span class="ic ic-warn"></span><span><b>Grab-it has parked windows</b><p>Excluding it brings 2 windows back into view first. The rule shows Releasing until they are back.</p></span></div>
+        <span class="ann at" style="right: -10px; top: 22px">5</span>
+      </div>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>Last app first</b><p>The frontmost app before Nimble took focus. Hidden when it is Nimble itself or already has a rule.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">2</span><b>Installed-app search</b><p>Reuses the Benches app picker: arrow keys move the highlight, Enter chooses, focus stays in the field. Existing rules show beside results. Manual entry accepts a bundle ID or app name.</p><span class="st existing">existing picker</span></div>
+    <div class="note"><span class="ann">3</span><b>Three distinct choices</b><p>Equal-weight radio cards with icons and a one-line consequence. Use layout is offered so a rule can be reset without deleting from the list.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">4</span><b>Consequences side by side</b><p>The selected column is tinted and every cell has a tick or cross plus a word. Exclude wins over a Bench’s saved frame or Workspace target.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">5</span><b>Duplicates, misses, parked windows</b><p>Each has its own message and next step; none blocks the dialog without saying why.</p><span class="st new">new</span></div>
+  </aside>
+</div>
+</div>
+</body>
+</html>

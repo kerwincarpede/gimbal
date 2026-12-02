@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Compact window and keyboard (dark)</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.cap{font:500 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin-bottom:8px;display:block}
+.cwin{width:360px;height:560px}
+.ctb{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:var(--chrome);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.ctb .seg button{padding:0 9px;font-size:12px;height:26px}
+.cmgr{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--line);font-size:12.5px}
+.cmgr b{font-weight:600}
+.back{display:inline-flex;align-items:center;gap:4px;border:0;background:transparent;color:var(--accent);font-weight:600;font-size:13px;padding:0}
+.wf{position:relative;height:330px;border:1px solid var(--line-2);border-radius:10px;background:var(--bg);overflow:hidden}
+.wf .b{position:absolute;border:1px solid var(--line-2);border-radius:6px;background:var(--surface);font:500 10.5px/1 var(--mono);color:var(--ink-3);padding:6px}
+.cues{width:100%;border-collapse:collapse;font-size:12.5px}
+.cues th,.cues td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+.cues th{font-size:11.5px;color:var(--ink-3);font-weight:600}
+.cues tr:last-child td{border-bottom:0}
+</style>
+<style>
+body{margin:0;background:#050607}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#101113;border-bottom:1px solid #26282d}
+.export-nav a{color:#8297ff}
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.dark.html">Design index</a><a href="compact-access.html">View light</a></nav>
+<div class="nb" data-theme="dark" style="width: 1640px; min-height: 1100px">
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">14 · Compact window · keyboard · non-colour cues</p>
+      <h1>Works narrow, works without a mouse, works without colour</h1>
+      <p class="lede">Below 860 px the list and the inspector become two steps. Every control is reachable in a predictable order, and every status pairs a shape and a word with its colour.</p>
+    </div>
+    <div class="issues"><span class="issue">#106</span><span class="issue">#107</span><span class="issue">#108</span></div>
+  </div>
+
+  <div style="display: grid; gap: 26px">
+    <div style="display: grid; grid-template-columns: 360px 360px minmax(0, 1fr); gap: 22px; align-items: start">
+      <div>
+        <span class="cap">Compact · list</span>
+        <div class="win cwin">
+          <div class="ctb"><span class="logo" style="font-size: 15px">nimble</span><nav class="seg" aria-label="Sections"><button type="button" aria-current="page">Workspaces</button><button type="button">Benches</button><button type="button" aria-label="More sections"><span class="ic ic-more sm"></span></button></nav></div>
+          <div class="cmgr" style="position: relative"><span class="live"></span><b>Managing</b><span class="mode">Focus only</span><button type="button" class="icon-btn" aria-label="Pause" style="margin-left: auto"><span class="ic ic-pause"></span></button><button type="button" class="icon-btn" aria-label="More management actions"><span class="ic ic-more"></span></button><span class="ann at" style="right: -10px; top: -8px">1</span></div>
+          <div style="padding: 12px 10px; display: grid; gap: 8px">
+            <div class="lp-head"><h1 style="font-size: 20px">Workspaces</h1><button type="button" class="btn signal sm" aria-label="New Workspace"><span class="ic ic-plus sm"></span></button></div>
+            <ul class="wkl">
+              <li><button type="button" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c1">1</span><span class="wkr-txt"><b>Code</b><small class="state focused"><span class="mark-focused"></span>Focused · HISENSE</small></span><span class="ic ic-right sm faint"></span></button></li>
+              <li><button type="button" class="wkr outline-focus"><span class="ic ic-grip grip"></span><span class="plate c2">2</span><span class="wkr-txt"><b>Web</b><small>HISENSE</small></span><span class="ic ic-right sm faint"></span></button></li>
+              <li><button type="button" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">3</span><span class="wkr-txt"><b>Chat</b><small>HISENSE</small></span><span class="ic ic-right sm faint"></span></button></li>
+              <li><button type="button" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c5">6</span><span class="wkr-txt"><b>Mail</b><small class="state"><span class="mark-active"></span>Active · Built-in</small></span><span class="ic ic-right sm faint"></span></button></li>
+            </ul>
+            <p class="lp-group" style="margin-top: 2px">Setup</p>
+            <ul class="wkl"><li><button type="button" class="navr"><span class="navic"><span class="ic ic-key"></span></span><span><b>Keys</b><small>17 set</small></span><span class="ic ic-right faint sm"></span></button></li><li><button type="button" class="navr"><span class="navic"><span class="ic ic-float"></span></span><span><b>App rules</b><small>6 rules</small></span><span class="ic ic-right faint sm"></span></button></li></ul>
+          </div>
+        </div>
+      </div>
+      <div>
+        <span class="cap">Compact · inspector</span>
+        <div class="win cwin">
+          <div class="ctb"><span class="logo" style="font-size: 15px">nimble</span><nav class="seg" aria-label="Sections"><button type="button" aria-current="page">Workspaces</button><button type="button">Benches</button><button type="button" aria-label="More sections"><span class="ic ic-more sm"></span></button></nav></div>
+          <div class="cmgr"><span class="live"></span><b>Managing</b><span class="mode">Focus only</span><button type="button" class="icon-btn" aria-label="Pause" style="margin-left: auto"><span class="ic ic-pause"></span></button></div>
+          <div style="padding: 12px 14px; display: grid; gap: 12px; position: relative">
+            <button type="button" class="back"><span class="ic ic-right sm" style="transform: scaleX(-1)"></span>Workspaces</button>
+            <div class="row" style="gap: 10px"><span class="plate md c2">2</span><div><div class="wi-name" style="font-size: 22px">Web</div><p class="wi-meta">Workspace 2 of 7</p></div></div>
+            <section class="wi-sec" style="padding: 12px"><h3 style="font-size: 13px">Display</h3><div style="display: grid; gap: 8px"><span class="label">Preferred display</span><button type="button" class="selectish"><span>HISENSE</span><span class="ic ic-down sm faint"></span></button><span class="label">Showing on</span><span class="tag ok" style="justify-self: start"><span class="ic ic-check sm"></span>HISENSE</span></div></section>
+            <section class="wi-sec" style="padding: 12px"><h3 style="font-size: 13px">Keys</h3><div class="row"><kbd class="kc sm">⌥</kbd><kbd class="kc sm">2</kbd><span class="faint small">·</span><kbd class="kc sm">⌥</kbd><kbd class="kc sm">⇧</kbd><kbd class="kc sm">2</kbd></div></section>
+            <span class="ann at" style="right: -10px; top: 2px">2</span>
+          </div>
+        </div>
+      </div>
+      <div>
+        <span class="cap">Status without colour</span>
+        <div class="dlg" style="padding: 6px 12px; position: relative">
+          <table class="cues">
+            <thead><tr><th>Meaning</th><th>Shape</th><th>Words</th></tr></thead>
+            <tbody>
+              <tr><td>Focused Workspace</td><td><span class="mark-focused"></span></td><td>Focused</td></tr>
+              <tr><td>Active on a display</td><td><span class="mark-active"></span></td><td>Active · display</td></tr>
+              <tr><td>Waiting for display</td><td><span class="ic ic-unplug sm"></span></td><td>Waiting · on X when selected</td></tr>
+              <tr><td>Management on</td><td><span class="live"></span></td><td>Managing windows</td></tr>
+              <tr><td>Off</td><td><span class="live off"></span></td><td>Window management is off</td></tr>
+              <tr><td>Paused</td><td><span class="live pause"></span></td><td>Paused</td></tr>
+              <tr><td>Needs you</td><td><span class="ic ic-warn sm"></span> <span class="ic ic-lock sm"></span></td><td>Says what and why</td></tr>
+              <tr><td>Floating rule</td><td><span class="ic ic-float sm"></span></td><td>Float on its Workspace</td></tr>
+              <tr><td>Excluded</td><td><span class="ic ic-exclude sm"></span></td><td>Exclude · not positioned</td></tr>
+            </tbody>
+          </table>
+          <span class="ann at" style="right: -10px; top: -8px">3</span>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <span class="cap">Keyboard focus order · full width</span>
+      <div class="wf" aria-label="Focus order schematic">
+        <div class="b" style="left: 0; top: 0; right: 0; height: 40px; border-radius: 0">Toolbar</div>
+        <div class="b" style="left: 0; top: 40px; right: 0; height: 34px; border-radius: 0">Management strip</div>
+        <div class="b" style="left: 0; top: 74px; width: 270px; bottom: 0; border-radius: 0">List pane</div>
+        <div class="b" style="left: 16px; top: 108px; width: 238px; height: 104px">Workspace list · one stop</div>
+        <div class="b" style="left: 16px; top: 222px; width: 238px; height: 92px">Setup list · one stop</div>
+        <div class="b" style="left: 300px; top: 92px; right: 30px; height: 50px">Inspector header</div>
+        <div class="b" style="left: 300px; top: 152px; right: 30px; height: 70px">Display section</div>
+        <div class="b" style="left: 300px; top: 232px; right: 30px; height: 70px">Layout, keys and links</div>
+        <span class="fo" style="left: 440px; top: 10px">1</span>
+        <span class="fo" style="right: 120px; top: 10px">2</span>
+        <span class="fo" style="right: 90px; top: 47px">3</span>
+        <span class="fo" style="right: 60px; top: 47px">4</span>
+        <span class="fo" style="left: 220px; top: 82px">5</span>
+        <span class="fo" style="left: 226px; top: 116px">6</span>
+        <span class="fo" style="left: 226px; top: 230px">7</span>
+        <span class="fo" style="left: 316px; top: 100px">8</span>
+        <span class="fo" style="right: 44px; top: 100px">9</span>
+        <span class="fo" style="left: 316px; top: 160px">10</span>
+        <span class="fo" style="left: 316px; top: 240px">11</span>
+      </div>
+      <p class="faint small" style="margin-top: 8px">1 Sections · 2 Leaders, Settings, version · 3 Strip primary action · 4 More · 5 New, Hide list, resizer · 6 Workspace list (↑ ↓ move, Enter opens, ⌥ ↑ ⌥ ↓ reorder, Space picks up) · 7 Setup list · 8 Name · 9 Switch to, More · 10 Display controls · 11 the rest in reading order.</p>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>Strip compresses</b><p>State word and mode stay; actions become icon buttons with labels for screen readers. Reason text moves into a tooltip and the More menu.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">2</span><b>Two steps when narrow</b><p>Choosing a row pushes the inspector with a Back button; Escape goes back too, returning focus to the row you came from. Sections tab collapses extra places into More.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">3</span><b>Non-colour cues</b><p>Every state has a distinct shape and words. Plates carry the Workspace number, so colour is never the only way to tell them apart. Contrast follows App.css tokens in both themes.</p><span class="st new">new</span></div>
+    <div class="note"><b>Lists are composite widgets</b><p>The Workspace list is one Tab stop with arrow keys inside (roving focus), so seven rows don’t mean seven Tab presses. Drag has a keyboard twin.</p><span class="st new">new</span></div>
+    <div class="note"><b>Motion</b><p>Row lift, plate renumber and the Releasing spinner respect reduced motion: transitions off, spinner replaced by the word “Working”.</p><span class="st existing">existing rule</span></div>
+  </aside>
+</div>
+</div>
+</body>
+</html>
