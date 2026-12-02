@@ -143,9 +143,24 @@ appName = "Calculator"
 
 The visible area excludes the menu bar and Dock. Outer gaps on one axis never take more than half of it, so large overrides shrink in proportion on a small display. If Nimble cannot read the tiling settings, it reports the error in `tilingError`. Tiling, commands and shortcuts keep using the last readable settings until the file is fixed. On first start they use the defaults.
 
-Version 1 emits newline-delimited JSON. Each record includes the host state, a revision, capabilities, permission, requested state and current ownership. The snapshot includes `paused`, the number of `tiledWindows`, any `tilingError`, the focused bundle ID on macOS, display IDs and work areas where available, and the configured desks on macOS. Each desk includes its name, resolved `displayId`, zero-based `appKitScreenIndex`, active and focused flags, and the session ID of its last focused window. A missing display produces null display and index values. Display topology changes refresh subscribers. A failed recovery is reported in `recoveryError`. `capabilities.tiling` is true on macOS. A null value means the information is unavailable. Nimble samples the desktop once per second, and on macOS also as soon as another app or window takes focus. Revisions increase within one process lifetime. Slow subscribers can skip intermediate revisions because every message carries the full state. On disconnect, reconnect and replace your state with the first snapshot, even if its revision is lower.
+Version 1 emits newline-delimited JSON. Each record includes the host state, a revision, capabilities, permission, requested state and current ownership. The snapshot includes `paused`, the number of `tiledWindows`, any `tilingError`, display IDs and work areas where available, and the configured desks on macOS. Each desk includes its name, resolved `displayId`, zero-based `appKitScreenIndex`, active and focused flags, and the session ID of its last focused window. A missing display produces null display and index values. A failed recovery is reported in `recoveryError`. `capabilities.tiling` is true on macOS. A null value means the information is unavailable.
+
+`focusedApp` continues to report the frontmost app's bundle ID on macOS, including when that app has no focused window. Read `focusedWindowAppName` for the focused window owner's localised name and `focusedWindowBundleId` for its bundle ID. Floating and unmanaged windows can supply both fields. Both are null when Accessibility cannot confirm a focused window or live window focus is unsupported. If an app lacks a name or bundle ID, that field alone is null. While Nimble manages windows, both fields are also null if the window is parked or belongs to another desk. For example, selecting an empty desk clears the app label when macOS leaves focus on a window on the previous desk. `lastFocusedWindow` records desk history.
 
 A stopped host, refused request or lost subscription produces a non-zero exit status. Start the desktop app to establish a new session. The Unix endpoint lives in a private directory at `~/.nimble-ipc/v1.sock`. A client sends a single newline-terminated request such as `{"version":1,"command":"snapshot"}`.
+
+### SketchyBar
+
+Run one long-lived `nimble subscribe` process for the whole bar under its supervisor. Feed each line to your bar updater and rebuild from that full snapshot. For example, this command selects the fields an updater can use:
+
+```sh
+nimble subscribe | jq --unbuffered -c '{desks, displays, focusedWindowAppName, focusedWindowBundleId}'
+```
+
+- Group desks by their resolved `displayId` UUID. Resolve the current screen positions from each snapshot. `appKitScreenIndex` is the zero-based index in the current AppKit screen list and can change when displays are rearranged or reconnected. Check how your bar maps its screen numbers to AppKit.
+- Highlight the desk whose `focused` flag is true. Each display can also have its own `active` desk. Use `focusedWindowAppName` for the app label and clear the label when it is null.
+- The stream sends initial state, updates when focus, display topology or desk configuration changes, and a heartbeat every 30 seconds of inactivity. Nimble checks the desktop once a second and also listens for macOS focus changes. Each record carries the full state, so a slow consumer can skip revisions.
+- On exit or a broken connection, clear your live indicators and let the supervisor reconnect with a delay. Replace the bar's state with the first snapshot from each connection. Revisions increase within a single Nimble process and reset when Nimble restarts.
 
 ## Window commands and shortcuts
 
