@@ -90,12 +90,76 @@ pub struct FloatRule {
     pub app_name: Option<String>,
 }
 
+/// What a direct shortcut does: a window or desk command, or a shell
+/// command it runs on each press.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum ShortcutValue {
+    /// A window command such as `focus left`, or a desk command such as
+    /// `desk-switch 1`.
+    Command(String),
+    /// A shell command, such as `{ run = "open -a Terminal" }`.
+    Run(RunCommand),
+}
+
+/// A shell command run with `sh -c` when its key is pressed.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunCommand {
+    pub run: String,
+}
+
+impl From<&str> for ShortcutValue {
+    fn from(command: &str) -> Self {
+        Self::Command(command.to_owned())
+    }
+}
+
 /// Direct chords and the temporary bindings active in one-shot service mode.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShortcutConfig {
-    pub direct: std::collections::BTreeMap<String, String>,
+    pub direct: std::collections::BTreeMap<String, ShortcutValue>,
     pub service: std::collections::BTreeMap<String, String>,
+}
+
+/// Shell commands Nimble runs when the focused desk or window changes, for a
+/// status bar such as SketchyBar. Each runs with the focused desk and app in
+/// its environment.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct HookConfig {
+    /// Runs when another desk becomes the focused desk.
+    pub desk_changed: Option<String>,
+    /// Runs when another window or app takes focus.
+    pub focus_changed: Option<String>,
+}
+
+/// The display a configured name means: one named exactly, ignoring case,
+/// else the only display whose name contains it, ignoring case. A part that
+/// matches several displays matches none, so a rule never lands by chance.
+pub fn named_display<'a, T>(
+    wanted: &str,
+    displays: &'a [T],
+    name: impl Fn(&T) -> &str,
+) -> Option<&'a T> {
+    if wanted.is_empty() {
+        return None;
+    }
+    if let Some(exact) = displays
+        .iter()
+        .find(|d| name(d).eq_ignore_ascii_case(wanted))
+    {
+        return Some(exact);
+    }
+    let wanted = wanted.to_lowercase();
+    let mut partial = displays
+        .iter()
+        .filter(|d| name(d).to_lowercase().contains(&wanted));
+    match (partial.next(), partial.next()) {
+        (Some(only), None) => Some(only),
+        _ => None,
+    }
 }
 
 /// The whole `tiling` namespace.
@@ -109,6 +173,7 @@ pub struct TilingConfig {
     pub displays: Vec<DisplayRule>,
     pub float: Vec<FloatRule>,
     pub shortcuts: ShortcutConfig,
+    pub hooks: HookConfig,
 }
 
 impl Default for TilingConfig {
@@ -121,6 +186,7 @@ impl Default for TilingConfig {
             displays: Vec::new(),
             float: Vec::new(),
             shortcuts: ShortcutConfig::default(),
+            hooks: HookConfig::default(),
         }
     }
 }
@@ -146,6 +212,32 @@ impl TilingConfig {
                     .as_deref()
                     .is_some_and(|name| name.eq_ignore_ascii_case(app_name))
         })
+    }
+
+    /// Gives each display rule that names part of a connected display's
+    /// name that display's full name, so the rule matches it. A rule whose
+    /// name matches exactly, or matches no display or several, is unchanged,
+    /// and so is one for a display another rule names exactly: the exact
+    /// rule wins wherever it is listed.
+    pub fn with_display_names(mut self, names: &[&str]) -> Self {
+        let exact: Vec<String> = self
+            .displays
+            .iter()
+            .filter(|rule| rule.id.is_none())
+            .filter_map(|rule| rule.name.as_deref())
+            .filter(|wanted| names.iter().any(|n| n.eq_ignore_ascii_case(wanted)))
+            .map(str::to_owned)
+            .collect();
+        for rule in &mut self.displays {
+            if rule.id.is_none()
+                && let Some(wanted) = &rule.name
+                && let Some(found) = named_display(wanted, names, |n| n)
+                && !exact.iter().any(|e| e.eq_ignore_ascii_case(found))
+            {
+                rule.name = Some((*found).to_owned());
+            }
+        }
+        self
     }
 
     fn rule(&self, id: &str, name: &str) -> Option<&DisplayRule> {
@@ -284,6 +376,80 @@ mod tests {
             }
         );
         assert_eq!(config.inner_for("Built-in", "Built-in Retina Display"), 8);
+    }
+
+    #[test]
+    fn display_rules_match_a_unique_part_of_a_name_after_an_exact_name() {
+        let config = TilingConfig::from_namespace(Some(&json!({
+            "displays": [
+                {"name": "hisense", "inner": 1},
+                {"name": "sams", "inner": 2},
+                {"name": "DELL", "inner": 3},
+                {"name": "Retina", "inner": 4},
+                {"id": "UUID-1", "name": "LG", "inner": 5}
+            ]
+        })))
+        .unwrap();
+        let names = [
+            "HISENSE",
+            "HISENSE 2",
+            "SAMSUNG Odyssey",
+            "DELL U2720Q",
+            "DELL P2419H",
+            "Built-in Retina Display",
+            "LG UltraFine",
+        ];
+        let resolved = config.with_display_names(&names);
+        // The exact name wins over the display that only contains it.
+        assert_eq!(resolved.inner_for("a", "HISENSE"), 1);
+        assert_eq!(resolved.inner_for("b", "HISENSE 2"), 8);
+        assert_eq!(resolved.inner_for("c", "Samsung Odyssey"), 2);
+        // A part two displays share matches neither.
+        assert_eq!(resolved.inner_for("d", "DELL U2720Q"), 8);
+        assert_eq!(resolved.inner_for("e", "Built-in Retina Display"), 4);
+        // A rule with an ID matches by its ID only.
+        assert_eq!(resolved.inner_for("f", "LG UltraFine"), 8);
+        assert_eq!(resolved.inner_for("UUID-1", "LG UltraFine"), 5);
+        assert_eq!(named_display("", &names, |n| n), None);
+    }
+
+    #[test]
+    fn an_exact_display_rule_wins_over_an_earlier_partial_one() {
+        let config = TilingConfig::from_namespace(Some(&json!({
+            "displays": [
+                {"name": "U2720", "inner": 5},
+                {"name": "dell u2720q", "inner": 10},
+                {"name": "P2419", "inner": 6}
+            ]
+        })))
+        .unwrap()
+        .with_display_names(&["DELL U2720Q", "DELL P2419H"]);
+        assert_eq!(config.inner_for("a", "DELL U2720Q"), 10);
+        assert_eq!(config.inner_for("b", "DELL P2419H"), 6);
+    }
+
+    #[test]
+    fn shortcut_values_and_hooks_read_from_the_namespace() {
+        let config = TilingConfig::from_namespace(Some(&json!({
+            "shortcuts": {"direct": {"Alt+1": "desk-switch 1", "Alt+C": {"run": "open -a Calendar"}}},
+            "hooks": {"deskChanged": "bar --desk", "focusChanged": "bar --app"}
+        })))
+        .unwrap();
+        assert_eq!(config.shortcuts.direct["Alt+1"], "desk-switch 1".into());
+        assert_eq!(
+            config.shortcuts.direct["Alt+C"],
+            ShortcutValue::Run(RunCommand {
+                run: "open -a Calendar".into()
+            })
+        );
+        assert_eq!(config.hooks.desk_changed.as_deref(), Some("bar --desk"));
+        assert_eq!(config.hooks.focus_changed.as_deref(), Some("bar --app"));
+        for bad in [
+            json!({"shortcuts": {"direct": {"Alt+C": {"run": "x", "cwd": "/"}}}}),
+            json!({"hooks": {"onFocus": "x"}}),
+        ] {
+            assert!(TilingConfig::from_namespace(Some(&bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]

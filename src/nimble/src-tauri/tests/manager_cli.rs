@@ -39,3 +39,36 @@ fn cli_preserves_an_unrelated_path_entry() {
         assert_eq!(fs::read_to_string(&link).unwrap(), "unrelated command");
     }
 }
+
+#[test]
+fn desk_commands_check_their_desk_name_before_reaching_nimble() {
+    let home = tempfile::tempdir().unwrap();
+    let binary = Path::new(env!("CARGO_BIN_EXE_nimble"));
+    let run = |args: &[&str]| {
+        Command::new(binary)
+            .args(args)
+            .env("HOME", home.path())
+            .env_remove("APPIMAGE")
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["desk-switch"][..],
+        &["desk-send-and-follow"],
+        &["desk-next", "2"],
+        &["desk-back", "1"],
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Invalid arguments"),
+            "{args:?}"
+        );
+    }
+    // A well-formed command reaches the endpoint, which is not running here.
+    for args in [&["desk-switch", "1"][..], &["desk-previous"]] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("stopped"));
+    }
+}

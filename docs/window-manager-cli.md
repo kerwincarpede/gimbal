@@ -65,7 +65,7 @@ name = "Notes"
 display = "built-in"
 ```
 
-Use a display UUID from `nimble snapshot`, a display name, or `built-in`. Displays differ between computers, so a computer can name its own in `computers.toml`, for example `deskDisplays = { Code = "DELL U2720Q" }` under its name. Omit `display` to prefer the primary display. The overlay matches an app name or bundle ID. Set it to an empty string to turn following off. Invalid desk settings leave the last valid list in use and appear in `deskError`.
+Use a display UUID from `nimble snapshot`, a display name, part of a display name, or `built-in`. An exact name, ignoring case, wins. Otherwise part of a name, such as `"U2720"`, picks the one connected display whose name contains it, ignoring case. A part that more than one connected display contains matches none, and the desk prefers the primary display. Displays differ between computers, so a computer can name its own in `computers.toml`, for example `deskDisplays = { Code = "DELL U2720Q" }` under its name. Omit `display` to prefer the primary display. The overlay matches an app name or bundle ID. Set it to an empty string to turn following off. Invalid desk settings leave the last valid list in use and appear in `deskError`.
 
 ### Desk mode and recovery
 
@@ -138,7 +138,7 @@ appName = "Calculator"
 | `outer` | Gap between tiles and the edge of the visible area: one number, or `top`, `bottom`, `left` and `right`. | `10` |
 | `layout` | `tiles` or `accordion` for each desk's root. | `tiles` |
 | `accordionPadding` | Offset between accordion windows. | `30` |
-| `displays` | Per-display `inner` and `outer` sides. A rule with `id` matches the display UUID that `nimble snapshot` reports; otherwise `name` matches the display name, ignoring case. An `id` match wins. Sides a rule leaves out keep `outer`. | None |
+| `displays` | Per-display `inner` and `outer` sides. A rule with `id` matches the display UUID that `nimble snapshot` reports; otherwise `name` matches the display name, ignoring case, or else part of the name that exactly one connected display contains. An `id` match wins. Sides a rule leaves out keep `outer`. | None |
 | `float` | Apps whose windows are never tiled, by exact `bundleId` or by `appName`, ignoring case. | None |
 
 The visible area excludes the menu bar and Dock. Outer gaps on one axis never take more than half of it, so large overrides shrink in proportion on a small display. If Nimble cannot read the tiling settings, it reports the error in `tilingError`. Tiling, commands and shortcuts keep using the last readable settings until the file is fixed. On first start they use the defaults.
@@ -181,6 +181,26 @@ F = "toggle-float"
 Backspace = "close-others"
 ```
 
+### Desk and command keys
+
+A direct shortcut can also run a desk command or a shell command. Write a desk command as you would type it after `nimble`, with the desk name after a space when the command needs one:
+
+```toml
+[shortcuts.direct]
+"Alt+1" = "desk-switch 1"
+"Alt+2" = "desk-switch 2"
+"Alt+Shift+1" = "desk-send 1"
+"Alt+Shift+2" = "desk-send-and-follow 2"
+"Alt+Tab" = "desk-back"
+"Alt+Comma" = "desk-previous"
+"Alt+Period" = "desk-next"
+"Alt+Enter" = { run = "open -a Terminal" }
+```
+
+Every desk command in [Persistent desks on macOS](#persistent-desks-on-macos) works this way, and in `[shortcuts.service]` too. `desk-switch`, `desk-send`, `desk-send-and-follow` and `desk-move-all-then-switch` need a desk name; the others take none. A desk key reports a failure, such as an unknown desk, in `shortcutError`.
+
+`{ run = "..." }` runs a shell command once each time you press the key, as a leader key's `run` does: with `sh -c` and with Homebrew's and other package managers' folders added to `PATH`. Your other keys keep working while it runs. If the command's shell is still running after 60 seconds, Nimble stops it and the processes in its process group, so use a command that returns quickly: `open -a Alacritty` rather than `alacritty`. Nimble writes a failure to its own standard error. Command keys work only in `[shortcuts.direct]`.
+
 Direct chords need a modifier. Hold a resize chord to keep adjusting in 50-point steps. Service mode registers its keys until you choose one action or press Escape. The manager releases its keys when paused, disabled or yielding placement. Empty shortcut maps are the default. The example leaves Hyper with Raycast.
 
 Every shortcut value is also a CLI command. In a Leader Key shell action, use the installed link, for example `"$HOME/.local/bin/nimble" focus left`. Keep your existing menu paths and replace their shell commands as follows.
@@ -198,4 +218,52 @@ Every shortcut value is also a CLI command. In a Leader Key shell action, use th
 | Press the close buttons of the other tiled windows of this desk on this display | `close-others` |
 | Reread settings and register the direct keys | `reload` |
 
-Nimble checks the file each second while active. Run `nimble reload` for an immediate result. An invalid chord, two names for the same chord or an existing registration produces a diagnostic in `shortcutError` in `nimble status`. Change the chord or release it in the other app, then reload. Escape is reserved in service mode.
+Nimble checks the file each second while active. Run `nimble reload` for an immediate result. Like the window commands, desk and command keys are registered only while Nimble manages windows and is not paused. An invalid chord, two names for the same chord or an existing registration produces a diagnostic in `shortcutError` in `nimble status`. Change the chord or release it in the other app, then reload. Escape is reserved in service mode.
+
+## Hooks
+
+Hooks run a shell command of yours when the focused desk or window changes, for example to update a SketchyBar item. Add them to `~/.config/nimble/tiling.toml`:
+
+```toml
+[hooks]
+deskChanged = 'sketchybar --trigger aerospace_workspace_change FOCUSED_WORKSPACE="$NIMBLE_FOCUSED_DESK"'
+focusChanged = 'sketchybar --trigger front_app_switched INFO="$NIMBLE_FOCUSED_APP"'
+```
+
+| Hook | Runs when |
+| --- | --- |
+| `deskChanged` | Another desk becomes the focused desk. |
+| `focusChanged` | Another window or app takes focus. |
+
+Each hook runs with these environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `NIMBLE_FOCUSED_DESK` | The name of the focused desk. |
+| `NIMBLE_PREVIOUS_DESK` | The desk focused before the latest desk change, or empty before the first one. |
+| `NIMBLE_FOCUSED_APP` | The focused app's name, or empty when Nimble does not know it. |
+| `NIMBLE_FOCUSED_BUNDLE_ID` | The focused app's bundle ID, or empty. |
+
+Hooks run only while Nimble manages windows, paused or not. While a bench launch, another window manager or missing permission holds placement, hooks wait, then run once for anything that changed. When management starts, both hooks run once, so a status bar shows where you start. Adding or changing a hook runs it once for the current desk and focus. A desk command runs `deskChanged` straight away; other changes are noticed within a second. Hooks run like command keys: with `sh -c`, off the window manager, stopped with their process group if the shell is still running after 60 seconds, and with any failure on Nimble's standard error. A hook runs once at a time. Changes while it runs lead to one more run, with the latest values. Leave a hook out or empty to turn it off. Nimble makes no network request for a hook; only your command can.
+
+## Moving from AeroSpace
+
+Nimble yields placement while AeroSpace runs, so quit AeroSpace and remove it from your login items before you run `nimble enable`. Then move your settings from `~/.config/aerospace/aerospace.toml` into `~/.config/nimble/tiling.toml`:
+
+| AeroSpace | Nimble |
+| --- | --- |
+| `alt-1 = 'workspace 1'` | `"Alt+1" = "desk-switch 1"` under `[shortcuts.direct]` |
+| `alt-shift-1 = 'move-node-to-workspace 1'` | `"Alt+Shift+1" = "desk-send 1"`, or `"desk-send-and-follow 1"` to follow the window |
+| `alt-tab = 'workspace-back-and-forth'` | `"Alt+Tab" = "desk-back"` |
+| `workspace prev`, `workspace next` | `"desk-previous"`, `"desk-next"` |
+| `alt-h = 'focus left'`, `alt-shift-h = 'move left'` | `"Alt+H" = "focus left"`, `"Alt+Shift+H" = "move left"` |
+| `exec-and-forget open -a Terminal` | `"Alt+Enter" = { run = "open -a Terminal" }`. A command whose shell still runs after 60 seconds is stopped, so open apps with `open -a` rather than running their binary. |
+| `[workspace-to-monitor-force-assignment]` | `display` on each `[[desks.named]]`; part of a display name works, as AeroSpace's patterns do |
+| `[gaps]` and per-monitor gaps | `inner`, `outer` and `[[displays]]` |
+| `[[on-window-detected]]` with `layout floating` | `[[float]]` by `bundleId` or `appName` |
+| `exec-on-workspace-change` | `deskChanged` under `[hooks]`, with `NIMBLE_FOCUSED_DESK` for `AEROSPACE_FOCUSED_WORKSPACE` and `NIMBLE_PREVIOUS_DESK` for `AEROSPACE_PREV_WORKSPACE` |
+| `on-focus-changed` | `focusChanged` under `[hooks]` |
+
+A SketchyBar workspace script that reads `$FOCUSED_WORKSPACE` from an `aerospace_workspace_change` trigger keeps working: the [Hooks](#hooks) example sends that trigger with `FOCUSED_WORKSPACE` set to the focused desk. A script that runs `aerospace list-workspaces` or `aerospace list-windows` can read `nimble status` instead: its `desks` list names each desk and marks the focused and active ones.
+
+AeroSpace hides the windows of other workspaces. Release builds of Nimble use focus-only desks, so windows of other desks stay where they are, behind the desk you switch to. See [Desk mode and recovery](#desk-mode-and-recovery).
