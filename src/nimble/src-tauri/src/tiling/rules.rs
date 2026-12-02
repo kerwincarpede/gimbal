@@ -216,12 +216,23 @@ impl TilingConfig {
 
     /// Gives each display rule that names part of a connected display's
     /// name that display's full name, so the rule matches it. A rule whose
-    /// name matches exactly, or matches no display or several, is unchanged.
+    /// name matches exactly, or matches no display or several, is unchanged,
+    /// and so is one for a display another rule names exactly: the exact
+    /// rule wins wherever it is listed.
     pub fn with_display_names(mut self, names: &[&str]) -> Self {
+        let exact: Vec<String> = self
+            .displays
+            .iter()
+            .filter(|rule| rule.id.is_none())
+            .filter_map(|rule| rule.name.as_deref())
+            .filter(|wanted| names.iter().any(|n| n.eq_ignore_ascii_case(wanted)))
+            .map(str::to_owned)
+            .collect();
         for rule in &mut self.displays {
             if rule.id.is_none()
                 && let Some(wanted) = &rule.name
                 && let Some(found) = named_display(wanted, names, |n| n)
+                && !exact.iter().any(|e| e.eq_ignore_ascii_case(found))
             {
                 rule.name = Some((*found).to_owned());
             }
@@ -400,6 +411,21 @@ mod tests {
         assert_eq!(resolved.inner_for("f", "LG UltraFine"), 8);
         assert_eq!(resolved.inner_for("UUID-1", "LG UltraFine"), 5);
         assert_eq!(named_display("", &names, |n| n), None);
+    }
+
+    #[test]
+    fn an_exact_display_rule_wins_over_an_earlier_partial_one() {
+        let config = TilingConfig::from_namespace(Some(&json!({
+            "displays": [
+                {"name": "U2720", "inner": 5},
+                {"name": "dell u2720q", "inner": 10},
+                {"name": "P2419", "inner": 6}
+            ]
+        })))
+        .unwrap()
+        .with_display_names(&["DELL U2720Q", "DELL P2419H"]);
+        assert_eq!(config.inner_for("a", "DELL U2720Q"), 10);
+        assert_eq!(config.inner_for("b", "DELL P2419H"), 6);
     }
 
     #[test]

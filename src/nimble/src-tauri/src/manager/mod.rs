@@ -745,7 +745,8 @@ impl Manager {
     }
 
     /// Samples desk membership and tiling while this process owns placement.
-    /// Settings are read only while tiling; invalid settings keep `config`.
+    /// Settings are read while this process owns placement, paused or not,
+    /// so hooks follow edits; invalid settings keep `config`.
     fn tile(
         &self,
         config: &mut crate::tiling::TilingConfig,
@@ -754,10 +755,14 @@ impl Manager {
         use crate::tiling::{Command, screens};
         self.update(|state| {
             let mut error = None;
-            if state.tiling() {
+            if state.ownership() == "manager" {
                 match settings() {
                     Ok(next) => {
-                        if *config != next {
+                        // Hooks never move a window, so editing them keeps
+                        // the isolation gate.
+                        let mut layout = config.clone();
+                        layout.hooks = next.hooks.clone();
+                        if layout != next {
                             state.isolation.reset_gate();
                         }
                         *config = next;
@@ -1026,13 +1031,20 @@ fn run_loop(
         };
         let action = match binding {
             Some(Binding::Window(action)) => action,
+            // A key queued just before a pause does nothing once paused.
             Some(Binding::Desk(desk)) => {
-                let result = manager.desk_command(desk.command, desk.desk.as_deref());
+                let result = if manager.state.lock().unwrap().tiling() {
+                    manager.desk_command(desk.command, desk.desk.as_deref())
+                } else {
+                    Err("Enable and resume the window manager first.".into())
+                };
                 report(result.err());
                 continue;
             }
             Some(Binding::Run(script)) => {
-                hooks::run_detached(script);
+                if manager.state.lock().unwrap().tiling() {
+                    hooks::run_detached(script);
+                }
                 continue;
             }
             Some(Binding::Escape) | None => continue,
@@ -1758,6 +1770,34 @@ mod tests {
         let last = *applied.lock().unwrap().last().unwrap();
         assert_eq!((last.frame.x, last.frame.width), (5, 50));
         assert_eq!(snapshot(&manager)["tiledWindows"], 0);
+    }
+
+    #[test]
+    fn settings_and_hooks_are_read_while_paused_but_not_while_disabled() {
+        let manager = Manager::new(|| Observation {
+            displays: json!([{"id": "A", "name": "Built-in", "primary": true,
+                "workArea": {"x": 0, "y": 0, "width": 1000, "height": 500}}]),
+            ..observation()
+        });
+        let applied = Arc::new(Mutex::new(Vec::new()));
+        *manager.tiler.lock().unwrap() = crate::tiling::Tiler::new(Box::new(Fake(applied.clone())));
+        let mut config = crate::tiling::TilingConfig::default();
+        let settings = || {
+            crate::tiling::TilingConfig::from_namespace(Some(
+                &json!({"hooks":{"deskChanged":"bar"}}),
+            ))
+        };
+        manager.tile(&mut config, settings);
+        assert_eq!(config.hooks.desk_changed, None);
+        manager.update(|state| {
+            state.requested = true;
+            state.paused = true;
+            true
+        });
+        manager.tile(&mut config, settings);
+        assert_eq!(config.hooks.desk_changed.as_deref(), Some("bar"));
+        assert!(applied.lock().unwrap().is_empty());
+        assert_eq!(manager.hook_focus().unwrap().desk, "1");
     }
 
     #[test]

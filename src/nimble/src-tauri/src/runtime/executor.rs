@@ -300,6 +300,10 @@ fn read_bounded(
     receive
 }
 
+/// How long a command's output is read after it exits, for output a
+/// background child still holds open.
+const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(250);
+
 /// Runs a command with its bounds.
 pub fn run_command(spec: &CommandSpec, platform: Platform) -> Result<RunOutcome, RunError> {
     let mut command = match &spec.mode {
@@ -362,10 +366,14 @@ pub fn run_command(spec: &CommandSpec, platform: Platform) -> Result<RunOutcome,
             None => thread::sleep(Duration::from_millis(10)),
         }
     };
-    // A background child can keep the pipes open after the command exits;
-    // stop waiting for output at the same deadline.
+    // A background child can keep the pipes open after the command exits.
+    // What the command wrote is already in the pipe, so wait only briefly
+    // for it, never until the deadline.
+    let drained = Instant::now() + DRAIN_AFTER_EXIT;
     let collect = |receiver: mpsc::Receiver<(Vec<u8>, bool)>| {
-        let left = deadline.saturating_duration_since(Instant::now());
+        let left = deadline
+            .min(drained)
+            .saturating_duration_since(Instant::now());
         receiver.recv_timeout(left).unwrap_or((Vec::new(), true))
     };
     let (out, out_cut) = collect(stdout);
@@ -628,6 +636,20 @@ mod tests {
         let outcome = run_command(&spec, Platform::Linux).unwrap();
         assert!(started.elapsed() < Duration::from_secs(3));
         assert!(matches!(outcome, RunOutcome::Exited { code: Some(0), .. }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_background_child_holding_the_output_does_not_hold_the_run() {
+        let mut spec = shell("sleep 5 & echo started");
+        spec.timeout_ms = 60_000;
+        let started = Instant::now();
+        let outcome = run_command(&spec, Platform::Linux).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let RunOutcome::Exited { code, .. } = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(code, Some(0));
     }
 
     #[cfg(unix)]

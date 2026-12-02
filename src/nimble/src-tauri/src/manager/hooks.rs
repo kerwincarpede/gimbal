@@ -4,6 +4,7 @@
 //! Every command runs off the manager loop. Each hook runs once at a time:
 //! changes while it runs collapse into one rerun with the latest values.
 
+use std::io::Write as _;
 use std::sync::{Arc, Mutex};
 
 use crate::runtime::{
@@ -40,21 +41,20 @@ fn shell(script: &str, env: Vec<EnvVar>) -> CommandSpec {
 }
 
 /// Runs a command and reports a failure on standard error, the only place
-/// a background command's problem can go.
+/// a background command's problem can go. A closed standard error is
+/// ignored rather than a reason to panic.
 fn run(spec: &CommandSpec) {
     let script = match &spec.mode {
         CommandMode::Shell { script } => script.as_str(),
         CommandMode::Argv { program, .. } => program.as_str(),
     };
-    match run_command(spec, Platform::current()) {
-        Ok(RunOutcome::Exited { code: Some(0), .. }) => {}
-        Ok(RunOutcome::Exited { code, stderr, .. }) => {
-            eprintln!("Nimble command `{script}` exited with {code:?}: {stderr}");
-        }
-        Ok(RunOutcome::TimedOut) => eprintln!("Nimble command `{script}` timed out."),
-        Ok(RunOutcome::HandedOff) => {}
-        Err(error) => eprintln!("Nimble command `{script}` did not start: {error}"),
-    }
+    let problem = match run_command(spec, Platform::current()) {
+        Ok(RunOutcome::Exited { code: Some(0), .. } | RunOutcome::HandedOff) => return,
+        Ok(RunOutcome::Exited { code, stderr, .. }) => format!("exited with {code:?}: {stderr}"),
+        Ok(RunOutcome::TimedOut) => "was stopped after 60 seconds.".into(),
+        Err(error) => format!("did not start: {error}"),
+    };
+    let _ = writeln!(std::io::stderr(), "Nimble command `{script}` {problem}");
 }
 
 /// Runs a command key's shell command off the manager loop.
@@ -76,7 +76,7 @@ struct Lane(Arc<Mutex<Slot>>);
 
 impl Lane {
     fn trigger(&self, spec: CommandSpec, runner: &Runner) {
-        let mut slot = self.0.lock().unwrap();
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
         slot.next = Some(spec);
         if slot.busy {
             return;
@@ -86,9 +86,19 @@ impl Lane {
         let lane = self.clone();
         let runner = runner.clone();
         std::thread::spawn(move || {
+            // Frees the lane however the worker ends, even if a run panics,
+            // so later changes still start a run.
+            struct Idle(Lane);
+            impl Drop for Idle {
+                fn drop(&mut self) {
+                    let mut slot = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
+                    slot.busy = false;
+                }
+            }
+            let _idle = Idle(lane.clone());
             loop {
                 let spec = {
-                    let mut slot = lane.0.lock().unwrap();
+                    let mut slot = lane.0.lock().unwrap_or_else(|e| e.into_inner());
                     match slot.next.take() {
                         Some(spec) => spec,
                         None => {
@@ -106,6 +116,9 @@ impl Lane {
 /// Tracks focus between manager loop turns and runs the hooks that changed.
 pub(super) struct Hooks {
     last: Option<Focus>,
+    /// The hook commands the last focus ran with, so a hook added or changed
+    /// later runs for the focus already seen.
+    config: HookConfig,
     previous_desk: String,
     desk: Lane,
     focus: Lane,
@@ -122,6 +135,7 @@ impl Hooks {
     fn with_runner(runner: Runner) -> Self {
         Self {
             last: None,
+            config: HookConfig::default(),
             previous_desk: String::new(),
             desk: Lane::default(),
             focus: Lane::default(),
@@ -131,21 +145,27 @@ impl Hooks {
 
     /// Compares `focus` with the last one seen and runs each hook whose
     /// value changed. The first focus after management starts runs both, so
-    /// a status bar shows the state it starts in. `None` means Nimble is not
-    /// managing windows, and forgets the last focus.
+    /// a status bar shows the state it starts in, and a hook added or
+    /// changed runs for the current focus. `None` means Nimble is not
+    /// managing windows, and forgets the focus and the previous desk.
     pub fn observe(&mut self, focus: Option<Focus>, config: &HookConfig) {
         let Some(focus) = focus else {
             self.last = None;
+            self.previous_desk.clear();
             return;
         };
         let last = self.last.replace(focus.clone());
-        let desk_changed = last.as_ref().is_none_or(|l| l.desk != focus.desk);
+        let desk_moved = last.as_ref().is_some_and(|l| l.desk != focus.desk);
+        let desk_changed = last.is_none() || desk_moved;
         let focus_changed = last.as_ref().is_none_or(|l| {
             (l.window, &l.app, &l.bundle_id) != (focus.window, &focus.app, &focus.bundle_id)
         });
-        if desk_changed && let Some(last) = &last {
+        if desk_moved && let Some(last) = &last {
             self.previous_desk = last.desk.clone();
         }
+        let desk_changed = desk_changed || config.desk_changed != self.config.desk_changed;
+        let focus_changed = focus_changed || config.focus_changed != self.config.focus_changed;
+        self.config = config.clone();
         let env = || {
             [
                 ("NIMBLE_FOCUSED_DESK", &focus.desk),
@@ -277,13 +297,61 @@ mod tests {
         hooks.observe(focus("1", 10, "Editor"), &only_desk);
         assert_eq!(script(&next(&rx)), "desk");
         idle(&rx);
+        hooks.observe(focus("2", 10, "Editor"), &only_desk);
+        assert_eq!(env(&next(&rx), "NIMBLE_PREVIOUS_DESK"), "1");
         hooks.observe(None, &only_desk);
         idle(&rx);
-        // Management starting again reports the desk again.
+        // Management starting again reports the desk again, with no stale
+        // previous desk.
         hooks.observe(focus("1", 10, "Editor"), &only_desk);
-        assert_eq!(script(&next(&rx)), "desk");
+        let run = next(&rx);
+        assert_eq!(script(&run), "desk");
+        assert_eq!(env(&run, "NIMBLE_PREVIOUS_DESK"), "");
         hooks.observe(focus("3", 10, "Editor"), &HookConfig::default());
         idle(&rx);
+    }
+
+    #[test]
+    fn a_hook_added_or_changed_later_runs_for_the_current_focus() {
+        let (mut hooks, rx) = recorded();
+        // Management starts before the settings with the hooks are read.
+        hooks.observe(focus("1", 10, "Editor"), &HookConfig::default());
+        idle(&rx);
+        hooks.observe(focus("1", 10, "Editor"), &config());
+        let mut runs = [next(&rx), next(&rx)];
+        runs.sort_by_key(script);
+        assert_eq!(env(&runs[0], "NIMBLE_FOCUSED_DESK"), "1");
+        assert_eq!(script(&runs[1]), "focus");
+        hooks.observe(focus("1", 10, "Editor"), &config());
+        idle(&rx);
+        let edited = HookConfig {
+            focus_changed: Some("focus --new".into()),
+            ..config()
+        };
+        hooks.observe(focus("1", 10, "Editor"), &edited);
+        assert_eq!(script(&next(&rx)), "focus --new");
+        idle(&rx);
+    }
+
+    #[test]
+    fn a_run_that_panics_frees_its_hook() {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let mut hooks = Hooks::with_runner(Arc::new(move |spec: &CommandSpec| {
+            tx.lock().unwrap().send(spec.clone()).unwrap();
+            if env(spec, "NIMBLE_FOCUSED_DESK") == "1" {
+                panic!("a closed standard error");
+            }
+        }));
+        let desk_only = HookConfig {
+            desk_changed: Some("desk".into()),
+            focus_changed: None,
+        };
+        hooks.observe(focus("1", 1, "A"), &desk_only);
+        assert_eq!(env(&next(&rx), "NIMBLE_FOCUSED_DESK"), "1");
+        std::thread::sleep(Duration::from_millis(100));
+        hooks.observe(focus("2", 1, "A"), &desk_only);
+        assert_eq!(env(&next(&rx), "NIMBLE_FOCUSED_DESK"), "2");
     }
 
     #[test]
