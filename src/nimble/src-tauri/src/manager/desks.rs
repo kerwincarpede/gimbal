@@ -335,7 +335,8 @@ impl Desks {
             .filter(|w| {
                 self.members.get(&w.id) == Some(&shown)
                     && !(stay && Some(w.id) == focused)
-                    && display.as_ref() == Some(&screen_for(screens, w.frame).id)
+                    && (display.as_ref() == Some(&screen_for(screens, w.frame).id)
+                        || moves.iter().any(|m| m.id == w.id))
             })
             .map(|w| w.id)
             .collect();

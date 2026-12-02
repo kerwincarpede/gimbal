@@ -112,7 +112,7 @@ impl DeskView {
 #[derive(Clone, Debug)]
 struct Tracked {
     /// The tree holding the window: a desk name, or a display ID when no
-    /// desk is shown on its display.
+    /// desk is shown on its display. `None` while floating.
     tree: Option<String>,
     /// The desk membership last seen for the window, so a desk command
     /// that moves it to another desk is noticed.
@@ -125,6 +125,10 @@ struct Tracked {
     /// How many times the current tile was asked for again after the window
     /// came to rest elsewhere.
     retries: u8,
+    /// Whether an ordinary floating window moved from its settled frame and is
+    /// waiting to come to rest before checking if it was dropped onto another
+    /// display.
+    float_moved: bool,
 }
 
 /// How many times a tile is asked for again when a window comes to rest
@@ -146,9 +150,15 @@ pub struct Engine {
     /// Each window's frame when Nimble first saw it, kept for the session so
     /// a window that is hidden or minimised for a while still restores.
     originals: BTreeMap<WindowId, Rect>,
+    /// Each ordinary float's last logical floating frame, kept independently of
+    /// tile frames and parked corner frames, including secondary windows.
+    floating_frames: BTreeMap<WindowId, Rect>,
     /// Windows Nimble has tiled, which a restore puts back.
     placed: BTreeSet<WindowId>,
     float_overrides: BTreeMap<WindowId, bool>,
+    /// The sticky overlay app name or bundle ID, which never tiles, never
+    /// joins a desk, and is never parked.
+    overlay: String,
     fullscreen: BTreeMap<String, WindowId>,
     desks: DeskView,
     /// Windows the engine put on another desk, such as one dropped on
@@ -168,6 +178,21 @@ fn join(trees: &mut BTreeMap<String, Container>, key: &str, id: WindowId, layout
 }
 
 impl Engine {
+    fn is_overlay(&self, window: &Observed) -> bool {
+        !self.overlay.is_empty()
+            && (window.app_name.eq_ignore_ascii_case(&self.overlay)
+                || window.bundle_id.as_deref() == Some(self.overlay.as_str()))
+    }
+
+    fn is_floating(&self, window: &Observed, config: &TilingConfig) -> bool {
+        self.is_overlay(window)
+            || self
+                .float_overrides
+                .get(&window.id)
+                .copied()
+                .unwrap_or_else(|| config.floats(window.bundle_id.as_deref(), &window.app_name))
+    }
+
     fn orientation(&self, screens: &[Screen], key: &str) -> Orientation {
         let display = self.desks.display(key);
         screens
@@ -219,6 +244,19 @@ impl Engine {
         let mut dirty = BTreeSet::new();
         if self.config.as_ref() != Some(config) {
             let previous = self.config.replace(config.clone());
+            if let Some(prev) = &previous
+                && prev.float != config.float
+            {
+                // When a float rule changes for a window, let the edited rule
+                // take effect instead of keeping an older manual toggle.
+                for window in observed {
+                    if prev.floats(window.bundle_id.as_deref(), &window.app_name)
+                        != config.floats(window.bundle_id.as_deref(), &window.app_name)
+                    {
+                        self.float_overrides.remove(&window.id);
+                    }
+                }
+            }
             if previous
                 .as_ref()
                 .is_none_or(|p| p.float != config.float || p.layout != config.layout)
@@ -231,6 +269,7 @@ impl Engine {
                     tracked.tree = None;
                     tracked.member = None;
                     tracked.target = None;
+                    tracked.float_moved = false;
                 }
             } else if previous.is_some_and(|p| p.accordion_padding != config.accordion_padding) {
                 self.areas.clear();
@@ -302,6 +341,9 @@ impl Engine {
             let id = window.id;
             let here = screen_for(screens, window.frame).id.clone();
             self.originals.entry(id).or_insert(window.frame);
+            let overlay = self.is_overlay(window);
+            let floating = self.is_floating(window, config);
+            let member = self.desks.members.get(&id).cloned();
             let tracked = self.windows.entry(id).or_insert_with(|| Tracked {
                 tree: None,
                 member: None,
@@ -309,21 +351,61 @@ impl Engine {
                 target: None,
                 settled: false,
                 retries: 0,
+                float_moved: false,
             });
             let still = std::mem::replace(&mut tracked.last, window.frame) == window.frame;
             let current = tracked.tree.clone();
-            let member = self.desks.members.get(&id).cloned();
-            if self
-                .float_overrides
-                .get(&id)
-                .copied()
-                .unwrap_or_else(|| config.floats(window.bundle_id.as_deref(), &window.app_name))
-            {
+            if floating {
                 tracked.tree = None;
                 tracked.target = None;
+                tracked.settled = false;
                 if let Some(key) = current {
                     self.leave(screens, id, &key);
                     dirty.insert(key);
+                }
+                if overlay {
+                    let tracked = self.windows.get_mut(&id).expect("tracked above");
+                    tracked.member = None;
+                    tracked.float_moved = false;
+                    continue;
+                }
+                let parked = self.parked.contains(&id);
+                if !parked {
+                    self.floating_frames.insert(id, window.frame);
+                }
+                let tracked_member = self.windows[&id].member.clone();
+                if member != tracked_member {
+                    let tracked = self.windows.get_mut(&id).expect("tracked above");
+                    tracked.member = member;
+                    tracked.float_moved = false;
+                } else if member.is_none() {
+                    let key = self.desks.tree_for(None, &here);
+                    let enrolled = self.enrol(id, &key, None, false);
+                    let tracked = self.windows.get_mut(&id).expect("tracked above");
+                    tracked.member = enrolled;
+                    tracked.float_moved = false;
+                } else if !parked {
+                    let was_moved = {
+                        let tracked = self.windows.get_mut(&id).expect("tracked above");
+                        if !still {
+                            tracked.float_moved = true;
+                            false
+                        } else {
+                            std::mem::take(&mut tracked.float_moved)
+                        }
+                    };
+                    if was_moved
+                        && let Some(desk) = member.as_deref()
+                        && self.desks.is_desk(desk)
+                        && self.desks.shown(desk)
+                        && self.desks.display(desk) != here
+                    {
+                        let next = self.desks.tree_for(None, &here);
+                        if self.desks.is_desk(&next) {
+                            let enrolled = self.enrol(id, &next, member.as_ref(), true);
+                            self.windows.get_mut(&id).expect("tracked above").member = enrolled;
+                        }
+                    }
                 }
                 continue;
             }
@@ -486,6 +568,7 @@ impl Engine {
         for tracked in self.windows.values_mut() {
             tracked.target = None;
             tracked.settled = false;
+            tracked.float_moved = false;
         }
         self.areas.clear();
     }
@@ -517,6 +600,7 @@ impl Engine {
         if let Some(tracked) = self.windows.get_mut(&id) {
             tracked.target = None;
             tracked.settled = false;
+            tracked.float_moved = false;
         }
     }
 
@@ -539,6 +623,38 @@ pub(crate) fn screen_for(screens: &[Screen], frame: Rect) -> &Screen {
         .find(|s| s.work_area.contains(x, y))
         .or_else(|| screens.iter().find(|s| s.primary))
         .unwrap_or(&screens[0])
+}
+
+/// Fits a saved floating frame onto `target`, keeping its size up to the
+/// destination work area and preserving its relative offset when coming from
+/// another connected display.
+fn fit_frame(frame: Rect, target: &Screen, screens: &[Screen]) -> Rect {
+    let area = target.work_area;
+    let width = frame.width.min(area.width).max(0);
+    let height = frame.height.min(area.height).max(0);
+    let (cx, cy) = frame.centre();
+    let (x, y) = if area.contains(cx, cy) {
+        (
+            frame.x.clamp(area.x, area.x + (area.width - width)),
+            frame.y.clamp(area.y, area.y + (area.height - height)),
+        )
+    } else if let Some(source) = screens.iter().find(|s| s.work_area.contains(cx, cy)) {
+        (
+            area.x + (frame.x - source.work_area.x).clamp(0, area.width - width),
+            area.y + (frame.y - source.work_area.y).clamp(0, area.height - height),
+        )
+    } else {
+        (
+            frame.x.clamp(area.x, area.x + (area.width - width)),
+            frame.y.clamp(area.y, area.y + (area.height - height)),
+        )
+    };
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
 }
 
 /// Whether a window read back after an explicit placement reached the display
@@ -791,23 +907,14 @@ impl Tiler {
         self.active && self.engine.config.is_some()
     }
 
-    /// Returns the windows under normal management, excluding floats.
+    /// Returns the eligible windows that belong to desks, including ordinary
+    /// rule-floated and manually floated windows, while excluding the sticky
+    /// overlay.
     #[cfg(unix)]
     pub(crate) fn isolation_candidates(&self) -> Vec<Observed> {
         self.observed
             .iter()
-            .filter(|window| {
-                !self
-                    .engine
-                    .float_overrides
-                    .get(&window.id)
-                    .copied()
-                    .unwrap_or_else(|| {
-                        self.engine.config.as_ref().is_some_and(|config| {
-                            config.floats(window.bundle_id.as_deref(), &window.app_name)
-                        })
-                    })
-            })
+            .filter(|window| !self.engine.is_overlay(window))
             .cloned()
             .collect()
     }
@@ -908,6 +1015,7 @@ impl Tiler {
 
     #[cfg(unix)]
     pub(crate) fn set_overlay(&mut self, overlay: &str) {
+        self.engine.overlay = overlay.to_owned();
         self.desktop.set_overlay(overlay);
     }
 
@@ -970,6 +1078,9 @@ impl Tiler {
                 self.engine.originals.entry(w.id).or_insert(w.frame);
                 self.engine.placed.insert(w.id);
                 self.engine.moved_between_desks(w.id);
+                if let Some(tracked) = self.engine.windows.get_mut(&w.id) {
+                    tracked.last = m.frame;
+                }
             }
         }
     }
@@ -1002,12 +1113,22 @@ impl Tiler {
             self.engine.placed.insert(id);
         }
         if let Some(tracked) = self.engine.windows.get_mut(&id) {
+            tracked.float_moved = false;
             match self.desktop.live_frame(id) {
                 Ok(frame) => {
                     tracked.last = frame;
                     tracked.target = Some(frame);
                     tracked.settled = true;
                     tracked.retries = 0;
+                    if tracked.tree.is_none()
+                        && self
+                            .observed
+                            .iter()
+                            .find(|w| w.id == id)
+                            .is_some_and(|w| !self.engine.is_overlay(w))
+                    {
+                        self.engine.floating_frames.insert(id, frame);
+                    }
                 }
                 Err(_) => {
                     // A busy/closing window must not turn into a manual drop
@@ -1032,6 +1153,12 @@ impl Tiler {
                 })
             })
             .collect::<Vec<_>>();
+        for m in &old {
+            if let Some(tracked) = self.engine.windows.get_mut(&m.id) {
+                tracked.last = m.frame;
+                tracked.float_moved = false;
+            }
+        }
         self.desktop.place(&old)
     }
 
@@ -1048,11 +1175,14 @@ impl Tiler {
             return Err("No displays available.".into());
         }
         let observed = self.desktop.windows()?;
-        let observed = self.logical_windows(observed)?;
+        let mut observed = self.logical_windows(observed)?;
         let id = self.desktop.focused()?;
-        if self.engine.parked.contains(&id) || !observed.iter().any(|window| window.id == id) {
+        let Some(focused_window) = (!self.engine.parked.contains(&id))
+            .then(|| observed.iter().find(|window| window.id == id).cloned())
+            .flatten()
+        else {
             return Err("Focus an eligible visible window first.".into());
-        }
+        };
         if action == CloseOthers {
             // A drag changes the physical display before the next settled tiling tick.
             // Closing must never reflow a window first or rely on its saved display.
@@ -1093,39 +1223,60 @@ impl Tiler {
             }
             return Ok(());
         }
+        if action == Float && self.engine.is_overlay(&focused_window) {
+            return Err("The overlay always follows focus.".into());
+        }
         let moves = self.engine.step(screens, &observed, config);
         self.desktop.apply(&moves);
         let tree = self.engine.windows[&id].tree.clone();
         if action == Float {
-            self.engine.float_overrides.insert(id, tree.is_some());
+            let want_float = tree.is_some();
+            let rule_floats = config.floats(
+                focused_window.bundle_id.as_deref(),
+                &focused_window.app_name,
+            );
+            if want_float == rule_floats {
+                self.engine.float_overrides.remove(&id);
+            } else {
+                self.engine.float_overrides.insert(id, want_float);
+            }
             if let Some(tree) = tree {
                 if self.engine.fullscreen.get(&tree) == Some(&id) {
                     self.engine.fullscreen.remove(&tree);
                 }
-                let display = self.engine.desks.display(&tree);
-                if let Some(frame) = self.engine.originals.get(&id) {
+                let display = self.engine.desks.display(&tree).to_owned();
+                if let Some(&frame) = self
+                    .engine
+                    .floating_frames
+                    .get(&id)
+                    .or_else(|| self.engine.originals.get(&id))
+                {
                     let (x, y) = frame.centre();
                     let screen = screens
                         .iter()
-                        .find(|s| s.work_area.contains(x, y))
-                        .or_else(|| screens.iter().find(|s| s.id == display))
+                        .find(|s| s.id == display)
+                        .or_else(|| screens.iter().find(|s| s.work_area.contains(x, y)))
                         .unwrap_or(&screens[0]);
                     let area = screen.work_area;
                     if area.width > 0 && area.height > 0 {
-                        let width = frame.width.min(area.width);
-                        let height = frame.height.min(area.height);
-                        let reachable = Rect {
-                            x: frame.x.clamp(area.x, area.x + (area.width - width)),
-                            y: frame.y.clamp(area.y, area.y + (area.height - height)),
-                            width,
-                            height,
-                        };
+                        let reachable = fit_frame(frame, screen, screens);
                         self.desktop.apply(&[Move {
                             id,
                             frame: reachable,
                         }]);
+                        self.engine.floating_frames.insert(id, reachable);
+                        if let Some(w) = observed.iter_mut().find(|w| w.id == id) {
+                            w.frame = reachable;
+                        }
+                        if let Some(tracked) = self.engine.windows.get_mut(&id) {
+                            tracked.last = reachable;
+                            tracked.float_moved = false;
+                        }
                     }
                 }
+            } else {
+                // Save the float's last hand-moved frame before tiling it.
+                self.engine.floating_frames.insert(id, focused_window.frame);
             }
         } else {
             let key = tree.ok_or("Focus a tiled window first.")?;
@@ -1158,6 +1309,12 @@ impl Tiler {
         }
         let moves = self.engine.step(screens, &observed, config);
         self.desktop.apply(&moves);
+        for m in &moves {
+            if let Some(w) = observed.iter_mut().find(|w| w.id == m.id) {
+                w.frame = m.frame;
+            }
+        }
+        self.observed = observed;
         Ok(())
     }
     /// Runs one tick. Returns the number of tiled windows, or why tiling
@@ -2468,5 +2625,277 @@ mod tests {
             vec![screen("UUID", "HISENSE", rect(0, 25, 3840, 2135), true)]
         );
         assert!(screens(&serde_json::json!(null)).is_empty());
+    }
+
+    #[test]
+    fn ordinary_floats_keep_hand_moved_frames_across_toggles_and_keep_close_others_tiled_only() {
+        use actions::Action;
+
+        struct Desk {
+            windows: Arc<Mutex<Vec<Observed>>>,
+            focused: Arc<Mutex<WindowId>>,
+            closed: Arc<Mutex<Vec<WindowId>>>,
+        }
+        impl Desktop for Desk {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                Ok(self.windows.lock().unwrap().clone())
+            }
+            fn apply(&mut self, moves: &[Move]) {
+                settle(&mut self.windows.lock().unwrap(), moves);
+            }
+            fn focused(&self) -> Result<WindowId, String> {
+                Ok(*self.focused.lock().unwrap())
+            }
+            fn focus(&self, id: WindowId) -> Result<(), String> {
+                *self.focused.lock().unwrap() = id;
+                Ok(())
+            }
+            fn live_frame(&self, id: WindowId) -> Result<Rect, String> {
+                self.windows
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|w| w.id == id)
+                    .map(|w| w.frame)
+                    .ok_or("Frame unavailable.".into())
+            }
+            fn close(&self, id: WindowId) -> Result<(), String> {
+                self.closed.lock().unwrap().push(id);
+                Ok(())
+            }
+        }
+
+        let screens = [screen("A", "HISENSE", rect(0, 0, 1000, 600), true)];
+        let windows = Arc::new(Mutex::new(vec![
+            window(1, "Ghostty", rect(10, 10, 200, 200)),
+            window(2, "Safari", rect(20, 20, 200, 200)),
+            window(10, "Rider", rect(50, 50, 400, 300)),
+            window(11, "Rider", rect(60, 60, 320, 240)),
+            window(99, "OpenWhispr", rect(400, 520, 120, 40)),
+        ]));
+        let focused = Arc::new(Mutex::new(11));
+        let closed = Arc::new(Mutex::new(Vec::new()));
+        let mut tiler = Tiler::new(Box::new(Desk {
+            windows: windows.clone(),
+            focused: focused.clone(),
+            closed: closed.clone(),
+        }));
+        #[cfg(unix)]
+        tiler.set_overlay("OpenWhispr");
+        tiler.engine.desks = desks(
+            &[(1, "1"), (2, "1"), (10, "1"), (11, "1")],
+            &[("1", "A")],
+            &[("A", "1")],
+        );
+        let config: TilingConfig = serde_json::from_value(serde_json::json!({
+            "inner": 0,
+            "outer": 0,
+            "float": [{"appName": "Rider"}, {"appName": "OpenWhispr"}]
+        }))
+        .unwrap();
+        let frame_of = |id: WindowId| {
+            windows
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|w| w.id == id)
+                .unwrap()
+                .frame
+        };
+
+        // Only Ghostty and Safari tile; both Rider windows float without entering tile trees.
+        assert_eq!(
+            tiler.run(Command::Tick { active: true }, &screens, &config),
+            Ok(2)
+        );
+        assert_eq!(frame_of(1), rect(0, 0, 500, 600));
+        assert_eq!(frame_of(2), rect(500, 0, 500, 600));
+        assert_eq!(frame_of(10), rect(50, 50, 400, 300));
+        assert_eq!(frame_of(11), rect(60, 60, 320, 240));
+        assert_eq!(
+            tiler.capture_order(),
+            [(1, "1".into(), 0), (2, "1".into(), 1)]
+        );
+
+        // Hand-move both Rider windows (primary and secondary) independently.
+        let moved_primary = rect(140, 80, 440, 310);
+        let moved_secondary = rect(580, 140, 360, 260);
+        for w in windows.lock().unwrap().iter_mut() {
+            if w.id == 10 {
+                w.frame = moved_primary;
+            } else if w.id == 11 {
+                w.frame = moved_secondary;
+            }
+        }
+        assert_eq!(
+            tiler.run(Command::Tick { active: true }, &screens, &config),
+            Ok(2)
+        );
+        assert_eq!(frame_of(10), moved_primary);
+        assert_eq!(frame_of(11), moved_secondary);
+
+        // Un-float secondary Rider (Alt+X): it tiles while primary stays at its hand-moved frame.
+        tiler.action(Action::Float, &screens, &config).unwrap();
+        assert_eq!(tiler.engine.tiled(), 3);
+        assert_eq!(frame_of(10), moved_primary);
+        assert_ne!(frame_of(11), moved_secondary);
+
+        // Re-float secondary Rider (Alt+X): it returns to its last hand-moved frame.
+        tiler.action(Action::Float, &screens, &config).unwrap();
+        assert_eq!(tiler.engine.tiled(), 2);
+        assert_eq!(frame_of(11), moved_secondary);
+        assert_eq!(frame_of(10), moved_primary);
+
+        // Manually float Safari (Alt+X), move it by hand, un-float, and re-float.
+        *focused.lock().unwrap() = 2;
+        tiler.action(Action::Float, &screens, &config).unwrap();
+        assert_eq!(tiler.engine.tiled(), 1);
+        let safari_moved = rect(210, 95, 340, 230);
+        windows
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|w| w.id == 2)
+            .unwrap()
+            .frame = safari_moved;
+        tiler
+            .run(Command::Tick { active: true }, &screens, &config)
+            .unwrap();
+        tiler.action(Action::Float, &screens, &config).unwrap();
+        assert_eq!(tiler.engine.tiled(), 2);
+        tiler.action(Action::Float, &screens, &config).unwrap();
+        assert_eq!(frame_of(2), safari_moved);
+
+        // Close others is tiled-only: refuses a focused float, and leaves floats untouched.
+        assert!(
+            tiler
+                .action(Action::CloseOthers, &screens, &config)
+                .is_err()
+        );
+        tiler.action(Action::Float, &screens, &config).unwrap();
+        assert_eq!(tiler.engine.tiled(), 2);
+        *focused.lock().unwrap() = 1;
+        tiler
+            .action(Action::CloseOthers, &screens, &config)
+            .unwrap();
+        assert_eq!(*closed.lock().unwrap(), vec![2]);
+
+        // The sticky overlay never tiles on Alt+X.
+        #[cfg(unix)]
+        {
+            *focused.lock().unwrap() = 99;
+            assert!(tiler.action(Action::Float, &screens, &config).is_err());
+            assert_eq!(tiler.engine.tiled(), 2);
+            let candidate_ids: Vec<WindowId> = tiler
+                .isolation_candidates()
+                .into_iter()
+                .map(|w| w.id)
+                .collect();
+            assert_eq!(candidate_ids, vec![1, 2, 10, 11]);
+        }
+    }
+
+    #[test]
+    fn manual_float_stays_on_current_desk_display_and_rule_changes_only_clear_affected_overrides() {
+        use actions::Action;
+
+        struct Simple {
+            windows: Arc<Mutex<Vec<Observed>>>,
+            focused: Arc<Mutex<WindowId>>,
+        }
+        impl Desktop for Simple {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                Ok(self.windows.lock().unwrap().clone())
+            }
+            fn apply(&mut self, moves: &[Move]) {
+                settle(&mut self.windows.lock().unwrap(), moves);
+            }
+            fn focused(&self) -> Result<WindowId, String> {
+                Ok(*self.focused.lock().unwrap())
+            }
+        }
+
+        let screens = [
+            screen("A", "HISENSE", rect(0, 0, 1000, 800), true),
+            screen("B", "Built-in", rect(1000, 0, 800, 500), false),
+        ];
+        let windows = Arc::new(Mutex::new(vec![
+            window(1, "Editor", rect(100, 100, 900, 700)),
+            window(2, "Rider", rect(120, 120, 300, 200)),
+        ]));
+        let focused = Arc::new(Mutex::new(1));
+        let mut tiler = Tiler::new(Box::new(Simple {
+            windows: windows.clone(),
+            focused: focused.clone(),
+        }));
+        tiler.engine.desks = desks(
+            &[(1, "6"), (2, "1")],
+            &[("1", "A"), ("6", "B")],
+            &[("A", "1"), ("B", "6")],
+        );
+        let mut config = no_gaps();
+        tiler
+            .run(Command::Tick { active: true }, &screens, &config)
+            .unwrap();
+        // Window 1 started on A at 900x700, tiled on desk 6 (display B).
+        // Floating it keeps it on display B and fits its size into B's work area.
+        tiler.action(Action::Float, &screens, &config).unwrap();
+        let floated = windows.lock().unwrap()[0].frame;
+        assert_eq!(floated, rect(1000, 0, 800, 500));
+
+        // Toggle Rider (2) float on then off; then add Rider to config.float.
+        *focused.lock().unwrap() = 2;
+        tiler.action(Action::Float, &screens, &config).unwrap();
+        tiler.action(Action::Float, &screens, &config).unwrap();
+        assert_eq!(tiler.engine.tiled(), 1);
+        config.float = vec![rules::FloatRule {
+            app_name: Some("Rider".into()),
+            ..Default::default()
+        }];
+        tiler
+            .run(Command::Tick { active: true }, &screens, &config)
+            .unwrap();
+        // Rider now floats from the rule, while Editor keeps its manual float override.
+        assert_eq!(tiler.engine.tiled(), 0);
+    }
+
+    #[test]
+    fn an_ordinary_float_dragged_across_displays_joins_the_destination_desk_without_tiling() {
+        let screens = [
+            screen("A", "HISENSE", rect(0, 0, 1000, 800), true),
+            screen("B", "Built-in", rect(1000, 0, 800, 500), false),
+        ];
+        let mut windows = vec![
+            window(1, "Editor", rect(10, 10, 200, 200)),
+            window(2, "Rider", rect(150, 100, 400, 300)),
+        ];
+        let config: TilingConfig = serde_json::from_value(serde_json::json!({
+            "inner": 0,
+            "outer": 0,
+            "float": [{"appName": "Rider"}]
+        }))
+        .unwrap();
+        let mut engine = Engine {
+            desks: desks(
+                &[(1, "1"), (2, "1")],
+                &[("1", "A"), ("6", "B")],
+                &[("A", "1"), ("B", "6")],
+            ),
+            ..Engine::default()
+        };
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert_eq!(engine.tiled(), 1);
+
+        // User drags Rider onto display B and stops.
+        let dragged = rect(1150, 80, 400, 300);
+        windows[1].frame = dragged;
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        assert!(engine.reassigned.is_empty());
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        assert_eq!(engine.reassigned.get(&2).map(String::as_str), Some("6"));
+        assert_eq!(engine.desks.members[&2], "6");
+        assert_eq!(windows[1].frame, dragged);
+        assert_eq!(engine.tiled(), 1);
     }
 }
