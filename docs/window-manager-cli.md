@@ -34,11 +34,13 @@ Management starts disabled by default. **Launch** and **Rearrange windows** temp
 
 ## Resume management at login on macOS
 
-In **Settings → General**, turn on **Start at login** and **Resume window management at login**. The second choice is off by default and applies only to this Mac. It works with focus-only desks and takes effect the next time Nimble starts from its login item. Opening Nimble yourself leaves management off until you run `nimble enable`.
+In **Settings → General**, turn on **Start at login** and **Resume window management at login**. The second choice is off by default and applies only to this Mac. It works with focus-only desks and takes effect the next time Nimble starts from its login item. Opening Nimble yourself or restarting after an update leaves management off until you run `nimble enable`. Nimble checks that its login item actually launched the process; a copied launch argument is not enough.
 
 At login, Nimble tries to recover any parked windows first. It starts management only when recovery is clear, it has Accessibility access, and no competing manager or workspace recipe is active. When it stays off after a login launch, `nimble status` reports why in `loginManagementReason`. Once the cause is clear, use `nimble enable` to start managing windows in that session.
 
 To stop resuming management at future logins, turn off **Resume window management at login**. You can keep **Start at login** on. To stop management in the current session, run `nimble disable`.
+
+Live login-cycle trials and the macOS Settings capture are deferred. Automated checks cover the launch marker, login-job process identity and startup ownership guards; a real login session has not yet been verified.
 
 ## Persistent desks on macOS
 

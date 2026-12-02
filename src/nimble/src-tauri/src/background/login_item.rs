@@ -4,6 +4,23 @@ use std::{path::Path, process::Command};
 
 pub(super) const ARG: &str = "--nimble-login-item";
 
+pub(super) fn is_job_process(label: &str) -> bool {
+    Command::new("/bin/launchctl")
+        .arg("list")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .is_some_and(|output| job_has_pid(&output.stdout, label, std::process::id()))
+}
+
+fn job_has_pid(list: &[u8], label: &str, pid: u32) -> bool {
+    let pid = pid.to_string();
+    String::from_utf8_lossy(list).lines().any(|line| {
+        let mut fields = line.splitn(3, '\t');
+        fields.next() == Some(pid.as_str()) && fields.nth(1) == Some(label)
+    })
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct LaunchAgent {
@@ -52,6 +69,15 @@ pub(super) fn mark_existing(path: &Path, label: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_relaunch_cannot_inherit_the_login_jobs_identity() {
+        let jobs = b"PID\tStatus\tLabel\n41\t0\tNimble\n42\t0\tapplication.nimble.42\n";
+        assert!(job_has_pid(jobs, "Nimble", 41));
+        assert!(!job_has_pid(jobs, "Nimble", 42));
+        assert!(!job_has_pid(b"-\t0\tNimble\n", "Nimble", 42));
+        assert!(!job_has_pid(b"42\t0\tOther Nimble\n", "Nimble", 42));
+    }
 
     #[test]
     fn migrates_the_existing_agent_once_without_changing_its_program_or_other_options() {

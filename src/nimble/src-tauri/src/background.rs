@@ -363,11 +363,17 @@ pub(crate) fn prepare_login_item<R: Runtime>(app: &AppHandle<R>) -> Result<bool,
     Ok(enabled)
 }
 
-/// Checks only the original process arguments. Second launches are handled
-/// by the single-instance callback and never enter the manager startup.
+/// Reads the marker from the original process arguments. Second launches
+/// never enter manager startup.
 #[cfg(target_os = "macos")]
-pub(crate) fn is_login_item_launch(args: &[String]) -> bool {
+pub(crate) fn has_login_item_marker(args: &[String]) -> bool {
     args.iter().skip(1).any(|arg| arg == login_item::ARG)
+}
+
+/// Checks launchd's job PID because an updater restart can forward the marker.
+#[cfg(target_os = "macos")]
+pub(crate) fn is_login_item_process(app: &tauri::AppHandle) -> bool {
+    login_item::is_job_process(&app.package_info().name)
 }
 
 #[cfg(test)]
@@ -421,10 +427,10 @@ mod tests {
     #[test]
     fn the_login_marker_is_for_manager_startup_and_is_not_a_second_launch_action() {
         let marked = ["nimble".into(), login_item::ARG.into()];
-        assert!(is_login_item_launch(&marked));
+        assert!(has_login_item_marker(&marked));
         assert!(!opens_leader(&marked));
-        assert!(!is_login_item_launch(&["nimble".into()]));
-        assert!(!is_login_item_launch(&[login_item::ARG.into()]));
+        assert!(!has_login_item_marker(&["nimble".into()]));
+        assert!(!has_login_item_marker(&[login_item::ARG.into()]));
     }
 
     #[test]

@@ -826,11 +826,13 @@ static EARLY_RECIPES: Mutex<usize> = Mutex::new(0);
 
 pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
     #[cfg(target_os = "macos")]
-    let login_launch = crate::background::is_login_item_launch(args);
+    let marked_for_login = crate::background::has_login_item_marker(args);
     #[cfg(not(target_os = "macos"))]
     let _ = args;
     #[cfg(unix)]
     std::thread::spawn(move || {
+        #[cfg(target_os = "macos")]
+        let login_launch = marked_for_login && crate::background::is_login_item_process(&app);
         let config_app = app.clone();
         let settings_app = app.clone();
         let settings = move || {
