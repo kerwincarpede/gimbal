@@ -26,7 +26,11 @@ use core_foundation::{
     boolean::CFBoolean,
     string::{CFString, CFStringRef},
 };
-use core_graphics::geometry::{CGPoint, CGSize};
+use core_graphics::{
+    event::CGEvent,
+    event_source::{CGEventSource, CGEventSourceStateID},
+    geometry::{CGPoint, CGSize},
+};
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_foundation::NSString;
@@ -83,6 +87,16 @@ const SLICE: f64 = 0.03;
 /// A slice while the mouse button is down, under a frame at 120 Hz, so the
 /// mark follows a drag closely.
 const FOLLOW_SLICE: f64 = 0.004;
+/// How often a window followed from the mouse is checked against the app.
+const FOLLOW_CHECK: Duration = Duration::from_millis(100);
+/// How far a window's frame, as the app reports it, may lag the mouse and
+/// still count as moving with it.
+const FOLLOW_TOLERANCE: f64 = 160.0;
+/// A press this close to a window's top edge resizes it rather than moves it.
+const RESIZE_EDGE: f64 = 6.0;
+/// The band at the top of a window that a press can drag it by: the title
+/// bar and a unified toolbar.
+const TITLE_BAND: f64 = 60.0;
 /// How often the Dock is looked for again, in case it restarted.
 const DOCK_CHECK: Duration = Duration::from_secs(2);
 /// `kCGEventSourceStateCombinedSessionState` and `kCGMouseButtonLeft`.
@@ -202,6 +216,68 @@ impl Drag {
     }
 }
 
+/// A press on the focused window's title bar. A window dragged by it moves
+/// point for point with the mouse, so once the app confirms that it moved
+/// that way, its frame comes from the mouse alone. That keeps the mark with
+/// the window, where asking a busy app at every step leaves it behind.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Grab {
+    /// The window's frame and the mouse when the button went down.
+    rect: Rect,
+    mouse: (f64, f64),
+    /// The app has confirmed the window moves with the mouse.
+    following: bool,
+    checked: Option<Instant>,
+}
+
+impl Grab {
+    /// A press at `mouse` that could drag the window at `rect` by its title.
+    fn new(rect: Rect, mouse: (f64, f64)) -> Option<Self> {
+        let (x, y) = mouse;
+        (x >= rect.x
+            && x <= rect.x + rect.width
+            && y >= rect.y + RESIZE_EDGE
+            && y <= rect.y + TITLE_BAND.min(rect.height))
+        .then_some(Self {
+            rect,
+            mouse,
+            following: false,
+            checked: None,
+        })
+    }
+
+    /// Where the window is with the mouse at `mouse`.
+    fn predict(&self, mouse: (f64, f64)) -> Rect {
+        Rect {
+            x: self.rect.x + mouse.0 - self.mouse.0,
+            y: self.rect.y + mouse.1 - self.mouse.1,
+            ..self.rect
+        }
+    }
+
+    /// Whether a fresh check against the app is due.
+    fn due(&self, now: Instant) -> bool {
+        !self.following
+            || self
+                .checked
+                .is_none_or(|at| now.duration_since(at) >= FOLLOW_CHECK)
+    }
+
+    /// Takes the frame the app reports at `now`: true while the mouse
+    /// explains it. A change of size is a resize, never followed.
+    fn confirm(&mut self, read: Rect, mouse: (f64, f64), now: Instant) -> bool {
+        self.checked = Some(now);
+        if read.width != self.rect.width || read.height != self.rect.height {
+            self.following = false;
+        } else if read != self.rect {
+            let expected = self.predict(mouse);
+            self.following = (read.x - expected.x).abs() <= FOLLOW_TOLERANCE
+                && (read.y - expected.y).abs() <= FOLLOW_TOLERANCE;
+        }
+        self.following
+    }
+}
+
 /// An observer on one app, added to this thread's run loop.
 struct Observer {
     pid: i32,
@@ -299,6 +375,8 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
     let mut last: Option<Option<Focused>> = None;
     // The focused window's element, to read its frame during a drag.
     let mut element: Option<CFType> = None;
+    let mut grab: Option<Grab> = None;
+    let mut was_pressed = false;
     while RUNNING.load(Ordering::SeqCst) == generation {
         let pid = frontmost_pid();
         let mut changed = false;
@@ -335,11 +413,23 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
             changed |= !open;
         }
         // A drag reports its moves late or only at its end, so while the
-        // button is down the frame is read directly.
+        // button is down the frame is followed directly: from the mouse
+        // once the window is seen to move with it, or else read each slice.
+        let mouse = mouse_location();
+        if !pressed {
+            grab = None;
+        } else if !was_pressed {
+            grab = last
+                .as_ref()
+                .and_then(Option::as_ref)
+                .zip(mouse)
+                .and_then(|(focused, mouse)| Grab::new(focused.rect, mouse));
+        }
+        was_pressed = pressed;
         if pressed
             && !(changed || events.changed)
             && let (Some(window), Some(Some(before))) = (element.as_ref(), last.as_ref())
-            && let Some(rect) = frame(window)
+            && let Some(rect) = follow(window, grab.as_mut(), mouse)
             && rect != before.rect
         {
             let moved = Focused {
@@ -382,6 +472,31 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
     if overview {
         super::report_overview(app, false);
     }
+}
+
+/// The focused window's frame during a press: predicted from the mouse
+/// while it is known to move with it, and read from the app otherwise.
+fn follow(window: &CFType, grab: Option<&mut Grab>, mouse: Option<(f64, f64)>) -> Option<Rect> {
+    let now = Instant::now();
+    match (grab, mouse) {
+        (Some(grab), Some(mouse)) if !grab.due(now) => Some(grab.predict(mouse)),
+        (Some(grab), Some(mouse)) => {
+            let read = frame(window)?;
+            Some(if grab.confirm(read, mouse, now) {
+                grab.predict(mouse)
+            } else {
+                read
+            })
+        }
+        _ => frame(window),
+    }
+}
+
+/// The mouse in top-left global points, as Accessibility gives frames.
+fn mouse_location() -> Option<(f64, f64)> {
+    let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState).ok()?;
+    let point = CGEvent::new(source).ok()?.location();
+    Some((point.x, point.y))
 }
 
 /// Whether the left mouse button is down, as while dragging a window.
@@ -567,6 +682,48 @@ mod tests {
         assert_eq!(drag.tick(start + Duration::from_millis(570)), Some(false));
         assert_eq!(drag.tick(start + Duration::from_millis(900)), None);
         assert_eq!(drag.moved(start + Duration::from_millis(950)), Some(true));
+    }
+
+    fn rect(x: f64, y: f64) -> Rect {
+        Rect {
+            x,
+            y,
+            width: 800.0,
+            height: 600.0,
+        }
+    }
+
+    #[test]
+    fn only_a_press_on_the_title_bar_can_drag_the_window() {
+        let window = rect(100.0, 50.0);
+        assert!(Grab::new(window, (400.0, 64.0)).is_some());
+        // The top edge resizes, the content and the outside do neither.
+        assert!(Grab::new(window, (400.0, 52.0)).is_none());
+        assert!(Grab::new(window, (400.0, 300.0)).is_none());
+        assert!(Grab::new(window, (50.0, 64.0)).is_none());
+    }
+
+    #[test]
+    fn a_title_bar_drag_is_followed_from_the_mouse_once_the_app_confirms_it() {
+        let start = Instant::now();
+        let mut grab = Grab::new(rect(100.0, 50.0), (400.0, 64.0)).unwrap();
+        assert!(grab.due(start));
+        // Not moved yet: nothing to follow.
+        assert!(!grab.confirm(rect(100.0, 50.0), (402.0, 64.0), start));
+        // The app's frame lags the mouse a little, but moves with it.
+        assert!(grab.confirm(rect(130.0, 60.0), (450.0, 80.0), start));
+        assert_eq!(grab.predict((500.0, 100.0)), rect(200.0, 86.0));
+        assert!(!grab.due(start + Duration::from_millis(50)));
+        assert!(grab.due(start + Duration::from_millis(100)));
+        // A frame far from the mouse stops the following.
+        assert!(!grab.confirm(rect(900.0, 60.0), (450.0, 80.0), start));
+        // So does a change of size: that is a resize.
+        assert!(grab.confirm(rect(130.0, 60.0), (450.0, 80.0), start));
+        let resized = Rect {
+            width: 820.0,
+            ..rect(130.0, 60.0)
+        };
+        assert!(!grab.confirm(resized, (450.0, 80.0), start));
     }
 
     #[test]
