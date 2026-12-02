@@ -6,7 +6,7 @@ import { useToast } from "../app/toast";
 import type { LeaderFocus } from "../leader/LeaderPage";
 import { workspacePaths } from "../leader/triggers";
 import { useLeaders } from "../leader/useLeaders";
-import { workspace, type AppRule, type Displays, type OpenWindows, type Profile } from "./api";
+import { workspace, type Displays, type OpenWindows, type Profile } from "./api";
 import Arrange from "./Arrange";
 import { healthOf, needsAttention, useHealthChecks } from "./health";
 import Inspector from "./Inspector";
@@ -42,7 +42,6 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
   const [creating, setCreating] = useState<Start | null>(initialStart);
   const [adjusting, setAdjusting] = useState(false);
   const [deskNames, setDeskNames] = useState<string[] | null>(null);
-  const [excludeRules, setExcludeRules] = useState<AppRule[]>([]);
   const [displays, setDisplays] = useState<Displays | null>(null);
   const [open, setOpen] = useState<OpenWindows | null>(null);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
@@ -63,9 +62,6 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
     workspace({ kind: "deskNames" })
       .then((names) => { if (current) setDeskNames(names ?? null); })
       .catch(() => { if (current) setDeskNames(null); });
-    workspace({ kind: "appRules" })
-      .then((rules) => { if (current) setExcludeRules(rules?.exclude ?? []); })
-      .catch(() => { if (current) setExcludeRules([]); });
     return () => { current = false; };
   }, [snapshot?.revision]);
 
@@ -121,7 +117,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
   const dialog = creating && (
     <NewWorkspace
       profiles={profiles}
-      displays={displays} deskNames={deskNames} excludeRules={excludeRules}
+      displays={displays} deskNames={deskNames}
       start={creating}
       onClose={() => setCreating(null)}
       onCreate={(profile) => {
@@ -241,7 +237,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
               key={current.id}
               profile={current}
               profiles={profiles}
-              displays={displays} deskNames={deskNames} excludeRules={excludeRules}
+              displays={displays} deskNames={deskNames}
               save={save}
               health={health}
               activation={run}
@@ -284,7 +280,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
           </>
         }>
           <div className="dlg-body">
-            <Arrange profile={current} displays={displays} deskNames={deskNames} excludeRules={excludeRules} onChange={profileChange} />
+            <Arrange profile={current} displays={displays} deskNames={deskNames} onChange={profileChange} />
           </div>
         </Dialog>
       )}

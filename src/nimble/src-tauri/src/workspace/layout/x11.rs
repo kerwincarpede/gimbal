@@ -360,6 +360,15 @@ fn xywh(values: &[u32]) -> Option<Rect> {
     })
 }
 
+/// An app's `StartupWMClass` from its desktop entry, for matching `wmClass`
+/// exclusion rules without an X11 connection.
+pub(super) fn app_identity(app: &AppId) -> super::WindowIdentity {
+    super::WindowIdentity {
+        wm_class: desktop_id(app).ok().and_then(startup_class),
+        ..super::WindowIdentity::default()
+    }
+}
+
 fn desktop_id(app: &AppId) -> Result<&str, String> {
     let AppId::DesktopId { id } = app else {
         return Err("An X11 window needs a desktop entry ID.".into());
@@ -404,11 +413,7 @@ impl WindowAccess for Desktop {
     type Handle = (u32, String);
 
     fn app_identity(&self, app: &AppId) -> super::WindowIdentity {
-        let wm_class = desktop_id(app).ok().and_then(startup_class);
-        super::WindowIdentity {
-            wm_class,
-            ..super::WindowIdentity::default()
-        }
+        app_identity(app)
     }
 
     fn window_identity(&self, (window, _): &Self::Handle, app: &AppId) -> super::WindowIdentity {

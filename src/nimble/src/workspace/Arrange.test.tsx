@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { HostContext, type Host } from "../app/platform";
 import { newShellCommand, type Action, type Target } from "../runtime/types";
 import { mockCommands } from "../test/mockCommands";
-import type { AppRule, Displays, Profile, SavedLayout, WorkspaceDisplay } from "./api";
+import type { Displays, Profile, SavedLayout, WorkspaceDisplay } from "./api";
 import Arrange, { Canvas } from "./Arrange";
 
 const OFF: Target = { type: "unavailable" };
@@ -41,18 +41,16 @@ interface HarnessProps {
   initial: Profile;
   displays: Displays | null;
   host?: Host;
-  excludeRules?: AppRule[];
   onChange?: (profile: Profile, options?: { quiet?: boolean }) => void;
 }
 
-function Harness({ initial, displays, host = { platform: "macos", wayland: false }, excludeRules = [], onChange }: HarnessProps) {
+function Harness({ initial, displays, host = { platform: "macos", wayland: false }, onChange }: HarnessProps) {
   const [current, setCurrent] = useState(initial);
   return (
     <HostContext.Provider value={host}>
       <Arrange
         profile={current}
         displays={displays}
-        excludeRules={excludeRules}
         onChange={(next, options) => {
           setCurrent(next);
           onChange?.(next, options);
@@ -257,17 +255,22 @@ describe("Arrange", () => {
     expect(screen.getByText("Add an app to place its window.")).toBeInTheDocument();
   });
 
-  it("warns about excluded apps on the Arrange canvas while preserving their saved placements", () => {
+  it("warns about excluded apps on the Arrange canvas while preserving their saved placements", async () => {
+    mockCommands({
+      workspace_request: ({ request }) => {
+        if (request.kind !== "excludedApps") throw new Error(`Unexpected ${request.kind}`);
+        return request.apps.map((app) => app.kind === "bundleId" && ["com.figma.Desktop", "com.tinyspeck.slackmacgap"].includes(app.id));
+      },
+    });
     const onChange = vi.fn();
     const { container } = render(
       <Harness
         initial={profile({ layouts: [desk] })}
         displays={connected([builtIn, studio])}
-        excludeRules={[{ bundleId: "com.figma.Desktop" }, { bundleId: "com.tinyspeck.slackmacgap" }]}
         onChange={onChange}
       />,
     );
-    expect(screen.getByRole("status")).toHaveTextContent("Figma is excluded. Nimble opens it but won't place it here. Its saved spot is kept.");
+    expect(await screen.findByRole("status")).toHaveTextContent("Figma is excluded. Nimble opens it but won't place it here. Its saved spot is kept.");
     const figmaRect = screen.getByRole("button", { name: "Figma window, Excluded · not positioned" });
     expect(figmaRect).toHaveClass("wrect", "ex");
     // Unplaced excluded app cannot have a new placement created.

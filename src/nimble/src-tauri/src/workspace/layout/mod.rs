@@ -75,6 +75,32 @@ pub(super) fn is_app_excluded(
     })
 }
 
+/// Whether each Bench app is excluded on this computer, resolving its name or
+/// window class as placement does, so the Benches page marks exactly the apps
+/// a run will leave alone.
+pub(super) fn excluded_apps(apps: &[AppId], tiling: &crate::tiling::TilingConfig) -> Vec<bool> {
+    let platform = Platform::current();
+    apps.iter()
+        .map(|app| is_app_excluded(tiling, platform, app, &resolve_identity(app)))
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn resolve_identity(app: &AppId) -> WindowIdentity {
+    macos::app_identity(app)
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_identity(app: &AppId) -> WindowIdentity {
+    x11::app_identity(app)
+}
+
+/// Windows rules match the exe path or AUMID the Bench item names itself.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn resolve_identity(_app: &AppId) -> WindowIdentity {
+    WindowIdentity::default()
+}
+
 /// How long a capture of open windows may spend listing apps' windows.
 const CAPTURE_TIME: Duration = Duration::from_secs(5);
 /// The most running apps a capture lists windows for.
@@ -1126,6 +1152,52 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use super::*;
+
+    #[test]
+    fn excluded_apps_mark_only_apps_this_computer_excludes() {
+        let (excluded, other, rule) = match Platform::current() {
+            Platform::Macos => (
+                AppId::BundleId {
+                    id: "org.nimble.FakeExcluded".into(),
+                },
+                AppId::BundleId {
+                    id: "org.nimble.FakeManaged".into(),
+                },
+                serde_json::json!({"bundleId": "org.nimble.FakeExcluded"}),
+            ),
+            Platform::Windows => (
+                AppId::Exe {
+                    path: "C:\\Tools\\FakeExcluded.exe".into(),
+                },
+                AppId::Exe {
+                    path: "C:\\Tools\\FakeManaged.exe".into(),
+                },
+                serde_json::json!({"exe": "FakeExcluded.exe"}),
+            ),
+            Platform::Linux => (
+                AppId::DesktopId {
+                    id: "org.nimble.FakeExcluded".into(),
+                },
+                AppId::DesktopId {
+                    id: "org.nimble.FakeManaged".into(),
+                },
+                serde_json::json!({"desktopId": "org.nimble.FakeExcluded"}),
+            ),
+        };
+        let tiling = crate::tiling::TilingConfig::from_namespace(Some(&serde_json::json!({
+            "exclude": [rule]
+        })))
+        .unwrap();
+        assert_eq!(
+            excluded_apps(&[excluded.clone(), other.clone()], &tiling),
+            [true, false]
+        );
+        assert_eq!(
+            excluded_apps(&[excluded, other], &crate::tiling::TilingConfig::default()),
+            [false, false]
+        );
+    }
+
     use crate::runtime::action::{Action, CommandMode, CommandSpec, PlatformTargets};
 
     fn display(

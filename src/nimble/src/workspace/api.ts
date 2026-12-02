@@ -204,6 +204,7 @@ export type WorkspaceRequest =
   | { kind: "displays" }
   | { kind: "deskNames" }
   | { kind: "appRules" }
+  | { kind: "excludedApps"; apps: AppId[] }
   | { kind: "activate"; profileId: string; folder: string; basedOn: string }
   | { kind: "switch"; profileId: string; folder: string; basedOn: string }
   | { kind: "restore"; profileId: string; folder: string; basedOn: string }
@@ -222,6 +223,7 @@ export interface WorkspaceResults {
   displays: Displays;
   deskNames: string[];
   appRules: AppRulesSnapshot;
+  excludedApps: boolean[];
   activate: Activation;
   switch: Activation;
   restore: Activation;

@@ -335,27 +335,7 @@ impl WindowAccess for Desktop {
     }
 
     fn app_identity(&self, app: &AppId) -> super::WindowIdentity {
-        let AppId::BundleId { id } = app else {
-            return super::WindowIdentity::default();
-        };
-        autoreleasepool(|_| {
-            let query = NSString::from_str(id);
-            let running_name =
-                NSRunningApplication::runningApplicationsWithBundleIdentifier(&query)
-                    .iter()
-                    .find_map(|entry| entry.localizedName().map(|name| name.to_string()));
-            let app_name = running_name.or_else(|| {
-                let url =
-                    NSWorkspace::sharedWorkspace().URLForApplicationWithBundleIdentifier(&query)?;
-                let path = url.path()?.to_string();
-                crate::workspace::apps::bundle_name(std::path::Path::new(&path))
-            });
-            super::WindowIdentity {
-                app: Some(app.clone()),
-                app_name,
-                wm_class: None,
-            }
-        })
+        app_identity(app)
     }
 
     fn window_identity(&self, (_, pid, _): &Self::Handle, _app: &AppId) -> super::WindowIdentity {
@@ -583,6 +563,31 @@ pub(in crate::workspace) fn manager_apps() -> (Option<String>, Option<String>) {
             }
         };
         (focused, conflict)
+    })
+}
+
+/// An app's name from its bundle ID, running or installed, for matching
+/// `appName` exclusion rules. Needs no Accessibility permission.
+pub(super) fn app_identity(app: &AppId) -> super::WindowIdentity {
+    let AppId::BundleId { id } = app else {
+        return super::WindowIdentity::default();
+    };
+    autoreleasepool(|_| {
+        let query = NSString::from_str(id);
+        let running_name = NSRunningApplication::runningApplicationsWithBundleIdentifier(&query)
+            .iter()
+            .find_map(|entry| entry.localizedName().map(|name| name.to_string()));
+        let app_name = running_name.or_else(|| {
+            let url =
+                NSWorkspace::sharedWorkspace().URLForApplicationWithBundleIdentifier(&query)?;
+            let path = url.path()?.to_string();
+            crate::workspace::apps::bundle_name(std::path::Path::new(&path))
+        });
+        super::WindowIdentity {
+            app: Some(app.clone()),
+            app_name,
+            wm_class: None,
+        }
     })
 }
 

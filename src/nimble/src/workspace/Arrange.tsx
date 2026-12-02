@@ -3,7 +3,7 @@ import { Icon } from "../app/icons";
 import { useHost } from "../app/platform";
 import { AppTile, CommandFields } from "../runtime/TargetFields";
 import type { Platform } from "../runtime/types";
-import type { AppRule, Displays, Placement, Profile, RelativeRect, SavedLayout } from "./api";
+import type { Displays, Placement, Profile, RelativeRect, SavedLayout } from "./api";
 import {
   LAYOUT_PRESETS,
   ambiguousPlacements,
@@ -17,7 +17,7 @@ import {
 } from "./layouts";
 import { PlacementDestination, WorkspacePicker } from "./Destinations";
 import { plural } from "./profile";
-import { EXCLUDED_LABEL, isExcludedItem } from "./rules";
+import { EXCLUDED_LABEL, isExcludedItem, useExcludedApps, type ExcludedApps } from "./rules";
 
 function joinNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? "";
@@ -40,7 +40,8 @@ interface CanvasProps {
   layout: SavedLayout;
   live: Displays | null;
   platform: Platform;
-  excludeRules?: AppRule[];
+  /** Apps App rules exclude here, from `useExcludedApps`. */
+  excluded?: ExcludedApps;
   selected?: string | null;
   onSelect?: (placementId: string) => void;
   onDisplay?: (displayId: string) => void;
@@ -48,7 +49,7 @@ interface CanvasProps {
 }
 
 /** The displays of one setup drawn to scale and in position, with each window's rectangle. */
-export function Canvas({ profile, layout, live, platform, excludeRules = [], selected, onSelect, onDisplay, mini }: CanvasProps) {
+export function Canvas({ profile, layout, live, platform, excluded: excludedApps = new Set(), selected, onSelect, onDisplay, mini }: CanvasProps) {
   const displays = canvasDisplays(layout, live?.platform === platform ? live.displays : []);
   return (
     <div className={`canvas${mini ? " mini" : ""}`} data-platform={platform} aria-label={mini ? undefined : "Display layout"} aria-hidden={mini || undefined}>
@@ -68,7 +69,7 @@ export function Canvas({ profile, layout, live, platform, excludeRules = [], sel
               {layout.placements.filter((placement) => placement.displayId === display.id).map((placement) => {
                 const item = profile.items.find(({ id }) => id === placement.itemId);
                 if (!item) return null;
-                const excluded = isExcludedItem(excludeRules, platform, item);
+                const excluded = isExcludedItem(excludedApps, platform, item);
                 const style = { left: `${placement.rect.x}%`, top: `${placement.rect.y}%`, width: `${placement.rect.width}%`, height: `${placement.rect.height}%` };
                 const suffix = excluded ? EXCLUDED_LABEL : placement.desk ?? "No workspace";
                 const body = (
@@ -98,7 +99,6 @@ interface ArrangeProps {
   profile: Profile;
   displays: Displays | null;
   deskNames?: string[] | null;
-  excludeRules?: AppRule[];
   onChange: (profile: Profile, options?: { quiet?: boolean }) => void;
 }
 
@@ -106,7 +106,7 @@ interface ArrangeProps {
  * Arrange windows: pick a display setup, pick an app, then a preset, and the
  * window's rectangle snaps into place. Exact percentages sit under a disclosure.
  */
-export default function Arrange({ profile, displays, deskNames = null, excludeRules = [], onChange }: ArrangeProps) {
+export default function Arrange({ profile, displays, deskNames = null, onChange }: ArrangeProps) {
   const { platform, wayland } = useHost();
   const ids = useId();
   const layouts = profile.layouts ?? [];
@@ -117,11 +117,12 @@ export default function Arrange({ profile, displays, deskNames = null, excludeRu
   const current = mine[Math.min(setup, mine.length - 1)] ?? null;
   const placement = current?.layout.placements.find(({ id }) => id === selected) ?? null;
   const apps = appItemsForPlatform(profile, platform);
+  const excludedApps = useExcludedApps(platform, apps);
   const excludedPlaced = current
-    ? apps.filter((app) => isExcludedItem(excludeRules, platform, app) && current.layout.placements.some((p) => p.itemId === app.id))
+    ? apps.filter((app) => isExcludedItem(excludedApps, platform, app) && current.layout.placements.some((p) => p.itemId === app.id))
     : [];
   const selectedItem = placement ? profile.items.find(({ id }) => id === placement.itemId) ?? null : null;
-  const selectedExcluded = !!selectedItem && isExcludedItem(excludeRules, platform, selectedItem);
+  const selectedExcluded = !!selectedItem && isExcludedItem(excludedApps, platform, selectedItem);
 
   if (platform === "linux" && wayland) {
     return (
@@ -205,7 +206,7 @@ export default function Arrange({ profile, displays, deskNames = null, excludeRu
             layout={current.layout}
             live={displays}
             platform={platform}
-            excludeRules={excludeRules}
+            excluded={excludedApps}
             selected={selected}
             onSelect={setSelected}
             onDisplay={(displayId) => placement && !selectedExcluded && updatePlacement({ displayId })}
@@ -226,7 +227,7 @@ export default function Arrange({ profile, displays, deskNames = null, excludeRu
               <div className="place-apps">
                 {apps.length ? apps.map((app) => {
                   const placed = current.layout.placements.find((p) => p.itemId === app.id);
-                  const excluded = isExcludedItem(excludeRules, platform, app);
+                  const excluded = isExcludedItem(excludedApps, platform, app);
                   const on = !!placed && placed.id === selected;
                   return (
                     <button

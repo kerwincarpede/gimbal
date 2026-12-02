@@ -15,6 +15,27 @@ pub const DESK_DISPLAYS: &str = "deskDisplays";
 #[cfg(unix)]
 const EDIT_PENDING: &str = "Nimble couldn't finish or undo a Workspace edit. Check that your Nimble folder can be written, then try again.";
 
+/// Why nothing is placed while no usable tiling settings have been read.
+#[cfg(unix)]
+const TILING_UNREAD: &str =
+    "Nimble won't place windows until tiling.toml is fixed, so no excluded app is moved.";
+
+/// How long a blocked release of an excluded app's parked windows waits
+/// before trying again on its own. A rule or display change, or **Try
+/// again**, retries at once.
+#[cfg(unix)]
+const RELEASE_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// What a blocked release saw, so it is retried only when that changes, when
+/// asked, or after `RELEASE_RETRY`.
+#[cfg(unix)]
+#[derive(Clone, PartialEq)]
+struct BlockedRelease {
+    exclude: Vec<crate::tiling::AppRule>,
+    displays: Value,
+    retry_at: std::time::Instant,
+}
+
 /// Parked windows of excluded apps still waiting to return to view before
 /// Nimble releases ownership of them.
 pub(crate) fn pending_exclusion_releases() -> Vec<PendingExclusionRelease> {
@@ -101,6 +122,9 @@ struct State {
     /// Tiling holds still while ownership is kept.
     paused: bool,
     tiling_config: crate::tiling::TilingConfig,
+    /// No usable tiling settings have been read yet, so which apps are
+    /// excluded is unknown and nothing is placed.
+    tiling_unread: bool,
     desks: desks::Desks,
     actions: actions::Tracker,
     desk_error: Option<String>,
@@ -111,6 +135,7 @@ struct State {
     observed_topology: Option<Topology>,
     isolation_recovery_error: Option<String>,
     pending_exclusion_releases: Vec<PendingExclusionRelease>,
+    blocked_release: Option<BlockedRelease>,
     recovery_error: Option<String>,
     login_management_reason: Option<String>,
     tiled: usize,
@@ -150,6 +175,7 @@ impl State {
         self.ownership() == "manager"
             && !self.paused
             && !self.workspace_edit_pending
+            && !self.tiling_unread
             && !self.recovery_pending()
     }
 
@@ -256,6 +282,7 @@ impl Manager {
                 quitting: false,
                 paused: false,
                 tiling_config: crate::tiling::TilingConfig::default(),
+                tiling_unread: false,
                 desks,
                 actions: actions::Tracker::default(),
                 desk_error,
@@ -266,6 +293,7 @@ impl Manager {
                 observed_topology: None,
                 isolation_recovery_error: None,
                 pending_exclusion_releases: Vec::new(),
+                blocked_release: None,
                 recovery_error: None,
                 login_management_reason: None,
                 tiled: 0,
@@ -380,6 +408,41 @@ impl Manager {
         self
     }
 
+    /// Rereads the app rules so a command never acts on an older copy.
+    /// Returns whether usable rules are loaded.
+    fn reread_tiling(&self, state: &mut State) -> bool {
+        if let Some(read_tiling) = &self.read_tiling
+            && let Ok(tiling) = read_tiling()
+        {
+            state.tiling_config = tiling;
+            state.tiling_unread = false;
+        }
+        !state.tiling_unread
+    }
+
+    /// Tries a blocked release of excluded apps' parked windows again now,
+    /// for **Try again** in App rules. Still blocked comes back as an error.
+    fn retry_exclusion_release(&self) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap();
+        self.reread_tiling(&mut state);
+        state.blocked_release = None;
+        let screens = crate::tiling::screens(&state.observation.displays);
+        let mut tiler = self.tiler.lock().unwrap();
+        Self::check_isolation(&mut state, &mut tiler, &screens);
+        drop(tiler);
+        state.revision += 1;
+        self.changed.notify_all();
+        self.wake();
+        if state.pending_exclusion_releases.is_empty() {
+            Ok(())
+        } else {
+            Err(state
+                .isolation_recovery_error
+                .clone()
+                .unwrap_or_else(|| "Some excluded windows are still parked.".into()))
+        }
+    }
+
     fn bench_command(&self, command: &str, target: Option<&str>) -> Result<(), String> {
         (self.run_bench)(command, target)
     }
@@ -463,12 +526,29 @@ impl Manager {
             None,
         );
         if excluded_pending.is_empty() {
+            state.blocked_release = None;
             if !state.pending_exclusion_releases.is_empty() && !state.isolation.needs_recovery() {
                 // The rule was removed while a release was blocked.
                 state.isolation_recovery_error = None;
             }
             state.pending_exclusion_releases.clear();
             return Ok(());
+        }
+        // A blocked release waits for a change, Try again or the back-off
+        // instead of pulling at the window every tick.
+        let seen = (
+            state.tiling_config.exclude.clone(),
+            state.observation.displays.clone(),
+        );
+        if let Some(blocked) = &state.blocked_release
+            && (&blocked.exclude, &blocked.displays) == (&seen.0, &seen.1)
+            && std::time::Instant::now() < blocked.retry_at
+            && !state.pending_exclusion_releases.is_empty()
+        {
+            return Err(state
+                .isolation_recovery_error
+                .clone()
+                .unwrap_or_else(|| "Some excluded windows are still parked.".into()));
         }
         // Callers only release while Nimble owns placement; these keep the
         // windows parked and say why if that ever changes.
@@ -506,6 +586,7 @@ impl Manager {
                     state.desks.drop_window(id);
                 }
                 state.pending_exclusion_releases.clear();
+                state.blocked_release = None;
                 if !state.isolation.needs_recovery() {
                     state.isolation_recovery_error = None;
                 }
@@ -513,6 +594,11 @@ impl Manager {
             }
             Err((error, blocked)) => {
                 tiler.set_parked(&state.isolation);
+                state.blocked_release = Some(BlockedRelease {
+                    exclude: seen.0,
+                    displays: seen.1,
+                    retry_at: std::time::Instant::now() + RELEASE_RETRY,
+                });
                 state.pending_exclusion_releases = blocked;
                 state.isolation_recovery_error = Some(error.clone());
                 Err(error)
@@ -702,9 +788,10 @@ impl Manager {
             state.observation = next;
             state.observed_topology = observed_topology;
             if let Some(tiling) = tiling_update
-                && tiling != state.tiling_config
+                && (tiling != state.tiling_config || state.tiling_unread)
             {
                 state.tiling_config = tiling;
+                state.tiling_unread = false;
                 changed = true;
             }
             match config {
@@ -866,10 +953,8 @@ impl Manager {
             return Err("Window management is paused.".into());
         }
         let screens = crate::tiling::screens(&state.observation.displays);
-        if let Some(read_tiling) = &self.read_tiling
-            && let Ok(tiling) = read_tiling()
-        {
-            state.tiling_config = tiling;
+        if !self.reread_tiling(&mut state) {
+            return Err(TILING_UNREAD.into());
         }
         let mut tiler = self.tiler.lock().unwrap();
         let topology = Self::check_isolation(&mut state, &mut tiler, &screens);
@@ -1148,10 +1233,8 @@ impl Manager {
         place: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
         let mut state = self.state.lock().unwrap();
-        if let Some(read_tiling) = &self.read_tiling
-            && let Ok(tiling) = read_tiling()
-        {
-            state.tiling_config = tiling;
+        if !self.reread_tiling(&mut state) {
+            return Err(TILING_UNREAD.into());
         }
         let screens = crate::tiling::screens(&state.observation.displays);
         let mut tiler = self.tiler.lock().unwrap();
@@ -1243,11 +1326,7 @@ impl Manager {
             return Ok(());
         }
         let result = (|| {
-            if let Some(read_tiling) = &self.read_tiling
-                && let Ok(tiling) = read_tiling()
-            {
-                state.tiling_config = tiling;
-            }
+            let rules_read = self.reread_tiling(&mut state);
             let screens = crate::tiling::screens(&state.observation.displays);
             state.isolation.require_recovery();
             Self::recover_isolation(&mut state, &mut tiler, &screens)?;
@@ -1262,7 +1341,9 @@ impl Manager {
             }
             let config = state.tiling_config.clone();
             tiler.set_overlay(&state.desks.config.overlay);
-            if sweep && !restrict_sweep {
+            // Without readable rules a sweep can't tell which apps are
+            // excluded, so it only replays what Nimble itself moved.
+            if sweep && !restrict_sweep && rules_read {
                 tiler.collect_stranded(&screens, &config)?;
             }
             tiler.run(crate::tiling::Command::Restore, &screens, &config)?;
@@ -1319,8 +1400,10 @@ impl Manager {
     ) -> hooks::Sample {
         let mut sample = hooks::Sample::Off;
         let debounce = self.action_debounce;
+        let fallback = self.read_tiling.as_deref();
         let tile = |state: &mut State, tiler: &mut Tiler| {
-            let (next, changed) = Self::tile_state(state, tiler, config, settings, debounce);
+            let (next, changed) =
+                Self::tile_state(state, tiler, config, settings, fallback, debounce);
             sample = next;
             (refresh && Self::sample_window_app(state, tiler)) || changed
         };
@@ -1348,26 +1431,41 @@ impl Manager {
         tiler: &mut Tiler,
         config: &mut crate::tiling::TilingConfig,
         settings: impl FnOnce() -> Result<crate::tiling::TilingConfig, String>,
+        fallback: Option<&(dyn Fn() -> Result<crate::tiling::TilingConfig, String> + Send + Sync)>,
         action_debounce: std::time::Duration,
     ) -> (hooks::Sample, bool) {
         use crate::tiling::{Command, screens};
         let mut error = None;
         if state.ownership() == "manager" {
-            match settings() {
-                Ok(next) => {
-                    // Hooks never move a window, and exclude rule additions use
-                    // targeted parked-window release without unparking unrelated
-                    // apps. Other layout edits reset the isolation gate.
-                    let mut layout = config.clone();
-                    layout.hooks = next.hooks.clone();
-                    layout.exclude = next.exclude.clone();
-                    if layout != next {
-                        state.isolation.reset_gate();
-                    }
-                    *config = next;
-                    state.tiling_config = config.clone();
+            let mut apply = |state: &mut State, next: crate::tiling::TilingConfig| {
+                // Hooks never move a window, and exclude rule additions use
+                // targeted parked-window release without unparking unrelated
+                // apps. Other layout edits reset the isolation gate.
+                let mut layout = config.clone();
+                layout.hooks = next.hooks.clone();
+                layout.exclude = next.exclude.clone();
+                layout.problems = next.problems.clone();
+                if layout != next {
+                    state.isolation.reset_gate();
                 }
-                Err(failure) => error = Some(failure),
+                *config = next;
+                state.tiling_config = config.clone();
+                state.tiling_unread = false;
+            };
+            match settings() {
+                Ok(next) => apply(state, next),
+                // A broken tiling.toml falls back to its last good copy, so
+                // its exclusions still hold; with none, nothing is placed.
+                Err(failure) => match fallback.map(|read| read()) {
+                    Some(Ok(last_good)) => {
+                        apply(state, last_good);
+                        error = Some(format!(
+                            "{failure} Nimble is using the last good copy until it's fixed."
+                        ));
+                    }
+                    _ if state.tiling_unread => error = Some(format!("{failure} {TILING_UNREAD}")),
+                    _ => error = Some(failure),
+                },
             }
         }
         let screens = screens(&state.observation.displays);
@@ -1396,7 +1494,7 @@ impl Manager {
             active: state.tiling(),
         };
         let result = tiler.run(command, &screens, &config).and_then(|tiled| {
-            if state.ownership() == "manager" && !state.recovery_pending() {
+            if state.ownership() == "manager" && !state.recovery_pending() && !state.tiling_unread {
                 if state.paused {
                     let _ = tiler.sample()?;
                 }
@@ -1619,15 +1717,21 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             Ok(desks::Config::parse(value.as_ref())?.with_displays(displays.as_ref()))
         };
         let read_tiling_app = app.clone();
+        // tiling.toml as it is now, or its last good copy when it is broken,
+        // without writing either.
         let read_tiling = move || {
             use tauri::Manager as _;
             let store = read_tiling_app
                 .state::<crate::runtime::RuntimeState>()
                 .store();
-            let tiling = store
+            let current = store
                 .peek_namespace("tiling")
-                .map_err(|error| error.to_string())?;
-            crate::tiling::TilingConfig::from_namespace(tiling.as_ref())
+                .map_err(|error| error.to_string())
+                .and_then(|tiling| crate::tiling::TilingConfig::from_namespace(tiling.as_ref()));
+            current.or_else(|error| {
+                let last_good = store.read_namespace("tiling").map_err(|_| error.clone())?;
+                crate::tiling::TilingConfig::from_namespace(last_good.as_ref()).map_err(|_| error)
+            })
         };
         let observe_app = app.clone();
         let observe = move || crate::workspace::manager_observation(&observe_app);
@@ -1645,6 +1749,8 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             let path = runtime.workspace_data().join("desk-recovery.json");
             let mut state = manager.state.lock().unwrap();
             state.workspace_edit_pending = runtime.store().has_workspace_edit();
+            // Nothing is placed until the app rules have been read once.
+            state.tiling_unread = true;
             state.isolation = Isolation::open(Ok(path));
         }
         {
@@ -5185,6 +5291,88 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_tiling_file_at_startup_uses_the_last_good_rules_or_places_nothing() {
+        let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
+            windows: vec![
+                observed_win(1, "com.mitchellh.ghostty", "Ghostty", 40, 40, 400, 400),
+                observed_win(2, "com.grabit.app", "Grab-it", 180, 120, 360, 260),
+            ],
+            hidden_or_protected: Default::default(),
+            focused: Some(1),
+            raised: Vec::new(),
+            closed: Vec::new(),
+            topology: isolated_topology(),
+            stale: Default::default(),
+            unavailable: Default::default(),
+            permission_lost: false,
+            fresh_snapshot: true,
+            written: Vec::new(),
+        }));
+        let last_good: Arc<Mutex<Result<crate::tiling::TilingConfig, String>>> =
+            Arc::new(Mutex::new(Err("tiling.toml has a mistake.".into())));
+        let reader = last_good.clone();
+        let manager = Manager::with_config(
+            || Observation {
+                supported: true,
+                permission: true,
+                displays: isolated_displays(),
+                focused: Some("com.mitchellh.ghostty".into()),
+                conflict: None,
+            },
+            || Ok(desks::Config::legacy()),
+            Box::new(IsolatedFake(desktop.clone())),
+        )
+        .with_tiling(move || reader.lock().unwrap().clone());
+        manager.update(|state| {
+            state.requested = true;
+            state.tiling_unread = true;
+            true
+        });
+        let broken = || Err("tiling.toml has a mistake.".to_string());
+        let mut config = crate::tiling::TilingConfig::default();
+
+        // No last good copy: nothing is placed, and the status says why.
+        manager.tile(&mut config, broken);
+        assert!(desktop.lock().unwrap().written.is_empty());
+        let status = snapshot(&manager);
+        assert!(
+            status["tilingError"]
+                .as_str()
+                .unwrap()
+                .contains("won't place windows until tiling.toml is fixed")
+        );
+        assert!(!manager.state.lock().unwrap().tiling());
+        assert_eq!(
+            manager.desk_command("desk-switch", Some("2"), false),
+            Err(TILING_UNREAD.into())
+        );
+        assert_eq!(
+            manager.bench_frame(|_| Ok(1), || Ok(())),
+            Err(TILING_UNREAD.into())
+        );
+        assert!(desktop.lock().unwrap().written.is_empty());
+
+        // A last good copy excluding Grab-it: Ghostty tiles, Grab-it stays put.
+        *last_good.lock().unwrap() = crate::tiling::TilingConfig::from_namespace(Some(&json!({
+            "inner": 0,
+            "outer": 0,
+            "exclude": [{"bundleId": "com.grabit.app"}]
+        })));
+        manager.tile(&mut config, broken);
+        assert!(
+            snapshot(&manager)["tilingError"]
+                .as_str()
+                .unwrap()
+                .contains("last good copy")
+        );
+        assert!(manager.state.lock().unwrap().tiling());
+        let written = desktop.lock().unwrap().written.clone();
+        assert!(written.iter().any(|m| m.id == 1), "Ghostty tiles");
+        assert!(written.iter().all(|m| m.id != 2), "Grab-it never moves");
+        assert_eq!(frame_in(&desktop, 2).x, 180);
+    }
+
+    #[test]
     fn excluded_windows_refuse_desk_commands_update_hooks_and_release_safely_when_parked() {
         let dir = tempfile::tempdir().unwrap();
         let journal = dir.path().join("desk-recovery.json");
@@ -5279,10 +5467,23 @@ mod tests {
         assert_eq!(pending[0]["workspace"], "1");
         assert!(frame_in(&desktop, 1).x >= 999);
 
-        // Case 2: Once Grab-it is un-minimised, the next tick returns Grab-it to a verified
-        // reachable frame and releases ownership of Grab-it while keeping Ghostty (1) parked!
+        // A blocked release isn't retried every tick: nothing changed, so
+        // the next ticks leave the window alone and keep reporting it.
+        let attempts = desktop.lock().unwrap().written.len();
+        manager.tile(&mut config, || Ok(tiling_state.lock().unwrap().clone()));
+        manager.tile(&mut config, || Ok(tiling_state.lock().unwrap().clone()));
+        assert_eq!(desktop.lock().unwrap().written.len(), attempts);
+        assert_eq!(snapshot(&manager)["deskMode"], "recoveryPending");
+
+        // Case 2: Once Grab-it is un-minimised, Try again returns it to a verified
+        // reachable frame and releases ownership of Grab-it while keeping Ghostty (1) parked.
         desktop.lock().unwrap().hidden_or_protected.remove(&2);
         manager.tile(&mut config, || Ok(tiling_state.lock().unwrap().clone()));
+        assert!(
+            frame_in(&desktop, 2).x >= 999,
+            "still waiting for Try again"
+        );
+        manager.retry_exclusion_release().unwrap();
         assert!(frame_in(&desktop, 2).x < 999);
         assert_eq!(frame_in(&desktop, 2), grabit_initial);
         assert!(

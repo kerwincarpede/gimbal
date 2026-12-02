@@ -415,6 +415,11 @@ pub struct TilingConfig {
     pub exclude: Vec<AppRule>,
     pub shortcuts: ShortcutConfig,
     pub hooks: HookConfig,
+    /// Why each unusable `[[float]]` or `[[exclude]]` entry matches nothing,
+    /// found while reading the namespace.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub problems: Vec<String>,
 }
 
 impl Default for TilingConfig {
@@ -429,38 +434,63 @@ impl Default for TilingConfig {
             exclude: Vec::new(),
             shortcuts: ShortcutConfig::default(),
             hooks: HookConfig::default(),
+            problems: Vec::new(),
         }
     }
 }
 
 impl TilingConfig {
     /// Reads the namespace; a missing one gives the defaults.
+    ///
+    /// Each `[[float]]` and `[[exclude]]` entry is read on its own. An entry
+    /// that can't be read, or that names no usable app, matches nothing and
+    /// is listed in `problems`; it never invalidates the other rules or
+    /// settings, so one typo can't switch off every exclusion.
     pub fn from_namespace(value: Option<&serde_json::Value>) -> Result<Self, String> {
-        let config: Self = match value {
-            None => Self::default(),
-            Some(value) => serde_json::from_value(value.clone())
-                .map_err(|error| format!("The tiling settings are not valid: {error}"))?,
+        let Some(value) = value else {
+            return Ok(Self::default());
         };
+        let mut value = value.clone();
+        let mut problems = Vec::new();
+        let mut tables = Vec::new();
+        for table in ["float", "exclude"] {
+            let mut rules = Vec::new();
+            let raw = value
+                .as_object_mut()
+                .and_then(|object| object.remove(table));
+            match raw {
+                None => {}
+                Some(serde_json::Value::Array(entries)) => {
+                    for (index, entry) in entries.into_iter().enumerate() {
+                        let number = index + 1;
+                        match serde_json::from_value::<AppRule>(entry) {
+                            Ok(rule) => {
+                                if let Err(error) = rule.validate() {
+                                    problems.push(format!("[[{table}]] rule {number}: {error}"));
+                                }
+                                rules.push(rule);
+                            }
+                            Err(error) => {
+                                problems.push(format!("[[{table}]] rule {number}: {error}"));
+                            }
+                        }
+                    }
+                }
+                Some(_) => problems.push(format!("`{table}` must be a list of [[{table}]] rules.")),
+            }
+            tables.push(rules);
+        }
+        let mut config: Self = serde_json::from_value(value)
+            .map_err(|error| format!("The tiling settings are not valid: {error}"))?;
+        config.exclude = tables.pop().unwrap_or_default();
+        config.float = tables.pop().unwrap_or_default();
+        config.problems = problems;
         Ok(config)
     }
 
-    /// Why each unusable `[[float]]` or `[[exclude]]` rule matches nothing.
-    /// One bad rule never invalidates the rest of the tiling settings, so
-    /// every other exclusion keeps working while the file is fixed.
+    /// Why each unusable `[[float]]` or `[[exclude]]` entry matches nothing.
     pub fn rule_problems(&self) -> Vec<String> {
-        let float = self.float.iter().map(|rule| ("float", rule));
-        let exclude = self.exclude.iter().map(|rule| ("exclude", rule));
-        let mut counts = std::collections::BTreeMap::<&str, usize>::new();
-        float
-            .chain(exclude)
-            .filter_map(|(table, rule)| {
-                let count = counts.entry(table).or_default();
-                *count += 1;
-                rule.validate()
-                    .err()
-                    .map(|error| format!("[[{table}]] rule {count}: {error}"))
-            })
-            .collect()
+        self.problems.clone()
     }
 
     /// Whether a macOS app is excluded from window management and Bench placement.
@@ -960,5 +990,30 @@ mod tests {
             assert!(!config.excludes_linux(Some("org.a.b"), None));
         }
         assert!(config.rule_problems().is_empty());
+
+        // A wrongly typed entry is reported and dropped; the rest still apply.
+        let config = TilingConfig::from_namespace(Some(&json!({
+            "inner": 4,
+            "float": [{"appName": "Calculator"}, {"bundleId": 5}],
+            "exclude": [
+                {"platform": "amiga", "bundleId": "com.a.b"},
+                {"bundleId": "com.grabit.app"}
+            ]
+        })))
+        .unwrap();
+        assert_eq!(config.float.len(), 1);
+        assert_eq!(config.exclude.len(), 1);
+        assert!(config.excludes_macos(Some("com.grabit.app"), "Grab-it"));
+        assert!(config.floats(None, "Calculator"));
+        let problems = config.rule_problems();
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems[0].starts_with("[[float]] rule 2: "));
+        assert!(problems[1].starts_with("[[exclude]] rule 1: "));
+        let not_a_list =
+            TilingConfig::from_namespace(Some(&json!({"exclude": "com.grabit.app"}))).unwrap();
+        assert!(not_a_list.exclude.is_empty());
+        assert_eq!(not_a_list.rule_problems().len(), 1);
+        // Any other mistake still makes the settings invalid.
+        assert!(TilingConfig::from_namespace(Some(&json!({"inner": "wide"}))).is_err());
     }
 }

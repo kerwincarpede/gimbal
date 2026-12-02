@@ -78,6 +78,8 @@ pub enum WorkspaceRequest {
     DeskNames,
     /// Reads effective app rules and any pending excluded-app parked releases.
     AppRules,
+    /// Which of these apps are excluded on this computer, in the same order.
+    ExcludedApps { apps: Vec<AppId> },
     /// Starts the selected saved profile, if the page still shows the current configuration.
     Activate {
         profile_id: String,
@@ -189,6 +191,14 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
             })
             .await?;
             Ok(json!(rules))
+        }
+        WorkspaceRequest::ExcludedApps { apps } => {
+            let excluded = blocking(move || {
+                let tiling = read_tiling_config(&app.state::<RuntimeState>().store());
+                Ok(layout::excluded_apps(&apps, &tiling))
+            })
+            .await?;
+            Ok(json!(excluded))
         }
         WorkspaceRequest::Activate {
             profile_id,

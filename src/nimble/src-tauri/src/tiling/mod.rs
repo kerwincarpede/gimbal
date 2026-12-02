@@ -3186,6 +3186,7 @@ mod tests {
         assert!(!engine.floating_frames.contains_key(&2));
     }
 
+    #[cfg(unix)]
     #[test]
     fn excluded_windows_win_over_float_overlay_and_toggles_and_never_move_raise_or_close() {
         use actions::{Action, Direction};

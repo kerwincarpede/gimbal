@@ -1,99 +1,65 @@
+import { useEffect, useState } from "react";
 import type { Action, AppId, Platform } from "../runtime/types";
-import type { AppRule } from "./api";
+import { workspace } from "./api";
+import { useWorkspaces } from "./useWorkspaces";
 
 /** Matches `EXCLUDED_PLACEMENT` in src-tauri/src/workspace/layout/mod.rs. */
 export const EXCLUDED_LABEL = "Excluded · not positioned";
 
-function nonEmpty(value?: string | null): string | null {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : null;
+/** The apps App rules exclude on this computer, by `appKey`. */
+export type ExcludedApps = ReadonlySet<string>;
+
+const NONE: ExcludedApps = new Set();
+
+/** A stable key for an app ID, whatever order its fields arrive in. */
+export function appKey(app: AppId): string {
+  return `${app.kind}:${app.kind === "exe" ? app.path : app.id}`;
 }
 
-function stripDesktop(value: string): string {
-  const trimmed = value.trim();
-  return trimmed.endsWith(".desktop") ? trimmed.slice(0, -".desktop".length) : trimmed;
+/** The app ID an `appKey` came from. */
+function keyApp(key: string): AppId {
+  const split = key.indexOf(":");
+  const kind = key.slice(0, split) as AppId["kind"];
+  const value = key.slice(split + 1);
+  return kind === "exe" ? { kind, path: value } : { kind, id: value };
 }
 
-function sameWindowsExe(rule: string, target: string): boolean {
-  const normalizedRule = rule.trim().replace(/\//g, "\\");
-  const normalizedTarget = target.trim().replace(/\//g, "\\");
-  if (!normalizedRule || !normalizedTarget) return false;
-  if (normalizedRule.includes("\\")) {
-    return normalizedRule.toLowerCase() === normalizedTarget.toLowerCase();
-  }
-  const targetName = normalizedTarget.split("\\").pop() ?? normalizedTarget;
-  return (
-    normalizedRule.toLowerCase() === normalizedTarget.toLowerCase() ||
-    normalizedRule.toLowerCase() === targetName.toLowerCase()
-  );
-}
-
-/** The single platform an app rule applies to, mirroring `AppRule::effective_platform` in Rust. */
-export function rulePlatform(rule: AppRule): Platform | null {
-  if (rule.platform) return rule.platform;
-  const macos = rule.bundleId !== undefined || rule.appName !== undefined;
-  const windows = rule.exe !== undefined || rule.aumid !== undefined;
-  const linux = rule.desktopId !== undefined || rule.wmClass !== undefined;
-  if (macos && !windows && !linux) return "macos";
-  if (windows && !macos && !linux) return "windows";
-  if (linux && !macos && !windows) return "linux";
-  return null;
-}
-
-/** Whether `rule` matches `app` on `platform` by exact platform-qualified identity. */
-export function ruleMatchesApp(
-  rule: AppRule,
-  platform: Platform,
-  app: AppId,
-  appName?: string,
-  wmClass?: string,
-): boolean {
-  if (rulePlatform(rule) !== platform) return false;
-  switch (platform) {
-    case "macos": {
-      if (app.kind !== "bundleId") return false;
-      const bundle = nonEmpty(rule.bundleId);
-      const name = nonEmpty(rule.appName);
-      const candidateName = nonEmpty(appName);
-      return (
-        (bundle !== null && app.id === bundle) ||
-        (name !== null && candidateName !== null && name.toLowerCase() === candidateName.toLowerCase())
-      );
-    }
-    case "windows": {
-      const exe = nonEmpty(rule.exe);
-      const aumid = nonEmpty(rule.aumid);
-      if (app.kind === "exe") return exe !== null && sameWindowsExe(exe, app.path);
-      if (app.kind === "aumid") return aumid !== null && app.id.trim() === aumid;
-      return false;
-    }
-    case "linux": {
-      if (app.kind !== "desktopId") return false;
-      const desktopId = nonEmpty(rule.desktopId);
-      const cls = nonEmpty(rule.wmClass);
-      const candidateClass = nonEmpty(wmClass);
-      return (
-        (desktopId !== null && stripDesktop(app.id) === stripDesktop(desktopId)) ||
-        (cls !== null && candidateClass !== null && candidateClass === cls)
-      );
-    }
-  }
-}
-
-/** Whether any rule in `rules` excludes `app` on `platform`. */
-export function isExcludedApp(
-  rules: AppRule[],
-  platform: Platform,
-  app: AppId,
-  appName?: string,
-  wmClass?: string,
-): boolean {
-  return rules.some((rule) => ruleMatchesApp(rule, platform, app, appName, wmClass));
-}
-
-/** Whether a Bench item targets an excluded app on `platform`. */
-export function isExcludedItem(rules: AppRule[], platform: Platform, item: Action): boolean {
+/** The app a Bench item opens on `platform`, if it opens one. */
+function itemApp(platform: Platform, item: Action): AppId | null {
   const target = item.targets[platform];
-  if (target.type !== "app") return false;
-  return isExcludedApp(rules, platform, target.app, item.label);
+  return target.type === "app" ? target.app : null;
+}
+
+/** Whether a Bench item opens an app that App rules exclude here. */
+export function isExcludedItem(excluded: ExcludedApps, platform: Platform, item: Action): boolean {
+  const app = itemApp(platform, item);
+  return !!app && excluded.has(appKey(app));
+}
+
+/**
+ * Asks Nimble which of these items' apps are excluded on this computer. The
+ * backend matches the app's real identity, as a Bench run does, never the
+ * item's label. Rechecks when the configuration changes.
+ */
+export function useExcludedApps(platform: Platform, items: Action[]): ExcludedApps {
+  const revision = useWorkspaces().snapshot?.revision;
+  const keys = [...new Set(items.flatMap((item) => {
+    const app = itemApp(platform, item);
+    return app ? [appKey(app)] : [];
+  }))].sort().join("\n");
+  const [excluded, setExcluded] = useState<{ keys: string; set: ExcludedApps }>({ keys: "", set: NONE });
+  useEffect(() => {
+    if (!keys) return;
+    let current = true;
+    const asked = keys.split("\n");
+    workspace({ kind: "excludedApps", apps: asked.map(keyApp) })
+      .then((flags) => {
+        if (current) setExcluded({ keys, set: new Set(asked.filter((_, index) => flags?.[index])) });
+      })
+      .catch(() => {
+        if (current) setExcluded({ keys, set: NONE });
+      });
+    return () => { current = false; };
+  }, [keys, revision]);
+  return keys && excluded.keys === keys ? excluded.set : NONE;
 }

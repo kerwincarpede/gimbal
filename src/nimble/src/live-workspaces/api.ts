@@ -89,7 +89,7 @@ export type WorkspaceEdit =
   | { kind: "removeAction"; name: string; trigger: ActionTrigger; index: number };
 
 /** Mirrors `Management` in manager/editor.rs. */
-export type Management = "enable" | "disable" | "pause" | "resume" | "recover" | { switch: string };
+export type Management = "enable" | "disable" | "pause" | "resume" | "recover" | "retryRelease" | { switch: string };
 
 /** Mirrors `Request` in manager/editor.rs. */
 export type LiveWorkspaceRequest =

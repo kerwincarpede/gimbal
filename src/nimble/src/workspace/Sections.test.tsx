@@ -157,6 +157,9 @@ describe("WindowsSection", () => {
   it("marks excluded placements with a kept-spot note and skips pre-ticking excluded windows in capture", async () => {
     mockCommands({
       workspace_request: ({ request }) => {
+        if (request.kind === "excludedApps") {
+          return request.apps.map((app) => app.kind === "bundleId" && app.id === "com.figma.Desktop");
+        }
         if (request.kind === "openWindows") {
           return {
             available: true,
@@ -184,12 +187,11 @@ describe("WindowsSection", () => {
       <WindowsSection
         profile={work}
         displays={displays}
-        excludeRules={[{ bundleId: "com.figma.Desktop" }]}
         onChange={onChange}
         onAdjust={() => {}}
       />,
     ));
-    expect(screen.getByText("Excluded · not positioned")).toBeInTheDocument();
+    expect(await screen.findByText("Excluded · not positioned")).toBeInTheDocument();
     expect(screen.getByText(/Saved: Left half\. Kept for if you remove the rule\./)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Update from what's open" }));
