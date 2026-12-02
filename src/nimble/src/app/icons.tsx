@@ -39,6 +39,7 @@ const PATHS = {
   power: <path d="M8 2v5M4.6 4.2a5 5 0 1 0 6.8 0" />,
   bulb: <><path d="M5.5 10.5a4 4 0 1 1 5 0V12h-5z" /><path d="M6 14h4" /></>,
   bench: <><path d="M8 2.2l6 3.3L8 8.8 2 5.5z" /><path d="M2 8.8L8 12.1l6-3.3" /></>,
+  exclude: <><circle cx="8" cy="8" r="5.5" /><path d="M4.2 4.2l7.6 7.6" /></>,
 } as const;
 
 export type IconName = keyof typeof PATHS;

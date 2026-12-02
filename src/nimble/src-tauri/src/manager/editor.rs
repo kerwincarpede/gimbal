@@ -542,6 +542,8 @@ pub(crate) enum Management {
     Pause,
     Resume,
     Recover,
+    /// Tries a blocked release of an excluded app's parked windows again.
+    RetryRelease,
     Switch(String),
 }
 
@@ -579,6 +581,7 @@ fn handle(app: &AppHandle, request: Request) -> Result<Value, String> {
                     Management::Pause => manager.pause(true),
                     Management::Resume => manager.pause(false),
                     Management::Recover => manager.recover(true)?,
+                    Management::RetryRelease => manager.retry_exclusion_release()?,
                     Management::Switch(name) => {
                         manager.desk_command("desk-switch", Some(&name), false)?
                     }

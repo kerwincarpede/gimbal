@@ -36,3 +36,36 @@ describe("empty capture", () => {
     expect(screen.getByText("No windows are open.")).toBeInTheDocument();
   });
 });
+
+describe("excluded capture rows", () => {
+  it("marks excluded windows without letting them be ticked or saving frames", () => {
+    const withExcluded: OpenWindows = {
+      ...open,
+      windows: [
+        open.windows[0],
+        {
+          id: "excluded",
+          app: { kind: "bundleId", id: "com.grabit.app" },
+          appName: "Grab-it",
+          title: "Capture",
+          displayId: "a",
+          rect: { x: 20, y: 20, width: 40, height: 40 },
+          assignment: { state: "skipped", reason: "Excluded · not positioned" },
+          excluded: true,
+        },
+      ],
+    };
+    function Harness() {
+      const [chosen, choose] = useState(new Set<string>(["excluded"]));
+      return <CaptureWindows open={withExcluded} chosen={chosen} onChoose={choose} assignments onAssignments={() => {}} />;
+    }
+    render(<Harness />);
+    const rows = within(screen.getByRole("list", { name: "Open now" })).getAllByRole("checkbox");
+    expect(rows[1]).toBeDisabled();
+    expect(rows[1]).toHaveAttribute("aria-checked", "false");
+    expect(rows[1]).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText("Excluded · frame not saved")).toBeInTheDocument();
+    fireEvent.click(rows[1]);
+    expect(rows[1]).toHaveAttribute("aria-checked", "false");
+  });
+});

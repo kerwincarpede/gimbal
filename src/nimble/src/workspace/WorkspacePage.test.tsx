@@ -84,6 +84,8 @@ interface Options {
   /** Refuses every save with this message, as for a broken workspaces.toml. */
   refuse?: string;
   benchFile?: "benches" | "workspaces";
+  /** Bundle IDs App rules exclude. */
+  excluded?: string[];
 }
 
 /** A stateful backend: saves become the next load, each with a new revision. */
@@ -105,6 +107,8 @@ function backend(options: Options = {}) {
           return snapshot();
         case "deskNames":
           return ["Code", "Mail"];
+        case "excludedApps":
+          return request.apps.map((app) => app.kind === "bundleId" && (options.excluded ?? []).includes(app.id));
         case "displays":
           return { platform: "macos", displays: [builtIn], wayland: false, unavailable: null };
         case "openWindows":
@@ -524,6 +528,16 @@ describe("WorkspacePage", () => {
     await waitFor(() => expect(lastSaved(calls).map((p) => p.name)).toEqual(["Writing", "Client work 2"]));
     expect(within(toasts()).getByText("Deleted Client work")).toBeInTheDocument();
     expect(within(inspector()).getByRole("button", { name: "Writing. Rename" })).toBeInTheDocument();
+  });
+
+  it("marks excluded apps in the inspector and Arrange dialog as the backend says", async () => {
+    backend({ excluded: ["com.figma.Desktop"] });
+    renderPage();
+    await loaded();
+    expect(await within(inspector()).findByText("Excluded · not positioned")).toBeInTheDocument();
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Adjust…" }));
+    const dialog = screen.getByRole("dialog");
+    expect(await within(dialog).findByRole("status")).toHaveTextContent(/Figma is excluded/);
   });
 
   it("says a workspace with no keys can't be undeleted", async () => {

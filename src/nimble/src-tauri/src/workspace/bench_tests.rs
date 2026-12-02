@@ -116,6 +116,7 @@ fn plan(
         placements: slots,
         ambiguous: Default::default(),
         exact_topology: true,
+        tiling: Default::default(),
     }
 }
 
@@ -287,4 +288,548 @@ fn stale_late_windows_route_but_do_not_finish_the_old_switch() {
     activations.cancel(current.id);
     // A currently cancelled run must not place another slot.
     assert!(check_switch_placement(&activations, current.id, generation + 1, || Ok(())).is_err());
+}
+
+#[test]
+fn bench_placement_capture_and_focus_gate_excluded_apps_across_platforms() {
+    use std::cell::{Cell, RefCell};
+    use std::time::{Duration, Instant};
+
+    use crate::runtime::action::PlatformTargets;
+    use crate::workspace::layout::{
+        CapturedAssignment, EXCLUDED_PLACEMENT, RunningApp, WindowIdentity, capture,
+    };
+
+    struct IdentityDesktop {
+        windows: Vec<(AppId, Window<u32>, WindowIdentity)>,
+        placed: RefCell<Vec<u32>>,
+        sent: RefCell<Vec<(u32, String)>>,
+        focused: RefCell<Vec<u32>>,
+        capture_calls: Cell<usize>,
+    }
+
+    impl WindowAccess for IdentityDesktop {
+        type Handle = u32;
+
+        fn routes_desks(&self) -> bool {
+            true
+        }
+
+        fn capture_assignment(&self, _: &Self::Handle) -> (CapturedAssignment, Option<Rect>) {
+            self.capture_calls.set(self.capture_calls.get() + 1);
+            (
+                CapturedAssignment::Managed {
+                    desk: "Code".into(),
+                    order: 0,
+                },
+                None,
+            )
+        }
+
+        fn window_identity(&self, handle: &Self::Handle, _: &AppId) -> WindowIdentity {
+            self.windows
+                .iter()
+                .find(|(_, w, _)| w.handle == *handle)
+                .map(|(_, _, id)| id.clone())
+                .unwrap_or_default()
+        }
+
+        fn windows(&self, app: &AppId) -> Result<Vec<Window<Self::Handle>>, String> {
+            Ok(self
+                .windows
+                .iter()
+                .filter(|(candidate, _, _)| candidate == app)
+                .map(|(_, w, _)| Window {
+                    handle: w.handle,
+                    title: w.title.clone(),
+                    frame: w.frame,
+                })
+                .collect())
+        }
+
+        fn place(&self, window: &Self::Handle, _: &AppId, _: Rect) -> Result<(), String> {
+            self.placed.borrow_mut().push(*window);
+            Ok(())
+        }
+
+        fn send_to_desk(&self, window: &Self::Handle, desk: &str) -> Result<(), String> {
+            self.sent.borrow_mut().push((*window, desk.into()));
+            Ok(())
+        }
+
+        fn focus(&self, window: &Self::Handle, _: &AppId) -> Result<(), String> {
+            self.focused.borrow_mut().push(*window);
+            Ok(())
+        }
+    }
+
+    let make_window = |handle: u32, title: &str| Window {
+        handle,
+        title: title.into(),
+        frame: Rect {
+            x: 10,
+            y: 10,
+            width: 400,
+            height: 300,
+        },
+    };
+    let display = Display {
+        id: "screen".into(),
+        name: "Main".into(),
+        primary: true,
+        work_area: Rect {
+            x: 0,
+            y: 0,
+            width: 1000,
+            height: 800,
+        },
+        #[cfg(target_os = "macos")]
+        app_kit: None,
+    };
+
+    // 1. Capture marks excluded windows without invoking capture_assignment, while still
+    // capturing a managed app with the exact same window title ("Shared").
+    let mac_managed = AppId::BundleId {
+        id: "com.apple.Notes".into(),
+    };
+    let mac_excluded = AppId::BundleId {
+        id: "com.grabit.app".into(),
+    };
+    let mac_tiling = crate::tiling::TilingConfig::from_namespace(Some(&serde_json::json!({
+        "exclude": [
+            {"bundleId": "com.grabit.app"},
+            {"exe": "GrabIt.exe"},
+            {"aumid": "Vendor.Tool_123!App"},
+            {"desktopId": "org.example.Excluded"},
+            {"wmClass": "ExcludedClass"}
+        ]
+    })))
+    .unwrap();
+    let cap_desktop = IdentityDesktop {
+        windows: vec![
+            (
+                mac_managed.clone(),
+                make_window(1, "Shared"),
+                WindowIdentity {
+                    app: Some(mac_managed.clone()),
+                    app_name: Some("Notes".into()),
+                    wm_class: None,
+                },
+            ),
+            (
+                mac_excluded.clone(),
+                make_window(2, "Shared"),
+                WindowIdentity {
+                    app: Some(mac_excluded.clone()),
+                    app_name: Some("Grab-it".into()),
+                    wm_class: None,
+                },
+            ),
+        ],
+        placed: RefCell::new(Vec::new()),
+        sent: RefCell::new(Vec::new()),
+        focused: RefCell::new(Vec::new()),
+        capture_calls: Cell::new(0),
+    };
+    let captured = capture(
+        &cap_desktop,
+        std::slice::from_ref(&display),
+        vec![
+            RunningApp {
+                app: mac_managed.clone(),
+                name: "Notes".into(),
+            },
+            RunningApp {
+                app: mac_excluded.clone(),
+                name: "Grab-it".into(),
+            },
+        ],
+        |h| Some(h.to_string()),
+        Instant::now() + Duration::from_secs(5),
+        Platform::Macos,
+        &mac_tiling,
+    );
+    assert_eq!(cap_desktop.capture_calls.get(), 1);
+    let grabit_row = captured.iter().find(|w| w.app_name == "Grab-it").unwrap();
+    let notes_row = captured.iter().find(|w| w.app_name == "Notes").unwrap();
+    assert!(grabit_row.excluded);
+    assert_eq!(
+        grabit_row.assignment,
+        CapturedAssignment::Skipped {
+            reason: EXCLUDED_PLACEMENT.into()
+        }
+    );
+    assert!(!notes_row.excluded);
+    assert!(matches!(
+        notes_row.assignment,
+        CapturedAssignment::Managed { .. }
+    ));
+
+    // 2. macOS Bench Launch, Switch (including no-placement focus gate), Rearrange & Reapply:
+    // excluded Grab-it is skipped without moving or focusing while same-title Notes succeeds.
+    let slot_notes = Placement {
+        id: "p-notes".into(),
+        item_id: "notes".into(),
+        title: "Shared".into(),
+        display_id: "screen".into(),
+        rect: RelativeRect {
+            x: 0,
+            y: 0,
+            width: 50,
+            height: 100,
+        },
+        desk: Some("Code".into()),
+    };
+    let slot_grabit = Placement {
+        id: "p-grabit".into(),
+        item_id: "grabit".into(),
+        title: "Shared".into(),
+        display_id: "screen".into(),
+        rect: RelativeRect {
+            x: 50,
+            y: 0,
+            width: 50,
+            height: 100,
+        },
+        desk: Some("Code".into()),
+    };
+    let notes_item = Action {
+        id: "notes".into(),
+        label: "Notes".into(),
+        targets: PlatformTargets {
+            macos: Target::App {
+                app: mac_managed.clone(),
+            },
+            ..PlatformTargets::default()
+        },
+    };
+    let grabit_item = Action {
+        id: "grabit".into(),
+        label: "Grab-it".into(),
+        targets: PlatformTargets {
+            macos: Target::App {
+                app: mac_excluded.clone(),
+            },
+            ..PlatformTargets::default()
+        },
+    };
+    let placements = [slot_notes.clone(), slot_grabit.clone()];
+    let mac_plan = LayoutPlan::Selected {
+        desktop: BenchDesktop {
+            desktop: cap_desktop,
+            routing: true,
+        },
+        displays: vec![display.clone()],
+        placements: &placements,
+        ambiguous: Default::default(),
+        exact_topology: true,
+        tiling: Box::new(mac_tiling.clone()),
+    };
+
+    // Switch: Notes preserved + focused; Grab-it skipped with EXCLUDED_PLACEMENT and no focus.
+    let (notes_res, notes_focus) = switch_item_placements(
+        &mac_plan,
+        &notes_item,
+        Platform::Macos,
+        &ItemResult::Reused,
+        false,
+        || Ok(()),
+    );
+    let (grabit_res, grabit_focus) = switch_item_placements(
+        &mac_plan,
+        &grabit_item,
+        Platform::Macos,
+        &ItemResult::Reused,
+        false,
+        || Ok(()),
+    );
+    assert!(matches!(
+        notes_res.as_slice(),
+        [PlacementResult::Preserved { .. }]
+    ));
+    assert_eq!(notes_focus.map(|(_, h)| h), Some(1));
+    assert_eq!(grabit_res, [PlacementResult::skipped(EXCLUDED_PLACEMENT)]);
+    assert!(grabit_focus.is_none());
+
+    // Switch with NO saved placement for Grab-it must still refuse activation focus!
+    let empty_plan = LayoutPlan::Selected {
+        desktop: BenchDesktop {
+            desktop: IdentityDesktop {
+                windows: vec![(
+                    mac_excluded.clone(),
+                    make_window(2, "Shared"),
+                    WindowIdentity {
+                        app: Some(mac_excluded.clone()),
+                        app_name: Some("Grab-it".into()),
+                        wm_class: None,
+                    },
+                )],
+                placed: RefCell::new(Vec::new()),
+                sent: RefCell::new(Vec::new()),
+                focused: RefCell::new(Vec::new()),
+                capture_calls: Cell::new(0),
+            },
+            routing: true,
+        },
+        displays: vec![display.clone()],
+        placements: &[],
+        ambiguous: Default::default(),
+        exact_topology: true,
+        tiling: Box::new(mac_tiling.clone()),
+    };
+    let (_, no_slot_focus) = switch_item_placements(
+        &empty_plan,
+        &grabit_item,
+        Platform::Macos,
+        &ItemResult::Reused,
+        false,
+        || Ok(()),
+    );
+    assert!(no_slot_focus.is_none());
+
+    // Reapply / Rearrange: Grab-it reports Unavailable + EXCLUDED_PLACEMENT without touching desktop.
+    let (reapply_status, reapply_res) =
+        restore_existing_item(&mac_plan, &grabit_item, Platform::Macos, || Ok(()));
+    assert_eq!(reapply_status, ItemResult::Unavailable);
+    assert_eq!(reapply_res, [PlacementResult::skipped(EXCLUDED_PLACEMENT)]);
+    // Launch shortfall reports Excluded · not positioned for Activity & Leader overlay.
+    let bench = Profile {
+        id: "work".into(),
+        name: "Work".into(),
+        items: vec![notes_item.clone(), grabit_item.clone()],
+        color: None,
+        glyph: None,
+        layouts: Vec::new(),
+        landing_desk: None,
+        rerun_on_switch: Vec::new(),
+        wayland_command: None,
+    };
+    let activations = Activations::default();
+    let (run, generation) = activations.start_activate_run(&bench).unwrap();
+    let finished = activations
+        .execute_run_with_layout(
+            run.id,
+            generation,
+            &bench.items,
+            |item| {
+                let res = restore_item_placements(
+                    &mac_plan,
+                    item,
+                    Platform::Macos,
+                    &ItemResult::HandedOff,
+                    false,
+                    || Ok(()),
+                );
+                (ItemResult::HandedOff, res)
+            },
+            |cancelled, collected| {
+                activation::finalize_layout(
+                    &mac_plan,
+                    collected,
+                    cancelled,
+                    ActivationMode::Activate,
+                    None,
+                    || Ok(()),
+                )
+            },
+        )
+        .unwrap();
+    let shortfall = finished.shortfall().unwrap();
+    assert!(
+        shortfall.contains("Grab-it: Excluded · not positioned"),
+        "expected Launch shortfall to name excluded app, got: {shortfall}"
+    );
+    let LayoutPlan::Selected { desktop, .. } = &mac_plan else {
+        unreachable!()
+    };
+    assert!(desktop.desktop.placed.borrow().iter().all(|&h| h != 2));
+    assert!(desktop.desktop.sent.borrow().iter().all(|(h, _)| *h != 2));
+    assert!(desktop.desktop.focused.borrow().iter().all(|&h| h != 2));
+
+    // 3. Removing the rule lets the preserved Bench slot place Grab-it again!
+    let rejoined_plan = LayoutPlan::Selected {
+        desktop: BenchDesktop {
+            desktop: IdentityDesktop {
+                windows: vec![(
+                    mac_excluded.clone(),
+                    make_window(2, "Shared"),
+                    WindowIdentity {
+                        app: Some(mac_excluded.clone()),
+                        app_name: Some("Grab-it".into()),
+                        wm_class: None,
+                    },
+                )],
+                placed: RefCell::new(Vec::new()),
+                sent: RefCell::new(Vec::new()),
+                focused: RefCell::new(Vec::new()),
+                capture_calls: Cell::new(0),
+            },
+            routing: false,
+        },
+        displays: vec![display.clone()],
+        placements: &placements,
+        ambiguous: Default::default(),
+        exact_topology: true,
+        tiling: Box::default(),
+    };
+    let (rejoined_status, rejoined_res) =
+        restore_existing_item(&rejoined_plan, &grabit_item, Platform::Macos, || Ok(()));
+    assert_eq!(rejoined_status, ItemResult::Reused);
+    assert!(matches!(
+        rejoined_res.as_slice(),
+        [PlacementResult::Restored { .. } | PlacementResult::Fallback { .. }]
+    ));
+
+    // 4. Windows (exe + AUMID) and Linux X11 (desktopId + WM_CLASS) placement gating,
+    // plus cross-platform isolation (macOS rule does not match Windows or Linux).
+    let win_exe = AppId::Exe {
+        path: "C:\\Tools\\GrabIt.exe".into(),
+    };
+    let win_aumid = AppId::Aumid {
+        id: "Vendor.Tool_123!App".into(),
+    };
+    let x11_desktop = AppId::DesktopId {
+        id: "org.example.Excluded.desktop".into(),
+    };
+    let x11_wmclass = AppId::DesktopId {
+        id: "org.example.Other".into(),
+    };
+    let cross_slots = [
+        Placement {
+            id: "w-exe".into(),
+            item_id: "w-exe".into(),
+            title: String::new(),
+            display_id: "screen".into(),
+            rect: RelativeRect {
+                x: 0,
+                y: 0,
+                width: 50,
+                height: 100,
+            },
+            desk: None,
+        },
+        Placement {
+            id: "w-aumid".into(),
+            item_id: "w-aumid".into(),
+            title: String::new(),
+            display_id: "screen".into(),
+            rect: RelativeRect {
+                x: 50,
+                y: 0,
+                width: 50,
+                height: 100,
+            },
+            desk: None,
+        },
+        Placement {
+            id: "x-desk".into(),
+            item_id: "x-desk".into(),
+            title: String::new(),
+            display_id: "screen".into(),
+            rect: RelativeRect {
+                x: 0,
+                y: 0,
+                width: 50,
+                height: 100,
+            },
+            desk: None,
+        },
+        Placement {
+            id: "x-cls".into(),
+            item_id: "x-cls".into(),
+            title: String::new(),
+            display_id: "screen".into(),
+            rect: RelativeRect {
+                x: 50,
+                y: 0,
+                width: 50,
+                height: 100,
+            },
+            desk: None,
+        },
+    ];
+    let cross_desktop = IdentityDesktop {
+        windows: vec![
+            (
+                win_exe.clone(),
+                make_window(10, "GrabIt"),
+                WindowIdentity {
+                    app: Some(win_exe.clone()),
+                    ..WindowIdentity::default()
+                },
+            ),
+            (
+                win_aumid.clone(),
+                make_window(11, "Tool"),
+                WindowIdentity {
+                    app: Some(win_aumid.clone()),
+                    ..WindowIdentity::default()
+                },
+            ),
+            (
+                x11_desktop.clone(),
+                make_window(12, "Excluded"),
+                WindowIdentity::default(),
+            ),
+            (
+                x11_wmclass.clone(),
+                make_window(13, "Other"),
+                WindowIdentity {
+                    wm_class: Some("ExcludedClass".into()),
+                    ..WindowIdentity::default()
+                },
+            ),
+        ],
+        placed: RefCell::new(Vec::new()),
+        sent: RefCell::new(Vec::new()),
+        focused: RefCell::new(Vec::new()),
+        capture_calls: Cell::new(0),
+    };
+    let cross_plan = LayoutPlan::Selected {
+        desktop: cross_desktop,
+        displays: vec![display],
+        placements: &cross_slots,
+        ambiguous: Default::default(),
+        exact_topology: true,
+        tiling: Box::new(mac_tiling),
+    };
+    let item_for = |id: &str, platform: Platform, app: AppId| {
+        let mut targets = PlatformTargets::default();
+        match platform {
+            Platform::Windows => targets.windows = Target::App { app },
+            Platform::Linux => targets.linux = Target::App { app },
+            Platform::Macos => targets.macos = Target::App { app },
+        }
+        Action {
+            id: id.into(),
+            label: id.into(),
+            targets,
+        }
+    };
+    for (id, platform, app) in [
+        ("w-exe", Platform::Windows, win_exe),
+        ("w-aumid", Platform::Windows, win_aumid),
+        ("x-desk", Platform::Linux, x11_desktop),
+        ("x-cls", Platform::Linux, x11_wmclass),
+    ] {
+        let item = item_for(id, platform, app);
+        let (status, res) = restore_existing_item(&cross_plan, &item, platform, || Ok(()));
+        assert_eq!(status, ItemResult::Unavailable, "expected {id} excluded");
+        assert_eq!(res, [PlacementResult::skipped(EXCLUDED_PLACEMENT)]);
+    }
+    let LayoutPlan::Selected { desktop, .. } = &cross_plan else {
+        unreachable!()
+    };
+    assert!(desktop.placed.borrow().is_empty());
+
+    // 5. read_tiling_config loads [[exclude]] from tiling.toml even when management is off.
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    std::fs::write(
+        dir.path().join("tiling.toml"),
+        "version = 1\n[[exclude]]\nbundleId = \"com.grabit.app\"\n",
+    )
+    .unwrap();
+    let loaded = read_tiling_config(&store);
+    assert!(loaded.excludes_macos(Some("com.grabit.app"), "Grab-it"));
 }

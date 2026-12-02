@@ -254,6 +254,35 @@ describe("Arrange", () => {
     expect(screen.getByRole("tab", { name: /eDP-1/ })).toBeInTheDocument();
     expect(screen.getByText("Add an app to place its window.")).toBeInTheDocument();
   });
+
+  it("warns about excluded apps on the Arrange canvas while preserving their saved placements", async () => {
+    mockCommands({
+      workspace_request: ({ request }) => {
+        if (request.kind !== "excludedApps") throw new Error(`Unexpected ${request.kind}`);
+        return request.apps.map((app) => app.kind === "bundleId" && ["com.figma.Desktop", "com.tinyspeck.slackmacgap"].includes(app.id));
+      },
+    });
+    const onChange = vi.fn();
+    const { container } = render(
+      <Harness
+        initial={profile({ layouts: [desk] })}
+        displays={connected([builtIn, studio])}
+        onChange={onChange}
+      />,
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent("Figma is excluded. Nimble opens it but won't place it here. Its saved spot is kept.");
+    const figmaRect = screen.getByRole("button", { name: "Figma window, Excluded · not positioned" });
+    expect(figmaRect).toHaveClass("wrect", "ex");
+    // Unplaced excluded app cannot have a new placement created.
+    expect(screen.getByRole("button", { name: /Slack/ })).toBeDisabled();
+    // Selecting the excluded placement keeps presets disabled and preserves its stored rect.
+    fireEvent.click(figmaRect);
+    expect(screen.getByRole("button", { name: "Right half" })).toBeDisabled();
+    expect(screen.getByText("Excluded · not positioned. Its saved spot is kept.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Move the window to Built-in" }));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(container.querySelectorAll(".wrect.ex")).toHaveLength(1);
+  });
 });
 
 describe("Canvas", () => {

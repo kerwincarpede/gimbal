@@ -1,4 +1,5 @@
 import type { Activation, ItemProgress } from "./api";
+import { EXCLUDED_LABEL } from "./rules";
 
 export type Tone = "" | "opening" | "ok" | "hand" | "fail" | "skip";
 
@@ -14,6 +15,11 @@ export function itemState(item: ItemProgress, restore: boolean): { tone: Tone; t
         : ` · ${placed.message.replace(/^Window restored on (.*)\.$/, "placed on $1")}`
     : "";
   const slotWarn = !restore && skipped ? ` · ${skipped.message}` : "";
+  // An excluded app opens, but Nimble never positions it; its tick stays grey.
+  const excluded = !placed && skipped?.message === EXCLUDED_LABEL;
+  if (excluded && ["completed", "reused", "alreadyRequested", "handedOff"].includes(item.result.state)) {
+    return { tone: "skip", text: restore ? EXCLUDED_LABEL : `✓ Opened · ${EXCLUDED_LABEL}` };
+  }
   switch (item.result.state) {
     case "pending":
       return { tone: "", text: "Waiting" };
@@ -30,7 +36,12 @@ export function itemState(item: ItemProgress, restore: boolean): { tone: Tone; t
     case "skipped":
       return { tone: "skip", text: "Skipped · stays as is" };
     case "unavailable":
-      return { tone: "skip", text: restore && skipped ? `! ${skipped.message}` : "Skipped · not set up here" };
+      return {
+        tone: "skip",
+        text: restore && skipped
+          ? (excluded ? EXCLUDED_LABEL : `! ${skipped.message}`)
+          : "Skipped · not set up here",
+      };
     case "cancelled":
       return { tone: "skip", text: "Skipped" };
     case "failed":

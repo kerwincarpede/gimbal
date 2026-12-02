@@ -498,6 +498,23 @@ describe("placeFromWindows", () => {
     const { placed } = placeFromWindows(profileWithApp(), "linux", liveDisplays, [openWindow("w1", { app: { kind: "desktopId", id: "other" } })]);
     expect(placed).toBe(0);
   });
+
+  it("never records frames for excluded windows in capture or placement updates", () => {
+    const excludedWindow = openWindow("w-ex", { excluded: true, assignment: { state: "skipped", reason: "Excluded · not positioned" } });
+    const { layouts, placed } = placeFromWindows(profileWithApp(), "linux", liveDisplays, [excludedWindow]);
+    expect(placed).toBe(0);
+    expect(layouts[0].placements).toEqual([]);
+
+    const captured = captureItems(
+      { available: true, reason: null, displays: liveDisplays, windows: [excludedWindow] },
+      new Set(["w-ex"]),
+      "linux",
+      true,
+    );
+    expect(captured.items).toEqual([]);
+    expect(captured.layouts[0].placements).toEqual([]);
+    expect(captureAssignmentProblem(excludedWindow, [excludedWindow])).toBe("Excluded · not positioned");
+  });
 });
 
 describe("captureItems", () => {

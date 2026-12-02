@@ -153,6 +153,54 @@ describe("WindowsSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change command…" }));
     expect(onAdjust).toHaveBeenCalledTimes(2);
   });
+
+  it("marks excluded placements with a kept-spot note and skips pre-ticking excluded windows in capture", async () => {
+    mockCommands({
+      workspace_request: ({ request }) => {
+        if (request.kind === "excludedApps") {
+          return request.apps.map((app) => app.kind === "bundleId" && app.id === "com.figma.Desktop");
+        }
+        if (request.kind === "openWindows") {
+          return {
+            available: true,
+            reason: null,
+            displays: [builtIn],
+            windows: [
+              {
+                id: "w1",
+                app: { kind: "bundleId", id: "com.figma.Desktop" },
+                appName: "Figma",
+                title: "Design",
+                displayId: "d1",
+                rect: { x: 0, y: 0, width: 50, height: 100 },
+                assignment: { state: "skipped", reason: "Excluded · not positioned" },
+                excluded: true,
+              },
+            ],
+          };
+        }
+        throw new Error(`Unexpected ${request.kind}`);
+      },
+    });
+    const onChange = vi.fn();
+    render(wrap(
+      <WindowsSection
+        profile={work}
+        displays={displays}
+        onChange={onChange}
+        onAdjust={() => {}}
+      />,
+    ));
+    expect(await screen.findByText("Excluded · not positioned")).toBeInTheDocument();
+    expect(screen.getByText(/Saved: Left half\. Kept for if you remove the rule\./)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Update from what's open" }));
+    const openList = await screen.findByRole("list", { name: "Open now" });
+    const checkbox = within(openList).getByRole("checkbox");
+    expect(checkbox).toBeDisabled();
+    expect(checkbox).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("button", { name: "Save chosen windows" })).toBeDisabled();
+  });
 });
 
 describe("LeaderCutsSection", () => {

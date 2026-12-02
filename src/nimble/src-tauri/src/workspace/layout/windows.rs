@@ -201,6 +201,14 @@ struct WindowQuery<'a> {
 impl WindowAccess for Desktop {
     type Handle = (HWND, u32, String);
 
+    fn window_identity(&self, (_, pid, _): &Self::Handle, _app: &AppId) -> super::WindowIdentity {
+        let mut buffer = vec![0; 32_768];
+        super::WindowIdentity {
+            app: app_of_pid(*pid, &mut buffer),
+            ..super::WindowIdentity::default()
+        }
+    }
+
     fn windows(&self, app: &AppId) -> Result<Vec<Window<Self::Handle>>, String> {
         let mut query = WindowQuery {
             app,

@@ -39,6 +39,68 @@ pub(super) const WAYLAND_GUIDANCE: &str = "Native window placement is unavailabl
 pub(super) const WAYLAND_CAPTURE: &str =
     "Wayland doesn't let Nimble see other apps' windows. Start blank instead.";
 
+/// Why a Bench or Capture skips an excluded app without positioning or recording it.
+pub(super) const EXCLUDED_PLACEMENT: &str = "Excluded · not positioned";
+
+/// Live or resolved identity details for an app or window, used to match
+/// platform-qualified `[[exclude]]` rules.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct WindowIdentity {
+    pub(super) app: Option<AppId>,
+    pub(super) app_name: Option<String>,
+    pub(super) wm_class: Option<String>,
+}
+
+pub(super) fn is_app_excluded(
+    tiling: &crate::tiling::TilingConfig,
+    platform: Platform,
+    app: &AppId,
+    identity: &WindowIdentity,
+) -> bool {
+    if tiling.excludes_app(
+        platform,
+        app,
+        identity.app_name.as_deref(),
+        identity.wm_class.as_deref(),
+    ) {
+        return true;
+    }
+    identity.app.as_ref().is_some_and(|resolved| {
+        tiling.excludes_app(
+            platform,
+            resolved,
+            identity.app_name.as_deref(),
+            identity.wm_class.as_deref(),
+        )
+    })
+}
+
+/// Whether each Bench app is excluded on this computer, resolving its name or
+/// window class as placement does, so the Benches page marks exactly the apps
+/// a run will leave alone.
+pub(super) fn excluded_apps(apps: &[AppId], tiling: &crate::tiling::TilingConfig) -> Vec<bool> {
+    let platform = Platform::current();
+    apps.iter()
+        .map(|app| is_app_excluded(tiling, platform, app, &resolve_identity(app)))
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn resolve_identity(app: &AppId) -> WindowIdentity {
+    macos::app_identity(app)
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_identity(app: &AppId) -> WindowIdentity {
+    x11::app_identity(app)
+}
+
+/// Windows rules match the exe path or AUMID the Bench item names itself.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn resolve_identity(_app: &AppId) -> WindowIdentity {
+    WindowIdentity::default()
+}
+
 /// How long a capture of open windows may spend listing apps' windows.
 const CAPTURE_TIME: Duration = Duration::from_secs(5);
 /// The most running apps a capture lists windows for.
@@ -133,6 +195,8 @@ pub(super) struct OpenWindow {
     pub(super) display_id: String,
     pub(super) rect: RelativeRect,
     pub(super) assignment: CapturedAssignment,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) excluded: bool,
 }
 
 /// Read-only live capture metadata, never persisted. Mirrors `CapturedAssignment`
@@ -234,7 +298,7 @@ pub(super) fn inspect(app: &AppHandle) -> Displays {
 
 /// Reads the windows of running apps, so a profile can start from what is
 /// open. Blocks for up to a few seconds; call it from a worker.
-pub(super) fn open_windows(app: &AppHandle) -> OpenWindows {
+pub(super) fn open_windows(app: &AppHandle, tiling: &crate::tiling::TilingConfig) -> OpenWindows {
     if wayland() {
         return OpenWindows::unavailable(WAYLAND_CAPTURE);
     }
@@ -249,6 +313,8 @@ pub(super) fn open_windows(app: &AppHandle) -> OpenWindows {
             running,
             |handle| desktop.window_key(handle),
             Instant::now() + CAPTURE_TIME,
+            Platform::current(),
+            tiling,
         );
         Ok::<_, String>(OpenWindows {
             available: true,
@@ -270,6 +336,8 @@ pub(super) fn capture<D: WindowAccess>(
     mut running: Vec<RunningApp>,
     key: impl Fn(&D::Handle) -> Option<String>,
     deadline: Instant,
+    platform: Platform,
+    tiling: &crate::tiling::TilingConfig,
 ) -> Vec<OpenWindow> {
     running.sort_by(|left, right| {
         left.name
@@ -303,9 +371,23 @@ pub(super) fn capture<D: WindowAccess>(
             if !windows_seen.insert(key) {
                 continue;
             }
+            let mut identity = desktop.window_identity(&window.handle, &running.app);
+            if identity.app_name.is_none() && platform == Platform::Macos {
+                identity.app_name = Some(running.name.clone());
+            }
+            let excluded = is_app_excluded(tiling, platform, &running.app, &identity);
             // A window parked off-screen on an inactive workspace is placed
             // by its logical frame, never by where it is parked.
-            let (assignment, logical) = desktop.capture_assignment(&window.handle);
+            let (assignment, logical) = if excluded {
+                (
+                    CapturedAssignment::Skipped {
+                        reason: EXCLUDED_PLACEMENT.into(),
+                    },
+                    None,
+                )
+            } else {
+                desktop.capture_assignment(&window.handle)
+            };
             let frame = logical.unwrap_or(window.frame);
             kept.push(window.handle);
             let Some((display, _)) = target_display(displays, "", frame) else {
@@ -319,6 +401,7 @@ pub(super) fn capture<D: WindowAccess>(
                 display_id: display.id.clone(),
                 rect: relative_rect(display.work_area, frame),
                 assignment,
+                excluded,
             });
         }
     }
@@ -591,6 +674,12 @@ pub(super) trait WindowAccess {
     fn routes_desks(&self) -> bool {
         false
     }
+    fn app_identity(&self, _app: &AppId) -> WindowIdentity {
+        WindowIdentity::default()
+    }
+    fn window_identity(&self, _window: &Self::Handle, _app: &AppId) -> WindowIdentity {
+        WindowIdentity::default()
+    }
 }
 
 /// Only Switch and session Reapply route slots. Launch and explicit Restore
@@ -613,6 +702,12 @@ impl<D: WindowAccess> WindowAccess for BenchDesktop<D> {
     }
     fn select_desk(&self, desk: &str) -> Result<(), String> {
         self.desktop.select_desk(desk)
+    }
+    fn app_identity(&self, app: &AppId) -> WindowIdentity {
+        self.desktop.app_identity(app)
+    }
+    fn window_identity(&self, window: &Self::Handle, app: &AppId) -> WindowIdentity {
+        self.desktop.window_identity(window, app)
     }
     fn desk_note(&self, desk: Option<&str>) -> Option<String> {
         if self.routing && self.desktop.routes_desks() {
@@ -730,12 +825,15 @@ impl PlacementResult {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn restore_on_with_focus<D: WindowAccess>(
     desktop: &D,
     displays: &[Display],
     app: &AppId,
     placements: &[&Placement],
     waiting: bool,
+    platform: Platform,
+    tiling: &crate::tiling::TilingConfig,
     check: impl Fn() -> Result<(), String>,
 ) -> (Vec<PlacementResult>, Option<D::Handle>) {
     restore_with_focus(
@@ -745,6 +843,8 @@ pub(super) fn restore_on_with_focus<D: WindowAccess>(
         Ok(displays.to_vec()),
         if waiting { WINDOW_WAIT } else { Duration::ZERO },
         POLL,
+        platform,
+        tiling,
         check,
     )
 }
@@ -759,9 +859,21 @@ pub(super) fn restore_with(
     poll: Duration,
     check: impl Fn() -> Result<(), String>,
 ) -> Vec<PlacementResult> {
-    restore_with_focus(desktop, app, placements, displays, wait, poll, check).0
+    restore_with_focus(
+        desktop,
+        app,
+        placements,
+        displays,
+        wait,
+        poll,
+        Platform::Linux,
+        &crate::tiling::TilingConfig::default(),
+        check,
+    )
+    .0
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn restore_with_focus<D: WindowAccess>(
     desktop: &D,
     app: &AppId,
@@ -769,8 +881,28 @@ pub(super) fn restore_with_focus<D: WindowAccess>(
     displays: Result<Vec<Display>, String>,
     wait: Duration,
     poll: Duration,
+    platform: Platform,
+    tiling: &crate::tiling::TilingConfig,
     check: impl Fn() -> Result<(), String>,
 ) -> (Vec<PlacementResult>, Option<D::Handle>) {
+    if let Err(reason) = check() {
+        return (
+            placements
+                .iter()
+                .map(|_| PlacementResult::skipped(reason.clone()))
+                .collect(),
+            None,
+        );
+    }
+    if is_app_excluded(tiling, platform, app, &desktop.app_identity(app)) {
+        return (
+            placements
+                .iter()
+                .map(|_| PlacementResult::skipped(EXCLUDED_PLACEMENT))
+                .collect(),
+            None,
+        );
+    }
     let mut focus_index = None;
     let mut windows_out: Option<Vec<Window<D::Handle>>> = None;
     let restore_all = || {
@@ -803,6 +935,14 @@ pub(super) fn restore_with_focus<D: WindowAccess>(
                         "No matching window was found. Check the application ID and exact window title.",
                     )?;
                     let window = &windows[idx];
+                    if is_app_excluded(
+                        tiling,
+                        platform,
+                        app,
+                        &desktop.window_identity(&window.handle, app),
+                    ) {
+                        return Ok(PlacementResult::skipped(EXCLUDED_PLACEMENT));
+                    }
                     let (display, fallback) =
                         target_display(&displays, &placement.display_id, window.frame)
                             .ok_or("No display work area is available.")?;
@@ -867,6 +1007,8 @@ pub(super) fn inspect_existing_on<D: WindowAccess>(
     desktop: &D,
     app: &AppId,
     placements: &[&Placement],
+    platform: Platform,
+    tiling: &crate::tiling::TilingConfig,
     check: impl Fn() -> Result<(), String>,
 ) -> (Vec<PlacementResult>, Option<D::Handle>) {
     if let Err(reason) = check() {
@@ -874,6 +1016,15 @@ pub(super) fn inspect_existing_on<D: WindowAccess>(
             placements
                 .iter()
                 .map(|_| PlacementResult::skipped(reason.clone()))
+                .collect(),
+            None,
+        );
+    }
+    if is_app_excluded(tiling, platform, app, &desktop.app_identity(app)) {
+        return (
+            placements
+                .iter()
+                .map(|_| PlacementResult::skipped(EXCLUDED_PLACEMENT))
                 .collect(),
             None,
         );
@@ -895,6 +1046,14 @@ pub(super) fn inspect_existing_on<D: WindowAccess>(
         .iter()
         .map(|placement| match match_window_index(&windows, placement.title.trim()) {
             Ok(Some(idx)) => {
+                if is_app_excluded(
+                    tiling,
+                    platform,
+                    app,
+                    &desktop.window_identity(&windows[idx].handle, app),
+                ) {
+                    return PlacementResult::skipped(EXCLUDED_PLACEMENT);
+                }
                 if focus_index.is_none() {
                     focus_index = Some(idx);
                 }
@@ -993,6 +1152,52 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use super::*;
+
+    #[test]
+    fn excluded_apps_mark_only_apps_this_computer_excludes() {
+        let (excluded, other, rule) = match Platform::current() {
+            Platform::Macos => (
+                AppId::BundleId {
+                    id: "org.nimble.FakeExcluded".into(),
+                },
+                AppId::BundleId {
+                    id: "org.nimble.FakeManaged".into(),
+                },
+                serde_json::json!({"bundleId": "org.nimble.FakeExcluded"}),
+            ),
+            Platform::Windows => (
+                AppId::Exe {
+                    path: "C:\\Tools\\FakeExcluded.exe".into(),
+                },
+                AppId::Exe {
+                    path: "C:\\Tools\\FakeManaged.exe".into(),
+                },
+                serde_json::json!({"exe": "FakeExcluded.exe"}),
+            ),
+            Platform::Linux => (
+                AppId::DesktopId {
+                    id: "org.nimble.FakeExcluded".into(),
+                },
+                AppId::DesktopId {
+                    id: "org.nimble.FakeManaged".into(),
+                },
+                serde_json::json!({"desktopId": "org.nimble.FakeExcluded"}),
+            ),
+        };
+        let tiling = crate::tiling::TilingConfig::from_namespace(Some(&serde_json::json!({
+            "exclude": [rule]
+        })))
+        .unwrap();
+        assert_eq!(
+            excluded_apps(&[excluded.clone(), other.clone()], &tiling),
+            [true, false]
+        );
+        assert_eq!(
+            excluded_apps(&[excluded, other], &crate::tiling::TilingConfig::default()),
+            [false, false]
+        );
+    }
+
     use crate::runtime::action::{Action, CommandMode, CommandSpec, PlatformTargets};
 
     fn display(
@@ -1801,6 +2006,8 @@ mod tests {
             // Window 2 is a dialog, not a normal window.
             |handle| (*handle != 2).then(|| handle.to_string()),
             Instant::now() + Duration::from_secs(5),
+            Platform::Linux,
+            &crate::tiling::TilingConfig::default(),
         );
         assert_eq!(*desktop.asked.borrow(), ["browser", "busy", "editor"]);
         assert_eq!(
@@ -1816,6 +2023,7 @@ mod tests {
                     display_id: "HDMI-1".into(),
                     rect: rect(25, 0, 75, 50),
                     assignment: CapturedAssignment::unsupported(),
+                    excluded: false,
                 },
                 OpenWindow {
                     id: "window-2".into(),
@@ -1827,6 +2035,7 @@ mod tests {
                     display_id: "DP-1".into(),
                     rect: rect(0, 0, 50, 100),
                     assignment: CapturedAssignment::unsupported(),
+                    excluded: false,
                 },
             ]
         );
@@ -1836,6 +2045,8 @@ mod tests {
             vec![running("editor", "Editor")],
             |handle| Some(handle.to_string()),
             Instant::now(),
+            Platform::Linux,
+            &crate::tiling::TilingConfig::default(),
         );
         assert!(late.is_empty());
         let json = serde_json::to_value(&windows[0]).unwrap();
@@ -1889,6 +2100,8 @@ mod tests {
             vec![running("mail", "Mail")],
             |handle| Some(handle.to_string()),
             Instant::now() + Duration::from_secs(5),
+            Platform::Linux,
+            &crate::tiling::TilingConfig::default(),
         );
         assert_eq!(windows[0].title, "Inbox");
         assert_eq!(windows[0].display_id, "HDMI-1");
@@ -1992,6 +2205,8 @@ mod tests {
             &desktop,
             &app,
             &[&p_matched, &p_missing, &p_ambiguous],
+            Platform::Linux,
+            &crate::tiling::TilingConfig::default(),
             || Ok(()),
         );
         assert!(desktop.placed.borrow().is_empty());
@@ -2008,6 +2223,8 @@ mod tests {
             Ok(displays),
             Duration::ZERO,
             Duration::ZERO,
+            Platform::Linux,
+            &crate::tiling::TilingConfig::default(),
             || Ok(()),
         );
         assert!(matches!(placed_res[0], PlacementResult::Restored { .. }));

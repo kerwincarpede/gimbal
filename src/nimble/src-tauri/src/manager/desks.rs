@@ -156,6 +156,34 @@ impl Desks {
         }
     }
 
+    /// Removes excluded windows from desk membership, focus history and
+    /// pending hotplug rehome queues.
+    pub fn forget_windows(&mut self, ids: &BTreeSet<WindowId>) {
+        if ids.is_empty() {
+            return;
+        }
+        self.members.retain(|id, _| !ids.contains(id));
+        for history in self.last.values_mut() {
+            history.retain(|id| !ids.contains(id));
+        }
+        self.last.retain(|_, history| !history.is_empty());
+        self.pending.retain(|id, _| !ids.contains(id));
+        if self.observed_focus.is_some_and(|id| ids.contains(&id)) {
+            self.observed_focus = None;
+        }
+    }
+
+    /// Removes one released window from desk membership, focus history and
+    /// pending rehome queues.
+    pub fn drop_window(&mut self, id: WindowId) {
+        self.members.remove(&id);
+        self.forget(id);
+        self.pending.remove(&id);
+        if self.observed_focus == Some(id) {
+            self.observed_focus = None;
+        }
+    }
+
     #[cfg(test)]
     pub fn observe(&mut self, windows: &[Observed], focused: Option<WindowId>, screens: &[Screen]) {
         self.observe_with_mode(windows, focused, screens, false);

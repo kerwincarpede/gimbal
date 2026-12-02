@@ -1,6 +1,7 @@
 //! Journals isolated desk moves before touching AX, and replays only windows
 //! that can still be identified independently of the old manager session.
 
+use super::rules::{PendingExclusionRelease, ReleaseState};
 use super::{DeskView, Desktop, Move, Observed, Rect, Screen, WindowId, screen_for};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,9 +20,22 @@ pub struct Identity {
 /// A complete native display sample in the same desktop points as AX.
 pub type Topology = Vec<(u32, Rect)>;
 
+/// Outcome of attempting to return parked windows of newly excluded apps.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ReleaseReport {
+    pub released_ids: BTreeSet<WindowId>,
+    pub blocked: Vec<PendingExclusionRelease>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Entry {
     identity: Identity,
+    /// Kept in memory for live app-name exclusion matching; the journal on
+    /// disk records only what recovery needs, so after a restart an
+    /// `appName`-only rule can't recognise a journalled window. Startup
+    /// replays the whole journal regardless.
+    #[serde(skip)]
+    app_name: String,
     desk: String,
     display: String,
     original: Rect,
@@ -567,6 +581,7 @@ impl Isolation {
             };
             let entry = Entry {
                 identity: identity.clone(),
+                app_name: window.app_name.clone(),
                 desk: desk.clone(),
                 display: screen.id.clone(),
                 original: before,
@@ -683,6 +698,286 @@ impl Isolation {
         self.parked = next;
         self.topology = Some(topology);
         Ok(())
+    }
+
+    /// Journalled entries whose app matches `is_excluded`, formatted as pending
+    /// release records with the given state and reason.
+    pub(crate) fn pending_for_excluded(
+        &self,
+        is_excluded: impl Fn(Option<&str>, &str) -> bool,
+        state: ReleaseState,
+        reason: Option<&str>,
+    ) -> Vec<PendingExclusionRelease> {
+        self.journal
+            .entries
+            .iter()
+            .filter(|entry| is_excluded(Some(entry.identity.bundle_id.as_str()), &entry.app_name))
+            .map(|entry| PendingExclusionRelease {
+                bundle_id: entry.identity.bundle_id.clone(),
+                app_name: entry.app_name.clone(),
+                workspace: entry.desk.clone(),
+                state,
+                reason: reason.map(str::to_owned),
+            })
+            .collect()
+    }
+
+    /// Returns verified parked windows of newly excluded apps to a reachable
+    /// frame before removing them from the recovery journal and releasing
+    /// ownership. Unrelated parked windows stay parked. If any excluded window
+    /// cannot be verified back in view, its journal entry stays and recovery is
+    /// marked pending rather than dropping the entry or claiming success.
+    pub(crate) fn release_excluded(
+        &mut self,
+        desktop: &mut dyn Desktop,
+        screens: &[Screen],
+        observed_topology: Option<&Topology>,
+        is_excluded: impl Fn(Option<&str>, &str) -> bool,
+    ) -> Result<ReleaseReport, (String, Vec<PendingExclusionRelease>)> {
+        let mut matching = Vec::new();
+        let mut kept = Vec::new();
+        for entry in &self.journal.entries {
+            if is_excluded(Some(entry.identity.bundle_id.as_str()), &entry.app_name) {
+                matching.push(entry.clone());
+            } else {
+                kept.push(entry.clone());
+            }
+        }
+        if matching.is_empty() {
+            return Ok(ReleaseReport::default());
+        }
+        let block_all = |reason: String, entries: &[Entry]| {
+            let blocked = entries
+                .iter()
+                .map(|entry| PendingExclusionRelease {
+                    bundle_id: entry.identity.bundle_id.clone(),
+                    app_name: entry.app_name.clone(),
+                    workspace: entry.desk.clone(),
+                    state: ReleaseState::Blocked,
+                    reason: Some(reason.clone()),
+                })
+                .collect();
+            (reason, blocked)
+        };
+        if let Some(error) = &self.load_error {
+            self.pending = true;
+            return Err(block_all(
+                format!("Could not read the desk recovery journal: {error}"),
+                &matching,
+            ));
+        }
+        let topology = match desktop.recovery_topology() {
+            Ok(topology) => topology,
+            Err(error) => {
+                self.pending = true;
+                return Err(block_all(error, &matching));
+            }
+        };
+        let changed =
+            || "Workspace recovery is waiting for a fresh display arrangement.".to_owned();
+        if observed_topology != Some(&topology) {
+            self.pending = true;
+            return Err(block_all(changed(), &matching));
+        }
+        let drawable = screens
+            .iter()
+            .filter(|screen| {
+                topology
+                    .iter()
+                    .any(|(_, bounds)| fits(screen.work_area, *bounds))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if drawable.is_empty() {
+            self.pending = true;
+            return Err(block_all(changed(), &matching));
+        }
+        let mut unresolved = Vec::new();
+        let mut blocked = Vec::new();
+        let mut restored = Vec::new();
+        let mut gone = Vec::new();
+        for entry in &matching {
+            if desktop.recovery_topology().ok().as_ref() != Some(&topology) {
+                self.pending = true;
+                return Err(block_all(changed(), &matching));
+            }
+            match desktop.resolve_isolation(&entry.identity) {
+                Ok(None) => gone.push(entry.clone()),
+                // Already back in view, for example moved there by hand:
+                // release it where it is instead of snapping it back.
+                Ok(Some((id, before))) if !hidden(before, &topology) => {
+                    restored.push((entry.clone(), id));
+                }
+                Ok(Some((id, before))) => {
+                    let target = if drawable
+                        .iter()
+                        .any(|screen| fits(entry.activation, screen.work_area))
+                        && !hidden(entry.activation, &topology)
+                    {
+                        Ok(entry.activation)
+                    } else {
+                        restore_frame(entry, &drawable)
+                    };
+                    match target {
+                        Ok(after) if !hidden(after, &topology) => {
+                            let change = Transition {
+                                identity: entry.identity.clone(),
+                                before,
+                                after,
+                            };
+                            match move_verified(desktop, &change, after, &topology) {
+                                Ok(actual) if !hidden(actual, &topology) => {
+                                    restored.push((entry.clone(), id));
+                                }
+                                Ok(_) => {
+                                    let reason = "The window did not reach a visible frame.".into();
+                                    blocked.push(PendingExclusionRelease {
+                                        bundle_id: entry.identity.bundle_id.clone(),
+                                        app_name: entry.app_name.clone(),
+                                        workspace: entry.desk.clone(),
+                                        state: ReleaseState::Blocked,
+                                        reason: Some(reason),
+                                    });
+                                    unresolved.push(entry.clone());
+                                }
+                                Err(reason) => {
+                                    blocked.push(PendingExclusionRelease {
+                                        bundle_id: entry.identity.bundle_id.clone(),
+                                        app_name: entry.app_name.clone(),
+                                        workspace: entry.desk.clone(),
+                                        state: ReleaseState::Blocked,
+                                        reason: Some(reason),
+                                    });
+                                    unresolved.push(entry.clone());
+                                }
+                            }
+                        }
+                        Ok(_) => {
+                            let reason = "No visible frame was available for release.".into();
+                            blocked.push(PendingExclusionRelease {
+                                bundle_id: entry.identity.bundle_id.clone(),
+                                app_name: entry.app_name.clone(),
+                                workspace: entry.desk.clone(),
+                                state: ReleaseState::Blocked,
+                                reason: Some(reason),
+                            });
+                            unresolved.push(entry.clone());
+                        }
+                        Err(reason) => {
+                            blocked.push(PendingExclusionRelease {
+                                bundle_id: entry.identity.bundle_id.clone(),
+                                app_name: entry.app_name.clone(),
+                                workspace: entry.desk.clone(),
+                                state: ReleaseState::Blocked,
+                                reason: Some(reason),
+                            });
+                            unresolved.push(entry.clone());
+                        }
+                    }
+                }
+                Err(reason) => {
+                    blocked.push(PendingExclusionRelease {
+                        bundle_id: entry.identity.bundle_id.clone(),
+                        app_name: entry.app_name.clone(),
+                        workspace: entry.desk.clone(),
+                        state: ReleaseState::Blocked,
+                        reason: Some(reason),
+                    });
+                    unresolved.push(entry.clone());
+                }
+            }
+        }
+        let mut released_identities: BTreeSet<Identity> =
+            gone.iter().map(|entry| entry.identity.clone()).collect();
+        let mut released_ids = BTreeSet::new();
+        // Check each window again before letting go: it must still be in view.
+        for (entry, id) in restored {
+            match desktop.resolve_isolation(&entry.identity) {
+                Ok(None) => {
+                    released_identities.insert(entry.identity);
+                    released_ids.insert(id);
+                }
+                Ok(Some((resolved_id, frame))) if !hidden(frame, &topology) => {
+                    released_identities.insert(entry.identity);
+                    released_ids.insert(id);
+                    released_ids.insert(resolved_id);
+                }
+                Ok(_) => {
+                    let reason =
+                        "The window went out of view before release could be confirmed.".into();
+                    blocked.push(PendingExclusionRelease {
+                        bundle_id: entry.identity.bundle_id.clone(),
+                        app_name: entry.app_name.clone(),
+                        workspace: entry.desk.clone(),
+                        state: ReleaseState::Blocked,
+                        reason: Some(reason),
+                    });
+                    unresolved.push(entry);
+                }
+                Err(reason) => {
+                    blocked.push(PendingExclusionRelease {
+                        bundle_id: entry.identity.bundle_id.clone(),
+                        app_name: entry.app_name.clone(),
+                        workspace: entry.desk.clone(),
+                        state: ReleaseState::Blocked,
+                        reason: Some(reason),
+                    });
+                    unresolved.push(entry);
+                }
+            }
+        }
+        if desktop.recovery_topology().ok().as_ref() != Some(&topology) {
+            self.pending = true;
+            return Err(block_all(changed(), &matching));
+        }
+        if !released_identities.is_empty() {
+            let mut entries = kept;
+            entries.extend(unresolved.clone());
+            let journal = Journal {
+                entries,
+                pending: Vec::new(),
+            };
+            let Some(path) = self.path.as_ref() else {
+                self.pending = true;
+                return Err(block_all(
+                    "Workspace recovery storage is unavailable.".into(),
+                    &matching,
+                ));
+            };
+            if let Err(error) = save(path, &journal) {
+                self.pending = true;
+                return Err(block_all(error, &matching));
+            }
+            self.journal = journal;
+            let removed_from_parked: Vec<WindowId> = self
+                .parked
+                .iter()
+                .filter(|(_, entry)| released_identities.contains(&entry.identity))
+                .map(|(&id, _)| id)
+                .collect();
+            for id in removed_from_parked {
+                self.parked.remove(&id);
+                released_ids.insert(id);
+            }
+        }
+        if !blocked.is_empty() {
+            let summary = blocked
+                .first()
+                .and_then(|item| item.reason.clone())
+                .unwrap_or_else(|| {
+                    "Some excluded windows still need to come back into view.".into()
+                });
+            return Err((
+                format!(
+                    "Could not release parked excluded windows before excluding: {summary} Choose Bring all windows back to retry."
+                ),
+                blocked,
+            ));
+        }
+        Ok(ReleaseReport {
+            released_ids,
+            blocked,
+        })
     }
 
     pub(crate) fn recover(
@@ -998,6 +1293,32 @@ mod tests {
         assert_eq!(fake.frames[&1], windows[0].frame);
         assert_eq!(fake.frames[&2], windows[1].frame);
         assert!(!isolation.has_entries());
+    }
+
+    #[test]
+    fn releasing_an_excluded_app_brings_parked_windows_back_and_leaves_one_already_in_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path.clone()));
+        let (mut fake, windows, screens) = window_setup();
+        fake.journal_path = Some(path.clone());
+        switch(&mut isolation, &mut fake, &windows, &screens, &view()).unwrap();
+        assert_eq!(isolation.parked_ids(), [1, 2].into());
+        // Window 1 was dragged back into view by hand; window 2 is still parked.
+        let by_hand = rect(300, 200, 90, 80);
+        fake.frames.insert(1, by_hand);
+        let topology = fake.topology.clone();
+        let report = isolation
+            .release_excluded(&mut fake, &screens, Some(&topology), |bundle_id, _| {
+                bundle_id == Some("org.nimble.Test")
+            })
+            .unwrap();
+        assert_eq!(fake.frames[&1], by_hand, "never snapped back");
+        assert!(!hidden(fake.frames[&2], &topology));
+        assert_eq!(report.released_ids, [1, 2].into());
+        assert!(report.blocked.is_empty());
+        assert!(!isolation.has_entries());
+        assert!(read(&path).unwrap().entries.is_empty());
     }
 
     #[test]

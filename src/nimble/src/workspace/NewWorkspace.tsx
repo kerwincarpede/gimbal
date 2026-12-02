@@ -118,7 +118,7 @@ export default function NewWorkspace({ profiles, displays, deskNames, start = "s
   if (phase === "capture") {
     const shown = open?.windows ?? [];
     const preview = open?.available && open.displays.length ? captureItems(open, chosen, platform, assignments) : null;
-    const apps = new Set(shown.filter((window) => chosen.has(window.id)).map((window) => JSON.stringify(window.app))).size;
+    const apps = new Set(shown.filter((window) => !window.excluded && chosen.has(window.id)).map((window) => JSON.stringify(window.app))).size;
     return (
       <Dialog title="Keep what you have open" eyebrow="From what's open now" onClose={onClose} footer={
         <>

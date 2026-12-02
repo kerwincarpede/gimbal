@@ -10,7 +10,7 @@ mod profiles;
 
 use std::sync::LazyLock;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -76,6 +76,10 @@ pub enum WorkspaceRequest {
     Displays,
     /// Lists the configured workspace names on any platform.
     DeskNames,
+    /// Reads effective app rules and any pending excluded-app parked releases.
+    AppRules,
+    /// Which of these apps are excluded on this computer, in the same order.
+    ExcludedApps { apps: Vec<AppId> },
     /// Starts the selected saved profile, if the page still shows the current configuration.
     Activate {
         profile_id: String,
@@ -115,6 +119,36 @@ pub enum WorkspaceRequest {
     Activity { profile_id: String },
 }
 
+/// Effective app rules and any pending parked-window releases for excluded apps.
+///
+/// Mirrors `AppRulesSnapshot` in `src/workspace/api.ts`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppRulesSnapshot {
+    float: Vec<crate::tiling::AppRule>,
+    exclude: Vec<crate::tiling::AppRule>,
+    pending_releases: Vec<crate::tiling::PendingExclusionRelease>,
+    /// Rules that match nothing, and why.
+    problems: Vec<String>,
+}
+
+/// The app rules a Bench run or capture honours, read fresh so they apply
+/// even while window management is off or paused.
+fn read_tiling_config(store: &ConfigStore) -> crate::tiling::TilingConfig {
+    if let Ok(value) = store.peek_namespace("tiling")
+        && let Ok(config) = crate::tiling::TilingConfig::from_namespace(value.as_ref())
+    {
+        return config;
+    }
+    // A broken file falls back to its last good copy without writing it.
+    if let Ok(value) = store.read_namespace("tiling")
+        && let Ok(config) = crate::tiling::TilingConfig::from_namespace(value.as_ref())
+    {
+        return config;
+    }
+    crate::tiling::TilingConfig::default()
+}
+
 /// Handles one workspace request, with configuration and desktop I/O on a blocking worker.
 #[tauri::command]
 pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Result<Value, String> {
@@ -143,6 +177,28 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
             })
             .await?;
             Ok(json!(names))
+        }
+        WorkspaceRequest::AppRules => {
+            let rules = blocking(move || {
+                let store = app.state::<RuntimeState>().store();
+                let tiling = read_tiling_config(&store);
+                Ok(AppRulesSnapshot {
+                    problems: tiling.rule_problems(),
+                    float: tiling.float,
+                    exclude: tiling.exclude,
+                    pending_releases: crate::manager::pending_exclusion_releases(),
+                })
+            })
+            .await?;
+            Ok(json!(rules))
+        }
+        WorkspaceRequest::ExcludedApps { apps } => {
+            let excluded = blocking(move || {
+                let tiling = read_tiling_config(&app.state::<RuntimeState>().store());
+                Ok(layout::excluded_apps(&apps, &tiling))
+            })
+            .await?;
+            Ok(json!(excluded))
         }
         WorkspaceRequest::Activate {
             profile_id,
@@ -203,7 +259,12 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
         WorkspaceRequest::OpenWindows => {
             let handle = app.clone();
             Ok(json!(
-                blocking(move || Ok(layout::open_windows(&handle))).await?
+                blocking(move || {
+                    let store = handle.state::<RuntimeState>().store();
+                    let tiling = read_tiling_config(&store);
+                    Ok(layout::open_windows(&handle, &tiling))
+                })
+                .await?
             ))
         }
         WorkspaceRequest::Activity { profile_id } => {
@@ -302,7 +363,8 @@ fn begin_activate(
     drop(tauri::async_runtime::spawn_blocking(move || {
         let platform = Platform::current();
         let wayland = layout::wayland();
-        let plan = plan_layout(&profile, platform, wayland, || {
+        let tiling = read_tiling_config(&app.state::<RuntimeState>().store());
+        let plan = plan_layout(&profile, platform, wayland, tiling, || {
             let desktop = Desktop::open(&app)?;
             desktop.check_access()?;
             let displays = desktop.displays()?;
@@ -418,7 +480,8 @@ fn begin_switch(
     drop(tauri::async_runtime::spawn_blocking(move || {
         let platform = Platform::current();
         let wayland = layout::wayland();
-        let plan = plan_layout(&profile, platform, wayland, || {
+        let tiling = read_tiling_config(&app.state::<RuntimeState>().store());
+        let plan = plan_layout(&profile, platform, wayland, tiling, || {
             let desktop = Desktop::open(&app)?;
             desktop.check_access()?;
             let displays = desktop.displays()?;
@@ -495,12 +558,14 @@ fn wrap_bench_plan<D>(plan: LayoutPlan<'_, D>, routing: bool) -> LayoutPlan<'_, 
             placements,
             ambiguous,
             exact_topology,
+            tiling,
         } => LayoutPlan::Selected {
             desktop: BenchDesktop { desktop, routing },
             displays,
             placements,
             ambiguous,
             exact_topology,
+            tiling,
         },
         LayoutPlan::None => LayoutPlan::None,
         LayoutPlan::Unavailable(reason) => LayoutPlan::Unavailable(reason),
@@ -530,7 +595,8 @@ async fn begin_restore(
     // setup, which is known once the worker has read the displays.
     let (reserved, mut started) = tauri::async_runtime::channel(1);
     drop(tauri::async_runtime::spawn_blocking(move || {
-        let plan = plan_layout(&profile, platform, wayland, || {
+        let tiling = read_tiling_config(&app.state::<RuntimeState>().store());
+        let plan = plan_layout(&profile, platform, wayland, tiling, || {
             let desktop = Desktop::open(&app)?;
             desktop.check_access()?;
             let displays = desktop.displays()?;
@@ -1099,6 +1165,7 @@ mod tests {
             placements: &[],
             ambiguous: Default::default(),
             exact_topology: true,
+            tiling: Default::default(),
         };
         let target = (app_id, 42);
 

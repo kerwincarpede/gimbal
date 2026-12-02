@@ -99,7 +99,7 @@ If management is disabled, paused, conflicted or missing permission, or a Worksp
 
 While Nimble owns placement and is not paused, it tiles the visible windows of every display once per second:
 
-- **Eligible windows** are standard windows of regular, unhidden apps that are not minimised, not full screen, and allow Accessibility to move and resize them. Sheets, dialogs, panels, overlays and Nimble's own windows are left alone.
+- **Eligible windows** are standard windows of regular, unhidden apps that are not minimised, not full screen, not matched by `[[exclude]]`, and allow Accessibility to move and resize them. Sheets, dialogs, panels, overlays, excluded apps and Nimble's own windows are left alone.
 - **Identity** lasts while the app runs and comes from the Accessibility element, never the title, so windows that share a title keep separate tiles. A window that is hidden, minimised or full screen for a while leaves its tile and rejoins the end of the layout when it returns.
 - **Layout.** Each Workspace has its own root, laid out on its display; only each display's selected Workspace is tiled. A display with no Workspace configured for it has a root of its own. It lays windows side by side on a landscape area and stacks them on a portrait one. New windows join the end of the root with an equal share. When a window closes, single-window groups collapse and groups running the same way as their parent merge into it. With `"layout": "accordion"`, windows overlap, each offset by the accordion padding.
 - **Reflow** touches only the displays whose windows, visible area or gaps changed, and moves only windows whose tile changed. Changing `float` or `layout` lays every display out again.
@@ -139,6 +139,17 @@ bundleId = "com.apple.systempreferences"
 
 [[float]]
 appName = "Calculator"
+
+[[exclude]]
+bundleId = "com.grabit.app"
+
+[[exclude]]
+platform = "windows"
+exe = "GrabIt.exe"
+
+[[exclude]]
+platform = "linux"
+desktopId = "org.example.GrabIt"
 ```
 
 | Field | Meaning | Default |
@@ -148,7 +159,18 @@ appName = "Calculator"
 | `layout` | `tiles` or `accordion` for each Workspace's root. | `tiles` |
 | `accordionPadding` | Offset between overlapping accordion windows. Tile groups inside an accordion use the inner gaps. | `30` |
 | `displays` | Per-display `inner` gaps and `outer` edges. A rule with `id` matches the display UUID that `nimble snapshot` reports. A rule without `id` matches the display `name`, ignoring case, or a part of the name that exactly one connected display contains. An `id` match wins. Each omitted axis or edge uses the corresponding global value. | None |
-| `float` | Apps whose windows float on their Workspace instead of tiling, by exact `bundleId` or by `appName`, ignoring case. | None |
+| `float` | Apps whose windows float on their Workspace instead of tiling (**Float on its Workspace**). Rules match one platform by exact identity: `bundleId` or `appName` (ignoring case) on macOS, `exe` (full path or bare `.exe` name) or `aumid` on Windows, or `desktopId` / `wmClass` on Linux X11, with optional `platform` (`macos`, `windows`, `linux`). | None |
+| `exclude` | Apps excluded from management (**Exclude from management**) across tiling, Workspace commands, Capture and Benches, using the same single-platform exact identities as `float`. `[[exclude]]` wins over `[[float]]`, `[workspaces].overlay` and `toggle-float`. Removing a rule restores the default (**Use Workspace layout**). A rule that can't be read, has no ID or an empty ID, or uses fields from more than one platform matches nothing; the other rules and settings keep working. | None |
+
+### App placement exclusions and recovery
+
+Excluded apps are never added to Workspace membership, tiling trees, focus/raise/close commands, `workspace-send`, `workspace-move-all-then-switch`, hotplug moves, stranded-window sweeps or `nimble restore`. Commands run while an excluded window is focused refuse without affecting neighbouring managed windows. Focusing an excluded window still updates `focusedWindowAppName`, `focusedWindowBundleId` and the `focusChanged` hook for status bars without changing Workspace selection. Focus highlight rules (`highlight.ignore`) stay separate from `[[exclude]]`.
+
+**Recovery-only exception:** if an app already has windows parked on an inactive isolated Workspace when you exclude it, Nimble brings them back before it lets go of them. Each parked window moves to its last frame on its Workspace, or to its original frame fitted onto a connected display; a window you have already moved into view stays where it is. Nimble then checks twice that the window is in view, removes it from the recovery journal and stops managing it. Unrelated parked windows stay parked.
+
+If a window can't come back (for example, it is minimised or protected, the displays are changing, or Accessibility permission is missing), Nimble keeps its journal entry and `nimble status` reports `recoveryPending`, with the window in `pendingExclusionReleases` as `blocked` and the reason. Until it comes back, Nimble stops tiling and refuses Workspace commands, so nothing is placed on a guess. It tries again when the exclude rules or displays change, every 30 seconds, or when App rules asks it to (**Try again**). **Bring all windows back** returns every parked window and releases ownership. Mandatory journal recovery (`nimble bring-all-back`, crash replay and recovery on quit) is never suppressed by `[[exclude]]`.
+
+If `tiling.toml` can't be read, Nimble keeps using its last good copy, rules included, and `tilingError` says so. With no good copy since Nimble started, it places no windows and refuses Workspace commands until you fix the file. A Bench run that can read neither file nor copy treats no app as excluded.
 
 `inner = 8` gives both axes an 8-point gap. Ordinary settings saves keep the existing numeric or table form unless you change it.
 
