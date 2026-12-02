@@ -136,7 +136,7 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
             let names = blocking(move || {
                 let store = app.state::<RuntimeState>().store();
                 let value = store
-                    .peek_namespace("desks")
+                    .read_namespace("desks")
                     .map_err(|error| error.to_string())?;
                 crate::manager::desk_names(value.as_ref())
             })

@@ -1168,6 +1168,19 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             state.workspace_edit_pending = runtime.store().check_workspace_edit().is_err();
             state.isolation = Isolation::open(Ok(path));
         }
+        {
+            use tauri::Manager as _;
+            let mut state = manager.state.lock().unwrap();
+            if state.desk_error.is_some() {
+                let runtime = app.state::<crate::runtime::RuntimeState>();
+                if let Ok(value) = runtime.store().read_namespace("desks")
+                    && let Ok(config) = desks::Config::parse(value.as_ref())
+                {
+                    let displays = runtime.own_setting(DESK_DISPLAYS);
+                    state.desks.config = config.with_displays(displays.as_ref());
+                }
+            }
+        }
         let manager = {
             let early_recipes = EARLY_RECIPES.lock().unwrap();
             manager.state.lock().unwrap().recipes = *early_recipes;

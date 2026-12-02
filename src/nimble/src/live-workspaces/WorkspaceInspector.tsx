@@ -30,16 +30,23 @@ export function WorkspaceStatus({ row, status }: { row: NamedWorkspace; status: 
   return <>{label}</>;
 }
 
-export function DisplayPicker({ label, value, displays, automatic, onChange, disabled }: {
+export function DisplayPicker({ label, value, displays, automatic, onChange, disabled, local = false }: {
   label: string;
   value: string;
   displays: Displays;
   automatic: string;
   onChange: (display: string) => void;
   disabled?: boolean;
+  local?: boolean;
 }) {
   const defaultOption = <option value="">{automatic}</option>;
   const matched = matchDisplay(value, displays);
+  const preference = (display: Displays[number]) => {
+    if (matched === display) return value;
+    if (display.builtIn) return "built-in";
+    if (!local && displays.filter((candidate) => candidate.name.toLowerCase() === display.name.toLowerCase()).length === 1) return display.name;
+    return display.id;
+  };
   return (
     <label className="ws-field">
       <span>{label}</span>
@@ -47,7 +54,7 @@ export function DisplayPicker({ label, value, displays, automatic, onChange, dis
         {defaultOption}
         {value && !matched && <option value={value}>{value} · Not connected</option>}
         {displays.map((display) => (
-          <option key={display.id} value={matched === display ? value : display.builtIn ? "built-in" : display.id}>
+          <option key={display.id} value={preference(display)}>
             {display.name}{display.primary ? " · Main" : ""}
           </option>
         ))}
@@ -106,7 +113,7 @@ export default function WorkspaceInspector({ row, index, total, status, disabled
         <DisplayPicker label="Preferred display" value={row.display} displays={status.displays} automatic="Main display" disabled={disabled}
           onChange={(display) => edit({ kind: "preferred", name: row.name, display })} />
         <p className="ws-muted">Shared with your other computers</p>
-        <DisplayPicker label={`On ${hereName(platform)}`} value={row.computerDisplay ?? ""} displays={status.displays} automatic="Same as preferred"
+        <DisplayPicker label={`On ${hereName(platform)}`} value={row.computerDisplay ?? ""} displays={status.displays} automatic="Same as preferred" local
           disabled={disabled} onChange={(display) => edit({ kind: "override", name: row.name, display: display || null })} />
         {row.computerDisplay && <button type="button" className="btn" disabled={disabled} onClick={() => edit({ kind: "override", name: row.name, display: null })}>Clear this display override</button>}
         <div className="ws-field">

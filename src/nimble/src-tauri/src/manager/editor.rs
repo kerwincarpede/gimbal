@@ -268,11 +268,7 @@ fn edit_file(
         }
         _ => {}
     }
-    let displays = namespaces
-        .get("computers")
-        .and_then(|computers| computers.get(computer))
-        .and_then(|settings| settings.get(super::DESK_DISPLAYS));
-    Ok(config.with_displays(displays))
+    Ok(config)
 }
 
 fn each(value: Option<&mut Value>) -> impl Iterator<Item = &mut Value> {
@@ -413,6 +409,11 @@ fn handle(app: &AppHandle, request: Request) -> Result<Value, String> {
         Request::Load => snapshot(app, &runtime),
         Request::Status => Ok(status(app)),
         Request::Manage { action } => {
+            if let Management::Switch(name) = &action
+                && name.trim().is_empty()
+            {
+                return Err("Choose a Workspace to switch to.".into());
+            }
             #[cfg(unix)]
             {
                 let manager = super::MANAGER
@@ -425,7 +426,9 @@ fn handle(app: &AppHandle, request: Request) -> Result<Value, String> {
                     Management::Pause => manager.pause(true),
                     Management::Resume => manager.pause(false),
                     Management::Recover => manager.recover(true)?,
-                    Management::Switch(name) => manager.desk_command("desk-switch", Some(&name), false)?,
+                    Management::Switch(name) => {
+                        manager.desk_command("desk-switch", Some(&name), false)?
+                    }
                 }
                 snapshot(app, &runtime)
             }
@@ -473,6 +476,7 @@ fn save(
     if state.as_ref().is_some_and(|state| state.recipes > 0) {
         return Err("Wait for the running Bench to finish before editing Workspaces.".into());
     }
+    #[cfg(unix)]
     let mut config = Config::default();
     let result = store.edit_workspaces(
         based_on,
@@ -480,7 +484,13 @@ fn save(
         runtime.workspace_data(),
         edit.rename(),
         |namespaces| {
-            config = edit_file(namespaces, &computer, edit)?;
+            let updated = edit_file(namespaces, &computer, edit)?;
+            #[cfg(unix)]
+            {
+                config = updated;
+            }
+            #[cfg(not(unix))]
+            let _ = updated;
             Ok(())
         },
         || {
@@ -508,8 +518,13 @@ fn save(
     let revision = result
         .inspect_err(|_| {
             #[cfg(unix)]
-            if let Some(state) = state.as_mut() {
-                state.workspace_edit_pending = store.check_workspace_edit().is_err();
+            if let (Some(manager), Some(state)) = (manager, state.as_mut())
+                && store.check_workspace_edit().is_err()
+            {
+                state.workspace_edit_pending = true;
+                state.revision += 1;
+                manager.changed.notify_all();
+                manager.wake();
             }
         })
         .map_err(|error| error.to_string())?;
@@ -887,7 +902,10 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(store.peek_namespace("desks").unwrap().unwrap()["named"], json!([]));
+        assert_eq!(
+            store.peek_namespace("desks").unwrap().unwrap()["named"],
+            json!([])
+        );
         assert!(
             store.peek_namespace("workspace").unwrap().unwrap()["profiles"][0]
                 .get("landingDesk")

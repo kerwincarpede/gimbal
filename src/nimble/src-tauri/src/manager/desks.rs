@@ -930,6 +930,36 @@ mod tests {
     }
 
     #[test]
+    fn editing_the_order_or_name_keeps_members_and_selection_on_the_same_screen() {
+        let config = Config::parse(Some(&json!({"named":[
+            {"name":"Code", "display":"ext"},
+            {"name":"Chat", "display":"ext"},
+            {"name":"Mail", "display":"int"}
+        ]})))
+        .unwrap();
+        let mut desks = Desks {
+            config,
+            ..Desks::default()
+        };
+        let screens = screens();
+        desks.assign(54, "Code");
+        desks.remember("Code", 54);
+        desks.remember_selection(&screens);
+        desks.config.named.swap(0, 1);
+        assert_eq!(desks.view(&screens).selected["ext"], "Code");
+        desks.retarget("Code", Some("Review"), false);
+        desks.config.named[1].name = "Review".into();
+        assert_eq!(desks.focus().0, "Review");
+        assert_eq!(desks.view(&screens).members[&54], "Review");
+        assert_eq!(desks.view(&screens).selected["ext"], "Review");
+        assert_eq!(desks.last["Review"], [54]);
+        desks.retarget("Review", Some("Mail"), true);
+        desks.config.named.remove(1);
+        assert_eq!(desks.view(&screens).members[&54], "Mail");
+        assert!(desks.pending.contains_key(&54));
+    }
+
+    #[test]
     fn ordered_named_desks_wrap_and_invalid_settings_are_reported() {
         let mut desks = Desks {config: Config::parse(Some(&json!({"named":[{"name":"Edit","display":"ext"},{"name":"Chat","display":"int"}],"overlay":""}))).unwrap(),..Default::default()};
         for (command, name) in [

@@ -37,4 +37,3 @@ export function displayState(row: NamedWorkspace, status: ManagementStatus) {
   const label = resolved?.name ?? displayName(wanted, status.displays);
   return { state, fallback, label, wanted };
 }
-

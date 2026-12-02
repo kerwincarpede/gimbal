@@ -1001,6 +1001,33 @@ mod tests {
     }
 
     #[test]
+    fn rename_keeps_parked_windows_recoverable_after_reopening_the_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path.clone()));
+        let (mut fake, windows, screens) = window_setup();
+        fake.journal_path = Some(path.clone());
+        switch(&mut isolation, &mut fake, &windows, &screens, &view()).unwrap();
+        let before = fake.frames.clone();
+        let renamed = isolation.rename_bytes("1", "Review").unwrap().unwrap();
+        assert_eq!(isolation.count_for("1"), 2);
+        crate::runtime::config::write_atomic(&path, &renamed).unwrap();
+        isolation.rename("1", "Review");
+        assert_eq!(isolation.count_for("Review"), 2);
+        assert_eq!(fake.frames, before);
+
+        let mut reopened = Isolation::open(Ok(path));
+        assert_eq!(reopened.count_for("Review"), 2);
+        let topology = fake.topology.clone();
+        reopened
+            .recover(&mut fake, &screens, Some(&topology))
+            .unwrap();
+        for window in windows {
+            assert_eq!(fake.frames[&window.id], window.frame);
+        }
+    }
+
+    #[test]
     fn parks_an_explicit_send_to_an_inactive_desk_on_another_display() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("recovery.json");

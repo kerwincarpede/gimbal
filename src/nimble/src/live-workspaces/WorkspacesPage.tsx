@@ -2,6 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Icon } from "../app/icons";
 import { keyLabel } from "../app/keys";
+import { useOpenSettings } from "../app/openSettings";
 import { useHost } from "../app/platform";
 import PanelRow from "../leader/PanelRow";
 import { CONFIG_CHANGED_EVENT } from "../runtime/api";
@@ -20,6 +21,7 @@ function ManagementStrip({ status, empty, busy, manage }: {
   busy: boolean;
   manage: (action: Management) => void;
 }) {
+  const openSettings = useOpenSettings();
   if (status.ownership === "unsupported") return <div className="ws-strip">Live window management is available on macOS. Your Workspaces are editable here.</div>;
   const managing = status.ownership === "manager";
   const reason = status.recoveryError ?? (status.ownership === "permissionRequired" || status.permission === false
@@ -38,7 +40,11 @@ function ManagementStrip({ status, empty, busy, manage }: {
         <div className="ws-muted">{reason}</div>
       </div>
       <div className="ws-actions">
-        {!status.enabled && <button className="btn primary" type="button" disabled={busy || status.permission === false || !!status.conflict} onClick={() => manage("enable")}>Turn on</button>}
+        {status.permission === false ? (
+          <button className="btn" type="button" onClick={() => openSettings("permissions")}>Open permissions</button>
+        ) : !status.enabled && (
+          <button className="btn primary" type="button" disabled={busy || !!status.conflict} onClick={() => manage("enable")}>Turn on</button>
+        )}
         {managing && <button className="btn" type="button" disabled={busy} onClick={() => manage(status.paused ? "resume" : "pause")}>{status.paused ? "Resume" : "Pause"}</button>}
         {(status.enabled || status.recoveryError) && <details className="ws-menu">
           <summary aria-label="More window management actions">More</summary>

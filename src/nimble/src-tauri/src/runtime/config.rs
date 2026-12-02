@@ -1422,6 +1422,8 @@ impl ConfigStore {
     /// editing as code. A missing file reads as the text a new one starts with.
     pub fn read_text(&self, name: &str) -> Result<(String, String), ConfigError> {
         check_file(name)?;
+        let _guard = write_guard();
+        self.check_workspace_edit()?;
         match self.read(name)? {
             Some(bytes) => {
                 let rev = revision(Some(bytes.as_slice()));
@@ -1671,6 +1673,12 @@ impl ConfigStore {
                 existing =
                     existing.map(|text| align_workspace_tables(text, after.get("desks"), rename));
             }
+            if name == "computers"
+                && let Some((old, new)) = rename
+                && old != new
+            {
+                existing = existing.map(|text| align_override_keys(text, old, new));
+            }
             let text = render(name, existing.as_deref(), &after)?;
             writes.push(WorkspaceWrite {
                 name: name.into(),
@@ -1837,6 +1845,36 @@ fn align_workspace_tables(
         return doc.to_string();
     }
     text
+}
+
+/// Moves the TOML key's comments along with a renamed override.
+fn align_override_keys(text: String, old: &str, new: &str) -> String {
+    let Ok(mut doc) = text.parse::<DocumentMut>() else {
+        return text;
+    };
+    for (_, item) in doc.iter_mut() {
+        let Some(computer) = item.as_table_like_mut() else {
+            continue;
+        };
+        let spelling = if computer.contains_key("workspaceDisplays") {
+            "workspaceDisplays"
+        } else {
+            "deskDisplays"
+        };
+        let Some(displays) = computer.get_mut(spelling).and_then(Item::as_table_like_mut) else {
+            continue;
+        };
+        let Some(key) = displays.key(old) else {
+            continue;
+        };
+        let renamed = toml_edit::Key::new(new)
+            .with_leaf_decor(key.leaf_decor().clone())
+            .with_dotted_decor(key.dotted_decor().clone());
+        if let Some(value) = displays.remove(old) {
+            displays.entry_format(&renamed).or_insert(value);
+        }
+    }
+    doc.to_string()
 }
 
 /// Where the chosen folder is remembered, in the app's own config folder.
