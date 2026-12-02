@@ -5,6 +5,7 @@ import { keyLabel } from "../app/keys";
 import { useOpenSettings } from "../app/openSettings";
 import { useHost } from "../app/platform";
 import PanelRow from "../leader/PanelRow";
+import { remember, remembered } from "../leader/storage";
 import { CONFIG_CHANGED_EVENT } from "../runtime/api";
 import CodeEditor from "../runtime/CodeEditor";
 import { liveWorkspaces, type Management, type ManagementStatus, type WorkspaceEdit, type WorkspaceSnapshot } from "./api";
@@ -14,6 +15,9 @@ import { displayState, plateStyle } from "./presentation";
 import "./workspaces.css";
 
 type Selection = { workspace: string } | { setup: "displays" } | null;
+
+/** Set once the upgrade notice is dismissed on this computer. */
+const UPGRADE_DISMISSED_KEY = "nimble.workspaces.upgradeNoticeDismissed";
 
 function ManagementStrip({ status, empty, busy, manage }: {
   status: ManagementStatus;
@@ -157,6 +161,8 @@ export default function WorkspacesPage() {
   const backButton = useRef<HTMLButtonElement>(null);
   const drag = useRef<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const [upgradeDismissed, setUpgradeDismissed] = useState(() => remembered(UPGRADE_DISMISSED_KEY) === "true");
+  const [dismissedNotice, setDismissedNotice] = useState<string | null>(null);
   const id = useId();
 
   useEffect(() => {
@@ -297,7 +303,16 @@ export default function WorkspacesPage() {
       {(snapshot.problem || error || (failure && !dialogue)) && <div role="alert" className="ws-notice">
         {failure ?? snapshot.problem ?? error} <button type="button" className="btn" onClick={() => { setFailure(null); void reload(); }}>Reload</button> {codeButton}
       </div>}
-      {snapshot.upgraded && <div className="ws-notice">Your previous built-in Workspaces were saved to tiling.toml. {codeButton}</div>}
+      {snapshot.notice && snapshot.notice !== dismissedNotice && <div role="alert" className="ws-notice">
+        {snapshot.notice} <button type="button" className="btn" onClick={() => setDismissedNotice(snapshot.notice)}>Dismiss</button>
+      </div>}
+      {snapshot.upgraded && snapshot.upgradeError ? <div role="alert" className="ws-notice">
+        Nimble is using your previous built-in Workspaces but couldn’t save them to tiling.toml yet. {snapshot.upgradeError}{" "}
+        <button type="button" className="btn" onClick={() => void reload()}>Try again</button> {codeButton}
+      </div> : snapshot.upgraded && !upgradeDismissed && <div className="ws-notice">
+        Your previous built-in Workspaces were saved to tiling.toml. {codeButton}{" "}
+        <button type="button" className="btn" onClick={() => { remember(UPGRADE_DISMISSED_KEY, "true"); setUpgradeDismissed(true); }}>Dismiss</button>
+      </div>}
       <div className="ws-announcement" role="status">{announcement}</div>
       <PanelRow panel="workspaces" first={drawList} compact={compact} second={
         <article className="ws-inspector" hidden={compact && !detail && rows.length > 0}

@@ -14,7 +14,7 @@ const second: NamedWorkspace = {
 };
 const builtin = { id: "built-in-uuid", name: "Built-in", primary: true, builtIn: true, workArea: { x: 0, y: 0, width: 100, height: 80 } };
 const initial: WorkspaceSnapshot = {
-  folder: "/test/nimble", revision: "r1", upgraded: false, problem: null,
+  folder: "/test/nimble", revision: "r1", upgraded: false, upgradeError: null, problem: null, notice: null,
   workspaces: [], status: { ownership: "disabled", permission: true, displays: [builtin] },
 };
 
@@ -225,5 +225,33 @@ describe("Workspaces", () => {
     expect(button("New")).toBeDisabled();
     expect(button("Rename Code")).toBeDisabled();
     expect(screen.getByText(/previous built-in Workspaces/)).toBeVisible();
+  });
+
+  it("remembers that the upgrade notice was dismissed", async () => {
+    backend([first], { upgraded: true });
+    const { unmount } = render(<WorkspacesPage />);
+    expect(await screen.findByText(/previous built-in Workspaces were saved/)).toBeVisible();
+    fireEvent.click(button("Dismiss"));
+    expect(screen.queryByText(/previous built-in Workspaces/)).toBeNull();
+    expect(localStorage.getItem("nimble.workspaces.upgradeNoticeDismissed")).toBe("true");
+    unmount();
+    render(<WorkspacesPage />);
+    await screen.findByRole("listbox");
+    expect(screen.queryByText(/previous built-in Workspaces/)).toBeNull();
+  });
+
+  it("explains an unsaved upgrade until it can be saved, and an undone edit until dismissed", async () => {
+    backend([first], {
+      upgraded: true, upgradeError: "tiling.toml has a mistake on line 3.",
+      notice: "Nimble undid a Workspace edit that could not finish.",
+    });
+    render(<WorkspacesPage />);
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.map((alert) => alert.textContent).join(" ")).toMatch(/couldn’t save them to tiling.toml yet\. tiling.toml has a mistake on line 3\./);
+    expect(button("Try again")).toBeVisible();
+    expect(button("New")).toBeEnabled();
+    fireEvent.click(button("Dismiss"));
+    expect(screen.queryByText(/undid a Workspace edit/)).toBeNull();
+    expect(screen.getByText(/couldn’t save them/)).toBeVisible();
   });
 });

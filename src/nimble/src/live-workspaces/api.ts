@@ -37,11 +37,18 @@ export interface ManagementStatus {
   workspaces?: WorkspaceState[];
 }
 
+/** Mirrors the editor snapshot in manager/editor.rs. */
 export interface WorkspaceSnapshot {
   folder: string;
   revision: string;
+  /** Why a file a Workspace edit saves to opened from its last good copy. */
   problem: string | null;
+  /** Why Nimble undid or set aside an unfinished Workspace edit. */
+  notice: string | null;
+  /** The earlier built-in Workspaces are in use: saved to tiling.toml, or kept in memory until they can be. */
   upgraded: boolean;
+  /** Why the earlier built-in Workspaces could not be saved yet. */
+  upgradeError: string | null;
   workspaces: NamedWorkspace[];
   status: ManagementStatus;
 }

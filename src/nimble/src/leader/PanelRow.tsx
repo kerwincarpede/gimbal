@@ -16,6 +16,24 @@ const panels = {
 
 type PanelName = keyof typeof panels;
 
+/** Where a panel remembers its width, custom-width mark and fold. */
+function panelKeys(panel: PanelName) {
+  const prefix = panel === "workspaces" ? "nimble.workspaces.list" : `nimble.leaderCuts.${panel}`;
+  return { storageKey: `${prefix}Width`, customKey: `${prefix}WidthCustom`, foldKey: `${prefix}Folded` };
+}
+
+/** Moves the Workspaces list's width and fold from the Leader Cuts style keys an early build used, once. */
+function adoptLegacyKeys(panel: PanelName) {
+  if (panel !== "workspaces") return;
+  const { storageKey, foldKey } = panelKeys(panel);
+  for (const [legacy, key] of [["nimble.leaderCuts.workspacesWidth", storageKey], ["nimble.leaderCuts.workspacesFolded", foldKey]]) {
+    const value = remembered(legacy);
+    if (value === null) continue;
+    if (remembered(key) === null) remember(key, value);
+    forget(legacy);
+  }
+}
+
 function readStoredWidth(panel: PanelName, storageKey: string, customKey: string): number | null {
   const { initial, min, max } = panels[panel];
   const raw = remembered(storageKey);
@@ -43,11 +61,11 @@ export default function PanelRow({ panel, first, second, compact = false }: {
   compact?: boolean;
 }) {
   const { initial, min, max, direction, row, fold } = panels[panel];
-  const prefix = panel === "workspaces" ? "nimble.workspaces.list" : `nimble.leaderCuts.${panel}`;
-  const storageKey = `${prefix}Width`;
-  const customKey = `nimble.leaderCuts.${panel}WidthCustom`;
-  const foldKey = `${prefix}Folded`;
-  const [preferred, setPreferred] = useState<number | null>(() => readStoredWidth(panel, storageKey, customKey));
+  const { storageKey, customKey, foldKey } = panelKeys(panel);
+  const [preferred, setPreferred] = useState<number | null>(() => {
+    adoptLegacyKeys(panel);
+    return readStoredWidth(panel, storageKey, customKey);
+  });
   const [folded, setFolded] = useState(() => !!fold && remembered(foldKey) === "true");
   // Folding swaps the Hide button for the rail and back, so focus follows the
   // control that takes its place, but only after the user has folded.
