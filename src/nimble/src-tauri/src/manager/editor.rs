@@ -247,8 +247,8 @@ fn edit_file(
     }
     let config = Config::parse(Some(desks)).map_err(ConfigError::Invalid)?;
     match edit {
-        Edit::Rename { name, target } => retarget(namespaces, name, Some(target.trim()), false),
-        Edit::Remove { name, target } => retarget(namespaces, name, target.as_deref(), true),
+        Edit::Rename { name, target } => retarget(namespaces, name, Some(target.trim()), false)?,
+        Edit::Remove { name, target } => retarget(namespaces, name, target.as_deref(), true)?,
         Edit::Override { name, display } => {
             let computers = namespaces
                 .entry("computers".into())
@@ -296,7 +296,7 @@ fn retarget(
     old: &str,
     target: Option<&str>,
     removing: bool,
-) {
+) -> Result<(), ConfigError> {
     if let Some(tiling) = namespaces.get_mut("tiling")
         && let Some(shortcuts) = tiling.get_mut("shortcuts")
     {
@@ -348,10 +348,16 @@ fn retarget(
                 && !removing
                 && let Some(target) = target
             {
+                if target != old && displays.contains_key(target) {
+                    return Err(ConfigError::Invalid(format!(
+                        "A computer already has a display override for {target}."
+                    )));
+                }
                 displays.insert(target.into(), display);
             }
         }
     }
+    Ok(())
 }
 
 fn points_to(binding: &str, name: &str) -> bool {
@@ -419,7 +425,7 @@ fn handle(app: &AppHandle, request: Request) -> Result<Value, String> {
                     Management::Pause => manager.pause(true),
                     Management::Resume => manager.pause(false),
                     Management::Recover => manager.recover(true)?,
-                    Management::Switch(name) => manager.desk_command("desk-switch", Some(&name))?,
+                    Management::Switch(name) => manager.desk_command("desk-switch", Some(&name), false)?,
                 }
                 snapshot(app, &runtime)
             }
@@ -509,6 +515,8 @@ fn save(
         .map_err(|error| error.to_string())?;
     #[cfg(unix)]
     if let (Some(manager), Some(state)) = (manager, state.as_mut()) {
+        let screens = crate::tiling::screens(&state.observation.displays);
+        state.desks.remember_selection(&screens);
         let mut tiler = manager.tiler.lock().unwrap();
         for (id, name) in tiler.take_reassigned() {
             state.desks.assign(id, &name);
@@ -535,7 +543,6 @@ fn save(
             .as_ref()
             .and_then(|value| value.get(&computer))
             .and_then(|value| value.get(super::DESK_DISPLAYS));
-        let screens = crate::tiling::screens(&state.observation.displays);
         state
             .desks
             .replace_config(config.with_displays(overrides), &screens);
@@ -569,9 +576,21 @@ fn snapshot(app: &AppHandle, runtime: &RuntimeState) -> Result<Value, String> {
 
 fn status(app: &AppHandle) -> Value {
     #[cfg(unix)]
-    let host = super::MANAGER
-        .get()
-        .map(|manager| manager.state.lock().unwrap().snapshot());
+    let host = super::MANAGER.get().map(|manager| {
+        let state = manager.state.lock().unwrap();
+        let mut status = state.snapshot();
+        let screens = crate::tiling::screens(&state.observation.displays);
+        if let Some(rows) = status["workspaces"].as_array_mut() {
+            for row in rows {
+                let parked = row["name"]
+                    .as_str()
+                    .map_or(0, |name| state.isolation.count_for(name));
+                row["parked"] = json!(parked);
+                state.desks.describe(row, &screens);
+            }
+        }
+        status
+    });
     #[cfg(not(unix))]
     let host: Option<Value> = None;
     let mut status = host.unwrap_or_else(|| json!({"ownership": "unsupported"}));
@@ -686,5 +705,287 @@ fn command_links(items: &Value, name: &str, path: &str, found: &mut Vec<String>)
             found.push(format!("Leader Cut {path}"));
         }
         command_links(&item["items"], name, &path, found);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn apply(store: &ConfigStore, data: &Path, edit: Edit) -> Result<String, ConfigError> {
+        store.edit_workspaces(
+            &store.current_revision()?,
+            edit.files(),
+            data,
+            edit.rename(),
+            |values| {
+                edit_file(values, "Work Mac", &edit)?;
+                Ok(())
+            },
+            || Ok(None),
+        )
+    }
+
+    #[test]
+    fn fresh_stays_empty_and_upgrade_writes_the_old_defaults_once() {
+        let root = tempfile::tempdir().unwrap();
+        let fresh = ConfigStore::new(root.path().join("fresh"));
+        let local = root.path().join("local");
+        initialise(&fresh, &local).unwrap();
+        assert!(fresh.is_new(), "a first run does not create a config file");
+        fs::create_dir_all(fresh.folder()).unwrap();
+        fs::write(
+            fresh.file("tiling"),
+            "# made after the upgrade\ninner = 5\n",
+        )
+        .unwrap();
+        initialise(&fresh, &local).unwrap();
+        assert!(fresh.peek_namespace("desks").unwrap().is_none());
+
+        let upgraded = ConfigStore::new(root.path().join("upgraded"));
+        let local = root.path().join("old-local");
+        fs::create_dir_all(upgraded.folder()).unwrap();
+        write_atomic(
+            &upgraded.file("tiling"),
+            b"version = 1\n# my keys\n[shortcuts.direct]\n\"Alt+1\" = 'desk-switch 1'\n",
+        )
+        .unwrap();
+        initialise(&upgraded, &local).unwrap();
+        let raw = fs::read_to_string(upgraded.file("tiling")).unwrap();
+        assert!(raw.contains("# my keys\n[shortcuts.direct]\n\"Alt+1\" = 'desk-switch 1'"));
+        assert_eq!(
+            Config::parse(upgraded.peek_namespace("desks").unwrap().as_ref()).unwrap(),
+            Config::legacy()
+        );
+        assert_eq!(fs::read(local.join(MIGRATION)).unwrap(), b"true");
+        fs::write(
+            upgraded.file("tiling"),
+            "version = 1\n[workspaces]\nnamed = []\n",
+        )
+        .unwrap();
+        initialise(&upgraded, &local).unwrap();
+        assert!(
+            crate::manager::desk_names(upgraded.peek_namespace("desks").unwrap().as_ref())
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn rename_and_remove_keep_toml_spelling_comments_and_shell_commands() {
+        let source = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(source.path());
+        for (file, bytes) in [
+            (
+                "tiling",
+                include_str!("../../tests/fixtures/workspace-names/v1/tiling.toml"),
+            ),
+            (
+                "workspaces",
+                include_str!("../../tests/fixtures/workspace-names/v1/workspaces.toml"),
+            ),
+            (
+                "computers",
+                include_str!("../../tests/fixtures/workspace-names/v1/computers.toml"),
+            ),
+            (
+                "leaders",
+                include_str!("../../tests/fixtures/workspace-names/v1/leaders.toml"),
+            ),
+        ] {
+            fs::write(store.file(file), bytes).unwrap();
+        }
+        let tiling = fs::read_to_string(store.file("tiling")).unwrap().replace(
+            "[hooks]",
+            "\"Alt+C\" = { run  = 'nimble desk-switch Code' } # manual\n\n[shortcuts.service]\nc = 'workspace-send Code' # service\n\n[hooks]",
+        );
+        fs::write(store.file("tiling"), &tiling).unwrap();
+        let leaders = fs::read(store.file("leaders")).unwrap();
+        apply(
+            &store,
+            local.path(),
+            Edit::Rename {
+                name: "Code".into(),
+                target: "Review".into(),
+            },
+        )
+        .unwrap();
+        let renamed = fs::read_to_string(store.file("tiling")).unwrap();
+        assert!(renamed.contains("[[desks.named]]\nname = \"Review\""));
+        assert!(renamed.contains("\"Alt+1\" = \"desk-switch Review\""));
+        assert!(renamed.contains("c = \"workspace-send Review\" # service"));
+        assert!(renamed.contains("\"Alt+C\" = { run  = 'nimble desk-switch Code' } # manual"));
+        assert_eq!(
+            renamed.split("[hooks]").nth(1),
+            tiling.split("[hooks]").nth(1)
+        );
+        let benches = fs::read_to_string(store.file("workspaces")).unwrap();
+        assert!(benches.contains("landingDesk = \"Review\" # Keep this landing target."));
+        assert!(benches.contains("desk = \"Review\" # Keep this slot target."));
+        assert!(benches.contains("futureSlot = true"));
+        assert!(!store.file("benches").exists());
+        let computers = fs::read_to_string(store.file("computers")).unwrap();
+        assert!(computers.contains("deskDisplays = { Review = \"DELL\" } # Keep this override."));
+        assert_eq!(fs::read(store.file("leaders")).unwrap(), leaders);
+
+        let remove = |target: Option<&str>| Edit::Remove {
+            name: "Review".into(),
+            target: target.map(str::to_owned),
+        };
+        apply(
+            &store,
+            local.path(),
+            Edit::Create {
+                name: "Mail".into(),
+                display: "built-in".into(),
+                color: None,
+                position: 1,
+            },
+        )
+        .unwrap();
+        assert!(apply(&store, local.path(), remove(None)).is_err());
+        let edit = remove(Some("Mail"));
+        // Failed physical recovery must happen before the first config write.
+        let before = store.current_revision().unwrap();
+        assert!(
+            store
+                .edit_workspaces(
+                    &before,
+                    edit.files(),
+                    local.path(),
+                    None,
+                    |values| {
+                        edit_file(values, "Work Mac", &edit)?;
+                        Ok(())
+                    },
+                    || Err(ConfigError::Invalid(
+                        "A parked window refused to move".into()
+                    ))
+                )
+                .is_err()
+        );
+        assert_eq!(store.current_revision().unwrap(), before);
+        apply(&store, local.path(), edit).unwrap();
+        let removed = fs::read_to_string(store.file("tiling")).unwrap();
+        assert!(!removed.contains("desk-switch Review"));
+        assert!(!removed.contains("workspace-send Review"));
+        assert!(removed.contains("nimble desk-switch Code"));
+        assert!(
+            fs::read_to_string(store.file("workspaces"))
+                .unwrap()
+                .contains("landingDesk = \"Mail\"")
+        );
+
+        apply(
+            &store,
+            local.path(),
+            Edit::Remove {
+                name: "Mail".into(),
+                target: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(store.peek_namespace("desks").unwrap().unwrap()["named"], json!([]));
+        assert!(
+            store.peek_namespace("workspace").unwrap().unwrap()["profiles"][0]
+                .get("landingDesk")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn reordering_keeps_comments_with_rows_and_stale_and_broken_edits_write_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(root.path());
+        let file = store.file("tiling");
+        let text = "version = 1\n[workspaces]\n# Code comment\n[[workspaces.named]]\nname = 'Code'\nfuture = 7\n# Mail comment\n[[workspaces.named]]\nname = 'Mail'\n";
+        fs::write(&file, text).unwrap();
+        let based_on = store.current_revision().unwrap();
+        let edit = Edit::Reorder {
+            name: "Code".into(),
+            position: 1,
+        };
+        apply(&store, root.path(), edit).unwrap();
+        let reordered = fs::read_to_string(&file).unwrap();
+        assert!(
+            reordered.find("# Mail comment").unwrap() < reordered.find("# Code comment").unwrap()
+        );
+        assert!(
+            reordered.contains("# Code comment\n[[workspaces.named]]\nname = 'Code'\nfuture = 7")
+        );
+        assert!(matches!(
+            store.edit_workspaces(
+                &based_on,
+                &["desks"],
+                root.path(),
+                None,
+                |_| panic!("stale"),
+                || panic!("stale")
+            ),
+            Err(ConfigError::Conflict { .. })
+        ));
+        assert_eq!(fs::read_to_string(&file).unwrap(), reordered);
+
+        fs::write(&file, "version = 1\n[workspaces]\nnamed = [").unwrap();
+        let result = apply(
+            &store,
+            root.path(),
+            Edit::Create {
+                name: "Notes".into(),
+                color: None,
+                display: "".into(),
+                position: 0,
+            },
+        );
+        assert!(matches!(result, Err(ConfigError::Broken(_))));
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "version = 1\n[workspaces]\nnamed = ["
+        );
+        assert!(store.load().unwrap().recovered_from.is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_workspace_edit_writes_through_a_link() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(root.path());
+        let target = root.path().join("dotfile.toml");
+        fs::write(
+            &target,
+            "version = 1\n[workspaces]\nnamed = [{ name = 'Code' }]\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&target, store.file("tiling")).unwrap();
+        apply(
+            &store,
+            root.path(),
+            Edit::Create {
+                name: "chat".into(),
+                color: None,
+                display: "".into(),
+                position: 0,
+            },
+        )
+        .unwrap();
+        assert!(store.file("tiling").is_symlink());
+        assert!(
+            fs::read_to_string(&target)
+                .unwrap()
+                .contains("name = 'Code'")
+        );
+        assert!(
+            apply(
+                &store,
+                root.path(),
+                Edit::Rename {
+                    name: "Code".into(),
+                    target: " Chat ".into()
+                }
+            )
+            .is_err()
+        );
     }
 }

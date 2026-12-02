@@ -219,6 +219,17 @@ fn parse(name: &str, bytes: &[u8]) -> Result<BTreeMap<String, Value>, ConfigErro
     split(name, root)
 }
 
+fn parse_workspace_config(
+    name: &str,
+    bytes: &[u8],
+) -> Result<BTreeMap<String, Value>, ConfigError> {
+    let namespaces = parse(name, bytes)?;
+    if let Some(desks) = namespaces.get("desks") {
+        crate::manager::check_desks(desks).map_err(ConfigError::Invalid)?;
+    }
+    Ok(namespaces)
+}
+
 fn held(name: &str) -> &'static [&'static str] {
     FILES
         .iter()
@@ -400,8 +411,8 @@ fn merge_item(item: &mut Item, value: &toml::Value, depth: usize) {
             merge_tables(tables, values, depth + 1);
         }
         (Item::Value(old), value)
-            if matches!(value, toml::Value::Table(_))
-                && (old.is_inline_table() || old.is_integer()) =>
+            if (value.is_table() && (old.is_inline_table() || old.is_integer()))
+                || (value.is_array() && old.is_array()) =>
         {
             // Keep an assignment on the same line when editing an inline
             // table or expanding a shared numeric gap into separate values.
@@ -429,6 +440,12 @@ fn merge_value(old: &mut toml_edit::Value, value: &toml::Value) {
             } else {
                 table.insert(key, new_value(field));
             }
+        }
+    } else if let (Some(array), toml::Value::Array(values)) = (old.as_array_mut(), value)
+        && array.len() == values.len()
+    {
+        for (entry, value) in array.iter_mut().zip(values) {
+            merge_value(entry, value);
         }
     } else if plain_value(old).as_ref() != Some(value) {
         let mut replacement = new_value(value);
@@ -1015,7 +1032,7 @@ impl ConfigStore {
         let bytes = self.read(name);
         let parsed = match &bytes {
             Ok(None) => return Ok((BTreeMap::new(), None)),
-            Ok(Some(bytes)) => parse(name, bytes),
+            Ok(Some(bytes)) => parse_workspace_config(name, bytes),
             Err(error) => Err(error.clone()),
         };
         match parsed {
@@ -1028,7 +1045,8 @@ impl ConfigStore {
             Err(ConfigError::NewerVersion(v)) => Err(ConfigError::NewerVersion(v)),
             Err(error) => {
                 let backup = fs::read(self.last_good(name)).map_err(|_| error.clone())?;
-                let namespaces = parse(name, &backup).map_err(|_| error.clone())?;
+                let namespaces =
+                    parse_workspace_config(name, &backup).map_err(|_| error.clone())?;
                 let message = match bytes {
                     Ok(Some(bytes)) => problem(name, &bytes),
                     _ => format!("{} could not be read. {error}", file_name(name)),
@@ -1509,6 +1527,7 @@ impl ConfigStore {
         let _guard = write_guard();
         self.check_workspace_edit()?;
         let from = Self::active_files(Some(self.bench_file()?));
+        target.check_workspace_edit()?;
         let target_benches = target.bench_file()?;
         for (name, _) in from {
             if (bench_file(name) && target.present(target_benches)?) || target.present(name)? {
@@ -1635,7 +1654,7 @@ impl ConfigStore {
         let mut after = before.clone();
         edit(&mut after)?;
         let mut writes = Vec::new();
-        for name in files {
+        for &name in &files {
             let namespaces = held(name);
             if namespaces
                 .iter()
@@ -1678,11 +1697,29 @@ impl ConfigStore {
                 return Err(ConfigError::Conflict { on_disk: current });
             }
         }
-        let intent =
-            serde_json::to_vec(&writes).map_err(|error| ConfigError::Invalid(error.to_string()))?;
-        write_durable(&self.folder.join(WORKSPACE_EDITS), &intent)?;
-        self.finish_workspace_edit(data, &writes, || Ok(()))?;
+        let latest = self.current_revision()?;
+        let benches = files.iter().copied().find(|name| bench_file(name));
+        if files
+            .iter()
+            .any(|name| revision_part(&latest, name) != revision_part(&on_disk, name))
+            || (benches.is_some() && Some(self.bench_file()?) != benches)
+        {
+            return Err(ConfigError::Conflict { on_disk: latest });
+        }
+        self.commit_workspace_edit(data, &writes, || Ok(()))?;
         self.current_revision()
+    }
+
+    fn commit_workspace_edit(
+        &self,
+        data: &Path,
+        writes: &[WorkspaceWrite],
+        after_write: impl FnMut() -> Result<(), ConfigError>,
+    ) -> Result<(), ConfigError> {
+        let intent =
+            serde_json::to_vec(writes).map_err(|error| ConfigError::Invalid(error.to_string()))?;
+        write_durable(&self.folder.join(WORKSPACE_EDITS), &intent)?;
+        self.finish_workspace_edit(data, writes, after_write)
     }
 }
 
@@ -1776,6 +1813,29 @@ fn align_workspace_tables(
             doc.to_string()
         };
     }
+    if let Some(array) = item.as_array_mut() {
+        let mut rows = BTreeMap::new();
+        for entry in array.iter() {
+            if let Some(name) = entry
+                .as_inline_table()
+                .and_then(|table| table.get("name"))
+                .and_then(toml_edit::Value::as_str)
+            {
+                rows.insert(name.to_owned(), entry.clone());
+            }
+        }
+        array.clear();
+        for row in named {
+            let fields = to_toml(row).expect("a named row is TOML");
+            if let Some(mut entry) = rows.remove(&old_name(row)) {
+                merge_value(&mut entry, &fields);
+                array.push_formatted(entry);
+            } else {
+                array.push(new_value(&fields));
+            }
+        }
+        return doc.to_string();
+    }
     text
 }
 
@@ -1813,6 +1873,72 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = ConfigStore::new(dir.path());
         (dir, store)
+    }
+
+    #[test]
+    fn workspace_rename_replays_after_each_interrupted_write_with_window_geometry_intact() {
+        for interrupt_at in 1..=4 {
+            let (dir, store) = store();
+            let local = tempfile::tempdir().unwrap();
+            let mut writes = Vec::new();
+            for (name, before, after) in [
+                (
+                    "tiling",
+                    "[workspaces]\nnamed = [{ name = 'Code' }]\n",
+                    "[workspaces]\nnamed = [{ name = 'Review' }]\n",
+                ),
+                (
+                    "benches",
+                    "profiles = [{ id = 'dev', landingWorkspace = 'Code' }]\n",
+                    "profiles = [{ id = 'dev', landingWorkspace = 'Review' }]\n",
+                ),
+                (
+                    "computers",
+                    "[mac.workspaceDisplays]\nCode = 'DELL'\n",
+                    "[mac.workspaceDisplays]\nReview = 'DELL'\n",
+                ),
+                (
+                    RECOVERY_JOURNAL,
+                    r#"[1,{"entries":[{"desk":"Code","identity":{"pid":123,"number":5},"parked":{"x":999,"y":900}}],"pending":[]}]"#,
+                    r#"[1,{"entries":[{"desk":"Review","identity":{"pid":123,"number":5},"parked":{"x":999,"y":900}}],"pending":[]}]"#,
+                ),
+            ] {
+                let path = store.workspace_path(name, local.path()).unwrap();
+                fs::write(path, before).unwrap();
+                writes.push(WorkspaceWrite {
+                    name: name.into(),
+                    before: revision(Some(before.as_bytes())),
+                    after: after.as_bytes().to_vec(),
+                });
+            }
+            let mut written = 0;
+            {
+                let _lock = write_guard();
+                assert!(
+                    store
+                        .commit_workspace_edit(local.path(), &writes, || {
+                            written += 1;
+                            if written == interrupt_at {
+                                Err(ConfigError::Io("simulated process interruption".into()))
+                            } else {
+                                Ok(())
+                            }
+                        })
+                        .is_err()
+                );
+            }
+            let reopened = ConfigStore::new(dir.path());
+            assert!(
+                reopened.peek_namespace("desks").is_err(),
+                "partial state is not served"
+            );
+            reopened.recover_workspace_edit(local.path()).unwrap();
+            reopened.recover_workspace_edit(local.path()).unwrap();
+            for write in writes {
+                let path = reopened.workspace_path(&write.name, local.path()).unwrap();
+                assert_eq!(fs::read(path).unwrap(), write.after);
+            }
+        }
     }
 
     fn legacy_fixture() -> PathBuf {

@@ -135,10 +135,14 @@ impl Desks {
         }
         self.current = name.into();
         if let Some(screen) = self.config.named[index].screen(screens) {
-            let history = self.active.entry(screen.id.clone()).or_default();
-            history.retain(|n| n != name && self.config.index(n).is_some());
-            history.push(name.into());
+            self.select_on(&screen.id, name);
         }
+    }
+
+    fn select_on(&mut self, screen: &str, name: &str) {
+        let history = self.active.entry(screen.to_owned()).or_default();
+        history.retain(|n| n != name && self.config.index(n).is_some());
+        history.push(name.into());
     }
 
     pub fn prune(&mut self, live: Option<BTreeSet<WindowId>>) {
@@ -342,11 +346,39 @@ impl Desks {
                 "appKitScreenIndex": screen.and_then(|s| s.app_kit_screen_index),
                 "active":screen.is_some_and(|s| self.active_on(&s.id, screens) == Some(&d.name)),
                 "focused":self.current() == d.name,
-                "fallback":!d.display.is_empty() && d.preferred_screen(screens).is_none() && screen.is_some(),
-                "members":self.members.values().filter(|name| *name == &d.name).count(),
                 "lastFocusedWindow":self.last.get(&d.name).and_then(|h| h.first())})
             })
             .collect()
+    }
+
+    /// Adds editor-only detail without changing the CLI subscription's revisions.
+    pub fn describe(&self, row: &mut Value, screens: &[Screen]) {
+        let Some(name) = row["name"].as_str() else {
+            return;
+        };
+        if let Some(desk) = self.config.named.iter().find(|desk| desk.name == name) {
+            let members = self
+                .members
+                .values()
+                .filter(|member| *member == name)
+                .count();
+            row["fallback"] = json!(
+                !desk.display.is_empty()
+                    && desk.preferred_screen(screens).is_none()
+                    && !screens.is_empty()
+            );
+            row["members"] = json!(members);
+        }
+    }
+
+    /// Records implicit choices so a reorder cannot switch a display.
+    pub fn remember_selection(&mut self, screens: &[Screen]) {
+        self.current = self.current().to_owned();
+        for screen in screens {
+            if let Some(name) = self.active_on(&screen.id, screens).map(str::to_owned) {
+                self.select_on(&screen.id, &name);
+            }
+        }
     }
 
     /// Runs a desk command. Returns `Ok(None)` when stepping with `--no-wrap`
@@ -366,9 +398,6 @@ impl Desks {
         }
         let current = self.current().to_owned();
         let count = self.config.named.len();
-        if count == 0 {
-            return Err("Add a Workspace first.".into());
-        }
         let index = self.config.index(&current).unwrap_or(0);
         let name = match command {
             "desk-next" => {
@@ -938,9 +967,8 @@ mod tests {
                 .is_err()
         );
         for invalid in [
-            json!({"named":[]}),
             json!({"named":[{"name":" " }]}),
-            json!({"named":[{"name":"Edit"},{"name":"Edit"}]}),
+            json!({"named":[{"name":"Edit"},{"name":"edit"}]}),
         ] {
             assert!(Config::parse(Some(&invalid)).is_err());
         }

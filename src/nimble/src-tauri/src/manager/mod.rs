@@ -137,17 +137,7 @@ impl State {
             "focus"
         };
         let workspaces = if env.supported {
-            let mut rows = self.desks.snapshot(&crate::tiling::screens(&env.displays));
-            if let Some(rows) = rows.as_array_mut() {
-                for row in rows {
-                    row["parked"] = json!(
-                        row["name"]
-                            .as_str()
-                            .map_or(0, |name| self.isolation.count_for(name))
-                    );
-                }
-            }
-            rows
+            self.desks.snapshot(&crate::tiling::screens(&env.displays))
         } else {
             json!([])
         };
@@ -211,6 +201,14 @@ impl Manager {
         desktop: Box<dyn crate::tiling::Desktop>,
     ) -> Self {
         let observation = observe();
+        let mut desks = desks::Desks::default();
+        let desk_error = match read_desks() {
+            Ok(config) => {
+                desks.config = config;
+                None
+            }
+            Err(error) => Some(error),
+        };
         Self {
             state: Mutex::new(State {
                 observation,
@@ -218,8 +216,8 @@ impl Manager {
                 requested: false,
                 quitting: false,
                 paused: false,
-                desks: Default::default(),
-                desk_error: None,
+                desks,
+                desk_error,
                 workspace_edit_pending: false,
                 isolation: Isolation::default(),
                 isolation_reason: None,
@@ -3033,7 +3031,7 @@ mod tests {
             move || {
                 Ok(desks::Config {
                     mode: *mode.lock().unwrap(),
-                    ..desks::Config::default()
+                    ..desks::Config::legacy()
                 })
             },
             Box::new(IsolatedFake(desktop)),

@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Dialog from "../app/Dialog";
 import type { NamedWorkspace, WorkspaceEdit, WorkspaceSnapshot } from "./api";
 import { ColourPicker, DisplayPicker, WorkspaceLinks } from "./WorkspaceInspector";
@@ -25,7 +25,10 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
   const [position, setPosition] = useState(names.length);
   const [target, setTarget] = useState(names[index > 0 ? index - 1 : 1] ?? "");
   const [confirm, setConfirm] = useState(false);
+  const formId = useId();
   const nameErrorId = useId();
+  const primaryButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (confirm) primaryButton.current?.focus(); }, [confirm]);
   const trimmed = name.trim();
   const duplicate = names.find((other) => other !== row?.name && other.trim().toLowerCase() === trimmed.toLowerCase());
   const nameError = duplicate ? `${duplicate} already uses that name. Names ignore case.`
@@ -39,9 +42,9 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
     <Dialog title={title} onClose={() => { if (!saving) onClose(); }} scrimCloses={!saving}
       footer={<>
         <button type="button" className="btn" disabled={saving} onClick={onClose}>Cancel</button>
-        <button type="submit" form="workspace-edit" className="btn primary" disabled={!allowed || stale}>{saving ? "Saving…" : primary}</button>
+        <button ref={primaryButton} type="submit" form={formId} className="btn primary" disabled={!allowed || stale}>{saving ? "Saving…" : primary}</button>
       </>}>
-      <form id="workspace-edit" className="ws-form" onSubmit={(event) => {
+      <form id={formId} className="ws-form" onSubmit={(event) => {
         event.preventDefault();
         if (!allowed || stale) return;
         if (kind === "create") onSave({ kind, name: trimmed, color, display, position });

@@ -626,7 +626,7 @@ mod tests {
                 displays: displays(),
             },
             move || {
-                let config = super::super::desks::Config::default();
+                let config = super::super::desks::Config::legacy();
                 Ok(if use_builtin.load(Ordering::Relaxed) {
                     config.with_displays(Some(&json!({"2": "built-in"})))
                 } else {
