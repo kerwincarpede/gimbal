@@ -35,6 +35,23 @@ impl Rect {
     }
 }
 
+/// The space between tiles on each axis, in points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InnerGaps {
+    pub horizontal: i32,
+    pub vertical: i32,
+}
+
+impl InnerGaps {
+    /// The same gap between side-by-side and stacked tiles.
+    pub const fn all(gap: i32) -> Self {
+        Self {
+            horizontal: gap,
+            vertical: gap,
+        }
+    }
+}
+
 /// Which way a container lays out its children.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Orientation {
@@ -164,9 +181,9 @@ impl Container {
         }
     }
 
-    /// Each window's frame inside `area`, with `inner` points between tiles
+    /// Each window's frame inside `area`, with axis-specific gaps between tiles
     /// and `padding` points of offset between accordion windows.
-    pub fn frames(&self, area: Rect, inner: i32, padding: i32) -> Vec<(WindowId, Rect)> {
+    pub fn frames(&self, area: Rect, inner: InnerGaps, padding: i32) -> Vec<(WindowId, Rect)> {
         let mut out = Vec::new();
         let orientation = self
             .orientation
@@ -234,7 +251,7 @@ fn lay_out(
     container: &Container,
     orientation: Orientation,
     area: Rect,
-    inner: i32,
+    inner: InnerGaps,
     padding: i32,
     out: &mut Vec<(WindowId, Rect)>,
 ) {
@@ -243,7 +260,7 @@ fn lay_out(
         Mode::Tiles => {
             let weights: Vec<f64> = container.children.iter().map(|c| c.weight).collect();
             match orientation {
-                Orientation::Horizontal => split(area.width, inner, &weights)
+                Orientation::Horizontal => split(area.width, inner.horizontal, &weights)
                     .into_iter()
                     .map(|(offset, size)| Rect {
                         x: area.x + offset,
@@ -251,7 +268,7 @@ fn lay_out(
                         ..area
                     })
                     .collect(),
-                Orientation::Vertical => split(area.height, inner, &weights)
+                Orientation::Vertical => split(area.height, inner.vertical, &weights)
                     .into_iter()
                     .map(|(offset, size)| Rect {
                         y: area.y + offset,
@@ -333,11 +350,15 @@ mod tests {
     }
 
     #[test]
-    fn the_root_follows_the_display_shape() {
+    fn the_root_uses_the_gap_for_the_displays_orientation() {
         let mut root = Container::default();
         root.insert(1);
         root.insert(2);
-        let wide = root.frames(area(1000, 500), 10, 0);
+        let gaps = InnerGaps {
+            horizontal: 10,
+            vertical: 20,
+        };
+        let wide = root.frames(area(1000, 500), gaps, 0);
         assert_eq!(
             wide[0].1,
             Rect {
@@ -356,14 +377,14 @@ mod tests {
                 height: 500
             }
         );
-        let tall = root.frames(area(500, 1000), 10, 0);
+        let tall = root.frames(area(500, 1000), gaps, 0);
         assert_eq!(
             tall[1].1,
             Rect {
                 x: 0,
-                y: 505,
+                y: 510,
                 width: 500,
-                height: 495
+                height: 490
             }
         );
     }
@@ -375,7 +396,11 @@ mod tests {
             children: vec![window(1, 1.0), window(2, 1.0), window(3, 1.0)],
             ..Default::default()
         };
-        let frames = root.frames(area(1000, 500), 8, 30);
+        let gaps = InnerGaps {
+            horizontal: 8,
+            vertical: 12,
+        };
+        let frames = root.frames(area(1000, 500), gaps, 30);
         assert_eq!(
             frames[0].1,
             Rect {
@@ -403,6 +428,38 @@ mod tests {
                 height: 500
             }
         );
+    }
+
+    #[test]
+    fn tiles_inside_an_accordion_use_the_gap_for_their_own_axis() {
+        let root = Container {
+            mode: Mode::Accordion,
+            children: vec![
+                window(1, 1.0),
+                Child {
+                    node: Node::Container(Container {
+                        children: vec![window(2, 1.0), window(3, 1.0)],
+                        ..Default::default()
+                    }),
+                    weight: 1.0,
+                },
+            ],
+            ..Default::default()
+        };
+        let gaps = InnerGaps {
+            horizontal: 8,
+            vertical: 12,
+        };
+
+        let wide = root.frames(area(1000, 500), gaps, 30);
+        assert_eq!(wide[1].1.x, 30);
+        assert_eq!(wide[2].1.x, 30);
+        assert_eq!(wide[2].1.y - wide[1].1.height, 12);
+
+        let tall = root.frames(area(500, 1000), gaps, 30);
+        assert_eq!(tall[1].1.y, 30);
+        assert_eq!(tall[2].1.y, 30);
+        assert_eq!(tall[2].1.x - tall[1].1.width, 8);
     }
 
     #[test]
@@ -461,7 +518,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let frames = root.frames(area(1000, 600), 0, 0);
+        let frames = root.frames(area(1000, 600), InnerGaps::all(0), 0);
         assert_eq!(
             frames[1].1,
             Rect {

@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 
 pub use rules::TilingConfig;
-use tree::{Container, Orientation};
+use tree::{Container, InnerGaps, Orientation};
 pub use tree::{Rect, WindowId};
 
 /// How close a frame must be to its tile to count as placed, in points.
@@ -144,8 +144,8 @@ pub struct Engine {
     trees: BTreeMap<String, Container>,
     windows: BTreeMap<WindowId, Tracked>,
     /// Where each shown tree was last laid out: its display, tiling area
-    /// and inner gap.
-    areas: BTreeMap<String, (String, Rect, i32)>,
+    /// and inner gaps.
+    areas: BTreeMap<String, (String, Rect, InnerGaps)>,
     config: Option<TilingConfig>,
     /// Each window's frame when Nimble first saw it, kept for the session so
     /// a window that is hidden or minimised for a while still restores.
@@ -274,7 +274,7 @@ impl Engine {
             } else if previous.is_some_and(|p| p.accordion_padding != config.accordion_padding) {
                 self.areas.clear();
             }
-            // Gap changes reach only the trees whose area or inner gap
+            // Gap changes reach only the trees whose area or inner gaps
             // changed, through the area check below.
         }
 
@@ -1753,6 +1753,29 @@ mod tests {
                 Move {
                     id: 6,
                     frame: rect(1333, 50, 334, 450)
+                },
+            ]
+        );
+        settle(&mut windows, &moves);
+        config.displays[0].inner = Some(rules::InnerGapInput::Axes {
+            horizontal: Some(20),
+            vertical: None,
+        });
+        let moves = engine.step(&screens, &windows, &config);
+        assert_eq!(
+            moves,
+            vec![
+                Move {
+                    id: 1,
+                    frame: rect(1680, 50, 320, 450)
+                },
+                Move {
+                    id: 5,
+                    frame: rect(1000, 50, 320, 450)
+                },
+                Move {
+                    id: 6,
+                    frame: rect(1340, 50, 320, 450)
                 },
             ]
         );

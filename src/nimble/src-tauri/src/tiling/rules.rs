@@ -3,7 +3,39 @@
 
 use serde::Deserialize;
 
-use super::tree::{Mode, Rect};
+use super::tree::{InnerGaps, Mode, Rect};
+
+const DEFAULT_INNER: i32 = 8;
+
+/// A gap in points for both axes, or separate side-by-side and stacked gaps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum InnerGapInput {
+    /// One gap for both axes.
+    All(i32),
+    /// Gaps by axis. An omitted axis keeps the default for that axis.
+    Axes {
+        /// Gap between side-by-side tiles.
+        horizontal: Option<i32>,
+        /// Gap between stacked tiles.
+        vertical: Option<i32>,
+    },
+}
+
+impl InnerGapInput {
+    fn resolve(self, fallback: InnerGaps) -> InnerGaps {
+        match self {
+            Self::All(gap) => InnerGaps::all(gap.max(0)),
+            Self::Axes {
+                horizontal,
+                vertical,
+            } => InnerGaps {
+                horizontal: horizontal.unwrap_or(fallback.horizontal).max(0),
+                vertical: vertical.unwrap_or(fallback.vertical).max(0),
+            },
+        }
+    }
+}
 
 /// Gaps on each side of a display's visible area, in points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
@@ -78,7 +110,7 @@ pub struct EdgeOverrides {
 pub struct DisplayRule {
     pub id: Option<String>,
     pub name: Option<String>,
-    pub inner: Option<i32>,
+    pub inner: Option<InnerGapInput>,
     pub outer: EdgeOverrides,
 }
 
@@ -167,7 +199,7 @@ pub fn named_display<'a, T>(
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TilingConfig {
-    pub inner: i32,
+    pub inner: InnerGapInput,
     pub outer: Edges,
     pub layout: Mode,
     pub accordion_padding: i32,
@@ -180,7 +212,7 @@ pub struct TilingConfig {
 impl Default for TilingConfig {
     fn default() -> Self {
         Self {
-            inner: 8,
+            inner: InnerGapInput::All(DEFAULT_INNER),
             outer: Edges::all(10),
             layout: Mode::Tiles,
             accordion_padding: 30,
@@ -256,12 +288,12 @@ impl TilingConfig {
             })
     }
 
-    /// The inner gap on a display.
-    pub fn inner_for(&self, id: &str, name: &str) -> i32 {
+    /// The inner gaps on a display, with each unset axis inherited globally.
+    pub fn inner_for(&self, id: &str, name: &str) -> InnerGaps {
+        let global = self.inner.resolve(InnerGaps::all(DEFAULT_INNER));
         self.rule(id, name)
             .and_then(|rule| rule.inner)
-            .unwrap_or(self.inner)
-            .max(0)
+            .map_or(global, |inner| inner.resolve(global))
     }
 
     /// The area windows tile into: the visible area less the outer gaps.
@@ -328,7 +360,7 @@ mod tests {
     #[test]
     fn missing_settings_use_the_reference_gaps() {
         let config = TilingConfig::from_namespace(None).unwrap();
-        assert_eq!(config.inner, 8);
+        assert_eq!(config.inner, InnerGapInput::All(8));
         assert_eq!(config.outer, Edges::all(10));
         assert!(TilingConfig::from_namespace(Some(&json!({"inner": "wide"}))).is_err());
         let sides: TilingConfig = serde_json::from_value(json!({"outer": {"left": 3}})).unwrap();
@@ -341,6 +373,54 @@ mod tests {
                 right: 0
             }
         );
+    }
+
+    #[test]
+    fn split_inner_gaps_inherit_each_axis_from_the_global_setting() {
+        let config = TilingConfig::from_namespace(Some(&json!({
+            "inner": {"horizontal": 8, "vertical": 12},
+            "displays": [
+                {"name": "HISENSE", "inner": {"vertical": 25}},
+                {"name": "SAMSUNG", "inner": {"horizontal": 5}},
+                {"id": "UUID-2", "inner": {"horizontal": -3}},
+                {"name": "Built-in", "inner": 4}
+            ]
+        })))
+        .unwrap();
+        for (id, name, horizontal, vertical) in [
+            ("", "", 8, 12),
+            ("UUID-1", "HISENSE", 8, 25),
+            ("UUID-3", "SAMSUNG", 5, 12),
+            ("UUID-2", "HISENSE", 0, 12),
+            ("UUID-4", "Built-in", 4, 4),
+        ] {
+            assert_eq!(
+                config.inner_for(id, name),
+                InnerGaps {
+                    horizontal,
+                    vertical
+                }
+            );
+        }
+
+        let config =
+            TilingConfig::from_namespace(Some(&json!({"inner": {"vertical": 12}}))).unwrap();
+        assert_eq!(
+            config.inner_for("", ""),
+            InnerGaps {
+                horizontal: 8,
+                vertical: 12
+            }
+        );
+        for invalid in [
+            json!({"inner": {"left": 8}}),
+            json!({"displays": [{"name": "HISENSE", "inner": {"vertical": "wide"}}]}),
+        ] {
+            assert!(
+                TilingConfig::from_namespace(Some(&invalid)).is_err(),
+                "{invalid}"
+            );
+        }
     }
 
     #[test]
@@ -364,9 +444,9 @@ mod tests {
                 height: 1360
             }
         );
-        assert_eq!(config.inner_for("UUID-3", "SAMSUNG"), 8);
+        assert_eq!(config.inner_for("UUID-3", "SAMSUNG"), InnerGaps::all(8));
         // The ID rule wins for that display and keeps the default outer gaps.
-        assert_eq!(config.inner_for("UUID-2", "SAMSUNG"), 4);
+        assert_eq!(config.inner_for("UUID-2", "SAMSUNG"), InnerGaps::all(4));
         assert_eq!(
             config.tiling_area("UUID-2", "SAMSUNG", visible(1000, 1000)),
             Rect {
@@ -376,7 +456,10 @@ mod tests {
                 height: 980
             }
         );
-        assert_eq!(config.inner_for("Built-in", "Built-in Retina Display"), 8);
+        assert_eq!(
+            config.inner_for("Built-in", "Built-in Retina Display"),
+            InnerGaps::all(8)
+        );
     }
 
     #[test]
@@ -402,15 +485,24 @@ mod tests {
         ];
         let resolved = config.with_display_names(&names);
         // The exact name wins over the display that only contains it.
-        assert_eq!(resolved.inner_for("a", "HISENSE"), 1);
-        assert_eq!(resolved.inner_for("b", "HISENSE 2"), 8);
-        assert_eq!(resolved.inner_for("c", "Samsung Odyssey"), 2);
+        assert_eq!(resolved.inner_for("a", "HISENSE"), InnerGaps::all(1));
+        assert_eq!(resolved.inner_for("b", "HISENSE 2"), InnerGaps::all(8));
+        assert_eq!(
+            resolved.inner_for("c", "Samsung Odyssey"),
+            InnerGaps::all(2)
+        );
         // A part two displays share matches neither.
-        assert_eq!(resolved.inner_for("d", "DELL U2720Q"), 8);
-        assert_eq!(resolved.inner_for("e", "Built-in Retina Display"), 4);
+        assert_eq!(resolved.inner_for("d", "DELL U2720Q"), InnerGaps::all(8));
+        assert_eq!(
+            resolved.inner_for("e", "Built-in Retina Display"),
+            InnerGaps::all(4)
+        );
         // A rule with an ID matches by its ID only.
-        assert_eq!(resolved.inner_for("f", "LG UltraFine"), 8);
-        assert_eq!(resolved.inner_for("UUID-1", "LG UltraFine"), 5);
+        assert_eq!(resolved.inner_for("f", "LG UltraFine"), InnerGaps::all(8));
+        assert_eq!(
+            resolved.inner_for("UUID-1", "LG UltraFine"),
+            InnerGaps::all(5)
+        );
         assert_eq!(named_display("", &names, |n| n), None);
     }
 
@@ -425,8 +517,8 @@ mod tests {
         })))
         .unwrap()
         .with_display_names(&["DELL U2720Q", "DELL P2419H"]);
-        assert_eq!(config.inner_for("a", "DELL U2720Q"), 10);
-        assert_eq!(config.inner_for("b", "DELL P2419H"), 6);
+        assert_eq!(config.inner_for("a", "DELL U2720Q"), InnerGaps::all(10));
+        assert_eq!(config.inner_for("b", "DELL P2419H"), InnerGaps::all(6));
     }
 
     #[test]

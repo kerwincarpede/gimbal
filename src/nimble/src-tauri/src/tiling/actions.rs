@@ -1,6 +1,6 @@
 //! Commands shared by CLI and file-configured shortcuts.
 
-use super::tree::{Container, Mode, Node, Orientation, Rect, WindowId};
+use super::tree::{Container, InnerGaps, Mode, Node, Orientation, Rect, WindowId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -177,7 +177,7 @@ impl Container {
         action: Action,
         id: WindowId,
         area: Rect,
-        gap: i32,
+        gap: InnerGaps,
         padding: i32,
     ) -> Result<Option<WindowId>, String> {
         use Action::*;
@@ -290,6 +290,7 @@ mod tests {
         }
         tree
     }
+    const NO_GAPS: InnerGaps = InnerGaps::all(0);
     const AREA: Rect = Rect {
         x: 0,
         y: 0,
@@ -300,19 +301,24 @@ mod tests {
     fn commands_follow_spatial_order_and_traverse_nested_groups() {
         let mut tree = tree();
         assert_eq!(
-            tree.edit(Focus(Direction::Right), 1, AREA, 0, 0),
+            tree.edit(Focus(Direction::Right), 1, AREA, NO_GAPS, 0),
             Ok(Some(2))
         );
-        assert!(tree.edit(Move(Direction::Left), 1, AREA, 0, 0).is_err());
-        tree.edit(Move(Direction::Left), 2, AREA, 0, 0).unwrap();
+        assert!(
+            tree.edit(Move(Direction::Left), 1, AREA, NO_GAPS, 0)
+                .is_err()
+        );
+        tree.edit(Move(Direction::Left), 2, AREA, NO_GAPS, 0)
+            .unwrap();
         assert_eq!(tree.windows(), vec![2, 1, 3]);
-        tree.edit(Join(Direction::Left), 3, AREA, 0, 0).unwrap();
+        tree.edit(Join(Direction::Left), 3, AREA, NO_GAPS, 0)
+            .unwrap();
         assert!(matches!(tree.children[1].node, Node::Container(_)));
-        assert_eq!(tree.edit(Next, 3, AREA, 0, 0), Ok(Some(2)));
-        assert_eq!(tree.edit(Previous, 2, AREA, 0, 0), Ok(Some(3)));
-        tree.edit(Layout, 1, AREA, 0, 0).unwrap();
+        assert_eq!(tree.edit(Next, 3, AREA, NO_GAPS, 0), Ok(Some(2)));
+        assert_eq!(tree.edit(Previous, 2, AREA, NO_GAPS, 0), Ok(Some(3)));
+        tree.edit(Layout, 1, AREA, NO_GAPS, 0).unwrap();
         assert!(matches!(&tree.children[1].node,Node::Container(c) if c.mode==Mode::Accordion));
-        tree.edit(Flatten, 2, AREA, 0, 0).unwrap();
+        tree.edit(Flatten, 2, AREA, NO_GAPS, 0).unwrap();
         assert_eq!(tree.children.len(), 3);
     }
     #[test]
@@ -344,18 +350,18 @@ mod tests {
     #[test]
     fn resize_transfers_fifty_points_and_balance_restores_equal_shares() {
         let mut tree = tree();
-        tree.edit(Grow, 1, AREA, 0, 0).unwrap();
+        tree.edit(Grow, 1, AREA, NO_GAPS, 0).unwrap();
         let widths = |tree: &Container| {
-            tree.frames(AREA, 0, 0)
+            tree.frames(AREA, NO_GAPS, 0)
                 .into_iter()
                 .map(|(_, r)| r.width)
                 .collect::<Vec<_>>()
         };
         assert_eq!(widths(&tree), vec![350, 250, 300]);
-        tree.edit(Shrink, 1, AREA, 0, 0).unwrap();
+        tree.edit(Shrink, 1, AREA, NO_GAPS, 0).unwrap();
         assert_eq!(widths(&tree), vec![300, 300, 300]);
-        tree.edit(Grow, 3, AREA, 0, 0).unwrap();
-        tree.edit(Balance, 3, AREA, 0, 0).unwrap();
+        tree.edit(Grow, 3, AREA, NO_GAPS, 0).unwrap();
+        tree.edit(Balance, 3, AREA, NO_GAPS, 0).unwrap();
         assert_eq!(widths(&tree), vec![300, 300, 300]);
     }
 }
