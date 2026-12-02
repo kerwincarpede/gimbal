@@ -580,6 +580,14 @@ fn unplaced(
         .collect()
 }
 
+/// Metadata from a live focused window, independent of tiling eligibility.
+#[cfg(unix)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct FocusedWindowApp {
+    pub name: Option<String>,
+    pub bundle_id: Option<String>,
+}
+
 /// Reads and moves windows. The macOS implementation uses Accessibility.
 pub trait Desktop: Send {
     /// Resolves a bench's AX handle in this desktop's session-local identity table.
@@ -600,6 +608,11 @@ pub trait Desktop: Send {
     fn windows(&mut self) -> Result<Vec<Observed>, String>;
     fn focused(&self) -> Result<WindowId, String> {
         Err("No eligible focused window.".into())
+    }
+    /// The app that owns the focused window, including floating and unmanaged windows.
+    #[cfg(unix)]
+    fn focused_window_app(&self) -> Option<FocusedWindowApp> {
+        None
     }
     /// Read the live eligible frame without using a previous observation.
     fn live_frame(&self, _: WindowId) -> Result<Rect, String> {

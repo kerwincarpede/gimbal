@@ -124,6 +124,9 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
     }
     let _subscription = (req.command == "subscribe").then(|| {
         manager.subscribers.fetch_add(1, Ordering::Relaxed);
+        if let Some(tx) = manager.events.get() {
+            let _ = tx.send(super::Event::Wake);
+        }
         Subscription(&manager.subscribers)
     });
     manager.refresh();
@@ -264,10 +267,13 @@ fn stopped(error: io::Error) -> String {
     }
 }
 
+fn connect(dir: &Path) -> Result<UnixStream, String> {
+    private(dir).map_err(stopped)?;
+    UnixStream::connect(dir.join("v1.sock")).map_err(stopped)
+}
+
 pub(super) fn client(command: &str, target: Option<&str>) -> Result<(), String> {
-    let dir = directory().map_err(stopped)?;
-    private(&dir).map_err(stopped)?;
-    let mut stream = UnixStream::connect(dir.join("v1.sock")).map_err(stopped)?;
+    let mut stream = connect(&directory().map_err(stopped)?)?;
     let io_error = |e: io::Error| e.to_string();
     stream
         .set_read_timeout(Some(Duration::from_secs(45)))
@@ -449,6 +455,191 @@ mod tests {
         assert_eq!(after["revision"], 1);
         assert_eq!(after["desks"][5]["displayId"], "b");
         assert_eq!(after["desks"][5]["appKitScreenIndex"], 0);
+    }
+
+    #[test]
+    fn a_subscriber_gets_live_window_apps_alongside_desk_selection() {
+        use crate::tiling::{Desktop, FocusedWindowApp, Move, Observed, Rect, Tiler, WindowId};
+
+        struct FocusDesktop(Arc<AtomicUsize>);
+        impl Desktop for FocusDesktop {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                Ok(vec![
+                    Observed {
+                        id: 1,
+                        bundle_id: Some("app.editor".into()),
+                        app_name: "Editor".into(),
+                        frame: Rect {
+                            x: 0,
+                            y: 0,
+                            width: 500,
+                            height: 400,
+                        },
+                    },
+                    Observed {
+                        id: 2,
+                        bundle_id: Some("app.mail".into()),
+                        app_name: "Mail".into(),
+                        frame: Rect {
+                            x: 800,
+                            y: 0,
+                            width: 500,
+                            height: 400,
+                        },
+                    },
+                ])
+            }
+
+            fn focused(&self) -> Result<WindowId, String> {
+                match self.0.load(Ordering::Relaxed) {
+                    id @ (1 | 2) => Ok(id as WindowId),
+                    _ => Err("No eligible focused window.".into()),
+                }
+            }
+
+            fn focused_window_app(&self) -> Option<FocusedWindowApp> {
+                let (name, bundle_id) = match self.0.load(Ordering::Relaxed) {
+                    1 => ("Editor", Some("app.editor".into())),
+                    2 => ("Mail", Some("app.mail".into())),
+                    3 => ("Unmanaged App", None),
+                    _ => return None,
+                };
+                Some(FocusedWindowApp {
+                    name: Some(name.into()),
+                    bundle_id,
+                })
+            }
+
+            fn apply(&mut self, _: &[Move]) {}
+        }
+
+        let focus = Arc::new(AtomicUsize::new(1));
+        let manager = Arc::new(Manager::new(|| Observation {
+            supported: true,
+            permission: true,
+            conflict: None,
+            focused: Some("app.frontmost".into()),
+            displays: displays(),
+        }));
+        *manager.tiler.lock().unwrap() = Tiler::new(Box::new(FocusDesktop(focus.clone())));
+        let mut config = crate::tiling::TilingConfig::default();
+        let settings = crate::tiling::TilingConfig::from_namespace(Some(&json!({
+            "float": [{"bundleId": "app.mail"}]
+        })))
+        .unwrap();
+        let read_settings = || Ok(settings.clone());
+        let disabled = response(&mut request(manager.clone(), 1, "status"));
+        assert_eq!(disabled["ownership"], "disabled");
+        assert_eq!(disabled["focusedWindowAppName"], "Editor");
+        response(&mut request(manager.clone(), 1, "enable"));
+        manager.tick(true, &mut config, read_settings);
+
+        let mut reader = request(manager.clone(), 1, "subscribe");
+        let first = response(&mut reader);
+        let selected = |snapshot: &Value, flag: &str| {
+            snapshot["desks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|desk| desk[flag] == true)
+                .map(|desk| desk["name"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(selected(&first, "active"), [json!("1"), json!("6")]);
+        assert_eq!(selected(&first, "focused"), [json!("1")]);
+        assert_eq!(first["focusedWindowAppName"], "Editor");
+        assert_eq!(first["focusedWindowBundleId"], "app.editor");
+        assert_eq!(first["focusedApp"], "app.frontmost");
+
+        focus.store(2, Ordering::Relaxed);
+        manager.tick(true, &mut config, read_settings);
+        let floating = response(&mut reader);
+        assert_eq!(selected(&floating, "active"), [json!("1"), json!("6")]);
+        assert_eq!(selected(&floating, "focused"), [json!("6")]);
+        assert_eq!(floating["focusedWindowAppName"], "Mail");
+        assert_eq!(floating["focusedWindowBundleId"], "app.mail");
+        assert_eq!(floating["tiledWindows"], 1);
+
+        focus.store(3, Ordering::Relaxed);
+        manager.tick(true, &mut config, read_settings);
+        let unmanaged = response(&mut reader);
+        assert_eq!(selected(&unmanaged, "focused"), [json!("6")]);
+        assert_eq!(unmanaged["focusedWindowAppName"], "Unmanaged App");
+        assert_eq!(unmanaged.get("focusedWindowBundleId"), Some(&Value::Null));
+        assert_eq!(unmanaged["focusedApp"], "app.frontmost");
+
+        focus.store(0, Ordering::Relaxed);
+        manager.tick(true, &mut config, read_settings);
+        let no_window = response(&mut reader);
+        assert_eq!(no_window["desks"][5]["lastFocusedWindow"], 2);
+        assert_eq!(no_window.get("focusedWindowAppName"), Some(&Value::Null));
+        assert_eq!(no_window.get("focusedWindowBundleId"), Some(&Value::Null));
+        assert_eq!(no_window["focusedApp"], "app.frontmost");
+        let empty = response(&mut target_request(
+            manager.clone(),
+            1,
+            "desk-switch",
+            Some("7"),
+        ));
+        assert_eq!(selected(&empty, "focused"), [json!("7")]);
+        assert_eq!(empty["desks"][6]["lastFocusedWindow"], Value::Null);
+        assert_eq!(empty["focusedWindowAppName"], Value::Null);
+        assert_eq!(response(&mut reader), empty);
+
+        drop(reader);
+        assert_eq!(response(&mut request(manager.clone(), 1, "status")), empty);
+        assert_eq!(response(&mut request(manager, 1, "subscribe")), empty);
+    }
+
+    #[test]
+    fn a_config_only_display_override_refreshes_the_subscriber() {
+        let builtin_override = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let use_builtin = builtin_override.clone();
+        let manager = Arc::new(Manager::with_config(
+            || Observation {
+                supported: true,
+                permission: true,
+                conflict: None,
+                focused: None,
+                displays: displays(),
+            },
+            move || {
+                let config = super::super::desks::Config::default();
+                Ok(if use_builtin.load(Ordering::Relaxed) {
+                    config.with_displays(Some(&json!({"2": "built-in"})))
+                } else {
+                    config
+                })
+            },
+            Box::new(super::super::TestDesktop),
+        ));
+        let mut reader = request(manager.clone(), 1, "subscribe");
+        let initial = response(&mut reader);
+        assert_eq!(initial["desks"][1]["displayId"], "a");
+        builtin_override.store(true, Ordering::Relaxed);
+        manager.tick(true, &mut Default::default(), || Ok(Default::default()));
+        let updated = response(&mut reader);
+        assert_eq!(updated["desks"][1]["displayId"], "b");
+        assert_eq!(updated["displays"], initial["displays"]);
+        assert_eq!(
+            updated["focusedWindowAppName"],
+            initial["focusedWindowAppName"]
+        );
+        assert_eq!(
+            updated["revision"],
+            initial["revision"].as_u64().unwrap() + 1
+        );
+    }
+
+    #[test]
+    fn connecting_to_an_unavailable_host_reports_how_to_restart_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("ipc");
+        let expected = "Nimble host is stopped. Start the desktop app.";
+        assert_eq!(connect(&dir).unwrap_err(), expected);
+        let (listener, lock) = listen(&dir).unwrap();
+        drop((listener, lock));
+        assert_eq!(connect(&dir).unwrap_err(), expected);
     }
 
     #[test]

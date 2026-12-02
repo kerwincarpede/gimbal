@@ -47,7 +47,7 @@ enum Event {
 
 #[cfg(unix)]
 use crate::tiling::{
-    Screen, Tiler,
+    FocusedWindowApp, Screen, Tiler,
     isolation::{Isolation, Topology},
 };
 #[cfg(unix)]
@@ -71,6 +71,7 @@ pub(crate) struct Observation {
 #[cfg(unix)]
 struct State {
     observation: Observation,
+    focused_window_app: Option<FocusedWindowApp>,
     requested: bool,
     quitting: bool,
     /// Tiling holds still while ownership is kept.
@@ -138,6 +139,9 @@ impl State {
             "recoveryError":self.isolation_recovery_error.as_ref().or(self.recovery_error.as_ref()),
             "deskMode":mode,"deskRequestedMode":requested,"deskFallbackReason":self.isolation_reason,
             "focusedApp":env.focused,"deskError":self.desk_error,"desks":if env.supported { self.desks.snapshot(&crate::tiling::screens(&env.displays)) } else {json!([])},"displays":env.displays});
+        let app = self.focused_window_app.as_ref();
+        snapshot["focusedWindowAppName"] = json!(app.and_then(|app| app.name.as_deref()));
+        snapshot["focusedWindowBundleId"] = json!(app.and_then(|app| app.bundle_id.as_deref()));
         if let Some(reason) = &self.login_management_reason {
             snapshot["loginManagementReason"] = json!(reason);
         }
@@ -164,17 +168,23 @@ struct Manager {
 impl Manager {
     #[cfg(test)]
     fn new(observe: impl Fn() -> Observation + Send + 'static) -> Self {
-        Self::with_config(observe, || Ok(desks::Config::default()))
+        Self::with_config(
+            observe,
+            || Ok(desks::Config::default()),
+            Box::new(TestDesktop),
+        )
     }
 
     fn with_config(
         observe: impl Fn() -> Observation + Send + 'static,
         read_desks: impl Fn() -> Result<desks::Config, String> + Send + Sync + 'static,
+        desktop: Box<dyn crate::tiling::Desktop>,
     ) -> Self {
         let observation = observe();
         Self {
             state: Mutex::new(State {
                 observation,
+                focused_window_app: None,
                 requested: false,
                 quitting: false,
                 paused: false,
@@ -203,7 +213,7 @@ impl Manager {
             ),
             subscribers: Default::default(),
             events: Default::default(),
-            tiler: Mutex::new(crate::tiling::Tiler::new(crate::tiling::system_desktop())),
+            tiler: Mutex::new(crate::tiling::Tiler::new(desktop)),
         }
     }
 
@@ -316,6 +326,27 @@ impl Manager {
     }
 
     fn refresh(&self) {
+        self.refresh_with(|state, tiler| {
+            // While managing, the loop publishes new focus with desk selection.
+            if state.ownership() != "manager" {
+                return Self::sample_window_app(state, tiler);
+            }
+            false
+        });
+    }
+
+    fn sample_window_app(state: &mut State, tiler: &mut Tiler) -> bool {
+        let next = if state.observation.supported && state.observation.permission {
+            tiler.desktop().focused_window_app()
+        } else {
+            None
+        };
+        let changed = next != state.focused_window_app;
+        state.focused_window_app = next;
+        changed
+    }
+
+    fn refresh_with(&self, after_refresh: impl FnOnce(&mut State, &mut Tiler) -> bool) {
         // Serialise desktop reads so an older sample cannot overwrite a newer one.
         let observe = self.observe.lock().unwrap();
         let config = (self.read_desks)();
@@ -365,7 +396,9 @@ impl Manager {
                 state.isolation_reason.clone(),
                 state.isolation_recovery_error.clone(),
             );
-            Self::check_isolation(state, &mut self.tiler.lock().unwrap(), &screens);
+            let mut tiler = self.tiler.lock().unwrap();
+            Self::check_isolation(state, &mut tiler, &screens);
+            changed |= after_refresh(state, &mut tiler);
             changed
                 || before
                     != (
@@ -564,6 +597,7 @@ impl Manager {
         for (id, desk) in tiler.take_reassigned() {
             state.desks.assign(id, &desk);
         }
+        Self::sample_window_app(&mut state, &mut tiler);
         state.revision += 1;
         self.changed.notify_all();
         // Run the hooks for the new desk now, not at the next tick. A bench
@@ -742,38 +776,120 @@ impl Manager {
         self.recover(false)
     }
 
-    /// Samples desk membership and tiling while this process owns placement.
-    /// Settings are read while this process owns placement, paused or not,
-    /// so hooks follow edits; invalid settings keep `config`.
-    /// Returns what the hooks should see, sampled with the settings and
-    /// desks this tick read, so a hook never runs with an older view.
+    /// Refresh desktop state and reconcile desk focus before waking subscribers.
+    fn tick(
+        &self,
+        refresh: bool,
+        config: &mut crate::tiling::TilingConfig,
+        settings: impl FnOnce() -> Result<crate::tiling::TilingConfig, String>,
+    ) -> hooks::Sample {
+        let mut sample = hooks::Sample::Off;
+        let tile = |state: &mut State, tiler: &mut Tiler| {
+            let (next, changed) = Self::tile_state(state, tiler, config, settings);
+            sample = next;
+            (refresh && Self::sample_window_app(state, tiler)) || changed
+        };
+        if refresh {
+            self.refresh_with(tile);
+        } else {
+            self.update(|state| tile(state, &mut self.tiler.lock().unwrap()));
+        }
+        sample
+    }
+
+    #[cfg(test)]
     fn tile(
         &self,
         config: &mut crate::tiling::TilingConfig,
         settings: impl FnOnce() -> Result<crate::tiling::TilingConfig, String>,
     ) -> hooks::Sample {
+        self.tick(false, config, settings)
+    }
+
+    /// Track membership and reread settings while Nimble owns placement,
+    /// including while paused. Invalid settings keep the previous config.
+    fn tile_state(
+        state: &mut State,
+        tiler: &mut Tiler,
+        config: &mut crate::tiling::TilingConfig,
+        settings: impl FnOnce() -> Result<crate::tiling::TilingConfig, String>,
+    ) -> (hooks::Sample, bool) {
         use crate::tiling::{Command, screens};
-        let mut sample = hooks::Sample::Off;
-        self.update(|state| {
-            let mut error = None;
-            if state.ownership() == "manager" {
-                match settings() {
-                    Ok(next) => {
-                        // Hooks never move a window, so editing them keeps
-                        // the isolation gate.
-                        let mut layout = config.clone();
-                        layout.hooks = next.hooks.clone();
-                        if layout != next {
-                            state.isolation.reset_gate();
-                        }
-                        *config = next;
+        let mut error = None;
+        if state.ownership() == "manager" {
+            match settings() {
+                Ok(next) => {
+                    // Hooks never move a window, so editing them keeps
+                    // the isolation gate.
+                    let mut layout = config.clone();
+                    layout.hooks = next.hooks.clone();
+                    if layout != next {
+                        state.isolation.reset_gate();
                     }
-                    Err(failure) => error = Some(failure),
+                    *config = next;
+                }
+                Err(failure) => error = Some(failure),
+            }
+        }
+        let screens = screens(&state.observation.displays);
+        let before = (
+            state.tiled,
+            state.tiling_error.clone(),
+            state.desks.snapshot(&screens),
+            state.isolation.needs_recovery(),
+            state.isolation_reason.clone(),
+            state.isolation_recovery_error.clone(),
+        );
+        let topology = Self::check_isolation(state, tiler, &screens);
+        let overlay = &state.desks.config.overlay;
+        tiler.set_overlay(overlay);
+        tiler.set_desks(state.desks.view(&screens));
+        let config = effective(config, overlay, &screens);
+        let command = Command::Tick {
+            active: state.tiling(),
+        };
+        let result = tiler.run(command, &screens, &config).and_then(|tiled| {
+            if state.ownership() == "manager" && !state.isolation.needs_recovery() {
+                let focus = if state.paused {
+                    tiler.sample()?
+                } else {
+                    tiler.focused()
+                };
+                state.desks.prune(tiler.known_ids());
+                state
+                    .desks
+                    .observe_with_mode(&tiler.observed, focus, &screens, topology.is_some());
+                for (id, desk) in tiler.take_reassigned() {
+                    state.desks.assign(id, &desk);
+                }
+                if !state.paused {
+                    let mut moves = state.desks.follow(&screens, &tiler.observed);
+                    // A window this tick already tiled on its desk's
+                    // display needs no second move there.
+                    moves.retain(|m| {
+                        !tiler.just_tiled(m.id) && state.isolation.parked_frame(m.id).is_none()
+                    });
+                    tiler.place(&moves, &screens)?;
+                }
+                if let Some(topology) = &topology {
+                    Self::report_desk_visibility(state, tiler, &screens, topology);
                 }
             }
-            let screens = screens(&state.observation.displays);
-            let mut tiler = self.tiler.lock().unwrap();
-            let before = (
+            Ok(tiled)
+        });
+        match result {
+            Ok(tiled) => state.tiled = tiled,
+            Err(e) => {
+                if state.isolation.has_entries() && !state.isolation.needs_recovery() {
+                    state.isolation.decline(e.clone());
+                    state.isolation_reason = Some(e.clone());
+                }
+                error = Some(e);
+            }
+        }
+        state.tiling_error = error;
+        let changed = before
+            != (
                 state.tiled,
                 state.tiling_error.clone(),
                 state.desks.snapshot(&screens),
@@ -781,69 +897,7 @@ impl Manager {
                 state.isolation_reason.clone(),
                 state.isolation_recovery_error.clone(),
             );
-            let topology = Self::check_isolation(state, &mut tiler, &screens);
-            let overlay = &state.desks.config.overlay;
-            tiler.set_overlay(overlay);
-            tiler.set_desks(state.desks.view(&screens));
-            let config = effective(config, overlay, &screens);
-            let command = Command::Tick {
-                active: state.tiling(),
-            };
-            let result = tiler.run(command, &screens, &config).and_then(|tiled| {
-                if state.ownership() == "manager" && !state.isolation.needs_recovery() {
-                    let focus = if state.paused {
-                        tiler.sample()?
-                    } else {
-                        tiler.focused()
-                    };
-                    state.desks.prune(tiler.known_ids());
-                    state.desks.observe_with_mode(
-                        &tiler.observed,
-                        focus,
-                        &screens,
-                        topology.is_some(),
-                    );
-                    for (id, desk) in tiler.take_reassigned() {
-                        state.desks.assign(id, &desk);
-                    }
-                    if !state.paused {
-                        let mut moves = state.desks.follow(&screens, &tiler.observed);
-                        // A window this tick already tiled on its desk's
-                        // display needs no second move there.
-                        moves.retain(|m| {
-                            !tiler.just_tiled(m.id) && state.isolation.parked_frame(m.id).is_none()
-                        });
-                        tiler.place(&moves, &screens)?;
-                    }
-                    if let Some(topology) = &topology {
-                        Self::report_desk_visibility(state, &mut tiler, &screens, topology);
-                    }
-                }
-                Ok(tiled)
-            });
-            match result {
-                Ok(tiled) => state.tiled = tiled,
-                Err(e) => {
-                    if state.isolation.has_entries() && !state.isolation.needs_recovery() {
-                        state.isolation.decline(e.clone());
-                        state.isolation_reason = Some(e.clone());
-                    }
-                    error = Some(e);
-                }
-            }
-            state.tiling_error = error;
-            sample = Self::hook_sample(state, &tiler);
-            before
-                != (
-                    state.tiled,
-                    state.tiling_error.clone(),
-                    state.desks.snapshot(&screens),
-                    state.isolation.needs_recovery(),
-                    state.isolation_reason.clone(),
-                    state.isolation_recovery_error.clone(),
-                )
-        });
-        sample
+        (Self::hook_sample(state, tiler), changed)
     }
 
     fn update(&self, change: impl FnOnce(&mut State) -> bool) {
@@ -853,6 +907,18 @@ impl Manager {
             self.changed.notify_all();
         }
     }
+}
+
+#[cfg(all(unix, test))]
+struct TestDesktop;
+
+#[cfg(all(unix, test))]
+impl crate::tiling::Desktop for TestDesktop {
+    fn windows(&mut self) -> Result<Vec<crate::tiling::Observed>, String> {
+        Err("Tiling is unsupported in this session.".into())
+    }
+
+    fn apply(&mut self, _: &[crate::tiling::Move]) {}
 }
 
 /// The tiling settings with the configured desk overlay always floating, and
@@ -917,7 +983,8 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
         let run_bench = move |command: &str, target: Option<&str>| {
             crate::workspace::run_cli(&bench_app, command, target)
         };
-        let manager = Manager::with_config(observe, read_desks).with_bench(run_bench);
+        let manager = Manager::with_config(observe, read_desks, crate::tiling::system_desktop())
+            .with_bench(run_bench);
         #[cfg(target_os = "macos")]
         {
             use tauri::Manager as _;
@@ -1007,18 +1074,15 @@ fn run_loop(
     loop {
         let now = Instant::now();
         if now >= tick {
-            if manager
+            let refresh = manager
                 .subscribers
                 .load(std::sync::atomic::Ordering::Relaxed)
                 > 0
                 || {
                     let state = manager.state.lock().unwrap();
                     state.requested || state.isolation.has_entries()
-                }
-            {
-                manager.refresh();
-            }
-            let sample = manager.tile(&mut config, &settings);
+                };
+            let sample = manager.tick(refresh, &mut config, &settings);
             hooks.sample(sample, &config.hooks);
             tick = Instant::now() + Duration::from_secs(1);
         }

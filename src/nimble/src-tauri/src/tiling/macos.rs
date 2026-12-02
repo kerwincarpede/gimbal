@@ -24,10 +24,10 @@ use core_foundation::{
 };
 use core_graphics::geometry::{CGPoint, CGSize};
 use objc2::rc::autoreleasepool;
-use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
+use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 
 use super::isolation::{Identity, Topology};
-use super::{Desktop, Move, Observed, Rect, WindowId};
+use super::{Desktop, FocusedWindowApp, Move, Observed, Rect, WindowId};
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
@@ -41,6 +41,7 @@ unsafe extern "C" {
     fn AXIsProcessTrusted() -> bool;
     fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
     fn AXUIElementGetTypeID() -> CFTypeID;
+    fn AXUIElementGetPid(element: CFTypeRef, pid: *mut i32) -> i32;
     fn AXUIElementSetMessagingTimeout(element: CFTypeRef, seconds: f32) -> i32;
     fn AXUIElementCopyAttributeValue(
         element: CFTypeRef,
@@ -258,6 +259,48 @@ fn attribute(element: &CFType, name: &str) -> Result<Option<CFType>, i32> {
         0 | -25205 | -25212 => Ok(None),
         code => Err(code),
     }
+}
+
+/// Reads the actual AX focus. Placement's main-window and front-window
+/// fallbacks can select a window even when the frontmost app has no focus.
+fn focused_window_app() -> Option<FocusedWindowApp> {
+    // SAFETY: Create returns an owned system-wide Accessibility element.
+    let system = unsafe { CFType::wrap_under_create_rule(AXUIElementCreateSystemWide()) };
+    set_timeout(&system).ok()?;
+    let element = attribute(&system, "AXFocusedApplication").ok()??;
+    // SAFETY: The AX type ID is a process constant.
+    let ax_type = unsafe { AXUIElementGetTypeID() };
+    if element.type_of() != ax_type {
+        return None;
+    }
+    set_timeout(&element).ok()?;
+    let window = attribute(&element, "AXFocusedWindow").ok()??;
+    if window.type_of() != ax_type {
+        return None;
+    }
+    set_timeout(&window).ok()?;
+    if flag(&window, "AXMinimized").ok()? {
+        return None;
+    }
+    let mut pid = 0;
+    // SAFETY: window is a live AX element and pid is a writable local.
+    if unsafe { AXUIElementGetPid(window.as_CFTypeRef(), &raw mut pid) } != 0 {
+        return None;
+    }
+    autoreleasepool(|_| {
+        let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+        if app.isHidden() || app.isTerminated() {
+            return None;
+        }
+        // Discard a read that crossed an app activation.
+        if attribute(&system, "AXFocusedApplication").ok()?? != element {
+            return None;
+        }
+        Some(FocusedWindowApp {
+            name: app.localizedName().map(|name| name.to_string()),
+            bundle_id: app.bundleIdentifier().map(|id| id.to_string()),
+        })
+    })
 }
 
 fn string(element: &CFType, name: &str) -> Result<Option<String>, i32> {
@@ -873,6 +916,9 @@ impl Desktop for AxDesktop {
             .find(|k| k.pid == pid && k.number == Some(number))
             .map(|k| k.id)
             .ok_or_else(|| "Focus an eligible visible window first.".into())
+    }
+    fn focused_window_app(&self) -> Option<FocusedWindowApp> {
+        focused_window_app()
     }
     fn live_frame(&self, id: WindowId) -> Result<Rect, String> {
         let known = self
