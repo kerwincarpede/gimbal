@@ -98,7 +98,7 @@ impl DeskCommand {
     /// command given a name it does not take, or missing one, is not read.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
-        let (verb, desk) = match text.split_once(' ') {
+        let (verb, desk) = match text.split_once(char::is_whitespace) {
             Some((verb, desk)) => (verb, Some(desk.trim().to_owned())),
             None => (text, None),
         };
@@ -320,6 +320,7 @@ mod tests {
             Some("My Desk".into())
         );
         assert_eq!(parse("desk-back").unwrap().desk, None);
+        assert_eq!(parse("desk-switch\t1").unwrap().desk, Some("1".into()));
         for command in DESK_COMMANDS {
             let name = desk_needs_name(command);
             assert_eq!(parse(command).is_some(), !name, "{command}");

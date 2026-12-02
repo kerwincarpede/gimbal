@@ -588,15 +588,22 @@ impl Manager {
 
     /// The focus the hooks report, while this process manages windows.
     /// Reads only the last sample, so it never waits on an app.
+    #[cfg(test)]
     fn hook_focus(&self) -> hooks::Sample {
         let state = self.state.lock().unwrap();
+        let tiler = self.tiler.lock().unwrap();
+        Self::hook_sample(&state, &tiler)
+    }
+
+    /// The hooks' view of `state`, read under the same locks as the tick
+    /// that loaded the settings and desks it reports.
+    fn hook_sample(state: &State, tiler: &Tiler) -> hooks::Sample {
         match state.ownership() {
             "manager" => {}
             "unsupported" | "disabled" => return hooks::Sample::Off,
             _ => return hooks::Sample::Yielded,
         }
         let (desk, window) = state.desks.focus();
-        let tiler = self.tiler.lock().unwrap();
         let bundle_id = state.observation.focused.clone();
         // The focused window's app, else the frontmost app by its bundle ID.
         let app = tiler
@@ -750,12 +757,15 @@ impl Manager {
     /// Samples desk membership and tiling while this process owns placement.
     /// Settings are read while this process owns placement, paused or not,
     /// so hooks follow edits; invalid settings keep `config`.
+    /// Returns what the hooks should see, sampled with the settings and
+    /// desks this tick read, so a hook never runs with an older view.
     fn tile(
         &self,
         config: &mut crate::tiling::TilingConfig,
         settings: impl FnOnce() -> Result<crate::tiling::TilingConfig, String>,
-    ) {
+    ) -> hooks::Sample {
         use crate::tiling::{Command, screens};
+        let mut sample = hooks::Sample::Off;
         self.update(|state| {
             let mut error = None;
             if state.ownership() == "manager" {
@@ -834,6 +844,7 @@ impl Manager {
                 }
             }
             state.tiling_error = error;
+            sample = Self::hook_sample(state, &tiler);
             before
                 != (
                     state.tiled,
@@ -844,6 +855,7 @@ impl Manager {
                     state.isolation_recovery_error.clone(),
                 )
         });
+        sample
     }
 
     fn update(&self, change: impl FnOnce(&mut State) -> bool) {
@@ -1003,10 +1015,10 @@ fn run_loop(
             {
                 manager.refresh();
             }
-            manager.tile(&mut config, &settings);
+            let sample = manager.tile(&mut config, &settings);
+            hooks.sample(sample, &config.hooks);
             tick = Instant::now() + Duration::from_secs(1);
         }
-        hooks.sample(manager.hook_focus(), &config.hooks);
         let active = manager.state.lock().unwrap().tiling();
         if let Err(e) = keys.sync(app, &tx, &config.shortcuts, active) {
             // A failed one-shot registration must release all temporary keys.
@@ -1790,15 +1802,19 @@ mod tests {
                 &json!({"hooks":{"deskChanged":"bar"}}),
             ))
         };
-        manager.tile(&mut config, settings);
+        assert!(matches!(
+            manager.tile(&mut config, settings),
+            hooks::Sample::Off
+        ));
         assert_eq!(config.hooks.desk_changed, None);
         manager.update(|state| {
             state.requested = true;
             state.paused = true;
             true
         });
-        manager.tile(&mut config, settings);
+        let sample = manager.tile(&mut config, settings);
         assert_eq!(config.hooks.desk_changed.as_deref(), Some("bar"));
+        assert_eq!(sample.focused().unwrap().desk, "1");
         assert!(applied.lock().unwrap().is_empty());
         assert_eq!(manager.hook_focus().focused().unwrap().desk, "1");
         manager.recipe(true);

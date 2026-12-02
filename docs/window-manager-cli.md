@@ -199,7 +199,7 @@ A direct shortcut can also run a desk command or a shell command. Write a desk c
 
 Every desk command in [Persistent desks on macOS](#persistent-desks-on-macos) works this way, and in `[shortcuts.service]` too. `desk-switch`, `desk-send`, `desk-send-and-follow` and `desk-move-all-then-switch` need a desk name; the others take none. A desk key reports a failure, such as an unknown desk, in `shortcutError`.
 
-`{ run = "..." }` runs a shell command once each time you press the key, as a leader key's `run` does: with `sh -c` and with Homebrew's and other package managers' folders added to `PATH`. Your other keys keep working while it runs. A command still running after 60 seconds is stopped, together with every process it started, so use one that returns quickly: `open -a Alacritty` rather than `alacritty`. Nimble writes a failure to its own standard error. Command keys work only in `[shortcuts.direct]`.
+`{ run = "..." }` runs a shell command once each time you press the key, as a leader key's `run` does: with `sh -c` and with Homebrew's and other package managers' folders added to `PATH`. Your other keys keep working while it runs. If the command's shell is still running after 60 seconds, Nimble stops it and the processes in its process group, so use a command that returns quickly: `open -a Alacritty` rather than `alacritty`. Nimble writes a failure to its own standard error. Command keys work only in `[shortcuts.direct]`.
 
 Direct chords need a modifier. Hold a resize chord to keep adjusting in 50-point steps. Service mode registers its keys until you choose one action or press Escape. The manager releases its keys when paused, disabled or yielding placement. Empty shortcut maps are the default. The example leaves Hyper with Raycast.
 
@@ -244,7 +244,7 @@ Each hook runs with these environment variables:
 | `NIMBLE_FOCUSED_APP` | The focused app's name, or empty when Nimble does not know it. |
 | `NIMBLE_FOCUSED_BUNDLE_ID` | The focused app's bundle ID, or empty. |
 
-Hooks run only while Nimble manages windows, paused or not. While a bench launch, another window manager or missing permission holds placement, hooks wait, then run once for anything that changed. When management starts, both hooks run once, so a status bar shows where you start. Adding or changing a hook runs it once for the current desk and focus. A desk command runs `deskChanged` straight away; other changes are noticed within a second. Hooks run like command keys: with `sh -c`, off the window manager, stopped with every process they started after 60 seconds, with any failure on Nimble's standard error. A hook runs once at a time. Changes while it runs lead to one more run, with the latest values. Leave a hook out or empty to turn it off. Nimble makes no network request for a hook; only your command can.
+Hooks run only while Nimble manages windows, paused or not. While a bench launch, another window manager or missing permission holds placement, hooks wait, then run once for anything that changed. When management starts, both hooks run once, so a status bar shows where you start. Adding or changing a hook runs it once for the current desk and focus. A desk command runs `deskChanged` straight away; other changes are noticed within a second. Hooks run like command keys: with `sh -c`, off the window manager, stopped with their process group if the shell is still running after 60 seconds, and with any failure on Nimble's standard error. A hook runs once at a time. Changes while it runs lead to one more run, with the latest values. Leave a hook out or empty to turn it off. Nimble makes no network request for a hook; only your command can.
 
 ## Moving from AeroSpace
 
@@ -257,7 +257,7 @@ Nimble yields placement while AeroSpace runs, so quit AeroSpace and remove it fr
 | `alt-tab = 'workspace-back-and-forth'` | `"Alt+Tab" = "desk-back"` |
 | `workspace prev`, `workspace next` | `"desk-previous"`, `"desk-next"` |
 | `alt-h = 'focus left'`, `alt-shift-h = 'move left'` | `"Alt+H" = "focus left"`, `"Alt+Shift+H" = "move left"` |
-| `exec-and-forget open -a Terminal` | `"Alt+Enter" = { run = "open -a Terminal" }`. A command is stopped after 60 seconds, so open apps with `open -a` rather than running their binary. |
+| `exec-and-forget open -a Terminal` | `"Alt+Enter" = { run = "open -a Terminal" }`. A command whose shell still runs after 60 seconds is stopped, so open apps with `open -a` rather than running their binary. |
 | `[workspace-to-monitor-force-assignment]` | `display` on each `[[desks.named]]`; part of a display name works, as AeroSpace's patterns do |
 | `[gaps]` and per-monitor gaps | `inner`, `outer` and `[[displays]]` |
 | `[[on-window-detected]]` with `layout floating` | `[[float]]` by `bundleId` or `appName` |
