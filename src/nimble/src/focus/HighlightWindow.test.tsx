@@ -32,7 +32,7 @@ describe("HighlightWindow", () => {
     await waitFor(() => expect(mark()).not.toBeNull());
     expect(calls.some((call) => call.cmd === "highlight_request")).toBe(true);
     expect(document.documentElement).toHaveClass("highlight-window");
-    expect(mark()).toHaveClass("hl-frame", "hl-glide");
+    expect(mark()).toHaveClass("hl-frame", "hl-jump");
     expect(mark()).toHaveStyle({ left: "98px", top: "48px", width: "404px", height: "304px" });
     expect(mark()?.style.getPropertyValue("--hl-color")).toBe("var(--accent)");
   });
@@ -55,6 +55,31 @@ describe("HighlightWindow", () => {
     await waitFor(() => expect(mark()).toBeNull());
     await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ rect: null })));
     expect(mark()).toBeNull();
+  });
+
+  it("fills its own window on macOS, and a display overlay there only dims", async () => {
+    start(state({ fill: 64, rect: null, dim: false }));
+    await waitFor(() => expect(mark()).not.toBeNull());
+    // Outside by its 2 px width, 64 px in from each edge of the window.
+    expect(mark()).toHaveStyle({ left: "62px", top: "62px", right: "62px", bottom: "62px" });
+    expect(mark()).toHaveClass("hl-moving");
+    await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ mark: false, settings: { ...DEFAULT_HIGHLIGHT, enabled: true, dimOthers: 30 } })));
+    await waitFor(() => expect(mark()).toBeNull());
+    expect(screen.getByTestId("highlight-dim")).toBeInTheDocument();
+  });
+
+  it("keeps only the states sent to its own window", async () => {
+    window.history.replaceState(null, "", "/?window=highlight&label=highlight-0");
+    try {
+      start(state());
+      await waitFor(() => expect(mark()).not.toBeNull());
+      await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ label: "highlight-mark", fill: 64 })));
+      expect(mark()).toHaveStyle({ left: "98px" });
+      await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ label: "highlight-0", visible: false })));
+      await waitFor(() => expect(mark()).toBeNull());
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 
   it("draws corners in the desk's colour, solid without a compositor", async () => {

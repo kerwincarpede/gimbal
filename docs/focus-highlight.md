@@ -8,11 +8,11 @@ Nimble can mark the window you're typing into, so you can see where your keys go
 
 | Preset | Style | Width | Opacity | Motion | Colour |
 | --- | --- | --- | --- | --- | --- |
-| **Frame** (the default) | frame | 2 px | 100% | glide | accent |
-| **Aura** | aura | 4 px | 65% | glide | accent |
-| **Spotlight** | frame, other windows dimmed 45% | 1 px | 60% | glide | accent |
-| **Corners** | corners | 3 px | 100% | glide | desk |
-| **Tag** | tag | 2 px | 100% | glide | desk |
+| **Frame** (the default) | frame | 2 px | 100% | jump | accent |
+| **Aura** | aura | 4 px | 65% | jump | accent |
+| **Spotlight** | frame, other windows dimmed 45% | 1 px | 60% | jump | accent |
+| **Corners** | corners | 3 px | 100% | jump | desk |
+| **Tag** | tag | 2 px | 100% | jump | desk |
 | **Flash** | frame | 5 px | 100% | flash | accent |
 
 Every preset has 16 px corners, sits outside the window and has no blend. Choosing a preset keeps whether the highlight is on, **Signals**, **Hide in full screen** and **Skip these apps**.
@@ -23,7 +23,7 @@ Once you change a control, your look shows as **Custom**. It stays there while y
 
 With **Signals** on, the mark turns amber while a leader menu is open and dashed while window management is paused.
 
-The mark stays on a window while you drag or resize it, following it without gliding. It hides over full-screen windows (unless **Hide in full screen** is off), for apps in **Skip these apps**, while Mission Control, App Exposé or Show Desktop is open on macOS, and when no window has focus. Dialogs, alerts and system prompts are never marked: on macOS only standard windows are, on Windows dialog boxes are skipped, and on X11 windows of the dialog type are. Nimble's own window is marked too, so you can watch the mark change as you tune it; its leader menu never is.
+The mark moves to a newly focused window at once; choose **Glide** under **Motion** to have it slide there instead. It stays on a window while you drag or resize it, as if part of it. It hides over full-screen windows (unless **Hide in full screen** is off), for apps in **Skip these apps**, while Mission Control, App Exposé or Show Desktop is open on macOS, and when no window has focus. Dialogs, alerts and system prompts are never marked: on macOS only standard windows are, on Windows dialog boxes are skipped, and on X11 windows of the dialog type are. Nimble's own window is marked too, so you can watch the mark change as you tune it; its leader menu never is.
 
 ## Desk colours
 
@@ -52,7 +52,7 @@ opacity = 100           # 10 to 100
 roundness = 16          # "auto" or 0 to 24 pixels
 placement = "outside"   # outside, center or inside
 dimOthers = 0           # 0 to 60
-motion = "glide"        # jump, glide or flash
+motion = "jump"         # jump, glide or flash
 signals = true
 hideInFullScreen = true
 ignore = []             # bundle IDs, program names or window classes
@@ -71,7 +71,8 @@ Under the system's reduced-motion setting the mark always jumps.
 
 ## Platforms
 
-- **macOS, Windows and Linux on X11:** Nimble draws the mark in a see-through window on each display that ignores the pointer.
+- **macOS:** the mark has a see-through window of its own, just around the focused window, which macOS moves as it moves the window. While you drag a window by its title bar, Nimble places the mark from the mouse and checks it against the app every 100 ms. A see-through window on each display only dims the other windows.
+- **Windows and Linux on X11:** Nimble draws the mark in a see-through window on each display that ignores the pointer.
 - **Windows 11:** a Frame 1 px wide, at 100% opacity, with no blend, no dimming and a custom `#rrggbb` colour uses the system's own window border instead, restored when focus moves and when Nimble quits. Accent, system and desk colours use the overlay. The native border is skipped for ignored apps, full-screen windows and Nimble's leader menu, and while a signal shows.
 - **X11 without a compositor:** the mark is drawn solid, without glow or fading.
 - **Wayland:** apps can't draw over other windows, so **Focus** shows a snippet for Hyprland, sway or niri to copy into the compositor's config. Other compositors get a note, and nothing is drawn.

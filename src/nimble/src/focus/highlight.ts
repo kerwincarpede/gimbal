@@ -60,6 +60,12 @@ export interface HighlightState {
   dim: boolean;
   /** The window is being dragged or resized: the mark keeps up instead of gliding. */
   moving?: boolean;
+  /** Whether this window draws the mark; a macOS display overlay only dims. */
+  mark?: boolean;
+  /** The mark's own window (macOS): the mark fills it, this far in from each edge. */
+  fill?: number | null;
+  /** The window this state is for: every overlay hears every state and keeps its own. */
+  label?: string;
   serial: number;
 }
 
@@ -74,7 +80,7 @@ export interface HighlightSupport {
 }
 
 /** The default look: a thin frame in the accent, just outside the window. */
-const FRAME: Look = { mark: "frame", color: "accent", blend: 0, width: 2, opacity: 100, roundness: 16, placement: "outside", dimOthers: 0, motion: "glide" };
+const FRAME: Look = { mark: "frame", color: "accent", blend: 0, width: 2, opacity: 100, roundness: 16, placement: "outside", dimOthers: 0, motion: "jump" };
 
 export const DEFAULT_HIGHLIGHT: HighlightSettings = {
   enabled: false,

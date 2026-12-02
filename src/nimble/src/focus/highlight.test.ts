@@ -30,7 +30,7 @@ describe("highlight settings", () => {
 
   it("fills in what is missing and pulls values back into range", () => {
     const settings = normalise({ enabled: true, mark: "glow", color: "#ABCDEF", width: 40, opacity: 2, dimOthers: 90, blend: -4, roundness: 30, placement: "middle", motion: "bounce", ignore: [" com.apple.Finder ", 3, ""] });
-    expect(settings).toMatchObject({ enabled: true, mark: "frame", color: "#abcdef", width: 12, opacity: 10, dimOthers: 60, blend: 0, roundness: 24, placement: "outside", motion: "glide", ignore: ["com.apple.Finder"] });
+    expect(settings).toMatchObject({ enabled: true, mark: "frame", color: "#abcdef", width: 12, opacity: 10, dimOthers: 60, blend: 0, roundness: 24, placement: "outside", motion: "jump", ignore: ["com.apple.Finder"] });
     expect(normalise({ color: "red", roundness: "round" })).toMatchObject({ color: "accent", roundness: 16 });
     expect(normalise({ roundness: "auto" }).roundness).toBe("auto");
     expect(normalise("broken")).toEqual(DEFAULT_HIGHLIGHT);

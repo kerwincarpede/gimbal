@@ -31,10 +31,11 @@ use core_graphics::{
     event_source::{CGEventSource, CGEventSourceStateID},
     geometry::{CGPoint, CGSize},
 };
+use objc2::MainThreadMarker;
 use objc2::rc::autoreleasepool;
-use objc2_app_kit::{NSRunningApplication, NSWorkspace};
-use objc2_foundation::NSString;
-use tauri::{AppHandle, Runtime};
+use objc2_app_kit::{NSRunningApplication, NSScreen, NSWindow, NSWorkspace};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use tauri::{AppHandle, Runtime, WebviewWindow};
 
 use super::{Focused, Rect};
 
@@ -499,6 +500,46 @@ fn mouse_location() -> Option<(f64, f64)> {
     Some((point.x, point.y))
 }
 
+/// Puts the mark's own window at `frame`, in top-left global points, or
+/// hides it. AppKit moves it as it moves any window, so it keeps up with the
+/// window it marks without the page drawing anything. Runs on the main
+/// thread.
+pub(super) fn place_mark<R: Runtime>(window: &WebviewWindow<R>, frame: Option<Rect>, glide: bool) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Ok(pointer) = window.ns_window() else {
+        return;
+    };
+    if pointer.is_null() {
+        return;
+    }
+    // SAFETY: Tauri returns the live NSWindow of this webview window, and
+    // this runs on the main thread.
+    let ns: &NSWindow = unsafe { &*pointer.cast::<NSWindow>() };
+    let Some(frame) = frame else {
+        ns.orderOut(None);
+        return;
+    };
+    let Some(primary) = NSScreen::screens(mtm).firstObject() else {
+        return;
+    };
+    let rect = appkit_frame(frame, primary.frame().size.height);
+    ns.setFrame_display_animate(rect, true, glide);
+    if !ns.isVisible() {
+        ns.orderFrontRegardless();
+    }
+}
+
+/// A top-left frame as AppKit's, whose origin is the bottom left of the
+/// primary display.
+fn appkit_frame(frame: Rect, primary_height: f64) -> NSRect {
+    NSRect::new(
+        NSPoint::new(frame.x, primary_height - frame.y - frame.height),
+        NSSize::new(frame.width, frame.height),
+    )
+}
+
 /// Whether the left mouse button is down, as while dragging a window.
 fn mouse_down() -> bool {
     // SAFETY: Reads the session's button state; no preconditions.
@@ -691,6 +732,21 @@ mod tests {
             width: 800.0,
             height: 600.0,
         }
+    }
+
+    #[test]
+    fn a_frame_turns_over_into_appkit_s_coordinates() {
+        let rect = appkit_frame(
+            Rect {
+                x: 100.0,
+                y: 50.0,
+                width: 400.0,
+                height: 300.0,
+            },
+            1000.0,
+        );
+        assert_eq!((rect.origin.x, rect.origin.y), (100.0, 650.0));
+        assert_eq!((rect.size.width, rect.size.height), (400.0, 300.0));
     }
 
     #[test]

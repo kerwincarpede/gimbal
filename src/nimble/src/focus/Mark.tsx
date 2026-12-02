@@ -15,6 +15,11 @@ interface Props {
   serial?: number;
   /** The window is being dragged or resized: the mark keeps up instead of gliding. */
   moving?: boolean;
+  /**
+   * The mark's own window: the mark fills it, this far in from each edge,
+   * so it follows the window's size without the page drawing again.
+   */
+  fill?: number;
 }
 
 /** How far the mark's box sits from the window's edge: outside, centred on it, or inside. */
@@ -28,16 +33,16 @@ function offset(settings: HighlightSettings): number {
  * The mark around the focused window, drawn the same in the overlay and in
  * Focus's preview. Every look is CSS on one box.
  */
-export default function Mark({ settings, rect, deskColor, signal, platform, solid = false, serial = 0, moving = false }: Props) {
+export default function Mark({ settings, rect, deskColor, signal, platform, solid = false, serial = 0, moving = false, fill }: Props) {
   if (settings.mark === "none") return null;
   const out = offset(settings);
   const r = radius(settings, platform);
   const paused = settings.signals && signal === "paused";
+  const box: CSSProperties = fill === undefined
+    ? { left: rect.x - out, top: rect.y - out, width: rect.width + out * 2, height: rect.height + out * 2 }
+    : { left: fill - out, top: fill - out, right: fill - out, bottom: fill - out };
   const style = {
-    left: rect.x - out,
-    top: rect.y - out,
-    width: rect.width + out * 2,
-    height: rect.height + out * 2,
+    ...box,
     "--hl-color": markColor(settings, deskColor, signal),
     "--hl-w": `${settings.width}px`,
     "--hl-r": `${r + out}px`,
