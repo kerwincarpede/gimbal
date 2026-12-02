@@ -9,7 +9,7 @@ import { capsLockTapStatusProblem, conflicts, triggerPhrase } from "../leader/tr
 import { progressPercent } from "./updates";
 import { channelName, type Updates } from "./useUpdates";
 
-export type View = "workspaces" | "leaders";
+export type View = "workspaces" | "leaders" | "focus";
 
 interface Props {
   view: View;
@@ -42,7 +42,7 @@ function UpdateChip({ updates }: { updates: Props["updates"] }) {
   );
 }
 
-/** The mark, the two places, each leader's live key, Settings, and the version and channel (or update chip). */
+/** The mark, the three places, each leader's live key, Settings, and the version and channel (or update chip). */
 export default function Toolbar({ view, onView, onLeader, onSettings, updates, onUpdates, landed = 0 }: Props) {
   const { platform, wayland } = useHost();
   const { saved, status } = useLeaders();
@@ -62,6 +62,7 @@ export default function Toolbar({ view, onView, onLeader, onSettings, updates, o
         options={[
           { value: "workspaces", label: "Benches" },
           { value: "leaders", label: "Leader Cuts" },
+          { value: "focus", label: "Focus" },
         ]}
       />
       <div className="tb-right">

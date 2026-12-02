@@ -1,0 +1,80 @@
+import { emit } from "@tauri-apps/api/event";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { mockCommands } from "../test/mockCommands";
+import { HIGHLIGHT_STATE_EVENT } from "./api";
+import { DEFAULT_HIGHLIGHT, type HighlightState } from "./highlight";
+import HighlightWindow from "./HighlightWindow";
+
+const RECT = { x: 100, y: 50, width: 400, height: 300 };
+
+function state(changes: Partial<HighlightState> = {}): HighlightState {
+  return { visible: true, rect: RECT, settings: { ...DEFAULT_HIGHLIGHT, enabled: true }, deskColor: null, signal: null, solid: false, dim: true, serial: 1, ...changes };
+}
+
+function start(initial: HighlightState) {
+  const calls = mockCommands({
+    runtime_request: () => "macos",
+    highlight_request: ({ request }) => {
+      if (request.kind !== "state") throw new Error(`Unexpected ${request.kind}`);
+      return initial;
+    },
+  });
+  render(<HighlightWindow />);
+  return calls;
+}
+
+const mark = () => screen.queryByTestId("highlight-mark");
+
+describe("HighlightWindow", () => {
+  it("asks for the state on start and frames the focused window outside its edge", async () => {
+    const calls = start(state());
+    await waitFor(() => expect(mark()).not.toBeNull());
+    expect(calls.some((call) => call.cmd === "highlight_request")).toBe(true);
+    expect(document.documentElement).toHaveClass("highlight-window");
+    expect(mark()).toHaveClass("hl-frame", "hl-glide");
+    expect(mark()).toHaveStyle({ left: "96px", top: "46px", width: "408px", height: "308px" });
+    expect(mark()?.style.getPropertyValue("--hl-color")).toBe("var(--accent)");
+  });
+
+  it("follows each change: amber for a leader, dashed when paused, hidden with nothing focused", async () => {
+    start(state());
+    await waitFor(() => expect(mark()).not.toBeNull());
+    await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ signal: "leader", serial: 2 })));
+    await waitFor(() => expect(mark()?.style.getPropertyValue("--hl-color")).toBe("var(--signal)"));
+    expect(mark()).toHaveClass("hl-leader");
+    await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ signal: "paused" })));
+    await waitFor(() => expect(mark()).toHaveClass("hl-paused"));
+    await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ visible: false })));
+    await waitFor(() => expect(mark()).toBeNull());
+    await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ rect: null })));
+    expect(mark()).toBeNull();
+  });
+
+  it("draws corners in the desk's colour, solid without a compositor", async () => {
+    start(state({ settings: { ...DEFAULT_HIGHLIGHT, enabled: true, mark: "corners", color: "desk", placement: "inside" }, deskColor: "var(--c2)", solid: true }));
+    await waitFor(() => expect(mark()).not.toBeNull());
+    expect(mark()).toHaveClass("hl-corners", "hl-solid");
+    expect(mark()).toHaveStyle({ left: "100px", top: "50px" });
+    expect(mark()?.style.getPropertyValue("--hl-color")).toBe("var(--c2)");
+    expect(mark()?.style.getPropertyValue("--hl-o")).toBe("1");
+    expect(mark()?.querySelectorAll(".hl-c")).toHaveLength(4);
+  });
+
+  it("draws nothing while the highlight is off or the mark is None", async () => {
+    start(state({ settings: { ...DEFAULT_HIGHLIGHT, enabled: false } }));
+    await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ settings: { ...DEFAULT_HIGHLIGHT, enabled: true, mark: "none" } })));
+    expect(mark()).toBeNull();
+    await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ settings: { ...DEFAULT_HIGHLIGHT, enabled: true, mark: "none", dimOthers: 30 } })));
+    await waitFor(() => expect(mark()).toHaveClass("hl-dimming"));
+  });
+
+  it("replays Flash on each focus change", async () => {
+    const flash = { ...DEFAULT_HIGHLIGHT, enabled: true, motion: "flash" as const };
+    start(state({ settings: flash, serial: 1 }));
+    await waitFor(() => expect(mark()).toHaveClass("hl-flash"));
+    const first = mark();
+    await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ settings: flash, serial: 2 })));
+    await waitFor(() => expect(mark()).not.toBe(first));
+  });
+});

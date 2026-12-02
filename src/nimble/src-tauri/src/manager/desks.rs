@@ -68,6 +68,13 @@ const REHOME_ATTEMPTS: u8 = 3;
 const HISTORY: usize = 16;
 
 impl Desks {
+    /// The colour of the desk holding `id`, for the focus highlight.
+    pub fn color_of(&self, id: WindowId) -> Option<String> {
+        let desk = self.members.get(&id)?;
+        let position = self.config.index(desk)?;
+        super::desk_config::desk_color(&self.config.named, position)
+    }
+
     fn current(&self) -> &str {
         if self.config.index(&self.current).is_some() {
             &self.current

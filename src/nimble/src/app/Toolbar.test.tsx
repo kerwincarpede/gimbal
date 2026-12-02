@@ -58,6 +58,14 @@ describe("Toolbar", () => {
     expect(onView).toHaveBeenCalledWith("leaders");
   });
 
+  it("moves to Focus and marks it when it is open", () => {
+    const { onView } = toolbar({ view: "focus" });
+    const nav = screen.getByRole("navigation", { name: "Sections" });
+    expect(within(nav).getByRole("button", { name: "Focus" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(within(nav).getByRole("button", { name: "Benches" }));
+    expect(onView).toHaveBeenCalledWith("workspaces");
+  });
+
   it("shows no leader keys before any leader is saved", () => {
     toolbar();
     expect(screen.queryByRole("group", { name: "Your leaders" })).not.toBeInTheDocument();

@@ -42,6 +42,8 @@ pub struct SharedSettings {
     pub start_at_login: Option<bool>,
     /// Whether Leader Cuts saves each change on its own.
     pub autosave: Option<bool>,
+    /// How the focused window is marked.
+    pub highlight: Option<crate::highlight::HighlightSettings>,
 }
 
 /// One computer's entry in `computers.toml`: any shared setting, plus the
@@ -299,6 +301,14 @@ mod tests {
         assert!(check_computers(&json!({"mac": {"keyboard": "iso", "textScale": 120}})).is_ok());
         assert!(check_computers(&json!({"mac": {"deskDisplays": 1}})).is_err());
         assert!(check_computers(&json!({"mac": 1})).is_err());
+        assert!(check_settings(&json!({"highlight": {"enabled": true, "mark": "aura"}})).is_ok());
+        assert!(check_settings(&json!({"highlight": {"mark": "neon"}})).is_err());
+        assert!(check_settings(&json!({"highlight": {"dimOthers": "lots"}})).is_err());
+        assert!(check_settings(&json!({"highlight": {"roundness": "auto"}})).is_ok());
+        assert!(check_settings(&json!({"highlight": {"roundness": 12}})).is_ok());
+        assert!(
+            check_computers(&json!({"mac": {"highlight": {"enabled": true, "width": 2}}})).is_ok()
+        );
     }
 
     #[test]

@@ -2372,6 +2372,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "raw-window-handle",
  "reqwest",
  "rustls",
  "schemars 1.2.3",

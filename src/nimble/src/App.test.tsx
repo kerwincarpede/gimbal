@@ -56,6 +56,10 @@ function backend({ platform = "linux", firstRun = false, update = null, leaders 
     check_update: () => (update ? offer(update) : null),
     update_channel: () => "stable",
     set_update_channel: () => null,
+    highlight_request: ({ request }) => {
+      if (request.kind === "support") return { backend: platform === "linux" ? "x11" : platform, compositor: null, composited: true };
+      throw new Error(`Unexpected highlight ${request.kind}`);
+    },
     runtime_request: ({ request }) => {
       switch (request.kind) {
         case "platform":
@@ -138,6 +142,16 @@ describe("App", () => {
 
     fireEvent.click(within(sections()).getByRole("button", { name: "Benches" }));
     expect(await screen.findByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
+  });
+
+  it("opens Focus from the toolbar", async () => {
+    backend();
+    render(<App />);
+    await screen.findByRole("heading", { name: "Open a whole project in one go" });
+    fireEvent.click(within(sections()).getByRole("button", { name: "Focus" }));
+    expect(await screen.findByRole("heading", { name: "Focus" })).toBeInTheDocument();
+    expect(within(sections()).getByRole("button", { name: "Focus" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("switch", { name: "Highlight the focused window" })).toHaveAttribute("aria-checked", "false");
   });
 
   it("shows each saved leader's key in the toolbar and opens that leader in Leader Cuts", async () => {

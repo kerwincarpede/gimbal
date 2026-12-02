@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "highlight",
+  "description": "Capability for the focus highlight overlays: they only listen for what to draw and ask for it",
+  "windows": ["highlight-*"],
+  "permissions": [
+    "core:default"
+  ]
+}

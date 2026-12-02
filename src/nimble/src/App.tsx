@@ -5,6 +5,7 @@ import { OpenSettingsContext, type SettingsSection } from "./app/openSettings";
 import Settings from "./app/Settings";
 import Toolbar, { type View } from "./app/Toolbar";
 import { ToastProvider } from "./app/toasts";
+import FocusPage from "./focus/FocusPage";
 import { textSizeStep } from "./app/textSize";
 import UpdateDialog from "./app/UpdateDialog";
 import { useTextSize } from "./app/useTextSize";
@@ -21,7 +22,10 @@ import { useLanded } from "./workspace/useLanded";
 import { WorkspacesContext, useWorkspaceStore } from "./workspace/useWorkspaces";
 import WorkspacePage from "./workspace/WorkspacePage";
 
-/** The main window: a toolbar, Workspaces or Leader Cuts, and Settings in a dialog. */
+/** The toolbar's places, left to right; a view slides in from the side it sits on. */
+const ORDER: View[] = ["workspaces", "leaders", "focus"];
+
+/** The main window: a toolbar, Benches, Leader Cuts or Focus, and Settings in a dialog. */
 function App() {
   const [host, setHost] = useState<Host>({ platform: "macos", wayland: false });
   const workspaces = useWorkspaceStore();
@@ -73,7 +77,7 @@ function App() {
 
   const go = useCallback((next: View) => {
     setView((current) => {
-      if (current !== next) setFrom(next === "leaders" ? 14 : -14);
+      if (current !== next) setFrom(ORDER.indexOf(next) > ORDER.indexOf(current) ? 14 : -14);
       return next;
     });
   }, []);
@@ -96,7 +100,7 @@ function App() {
               <Toolbar view={view} onView={go} onLeader={(leaderId) => showLeader({ leaderId })} onSettings={() => openSettings()} updates={updates} onUpdates={() => openSettings("updates")} landed={landed} />
               <main className="content">
                 <div key={view} className="view enter" style={{ "--from": `${from}px` } as CSSProperties}>
-                  {view === "workspaces" ? <WorkspacePage onShowLeader={showLeader} /> : <LeaderPage key={focusCount} focus={focus} />}
+                  {view === "workspaces" ? <WorkspacePage onShowLeader={showLeader} /> : view === "focus" ? <FocusPage /> : <LeaderPage key={focusCount} focus={focus} />}
                 </div>
               </main>
               {setup && (

@@ -7,7 +7,7 @@ import { CONFIG_CHANGED_EVENT, runtime } from "./api";
  * A shared setting saves where this computer reads it from; a per-computer
  * one (such as the keyboard) always saves as this computer's override.
  */
-const KEYS = ["autosave", "keyboard"] as const;
+const KEYS = ["autosave", "keyboard", "highlight"] as const;
 export type SettingKey = (typeof KEYS)[number];
 
 const values = new Map<SettingKey, unknown>();

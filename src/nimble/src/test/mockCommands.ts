@@ -4,6 +4,7 @@ import type { AppInfo } from "../app/api";
 import type { TextSizeStep } from "../app/textSize";
 import type { Theme } from "../app/theme";
 import type { InstallProgress, UpdateChannel, UpdateInfo } from "../app/updates";
+import type { HighlightRequest, HighlightResults } from "../focus/api";
 import type { LeaderRequest, LeaderResults } from "../leader/api";
 import type { RuntimeRequest, RuntimeResults } from "../runtime/api";
 import type { WorkspaceRequest, WorkspaceResults } from "../workspace/api";
@@ -32,6 +33,7 @@ type Commands = {
   runtime_request: RequestCommand<RuntimeRequest, RuntimeResults>;
   leader_request: RequestCommand<LeaderRequest, LeaderResults>;
   workspace_request: RequestCommand<WorkspaceRequest, WorkspaceResults>;
+  highlight_request: RequestCommand<HighlightRequest, HighlightResults>;
   /** `listen()` from @tauri-apps/api/event. */
   "plugin:event|listen": () => number;
   "plugin:event|unlisten": () => null;
