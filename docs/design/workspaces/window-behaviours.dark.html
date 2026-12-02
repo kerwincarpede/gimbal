@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Float, overlay and release (dark)</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.scr{position:relative;height:132px;border-radius:6px;background:var(--screen);border:5px solid var(--disp-bezel);overflow:hidden}
+.scr.small{height:110px}
+.scr .w{position:absolute;border-radius:4px;background:var(--bg);box-shadow:0 1px 3px var(--key-shade);font:600 10px/1 var(--ui);color:var(--ink-2);padding:6px 6px 0}
+.scr .w.fl{outline:2px solid var(--accent);color:var(--accent);box-shadow:0 6px 14px -6px var(--key-shade)}
+.scr .w.ex{outline:2px dashed var(--ink-3);color:var(--ink)}
+.scr .w.park{opacity:.75}
+.scr .w.ow{border-radius:12px;background:#16181c;color:#f1f2f5;padding:5px 8px;font-size:9.5px}
+.scr .lbl{position:absolute;left:6px;top:6px;font:500 9.5px/1 var(--mono);color:var(--ink-3)}
+.scap{display:flex;gap:6px;align-items:center;font-size:11.5px;color:var(--ink-2)}
+.lane{grid-template-columns:190px minmax(0,1fr)}
+.lane .frames{--n:4}
+.ghostw{position:absolute;border-radius:4px;border:1.5px dashed var(--accent);opacity:.6}
+.say{font-size:12px;font-weight:600;display:flex;gap:6px;align-items:center}
+.say.no{color:var(--bad)}
+</style>
+<style>
+body{margin:0;background:#050607}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#101113;border-bottom:1px solid #26282d}
+.export-nav a{color:#8297ff}
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.dark.html">Design index</a><a href="window-behaviours.html">View light</a></nav>
+<div class="nb" data-theme="dark" style="width: 1640px; min-height: 1100px">
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">12 · Behaviours · isolated switching on HISENSE</p>
+      <h1>Floats stay home, the overlay follows, excluded apps come back first</h1>
+      <p class="lede">Three short stories the implementation must reproduce. Each frame is a display; blue outlines are floating windows, dashed outlines are excluded ones.</p>
+    </div>
+    <div class="issues"><span class="issue">#104</span><span class="issue">#105</span><span class="issue">#108</span></div>
+  </div>
+
+  <div style="background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 4px 18px">
+    <div class="lane" style="position: relative">
+      <h3>Rider floats on Code<small>App rule: Float on its Workspace</small></h3>
+      <div class="frames">
+        <div class="frame"><h4><span class="step">1</span>On Code</h4><div class="scr"><span class="lbl">HISENSE · Code</span><div class="w" style="left: 6px; top: 20px; width: 46%; height: 98px">Ghostty</div><div class="w" style="left: 52%; top: 20px; width: 45%; height: 98px">Browser</div><div class="w fl" style="left: 30%; top: 36px; width: 42%; height: 62px">Rider</div></div><p>Rider sits above the tiles where you dragged it.</p></div>
+        <div class="frame"><h4><span class="step">2</span><kbd class="kc xs">⌥</kbd><kbd class="kc xs">2</kbd> to Web</h4><div class="scr"><span class="lbl">HISENSE · Web</span><div class="w" style="left: 6px; top: 20px; width: 92%; height: 98px">Safari</div><div class="w park" style="right: -38px; bottom: -40px; width: 60px; height: 52px"></div></div><p>Rider parks with Code’s tiles. It no longer floats over every Workspace.</p></div>
+        <div class="frame"><h4><span class="step">3</span><kbd class="kc xs">⌥</kbd><kbd class="kc xs">1</kbd> back</h4><div class="scr"><span class="lbl">HISENSE · Code</span><div class="w" style="left: 6px; top: 20px; width: 46%; height: 98px">Ghostty</div><div class="w" style="left: 52%; top: 20px; width: 45%; height: 98px">Browser</div><div class="w fl" style="left: 30%; top: 36px; width: 42%; height: 62px">Rider</div></div><p>Rider returns to the same spot and size, still floating.</p></div>
+        <div class="frame"><h4><span class="step">4</span><kbd class="kc xs">⌥</kbd><kbd class="kc xs">⇧</kbd><kbd class="kc xs">6</kbd> to Mail</h4><div class="scr small"><span class="lbl">Built-in · Mail</span><div class="w" style="left: 6px; top: 20px; width: 92%; height: 78px">Mail</div><div class="w fl" style="left: 18%; top: 28px; width: 64%; height: 60px">Rider</div></div><p>Sent across displays, Rider keeps its size, fitted to the smaller screen, and still floats.</p></div>
+      </div>
+      <span class="ann at" style="left: -12px; top: 18px">1</span>
+    </div>
+
+    <div class="lane" style="position: relative">
+      <h3>OpenWhispr follows<small>The overlay app</small></h3>
+      <div class="frames" style="--n: 3">
+        <div class="frame"><h4><span class="step">1</span>Typing in Code</h4><div class="scr"><span class="lbl">HISENSE · Code · focused</span><div class="w" style="left: 6px; top: 20px; width: 92%; height: 98px">Rider</div><div class="w ow" style="left: 38%; bottom: 8px">● OpenWhispr</div></div><p>The overlay sits on the focused Workspace.</p></div>
+        <div class="frame"><h4><span class="step">2</span><kbd class="kc xs">⌥</kbd><kbd class="kc xs">6</kbd> to Mail</h4><div class="scr small"><span class="lbl">Built-in · Mail · focused</span><div class="w" style="left: 6px; top: 20px; width: 92%; height: 78px">Mail</div><div class="w ow" style="left: 34%; bottom: 8px">● OpenWhispr</div></div><p>It moves to the built-in display with focus. Code’s windows stay on HISENSE.</p></div>
+        <div class="frame"><h4><span class="step">3</span>Keep typing</h4><div class="scr small"><span class="lbl">Built-in · Mail · focused</span><div class="w" style="left: 6px; top: 20px; width: 92%; height: 78px; outline: 2px solid var(--ink)">Mail · typing</div><div class="w ow" style="left: 34%; bottom: 8px">● OpenWhispr</div></div><p>Mail keeps keyboard focus; the overlay never takes it.</p></div>
+      </div>
+      <span class="ann at" style="left: -12px; top: 18px">2</span>
+    </div>
+
+    <div class="lane" style="position: relative">
+      <h3>Excluding a parked app<small>Grab-it, parked on Chat</small></h3>
+      <div class="frames">
+        <div class="frame"><h4><span class="step">1</span>Parked</h4><div class="scr"><span class="lbl">HISENSE · Code</span><div class="w" style="left: 6px; top: 20px; width: 92%; height: 98px">Ghostty</div><div class="w park" style="right: -38px; bottom: -40px; width: 60px; height: 52px"></div></div><p>Grab-it is on Chat, which isn’t showing, so it’s parked at the corner.</p></div>
+        <div class="frame"><h4><span class="step">2</span>Exclude it</h4><div class="scr"><span class="lbl">HISENSE · Code</span><div class="w" style="left: 6px; top: 20px; width: 92%; height: 98px">Ghostty</div><div class="ghostw" style="right: -38px; bottom: -40px; width: 60px; height: 52px"></div><div class="w ex" style="left: 46%; top: 30px; width: 38%; height: 54px">Grab-it</div></div><p class="say"><span class="spin" style="width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--warn); border-right-color: transparent; display: inline-block"></span>Releasing · coming back into view</p></div>
+        <div class="frame"><h4><span class="step">3</span>Released</h4><div class="scr"><span class="lbl">HISENSE · Code</span><div class="w" style="left: 6px; top: 20px; width: 92%; height: 98px">Ghostty</div><div class="w ex" style="left: 46%; top: 30px; width: 38%; height: 54px">Grab-it</div></div><p class="say" style="color: var(--ok)"><span class="ic ic-check sm"></span>Excluded. Nimble leaves it where it is.</p></div>
+        <div class="frame"><h4><span class="step">4</span>Click Grab-it</h4><div class="scr"><span class="lbl">HISENSE · Code</span><div class="w" style="left: 6px; top: 20px; width: 92%; height: 98px">Ghostty</div><div class="w ex" style="left: 46%; top: 30px; width: 38%; height: 54px; outline-color: var(--ink)">Grab-it</div></div><div class="sbar"><span class="sb-ws on">1</span><span class="sb-ws">2</span><span class="sb-ws">3</span><span class="sb-app">Grab-it</span></div><p>Focus moves; the Workspace doesn’t. ⌥ ⇧ 3 is refused: “Grab-it is excluded.”</p></div>
+      </div>
+      <span class="ann at" style="left: -12px; top: 18px">3</span>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>Floats belong to a Workspace</b><p>They park and return with it in Isolated mode, and stay behind in Focus only. Their last hand-moved frame is kept, including secondary windows. Sending keeps size and fits the destination. Release notes must flag the change from globally visible floats.</p><span class="st changed">changed #104</span></div>
+    <div class="note"><span class="ann">2</span><b>The one exception</b><p>Only the overlay app follows the focused Workspace across displays, and it never takes focus. Configured in App rules.</p><span class="st existing">existing</span></div>
+    <div class="note"><span class="ann">3</span><b>Release before exclude</b><p>A parked window is brought back and checked before Nimble stops managing it. While releasing, the rule row says so. Afterwards Nimble never moves, raises or closes it, and sends refuse with a message instead of acting on a neighbour.</p><span class="st new">new #105</span></div>
+    <div class="note"><b>Bar and excluded focus</b><p>SketchyBar still gets the focused app’s name; the highlighted Workspace stays the one you were on.</p><span class="st new">new #109</span></div>
+  </aside>
+</div>
+</div>
+</body>
+</html>

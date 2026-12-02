@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Rename and remove safely</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.cap{font:500 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin-bottom:8px;display:block}
+.toast{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;background:#16181c;color:#f1f2f5;font-size:13px;box-shadow:var(--pop)}
+.toast .ic{color:#3fcf8e}
+.toast button{margin-left:auto;background:transparent;border:0;color:#aab4ff;font-weight:600;font-size:12.5px}
+.arrow-name{display:inline-flex;align-items:center;gap:8px;font-weight:600}
+</style>
+<style>
+body{margin:0;background:#e9ebee}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#ffffff;border-bottom:1px solid #e3e5e9}
+.export-nav a{color:#4b62e3}
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.html">Design index</a><a href="rename-remove.dark.html">View dark</a></nav>
+<div class="nb" data-theme="light" style="width: 1640px; min-height: 1000px">
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">04 · Workspaces page · protection</p>
+      <h1>Rename carries everything, remove asks where to</h1>
+      <p class="lede">Before saving, Nimble lists what the change touches. A rename updates every reference at once or nothing; a removal moves windows and Bench targets to a destination you choose.</p>
+    </div>
+    <div class="issues"><span class="issue">#106</span><span class="issue">#102</span></div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; align-items: start">
+    <div>
+      <span class="cap">Rename</span>
+      <div class="dlg" role="dialog" aria-label="Rename Web" style="position: relative">
+        <div class="dlg-head"><div><p class="eyebrow">Rename Workspace</p><h2 class="arrow-name"><span class="plate xs c2">2</span>Web <span class="ic ic-arrow sm faint"></span> Browse</h2></div></div>
+        <div class="dlg-body">
+          <p class="sub">These move to the new name together. If any can’t, nothing changes.</p>
+          <ul class="impact">
+            <li><span class="ic ic-key"></span><span>2 keys<br><small>⌥ 2 and ⌥ ⇧ 2</small></span><span class="ic ic-check sm" style="color: var(--ok)"></span></li>
+            <li><span class="ic ic-bench"></span><span>Bench Morning<br><small>Lands here · 1 app placed here</small></span><span class="ic ic-check sm" style="color: var(--ok)"></span></li>
+            <li><span class="ic ic-laptop"></span><span>Display on this Mac<br><small>Override: SAMSUNG</small></span><span class="ic ic-check sm" style="color: var(--ok)"></span></li>
+            <li><span class="ic ic-display"></span><span>3 open windows<br><small>Stay where they are, 1 parked stays safe</small></span><span class="ic ic-check sm" style="color: var(--ok)"></span></li>
+          </ul>
+          <div class="notice warn"><span class="ic ic-warn"></span><span><b>2 commands mention “Web”</b><p>The command key <code>⌥ ⇧ W</code> and the Leader Cut <code>⇪ W 2</code> run shell commands. Nimble doesn’t edit commands; change them yourself if needed.</p></span></div>
+        </div>
+        <div class="dlg-foot"><button type="button" class="btn ghost">Cancel</button><button type="button" class="btn signal">Rename</button></div>
+        <span class="ann at" style="right: -10px; top: 96px">1</span>
+        <span class="ann at" style="right: -10px; top: 440px">2</span>
+      </div>
+      <div style="margin-top: 14px"><div class="toast" role="status"><span class="ic ic-check"></span>Renamed Web to Browse · 5 links updated<button type="button">Rename back</button></div></div>
+    </div>
+
+    <div>
+      <span class="cap">Remove, with a destination</span>
+      <div class="dlg" role="dialog" aria-label="Remove Chat" style="position: relative">
+        <div class="dlg-head"><div><p class="eyebrow">Remove Workspace</p><h2 class="arrow-name"><span class="plate xs c3">3</span>Remove Chat?</h2></div></div>
+        <div class="dlg-body">
+          <div class="field"><label>Move its windows and links to</label><button type="button" class="selectish"><span class="row" style="gap: 8px"><span class="plate xs c2">2</span>Web</span><span class="ic ic-down sm faint"></span></button></div>
+          <ul class="impact">
+            <li><span class="ic ic-back"></span><span>2 parked windows come back first<br><small>Removal waits until both are in view</small></span><span class="faint small">Step 1</span></li>
+            <li><span class="ic ic-display"></span><span>5 windows join Web<br><small>At the end of its layout, on HISENSE</small></span><span class="faint small">Step 2</span></li>
+            <li><span class="ic ic-bench"></span><span>Bench Standup targets Web</span><span class="faint small">Step 2</span></li>
+            <li><span class="ic ic-key"></span><span>⌥ 3 and ⌥ ⇧ 3 are unbound</span><span class="faint small">Step 2</span></li>
+            <li><span class="ic ic-laptop"></span><span>This Mac’s display override is cleared</span><span class="faint small">Step 2</span></li>
+          </ul>
+        </div>
+        <div class="dlg-foot"><button type="button" class="btn ghost">Cancel</button><button type="button" class="btn danger solid">Remove Chat</button></div>
+        <span class="ann at" style="right: -10px; top: 74px">3</span>
+        <span class="ann at" style="right: -10px; top: 150px">4</span>
+      </div>
+      <div style="margin-top: 14px"><div class="toast" role="status"><span class="ic ic-check"></span>Removed Chat · 5 windows moved to Web</div></div>
+    </div>
+
+    <div style="display: grid; gap: 18px">
+      <div>
+        <span class="cap">When it can’t go ahead</span>
+        <div class="dlg" style="position: relative">
+          <div class="dlg-head"><div><p class="eyebrow">Remove Workspace</p><h2>Chat is still here</h2></div></div>
+          <div class="dlg-body">
+            <div class="notice bad"><span class="ic ic-warn"></span><span><b>1 window didn’t come back</b><p>Slack · “Team” stayed parked. Nothing was moved or unbound.</p></span></div>
+          </div>
+          <div class="dlg-foot"><button type="button" class="btn ghost">Close</button><button type="button" class="btn">Bring all windows back</button><button type="button" class="btn signal">Try again</button></div>
+          <span class="ann at" style="right: -10px; top: 18px">5</span>
+        </div>
+      </div>
+      <div style="display: grid; gap: 10px; position: relative">
+        <div class="notice"><span class="ic ic-info"></span><span><b>Removing your last Workspace</b><p>There’s nowhere to move its windows, so they stay where they are and each display tiles on its own, as before you added one. Its keys are unbound and management keeps running.</p></span></div>
+        <div class="notice warn"><span class="ic ic-warn"></span><span><b>tiling.toml changed outside Nimble</b><p>Your rename wasn’t saved so the other change isn’t lost. Reload and rename again.</p><p style="margin-top: 8px"><button type="button" class="btn sm">Reload</button></p></span></div>
+        <span class="ann at" style="right: -10px; top: -8px">6</span>
+      </div>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>All or nothing</b><p>Keys, Bench targets and landing, per-computer overrides, membership and parked-window records move in one checked save. A crash mid-save restarts with either all old or all new names.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">2</span><b>Commands are left alone</b><p>Shell commands, Leader Cuts and hooks run shell commands, so they are never rewritten. Any that mention the old name are listed so you can check them.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">3</span><b>Destination first</b><p>Required, and defaults to the Workspace above in the order. The list below updates to name it.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">4</span><b>Two steps</b><p>Parked windows are brought back before anything else changes. The dialog shows progress per step and can be cancelled before step 2.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">5</span><b>Blocked removal</b><p>Failed recovery keeps the Workspace and everything pointing at it. The next action is always offered.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">6</span><b>Guards</b><p>Nimble ships no Workspaces, so the last one can be removed: no destination is asked for, parked windows still come back first, and the list returns to its empty first-run state. If management is on it keeps running, with each display tiling as one group (11). A stale save is refused rather than overwriting an outside edit.</p><span class="st new">new</span></div>
+  </aside>
+</div>
+</div>
+</body>
+</html>

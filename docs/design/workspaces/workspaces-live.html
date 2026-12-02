@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Workspaces, managing</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#4b62e3}a:hover{color:#3f55d2}
+.used{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.used li{display:flex;align-items:center;gap:10px;font-size:13px}
+.used li small{color:var(--ink-3);font-size:12px;margin-left:auto}
+</style>
+<style>
+body{margin:0;background:#e9ebee}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#ffffff;border-bottom:1px solid #e3e5e9}
+.export-nav a{color:#4b62e3}
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.html">Design index</a><a href="workspaces-live.dark.html">View dark</a></nav>
+<div class="nb" data-theme="light" style="width: 1640px; min-height: 1280px">
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">02 · Workspaces page · managing</p>
+      <h1>Seven named Workspaces, two displays</h1>
+      <p class="lede">Code is focused on HISENSE while the built-in display shows Mail. The inspector separates what you configured from what is true right now.</p>
+    </div>
+    <div class="issues"><span class="issue">#106</span><span class="issue">#107</span><span class="issue">#109</span></div>
+  </div>
+
+  <div class="win" style="height: 1010px">
+    <div class="nb" data-theme="light" style="background: var(--chrome); width: 100%; font-family: var(--ui); color: var(--ink)">
+  <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span style="margin: 0 auto; padding-right: 50px">Nimble</span></div>
+  <header class="toolbar">
+    <div class="logo">
+      <svg viewBox="0 0 120 120" role="img" aria-label="Nimble">
+        <rect x="14" y="16" width="42" height="88" rx="11" fill="currentColor"></rect>
+        <rect x="64" y="64" width="42" height="40" rx="11" fill="currentColor" opacity="0.34"></rect>
+        <rect x="64" y="16" width="42" height="40" rx="11" fill="var(--accent)" transform="translate(6 -7) rotate(-13 85 36)"></rect>
+      </svg>
+      <span aria-hidden="true">nimble</span>
+    </div>
+    <nav class="seg" aria-label="Sections">
+      <button type="button" aria-current="page">Workspaces</button>
+      <button type="button" aria-current="false">Benches</button>
+      <button type="button">Leader Cuts</button>
+      <button type="button">Focus</button>
+    </nav>
+    <div class="tb-right">
+      <span class="tb-status"><span>Leaders</span><span class="live"></span><kbd class="kc xs">⇪</kbd></span>
+      <button type="button" class="gear" aria-label="Settings"><span class="ic ic-gear"></span></button>
+      <span class="tb-ver"><span class="mono">0.18.0</span><span class="chan">Edge</span></span>
+    </div>
+  </header>
+</div>
+    <div class="mgr" style="position: relative">
+      <div class="mgr-state"><span class="live"></span><b>Managing windows</b><span class="mode"><span class="ic ic-tiles sm"></span>Focus only</span><span class="why">2 displays · 14 windows tiled</span></div>
+      <div class="mgr-acts"><button type="button" class="btn sm"><span class="ic ic-pause sm"></span>Pause</button><button type="button" class="icon-btn" aria-label="More management actions"><span class="ic ic-more"></span></button></div>
+      <span class="ann at" style="right: 6px; top: -10px">7</span>
+    </div>
+    <div class="split resizable">
+      <aside class="list-pane" aria-label="Workspaces" style="position: relative">
+        <div class="lp-head"><h1>Workspaces</h1><div class="row" style="gap: 4px"><button type="button" class="btn signal sm"><span class="ic ic-plus sm"></span>New</button><button type="button" class="icon-btn lc-fold" aria-expanded="true" aria-label="Hide workspaces" title="Hide workspaces"><span class="ic ic-chevback"></span></button></div></div>
+        <p class="lp-sub">7 workspaces</p>
+        <ul class="wkl" aria-label="Workspace order">
+          <li><button type="button" class="wkr sel" aria-current="true" aria-label="Code, workspace 1, focused on HISENSE, keys Option 1"><span class="ic ic-grip grip"></span><span class="plate c1">1</span><span class="wkr-txt"><b>Code</b><small class="state focused"><span class="mark-focused"></span>Focused · HISENSE</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">1</kbd></span></button></li>
+          <li><button type="button" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c2">2</span><span class="wkr-txt"><b>Web</b><small>HISENSE</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">2</kbd></span></button></li>
+          <li><button type="button" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">3</span><span class="wkr-txt"><b>Chat</b><small>HISENSE</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">3</kbd></span></button></li>
+          <li><button type="button" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c6">4</span><span class="wkr-txt"><b>Design</b><small>HISENSE</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">4</kbd></span></button></li>
+          <li><button type="button" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c4">5</span><span class="wkr-txt"><b>Docs</b><small>HISENSE</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">5</kbd></span></button></li>
+          <li><button type="button" class="wkr" aria-label="Mail, workspace 6, active on built-in display"><span class="ic ic-grip grip"></span><span class="plate c5">6</span><span class="wkr-txt"><b>Mail</b><small class="state"><span class="mark-active"></span>Active · Built-in</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">6</kbd></span></button></li>
+          <li><button type="button" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">7</span><span class="wkr-txt"><b>Notes</b><small>Built-in</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">7</kbd></span></button></li>
+        </ul>
+        <span class="ann at" style="left: 2px; top: 104px">1</span>
+        <span class="ann at" style="right: 2px; top: 104px">2</span>
+        <p class="lp-group">Setup</p>
+        <ul class="wkl">
+          <li><button type="button" class="navr"><span class="navic"><span class="ic ic-display"></span></span><span><b>Displays</b><small>2 connected</small></span><span class="ic ic-right faint sm"></span></button></li>
+          <li><button type="button" class="navr"><span class="navic"><span class="ic ic-tiles"></span></span><span><b>Layout and switching</b><small>Tiles · Focus only</small></span><span class="ic ic-right faint sm"></span></button></li>
+          <li><button type="button" class="navr"><span class="navic"><span class="ic ic-tiles"></span></span><span><b>Spacing</b><small>8 between · 10 around · 3 displays</small></span><span class="ic ic-right faint sm"></span></button></li>
+          <li><button type="button" class="navr"><span class="navic"><span class="ic ic-key"></span></span><span><b>Keys</b><small>17 set</small></span><span class="ic ic-right faint sm"></span></button></li>
+          <li><button type="button" class="navr"><span class="navic"><span class="ic ic-float"></span></span><span><b>App rules</b><small>6 rules</small></span><span class="ic ic-right faint sm"></span></button></li>
+          <li><button type="button" class="navr"><span class="navic"><span class="ic ic-play"></span></span><span><b>Events</b><small>2 hooks · 1 failed</small></span><span class="ic ic-right faint sm"></span></button></li>
+        </ul>
+      </aside>
+      <div role="separator" aria-label="Resize workspaces" aria-orientation="vertical" tabindex="0" class="lc-resizer" title="Drag to resize · double-click to reset"><span class="ann at" style="left: -5px; top: 380px">8</span></div>
+      <section class="insp-pane" aria-label="Code workspace" style="position: relative; padding-top: 18px">
+        <div class="wi" style="gap: 12px">
+          <div class="wi-head" style="position: relative">
+            <span class="plate lg c1">1</span>
+            <div style="min-width: 0">
+              <div class="wi-name">Code <span class="ic ic-pencil faint sm"></span></div>
+              <p class="wi-meta"><span class="state focused"><span class="mark-focused"></span>Focused</span><span>·</span><span>Workspace 1 of 7</span></p>
+            </div>
+            <div class="row" style="gap: 6px"><button type="button" class="btn sm" disabled>Switch to</button><button type="button" class="icon-btn box" aria-label="More for Code"><span class="ic ic-more"></span></button></div>
+            <span class="ann at" style="right: -12px; top: -6px">3</span>
+          </div>
+
+          <section class="wi-sec" aria-label="Display">
+            <div class="wi-sec-head"><h3>Display</h3><span class="sub">Where Code appears when you switch to it</span></div>
+            <div class="kv">
+              <span>Preferred display</span>
+              <span class="row" style="gap: 8px"><button type="button" class="selectish" style="width: 240px"><span class="row" style="gap: 8px"><span class="ic ic-display sm"></span>HISENSE</span><span class="ic ic-down sm faint"></span></button><span class="faint small">Shared with your other computers</span></span>
+              <span>On this Mac</span>
+              <span class="row" style="gap: 8px"><span class="small">Same as preferred</span><button type="button" class="link-btn">Use a different display here</button></span>
+              <span>Showing on</span>
+              <span class="row" style="gap: 8px"><span class="tag ok"><span class="ic ic-check sm"></span>HISENSE</span><span class="faint small">Preferred display is connected</span></span>
+            </div>
+            <span class="ann at" style="right: -10px; top: 12px">4</span>
+          </section>
+
+          <section class="wi-sec" aria-label="Layout">
+            <div class="wi-sec-head"><h3>Layout</h3><span class="sub">From Layout and switching</span></div>
+            <div class="kv">
+              <span>Configured</span>
+              <span class="row" style="gap: 8px"><span class="tag line"><span class="ic ic-tiles sm"></span>Tiles</span><span class="faint small">The default for every Workspace</span></span>
+              <span>Right now</span>
+              <span class="row" style="gap: 8px"><span class="tag info"><span class="ic ic-accordion sm"></span>Accordion</span><span class="faint small">Toggled with <kbd class="kc xs">⌥</kbd> <kbd class="kc xs">T</kbd> · back to Tiles when management restarts</span></span>
+            </div>
+            <span class="ann at" style="right: -10px; top: 12px">5</span>
+          </section>
+
+          <section class="wi-sec" aria-label="Keys and references">
+            <div class="wi-sec-head"><h3>Keys and links</h3><button type="button" class="link-btn">Change keys</button></div>
+            <ul class="used">
+              <li><span class="ic ic-key faint"></span>Switch to Code<small><kbd class="kc xs">⌥</kbd> <kbd class="kc xs">1</kbd></small></li>
+              <li><span class="ic ic-arrow faint"></span>Send window and follow<small><kbd class="kc xs">⌥</kbd> <kbd class="kc xs">⇧</kbd> <kbd class="kc xs">1</kbd></small></li>
+              <li><span class="ic ic-bench faint"></span>Bench <b>Deep work</b> lands here and places 2 apps here<small>Benches</small></li>
+              <li><span class="ic ic-key faint"></span>Leader Cut <span class="kc xs">⇪</span> <span class="kc xs">W</span> <span class="kc xs">1</span><small>Runs a command · edit by hand</small></li>
+            </ul>
+            <span class="ann at" style="right: -10px; top: 12px">6</span>
+          </section>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>Focused and active</b><p>Filled dot and “Focused” for the one Workspace you are in; hollow square and “Active” for what each other display shows. Rows without either are not on screen.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">2</span><b>Switch key on the row</b><p>Only the switch chord shows here, as keycaps, like Benches’ leader keys. The row’s screen-reader label reads name, number, state and keys.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">3</span><b>Header</b><p>Click the name to rename. Switch to is disabled for the focused Workspace. More: Rename, Move up, Move down, Remove.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">4</span><b>Preferred, this Mac, actual</b><p>Preferred is shared through dotfiles; “On this Mac” writes a per-computer override; “Showing on” is live and says why when it differs (see 05).</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">5</span><b>Configured vs right now</b><p>The live toggle is visible but never saved, so nobody mistakes ⌥ T for a setting.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">6</span><b>What points here</b><p>Keys and Bench targets that name this Workspace move with a rename. Leader Cuts and command keys run shell commands, so one that mentions it is listed but never rewritten (see 04).</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">7</span><b>When on</b><p>The effective mode chip, a live count, Pause and a menu with Turn off, Restore positions and Bring all windows back (11).</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">8</span><b>Resize or hide the list</b><p>The Leader Cuts panel row: drag the divider pill or fold the list to a rail; both are remembered on this Mac (16).</p><span class="st changed">changed PanelRow</span></div>
+  </aside>
+</div>
+</div>
+</body>
+</html>

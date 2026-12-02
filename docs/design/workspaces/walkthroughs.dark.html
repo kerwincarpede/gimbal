@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Acceptance walkthroughs (dark)</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#4b62e3}a:hover{color:#3f55d2}
+.wt{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;align-items:start}
+.col{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:18px;display:grid;gap:12px}
+.col h2{font-size:18px;font-weight:600;letter-spacing:-.015em}
+.col .lede2{font-size:12.5px;color:var(--ink-2)}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.steps li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:4px 10px;padding:10px;border-radius:10px;background:var(--surface);border:1px solid var(--line)}
+.steps li b{font-size:13px;font-weight:600}
+.steps li p{grid-column:2;font-size:12.5px;color:var(--ink-2);text-wrap:pretty}
+.steps li .scr{grid-column:2;justify-self:start;font:500 11px/1 var(--mono);height:20px;padding:0 7px;border-radius:5px;display:inline-flex;align-items:center;gap:5px;background:var(--bg);border:1px solid var(--line);color:var(--ink-2);text-decoration:none}
+.pass{display:grid;gap:6px;padding:12px;border-radius:10px;background:var(--ok-soft)}
+.pass b{font-size:12.5px;color:var(--ok);display:flex;gap:6px;align-items:center}
+.pass ul{margin:0;padding-left:18px;font-size:12.5px;color:var(--ink);display:grid;gap:3px}
+</style>
+<style>
+body{margin:0;background:#050607}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#101113;border-bottom:1px solid #26282d}
+.export-nav a{color:#8297ff}
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.dark.html">Design index</a><a href="walkthroughs.html">View light</a></nav>
+<div class="nb" data-theme="dark" style="width: 1640px; min-height: 1400px">
+<div class="board solo">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">Walkthroughs · acceptance for #106–#110</p>
+      <h1>Three walks a reviewer can follow screen by screen</h1>
+      <p class="lede">Each step names the screen it uses. The green box is what must be true at the end. Implementation PRs capture screenshots at the same steps.</p>
+    </div>
+    <div class="issues"><span class="issue">#110 cutover</span></div>
+  </div>
+
+  <div class="wt">
+    <section class="col" aria-label="Setup walkthrough">
+      <p class="eyebrow">Walk 1</p>
+      <h2>Your Workspaces, no TOML</h2>
+      <p class="lede2">Start from a fresh install with no custom settings. HISENSE and the built-in display are connected.</p>
+      <ol class="steps">
+        <li><span class="step">1</span><b>Open Workspaces</b><p>Strip says management is off. The list is empty apart from one Add row.</p><a class="scr" href="workspaces-off.dark.html">01 First run</a></li>
+        <li><span class="step">2</span><b>Add seven Workspaces</b><p>New, type a name, pick a colour and display, Enter. Five on HISENSE, two on Built-in.</p><a class="scr" href="workspace-edit.dark.html">03 Editing</a></li>
+        <li><span class="step">3</span><b>Check displays</b><p>Displays shows preferred and actual side by side; nothing to change.</p><a class="scr" href="displays.dark.html">05 Displays</a></li>
+        <li><span class="step">4</span><b>Use the suggested keys</b><p>⌥ and ⌥ ⇧ with each number, plus ⌥ , ⌥ . and ⌥ Tab. One clash is listed; choose Use it here or Keep. Seventeen chords saved.</p><a class="scr" href="keys.dark.html">07 Keys</a></li>
+        <li><span class="step">5</span><b>Choose Isolated</b><p>Panel shows requested and in-effect mode.</p><a class="scr" href="layout-switching.dark.html">06 Layout</a></li>
+        <li><span class="step">6</span><b>Float Rider, exclude Grab-it</b><p>Rider from “The app you used last”, Grab-it from search.</p><a class="scr" href="add-rule.dark.html">09 Add rule</a></li>
+        <li><span class="step">7</span><b>Turn on</b><p>Open System Settings if asked, then Turn on. Strip reads Managing windows · Isolated.</p><a class="scr" href="manager-states.dark.html">11 States</a></li>
+      </ol>
+      <div class="pass"><b><span class="ic ic-check sm"></span>Pass when</b><ul><li>No TOML file was opened.</li><li>The tiling.toml diff shows only the keys changed; comments and hooks are intact.</li><li>⌥ 3 and ⌥ ⇧ 3 work; ⌥ . stops at 7.</li></ul></div>
+    </section>
+
+    <section class="col" aria-label="Display loss walkthrough">
+      <p class="eyebrow">Walk 2</p>
+      <h2>HISENSE unplugged and back</h2>
+      <p class="lede2">Managing, Isolated. Code focused on HISENSE, Mail active on Built-in, SketchyBar running.</p>
+      <ol class="steps">
+        <li><span class="step">1</span><b>Before</b><p>Rows: Code Focused · HISENSE, Mail Active · Built-in. Bars: HISENSE 1–5 with 1 lit, Built-in 6–7.</p><a class="scr" href="workspaces-live.dark.html">02 Managing</a></li>
+        <li><span class="step">2</span><b>Unplug HISENSE</b><p>Rows 1–5 show Waiting. Built-in still shows Mail, now focused. One bar lists 1–7 with 6 lit. No window moves on Built-in.</p><a class="scr" href="displays.dark.html">05 Displays</a></li>
+        <li><span class="step">3</span><b>Press ⌥ 1</b><p>Code tiles on Built-in with its layout. Bar lights 1. Strip stays Managing.</p><a class="scr" href="displays.dark.html">05 Displays</a></li>
+        <li><span class="step">4</span><b>Plug HISENSE back in</b><p>Code returns to HISENSE with its layout and focus; Built-in shows Mail. Both bars rebuild from one snapshot.</p><a class="scr" href="displays.dark.html">05 Displays</a></li>
+        <li><span class="step">5</span><b>If something sticks</b><p>Strip shows Recovery pending with Bring all windows back as the one action.</p><a class="scr" href="manager-states.dark.html">11 States</a></li>
+      </ol>
+      <div class="pass"><b><span class="ic ic-check sm"></span>Pass when</b><ul><li>No window is lost, left on a missing display or waiting for recovery.</li><li>Nimble and SketchyBar agree after every step, including after a bar restart.</li><li>No recovery is pending at the end.</li></ul></div>
+    </section>
+
+    <section class="col" aria-label="Excluded app walkthrough">
+      <p class="eyebrow">Walk 3</p>
+      <h2>An excluded app in a Bench</h2>
+      <p class="lede2">Bench Deep work has a Grab-it slot with a saved frame on Code. Grab-it is open and parked on Chat.</p>
+      <ol class="steps">
+        <li><span class="step">1</span><b>Exclude Grab-it</b><p>Rule row shows Releasing, then Excluded once the window is back in view.</p><a class="scr" href="app-rules.dark.html">08 App rules</a></li>
+        <li><span class="step">2</span><b>Launch Deep work</b><p>Grab-it opens. Its result reads “Opened · Excluded · not positioned”. Others land on Code and Web.</p><a class="scr" href="bench-exclusion.dark.html">13 Benches</a></li>
+        <li><span class="step">3</span><b>Arrange</b><p>The Grab-it slot is dashed with a warning; it can’t be dragged.</p><a class="scr" href="bench-exclusion.dark.html">13 Benches</a></li>
+        <li><span class="step">4</span><b>Capture</b><p>Grab-it is listed but can’t be ticked; no frame saved.</p><a class="scr" href="bench-exclusion.dark.html">13 Benches</a></li>
+        <li><span class="step">5</span><b>Click Grab-it, then ⌥ ⇧ 3</b><p>Workspace stays Code; bar shows “Grab-it”. The send is refused with a message.</p><a class="scr" href="window-behaviours.dark.html">12 Behaviours</a></li>
+        <li><span class="step">6</span><b>Remove the rule</b><p>Reapply places Grab-it from its saved slot again.</p><a class="scr" href="app-rules.dark.html">08 App rules</a></li>
+      </ol>
+      <div class="pass"><b><span class="ic ic-check sm"></span>Pass when</b><ul><li>Grab-it’s frame never changed while excluded.</li><li>The Bench file still holds its slot and saved placement.</li><li>Activity explains every skipped placement.</li></ul></div>
+    </section>
+  </div>
+</div>
+</div>
+</body>
+</html>

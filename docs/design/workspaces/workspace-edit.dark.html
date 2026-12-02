@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Create, name, colour and reorder (dark)</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.surf{background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:var(--lift);position:relative}
+.cap{font:500 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin-bottom:8px;display:block}
+.swatch{width:30px;height:30px;border-radius:8px;border:0;box-shadow:inset 0 1px 0 rgb(255 255 255 / 20%),inset 0 -2px 0 rgb(0 0 0 / 15%);display:grid;place-items:center;color:var(--on-plate)}
+.swatch[aria-checked="true"]{outline:2px solid var(--accent);outline-offset:2px}
+.swatch.none{background:var(--bg);box-shadow:inset 0 0 0 1.5px var(--line-2);color:var(--ink-3)}
+.sr{font:500 12px/1.4 var(--mono);padding:8px 10px;border-radius:8px;background:var(--float, #121419);color:#f1f2f5;display:flex;gap:8px;align-items:center}
+</style>
+<style>
+body{margin:0;background:#050607}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#101113;border-bottom:1px solid #26282d}
+.export-nav a{color:#8297ff}
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.dark.html">Design index</a><a href="workspace-edit.html">View light</a></nav>
+<div class="nb" data-theme="dark" style="width: 1640px; min-height: 1000px">
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">03 · Workspaces page · editing</p>
+      <h1>Create, name, colour and reorder</h1>
+      <p class="lede">Edits save as you make them, the way Benches do. Names stay readable and unique; order is changed by dragging or from the keyboard.</p>
+    </div>
+    <div class="issues"><span class="issue">#106</span></div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 28px; align-items: start">
+    <div style="display: grid; gap: 14px">
+      <div>
+        <span class="cap">Dragging Web below Chat</span>
+        <div class="surf" style="padding: 12px">
+          <ul class="wkl" aria-label="Workspace order">
+            <li><div class="wkr"><span class="ic ic-grip grip"></span><span class="plate c1">1</span><span class="wkr-txt"><b>Code</b><small>HISENSE</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">1</kbd></span></div></li>
+            <li><div class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">2</span><span class="wkr-txt"><b>Chat</b><small>HISENSE</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">3</kbd></span></div></li>
+            <li><div class="wkr drag" aria-grabbed="true"><span class="ic ic-grip grip" style="opacity: 1; color: var(--accent)"></span><span class="plate c2">3</span><span class="wkr-txt"><b>Web</b><small>HISENSE</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">2</kbd></span></div></li>
+            <li><div class="wkr"><span class="ic ic-grip grip"></span><span class="plate c6">4</span><span class="wkr-txt"><b>Design</b><small>HISENSE</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">4</kbd></span></div></li>
+            <li><div class="wkr"><span class="ic ic-grip grip"></span><span class="plate c4">5</span><span class="wkr-txt"><b>Docs</b><small>HISENSE</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">5</kbd></span></div></li>
+          </ul>
+          <span class="ann at" style="right: -10px; top: 92px">1</span>
+        </div>
+      </div>
+      <div>
+        <span class="cap">From the keyboard</span>
+        <div class="sr" role="status"><span class="ic ic-reorder sm"></span>⌥ ↓ · Web moved to position 3 of 7.</div>
+      </div>
+      <div class="notice" style="position: relative"><span class="ic ic-info"></span><span><b>Keys stay with the Workspace.</b><p><kbd class="kc xs">⌥</kbd> <kbd class="kc xs">2</kbd> still switches to Web, now third.</p><p style="margin-top: 8px"><button type="button" class="btn sm">Renumber keys to match order</button></p></span><span class="ann at" style="right: -10px; top: -8px">2</span></div>
+    </div>
+
+    <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: start">
+      <div>
+        <span class="cap">New Workspace</span>
+        <div class="dlg" role="dialog" aria-label="New Workspace" style="position: relative">
+          <div class="dlg-head"><div><p class="eyebrow">Workspaces</p><h2>New Workspace</h2></div><button type="button" class="icon-btn" aria-label="Close"><span class="ic ic-x"></span></button></div>
+          <div class="dlg-body">
+            <div class="field"><label for="nw-name">Name</label><input id="nw-name" type="text" class="focus" value="Research"></div>
+            <div class="field"><span class="label">Colour</span>
+              <div class="row" role="radiogroup" aria-label="Colour" style="gap: 8px">
+                <button type="button" class="swatch none" role="radio" aria-checked="false" aria-label="Auto, colour by position" title="Auto"><span style="font: 600 11px/1 var(--mono)">A</span></button>
+                <button type="button" class="swatch c1" role="radio" aria-checked="false" aria-label="Slate blue"></button>
+                <button type="button" class="swatch c2" role="radio" aria-checked="true" aria-label="Teal"><span class="ic ic-check sm"></span></button>
+                <button type="button" class="swatch c3" role="radio" aria-checked="false" aria-label="Olive"></button>
+                <button type="button" class="swatch c4" role="radio" aria-checked="false" aria-label="Amber"></button>
+                <button type="button" class="swatch c5" role="radio" aria-checked="false" aria-label="Brick"></button>
+                <button type="button" class="swatch c6" role="radio" aria-checked="false" aria-label="Violet"></button>
+              </div>
+            </div>
+            <div class="field"><label>Preferred display</label><button type="button" class="selectish"><span class="row" style="gap: 8px"><span class="ic ic-laptop sm"></span>Built-in display</span><span class="ic ic-down sm faint"></span></button></div>
+            <div class="field"><label>Place it</label><div class="seg sm" role="radiogroup" aria-label="Place it"><button type="button" role="radio" aria-checked="true">At the end</button><button type="button" role="radio" aria-checked="false">After Code</button></div></div>
+            <p class="msg"><span class="ic ic-info sm"></span>No keys yet. Add them in Keys, or use the next free digit.</p>
+            <div class="row"><button type="button" class="btn sm">Use <kbd class="kc xs">⌥</kbd> <kbd class="kc xs">8</kbd> and <kbd class="kc xs">⌥</kbd> <kbd class="kc xs">⇧</kbd> <kbd class="kc xs">8</kbd></button></div>
+          </div>
+          <div class="dlg-foot"><button type="button" class="btn ghost">Cancel</button><button type="button" class="btn signal">Create</button></div>
+          <span class="ann at" style="right: -10px; top: 70px">3</span>
+          <span class="ann at" style="right: -10px; top: 330px">4</span>
+        </div>
+      </div>
+
+      <div style="display: grid; gap: 22px">
+        <div>
+          <span class="cap">Renaming in place, with a clash</span>
+          <div class="surf" style="padding: 16px; display: grid; gap: 10px">
+            <div class="wi-head" style="grid-template-columns: auto minmax(0, 1fr)">
+              <span class="plate lg c2">3</span>
+              <div class="field"><label for="rn" class="visually-hidden">Name</label><input id="rn" type="text" class="bad" value="code" aria-invalid="true" aria-describedby="rn-err" style="font-size: 21px; height: 42px; font-weight: 600"></div>
+            </div>
+            <p id="rn-err" class="msg bad" role="alert"><span class="ic ic-warn sm"></span>Code already uses that name. Names ignore case.</p>
+            <p class="faint small">Enter saves · Escape keeps “Web”. A valid new name opens the rename check first (04).</p>
+            <span class="ann at" style="right: -10px; top: 10px">5</span>
+          </div>
+        </div>
+        <div>
+          <span class="cap">The Workspace menu</span>
+          <div class="surf" style="padding: 14px; min-height: 250px">
+            <div class="row" style="justify-content: flex-end"><button type="button" class="btn sm">Switch to</button><button type="button" class="icon-btn box" aria-label="More for Web" aria-expanded="true"><span class="ic ic-more"></span></button></div>
+            <div class="pop" role="menu" style="right: 14px; top: 52px">
+              <button type="button" role="menuitem"><span class="ic ic-pencil sm"></span>Rename</button>
+              <button type="button" role="menuitem" class="hi"><span class="ic ic-reorder sm"></span>Move up<small>⌥ ↑</small></button>
+              <button type="button" role="menuitem"><span class="ic ic-reorder sm"></span>Move down<small>⌥ ↓</small></button>
+              <hr>
+              <button type="button" role="menuitem" class="danger"><span class="ic ic-trash sm"></span>Remove…</button>
+            </div>
+            <span class="ann at" style="left: 14px; top: 60px">6</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>Drag to reorder</b><p>The lifted row tilts slightly, borrowing the mark’s stray tile; a dashed slot shows where it lands. Plates renumber as the row moves. Under reduced motion the tilt and slide are off.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">2</span><b>Order versus keys</b><p>Bindings name the Workspace, so reordering never silently retargets a key. One button renumbers digit keys to the new order and shows what changed.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">3</span><b>New Workspace</b><p>Name, colour, display and position in one small dialog. Create is disabled until the name is valid; the new row arrives with the Benches flash. Colour: A (Auto) writes nothing and cycles the plate colours by position, as today; a swatch writes that plate colour as #rrggbb and is drawn in the theme’s shade; a custom hex already in the file shows as an extra swatch with its value.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">4</span><b>Next free digit</b><p>Offered, never assumed. Digits past 9 are not offered.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">5</span><b>Name rules</b><p>Unique ignoring case, trimmed, not empty. Errors sit under the field and are announced; the old name stays until a valid one is confirmed.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">6</span><b>Menu</b><p>Keyboard reorder also works from the list with ⌥ ↑ and ⌥ ↓. Remove asks for a destination (04).</p><span class="st new">new</span></div>
+  </aside>
+</div>
+</div>
+</body>
+</html>

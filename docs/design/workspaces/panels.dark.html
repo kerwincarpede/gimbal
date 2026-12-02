@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Resize and fold the list (dark)</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.cap{font:500 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin-bottom:8px;display:block}
+.mini{height:236px;position:relative}
+.mini .split{height:100%}
+.mini .list-pane{padding:12px 10px;gap:6px;overflow:hidden}
+.mini .lp-head h1{font-size:19px}
+.mini .insp-pane{padding:16px 22px;overflow:hidden}
+.readout{position:absolute;z-index:4;font:500 11px/1 var(--mono);padding:5px 7px;border-radius:6px;background:var(--ink);color:var(--bg)}
+.ghostcol{display:grid;gap:10px}
+.ghostcol i{display:block;height:46px;border-radius:12px;background:var(--surface);border:1px solid var(--line)}
+</style>
+<style>
+body{margin:0;background:#050607}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#101113;border-bottom:1px solid #26282d}
+.export-nav a{color:#8297ff}
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.dark.html">Design index</a><a href="panels.html">View light</a></nav>
+<div class="nb" data-theme="dark" style="width: 1640px; min-height: 1000px">
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">16 · Workspaces page · panel row</p>
+      <h1>Make the list wider, narrower or fold it away</h1>
+      <p class="lede">The Workspaces list uses the same panel row as Leader Cuts: a pill on the divider to drag, a chevron to fold the list to a thin rail, and both remembered on this Mac.</p>
+    </div>
+    <div class="issues"><span class="issue">#106</span><span class="issue">#107</span></div>
+  </div>
+
+  <div style="display: grid; gap: 22px">
+    <div>
+      <span class="cap">Default · 300 px</span>
+      <div class="win mini">
+        <div class="split resizable" style="--lw: 300px">
+          <aside class="list-pane" aria-label="Workspaces">
+            <div class="lp-head"><h1>Workspaces</h1><div class="row" style="gap: 4px"><button type="button" class="btn signal sm"><span class="ic ic-plus sm"></span>New</button><button type="button" class="icon-btn lc-fold" aria-expanded="true" aria-label="Hide workspaces" title="Hide workspaces" style="position: relative"><span class="ic ic-chevback"></span><span class="ann at" style="right: -14px; top: -12px">1</span></button></div></div>
+            <ul class="wkl">
+              <li><button type="button" class="wkr sel"><span class="ic ic-grip grip"></span><span class="plate c1">1</span><span class="wkr-txt"><b>Code</b><small class="state focused"><span class="mark-focused"></span>Focused · HISENSE</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">1</kbd></span></button></li>
+              <li><button type="button" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c2">2</span><span class="wkr-txt"><b>Web</b><small>HISENSE</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">2</kbd></span></button></li>
+              <li><button type="button" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">3</span><span class="wkr-txt"><b>Chat</b><small>HISENSE</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">3</kbd></span></button></li>
+            </ul>
+          </aside>
+          <div role="separator" aria-label="Resize workspaces" aria-orientation="vertical" tabindex="0" class="lc-resizer" title="Drag to resize · double-click to reset" style="position: relative"><span class="ann at" style="left: -5px; top: 30px">2</span></div>
+          <section class="insp-pane"><div class="wi-head"><span class="plate lg c1">1</span><div><div class="wi-name">Code</div><p class="wi-meta">Workspace 1 of 7</p></div></div><div class="ghostcol" style="margin-top: 14px"><i></i><i></i></div></section>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <span class="cap">Dragging wider · 420 px</span>
+      <div class="win mini">
+        <div class="split resizable" style="--lw: 420px">
+          <aside class="list-pane" aria-label="Workspaces">
+            <div class="lp-head"><h1>Workspaces</h1><div class="row" style="gap: 4px"><button type="button" class="btn signal sm"><span class="ic ic-plus sm"></span>New</button><button type="button" class="icon-btn lc-fold" aria-label="Hide workspaces"><span class="ic ic-chevback"></span></button></div></div>
+            <ul class="wkl">
+              <li><button type="button" class="wkr sel"><span class="ic ic-grip grip"></span><span class="plate c1">1</span><span class="wkr-txt"><b>Code</b><small class="state focused"><span class="mark-focused"></span>Focused · HISENSE · Tiles</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">1</kbd></span></button></li>
+              <li><button type="button" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c2">2</span><span class="wkr-txt"><b>Web</b><small>HISENSE · Tiles</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">2</kbd></span></button></li>
+              <li><button type="button" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">3</span><span class="wkr-txt"><b>Chat</b><small>HISENSE · Tiles</small></span><span class="wkr-end"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">3</kbd></span></button></li>
+            </ul>
+          </aside>
+          <div role="separator" aria-label="Resize workspaces" aria-orientation="vertical" aria-valuenow="420" tabindex="0" class="lc-resizer active" style="position: relative"><span class="readout" style="left: 16px; top: 108px">420 px</span><span class="ann at" style="left: -5px; top: 30px">3</span></div>
+          <section class="insp-pane"><div class="wi-head"><span class="plate lg c1">1</span><div><div class="wi-name">Code</div><p class="wi-meta">Workspace 1 of 7</p></div></div><div class="ghostcol" style="margin-top: 14px"><i></i><i></i></div></section>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <span class="cap">Folded to a rail</span>
+      <div class="win mini">
+        <div class="split folded">
+          <button type="button" class="lc-rail" aria-expanded="false" aria-label="Show workspaces" title="Show workspaces" style="position: relative"><span class="ic ic-chev"></span><span class="v">Workspaces</span><span class="ann at" style="left: 22px; top: 8px">4</span></button>
+          <section class="insp-pane"><div class="wi-head"><span class="plate lg c1">1</span><div><div class="wi-name">Code</div><p class="wi-meta"><span class="state focused"><span class="mark-focused"></span>Focused</span> · Workspace 1 of 7</p></div></div><div class="ghostcol" style="margin-top: 14px"><i></i><i></i></div></section>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>Hide workspaces</b><p>A chevron in the list header, as in the Leader Cuts Details column. PanelRow folds only its second panel today; this adds a first-panel fold, as a new <code>workspaces</code> panel entry with its own keys (<code>nimble.workspaces.listWidth</code>, <code>nimble.workspaces.listFolded</code>). Focus moves to the rail when it folds and back to the chevron when it opens.</p><span class="st changed">changed PanelRow</span></div>
+    <div class="note"><span class="ann">2</span><b>Resizer pill</b><p>The pill on the divider line. Drag, or focus it and use ← →, ⇧ for bigger steps, Home and End for the limits. Double-click resets to 300 px, the Leader Cuts list default.</p><span class="st existing">PanelRow</span></div>
+    <div class="note"><span class="ann">3</span><b>While dragging</b><p>The pill grows and turns accent. A wider list shows each row’s layout after its display. The inspector keeps at least its minimum width.</p><span class="st new">new row content</span></div>
+    <div class="note"><span class="ann">4</span><b>Rail</b><p>Thin chrome strip with “Workspaces” written down it, on the left; click or Enter opens the list again. The inspector uses the full width.</p><span class="st changed">changed PanelRow</span></div>
+    <div class="note"><b>Remembered</b><p>Width and fold are saved in this Mac’s local app data, not in tiling.toml, like the Leader Cuts panels. In a compact window the row turns into two steps instead (14).</p><span class="st existing">existing</span></div>
+  </aside>
+</div>
+</div>
+</body>
+</html>

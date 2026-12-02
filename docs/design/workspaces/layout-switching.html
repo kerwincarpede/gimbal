@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Layout and switching</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.surf{background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:var(--pop);position:relative;overflow:hidden}
+.pic{height:74px;border-radius:7px;background:var(--screen);padding:6px;display:flex;gap:4px;position:relative}
+.pic .w{background:var(--bg);border-radius:3px;box-shadow:0 1px 2px var(--key-shade)}
+.pic.acc .w{position:absolute;top:6px;bottom:6px;width:58%}
+.pic.park .w.off{position:absolute;right:-18px;bottom:-14px;width:40%;height:46%;opacity:.7;outline:1.5px dashed var(--ink-3)}
+.crumb{font-size:12.5px;color:var(--ink-3);display:flex;gap:6px;align-items:center}
+.eff{display:grid;grid-template-columns:120px minmax(0,1fr);gap:8px 14px;font-size:13px;align-items:center;padding:12px;border-radius:10px;background:var(--bg);border:1px solid var(--line)}
+.eff>span:nth-child(odd){color:var(--ink-2);font-weight:550;font-size:12.5px}
+</style>
+<style>
+body{margin:0;background:#e9ebee}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#ffffff;border-bottom:1px solid #e3e5e9}
+.export-nav a{color:#4b62e3}
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.html">Design index</a><a href="layout-switching.dark.html">View dark</a></nav>
+<div class="nb" data-theme="light" style="width: 1640px; min-height: 1000px">
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">06 · Workspaces page · Layout and switching</p>
+      <h1>Two layouts, one window behaviour, two ways to switch</h1>
+      <p class="lede">Tiles and Accordion are layouts. Floating is something a window does inside its Workspace. Focus only and Isolated decide what happens to other Workspaces’ windows, and the panel always shows which one is really in effect.</p>
+    </div>
+    <div class="issues"><span class="issue">#107</span><span class="issue">#104</span></div>
+  </div>
+
+  <div class="surf">
+    <div class="mgr warn" style="position: relative">
+      <div class="mgr-state"><span class="live warn"></span><b>Managing windows</b><span class="mode"><s>Isolated</s><span class="ic ic-arrow sm"></span>Focus only</span><span class="why">Other displays touch both bottom corners of HISENSE</span></div>
+      <div class="mgr-acts"><button type="button" class="btn sm">Details</button><button type="button" class="btn sm"><span class="ic ic-pause sm"></span>Pause</button></div>
+      <span class="ann at" style="left: 6px; top: -10px">5</span>
+    </div>
+    <div style="padding: 22px 28px 26px; display: grid; gap: 16px; max-width: 900px; margin: 0 auto">
+      <div><p class="crumb">Workspaces <span class="ic ic-right sm"></span> Setup</p><h2 style="font-size: 24px; font-weight: 600; letter-spacing: -0.025em; font-stretch: 86%">Layout and switching</h2></div>
+
+      <section class="wi-sec" aria-label="Layout">
+        <div class="wi-sec-head"><h3>Layout</h3><span class="sub">The default for every Workspace</span></div>
+        <div class="choices cols2" role="radiogroup" aria-label="Layout">
+          <button type="button" class="choice" role="radio" aria-checked="true"><span class="radio"></span><b><span class="ic ic-tiles sm"></span>Tiles</b><p>Windows share the display side by side, splitting again as more open.</p><div class="pic"><div class="w" style="flex: 1"></div><div style="flex: 1; display: grid; gap: 4px"><div class="w"></div><div class="w"></div></div></div></button>
+          <button type="button" class="choice" role="radio" aria-checked="false"><span class="radio"></span><b><span class="ic ic-accordion sm"></span>Accordion</b><p>Windows overlap, each offset so its edge stays in reach.</p><div class="pic acc"><div class="w" style="left: 6px"></div><div class="w" style="left: 20px"></div><div class="w" style="left: 34px"></div></div></button>
+        </div>
+        <p class="faint small"><kbd class="kc xs">⌥</kbd> <kbd class="kc xs">T</kbd> switches the focused group between the two until management restarts. It doesn’t change this setting.</p>
+        <span class="ann at" style="right: -10px; top: 12px">1</span>
+      </section>
+
+      <section class="wi-sec" aria-label="Floating windows">
+        <div class="wi-sec-head"><h3><span class="ic ic-float sm"></span> Floating windows</h3><button type="button" class="link-btn">App rules</button></div>
+        <p class="sub">A floating window stays in its Workspace, above the tiles, where you put it. It hides and returns with its Workspace like any other window.</p>
+        <div class="row" style="gap: 18px"><span class="small"><kbd class="kc xs">⌥</kbd> <kbd class="kc xs">X</kbd> floats or tiles the focused window</span><span class="small faint">·</span><span class="small">3 apps always float</span><span class="small faint">·</span><span class="small">OpenWhispr follows focus instead</span></div>
+        <span class="ann at" style="right: -10px; top: 12px">2</span>
+      </section>
+
+      <section class="wi-sec" aria-label="Switching">
+        <div class="wi-sec-head"><h3>Switching</h3><span class="sub">What happens to other Workspaces on the same display</span></div>
+        <div class="choices cols2" role="radiogroup" aria-label="Switching">
+          <button type="button" class="choice" role="radio" aria-checked="false"><span class="radio"></span><b>Focus only</b><p>Its windows come to the front. Other Workspaces’ windows stay visible behind them.</p><div class="pic"><div class="w" style="flex: 1; opacity: .55"></div><div class="w" style="flex: 1.4; margin-left: -60px; z-index: 1"></div></div></button>
+          <button type="button" class="choice" role="radio" aria-checked="true"><span class="radio"></span><b>Isolated</b><p>Other Workspaces’ windows are parked at a bottom corner and come back when you switch to them.</p><div class="pic park" style="overflow: hidden"><div class="w" style="flex: 1"></div><div class="w" style="flex: 1"></div><div class="w off"></div></div></button>
+        </div>
+        <div class="eff" role="status">
+          <span>You chose</span><span>Isolated</span>
+          <span>In effect</span><span class="row" style="gap: 8px"><span class="tag warn"><span class="ic ic-warn sm"></span>Focus only</span><span class="small">Other displays touch both bottom corners of HISENSE, so there is nowhere safe to park.</span></span>
+          <span>Changes back</span><span class="small faint">On its own when a free corner appears. Nothing to do.</span>
+        </div>
+        <span class="ann at" style="right: -10px; top: 12px">3</span>
+        <span class="ann at" style="right: -10px; bottom: 60px">4</span>
+      </section>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>Layout choices</b><p>Only Tiles and Accordion; zones come later. Accordion reveals its offset (30 pt) as a field. The live ⌥ T toggle is described, never saved.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">2</span><b>Floating is not a layout</b><p>No third card. Floating windows belong to their Workspace and hide with it; only the overlay app follows you. Links to App rules for apps that always float.</p><span class="st changed">changed behaviour #104</span></div>
+    <div class="note"><span class="ann">3</span><b>Plain switching names</b><p>Focus only and Isolated, each with a picture. Isolated says what it does to windows in the first sentence, because parking is the surprise.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">4</span><b>Requested vs in effect</b><p>When Nimble falls back, the panel shows both, the reason in words and whether anything is needed. Recovery pending appears here too (11).</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">5</span><b>Strip echoes it</b><p>Struck-through request, arrow, effective mode. The warn tint is backed by the icon and words.</p><span class="st new">new</span></div>
+  </aside>
+</div>
+</div>
+</body>
+</html>

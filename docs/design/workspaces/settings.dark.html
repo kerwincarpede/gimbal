@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Settings changes (dark)</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.cap{font:500 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin-bottom:8px;display:block}
+.set-grid{display:grid;grid-template-columns:190px minmax(0,1fr);border-top:1px solid var(--line);min-height:520px}
+.set-nav{border-right:1px solid var(--line);padding:12px 10px;display:grid;align-content:start;gap:2px}
+.set-nav button{display:flex;align-items:center;gap:9px;height:32px;padding:0 10px;border:0;border-radius:7px;background:transparent;font-size:13px;color:var(--ink-2);text-align:left}
+.set-nav button[aria-current="page"]{background:var(--fill-hover);color:var(--ink);font-weight:600}
+.set-body{padding:16px 20px 22px;display:grid;gap:14px;align-content:start}
+.set-body h3{font-size:18px;font-weight:600;letter-spacing:-.015em}
+.set-group{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:0 16px}
+.tray{position:relative;width:300px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--pop);padding:4px;display:grid}
+.tray button{display:flex;align-items:center;gap:10px;height:28px;padding:0 10px;border:0;border-radius:6px;background:transparent;font-size:13px;text-align:left}
+.tray button small{margin-left:auto;color:var(--ink-3);font-size:11.5px}
+.tray .hd{font-size:11.5px;color:var(--ink-3);padding:6px 10px 2px;font-weight:600}
+.tray hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
+.files{display:grid;gap:8px}
+.file{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center}
+.file code{font-size:12.5px}
+.file small{grid-column:1;color:var(--ink-3);font-size:12px}
+</style>
+<style>
+body{margin:0;background:#050607}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#101113;border-bottom:1px solid #26282d}
+.export-nav a{color:#8297ff}
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.dark.html">Design index</a><a href="settings.html">View light</a></nav>
+<div class="nb" data-theme="dark" style="width: 1640px; min-height: 900px">
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">10 · Settings and menu bar</p>
+      <h1>Small changes where Settings already speaks</h1>
+      <p class="lede">Workspace setup moves to its own page. Settings keeps login, permissions and files, with wording that names Workspaces and Benches and says why management stayed off at login.</p>
+    </div>
+    <div class="issues"><span class="issue">#107</span><span class="issue">#102</span><span class="issue">#110</span></div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; align-items: start">
+    <div class="dlg" role="dialog" aria-label="Settings" style="position: relative">
+      <div class="dlg-head"><h2>Settings</h2><button type="button" class="icon-btn" aria-label="Close"><span class="ic ic-x"></span></button></div>
+      <div class="set-grid">
+        <nav class="set-nav" aria-label="Settings sections">
+          <button type="button" aria-current="page"><span class="ic ic-gear sm"></span>General</button>
+          <button type="button">Appearance</button>
+          <button type="button">Leader menu</button>
+          <button type="button"><span class="ic ic-lock sm"></span>Permissions</button>
+          <button type="button">Configuration</button>
+          <button type="button">Updates</button>
+          <button type="button">About</button>
+        </nav>
+        <div class="set-body">
+          <div><h3>General</h3><p class="sub">How Nimble runs on this computer.</p></div>
+          <section class="set-group" style="position: relative">
+            <div class="set-row"><div><b>Start at login</b><p>Nimble starts quietly in the menu bar when you log in.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Start at login"></button></div>
+            <div class="set-row"><div><b>Resume window management at login</b><p>Off unless you turn it on. Saved on this Mac only, not in your dotfiles. Nimble first brings back any parked windows, then starts only with Accessibility access and no other window manager running.</p>
+              <div class="notice warn" style="margin-top: 10px"><span class="ic ic-warn"></span><span><b>At the last login, management stayed off</b><p>AeroSpace was running. Quit it, then turn management on from Workspaces.</p></span></div>
+            </div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Resume window management at login"></button></div>
+            <div class="set-row"><div><b>Closing the window</b><p>Nimble keeps running in the menu bar so your keys and Workspaces keep working.</p></div></div>
+            <span class="ann at" style="left: -10px; top: 70px">1</span>
+          </section>
+          <section class="set-group" style="position: relative">
+            <div class="set-row"><div><b>Accessibility</b><p>Lets Nimble move, resize and park windows for Workspaces and Benches.</p></div><span class="pill ok"><span class="ic ic-check sm"></span>Allowed</span></div>
+            <span class="ann at" style="left: -10px; top: 14px">2</span>
+          </section>
+          <section class="set-group" style="position: relative; padding-bottom: 12px">
+            <div class="set-row"><div><b>Configuration files</b><p>In your Nimble folder. Linked files stay linked when Nimble saves.</p></div></div>
+            <div class="files">
+              <div class="file"><code>tiling.toml</code><span class="tag line small">linked</span><small>Workspaces, displays, keys, layout and app rules</small></div>
+              <div class="file"><code>workspaces.toml</code><button type="button" class="btn sm">Rename to benches.toml</button><small>Benches. Older name, still read as before. Renaming is reversible.</small></div>
+            </div>
+            <span class="ann at" style="left: -10px; top: 14px">3</span>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <span class="cap">Menu bar menu</span>
+      <div class="tray" role="menu" aria-label="Nimble menu bar">
+        <p class="hd">Managing windows · Focus only</p>
+        <button type="button" role="menuitem"><span class="mark-focused"></span>1 Code<small>⌥ 1</small></button>
+        <button type="button" role="menuitem"><span class="mark-idle"></span>2 Web<small>⌥ 2</small></button>
+        <button type="button" role="menuitem"><span class="mark-active"></span>6 Mail<small>⌥ 6</small></button>
+        <button type="button" role="menuitem" style="color: var(--ink-3)"><span class="ic ic-right sm"></span>All Workspaces</button>
+        <hr>
+        <button type="button" role="menuitem"><span class="ic ic-pause sm"></span>Pause window management</button>
+        <button type="button" role="menuitem"><span class="ic ic-back sm"></span>Bring all windows back</button>
+        <hr>
+        <button type="button" role="menuitem">Open Nimble</button>
+        <button type="button" role="menuitem">Quit Nimble<small>⌘ Q</small></button>
+        <span class="ann at" style="left: -10px; top: 8px">4</span>
+      </div>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>Login opt-in</b><p>Existing switches. New: the reason management stayed off at the last login (loginManagementReason) in plain words, with where to fix it.</p><span class="st changed">changed</span></div>
+    <div class="note"><span class="ann">2</span><b>Permission wording</b><p>Names Workspaces and Benches. When missing, the existing Needed pill and Open System Settings button stay.</p><span class="st changed">changed copy</span></div>
+    <div class="note"><span class="ann">3</span><b>File names</b><p>New installs write benches.toml. An existing workspaces.toml keeps working; renaming is offered, explicit and reversible. Never both spellings at once.</p><span class="st changed">#102</span></div>
+    <div class="note"><span class="ann">4</span><b>Menu bar</b><p>Bring all windows back exists today. New: state line, the focused and active Workspaces, and Pause or Turn on. Works with the window closed.</p><span class="st changed">changed</span></div>
+  </aside>
+</div>
+</div>
+</body>
+</html>

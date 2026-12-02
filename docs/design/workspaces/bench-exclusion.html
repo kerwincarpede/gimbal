@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Benches and excluded apps</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.cap{font:500 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin-bottom:8px;display:block}
+.slots{list-style:none;margin:0;padding:0;display:grid}
+.slot{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
+.slot:first-child{border-top:0}
+.slot .tile{width:26px;height:26px;font-size:10.5px}
+.slot small{display:block;color:var(--ink-3);font-size:12px}
+.excl{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 7px;border-radius:5px;font-size:12px;font-weight:550;color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink-3);background:repeating-linear-gradient(-45deg,transparent 0 4px,var(--fill) 4px 8px)}
+.cw{display:grid;grid-template-columns:18px 26px minmax(0,1fr) auto;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--line);font-size:13px}
+.cw:first-child{border-top:0}
+.cw .tile{width:26px;height:26px;font-size:10.5px}
+.cb{width:16px;height:16px;border-radius:4px;box-shadow:inset 0 0 0 1.5px var(--line-2);display:grid;place-items:center;background:var(--bg)}
+.cb.on{background:var(--accent);box-shadow:none;color:var(--on-accent)}
+.cb.off{opacity:.45}
+.arr{position:relative;height:200px;border-radius:8px;background:var(--screen);border:6px solid var(--disp-bezel)}
+.arr .w{position:absolute;border-radius:5px;background:var(--bg);box-shadow:0 1px 3px var(--key-shade);font:600 11px/1 var(--ui);color:var(--ink-2);padding:8px}
+.arr .w.ex{background:transparent;border:2px dashed var(--ink-3);box-shadow:none;color:var(--ink)}
+.rail{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.tick{height:6px;border-radius:2px;background:var(--ink)}
+.tick.skip{background:var(--line-2)}
+.rl{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.rl li{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:28px;font-size:13px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.dot.skip{background:transparent;box-shadow:inset 0 0 0 1.5px var(--ink-3)}
+.rs{font:500 11.5px/1 var(--mono);color:var(--ok)}
+.rs.skip{color:var(--ink-2)}
+</style>
+<style>
+body{margin:0;background:#e9ebee}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#ffffff;border-bottom:1px solid #e3e5e9}
+.export-nav a{color:#4b62e3}
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.html">Design index</a><a href="bench-exclusion.dark.html">View dark</a></nav>
+<div class="nb" data-theme="light" style="width: 1640px; min-height: 1100px">
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">13 · Benches · an excluded app</p>
+      <h1>Benches may open an excluded app, never place it</h1>
+      <p class="lede">Exclude wins over a Bench’s saved frame or Workspace target. The slot and its saved placement stay, so removing the rule later brings placement back, but Launch, Arrange, Capture and the run result all say plainly that it isn’t positioned.</p>
+    </div>
+    <div class="issues"><span class="issue">#105</span><span class="issue">#108</span></div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: start">
+    <div>
+      <span class="cap">Bench inspector · Windows</span>
+      <section class="wi-sec" style="background: var(--bg)">
+        <div class="wi-sec-head"><h3>Deep work · windows</h3><span class="sub">Landing workspace: <b>Code</b></span></div>
+        <ul class="slots">
+          <li class="slot"><span class="tile t1">Ri</span><span>Rider<small>Code · floats, keeps its size</small></span><span class="tag line small">Workspace</span></li>
+          <li class="slot"><span class="tile t2">Gh</span><span>Ghostty<small>Code · position 1</small></span><span class="tag line small">Workspace</span></li>
+          <li class="slot" style="position: relative"><span class="tile t4">Gr</span><span>Grab-it<small>Saved: Code · left half. Kept for if you remove the rule.</small></span><span class="excl"><span class="ic ic-exclude sm"></span>Excluded · not positioned</span><span class="ann at" style="right: -12px; top: -6px">1</span></li>
+          <li class="slot"><span class="tile t3">Sa</span><span>Safari<small>Web · position 2</small></span><span class="tag line small">Workspace</span></li>
+        </ul>
+      </section>
+    </div>
+
+    <div>
+      <span class="cap">Capture windows</span>
+      <div class="dlg" style="position: relative">
+        <div class="dlg-head"><div><p class="eyebrow">Deep work</p><h2>Capture windows</h2></div></div>
+        <div class="dlg-body">
+          <p class="sub">Only ticked windows are saved. Capture reads Workspaces without moving any window.</p>
+          <div>
+            <div class="cw"><span class="cb on"><span class="ic ic-check sm"></span></span><span class="tile t1">Ri</span><span>Rider · “nimble”</span><span class="small" style="color: var(--ok)">Code · floating</span></div>
+            <div class="cw"><span class="cb on"><span class="ic ic-check sm"></span></span><span class="tile t2">Gh</span><span>Ghostty · “~/dev”</span><span class="small" style="color: var(--ok)">Code · position 1</span></div>
+            <div class="cw"><span class="cb off" aria-disabled="true"></span><span class="tile t4">Gr</span><span>Grab-it · “Capture”</span><span class="excl"><span class="ic ic-exclude sm"></span>Excluded · frame not saved</span></div>
+          </div>
+        </div>
+        <div class="dlg-foot"><button type="button" class="btn ghost">Cancel</button><button type="button" class="btn signal">Save 2 windows</button></div>
+        <span class="ann at" style="right: -10px; top: 150px">2</span>
+      </div>
+    </div>
+
+    <div>
+      <span class="cap">Arrange windows</span>
+      <div class="dlg" style="padding: 14px; display: grid; gap: 10px; position: relative">
+        <div class="arr">
+          <div class="w" style="left: 8px; top: 8px; width: 48%; height: 172px">Ghostty</div>
+          <div class="w ex" style="left: 52%; top: 8px; width: 46%; height: 82px"><span class="row" style="gap: 6px"><span class="ic ic-exclude sm"></span>Grab-it</span></div>
+          <div class="w" style="left: 52%; top: 98px; width: 46%; height: 82px">Rider</div>
+        </div>
+        <div class="notice warn"><span class="ic ic-warn"></span><span><b>Grab-it is excluded</b><p>Nimble opens it but won’t place it here. Its saved spot is kept. <button type="button" class="link-btn">Open App rules</button></p></span></div>
+        <span class="ann at" style="right: -10px; top: 210px">3</span>
+      </div>
+    </div>
+
+    <div>
+      <span class="cap">Launch result</span>
+      <div class="dlg" style="padding: 14px 16px; display: grid; gap: 12px; position: relative">
+        <div class="rail" aria-hidden="true"><span class="tick"></span><span class="tick"></span><span class="tick skip"></span><span class="tick"></span></div>
+        <ul class="rl">
+          <li><span class="dot"></span><span>Rider</span><span class="rs">On Code</span></li>
+          <li><span class="dot"></span><span>Ghostty</span><span class="rs">On Code</span></li>
+          <li><span class="dot skip"></span><span>Grab-it</span><span class="rs skip">Opened · Excluded · not positioned</span></li>
+          <li><span class="dot"></span><span>Safari</span><span class="rs">On Web</span></li>
+        </ul>
+        <div class="row" style="justify-content: space-between; padding-top: 6px; border-top: 1px dashed var(--line)"><b style="font-size: 13px">4 opened · 3 placed · landed on Code</b><button type="button" class="btn sm">Done</button></div>
+        <p class="faint small">Activity: “Grab-it opened. Not positioned because it’s excluded in App rules.” Rearrange and Reapply say the same.</p>
+        <span class="ann at" style="right: -10px; top: 70px">4</span>
+      </div>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>Slot kept, placement skipped</b><p>A hatched “Excluded · not positioned” tag replaces the Workspace tag. The saved frame and target stay in the file.</p><span class="st changed">changed</span></div>
+    <div class="note"><span class="ann">2</span><b>Capture</b><p>Excluded windows are listed for context but can’t be ticked, and no frame is recorded.</p><span class="st changed">changed</span></div>
+    <div class="note"><span class="ann">3</span><b>Arrange</b><p>The excluded slot is drawn dashed and isn’t draggable; a warning explains and links to the rule.</p><span class="st changed">changed</span></div>
+    <div class="note"><span class="ann">4</span><b>Launch, switch, reapply</b><p>The app launches; its tick is grey and its status says why. Landing is unaffected. Focus on it never switches Workspace. The Leader Rearrange overlay uses the same words.</p><span class="st changed">changed</span></div>
+  </aside>
+</div>
+</div>
+</body>
+</html>

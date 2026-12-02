@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>App rules</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.surf{background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:var(--pop);position:relative}
+.crumb{font-size:12.5px;color:var(--ink-3);display:flex;gap:6px;align-items:center}
+.rules{list-style:none;margin:0;padding:0;display:grid}
+.rule{display:grid;grid-template-columns:28px minmax(0,1fr) 230px 30px;gap:12px;align-items:center;padding:10px 4px;border-top:1px solid var(--line)}
+.rule:first-child{border-top:0}
+.rule .tile{width:28px;height:28px;font-size:11.5px}
+.rule b{font-size:13.5px;font-weight:600;display:block}
+.rule code{font-size:11.5px;color:var(--ink-3)}
+.rule .sub2{grid-column:2/-1}
+.rulebtn{display:flex;align-items:center;justify-content:space-between;gap:8px;height:30px;padding:0 10px;border:1px solid var(--line-2);border-radius:7px;background:var(--surface);font-size:12.5px;font-weight:550;width:100%}
+.overlay{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px;border-radius:10px;background:var(--bg);border:1px dashed var(--line-2)}
+.overlay .tile{width:28px;height:28px}
+.pop .opt{display:grid;grid-template-columns:18px minmax(0,1fr);gap:2px 10px;height:auto;padding:8px 10px;white-space:normal;align-items:start}
+.pop .opt span.t{font-weight:600;font-size:13px}
+.pop .opt small{grid-column:2;margin:0;padding:0;font-size:12px;color:var(--ink-2)}
+.pop .opt.on{background:var(--accent-soft)}
+</style>
+<style>
+body{margin:0;background:#e9ebee}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#ffffff;border-bottom:1px solid #e3e5e9}
+.export-nav a{color:#4b62e3}
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.html">Design index</a><a href="app-rules.dark.html">View dark</a></nav>
+<div class="nb" data-theme="light" style="width: 1640px; min-height: 1000px">
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">08 · Workspaces page · App rules</p>
+      <h1>Which apps tile, float or are left alone</h1>
+      <p class="lede">Apps without a rule use the Workspace’s layout. A rule can make an app float on its Workspace or exclude it from management altogether. The overlay app sits apart because it follows you.</p>
+    </div>
+    <div class="issues"><span class="issue">#108</span><span class="issue">#105</span><span class="issue">#104</span></div>
+  </div>
+
+  <div class="surf" style="padding: 22px 28px 26px; display: grid; gap: 16px">
+    <div class="row" style="justify-content: space-between; align-items: flex-end">
+      <div><p class="crumb">Workspaces <span class="ic ic-right sm"></span> Setup</p><h2 style="font-size: 24px; font-weight: 600; letter-spacing: -0.025em; font-stretch: 86%">App rules</h2><p class="sub">6 rules on this Mac. Apps without a rule use the Workspace layout.</p></div>
+      <button type="button" class="btn signal sm"><span class="ic ic-plus sm"></span>Add rule</button>
+    </div>
+
+    <div class="overlay" style="position: relative">
+      <span class="tile t6">OW</span>
+      <span><b style="font-size: 13.5px">OpenWhispr follows focus</b><span class="small faint" style="display: block">Shows over whichever Workspace you’re in, on any display, and never takes focus.</span></span>
+      <span class="row" style="gap: 6px"><button type="button" class="btn sm">Change app</button><button type="button" class="btn sm ghost">Turn off</button></span>
+      <span class="ann at" style="left: -10px; top: -8px">1</span>
+    </div>
+
+    <div class="row" style="gap: 10px; position: relative">
+      <div style="position: relative; flex: 1 1 260px"><span class="ic ic-search sm faint" style="position: absolute; left: 10px; top: 9px"></span><input type="search" aria-label="Filter rules" placeholder="Filter by app or ID" style="padding-left: 30px"></div>
+      <div class="seg sm" role="radiogroup" aria-label="Show"><button type="button" role="radio" aria-checked="true">All 6</button><button type="button" role="radio" aria-checked="false"><span class="ic ic-float sm"></span>Float 3</button><button type="button" role="radio" aria-checked="false"><span class="ic ic-exclude sm"></span>Exclude 3</button></div>
+    </div>
+
+    <section class="wi-sec" style="padding: 4px 14px 6px" aria-label="Rules">
+      <ul class="rules">
+        <li class="rule" style="position: relative"><span class="tile t1">Ri</span><span><b>Rider</b><code>com.jetbrains.rider</code></span><button type="button" class="rulebtn" aria-haspopup="menu" aria-expanded="true"><span class="row" style="gap: 6px"><span class="ic ic-float sm"></span>Float on its Workspace</span><span class="ic ic-down sm faint"></span></button><button type="button" class="icon-btn" aria-label="Remove Rider’s rule"><span class="ic ic-x sm"></span></button><span class="ann at" style="right: 246px; top: 12px">2</span></li>
+        <li class="rule"><span class="tile t2">SS</span><span><b>System Settings</b><code>com.apple.systempreferences</code></span><button type="button" class="rulebtn"><span class="row" style="gap: 6px"><span class="ic ic-float sm"></span>Float on its Workspace</span><span class="ic ic-down sm faint"></span></button><button type="button" class="icon-btn" aria-label="Remove rule"><span class="ic ic-x sm"></span></button></li>
+        <li class="rule"><span class="tile t3">Ca</span><span><b>Calculator</b><code>name: Calculator</code></span><button type="button" class="rulebtn"><span class="row" style="gap: 6px"><span class="ic ic-float sm"></span>Float on its Workspace</span><span class="ic ic-down sm faint"></span></button><button type="button" class="icon-btn" aria-label="Remove rule"><span class="ic ic-x sm"></span></button></li>
+        <li class="rule" style="position: relative"><span class="tile t4">Gr</span><span><b>Grab-it</b><code>com.grabit.app · com.grabit.helper</code></span><button type="button" class="rulebtn"><span class="row" style="gap: 6px"><span class="ic ic-exclude sm"></span>Exclude from management</span><span class="ic ic-down sm faint"></span></button><button type="button" class="icon-btn" aria-label="Remove rule"><span class="ic ic-x sm"></span></button><span class="ann at" style="left: -12px; top: 12px">3</span></li>
+        <li class="rule" style="position: relative"><span class="tile t5">Bb</span><span><b>BentoBox</b><code>com.bentobox.app</code></span><button type="button" class="rulebtn"><span class="row" style="gap: 6px"><span class="ic ic-exclude sm"></span>Exclude from management</span><span class="ic ic-down sm faint"></span></button><button type="button" class="icon-btn" aria-label="Remove rule"><span class="ic ic-x sm"></span></button>
+          <span class="sub2 row" style="gap: 8px" role="status"><span class="spin" style="width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--warn); border-right-color: transparent; display: inline-block"></span><span class="small" style="color: var(--warn); font-weight: 600">Releasing</span><span class="small faint">1 parked window is coming back into view first. Nimble still manages it until then.</span></span>
+          <span class="ann at" style="left: -12px; top: 12px">4</span></li>
+        <li class="rule" style="position: relative"><span class="tile t6">Zm</span><span><b>Zoom</b><code>us.zoom.xos</code></span><button type="button" class="rulebtn"><span class="row" style="gap: 6px"><span class="ic ic-exclude sm"></span>Exclude from management</span><span class="ic ic-down sm faint"></span></button><button type="button" class="icon-btn" aria-label="Remove rule"><span class="ic ic-x sm"></span></button>
+          <span class="sub2"><span class="notice bad" style="padding: 7px 10px"><span class="ic ic-warn"></span><span><b>Not released yet</b> · “Meeting” didn’t come back from Chat. <button type="button" class="link-btn">Try again</button> · <button type="button" class="link-btn">Bring all windows back</button></span></span></span>
+          <span class="ann at" style="left: -12px; top: 12px">5</span></li>
+      </ul>
+    </section>
+    <p class="faint small">Rules match this Mac’s bundle IDs. Rules for Windows or Linux apps in the same file are kept and shown when you use Nimble there.</p>
+
+    <div class="pop" role="menu" aria-label="Rule for Rider" style="right: 70px; top: 352px; width: 330px">
+      <button type="button" role="menuitemradio" aria-checked="false" class="opt"><span class="ic ic-tiles sm"></span><span class="t">Use Workspace layout</span><small>Tiles or Accordion, like any app. Same as no rule.</small></button>
+      <button type="button" role="menuitemradio" aria-checked="true" class="opt on"><span class="ic ic-float sm"></span><span class="t">Float on its Workspace</span><small>Stays where you put it, hides with its Workspace.</small></button>
+      <button type="button" role="menuitemradio" aria-checked="false" class="opt"><span class="ic ic-exclude sm"></span><span class="t">Exclude from management</span><small>Never moved, sized or hidden. Benches can still open it.</small></button>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>Overlay is separate</b><p>One app, dashed card, its own actions. It is not a third rule type: it follows focus across Workspaces and displays.</p><span class="st new">new UI · existing setting</span></div>
+    <div class="note"><span class="ann">2</span><b>Change in place</b><p>The rule button opens three radio options with a one-line consequence each. Use Workspace layout removes the rule rather than saving a default.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">3</span><b>Several IDs, one app</b><p>An app with a helper process lists both IDs on one row; one rule covers both.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">4</span><b>Pending release</b><p>Excluding an app with parked windows brings them back first. The row says Releasing until every window is in view; it never claims the app is free early.</p><span class="st new">new #105</span></div>
+    <div class="note"><span class="ann">5</span><b>Release blocked</b><p>Names the window and Workspace and offers the next safe step. The rule is saved; enforcement waits.</p><span class="st new">new #105</span></div>
+    <div class="note"><b>Filter</b><p>Text filter plus All, Float and Exclude with counts. An empty filter result says “No rules match” with Clear filter.</p><span class="st new">new</span></div>
+  </aside>
+</div>
+</div>
+</body>
+</html>
