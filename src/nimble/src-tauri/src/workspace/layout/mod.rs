@@ -504,7 +504,12 @@ pub(super) trait WindowAccess {
     fn send_to_desk(&self, _window: &Self::Handle, desk: &str) -> Result<(), String> {
         Err(unsupported_desk_note(Some(desk)).unwrap())
     }
-    fn place_fallback(&self, window: &Self::Handle, app: &AppId, rect: Rect) -> Result<(), String> {
+    fn place_bench_frame(
+        &self,
+        window: &Self::Handle,
+        app: &AppId,
+        rect: Rect,
+    ) -> Result<(), String> {
         self.place(window, app, rect)
     }
     fn select_desk(&self, desk: &str) -> Result<(), String> {
@@ -572,10 +577,14 @@ impl<D: WindowAccess> WindowAccess for BenchDesktop<D> {
             match self.desktop.send_to_desk(window, desk) {
                 Ok(()) => return Ok(None),
                 Err(reason) => {
-                    self.desktop.place_fallback(window, app, rect)?;
+                    self.desktop.place_bench_frame(window, app, rect)?;
                     return Ok(Some(format!("Workspace '{desk}' unchanged: {reason}")));
                 }
             }
+        }
+        if self.routing && self.desktop.routes_desks() {
+            self.desktop.place_bench_frame(window, app, rect)?;
+            return Ok(None);
         }
         self.desktop.place_slot(window, app, rect, desk)
     }

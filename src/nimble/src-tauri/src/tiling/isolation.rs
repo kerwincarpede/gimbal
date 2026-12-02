@@ -397,7 +397,8 @@ impl Isolation {
             };
             let screen = screen_for(screens, window.frame);
             let transfer = transfers.iter().find(|movement| movement.id == window.id);
-            if destination != display || (screen.id != display && transfer.is_none()) {
+            // An explicit send may cross displays without changing either selection.
+            if transfer.is_none() && (destination != display || screen.id != display) {
                 continue;
             }
             let visible = view.selected.get(destination) == Some(desk);
@@ -841,6 +842,48 @@ mod tests {
         assert_eq!(fake.frames[&1], windows[0].frame);
         assert_eq!(fake.frames[&2], windows[1].frame);
         assert!(!isolation.has_entries());
+    }
+
+    #[test]
+    fn parks_an_explicit_send_to_an_inactive_desk_on_another_display() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path.clone()));
+        let (mut fake, mut windows, screens) = window_setup();
+        windows[3].frame = rect(-180, 160, 90, 80);
+        fake.frames.insert(4, windows[3].frame);
+        fake.journal_path = Some(path.clone());
+        let topology = fake.topology.clone();
+        let mut view = view();
+        view.selected.insert("A".into(), "1".into());
+        view.displays.insert("7".into(), "B".into());
+        view.members.insert(1, "7".into());
+        view.members.insert(4, "7".into());
+        let destination = rect(-210, 70, 90, 80);
+        isolation
+            .switch(
+                &mut fake,
+                Switch {
+                    topology: topology.clone(),
+                    screens: &screens,
+                    view: &view,
+                    windows: &windows,
+                    display: "A",
+                    transfers: &[Move {
+                        id: 1,
+                        frame: destination,
+                    }],
+                },
+            )
+            .unwrap();
+
+        assert!(offscreen(fake.frames[&1], &topology));
+        assert_eq!(isolation.parked_ids(), [1].into());
+        assert_eq!(fake.written.len(), 1);
+        let journal = read(&path).unwrap();
+        assert!(journal.pending.is_empty());
+        assert_eq!(journal.entries[0].activation, destination);
+        assert_eq!(journal.entries[0].original, windows[0].frame);
     }
 
     #[test]

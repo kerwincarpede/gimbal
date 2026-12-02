@@ -1,5 +1,5 @@
 //! Display-free checks of the same bench adapters used by Switch and Reapply.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use super::*;
 use crate::runtime::action::{Action, PlatformTargets, Target};
@@ -10,6 +10,7 @@ struct FakeDesktop {
     sent: RefCell<Vec<(u32, String)>>,
     placed: RefCell<Vec<u32>>,
     failure: Option<String>,
+    recovery_pending: Cell<bool>,
 }
 
 impl WindowAccess for FakeDesktop {
@@ -39,6 +40,12 @@ impl WindowAccess for FakeDesktop {
         }
         self.sent.borrow_mut().push((*window, desk.into()));
         Ok(())
+    }
+    fn place_bench_frame(&self, window: &u32, app: &AppId, rect: Rect) -> Result<(), String> {
+        if self.recovery_pending.get() {
+            return Err("Restore the pending desk windows before placing a bench window.".into());
+        }
+        self.place(window, app, rect)
     }
     fn routes_desks(&self) -> bool {
         true
@@ -116,6 +123,20 @@ fn desktop<'a>(plan: &'a LayoutPlan<'_, BenchDesktop<FakeDesktop>>) -> &'a FakeD
         panic!("selected plan required")
     };
     &desktop.desktop
+}
+
+#[test]
+fn routed_bench_without_a_desk_target_obeys_the_saved_frame_guard() {
+    let mut slots = slots();
+    slots.truncate(1);
+    slots[0].desk = None;
+    let plan = plan(&slots, true, None);
+    desktop(&plan).recovery_pending.set(true);
+    let (_, results) = restore_existing_item(&plan, &editor(), Platform::Linux, || Ok(()));
+    assert!(
+        matches!(&results[0], PlacementResult::Skipped { message } if message.contains("pending desk windows"))
+    );
+    assert!(desktop(&plan).placed.borrow().is_empty());
 }
 
 #[test]

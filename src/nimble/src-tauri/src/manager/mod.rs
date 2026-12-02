@@ -521,10 +521,10 @@ impl Manager {
         Ok(())
     }
 
-    /// Serialises a fallback with tiling and observes membership before the
+    /// Serialises a saved-frame placement with tiling and observes membership before the
     /// move, so a saved monitor does not implicitly become a desk-send.
     #[cfg(any(target_os = "macos", test))]
-    fn bench_fallback(
+    fn bench_frame(
         &self,
         identify: impl FnOnce(&mut crate::tiling::Tiler) -> Result<crate::tiling::WindowId, String>,
         place: impl FnOnce() -> Result<(), String>,
@@ -973,15 +973,15 @@ pub(crate) fn send_bench_window(
     })
 }
 
-/// Records a per-monitor fallback without confusing it with a manual drop.
+/// Places a saved bench frame without overriding desk recovery or treating it as a manual drop.
 #[cfg(target_os = "macos")]
-pub(crate) fn place_bench_fallback(
+pub(crate) fn place_bench_frame(
     pid: i32,
     element: core_foundation::base::CFType,
     place: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     if let Some(manager) = MANAGER.get() {
-        manager.bench_fallback(|tiler| tiler.identify(pid, element), place)
+        manager.bench_frame(|tiler| tiler.identify(pid, element), place)
     } else {
         place()
     }
@@ -1194,6 +1194,16 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("journal")
+        );
+        drop(state);
+        assert!(
+            manager
+                .bench_frame(
+                    |_| panic!("recovery must finish before identifying the bench window"),
+                    || panic!("recovery must finish before writing the saved frame"),
+                )
+                .unwrap_err()
+                .contains("pending desk windows")
         );
     }
 
@@ -1678,7 +1688,7 @@ mod tests {
             height: 300,
         };
         manager
-            .bench_fallback(
+            .bench_frame(
                 |_| Ok(3),
                 || {
                     windows

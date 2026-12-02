@@ -330,8 +330,13 @@ impl WindowAccess for Desktop {
         crate::manager::select_bench_desk(desk)
     }
 
-    fn place_fallback(&self, window: &Self::Handle, app: &AppId, rect: Rect) -> Result<(), String> {
-        crate::manager::place_bench_fallback(window.1, window.0.clone(), || {
+    fn place_bench_frame(
+        &self,
+        window: &Self::Handle,
+        app: &AppId,
+        rect: Rect,
+    ) -> Result<(), String> {
+        crate::manager::place_bench_frame(window.1, window.0.clone(), || {
             self.place(window, app, rect)
         })
     }
