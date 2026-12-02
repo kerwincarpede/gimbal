@@ -97,4 +97,4 @@ Managed windows use workspace membership and the manager's tiling layout, not ex
 | **Linux (X11)** | RandR output work areas intersected with `_NET_WORKAREA`, and EWMH `_NET_MOVERESIZE_WINDOW` placement. | Needs a local X11 session and an EWMH window manager. Full-screen, minimised or maximised windows are reported one by one. |
 | **Linux (Wayland)** | Wayland doesn't let apps move other apps' windows, and Nimble never falls back to XWayland. | The **Windows** section becomes a **Wayland compositor command** (for example `swaymsg` or `hyprctl`). Nimble runs it after opening everything and reports that positions can't be checked. |
 
-Nimble works in the current desktop session only. It does not switch virtual desktops or Spaces, integrate with AeroSpace or SketchyBar, or manage browser tab groups.
+Nimble works in the current desktop session only. It does not switch virtual desktops or Spaces, or manage browser tab groups.
