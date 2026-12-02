@@ -386,6 +386,9 @@ export default function FocusPage() {
             <Row title="Full screen" hint="No mark over a full-screen window.">
               <Switch label="Hide in full screen" checked={settings.hideInFullScreen} onChange={(hideInFullScreen) => change({ hideInFullScreen })} />
             </Row>
+            <Row title="While moving" hint="Hide the mark while the window is dragged or resized, and show it again once it stops.">
+              <Switch label="Hide while moving" checked={settings.hideWhileMoving} onChange={(hideWhileMoving) => change({ hideWhileMoving })} />
+            </Row>
             <div className="focus-row focus-wide">
               <b>Skip these apps</b>
               <p>One per line: a bundle ID, program name or window class. Dialogs and system prompts are always skipped.</p>

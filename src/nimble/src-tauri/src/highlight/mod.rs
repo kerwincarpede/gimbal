@@ -16,6 +16,8 @@ use tauri::{
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
+mod skylight;
+#[cfg(target_os = "macos")]
 use macos as platform;
 #[cfg(target_os = "windows")]
 mod windows;
@@ -149,6 +151,9 @@ pub struct HighlightSettings {
     pub signals: bool,
     /// No mark over a full-screen window.
     pub hide_in_full_screen: bool,
+    /// No mark while the focused window is being moved or resized; it comes
+    /// back once the window is still.
+    pub hide_while_moving: bool,
     /// Apps never marked: bundle IDs, executable names or window classes.
     pub ignore: Vec<String>,
     /// The user's own presets, each a name and a look. Mirrored by
@@ -174,6 +179,7 @@ impl Default for HighlightSettings {
             motion: Motion::Jump,
             signals: true,
             hide_in_full_screen: true,
+            hide_while_moving: false,
             ignore: Vec::new(),
             presets: Vec::new(),
             custom: None,
@@ -335,6 +341,9 @@ struct Inner {
     sent: Vec<(String, HighlightState)>,
     /// Where the mark's own window was last put, and for which focus change.
     mark_frame: Option<(Option<Rect>, u64)>,
+    /// The focused window whose moves come from the window server (macOS):
+    /// its frame is that one, never an older one Accessibility reports late.
+    native_window: Option<u64>,
 }
 
 static STATE: LazyLock<Mutex<Inner>> = LazyLock::new(Mutex::default);
@@ -395,7 +404,10 @@ fn marked(inner: &Inner) -> bool {
     let signal = signal(&inner.settings, inner.leader, inner.context.paused);
     // The native border stands in for the mark until a signal shows.
     let native = inner.native && signal.is_none();
-    !native && !inner.overview && shows(&inner.settings, inner.focused.as_ref())
+    !native
+        && !inner.overview
+        && !(inner.settings.hide_while_moving && inner.moving)
+        && shows(&inner.settings, inner.focused.as_ref())
 }
 
 fn state_for(inner: &Inner, display: Display) -> HighlightState {
@@ -467,12 +479,29 @@ fn around(rect: Rect) -> Rect {
     }
 }
 
-/// The mouse let go of a window it was moving the mark's window with:
-/// `publish` puts the mark's window again, wherever the mouse left it.
+/// The window server moved or resized `window` to `rect` (macOS). When it
+/// is the focused window, the mark follows at once: this runs on the main
+/// thread, so the mark's window moves in the same pass.
 #[cfg(target_os = "macos")]
-fn release_mark<R: Runtime>(app: &AppHandle<R>) {
-    lock().mark_frame = None;
+fn moved_natively<R: Runtime>(app: &AppHandle<R>, window: u64, rect: Rect) {
+    {
+        let mut inner = lock();
+        let Some(focused) = inner.focused.as_mut().filter(|f| f.window == window) else {
+            return;
+        };
+        if focused.rect == rect {
+            return;
+        }
+        focused.rect = rect;
+        inner.moving = true;
+    }
     publish(app);
+}
+
+/// The focused window whose moves now come from the window server, or none.
+#[cfg(target_os = "macos")]
+fn native_window(window: Option<u64>) {
+    lock().native_window = window;
 }
 
 #[cfg(target_os = "linux")]
@@ -533,7 +562,11 @@ fn publish<R: Runtime>(app: &AppHandle<R>) {
     if let Some((frame, glide)) = placement
         && let Some(window) = app.get_webview_window(MARK_LABEL)
     {
-        let _ = app.run_on_main_thread(move || macos::place_mark(&window, frame, glide));
+        if macos::on_main_thread() {
+            macos::place_mark(&window, frame, glide);
+        } else {
+            let _ = app.run_on_main_thread(move || macos::place_mark(&window, frame, glide));
+        }
     }
     #[cfg(not(target_os = "macos"))]
     let _ = placement;
@@ -579,6 +612,15 @@ fn take(
     let changed = inner.focused.as_ref().map(|f| f.window) != focused.as_ref().map(|f| f.window);
     if changed {
         inner.serial += 1;
+    }
+    // The window server's frame for the same window is newer than any
+    // Accessibility reports.
+    let mut focused = focused;
+    if !changed
+        && let (Some(next), Some(before)) = (focused.as_mut(), inner.focused.as_ref())
+        && inner.native_window == Some(next.window)
+    {
+        next.rect = before.rect;
     }
     match focused.as_ref() {
         Some(f) => match context(f.window) {
@@ -1027,6 +1069,60 @@ mod tests {
     /// Windows and X11, whatever the platform the tests run on.
     fn state_for(inner: &Inner, display: Display) -> HighlightState {
         state_on(inner, display, true)
+    }
+
+    #[test]
+    fn the_mark_can_hide_while_its_window_moves() {
+        let mut inner = Inner {
+            settings: on(),
+            focused: Some(window(100.0)),
+            moving: true,
+            ..Inner::default()
+        };
+        // By default it stays on the window as it moves.
+        assert!(marked(&inner));
+        inner.settings.hide_while_moving = true;
+        assert!(!marked(&inner));
+        assert!(!state_for(&inner, screen(0.0, 1.0)).visible);
+        assert_eq!(mark_frame(&inner), None);
+        // Back once the window is still.
+        inner.moving = false;
+        assert!(marked(&inner));
+        let value = serde_json::to_value(HighlightSettings::default()).unwrap();
+        assert_eq!(value["hideWhileMoving"], json!(false));
+    }
+
+    #[test]
+    fn the_window_server_s_frame_wins_over_a_late_accessibility_one() {
+        let mut inner = Inner {
+            settings: on(),
+            ..Inner::default()
+        };
+        let none = |_| Some(Context::default());
+        assert!(take(&mut inner, Some(window(100.0)), none));
+        inner.native_window = Some(7);
+        inner.focused.as_mut().unwrap().rect.x = 400.0;
+        // Accessibility reports the same window where it was a moment ago.
+        take(&mut inner, Some(window(120.0)), none);
+        assert_eq!(inner.focused.as_ref().unwrap().rect.x, 400.0);
+        // Another window takes its own frame.
+        let other = Focused {
+            window: 8,
+            ..window(50.0)
+        };
+        take(&mut inner, Some(other), none);
+        assert_eq!(inner.focused.as_ref().unwrap().rect.x, 50.0);
+        // Without the window server, Accessibility's frame is the one.
+        inner.native_window = None;
+        take(
+            &mut inner,
+            Some(Focused {
+                window: 8,
+                ..window(60.0)
+            }),
+            none,
+        );
+        assert_eq!(inner.focused.as_ref().unwrap().rect.x, 60.0);
     }
 
     #[test]

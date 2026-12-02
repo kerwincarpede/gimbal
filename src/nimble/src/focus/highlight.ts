@@ -24,6 +24,8 @@ export interface HighlightSettings {
   motion: Motion;
   signals: boolean;
   hideInFullScreen: boolean;
+  /** No mark while the focused window moves or resizes; it comes back once the window is still. */
+  hideWhileMoving: boolean;
   /** Apps the highlight skips, by bundle ID, program or window class. */
   ignore: string[];
   /** The user's own presets. */
@@ -87,6 +89,7 @@ export const DEFAULT_HIGHLIGHT: HighlightSettings = {
   ...FRAME,
   signals: true,
   hideInFullScreen: true,
+  hideWhileMoving: false,
   ignore: [],
   presets: [],
   custom: null,
@@ -255,6 +258,7 @@ export function normalise(value: unknown): HighlightSettings {
     ...normaliseLook(raw),
     signals: typeof raw.signals === "boolean" ? raw.signals : d.signals,
     hideInFullScreen: typeof raw.hideInFullScreen === "boolean" ? raw.hideInFullScreen : d.hideInFullScreen,
+    hideWhileMoving: typeof raw.hideWhileMoving === "boolean" ? raw.hideWhileMoving : d.hideWhileMoving,
     ignore: Array.isArray(raw.ignore) ? raw.ignore.filter((item): item is string => typeof item === "string" && item.trim() !== "").map((item) => item.trim()) : d.ignore,
     presets: normalisePresets(raw.presets),
     custom: raw.custom && typeof raw.custom === "object" && !Array.isArray(raw.custom) ? normaliseLook(record(raw.custom)) : null,

@@ -23,7 +23,7 @@ Once you change a control, your look shows as **Custom**. It stays there while y
 
 With **Signals** on, the mark turns amber while a leader menu is open and dashed while window management is paused.
 
-The mark moves to a newly focused window at once; choose **Glide** under **Motion** to have it slide there instead. It stays on a window while you drag or resize it, as if part of it. It hides over full-screen windows (unless **Hide in full screen** is off), for apps in **Skip these apps**, while Mission Control, App Exposé or Show Desktop is open on macOS, and when no window has focus. Dialogs, alerts and system prompts are never marked: on macOS only standard windows are, on Windows dialog boxes are skipped, and on X11 windows of the dialog type are. Nimble's own window is marked too, so you can watch the mark change as you tune it; its leader menu never is.
+The mark moves to a newly focused window at once; choose **Glide** under **Motion** to have it slide there instead. It stays on a window while you drag or resize it, as if part of it; turn on **Hide while moving** to have it hide instead and come back once the window is still. It hides over full-screen windows (unless **Hide in full screen** is off), for apps in **Skip these apps**, while Mission Control, App Exposé or Show Desktop is open on macOS, and when no window has focus. Dialogs, alerts and system prompts are never marked: on macOS only standard windows are, on Windows dialog boxes are skipped, and on X11 windows of the dialog type are. Nimble's own window is marked too, so you can watch the mark change as you tune it; its leader menu never is.
 
 ## Desk colours
 
@@ -55,6 +55,7 @@ dimOthers = 0           # 0 to 60
 motion = "jump"         # jump, glide or flash
 signals = true
 hideInFullScreen = true
+hideWhileMoving = false
 ignore = []             # bundle IDs, program names or window classes
 
 # Your own presets, each a name and any of the look's keys above.
@@ -71,7 +72,7 @@ Under the system's reduced-motion setting the mark always jumps.
 
 ## Platforms
 
-- **macOS:** the mark has a see-through window of its own, just around the focused window, which macOS moves as it moves the window. While you drag a window by its title bar, each of the mouse's own drag events moves the mark's window with it, and Nimble checks it against the app every 100 ms. Nimble only listens to those events; it never changes or keeps them. A see-through window on each display only dims the other windows.
+- **macOS:** the mark has a see-through window of its own, just around the focused window, which macOS moves as it moves the window. The window server tells Nimble each time the focused window moves or resizes, whether by the mouse, the keyboard, a tiling tool or the app itself, and gives its new frame, so the mark keeps up. Nimble uses the same private window-server calls as JankyBorders for this; where a macOS lacks them, it follows Accessibility's notifications, which can come late during a drag. A see-through window on each display only dims the other windows.
 - **Windows and Linux on X11:** Nimble draws the mark in a see-through window on each display that ignores the pointer.
 - **Windows 11:** a Frame 1 px wide, at 100% opacity, with no blend, no dimming and a custom `#rrggbb` colour uses the system's own window border instead, restored when focus moves and when Nimble quits. Accent, system and desk colours use the overlay. The native border is skipped for ignored apps, full-screen windows and Nimble's leader menu, and while a signal shows.
 - **X11 without a compositor:** the mark is drawn solid, without glow or fading.

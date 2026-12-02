@@ -160,6 +160,7 @@ describe("FocusPage", () => {
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Motion" })).getByRole("radio", { name: "Jump" }));
     fireEvent.click(screen.getByRole("switch", { name: "Signals" }));
     fireEvent.click(screen.getByRole("switch", { name: "Hide in full screen" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Hide while moving" }));
     fireEvent.change(screen.getByRole("slider", { name: "Roundness" }), { target: { value: "4" } });
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Colour" })).getByRole("radio", { name: "Custom" }));
     fireEvent.change(screen.getByLabelText("Custom colour"), { target: { value: "#ff8800" } });
@@ -173,6 +174,7 @@ describe("FocusPage", () => {
       ...look,
       signals: false,
       hideInFullScreen: false,
+      hideWhileMoving: true,
       ignore: ["Slack", "zoom"],
       custom: { ...lookOf(DEFAULT_HIGHLIGHT), ...look },
     }));

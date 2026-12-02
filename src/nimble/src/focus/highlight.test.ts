@@ -33,6 +33,8 @@ describe("highlight settings", () => {
     expect(settings).toMatchObject({ enabled: true, mark: "frame", color: "#abcdef", width: 12, opacity: 10, dimOthers: 60, blend: 0, roundness: 24, placement: "outside", motion: "jump", ignore: ["com.apple.Finder"] });
     expect(normalise({ color: "red", roundness: "round" })).toMatchObject({ color: "accent", roundness: 16 });
     expect(normalise({ roundness: "auto" }).roundness).toBe("auto");
+    expect(normalise({ hideWhileMoving: true }).hideWhileMoving).toBe(true);
+    expect(normalise({ hideWhileMoving: "yes" }).hideWhileMoving).toBe(false);
     expect(normalise("broken")).toEqual(DEFAULT_HIGHLIGHT);
   });
 
