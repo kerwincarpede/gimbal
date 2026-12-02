@@ -10,6 +10,7 @@
 pub mod actions;
 #[cfg(unix)]
 pub(crate) mod isolation;
+pub mod rule_edit;
 pub mod rules;
 pub mod tree;
 

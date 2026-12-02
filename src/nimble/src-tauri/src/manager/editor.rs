@@ -202,6 +202,11 @@ pub(crate) enum Edit {
     Mode {
         mode: Mode,
     },
+    /// Chooses the overlay app, by name or bundle ID, or turns it off with
+    /// an empty one.
+    Overlay {
+        app: String,
+    },
 }
 
 impl Edit {
@@ -215,7 +220,7 @@ impl Edit {
 
     fn name(&self) -> Option<&str> {
         match self {
-            Self::Create { .. } | Self::Mode { .. } => None,
+            Self::Create { .. } | Self::Mode { .. } | Self::Overlay { .. } => None,
             Self::Rename { name, .. }
             | Self::Remove { name, .. }
             | Self::Reorder { name, .. }
@@ -399,7 +404,10 @@ fn edit_file(
                     row.remove(field);
                 }
             }
-            Edit::Override { .. } | Edit::Create { .. } | Edit::Mode { .. } => {}
+            Edit::Override { .. }
+            | Edit::Create { .. }
+            | Edit::Mode { .. }
+            | Edit::Overlay { .. } => {}
         }
     }
     if let Edit::Mode { mode } = edit {
@@ -407,6 +415,20 @@ fn edit_file(
         let table = object(desks)?;
         if *mode != Mode::Focus || table.contains_key("mode") {
             table.insert("mode".into(), json!(mode));
+        }
+    }
+    if let Edit::Overlay { app } = edit {
+        let app = app.trim();
+        if app.chars().count() > 512 || app.chars().any(char::is_control) {
+            return Err(ConfigError::Invalid(
+                "Enter the overlay app's name or bundle ID without control characters.".into(),
+            ));
+        }
+        let desks = object(desks)?;
+        if app.is_empty() {
+            desks.remove("overlay");
+        } else {
+            desks.insert("overlay".into(), json!(app));
         }
     }
     let config = Config::parse(Some(desks)).map_err(ConfigError::Invalid)?;
@@ -1106,6 +1128,29 @@ mod tests {
             },
             || Ok(None),
         )
+    }
+
+    #[test]
+    fn overlay_edits_choose_the_app_or_turn_it_off_and_keep_the_file() {
+        let root = tempfile::tempdir().unwrap();
+        let local = root.path().join("local");
+        let store = ConfigStore::new(root.path().join("folder"));
+        fs::create_dir_all(store.folder()).unwrap();
+        let text = "version = 1\n[workspaces]\nnamed = [{ name = 'Code' }] # mine\noverlay = 'OpenWhispr'\n";
+        fs::write(store.file("tiling"), text).unwrap();
+        let edit = |app: &str| Edit::Overlay { app: app.into() };
+        apply(&store, &local, edit(" com.example.Whisper ")).unwrap();
+        let raw = fs::read_to_string(store.file("tiling")).unwrap();
+        assert!(raw.contains("named = [{ name = 'Code' }] # mine"), "{raw}");
+        let read = || Config::parse(store.peek_namespace("desks").unwrap().as_ref()).unwrap();
+        assert_eq!(read().overlay, "com.example.Whisper");
+        apply(&store, &local, edit("")).unwrap();
+        assert_eq!(read().overlay, "");
+        assert_eq!(read().named.len(), 1);
+        assert!(matches!(
+            apply(&store, &local, edit("bad\napp")),
+            Err(ConfigError::Invalid(message)) if message.contains("control characters")
+        ));
     }
 
     #[test]

@@ -87,7 +87,7 @@ describe("AppPicker", () => {
     render(<AppPicker platform="macos" title="Choose an app" onPick={() => {}} onClose={() => {}} />);
     await appButton("Figma");
     fireEvent.change(screen.getByRole("searchbox", { name: "Search apps" }), { target: { value: "zzz" } });
-    expect(screen.getByText("No apps match “zzz”. Try another name, or enter an app ID by hand.")).toBeInTheDocument();
+    expect(screen.getByText("No installed app matches “zzz”. Check the spelling, or enter its ID by hand.")).toBeInTheDocument();
   });
 
   it("marks apps already in the list as added", async () => {

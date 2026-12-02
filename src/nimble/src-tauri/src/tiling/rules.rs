@@ -140,6 +140,10 @@ pub struct AppRule {
     pub desktop_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wm_class: Option<String>,
+    /// The name App rules shows for the app, which also groups an app's
+    /// several IDs into one row. Never used to match a window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// Alias for app rules in `[[float]]`.

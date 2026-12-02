@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { Icon } from "../app/icons";
+import { useOpenAppRules } from "../app/openAppRules";
 import { useHost } from "../app/platform";
 import { AppTile, CommandFields } from "../runtime/TargetFields";
 import type { Platform } from "../runtime/types";
@@ -108,6 +109,7 @@ interface ArrangeProps {
  */
 export default function Arrange({ profile, displays, deskNames = null, onChange }: ArrangeProps) {
   const { platform, wayland } = useHost();
+  const openAppRules = useOpenAppRules();
   const ids = useId();
   const layouts = profile.layouts ?? [];
   const mine = layouts.map((layout, index) => ({ layout, index })).filter(({ layout }) => layout.platform === platform);
@@ -218,6 +220,7 @@ export default function Arrange({ profile, displays, deskNames = null, onChange 
                 <b>{joinNames(excludedPlaced.map((item) => item.label))} {excludedPlaced.length === 1 ? "is" : "are"} excluded.</b>{" "}
                 Nimble opens {excludedPlaced.length === 1 ? "it" : "them"} but won't place {excludedPlaced.length === 1 ? "it" : "them"} here.{" "}
                 {excludedPlaced.length === 1 ? "Its saved spot is" : "Their saved spots are"} kept.
+                {openAppRules && <>{" "}<button type="button" className="link-btn" onClick={openAppRules}>Open App rules</button></>}
               </span>
             </div>
           )}

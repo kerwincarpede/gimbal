@@ -833,3 +833,101 @@ fn bench_placement_capture_and_focus_gate_excluded_apps_across_platforms() {
     let loaded = read_tiling_config(&store);
     assert!(loaded.excludes_macos(Some("com.grabit.app"), "Grab-it"));
 }
+
+#[test]
+fn app_rules_save_on_the_current_file_keep_its_spelling_and_refuse_stale_or_broken_files() {
+    use crate::tiling::rule_edit::RuleChange;
+    use crate::tiling::rules::{AppPlacementRule, AppRule};
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let text = "version = 1\ninner = 6 # snug\n\n# Rider floats\n[[float]]\nbundleId = 'com.jetbrains.rider'\n";
+    std::fs::write(dir.path().join("tiling.toml"), text).unwrap();
+    let rider = || AppRule {
+        bundle_id: Some("com.jetbrains.rider".into()),
+        ..AppRule::default()
+    };
+    let change = |rule| RuleChange {
+        label: Some("Rider".into()),
+        apps: vec![rider()],
+        rule,
+        remove: Vec::new(),
+    };
+    let before = app_rules(&store, Vec::new()).unwrap();
+    assert_eq!(before.problem, None);
+    assert_eq!(before.float, [rider()]);
+    assert_eq!(before.folder, dir.path().to_string_lossy());
+
+    save_app_rule(
+        &store,
+        &before.revision,
+        &change(AppPlacementRule::ExcludeFromManagement),
+    )
+    .unwrap();
+    let after = app_rules(&store, Vec::new()).unwrap();
+    assert!(after.float.is_empty());
+    assert_eq!(after.exclude.len(), 1);
+    assert_eq!(after.exclude[0].label.as_deref(), Some("Rider"));
+    let saved = std::fs::read_to_string(dir.path().join("tiling.toml")).unwrap();
+    assert!(saved.contains("inner = 6 # snug"), "{saved}");
+    // Bench runs and the manager read the same rule.
+    assert!(read_tiling_config(&store).excludes_macos(Some("com.jetbrains.rider"), "Rider"));
+
+    // A save from an older read is refused instead of undoing the newer one.
+    let stale = save_app_rule(
+        &store,
+        &before.revision,
+        &change(AppPlacementRule::UseWorkspaceLayout),
+    );
+    assert!(stale.unwrap_err().contains("changed outside Nimble"));
+    // A bad request says what is wrong, without the configuration prefix.
+    let empty = RuleChange {
+        apps: Vec::new(),
+        ..change(AppPlacementRule::FloatOnWorkspace)
+    };
+    assert_eq!(
+        save_app_rule(&store, &after.revision, &empty).unwrap_err(),
+        "Choose an app for the rule."
+    );
+
+    // A broken file shows the rules from its last good copy and can't be saved over.
+    std::fs::write(dir.path().join("tiling.toml"), "version = 1\n[[exclude]\n").unwrap();
+    let broken = app_rules(&store, Vec::new()).unwrap();
+    assert!(
+        broken
+            .problem
+            .as_deref()
+            .is_some_and(|p| p.contains("last good copy")),
+        "{:?}",
+        broken.problem
+    );
+    assert_eq!(broken.exclude.len(), 1);
+    assert!(
+        save_app_rule(
+            &store,
+            &broken.revision,
+            &change(AppPlacementRule::UseWorkspaceLayout)
+        )
+        .is_err()
+    );
+
+    // Settings Nimble can't read give no rules and say why.
+    std::fs::write(
+        dir.path().join("tiling.toml"),
+        "version = 1\ninner = 'wide'\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("tiling.last-good.toml"),
+        "version = 1\ninner = 'wide'\n",
+    )
+    .unwrap();
+    let unreadable = app_rules(&store, Vec::new()).unwrap();
+    assert!(
+        unreadable
+            .problem
+            .as_deref()
+            .is_some_and(|p| p.contains("Edit as code"))
+    );
+    assert!(unreadable.exclude.is_empty());
+}

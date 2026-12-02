@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "../app/icons";
 import { fileManager, hereName } from "../app/platform";
+import type { InstalledApp } from "../workspace/api";
 import { APP_ID_HELP, initials, manualAppId, tileTone, useInstalledApps } from "../workspace/apps";
 import { sameAppIdentity } from "../workspace/layouts";
 import { appIdText } from "../workspace/profile";
@@ -37,12 +38,19 @@ interface PickerProps {
   taken?: AppId[];
   onPick: (name: string, app: AppId) => void;
   onClose: () => void;
+  /** A word beside an app, such as the rule it already has. */
+  note?: (app: InstalledApp) => string | undefined;
+  /** Offer the picker's own way to enter an app ID by hand. Defaults to true. */
+  manualEntry?: boolean;
+  /** Search box label. */
+  searchLabel?: string;
 }
 
 /** A searchable picker of installed apps, with a small link to enter an ID by hand. */
-export function AppPicker({ platform, title, taken = [], onPick, onClose }: PickerProps) {
+export function AppPicker({ platform, title, taken = [], onPick, onClose, note, manualEntry = true, searchLabel = "Search apps" }: PickerProps) {
   const apps = useInstalledApps();
   const [query, setQuery] = useState("");
+  const [cursor, setCursor] = useState(-1);
   const [manual, setManual] = useState(false);
   const [id, setId] = useState("");
   const [name, setName] = useState("");
@@ -55,6 +63,22 @@ export function AppPicker({ platform, title, taken = [], onPick, onClose }: Pick
   }, [apps]);
   const q = query.trim().toLowerCase();
   const shown = (apps ?? []).filter((app) => app.name.toLowerCase().includes(q));
+  const isTaken = (app: InstalledApp) => taken.some((other) => sameAppIdentity(other, app.app));
+  const highlighted = cursor >= 0 && cursor < shown.length ? cursor : -1;
+  // Arrow keys move the highlight and Enter chooses it; focus stays in the search box.
+  const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (step && shown.length) {
+      event.preventDefault();
+      const next = highlighted < 0 ? (step > 0 ? 0 : shown.length - 1) : Math.max(0, Math.min(shown.length - 1, highlighted + step));
+      setCursor(next);
+      document.getElementById(`${ids}-app-${next}`)?.scrollIntoView?.({ block: "nearest" });
+    } else if (event.key === "Enter" && highlighted >= 0) {
+      event.preventDefault();
+      const app = shown[highlighted];
+      if (!isTaken(app)) onPick(app.name, app.app);
+    }
+  };
   const addManual = () => {
     const app = manualAppId(id, platform);
     const issue = targetProblem({ type: "app", app }, platform);
@@ -72,30 +96,36 @@ export function AppPicker({ platform, title, taken = [], onPick, onClose }: Pick
       </div>
       <div className="search">
         <Icon name="search" />
-        <input type="search" aria-label="Search apps" placeholder={`Search apps on ${hereName(platform)}`} value={query} autoFocus onChange={(e) => setQuery(e.target.value)} />
+        <input type="search" aria-label={searchLabel} placeholder={`Search apps on ${hereName(platform)}`} value={query} autoFocus data-autofocus
+          aria-controls={`${ids}-apps`} aria-activedescendant={highlighted >= 0 ? `${ids}-app-${highlighted}` : undefined}
+          onKeyDown={onSearchKey} onChange={(e) => {
+            setQuery(e.target.value);
+            setCursor(-1);
+          }} />
       </div>
-      <ul className="app-grid" aria-label="Installed apps">
+      <ul className="app-grid" id={`${ids}-apps`} aria-label="Installed apps">
         {apps === null && <li className="faint">Looking for apps…</li>}
         {apps !== null && !shown.length && (
-          <li className="faint">{apps.length ? `No apps match “${query}”. Try another name, or enter an app ID by hand.` : "Nimble couldn't list the apps here. Enter an app ID by hand."}</li>
+          <li className="faint">{apps.length ? `No installed app matches “${query}”. Check the spelling, or enter its ID by hand.` : "Nimble couldn't list the apps here. Enter an app ID by hand."}</li>
         )}
-        {shown.map((app) => {
-          const added = taken.some((other) => sameAppIdentity(other, app.app));
+        {shown.map((app, index) => {
+          const added = isTaken(app);
+          const word = added ? "Added" : note?.(app);
           return (
             <li key={`${app.name}-${appIdText(app.app)}`}>
-              <button type="button" className="app-pick" disabled={added} title={`${app.name} · ${appIdText(app.app)}`} onClick={() => onPick(app.name, app.app)}>
+              <button type="button" id={`${ids}-app-${index}`} className={`app-pick${index === highlighted ? " hl" : ""}`} disabled={added} title={`${app.name} · ${appIdText(app.app)}`} onClick={() => onPick(app.name, app.app)}>
                 <AppTile name={app.name} size={24} />
                 <span>{app.name}</span>
-                {added && <small>Added</small>}
+                {word && <small>{word}</small>}
               </button>
             </li>
           );
         })}
       </ul>
-      <div>
+      {manualEntry && <div>
         <button type="button" className="link-btn" aria-expanded={manual} onClick={() => setManual(!manual)}>Enter an app ID by hand</button>
-      </div>
-      {manual && (
+      </div>}
+      {manualEntry && manual && (
         <div className="adder-grid">
           <div className="field">
             <label htmlFor={`${ids}-id`}>{APP_ID_HELP[platform]}</label>

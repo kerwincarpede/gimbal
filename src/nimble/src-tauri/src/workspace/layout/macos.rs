@@ -591,6 +591,64 @@ pub(super) fn app_identity(app: &AppId) -> super::WindowIdentity {
     })
 }
 
+/// The app whose window is frontmost among other apps' ordinary windows on
+/// screen, from the window server's front-to-back list: the app used last
+/// before Nimble, as its name and bundle ID. Nimble's own windows and apps
+/// without a bundle ID give way to the next window.
+pub(in crate::workspace) fn last_app() -> Option<(String, String)> {
+    use core_foundation::{dictionary::CFDictionary, number::CFNumber};
+    use core_graphics::window::{
+        copy_window_info, kCGNullWindowID, kCGWindowLayer, kCGWindowListExcludeDesktopElements,
+        kCGWindowListOptionOnScreenOnly, kCGWindowOwnerPID,
+    };
+    let own = i64::from(std::process::id());
+    let list = copy_window_info(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+        kCGNullWindowID,
+    )?;
+    // SAFETY: The window-list keys are constant CF strings.
+    let (owner, layer) = unsafe {
+        (
+            CFString::wrap_under_get_rule(kCGWindowOwnerPID),
+            CFString::wrap_under_get_rule(kCGWindowLayer),
+        )
+    };
+    let mut seen = Vec::new();
+    for item in list.get_all_values() {
+        if item.is_null() {
+            continue;
+        }
+        // SAFETY: Each item of the window list is a live CFDictionary.
+        let info: CFDictionary<CFString, CFType> =
+            unsafe { CFDictionary::wrap_under_get_rule(item.cast()) };
+        let int = |key: &CFString| {
+            info.find(key)
+                .and_then(|value| value.downcast::<CFNumber>())
+                .and_then(|value| value.to_i64())
+        };
+        let Some(pid) = int(&owner) else { continue };
+        if int(&layer) != Some(0) || pid == own || seen.contains(&pid) {
+            continue;
+        }
+        seen.push(pid);
+        let Ok(pid) = i32::try_from(pid) else {
+            continue;
+        };
+        let found = autoreleasepool(|_| {
+            let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+            let id = app.bundleIdentifier()?.to_string();
+            let name = app
+                .localizedName()
+                .map_or_else(|| id.clone(), |name| name.to_string());
+            Some((name, id))
+        });
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

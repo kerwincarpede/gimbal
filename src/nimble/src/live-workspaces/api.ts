@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { runtime } from "../runtime/api";
-import type { WorkspaceDisplay } from "../workspace/api";
+import type { PendingExclusionRelease, WorkspaceDisplay } from "../workspace/api";
 import type { TilingSettings } from "./tiling";
 
 /** Mirrors `ActionTrigger` in manager/desk_config.rs. */
@@ -79,6 +79,8 @@ export interface ManagementStatus {
   loginManagementReason?: string;
   /** Each hook's last result, by its key in [hooks]. */
   hooks?: Partial<Record<HookName, HookResult>>;
+  /** Parked windows of excluded apps that haven't come back into view yet. */
+  pendingExclusionReleases?: PendingExclusionRelease[];
   displays: (WorkspaceDisplay & { builtIn?: boolean })[];
   workspaces?: WorkspaceState[];
   actionResults?: Record<string, { enter: (ActionResult | null)[]; leave: (ActionResult | null)[] }>;
@@ -122,7 +124,8 @@ export type WorkspaceEdit =
   | { kind: "addAction"; name: string; trigger: ActionTrigger; action: WorkspaceAction }
   | { kind: "reorderAction"; name: string; trigger: ActionTrigger; from: number; to: number }
   | { kind: "removeAction"; name: string; trigger: ActionTrigger; index: number }
-  | { kind: "mode"; mode: "focus" | "isolated" };
+  | { kind: "mode"; mode: "focus" | "isolated" }
+  | { kind: "overlay"; app: string };
 
 /** Mirrors `Management` in manager/editor.rs. */
 export type Management = "enable" | "disable" | "pause" | "resume" | "recover" | "retryRelease" | "restore" | { switch: string };

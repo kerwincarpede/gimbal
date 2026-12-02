@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { OpenAppRulesContext } from "../app/openAppRules";
 import { HostContext, type Host } from "../app/platform";
 import { newShellCommand, type Action, type Target } from "../runtime/types";
 import { mockCommands } from "../test/mockCommands";
@@ -282,6 +283,25 @@ describe("Arrange", () => {
     fireEvent.click(screen.getByRole("button", { name: "Move the window to Built-in" }));
     expect(onChange).not.toHaveBeenCalled();
     expect(container.querySelectorAll(".wrect.ex")).toHaveLength(1);
+    // Without a way to open App rules, the warning offers no link.
+    expect(screen.queryByRole("button", { name: "Open App rules" })).not.toBeInTheDocument();
+  });
+
+  it("links an excluded app's warning to App rules", async () => {
+    mockCommands({
+      workspace_request: ({ request }) => {
+        if (request.kind !== "excludedApps") throw new Error(`Unexpected ${request.kind}`);
+        return request.apps.map((app) => app.kind === "bundleId" && app.id === "com.figma.Desktop");
+      },
+    });
+    const open = vi.fn();
+    render(
+      <OpenAppRulesContext.Provider value={open}>
+        <Harness initial={profile({ layouts: [desk] })} displays={connected([builtIn, studio])} onChange={vi.fn()} />
+      </OpenAppRulesContext.Provider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Open App rules" }));
+    expect(open).toHaveBeenCalledOnce();
   });
 });
 

@@ -1,6 +1,7 @@
 import "./App.css";
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { HostContext, type Host } from "./app/platform";
+import { OpenAppRulesContext } from "./app/openAppRules";
 import { OpenSettingsContext, type SettingsSection } from "./app/openSettings";
 import Settings from "./app/Settings";
 import Toolbar, { type View } from "./app/Toolbar";
@@ -77,7 +78,10 @@ function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [host.platform, stepText]);
 
+  // Set while the Workspaces page was opened to show App rules.
+  const [startRules, setStartRules] = useState(false);
   const go = useCallback((next: View) => {
+    setStartRules(false);
     remember("nimble.view", next);
     setView((current) => {
       if (current !== next) setFrom(ORDER.indexOf(next) > ORDER.indexOf(current) ? 14 : -14);
@@ -86,6 +90,13 @@ function App() {
   }, []);
 
   const openSettings = useCallback((section: SettingsSection = "general") => setSettings(section), []);
+  // Each request opens App rules once, even when the Workspaces page is already showing.
+  const [rulesRequest, setRulesRequest] = useState(0);
+  const openAppRules = useCallback(() => {
+    go("live-workspaces");
+    setStartRules(true);
+    setRulesRequest((n) => n + 1);
+  }, [go]);
 
   const showLeader = useCallback((next: LeaderFocus) => {
     setFocus(next);
@@ -98,12 +109,13 @@ function App() {
       <WorkspacesContext.Provider value={workspaces}>
         <LeadersContext.Provider value={leaders}>
           <OpenSettingsContext.Provider value={openSettings}>
+          <OpenAppRulesContext.Provider value={openAppRules}>
           <div className={`app${leaders.dirty ? " dirty" : ""}`}>
             <ToastProvider>
               <Toolbar view={view} onView={go} onLeader={(leaderId) => showLeader({ leaderId })} onSettings={() => openSettings()} updates={updates} onUpdates={() => openSettings("updates")} landed={landed} />
               <main className="content">
                 <div key={view} className="view enter" style={{ "--from": `${from}px` } as CSSProperties}>
-                  {view === "live-workspaces" ? <WorkspacesPage /> : view === "workspaces" ? <WorkspacePage onShowLeader={showLeader} /> : view === "focus" ? <FocusPage /> : <LeaderPage key={focusCount} focus={focus} />}
+                  {view === "live-workspaces" ? <WorkspacesPage key={rulesRequest} start={startRules ? "rules" : null} /> : view === "workspaces" ? <WorkspacePage onShowLeader={showLeader} /> : view === "focus" ? <FocusPage /> : <LeaderPage key={focusCount} focus={focus} />}
                 </div>
               </main>
               {setup && (
@@ -117,6 +129,7 @@ function App() {
               {updates.dialog && <UpdateDialog updates={updates} />}
             </ToastProvider>
           </div>
+          </OpenAppRulesContext.Provider>
           </OpenSettingsContext.Provider>
         </LeadersContext.Provider>
       </WorkspacesContext.Provider>
