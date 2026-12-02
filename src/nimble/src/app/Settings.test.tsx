@@ -66,10 +66,6 @@ function backend(options: Backend = {}): CommandCall[] {
           return options.importConfig ? options.importConfig() : null;
         case "files":
           return FILES;
-        case "computer":
-          return "studio";
-        case "renameComputer":
-          return request.name.trim();
         case "openFile":
           return null;
         case "export":
@@ -423,17 +419,15 @@ describe("Settings", () => {
       expect(requests(calls, "import")).toEqual([{ kind: "import", basedOn: "r1" }, { kind: "import", basedOn: "r2" }]);
     });
 
-    it("renames this computer", async () => {
+    it.each<Platform>(["macos", "windows", "linux"])("does not expose computer naming on %s", async (platform) => {
       const calls = backend();
-      settings({ section: "general" });
-      const input = await screen.findByRole("textbox", { name: "Computer name" });
-      await waitFor(() => expect(input).toHaveValue("studio"));
-      expect(screen.getByRole("button", { name: "Rename" })).toBeDisabled();
-      fireEvent.change(input, { target: { value: "Work laptop " } });
-      fireEvent.click(screen.getByRole("button", { name: "Rename" }));
-      expect(await screen.findByText("Computer renamed")).toBeInTheDocument();
-      expect(requests(calls, "renameComputer")).toEqual([{ kind: "renameComputer", name: "Work laptop " }]);
-      expect(input).toHaveValue("Work laptop");
+      settings({ section: "general", platform });
+      await waitFor(() => expect(requests(calls, "background")).toHaveLength(1));
+      expect(screen.queryByText("Computer name")).not.toBeInTheDocument();
+      expect(screen.queryByRole("textbox", { name: "Computer name" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Rename" })).not.toBeInTheDocument();
+      expect(requests(calls, "computer")).toEqual([]);
+      expect(requests(calls, "renameComputer")).toEqual([]);
     });
 
     it("keeps the files and imports usable while a workspace save is refused, but not while one is pending", async () => {

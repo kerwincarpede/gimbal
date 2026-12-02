@@ -208,46 +208,6 @@ function Appearance({ textSize }: { textSize: TextSize }) {
   );
 }
 
-/** This computer's name, under which computers.toml keeps its own settings. */
-function ComputerRow() {
-  const toast = useToast();
-  const [name, setName] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [message, setMessage] = useState<string | null>(null);
-  useEffect(() => {
-    runtime({ kind: "computer" })
-      .then((current) => {
-        setName(current);
-        setDraft(current);
-      })
-      .catch(() => setName(null));
-  }, []);
-  const rename = () =>
-    runtime({ kind: "renameComputer", name: draft })
-      .then((next) => {
-        setName(next);
-        setDraft(next);
-        setMessage(null);
-        toast("Computer renamed");
-      })
-      .catch((e: unknown) => setMessage(String(e)));
-  return (
-    <div className="set-row">
-      <div>
-        <b>Computer name</b>
-        <p>Settings you keep for this computer only are saved under this name in <code>computers.toml</code>.</p>
-        {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
-      </div>
-      <div className="row">
-        <input aria-label="Computer name" value={draft} disabled={name === null} onChange={(e) => setDraft(e.target.value)} />
-        <button type="button" className="btn sm" disabled={name === null || !draft.trim() || draft.trim() === name} onClick={() => void rename()}>
-          Rename
-        </button>
-      </div>
-    </div>
-  );
-}
-
 function General() {
   const { platform } = useHost();
   const [startAtLogin, setStartAtLogin] = useState(false);
@@ -272,9 +232,6 @@ function General() {
         <h3>General</h3>
         <p className="sub">How Nimble runs on this computer. Its theme and text size are under Appearance.</p>
       </div>
-      <section className="set-group">
-        <ComputerRow />
-      </section>
       <section className="set-group">
         <div className="set-row">
           <div>
