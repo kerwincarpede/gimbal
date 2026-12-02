@@ -35,6 +35,6 @@ Installed copies check for updates at startup and every six hours, and ask befor
 
 ## Development
 
-See [docs/development.md](docs/development.md) for building, checks, CI and releases.
+See [docs/development.md](docs/development.md) for building, checks, CI and releases. Use the [macOS cutover test sheet](docs/daily-driver-cutover.md) to verify an installed release before enabling window management at login.
 
 On macOS, use `nimble status` to inspect the running app or `nimble subscribe` to follow focus, display and ownership changes with settings closed. `nimble enable` tiles visible windows as they open and close, with `nimble pause` and `nimble restore` to stop. See the [CLI guide](docs/window-manager-cli.md) for installation and the versioned output.

@@ -8,7 +8,7 @@ Nimble supports opt-in macOS parking with `mode = "isolated"` under `[workspaces
 
 The release code can replay its existing `desk-recovery.json` journal. Each entry identifies one window using its app's bundle and process start time, a unique Accessibility identifier and its window server number. Recovery keeps an entry when this combination cannot be confirmed or the window has become protected. It drops a closed window only once the app instance has exited or live Accessibility and the window server both confirm the window is absent. It checks a fresh display arrangement and each restored window’s frame before clearing the journal. If displays start mirroring, new parking stops and recovery can use a drawable work area.
 
-The tests for the journal use a fake desktop to exercise permission loss, refused moves and missing displays. The ordinary-app switch, duplicate-title switch, empty Workspace, forced quit, permission cycle, both recovery commands and display changes still need real-Mac testing on a consented session. The prototype results below are the available hardware evidence. Live release-path QA is deferred by the operator's decision; no production display arrangement is admitted. These deferred trials are not recorded as passed.
+Release builds check the current display arrangement, window identity and recovery state before parking. A mirrored or inactive display, or an arrangement with both bottom corners of a display blocked, prevents new parking. The prototype results below cover its own fixtures on the built-in display. Use the [macOS cutover test sheet](daily-driver-cutover.md) to record installed-release evidence for ordinary apps, duplicate titles, empty Workspaces, interruptions, recovery and display changes.
 
 ## Environment
 
