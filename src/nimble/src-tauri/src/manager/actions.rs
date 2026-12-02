@@ -1146,6 +1146,12 @@ mod tests {
         release_tx.send(()).unwrap();
         idle.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(ran.try_recv().is_err());
+        // The worker reports idle just before it marks the lane free.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !runner.is_idle() {
+            assert!(Instant::now() < deadline, "the lane never became idle");
+            std::thread::sleep(Duration::from_millis(1));
+        }
 
         // An idle lane doesn't start for a switch with nothing to run.
         assert!(!runner.enqueue(ActionBatch::build(&desks, "B".into(), "C".into())));
