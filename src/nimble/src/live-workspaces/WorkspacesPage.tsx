@@ -290,7 +290,10 @@ export default function WorkspacesPage() {
       case "layout": return <LayoutSetup {...setupProps} edit={(edit) => void save(edit)} manage={(action) => void manage(action)} />;
       case "keys": return <KeysSetup {...setupProps} />;
       case "spacing": return <SpacingSetup {...setupProps} />;
-      case "events": return <EventsSetup {...setupProps} />;
+      case "events": return <EventsSetup {...setupProps} openWorkspace={(name) => {
+        const index = rows.findIndex((row) => row.name === name);
+        if (index >= 0) open(index);
+      }} />;
     }
   };
 

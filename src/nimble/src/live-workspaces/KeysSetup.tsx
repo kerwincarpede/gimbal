@@ -4,6 +4,7 @@ import { Icon } from "../app/icons";
 import { keyLabel } from "../app/keys";
 import { useHost } from "../app/platform";
 import { recordedKey } from "../leader/triggers";
+import { liveWorkspaces } from "./api";
 import type { Platform } from "../runtime/types";
 import {
   applyPlan, assess, bind, chordId, chordsFor, clearAll, digitsOutOfOrder, refusedChord, renumber, shortChord,
@@ -106,6 +107,7 @@ export default function KeysSetup({ snapshot, disabled, save }: SetupProps) {
   };
   const record = (cell: KeyCell, chord: string) => {
     setRecording(null);
+    void liveWorkspaces({ kind: "recordKeys", recording: false }).catch(() => {});
     const verdict = assess(tiling, cell, chord, snapshot.leaderKeys, platform);
     if (verdict.kind === "refused") return setNotice({ cell: cellId(cell), text: verdict.message });
     if (verdict.kind === "same") return;
@@ -120,8 +122,17 @@ export default function KeysSetup({ snapshot, disabled, save }: SetupProps) {
       cell, chords, platform, disabled,
       recording: recording === id,
       refused: !!refused && chords.some((chord) => chordId(chord) === refused),
-      onStart: () => { setNotice(null); setClash(null); setRecording(id); },
-      onStop: () => setRecording((current) => (current === id ? null : current)),
+      onStart: () => {
+        setNotice(null);
+        setClash(null);
+        setRecording(id);
+        // Nimble's own keys let go while recording, so pressing one records it.
+        void liveWorkspaces({ kind: "recordKeys", recording: true }).catch(() => {});
+      },
+      onStop: () => {
+        setRecording((current) => (current === id ? null : current));
+        void liveWorkspaces({ kind: "recordKeys", recording: false }).catch(() => {});
+      },
       onRecord: (chord: string) => record(cell, chord),
       onClear: () => void apply((current) => unbind(current, cell), id),
     };
@@ -217,7 +228,7 @@ export default function KeysSetup({ snapshot, disabled, save }: SetupProps) {
               setStopPreference(value === "stop");
               if (wrap !== null) void apply((current) => setWrap(current, value === "stop"));
             }}
-            options={[{ value: "stop", label: "Stop", disabled: disabled ? "Saving" : undefined }, { value: "wrap", label: "Wrap around", disabled: disabled ? "Saving" : undefined }]} />
+            options={[{ value: "stop", label: "Stop", disabled: disabled ? "Fix tiling.toml first" : undefined }, { value: "wrap", label: "Wrap around", disabled: disabled ? "Fix tiling.toml first" : undefined }]} />
           {wrap === "mixed" && <small className="ws-warn"><Icon name="warn" /> Previous and next keys differ. Choose one for both.</small>}
           <small className="ws-muted">
             {stop

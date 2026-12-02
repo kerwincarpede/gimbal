@@ -546,6 +546,11 @@ pub(crate) enum Request {
     RunHook {
         hook: String,
     },
+    /// Releases Nimble's keys while the app records a key, so the chord
+    /// reaches the recorder.
+    RecordKeys {
+        recording: bool,
+    },
 }
 
 /// Mirrors `Management` in src/live-workspaces/api.ts.
@@ -613,6 +618,15 @@ fn handle(app: &AppHandle, request: Request) -> Result<Value, String> {
                 let _ = action;
                 Err("Window management is unavailable.".into())
             }
+        }
+        Request::RecordKeys { recording } => {
+            #[cfg(unix)]
+            if let Some(manager) = super::MANAGER.get() {
+                manager.record_keys(recording);
+            }
+            #[cfg(not(unix))]
+            let _ = recording;
+            Ok(Value::Null)
         }
         Request::RunHook { hook } => {
             #[cfg(unix)]

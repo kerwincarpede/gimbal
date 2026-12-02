@@ -129,7 +129,10 @@ function HookCard({ hook, field, title, tiling, disabled, save, result, canRun }
 }
 
 /** The hooks Nimble already runs, set up without editing a file. */
-export default function EventsSetup({ snapshot, disabled, save }: SetupProps) {
+export default function EventsSetup({ snapshot, disabled, save, openWorkspace }: SetupProps & {
+  /** Opens a Workspace in the inspector, where its own actions are. */
+  openWorkspace: (name: string) => void;
+}) {
   const { platform } = useHost();
   const tiling = snapshot.tiling ?? {};
   return (
@@ -144,6 +147,19 @@ export default function EventsSetup({ snapshot, disabled, save }: SetupProps) {
         <HookCard key={event.hook} {...event} tiling={tiling} disabled={disabled} save={save}
           result={snapshot.status.hooks?.[event.hook]} canRun={platform !== "windows"} />
       ))}
+      <section className="ws-card" aria-labelledby="ws-actions-title">
+        <h3 id="ws-actions-title">Workspace actions</h3>
+        <p className="ws-muted">Each Workspace can also run its own actions when you switch to it or leave it. Open a Workspace to set them under <strong>When you switch to</strong> and <strong>When you leave</strong>.</p>
+        {snapshot.workspaces.length > 0 && <ul className="ws-links">
+          {snapshot.workspaces.map((row) => {
+            const count = row.enter.length + row.leave.length;
+            return <li key={row.name}>
+              <button type="button" className="ws-link" onClick={() => openWorkspace(row.name)}>{row.name}</button>
+              <span className="ws-muted"> · {count ? `${count} ${count === 1 ? "action" : "actions"}` : "No actions"}</span>
+            </li>;
+          })}
+        </ul>}
+      </section>
       <p className="ws-muted">Commands run with <code>sh -c</code>, one at a time, and stop after 60 seconds. Saving a command runs it once while Nimble manages windows. Nimble makes no network request for them; only your command can.</p>
     </>
   );

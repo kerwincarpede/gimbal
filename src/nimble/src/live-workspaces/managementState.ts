@@ -26,10 +26,10 @@ export function stripState(status: ManagementStatus, empty: boolean): StripState
   if (status.recoveryError) {
     return { shape: "attention", heading: "Some windows couldn’t come back", reason: `${status.recoveryError} Their frames are still saved.`, primary: "recover" };
   }
-  if (status.ownership === "permissionRequired" || (status.enabled && status.permission === false)) {
+  if (status.ownership === "permissionRequired" || status.permission === false) {
     return { shape: "attention", heading: "Needs Accessibility access", reason: "macOS must allow Nimble to move windows. Nothing moves until it does.", primary: "permissions" };
   }
-  if (status.ownership === "conflict" || (status.enabled && status.conflict)) {
+  if (status.ownership === "conflict" || status.conflict) {
     return {
       shape: "attention", heading: `${status.conflict ?? "Another window manager"} is managing windows`, primary: "check",
       reason: "Nimble stays out of the way while it runs. Quit it to use Workspaces.",

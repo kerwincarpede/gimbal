@@ -38,6 +38,7 @@ function backend({ tiling = null, status = {}, problem = null, saveError = null 
           value = { ...value, status: { ...value.status, paused: request.action === "pause" } };
           return value;
         case "runHook": return hookRuns();
+        case "recordKeys": return null;
       }
     },
     runtime_request: ({ request }) => {
@@ -101,15 +102,19 @@ describe("Keys", () => {
   });
 
   it("names a clash, moves the key only when asked and refuses reserved keys", async () => {
-    const { saves } = backend({ tiling: { shortcuts: { direct: { "Alt+J": "focus left", "Alt+4": "workspace-switch Code" } } } });
+    const { saves, calls } = backend({ tiling: { shortcuts: { direct: { "Alt+J": "focus left", "Alt+4": "workspace-switch Code" } } } });
     page();
     await open(/^Keys/);
     const code = key("Switch to Code");
+    const recordKeys = () => calls.filter((call) => JSON.stringify(call.payload).includes("recordKeys")).map((call) => JSON.stringify(call.payload).includes('"recording":true'));
     fireEvent.click(code);
+    // Nimble's own keys let go while a cell records, and come back after.
+    expect(recordKeys()).toEqual([true]);
     fireEvent.keyDown(code, { key: "j", code: "KeyJ", altKey: true });
     expect(screen.getByText("⌥J already focuses the window to the left.")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Keep ⌥4" }));
     expect(saves).toHaveLength(0);
+    expect(recordKeys().slice(-1)).toEqual([false]);
 
     fireEvent.click(code);
     fireEvent.keyDown(code, { key: "j", code: "KeyJ", altKey: true });
@@ -260,6 +265,12 @@ describe("Events", () => {
     fireEvent.click(workspace.getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(saves).toHaveLength(3));
     expect(saves[2].hooks).toEqual({ focusChanged: "sketchybar --trigger front_app_switched" });
+
+    // Each Workspace's own actions are a click away.
+    const actions = within(screen.getByRole("region", { name: "Workspace actions" }));
+    expect(actions.getAllByText("· No actions")).toHaveLength(3);
+    fireEvent.click(actions.getByRole("button", { name: "Mail" }));
+    expect(await screen.findByRole("button", { name: "Rename Mail" })).toBeVisible();
   });
 
   it("can't run hooks on Windows and shows a save that lost a race", async () => {
@@ -318,6 +329,12 @@ describe("Management strip", () => {
     expect(screen.getByRole("button", { name: "Open permissions" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Turn on" })).toBeDisabled();
     permission.unmount();
+
+    backend({ status: { ownership: "disabled", enabled: false, permission: false } });
+    const off = page();
+    expect(await screen.findByText("Needs Accessibility access")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Turn on" })).toBeDisabled();
+    off.unmount();
 
     backend({ status: { ownership: "conflict", conflict: "AeroSpace" } });
     const conflict = page();

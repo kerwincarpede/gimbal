@@ -133,7 +133,9 @@ export type LiveWorkspaceRequest =
   | { kind: "status" }
   | { kind: "edit"; folder: string; basedOn: string; edit: WorkspaceEdit }
   | { kind: "manage"; action: Management }
-  | { kind: "runHook"; hook: HookName };
+  | { kind: "runHook"; hook: HookName }
+  /** Releases Nimble's Workspace and window keys for a while, so the Keys screen can record one. */
+  | { kind: "recordKeys"; recording: boolean };
 
 export type LiveWorkspaceResults = {
   load: WorkspaceSnapshot;
@@ -141,6 +143,7 @@ export type LiveWorkspaceResults = {
   edit: WorkspaceSnapshot;
   manage: WorkspaceSnapshot;
   runHook: HookResult;
+  recordKeys: null;
 };
 
 export function liveWorkspaces<R extends LiveWorkspaceRequest>(request: R): Promise<LiveWorkspaceResults[R["kind"]]> {

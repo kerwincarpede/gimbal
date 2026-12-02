@@ -1,7 +1,6 @@
 import { useState } from "react";
 import Dialog from "../app/Dialog";
 import { useOpenSettings } from "../app/openSettings";
-import { useHost } from "../app/platform";
 import type { Management, ManagementStatus } from "./api";
 import { MODE_NAMES, SHAPES, stripState } from "./managementState";
 
@@ -20,14 +19,13 @@ export default function ManagementStrip({ status, empty, busy, manage, refresh, 
   openKeys: () => void;
 }) {
   const openSettings = useOpenSettings();
-  const { platform } = useHost();
   const [restoring, setRestoring] = useState(false);
   if (status.ownership === "unsupported") {
     return (
       <section className="ws-strip" aria-label="Window management">
         <div>
           <strong><span className="ws-muted" aria-hidden="true">○ </span>Window management is available on macOS</strong>
-          <div className="ws-muted">Workspaces, keys, spacing and events set here are kept for your Mac.{platform === "linux" ? " On Wayland, Bench placement uses your desktop’s own commands." : ""}</div>
+          <div className="ws-muted">Workspaces, keys, spacing and events set here are kept for your Mac.</div>
         </div>
       </section>
     );

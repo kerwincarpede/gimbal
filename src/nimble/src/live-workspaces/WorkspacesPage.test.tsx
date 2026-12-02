@@ -83,6 +83,8 @@ function backend(workspaces: NamedWorkspace[] = [], overrides: Partial<Workspace
           return value;
         case "runHook":
           return { at: 1, ok: true, code: 0, message: null };
+        case "recordKeys":
+          return null;
       }
     },
     workspace_request: ({ request }) => {
