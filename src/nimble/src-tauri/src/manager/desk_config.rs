@@ -21,11 +21,14 @@ pub(crate) struct Named {
 }
 
 /// The plate colours desks without their own colour cycle through.
+// Only macOS and Linux run desks.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) const PLATE_COLORS: usize = 6;
 
 /// The colour the focus highlight uses for the desk at `position` in
 /// `[[desks.named]]`: its own `#rrggbb`, else the plate colour its position
 /// cycles to, as a CSS variable.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn desk_color(named: &[Named], position: usize) -> Option<String> {
     let desk = named.get(position)?;
     Some(match &desk.color {

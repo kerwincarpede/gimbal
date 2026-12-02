@@ -79,6 +79,13 @@
   background: var(--hl-color);
 }
 
+/* Without a compositor the overlay is cut to the mark's rectangles, so
+   solid marks stay square: rounded corners would show the cut's edges. */
+.hl-solid,
+.hl-solid .hl-c {
+  border-radius: 0;
+}
+
 /* Window management paused: the mark turns dashed. */
 .hl-paused,
 .hl-paused .hl-c {

@@ -586,10 +586,7 @@ fn sync_windows<R: Runtime>(app: &AppHandle<R>, enabled: bool) {
             None => create_overlay(app, &label),
         };
         if let Some(window) = window {
-            // Physical, so each overlay lands on its own display whatever
-            // the scale of the display it was made on.
-            let _ = window.set_position(*position);
-            let _ = window.set_size(*size);
+            place(&window, display, *position, *size);
             overlays.push((label, *display));
         }
     }
@@ -599,6 +596,26 @@ fn sync_windows<R: Runtime>(app: &AppHandle<R>, enabled: bool) {
         }
     }
     lock().overlays = overlays;
+}
+
+/// Puts an overlay over its display. macOS converts a physical frame with
+/// the overlay's current display's scale, not the target's, so it takes
+/// points there; Windows and X11 take physical pixels, so each overlay
+/// lands on its own display whatever the scale it was made at.
+fn place<R: Runtime>(
+    window: &WebviewWindow<R>,
+    display: &Display,
+    position: tauri::PhysicalPosition<i32>,
+    size: tauri::PhysicalSize<u32>,
+) {
+    if cfg!(target_os = "macos") {
+        let area = display.area;
+        let _ = window.set_position(tauri::LogicalPosition::new(area.x, area.y));
+        let _ = window.set_size(tauri::LogicalSize::new(area.width, area.height));
+    } else {
+        let _ = window.set_position(position);
+        let _ = window.set_size(size);
+    }
 }
 
 /// A monitor's physical frame in the trackers' desktop units.

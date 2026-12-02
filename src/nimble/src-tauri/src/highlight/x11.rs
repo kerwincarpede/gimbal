@@ -252,6 +252,9 @@ pub(crate) fn mark_rectangles(
         width: (rect.width + out * 2.0) * scale,
         height: (rect.height + out * 2.0) * scale,
     };
+    if settings.mark == Mark::Corners {
+        return corner_rectangles(boxed, width * scale, scale);
+    }
     let mut rectangles = ring_rectangles(boxed, width * scale);
     if settings.mark == Mark::Tag && !rectangles.is_empty() {
         let x = (rect.x - out + width + TAB_LEFT) * scale;
@@ -264,6 +267,37 @@ pub(crate) fn mark_rectangles(
         ));
     }
     rectangles
+}
+
+/// The Corners mark's four brackets in physical pixels: each arm is
+/// `clamp(12px, 14%, 28px)` of the box side long, as `.hl-c` draws it.
+pub(crate) fn corner_rectangles(
+    boxed: Rect,
+    thickness: f64,
+    scale: f64,
+) -> Vec<(i32, i32, u32, u32)> {
+    let arm = |side: f64| (side * 0.14).clamp(12.0 * scale, 28.0 * scale).min(side);
+    let (across, down) = (arm(boxed.width).ceil(), arm(boxed.height).ceil());
+    let band = thickness.ceil().max(0.0);
+    if boxed.width <= 0.0 || boxed.height <= 0.0 || band == 0.0 {
+        return Vec::new();
+    }
+    let (left, top) = (boxed.x.floor(), boxed.y.floor());
+    let right = (boxed.x + boxed.width).ceil();
+    let bottom = (boxed.y + boxed.height).ceil();
+    let r = |x: f64, y: f64, w: f64, h: f64| (x as i32, y as i32, w as u32, h as u32);
+    vec![
+        // Top left, top right, bottom left, bottom right: an arm along the
+        // top or bottom edge, then one down or up the side.
+        r(left, top, across, band),
+        r(left, top, band, down),
+        r(right - across, top, across, band),
+        r(right - band, top, band, down),
+        r(left, bottom - band, across, band),
+        r(left, bottom - down, band, down),
+        r(right - across, bottom - band, across, band),
+        r(right - band, bottom - down, band, down),
+    ]
 }
 
 /// When a move or resize of the focused window counts as a drag: from the
@@ -607,6 +641,15 @@ mod tests {
         assert_eq!(tag.len(), 5);
         assert_eq!(tag[4], (114, 40, 34, 6));
         assert!(mark_rectangles(window, &frame(Placement::Outside, Mark::None), 1.0).is_empty());
+        // Corners cut only the brackets, never the ring between them.
+        let corners = mark_rectangles(window, &frame(Placement::Outside, Mark::Corners), 1.0);
+        assert_eq!(corners.len(), 8);
+        let ring = mark_rectangles(window, &frame(Placement::Outside, Mark::Frame), 1.0);
+        let area = |rects: &[(i32, i32, u32, u32)]| -> u64 {
+            rects.iter().map(|r| u64::from(r.2) * u64::from(r.3)).sum()
+        };
+        assert!(area(&corners) < area(&ring) / 4);
+        assert!(corners.iter().all(|r| r.2 <= 28 && r.3 <= 28));
         assert_eq!(
             mark_rectangles(window, &frame(Placement::Outside, Mark::Aura), 1.0).len(),
             4

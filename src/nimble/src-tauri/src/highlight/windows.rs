@@ -62,12 +62,15 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// The DWM border colour for a window, when the border stands in for the mark.
+type BorderColor = dyn Fn(&Focused) -> Option<u32>;
+
 /// What the hook callback reports to, kept on the tracking thread because a
 /// WinEvent callback carries no context.
 struct Sink {
     report: Box<dyn Fn(Option<Focused>)>,
     drag: Box<dyn Fn(bool)>,
-    border: Box<dyn Fn(&Focused) -> Option<u32>>,
+    border: Box<BorderColor>,
     foreground: isize,
     last: Option<Option<Focused>>,
 }
