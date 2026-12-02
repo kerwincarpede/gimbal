@@ -30,7 +30,15 @@ Put the PATH line in your shell profile if needed. The link follows app upgrades
 | `nimble bench-reapply` | Reapplies the current bench's saved window placements, including Workspace targets on macOS. |
 | `nimble disable` | Brings back any parked windows, releases ownership and ends a pause. |
 
-Management starts disabled. **Launch** and **Rearrange windows** temporarily take precedence as `workspaceRecipe`; bench switch and reapply leave tiling running. While another detected tiler runs, Nimble yields ownership. `bench-switch`, `bench-back` and `bench-reapply` run across macOS and Linux (Unix builds) without enabling tiling or requiring window-manager support. Linux hosts expose inspection and report unsupported tiling management; Windows returns an unsupported-session error for CLI commands.
+Management starts disabled by default. **Launch** and **Rearrange windows** temporarily take precedence as `workspaceRecipe`. Bench switch and reapply leave tiling running. While another detected tiler runs, Nimble yields ownership. `bench-switch`, `bench-back` and `bench-reapply` run across macOS and Linux (Unix builds) without enabling tiling or requiring window-manager support. Linux hosts expose inspection and report unsupported tiling management. Windows returns an unsupported-session error for CLI commands.
+
+## Resume management at login on macOS
+
+In **Settings → General**, turn on **Start at login** and **Resume window management at login**. The second choice is off by default and applies only to this Mac. It works with focus-only desks and takes effect the next time Nimble starts from its login item. Opening Nimble yourself leaves management off until you run `nimble enable`.
+
+At login, Nimble tries to recover any parked windows first. It starts management only when recovery is clear, it has Accessibility access, and no competing manager or workspace recipe is active. When it stays off after a login launch, `nimble status` reports why in `loginManagementReason`. Once the cause is clear, use `nimble enable` to start managing windows in that session.
+
+To stop resuming management at future logins, turn off **Resume window management at login**. You can keep **Start at login** on. To stop management in the current session, run `nimble disable`.
 
 ## Persistent desks on macOS
 

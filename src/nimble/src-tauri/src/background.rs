@@ -13,6 +13,21 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Runtime, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 
+#[cfg(target_os = "macos")]
+mod login_item;
+
+#[cfg(target_os = "macos")]
+static LOGIN_ITEM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Registers the existing system login item with a first-launch marker on macOS.
+pub(crate) fn autostart_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    #[cfg(target_os = "macos")]
+    let args = Some(vec![login_item::ARG]);
+    #[cfg(not(target_os = "macos"))]
+    let args = None;
+    tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, args)
+}
+
 /// The main window's label.
 pub const MAIN: &str = "main";
 
@@ -139,6 +154,7 @@ pub fn on_second_launch<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
 /// Creates the tray icon. A desktop without a tray leaves the other reopen
 /// routes, and the page says so.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(not(target_os = "macos"))]
     apply_start_at_login(app);
     let created = (|| -> tauri::Result<()> {
         let menu = Menu::with_items(
@@ -263,6 +279,9 @@ pub fn start_at_login<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
 
 /// Turns Start at login on or off, and returns the setting as it now is.
 pub fn set_start_at_login<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    let _item_lock = LOGIN_ITEM_LOCK.lock().unwrap();
+
     let manager = app.autolaunch();
     let result = if enabled {
         manager.enable()
@@ -281,18 +300,39 @@ pub fn set_start_at_login<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Resu
 /// override.
 pub const START_AT_LOGIN: &str = "startAtLogin";
 
+/// The per-computer opt-in for placement on a macOS login launch.
+pub const RESUME_WINDOW_MANAGEMENT_AT_LOGIN: &str = "resumeWindowManagementAtLogin";
+
+/// Reads this Mac's opt-in without inheriting it from shared settings.
+pub fn resume_window_management_at_login(runtime: &crate::runtime::RuntimeState) -> bool {
+    cfg!(target_os = "macos")
+        && runtime
+            .own_setting(RESUME_WINDOW_MANAGEMENT_AT_LOGIN)
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
+}
+
 /// Brings the system's login item in line with the settings, at start and
 /// after an outside edit. An unset setting leaves the system as it is.
 pub fn apply_start_at_login<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(target_os = "macos")]
+    let _item_lock = LOGIN_ITEM_LOCK.lock().unwrap();
+
+    if let Err(error) = sync_start_at_login(app) {
+        eprintln!("Nimble could not change Start at login: {error}");
+    }
+}
+
+fn sync_start_at_login<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let Some(wanted) = app
         .try_state::<crate::runtime::RuntimeState>()
         .and_then(|runtime| runtime.setting(START_AT_LOGIN))
         .and_then(|value| value.as_bool())
     else {
-        return;
+        return Ok(());
     };
     if start_at_login(app).ok() == Some(wanted) {
-        return;
+        return Ok(());
     }
     let manager = app.autolaunch();
     let result = if wanted {
@@ -300,9 +340,34 @@ pub fn apply_start_at_login<R: Runtime>(app: &AppHandle<R>) {
     } else {
         manager.disable()
     };
-    if let Err(error) = result {
-        eprintln!("Nimble could not change Start at login: {error}");
+    result.map_err(|error| error.to_string())
+}
+
+/// Applies macOS login settings on the manager thread and upgrades an existing
+/// login item in place so its next launch carries the marker.
+#[cfg(target_os = "macos")]
+pub(crate) fn prepare_login_item<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
+    let _item_lock = LOGIN_ITEM_LOCK.lock().unwrap();
+    sync_start_at_login(app)?;
+    let enabled = start_at_login(app)?;
+    if enabled {
+        let label = &app.package_info().name;
+        let path = app
+            .path()
+            .home_dir()
+            .map_err(|e| e.to_string())?
+            .join("Library/LaunchAgents")
+            .join(format!("{label}.plist"));
+        login_item::mark_existing(&path, label)?;
     }
+    Ok(enabled)
+}
+
+/// Checks only the original process arguments. Second launches are handled
+/// by the single-instance callback and never enter the manager startup.
+#[cfg(target_os = "macos")]
+pub(crate) fn is_login_item_launch(args: &[String]) -> bool {
+    args.iter().skip(1).any(|arg| arg == login_item::ARG)
 }
 
 #[cfg(test)]
@@ -350,6 +415,16 @@ mod tests {
         assert!(hides_on_close("main"));
         assert!(hides_on_close("overlay"));
         assert!(!hides_on_close("settings"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_login_marker_is_for_manager_startup_and_is_not_a_second_launch_action() {
+        let marked = ["nimble".into(), login_item::ARG.into()];
+        assert!(is_login_item_launch(&marked));
+        assert!(!opens_leader(&marked));
+        assert!(!is_login_item_launch(&["nimble".into()]));
+        assert!(!is_login_item_launch(&[login_item::ARG.into()]));
     }
 
     #[test]

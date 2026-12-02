@@ -55,6 +55,8 @@ pub struct ComputerSettings {
     pub keyboard: Option<String>,
     /// The display each workspace prefers on this computer, by workspace name.
     pub desk_displays: Option<std::collections::BTreeMap<String, String>>,
+    /// Whether macOS login launches should resume window management.
+    pub resume_window_management_at_login: Option<bool>,
 }
 
 /// Whether `value` reads as `settings.toml`.
@@ -242,6 +244,20 @@ mod tests {
         assert_eq!(resolve(&store, "mac", "textScale"), Some(json!(110)));
         let text = std::fs::read_to_string(dir.path().join("computers.toml")).unwrap();
         assert!(text.contains("[pc]"), "{text}");
+    }
+
+    #[test]
+    fn resuming_management_at_login_is_saved_for_this_mac_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let key = crate::background::RESUME_WINDOW_MANAGEMENT_AT_LOGIN;
+        assert_eq!(own(&store, "studio", key), None);
+        save_override(&store, "studio", key, json!(true)).unwrap();
+
+        assert_eq!(own(&store, "studio", key), Some(json!(true)));
+        assert_eq!(own(&store, "portable", key), None);
+        assert!(!dir.path().join("settings.toml").exists());
+        assert!(check_computers(&json!({"studio": {(key): "yes"}})).is_err());
     }
 
     #[test]

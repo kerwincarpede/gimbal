@@ -27,6 +27,8 @@ export type RuntimeRequest =
   | { kind: "saveFile"; file: string; text: string; basedOn: string }
   | { kind: "startAtLogin" }
   | { kind: "setStartAtLogin"; enabled: boolean }
+  | { kind: "resumeWindowManagementAtLogin" }
+  | { kind: "setResumeWindowManagementAtLogin"; enabled: boolean }
   | { kind: "quit" }
   | { kind: "background" }
   | { kind: "pickFolder" }
@@ -57,6 +59,8 @@ export interface RuntimeResults {
   saveFile: { saved: boolean; revision?: string; errors: TextError[] };
   startAtLogin: boolean;
   setStartAtLogin: boolean;
+  resumeWindowManagementAtLogin: boolean;
+  setResumeWindowManagementAtLogin: boolean;
   quit: null;
   background: BackgroundStatus;
   pickFolder: string | null;

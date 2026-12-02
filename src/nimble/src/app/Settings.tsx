@@ -251,12 +251,20 @@ function ComputerRow() {
 function General() {
   const { platform } = useHost();
   const [startAtLogin, setStartAtLogin] = useState(false);
+  const [resumeAtLogin, setResumeAtLogin] = useState<boolean | null>(null);
   const [background, setBackground] = useState<BackgroundStatus | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   useEffect(() => {
     runtime({ kind: "startAtLogin" }).then(setStartAtLogin).catch(() => setStartAtLogin(false));
     runtime({ kind: "background" }).then(setBackground).catch(() => setBackground(null));
   }, []);
+  useEffect(() => {
+    if (platform === "macos") {
+      runtime({ kind: "resumeWindowManagementAtLogin" })
+        .then(setResumeAtLogin)
+        .catch((e: unknown) => setMessage(String(e)));
+    }
+  }, [platform]);
   const tray = trayName(platform);
   return (
     <>
@@ -279,6 +287,22 @@ function General() {
             onChange={(enabled) => runtime({ kind: "setStartAtLogin", enabled }).then(setStartAtLogin).catch((e: unknown) => setMessage(String(e)))}
           />
         </div>
+        {platform === "macos" && (
+          <div className="set-row">
+            <div>
+              <b>Resume window management at login</b>
+              <p>Requires Start at login. Nimble resumes management when it starts at login and has permission to manage windows.</p>
+            </div>
+            <Switch
+              label="Resume window management at login"
+              checked={resumeAtLogin ?? false}
+              disabled={resumeAtLogin === null}
+              onChange={(enabled) => runtime({ kind: "setResumeWindowManagementAtLogin", enabled })
+                .then(setResumeAtLogin)
+                .catch((e: unknown) => setMessage(String(e)))}
+            />
+          </div>
+        )}
         <div className="set-row">
           <div>
             <b>Closing the window</b>

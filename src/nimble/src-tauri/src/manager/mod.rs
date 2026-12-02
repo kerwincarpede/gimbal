@@ -70,6 +70,7 @@ struct State {
     observed_topology: Option<Topology>,
     isolation_recovery_error: Option<String>,
     recovery_error: Option<String>,
+    login_management_reason: Option<String>,
     tiled: usize,
     tiling_error: Option<String>,
     shortcut_error: Option<String>,
@@ -116,14 +117,18 @@ impl State {
         } else {
             "focus"
         };
-        json!({"version":1,"revision":self.revision,"host":"running",
+        let mut snapshot = json!({"version":1,"revision":self.revision,"host":"running",
             "capabilities":{"management":env.supported,"tiling":env.supported,"desks":env.supported},
             "permission":if env.supported {Some(env.permission)} else {None},
             "enabled":self.requested,"ownership":self.ownership(),"conflict":env.conflict,
             "shortcutError":self.shortcut_error,"paused":self.paused,"tiledWindows":self.tiled,"tilingError":self.tiling_error,
             "recoveryError":self.isolation_recovery_error.as_ref().or(self.recovery_error.as_ref()),
             "deskMode":mode,"deskRequestedMode":requested,"deskFallbackReason":self.isolation_reason,
-            "focusedApp":env.focused,"deskError":self.desk_error,"desks":if env.supported { self.desks.snapshot(&crate::tiling::screens(&env.displays)) } else {json!([])},"displays":env.displays})
+            "focusedApp":env.focused,"deskError":self.desk_error,"desks":if env.supported { self.desks.snapshot(&crate::tiling::screens(&env.displays)) } else {json!([])},"displays":env.displays});
+        if let Some(reason) = &self.login_management_reason {
+            snapshot["loginManagementReason"] = json!(reason);
+        }
+        snapshot
     }
 }
 
@@ -168,6 +173,7 @@ impl Manager {
                 observed_topology: None,
                 isolation_recovery_error: None,
                 recovery_error: None,
+                login_management_reason: None,
                 tiled: 0,
                 tiling_error: None,
                 shortcut_error: None,
@@ -370,6 +376,49 @@ impl Manager {
                     )
         });
     }
+    #[cfg(any(test, target_os = "macos"))]
+    fn resume_at_login(
+        &self,
+        login_launch: bool,
+        start_at_login: Result<bool, String>,
+        opted_in: bool,
+    ) {
+        if !login_launch {
+            return;
+        }
+        // Refresh also attempts journal recovery while placement is still off.
+        self.refresh();
+        self.update(|state| {
+            let reason = match start_at_login {
+                Err(error) => Some(format!("Could not check Start at login: {error}")),
+                Ok(false) => Some("Start at login is off.".into()),
+                Ok(true) if !opted_in => Some("Resume window management at login is off.".into()),
+                Ok(true) if state.isolation.needs_recovery() => {
+                    Some("Desk recovery was pending at login.".into())
+                }
+                Ok(true) if !state.observation.supported || !state.observation.permission => {
+                    Some("Window management needs Accessibility permission.".into())
+                }
+                Ok(true) => {
+                    if let Some(app) = &state.observation.conflict {
+                        Some(format!(
+                            "Another window manager was running at login: {app}."
+                        ))
+                    } else if state.recipes > 0 {
+                        Some("A workspace recipe was running at login.".into())
+                    } else {
+                        None
+                    }
+                }
+            };
+            if reason.is_none() {
+                state.requested = true;
+            }
+            state.login_management_reason = reason;
+            true
+        });
+    }
+
     fn recipe(&self, active: bool) {
         self.update(|state| {
             let idle = state.recipes == 0;
@@ -770,7 +819,16 @@ fn with_overlay(
 #[cfg(unix)]
 static MANAGER: std::sync::OnceLock<std::sync::Arc<Manager>> = std::sync::OnceLock::new();
 
-pub(crate) fn start(app: tauri::AppHandle) {
+// A recipe can start before the manager worker finishes its initial desktop
+// sample. Carry those reservations into the new state before it can place.
+#[cfg(unix)]
+static EARLY_RECIPES: Mutex<usize> = Mutex::new(0);
+
+pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
+    #[cfg(target_os = "macos")]
+    let login_launch = crate::background::is_login_item_launch(args);
+    #[cfg(not(target_os = "macos"))]
+    let _ = args;
     #[cfg(unix)]
     std::thread::spawn(move || {
         let config_app = app.clone();
@@ -799,27 +857,45 @@ pub(crate) fn start(app: tauri::AppHandle) {
         let run_bench = move |command: &str, target: Option<&str>| {
             crate::workspace::run_cli(&bench_app, command, target)
         };
-        let manager = MANAGER
-            .get_or_init(|| {
-                let manager = Manager::with_config(observe, read_desks).with_bench(run_bench);
-                #[cfg(target_os = "macos")]
-                {
-                    use tauri::Manager as _;
-                    let path = app
-                        .path()
-                        .app_local_data_dir()
-                        .map(|folder| folder.join("desk-recovery.json"))
-                        .map_err(|error| error.to_string());
-                    manager.state.lock().unwrap().isolation = Isolation::open(path);
-                }
-                std::sync::Arc::new(manager)
-            })
-            .clone();
+        let manager = Manager::with_config(observe, read_desks).with_bench(run_bench);
+        #[cfg(target_os = "macos")]
+        {
+            use tauri::Manager as _;
+            let path = app
+                .path()
+                .app_local_data_dir()
+                .map(|folder| folder.join("desk-recovery.json"))
+                .map_err(|error| error.to_string());
+            manager.state.lock().unwrap().isolation = Isolation::open(path);
+        }
+        let manager = {
+            let early_recipes = EARLY_RECIPES.lock().unwrap();
+            manager.state.lock().unwrap().recipes = *early_recipes;
+            MANAGER.get_or_init(|| std::sync::Arc::new(manager)).clone()
+        };
         let (tx, rx) = std::sync::mpsc::channel();
         if manager.events.set(tx.clone()).is_err() {
             return;
         }
-        if let Err(error) = endpoint::host(manager.clone()) {
+        #[cfg(target_os = "macos")]
+        let login_item = crate::background::prepare_login_item(&app);
+        #[cfg(target_os = "macos")]
+        if let Err(error) = &login_item {
+            eprintln!("Nimble could not prepare its login item: {error}");
+        }
+        let initialise = || {
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::Manager as _;
+                let runtime = app.state::<crate::runtime::RuntimeState>();
+                manager.resume_at_login(
+                    login_launch,
+                    login_item,
+                    crate::background::resume_window_management_at_login(&runtime),
+                );
+            }
+        };
+        if let Err(error) = endpoint::host(manager.clone(), initialise) {
             eprintln!("Nimble CLI unavailable: {error}");
             return;
         }
@@ -943,10 +1019,18 @@ impl Drop for Recipe {
 
 fn recipe(active: bool) {
     #[cfg(unix)]
-    if let Some(manager) = MANAGER.get() {
-        manager.recipe(active);
-        if let Some(tx) = manager.events.get() {
-            let _ = tx.send(Event::Wake);
+    {
+        let mut early = EARLY_RECIPES.lock().unwrap();
+        if let Some(manager) = MANAGER.get() {
+            drop(early);
+            manager.recipe(active);
+            if let Some(tx) = manager.events.get() {
+                let _ = tx.send(Event::Wake);
+            }
+        } else if active {
+            *early += 1;
+        } else {
+            *early = early.saturating_sub(1);
         }
     }
     #[cfg(not(unix))]
@@ -1171,6 +1255,110 @@ mod tests {
 
     fn snapshot(manager: &Manager) -> Value {
         manager.state.lock().unwrap().snapshot()
+    }
+
+    #[test]
+    fn login_management_requires_the_login_launch_and_both_preferences() {
+        let manual = Manager::new(observation);
+        manual.resume_at_login(false, Ok(true), true);
+        assert_eq!(snapshot(&manual)["ownership"], "disabled");
+        assert!(snapshot(&manual).get("loginManagementReason").is_none());
+
+        let login_disabled = Manager::new(observation);
+        login_disabled.resume_at_login(true, Ok(false), true);
+        assert_eq!(snapshot(&login_disabled)["ownership"], "disabled");
+        assert_eq!(
+            snapshot(&login_disabled)["loginManagementReason"],
+            "Start at login is off."
+        );
+
+        let resume_disabled = Manager::new(observation);
+        resume_disabled.resume_at_login(true, Ok(true), false);
+        assert_eq!(snapshot(&resume_disabled)["ownership"], "disabled");
+        assert_eq!(
+            snapshot(&resume_disabled)["loginManagementReason"],
+            "Resume window management at login is off."
+        );
+
+        let opted_in = Manager::new(observation);
+        opted_in.resume_at_login(true, Ok(true), true);
+        assert_eq!(snapshot(&opted_in)["ownership"], "manager");
+        assert_eq!(snapshot(&opted_in)["deskMode"], "focus");
+    }
+
+    #[test]
+    fn blocked_login_management_does_not_retry_after_permission_returns() {
+        let observed = Arc::new(Mutex::new(Observation {
+            permission: false,
+            ..observation()
+        }));
+        let obs = observed.clone();
+        let manager = Manager::new(move || obs.lock().unwrap().clone());
+        manager.resume_at_login(true, Ok(true), true);
+        assert_eq!(snapshot(&manager)["ownership"], "disabled");
+        assert!(
+            snapshot(&manager)["loginManagementReason"]
+                .as_str()
+                .unwrap()
+                .contains("Accessibility")
+        );
+        observed.lock().unwrap().permission = true;
+        manager.refresh();
+        assert_eq!(snapshot(&manager)["ownership"], "disabled");
+    }
+
+    #[test]
+    fn login_management_leaves_placement_with_other_managers_and_recipes() {
+        let competitor = Manager::new(|| Observation {
+            conflict: Some("AeroSpace".into()),
+            ..observation()
+        });
+        competitor.resume_at_login(true, Ok(true), true);
+        assert_eq!(snapshot(&competitor)["ownership"], "disabled");
+        assert!(
+            snapshot(&competitor)["loginManagementReason"]
+                .as_str()
+                .unwrap()
+                .contains("AeroSpace")
+        );
+
+        let active_recipe = Manager::new(observation);
+        active_recipe.recipe(true);
+        active_recipe.resume_at_login(true, Ok(true), true);
+        assert_eq!(snapshot(&active_recipe)["ownership"], "disabled");
+        assert!(
+            snapshot(&active_recipe)["loginManagementReason"]
+                .as_str()
+                .unwrap()
+                .contains("recipe")
+        );
+        active_recipe.recipe(false);
+        assert_eq!(snapshot(&active_recipe)["ownership"], "disabled");
+    }
+
+    #[test]
+    fn login_management_attempts_journal_recovery_before_requesting_placement() {
+        let folder = tempfile::tempdir().unwrap();
+        let journal = folder.path().join("desk-recovery.json");
+        std::fs::write(&journal, b"Unreadable journal").unwrap();
+        let manager = Manager::new(observation);
+        manager.state.lock().unwrap().isolation = Isolation::open(Ok(journal));
+        assert!(snapshot(&manager)["recoveryError"].is_null());
+
+        manager.resume_at_login(true, Ok(true), true);
+
+        assert_eq!(snapshot(&manager)["ownership"], "disabled");
+        assert_eq!(snapshot(&manager)["deskMode"], "recoveryPending");
+        assert!(
+            snapshot(&manager)["recoveryError"]
+                .as_str()
+                .unwrap()
+                .contains("journal")
+        );
+        assert_eq!(
+            snapshot(&manager)["loginManagementReason"],
+            "Desk recovery was pending at login."
+        );
     }
 
     #[test]

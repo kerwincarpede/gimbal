@@ -21,6 +21,7 @@ const SNAPSHOT: ConfigSnapshot = { folder: "/home/me/.config/nimble", revision: 
 interface Backend {
   permissions?: Permissions | (() => Permissions);
   startAtLogin?: boolean;
+  resumeAtLogin?: boolean;
   setStartAtLogin?: (enabled: boolean) => boolean;
   tray?: boolean;
   quit?: () => null;
@@ -46,6 +47,10 @@ function backend(options: Backend = {}): CommandCall[] {
           return options.startAtLogin ?? false;
         case "setStartAtLogin":
           return options.setStartAtLogin ? options.setStartAtLogin(request.enabled) : request.enabled;
+        case "resumeWindowManagementAtLogin":
+          return options.resumeAtLogin ?? false;
+        case "setResumeWindowManagementAtLogin":
+          return request.enabled;
         case "background":
           return { tray: options.tray ?? true };
         case "quit":
@@ -214,6 +219,42 @@ describe("Settings", () => {
       fireEvent.click(toggle);
       await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
       expect(requests(calls, "setStartAtLogin")).toEqual([{ kind: "setStartAtLogin", enabled: false }]);
+      expect(screen.queryByRole("switch", { name: "Resume window management at login" })).toBeNull();
+      expect(requests(calls, "resumeWindowManagementAtLogin")).toEqual([]);
+    });
+
+    it("saves the two login preferences separately on macOS", async () => {
+      const calls = backend();
+      settings({ platform: "macos" });
+      const start = screen.getByRole("switch", { name: "Start at login" });
+      const resume = screen.getByRole("switch", { name: "Resume window management at login" });
+      await waitFor(() => expect(resume).toBeEnabled());
+      expect(resume).toHaveAttribute("aria-checked", "false");
+      expect(screen.getByText(/Requires Start at login/)).toBeInTheDocument();
+
+      fireEvent.click(resume);
+      await waitFor(() => expect(resume).toHaveAttribute("aria-checked", "true"));
+      expect(start).toHaveAttribute("aria-checked", "false");
+      expect(requests(calls, "setStartAtLogin")).toEqual([]);
+
+      fireEvent.click(start);
+      await waitFor(() => expect(start).toHaveAttribute("aria-checked", "true"));
+      fireEvent.click(resume);
+      await waitFor(() => expect(resume).toHaveAttribute("aria-checked", "false"));
+      expect(start).toHaveAttribute("aria-checked", "true");
+      expect(requests(calls, "setStartAtLogin")).toEqual([{ kind: "setStartAtLogin", enabled: true }]);
+      expect(requests(calls, "setResumeWindowManagementAtLogin")).toEqual([
+        { kind: "setResumeWindowManagementAtLogin", enabled: true },
+        { kind: "setResumeWindowManagementAtLogin", enabled: false },
+      ]);
+    });
+
+    it("loads this Mac's saved resume preference when Start at login is off", async () => {
+      backend({ resumeAtLogin: true });
+      settings({ platform: "macos" });
+      await waitFor(() => expect(screen.getByRole("switch", { name: "Resume window management at login" }))
+        .toHaveAttribute("aria-checked", "true"));
+      expect(screen.getByRole("switch", { name: "Start at login" })).toHaveAttribute("aria-checked", "false");
     });
 
     it("says why Start at login could not change", async () => {
