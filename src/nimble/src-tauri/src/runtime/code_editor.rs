@@ -73,7 +73,7 @@ impl Vscode {
 
 /// Visual Studio Code on this computer, if it is installed.
 pub fn vscode(platform: Platform, machine: &Machine) -> Option<Vscode> {
-    let found = |folders: &[PathBuf], names: &[&str]| {
+    let found = |folders: &[PathBuf], names: &[PathBuf]| {
         folders
             .iter()
             .flat_map(|folder| names.iter().map(move |name| folder.join(name)))
@@ -82,23 +82,27 @@ pub fn vscode(platform: Platform, machine: &Machine) -> Option<Vscode> {
     let path = |path: PathBuf| path.to_string_lossy().into_owned();
     match platform {
         Platform::Macos => {
-            found(&machine.applications, &["Visual Studio Code.app"]).map(|app| Vscode {
+            found(&machine.applications, &["Visual Studio Code.app".into()]).map(|app| Vscode {
                 program: "open".into(),
                 leading: vec!["-a".into(), path(app)],
             })
         }
-        Platform::Windows => {
-            found(&machine.programs, &["Microsoft VS Code/Code.exe"]).map(|exe| Vscode {
-                program: path(exe),
-                leading: Vec::new(),
-            })
-        }
-        Platform::Linux => {
-            found(&machine.commands, &["code", "com.visualstudio.code"]).map(|command| Vscode {
-                program: path(command),
-                leading: Vec::new(),
-            })
-        }
+        Platform::Windows => found(
+            &machine.programs,
+            &[Path::new("Microsoft VS Code").join("Code.exe")],
+        )
+        .map(|exe| Vscode {
+            program: path(exe),
+            leading: Vec::new(),
+        }),
+        Platform::Linux => found(
+            &machine.commands,
+            &["code".into(), "com.visualstudio.code".into()],
+        )
+        .map(|command| Vscode {
+            program: path(command),
+            leading: Vec::new(),
+        }),
     }
 }
 
