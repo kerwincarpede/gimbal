@@ -4,6 +4,7 @@ import type { AppInfo } from "../app/api";
 import type { TextSizeStep } from "../app/textSize";
 import type { Theme } from "../app/theme";
 import type { InstallProgress, UpdateChannel, UpdateInfo } from "../app/updates";
+import type { DropZoneState } from "../dropzone/DropZoneWindow";
 import type { HighlightRequest, HighlightResults } from "../focus/api";
 import type { LeaderRequest, LeaderResults } from "../leader/api";
 import type { LiveWorkspaceRequest, LiveWorkspaceResults } from "../live-workspaces/api";
@@ -36,6 +37,7 @@ type Commands = {
   leader_request: RequestCommand<LeaderRequest, LeaderResults>;
   workspace_request: RequestCommand<WorkspaceRequest, WorkspaceResults>;
   highlight_request: RequestCommand<HighlightRequest, HighlightResults>;
+  dropzone_state: (args: { label: string }) => DropZoneState;
   /** `listen()` from @tauri-apps/api/event. */
   "plugin:event|listen": () => number;
   "plugin:event|unlisten": () => null;

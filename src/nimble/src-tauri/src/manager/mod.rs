@@ -1871,6 +1871,7 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
         }
         #[cfg(target_os = "macos")]
         {
+            crate::dropzone::install(app.clone());
             let watched = manager.clone();
             // Only while Nimble places windows; a busy manager is.
             crate::tiling::watch::start(move || {
@@ -2198,6 +2199,39 @@ impl Drop for Recipe {
 pub(crate) fn window_settled() {
     if let Some(manager) = MANAGER.get() {
         manager.wake();
+    }
+}
+
+/// The manager is busy with a step or command.
+#[cfg(target_os = "macos")]
+pub(crate) struct Busy;
+
+/// What dropping the window being dragged now would do: the part of a tile
+/// to light up, whether it swaps or inserts, and the dragged window's
+/// number; `None` when there is no zone. Never waits on a busy manager; it
+/// answers `Busy` then, so the caller keeps what it shows.
+#[cfg(target_os = "macos")]
+pub(crate) fn drop_zone_now() -> Result<
+    Option<(
+        crate::tiling::Rect,
+        crate::tiling::dropzone::Zone,
+        Option<u32>,
+    )>,
+    Busy,
+> {
+    let Some(manager) = MANAGER.get() else {
+        return Ok(None);
+    };
+    let tiler = manager.tiler.try_lock().map_err(|_| Busy)?;
+    Ok(tiler.drop_zone_now())
+}
+
+/// The mouse went up after a drag: remembers where the window was dropped,
+/// for the step that sees it at rest.
+#[cfg(target_os = "macos")]
+pub(crate) fn record_drop() {
+    if let Some(manager) = MANAGER.get() {
+        manager.tiler.lock().unwrap().record_drop();
     }
 }
 

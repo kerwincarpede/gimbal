@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "dropzone",
+  "description": "Capability for the drop-zone overlays: they only listen for what to draw",
+  "windows": ["dropzone-*"],
+  "permissions": [
+    "core:default"
+  ]
+}

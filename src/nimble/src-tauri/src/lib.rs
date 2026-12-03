@@ -3,6 +3,7 @@ use tauri::Manager;
 
 pub mod appearance;
 pub mod background;
+pub mod dropzone;
 pub mod highlight;
 pub mod leader;
 pub mod manager;
@@ -93,6 +94,7 @@ pub fn run() {
             workspace::workspace_request,
             manager::editor::live_workspace_request,
             highlight::highlight_request,
+            dropzone::dropzone_state,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Nimble")
