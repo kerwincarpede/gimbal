@@ -144,6 +144,13 @@ struct Tracked {
 /// then left where it settled, so it never causes a move loop.
 const RETRIES: u8 = 2;
 
+/// Whether a window at `frame` has a different size from its tile `target`,
+/// so it was resized rather than only moved.
+fn resized(frame: Rect, target: Rect) -> bool {
+    (frame.width - target.width).abs() > TOLERANCE
+        || (frame.height - target.height).abs() > TOLERANCE
+}
+
 /// How long a recorded drop waits for its window to come to rest.
 const DROP_LIFE: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -196,6 +203,10 @@ pub struct Engine {
     /// Whether the left mouse button was down when the desktop was read. A
     /// window away from its tile is left alone until it is up.
     button: bool,
+    /// Whether the button was down at the previous step. The watcher
+    /// records a drop a few milliseconds after release, so a step that sees
+    /// the button just come up before then waits one more step.
+    held: bool,
 }
 
 /// A floated window's tree and the window it sat after, or before when it
@@ -318,6 +329,8 @@ impl Engine {
         observed: &[Observed],
         config: &TilingConfig,
     ) -> Vec<Move> {
+        // The button came up since the previous step.
+        let released = std::mem::replace(&mut self.held, self.button) && !self.button;
         if screens.is_empty() {
             return Vec::new();
         }
@@ -571,14 +584,24 @@ impl Engine {
                 // from. It is handled once the button is up.
             } else if !still {
                 // Still moving, such as mid-drag: wait for it to stop.
+            } else if tracked.settled
+                && released
+                && !resized(window.frame, target)
+                && !self
+                    .dropped
+                    .as_ref()
+                    .is_some_and(|(dragged, _, _)| *dragged == id)
+            {
+                // Moved by hand and just let go, but the drop is not recorded
+                // yet: the watcher records it moments after release, and its
+                // wake places the window from it.
             } else if tracked.settled {
                 // Moved by hand after it was placed and now at rest: a window
                 // dropped on another display joins the desk shown there, then
                 // goes into a tile once.
                 tracked.settled = false;
                 tracked.target = None;
-                let resized = (window.frame.width - target.width).abs() > TOLERANCE
-                    || (window.frame.height - target.height).abs() > TOLERANCE;
+                let resized = resized(window.frame, target);
                 if resized
                     && self.desks.display(&key) == here
                     && self.fullscreen.get(&key) != Some(&id)
@@ -4312,7 +4335,7 @@ mod tests {
         windows[0].frame = rect(600, 100, 500, 500);
         engine.button = true;
         engine.record_drop(1, windows[0].frame, 750, 250);
-        // Held at rest for many ticks: no retile, no weights, no minimums.
+        // Held at rest for many ticks: no retile and no minimums.
         for _ in 0..6 {
             assert!(engine.step(&screens, &windows, &config).is_empty());
         }
@@ -4330,6 +4353,81 @@ mod tests {
                     frame: rect(0, 0, 500, 500)
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn a_drop_recorded_just_after_release_still_swaps() {
+        let (mut engine, screens, mut windows, config) = pair();
+        windows[0].frame = rect(600, 100, 500, 500);
+        engine.button = true;
+        for _ in 0..4 {
+            assert!(engine.step(&screens, &windows, &config).is_empty());
+        }
+        // A tick between release and the watcher recording the drop: the
+        // window waits instead of tiling back.
+        engine.button = false;
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        engine.record_drop(1, windows[0].frame, 750, 250);
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![
+                Move {
+                    id: 1,
+                    frame: rect(500, 0, 500, 500)
+                },
+                Move {
+                    id: 2,
+                    frame: rect(0, 0, 500, 500)
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_release_over_nothing_tiles_back_one_step_later() {
+        let (mut engine, screens, mut windows, config) = pair();
+        windows[0].frame = rect(200, 100, 500, 500);
+        engine.button = true;
+        for _ in 0..4 {
+            assert!(engine.step(&screens, &windows, &config).is_empty());
+        }
+        engine.button = false;
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![Move {
+                id: 1,
+                frame: rect(0, 0, 500, 500)
+            }]
+        );
+    }
+
+    #[test]
+    fn a_held_resize_waits_for_the_button_then_becomes_weights() {
+        let (mut engine, screens, mut windows, config) = pair();
+        let tiles = engine.tiles();
+        windows[0].frame = rect(0, 0, 700, 500);
+        engine.button = true;
+        // Held at its new size for many ticks: nothing moves and the tiles
+        // keep their split.
+        for _ in 0..6 {
+            assert!(engine.step(&screens, &windows, &config).is_empty());
+        }
+        assert_eq!(engine.tiles(), tiles);
+        assert!(engine.minimums.is_empty());
+        // Let go: the shared edge it moved becomes the new split at once.
+        engine.button = false;
+        let moves = engine.step(&screens, &windows, &config);
+        assert!(moves.contains(&Move {
+            id: 2,
+            frame: rect(700, 0, 300, 500)
+        }));
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        assert_eq!(
+            engine.tiles(),
+            vec![(1, rect(0, 0, 700, 500)), (2, rect(700, 0, 300, 500))]
         );
     }
 
