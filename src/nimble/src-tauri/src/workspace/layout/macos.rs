@@ -145,6 +145,35 @@ impl Desktop {
     }
 }
 
+/// The window server's number for an AppKit display on this connection.
+pub(crate) fn screen_number(screen: &NSScreen) -> Option<u32> {
+    Some(
+        screen
+            .deviceDescription()
+            .objectForKey(&NSString::from_str("NSScreenNumber"))?
+            .downcast::<NSNumber>()
+            .ok()?
+            .unsignedIntValue(),
+    )
+}
+
+/// The stable identifier the window manager uses for this display.
+pub(crate) fn display_uuid(raw_id: u32) -> Option<String> {
+    // SAFETY: Both CF functions return owned references when successful.
+    unsafe {
+        let uuid = CGDisplayCreateUUIDFromDisplayID(raw_id);
+        if uuid.is_null() {
+            return None;
+        }
+        let uuid = CFUUID::wrap_under_create_rule(uuid);
+        let id = CFUUIDCreateString(ptr::null(), uuid.as_concrete_TypeRef());
+        if id.is_null() {
+            return None;
+        }
+        Some(CFString::wrap_under_create_rule(id).to_string())
+    }
+}
+
 fn displays_on_main() -> Result<Vec<Display>, String> {
     let marker = MainThreadMarker::new().ok_or("Display work areas need the macOS main thread.")?;
     let screens = NSScreen::screens(marker);
@@ -156,26 +185,8 @@ fn displays_on_main() -> Result<Vec<Display>, String> {
         .iter()
         .enumerate()
         .filter_map(|(index, screen)| {
-            let raw_id = screen
-                .deviceDescription()
-                .objectForKey(&NSString::from_str("NSScreenNumber"))?
-                .downcast::<NSNumber>()
-                .ok()?
-                .unsignedIntValue();
-            // SAFETY: The display ID comes from NSScreen. Both CF functions return
-            // owned references when successful.
-            let id = unsafe {
-                let uuid = CGDisplayCreateUUIDFromDisplayID(raw_id);
-                if uuid.is_null() {
-                    return None;
-                }
-                let uuid = CFUUID::wrap_under_create_rule(uuid);
-                let id = CFUUIDCreateString(ptr::null(), uuid.as_concrete_TypeRef());
-                if id.is_null() {
-                    return None;
-                }
-                CFString::wrap_under_create_rule(id).to_string()
-            };
+            let raw_id = screen_number(&screen)?;
+            let id = display_uuid(raw_id)?;
             let frame = screen.visibleFrame();
             // AppKit gives screen coordinates in points from the lower left.
             // AX uses points from the upper left of the primary display.

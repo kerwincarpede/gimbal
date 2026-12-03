@@ -54,6 +54,7 @@ The Hyper mark blends accent into signal through OKLCH, the one place the two me
 
 - **Instrument Sans** (`--ui`) for the interface, at 13.5 px with tabular figures.
 - **IBM Plex Mono** (`--mono`) for anything you could type: keys, commands, paths, URLs, and small uppercase eyebrows.
+- The Workspace bar uses **Geist** at 13 points with tabular figures and **Geist Mono** for keys, paths and section labels.
 - Headings are short, semi-bold and slightly tight (`letter-spacing` around `-0.03em`).
 
 ## Shape

@@ -610,10 +610,11 @@ impl TilingConfig {
             .map_or(global, |inner| inner.resolve(global))
     }
 
-    /// The area windows tile into: the visible area less the outer gaps.
+    /// The area windows tile into after reserving the bar and outer gaps.
     /// Gaps on one axis never take more than half of it, so a small display
     /// still gets usable tiles inside its visible area.
     pub fn tiling_area(&self, id: &str, name: &str, visible: Rect) -> Rect {
+        let visible = crate::bar::available_area(id, visible);
         let overrides = self.rule(id, name).map(|rule| &rule.outer);
         let pick = |side: Option<i32>, default: i32| side.unwrap_or(default).max(0);
         let top = pick(overrides.and_then(|o| o.top), self.outer.top);

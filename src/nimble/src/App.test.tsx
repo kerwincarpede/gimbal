@@ -1,4 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { emit } from "@tauri-apps/api/event";
+import { BAR_OPEN_WORKSPACES_EVENT } from "./bar/api";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { resetSettings } from "./runtime/settingStore";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { UpdateInfo } from "./app/updates";
@@ -143,6 +145,15 @@ function sections() {
 async function ready(shortcut: string) {
   await waitFor(() => expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("title", `Settings (${shortcut})`));
 }
+
+it("opens Workspaces when the bar's overflow button reopens Nimble", async () => {
+  backend({ platform: "macos" });
+  render(<App />);
+  expect(within(sections()).getByRole("button", { name: "Benches" })).toHaveAttribute("aria-current", "page");
+
+  await act(() => emit(BAR_OPEN_WORKSPACES_EVENT));
+  expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
+});
 
 describe("App", () => {
   beforeEach(() => localStorage.clear());

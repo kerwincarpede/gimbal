@@ -1,4 +1,6 @@
 import "./App.css";
+import { listen } from "@tauri-apps/api/event";
+import { BAR_OPEN_WORKSPACES_EVENT } from "./bar/api";
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { HostContext, type Host } from "./app/platform";
 import { OpenAppRulesContext } from "./app/openAppRules";
@@ -88,6 +90,15 @@ function App() {
       return next;
     });
   }, []);
+
+  useEffect(() => {
+    if (host.platform !== "macos") return;
+    const stop = listen(BAR_OPEN_WORKSPACES_EVENT, () => {
+      setSettings(null);
+      go("live-workspaces");
+    }, { target: "main" });
+    return () => void stop.then((unlisten) => unlisten()).catch(() => {});
+  }, [go, host.platform]);
 
   const openSettings = useCallback((section: SettingsSection = "general") => setSettings(section), []);
   // Each request opens App rules once, even when the Workspaces page is already showing.

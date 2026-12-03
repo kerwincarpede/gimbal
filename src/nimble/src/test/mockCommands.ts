@@ -4,6 +4,7 @@ import type { AppInfo } from "../app/api";
 import type { TextSizeStep } from "../app/textSize";
 import type { Theme } from "../app/theme";
 import type { InstallProgress, UpdateChannel, UpdateInfo } from "../app/updates";
+import type { BarSettingsRequest, BarSettingsStatus, BarState } from "../bar/api";
 import type { DropZoneState } from "../dropzone/DropZoneWindow";
 import type { HighlightRequest, HighlightResults } from "../focus/api";
 import type { LeaderRequest, LeaderResults } from "../leader/api";
@@ -19,6 +20,10 @@ type RequestCommand<Req extends { kind: string }, Res extends Record<Req["kind"]
 /** The Rust commands the page can call, by name, typed by hand from src-tauri/src/. */
 type Commands = {
   app_info: () => AppInfo;
+  bar_state: () => BarState;
+  bar_settings: (args: BarSettingsRequest) => BarSettingsStatus;
+  bar_open_workspaces: () => null;
+  bar_close: () => null;
   text_scale: () => number;
   set_text_scale: (args: { scale: number }) => number;
   step_text_scale: (args: { step: TextSizeStep }) => number;

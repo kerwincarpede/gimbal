@@ -3,6 +3,7 @@ use tauri::Manager;
 
 pub mod appearance;
 pub mod background;
+mod bar;
 pub mod dropzone;
 pub mod highlight;
 pub mod leader;
@@ -69,6 +70,7 @@ pub fn run() {
             appearance::start(app.handle());
             runtime::start_watch(app.handle());
             let args: Vec<String> = std::env::args().collect();
+            bar::start(app.handle());
             manager::start(app.handle().clone(), &args);
             background::start(app.handle());
             leader::start(app.handle());
@@ -76,9 +78,16 @@ pub fn run() {
             background::on_first_launch(app.handle(), &args);
             Ok(())
         })
-        .on_window_event(background::on_window_event)
+        .on_window_event(|window, event| {
+            background::on_window_event(window, event);
+            bar::on_window_event(window, event);
+        })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            bar::settings::bar_settings,
+            bar::bar_state,
+            bar::bar_close,
+            bar::bar_open_workspaces,
             appearance::text_scale,
             appearance::set_text_scale,
             appearance::step_text_scale,

@@ -102,6 +102,8 @@ enum Event {
     Key(u32, bool),
     Command(Action, std::sync::mpsc::Sender<Result<(), String>>),
     Wake,
+    #[cfg(target_os = "macos")]
+    BarChanged,
 }
 
 #[cfg(unix)]
@@ -503,7 +505,7 @@ impl Manager {
         Self::check_isolation(&mut state, &mut tiler, &screens);
         drop(tiler);
         state.revision += 1;
-        self.changed.notify_all();
+        self.notify_changed();
         self.wake();
         if state.pending_exclusion_releases.is_empty() {
             Ok(())
@@ -518,6 +520,29 @@ impl Manager {
     fn bench_command(&self, command: &str, target: Option<&str>) -> Result<(), String> {
         (self.run_bench)(command, target)
     }
+    fn notify_changed(&self) {
+        self.changed.notify_all();
+        #[cfg(target_os = "macos")]
+        if crate::bar::has_visible_panels()
+            && let Some(tx) = self.events.get()
+        {
+            let _ = tx.send(Event::BarChanged);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn bar_workspaces(&self) -> crate::bar::Workspaces {
+        let state = self.state.lock().unwrap();
+        if state.ownership() != "manager" {
+            return crate::bar::Workspaces::default();
+        }
+        let screens = crate::tiling::screens(&state.observation.displays);
+        crate::bar::Workspaces {
+            managing: true,
+            rows: state.desks.bar_rows(&screens),
+        }
+    }
+
     fn wake(&self) {
         if let Some(tx) = self.events.get() {
             let _ = tx.send(Event::Wake);
@@ -551,7 +576,7 @@ impl Manager {
                 self.check_after_pause(&mut state);
             }
             state.revision += 1;
-            self.changed.notify_all();
+            self.notify_changed();
         }
         drop(state);
         if !enable && let Some(runner) = self.action_runner.get() {
@@ -578,7 +603,7 @@ impl Manager {
                 self.check_after_pause(&mut state);
             }
             state.revision += 1;
-            self.changed.notify_all();
+            self.notify_changed();
         }
         drop(state);
         if pause && let Some(runner) = self.action_runner.get() {
@@ -1062,7 +1087,7 @@ impl Manager {
                 state.isolation.decline(error.clone());
                 state.isolation_reason = Some(error.clone());
                 state.revision += 1;
-                self.changed.notify_all();
+                self.notify_changed();
             }
             return Err(error);
         }
@@ -1125,7 +1150,7 @@ impl Manager {
                 state.isolation.decline(error.clone());
                 state.isolation_reason = Some(error.clone());
                 state.revision += 1;
-                self.changed.notify_all();
+                self.notify_changed();
                 return Err(error);
             }
             let transferred = switch
@@ -1185,7 +1210,7 @@ impl Manager {
                     state.isolation.decline(error.clone());
                     state.isolation_reason = Some(error.clone());
                     state.revision += 1;
-                    self.changed.notify_all();
+                    self.notify_changed();
                     return Err(error);
                 }
                 Err(_) => {}
@@ -1208,7 +1233,7 @@ impl Manager {
             self.action_debounce,
         );
         state.revision += 1;
-        self.changed.notify_all();
+        self.notify_changed();
         // Run the hooks for the new desk now, not at the next tick. A bench
         // sends many windows without changing focus, so the tick is enough.
         if !bench && let Some(tx) = self.events.get() {
@@ -1352,7 +1377,7 @@ impl Manager {
             tiler.acknowledge_placement(id);
         }
         state.revision += 1;
-        self.changed.notify_all();
+        self.notify_changed();
         result
     }
 
@@ -1379,7 +1404,7 @@ impl Manager {
         let restrict_sweep = journalled || state.isolation.used();
         if !sweep && !tiler.has_placements() && !journalled {
             state.revision += 1;
-            self.changed.notify_all();
+            self.notify_changed();
             return Ok(());
         }
         let result = (|| {
@@ -1417,7 +1442,7 @@ impl Manager {
             None
         };
         state.revision += 1;
-        self.changed.notify_all();
+        self.notify_changed();
         result
     }
 
@@ -1658,7 +1683,7 @@ impl Manager {
                 state.desks.assign(id, &desk);
             }
             state.revision += 1;
-            self.changed.notify_all();
+            self.notify_changed();
         }
         result
     }
@@ -1667,7 +1692,7 @@ impl Manager {
         let mut state = self.state.lock().unwrap();
         if change(&mut state) {
             state.revision += 1;
-            self.changed.notify_all();
+            self.notify_changed();
         }
     }
 }
@@ -2117,6 +2142,8 @@ fn run_loop(
     };
     let mut hooks = hooks::Hooks::default();
     let mut tick = Instant::now();
+    #[cfg(target_os = "macos")]
+    let mut bar_workspaces = None;
     loop {
         let now = Instant::now();
         if now >= tick {
@@ -2131,6 +2158,16 @@ fn run_loop(
             let sample = manager.tick(refresh, &mut config, &settings);
             hooks.sample(sample, &config.hooks);
             tick = Instant::now() + Duration::from_secs(1);
+        }
+        #[cfg(target_os = "macos")]
+        if crate::bar::has_visible_panels() {
+            let next = manager.bar_workspaces();
+            if bar_workspaces.as_ref() != Some(&next) {
+                crate::bar::publish(app, next.clone());
+                bar_workspaces = Some(next);
+            }
+        } else {
+            bar_workspaces = None;
         }
         manager.poll_actions(Instant::now());
         let active = manager.state.lock().unwrap().keys_active(Instant::now());
@@ -2155,6 +2192,8 @@ fn run_loop(
         let (binding, response) = match event {
             Ok(Event::Command(action, response)) => (Some(Binding::Window(action)), Some(response)),
             Ok(Event::Key(id, pressed)) => (key_loop.keys.key(id, pressed, Instant::now()), None),
+            #[cfg(target_os = "macos")]
+            Ok(Event::BarChanged) => continue,
             Ok(Event::Wake) => {
                 tick = Instant::now();
                 continue;
@@ -2193,6 +2232,14 @@ pub(crate) struct Recipe;
 impl Drop for Recipe {
     fn drop(&mut self) {
         recipe(false);
+    }
+}
+
+/// Gives a newly visible Workspace bar the manager's latest state.
+#[cfg(target_os = "macos")]
+pub(crate) fn bar_changed() {
+    if let Some(tx) = MANAGER.get().and_then(|manager| manager.events.get()) {
+        let _ = tx.send(Event::BarChanged);
     }
 }
 

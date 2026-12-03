@@ -430,6 +430,31 @@ impl Desks {
             .collect()
     }
 
+    /// The bar's display assignments and occupied counts in configured order.
+    #[cfg(any(test, target_os = "macos"))]
+    pub(super) fn bar_rows(&self, screens: &[Screen]) -> Vec<crate::bar::Workspace> {
+        let showing: BTreeSet<_> = screens
+            .iter()
+            .filter_map(|screen| self.active_on(&screen.id, screens))
+            .collect();
+        let mut counts = BTreeMap::<&str, usize>::new();
+        for member in self.members.values() {
+            *counts.entry(member).or_default() += 1;
+        }
+        let current = self.current();
+        self.config
+            .named
+            .iter()
+            .map(|desk| crate::bar::Workspace {
+                name: desk.name.clone(),
+                display_id: desk.screen(screens).map(|screen| screen.id.clone()),
+                focused: desk.name == current,
+                showing: showing.contains(desk.name.as_str()),
+                windows: counts.get(desk.name.as_str()).copied().unwrap_or(0),
+            })
+            .collect()
+    }
+
     /// Adds editor-only detail without changing the CLI subscription's revisions.
     pub fn describe(&self, row: &mut Value, screens: &[Screen]) {
         let Some(name) = row["name"].as_str() else {
@@ -707,6 +732,47 @@ mod tests {
                 height: 50,
             },
         }
+    }
+
+    #[test]
+    fn the_bar_keeps_configured_order_and_distinguishes_display_selection_from_focus() {
+        let screens = screens();
+        let mut desks = Desks {
+            config: Config::parse(Some(&json!({"named": [
+                {"name": "Mail", "display": "ext"},
+                {"name": "Code", "display": "int"},
+                {"name": "Review", "display": "ext"}
+            ]})))
+            .unwrap(),
+            ..Default::default()
+        };
+        desks.assign(1, "Mail");
+        desks.assign(2, "Mail");
+        desks.assign(3, "Code");
+        desks.select("Review", &screens);
+        desks.select("Code", &screens);
+
+        let rows = desks.bar_rows(&screens);
+        let values: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.name.as_str(),
+                    row.display_id.as_deref(),
+                    row.focused,
+                    row.showing,
+                    row.windows,
+                )
+            })
+            .collect();
+        assert_eq!(
+            values,
+            [
+                ("Mail", Some("ext"), false, false, 2),
+                ("Code", Some("int"), true, true, 1),
+                ("Review", Some("ext"), false, true, 0),
+            ]
+        );
     }
 
     #[test]

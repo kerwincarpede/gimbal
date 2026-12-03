@@ -1,0 +1,159 @@
+.workspace-bar {
+  --bar-bg: #000;
+  --bar-ink: var(--ink);
+  --bar-ink-muted: var(--ink-3);
+  --bar-radius: 11px;
+  --bar-ui: "Geist Variable", system-ui, sans-serif;
+  --bar-mono: "Geist Mono Variable", monospace;
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: stretch;
+  height: 100%;
+  color: var(--bar-ink);
+  font: 500 13px/1 var(--bar-ui);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.bar-full {
+  background: var(--bar-bg);
+}
+
+.bar-leading,
+.bar-centre,
+.bar-trailing {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-inline: 12px;
+}
+
+.bar-leading { justify-self: start; }
+.bar-trailing { justify-self: end; }
+.bar-centre {
+  justify-self: center;
+  translate: var(--bar-camera-offset) 0;
+}
+
+.bar-wings :is(.bar-leading, .bar-centre, .bar-trailing) {
+  background: var(--bar-bg);
+  border-radius: 0 0 var(--bar-radius) var(--bar-radius);
+}
+
+/* The wings flare out at the top edge, then round in at the bottom. */
+.bar-wings :is(.bar-centre, .bar-trailing)::before,
+.bar-wings :is(.bar-centre, .bar-leading)::after {
+  position: absolute;
+  top: 0;
+  width: var(--bar-radius);
+  height: var(--bar-radius);
+  pointer-events: none;
+  content: "";
+}
+
+.bar-wings :is(.bar-centre, .bar-trailing)::before {
+  right: 100%;
+  background: radial-gradient(circle at bottom left, transparent 69%, var(--bar-bg) 72%);
+}
+
+.bar-wings :is(.bar-centre, .bar-leading)::after {
+  left: 100%;
+  background: radial-gradient(circle at bottom right, transparent 69%, var(--bar-bg) 72%);
+}
+
+.bar-wings .bar-leading { border-bottom-left-radius: 0; }
+.bar-wings .bar-trailing { border-bottom-right-radius: 0; }
+
+.bar-centre.bar-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(var(--bar-camera-width) + 16px) minmax(0, 1fr);
+}
+
+.bar-workspace-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bar-split .bar-workspace-row:first-child { justify-content: flex-end; }
+.bar-split .bar-workspace-row:last-child { grid-column: 3; }
+
+.bar-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 24px;
+  min-width: 29px;
+  padding-inline: 7px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--bar-ink-muted);
+  font: inherit;
+  font-variant-numeric: inherit;
+  white-space: nowrap;
+}
+
+.bar-slot[data-occupied] { color: var(--ink-2); }
+
+.bar-slot[data-occupied]::after {
+  position: absolute;
+  bottom: 1px;
+  left: calc(50% - 1.5px);
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--bar-ink-muted);
+  content: "";
+}
+
+.bar-slot[data-showing-elsewhere] {
+  border-color: var(--line-2);
+  color: var(--bar-ink);
+}
+
+.bar-slot[aria-current] {
+  border-color: var(--accent-edge);
+  background: var(--accent-soft);
+  color: var(--bar-ink);
+}
+
+.bar-slot[aria-current]::after { background: var(--accent); }
+
+.workspace-bar button:focus-visible {
+  z-index: 1;
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+
+.bar-workspace-name {
+  max-inline-size: min(14ch, 10vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bar-slot:hover { background: var(--surface); }
+.bar-slot[aria-current]:hover { background: var(--accent-soft); }
+
+.bar-overflow {
+  border-color: var(--line-2);
+  color: var(--ink-2);
+}
+
+.bar-control { color: var(--ink-2); }
+.bar-control svg { width: 14px; height: 14px; }
+
+.bar-status { color: var(--ink-2); white-space: nowrap; }
+.bar-error {
+  display: inline-block;
+  max-width: min(220px, 12vw);
+  color: var(--bad);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}

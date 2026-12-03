@@ -39,6 +39,8 @@ pub struct SharedSettings {
     pub autosave: Option<bool>,
     /// How the focused window is marked.
     pub highlight: Option<crate::highlight::HighlightSettings>,
+    /// Whether to show the Workspace bar.
+    pub bar: Option<crate::bar::settings::BarSettings>,
     /// The keyboard Leader Cuts draws.
     pub keyboard: Option<String>,
     /// The display each workspace prefers, by workspace name.
@@ -47,7 +49,7 @@ pub struct SharedSettings {
 }
 
 /// The keys of `settings.toml`, as Nimble reads them.
-const KEYS: [&str; 10] = [
+const KEYS: [&str; 11] = [
     "textScale",
     "theme",
     "menu",
@@ -56,6 +58,7 @@ const KEYS: [&str; 10] = [
     "startAtLogin",
     "autosave",
     "highlight",
+    "bar",
     "keyboard",
     "deskDisplays",
 ];
