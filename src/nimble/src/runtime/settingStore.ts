@@ -2,10 +2,8 @@ import { listen } from "@tauri-apps/api/event";
 import { CONFIG_CHANGED_EVENT, runtime } from "./api";
 
 /**
- * Nimble's own settings the page keeps, read from settings.toml or this
- * computer's override in computers.toml and kept in step with outside edits.
- * A shared setting saves where this computer reads it from; a per-computer
- * one (such as the keyboard) always saves as this computer's override.
+ * Nimble's own settings the page keeps, read from settings.toml and kept in
+ * step with outside edits.
  */
 const KEYS = ["autosave", "keyboard", "highlight"] as const;
 export type SettingKey = (typeof KEYS)[number];
@@ -64,11 +62,11 @@ export function setting(key: SettingKey): unknown {
 }
 
 /**
- * Saves a setting; `perComputer` keeps it as this computer's own. The page
- * shows the new value at once and goes back to the old one if the save
- * fails, such as when settings.toml has a mistake, rejecting with why.
+ * Saves a setting to settings.toml. The page shows the new value at once and
+ * goes back to the old one if the save fails, such as when settings.toml has
+ * a mistake, rejecting with why.
  */
-export function saveSetting(key: SettingKey, value: unknown, perComputer = false): Promise<void> {
+export function saveSetting(key: SettingKey, value: unknown): Promise<void> {
   if (!confirmed.has(key)) confirmed.set(key, values.get(key));
   const mine = version(key) + 1;
   versions.set(key, mine);
@@ -80,7 +78,7 @@ export function saveSetting(key: SettingKey, value: unknown, perComputer = false
     .catch(() => {})
     .then(() => {
       if (version(key) !== mine) return;
-      return runtime(perComputer ? { kind: "setOverride", key, value } : { kind: "setSetting", key, value }).then(
+      return runtime({ kind: "setSetting", key, value }).then(
         () => {
           confirmed.set(key, value);
         },

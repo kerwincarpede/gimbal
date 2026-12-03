@@ -145,9 +145,7 @@ function backend(options: Options = {}) {
         const name = `${options.benchFile ?? "benches"}.toml`;
         return [{ name, path: `/config/${name}`, exists: config.profiles.length > 0, linked: false, canRename: false }];
       }
-      if (request.kind === "readFile") return { text: "version = 1\n", revision: "f1" };
-      if (request.kind === "checkFile") return [];
-      if (request.kind === "saveFile") return { saved: true, errors: [] };
+      if (request.kind === "openFile") return null;
       throw new Error(`Unexpected ${request.kind}`);
     },
   });
@@ -316,34 +314,27 @@ describe("WorkspacePage", () => {
     { file: "benches", profiles: [clientWork] },
     { file: "workspaces", profiles: [clientWork] },
     { file: "benches", profiles: [] },
-  ] as const)("edits the listed Bench file ($file)", async ({ file, profiles }) => {
+  ] as const)("opens the listed Bench file ($file) in the editor", async ({ file, profiles }) => {
     const calls = backend({ benchFile: file, profiles: [...profiles] });
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Edit as code" }));
-    const editor = await screen.findByRole("dialog", { name: `${file}.toml` });
-    const save = within(editor).getByRole("button", { name: "Save" });
-    await waitFor(() => expect(save).toBeEnabled());
-    fireEvent.click(save);
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(calls).toContainEqual(expect.objectContaining({
-      payload: { request: { kind: "readFile", file } },
-    }));
-    expect(calls).toContainEqual(expect.objectContaining({
-      payload: { request: { kind: "saveFile", file, text: "version = 1\n", basedOn: "f1" } },
-    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open in editor" }));
+    await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({
+      payload: { request: { kind: "openFile", file } },
+    })));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("keeps Edit as code open when a save is refused because workspaces.toml is broken", async () => {
+  it("keeps Open in editor available when a save is refused because workspaces.toml is broken", async () => {
     const calls = backend({
       snapshot: { recoveredFrom: "workspaces.toml has a mistake on line 3, column 1." },
-      refuse: "workspaces.toml has a mistake on line 3, column 1. Fix it in your editor or with Edit as code; Nimble saves nothing to it until then.",
+      refuse: "workspaces.toml has a mistake on line 3, column 1. Fix it in your editor; Nimble saves nothing to it until then.",
     });
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Client work. Rename" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Bench name" }), { target: { value: "Client projects" } });
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Bench name" }), { key: "Enter" });
     await waitFor(() => expect(requests(calls, "save")).toHaveLength(1));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Edit as code" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open in editor" })).toBeEnabled());
     // The refusal under the title shows the file name as code.
     expect(within(inspector()).getAllByText("workspaces.toml", { selector: "code" }).length).toBeGreaterThan(0);
   });

@@ -10,8 +10,7 @@
 //! window grows with it (see `leader::menu::overlay_size`).
 //!
 //! Like the update channel, both are settings: `theme` and `textScale` in
-//! settings.toml, or this computer's override in computers.toml (see
-//! `runtime::settings`).
+//! settings.toml (see `runtime::settings`).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};

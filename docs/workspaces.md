@@ -78,7 +78,7 @@ Each bench can store one display setup per set of displays, per platform, such a
 
 ## Workspace targets on macOS
 
-A bench can span several of Nimble's named Workspaces, across monitors. Choose each window's **Workspace** and the bench's optional **Landing workspace** in the editor. In **Edit as code**, these are per-placement `workspace` and bench `landingWorkspace`. Names are case-sensitive. Nimble Workspaces group windows within your current macOS Space. See [Persistent Workspaces on macOS](window-manager-cli.md#persistent-workspaces-on-macos) for monitor settings.
+A bench can span several of Nimble's named Workspaces, across monitors. Choose each window's **Workspace** and the bench's optional **Landing workspace** in the editor. In the file, these are per-placement `workspace` and bench `landingWorkspace`. Names are case-sensitive. Nimble Workspaces group windows within your current macOS Space. See [Persistent Workspaces on macOS](window-manager-cli.md#persistent-workspaces-on-macos) for monitor settings.
 
 - **Switch**, **Previous bench** and `nimble bench-switch` send only newly launched slot windows to their declared Workspace. Already-open windows keep their Workspace and position, even if you moved them by hand.
 - **Reapply bench** (`nimble bench-reapply`) sends every uniquely matched open slot to its declared Workspace, launching nothing. It does not select `landingWorkspace`.

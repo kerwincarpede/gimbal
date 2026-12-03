@@ -43,7 +43,7 @@ A Workspace without a colour uses the plate colours in turn, by its position. A 
 
 ## settings.toml
 
-The same settings live under `[highlight]` in `settings.toml`, and a computer can override them in `computers.toml`:
+The same settings live under `[highlight]` in `settings.toml`:
 
 ```toml
 [highlight]

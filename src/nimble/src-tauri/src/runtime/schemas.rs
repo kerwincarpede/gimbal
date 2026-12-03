@@ -1,8 +1,10 @@
-//! JSON Schemas for the configuration files, written beside them as
-//! `<name>.schema.json` so editors that read a file's `#:schema ./...`
-//! line can check and complete it without reaching the network.
+//! JSON Schemas for the configuration files. The installed version writes
+//! them as `<name>.schema.json` into this computer's local data folder, and
+//! each file's `#:schema` line points there, so editors can check and
+//! complete the file without reaching the network and the configuration
+//! folder holds only the user's files.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
@@ -236,33 +238,62 @@ pub fn schema(name: &str) -> Value {
             }
             builder.finish(name, "Nimble tiling", body)
         }
-        "computers" => {
-            let mut builder = Builder { defs: Map::new() };
-            let mut entry = builder.part(schemars::schema_for!(super::settings::ComputerSettings));
-            alias(&mut entry, "workspaceDisplays", "deskDisplays");
-            builder.finish(
-                name,
-                "Nimble computers",
-                json!({
-                    "type": "object",
-                    "description": "Each computer's own settings, by its name. They win over settings.toml on that computer only.",
-                    "additionalProperties": entry
-                }),
-            )
-        }
         _ => {
             let mut builder = Builder { defs: Map::new() };
-            let body = builder.part(schemars::schema_for!(super::settings::SharedSettings));
+            let mut body = builder.part(schemars::schema_for!(super::settings::SharedSettings));
+            alias(&mut body, "workspaceDisplays", "deskDisplays");
             builder.finish(name, "Nimble settings", body)
         }
     }
 }
 
-/// Writes each file's schema into `folder`, only where it changed, so a
-/// folder kept in a dotfiles repository is not touched on every start.
-pub fn write_schemas(folder: &Path) -> Result<(), ConfigError> {
+/// Where the installed version keeps its schemas, in this computer's local
+/// data folder `local`. The configuration folder holds only the user's files.
+pub fn folder(local: &Path) -> PathBuf {
+    local.join("schemas")
+}
+
+/// What the `#:schema` line of the configuration file `name` points at: the
+/// schema in `schemas` as a file URL, which works with any path, or a
+/// neighbouring file when there is no schema folder.
+pub fn reference(schemas: Option<&Path>, name: &str) -> String {
+    schemas
+        .and_then(|folder| url::Url::from_file_path(folder.join(schema_name(name))).ok())
+        .map_or_else(|| format!("./{}", schema_name(name)), String::from)
+}
+
+/// Points the `#:schema` line of each file in `folder` that still has the
+/// one earlier releases wrote (a schema file beside it) at `schemas`. Linked
+/// files belong to whoever linked them and are left alone, as is a line the
+/// user changed.
+fn point_at(folder: &Path, schemas: &Path) {
     for (name, _) in FILES {
-        let path = folder.join(schema_name(name));
+        let path = folder.join(config::file_name(name));
+        if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let earlier = format!("#:schema ./{}", schema_name(name));
+        let Some(rest) = text.strip_prefix(&earlier) else {
+            continue;
+        };
+        if rest.is_empty() || rest.starts_with(['\n', '\r']) {
+            let updated = format!("#:schema {}{rest}", reference(Some(schemas), name));
+            // Best effort: a file that cannot be written keeps its line.
+            let _ = config::write_atomic(&path, updated.as_bytes());
+        }
+    }
+}
+
+/// Writes each file's schema into `schemas`, only where it changed, and
+/// points the configuration files in `folder` at them.
+pub fn write_schemas(folder: &Path, schemas: &Path) -> Result<(), ConfigError> {
+    std::fs::create_dir_all(schemas).map_err(|e| ConfigError::Io(e.to_string()))?;
+    point_at(folder, schemas);
+    for (name, _) in FILES {
+        let path = schemas.join(schema_name(name));
         let mut bytes = serde_json::to_vec_pretty(&schema(name))
             .map_err(|e| ConfigError::Invalid(e.to_string()))?;
         bytes.push(b'\n');
@@ -279,20 +310,102 @@ mod tests {
 
     #[test]
     fn schemas_are_written_once_and_kept_until_they_change() {
-        let dir = tempfile::tempdir().unwrap();
-        write_schemas(dir.path()).unwrap();
-        let path = dir.path().join("leaders.schema.json");
+        let config = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let schemas = folder(local.path());
+        write_schemas(config.path(), &schemas).unwrap();
+        let path = schemas.join("leaders.schema.json");
         let written: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(written["title"], "Nimble leaders");
         let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
-        write_schemas(dir.path()).unwrap();
+        write_schemas(config.path(), &schemas).unwrap();
         assert_eq!(
             std::fs::metadata(&path).unwrap().modified().unwrap(),
             modified
         );
         for (name, _) in FILES {
-            assert!(dir.path().join(schema_name(name)).exists());
+            assert!(schemas.join(schema_name(name)).exists());
+            // The configuration folder holds only the user's files.
+            assert!(!config.path().join(schema_name(name)).exists());
         }
+    }
+
+    #[test]
+    fn a_file_points_at_the_schema_in_the_local_data_folder() {
+        let schemas = Path::new(if cfg!(windows) {
+            "C:\\Data\\Nimble App\\schemas"
+        } else {
+            "/Data/Nimble App/schemas"
+        });
+        let reference = reference(Some(schemas), "leaders");
+        assert!(reference.starts_with("file:///"), "{reference}");
+        assert!(
+            reference.ends_with("/Nimble%20App/schemas/leaders.schema.json"),
+            "{reference}"
+        );
+        assert_eq!(super::reference(None, "leaders"), "./leaders.schema.json");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn earlier_schema_lines_are_pointed_at_the_new_folder_once() {
+        let config = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let schemas = folder(local.path());
+        let write =
+            |name: &str, text: &str| std::fs::write(config.path().join(name), text).unwrap();
+        let read = |name: &str| std::fs::read_to_string(config.path().join(name)).unwrap();
+        write(
+            "leaders.toml",
+            "#:schema ./leaders.schema.json\nversion = 1\n# keep\n",
+        );
+        write("tiling.toml", "#:schema ./tiling.schema.json");
+        write(
+            "settings.toml",
+            "#:schema https://example.com/mine.json\nversion = 1\n",
+        );
+        write(
+            "benches.toml",
+            "version = 1\n#:schema ./benches.schema.json\n",
+        );
+        write("workspaces.toml", "#:schema ./workspaces.schema.jsonx\n");
+        let target = config.path().join("real.toml");
+        std::fs::write(&target, "#:schema ./nothing.schema.json\n").unwrap();
+        write_schemas(config.path(), &schemas).unwrap();
+        let leaders = read("leaders.toml");
+        let line = format!(
+            "#:schema {}\nversion = 1\n# keep\n",
+            reference(Some(&schemas), "leaders")
+        );
+        assert_eq!(leaders, line);
+        assert_eq!(
+            read("tiling.toml"),
+            format!("#:schema {}", reference(Some(&schemas), "tiling"))
+        );
+        // A line the user changed, or one not first, is left alone.
+        assert_eq!(
+            read("settings.toml"),
+            "#:schema https://example.com/mine.json\nversion = 1\n"
+        );
+        assert_eq!(
+            read("benches.toml"),
+            "version = 1\n#:schema ./benches.schema.json\n"
+        );
+        assert_eq!(
+            read("workspaces.toml"),
+            "#:schema ./workspaces.schema.jsonx\n"
+        );
+        // A linked file belongs to whoever linked it.
+        std::fs::remove_file(config.path().join("tiling.toml")).unwrap();
+        std::os::unix::fs::symlink(&target, config.path().join("tiling.toml")).unwrap();
+        write_schemas(config.path(), &schemas).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "#:schema ./nothing.schema.json\n"
+        );
+        // Nothing changes the second time.
+        write_schemas(config.path(), &schemas).unwrap();
+        assert_eq!(read("leaders.toml"), line);
     }
 
     #[test]
@@ -363,7 +476,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_and_computers_schemas_are_typed() {
+    fn the_settings_schema_is_typed() {
         let settings = schema("settings");
         for field in [
             "textScale",
@@ -373,20 +486,17 @@ mod tests {
             "updateChannel",
             "startAtLogin",
             "autosave",
+            "keyboard",
+            "workspaceDisplays",
+            "deskDisplays",
         ] {
             assert!(settings["properties"].get(field).is_some(), "{field}");
         }
-        let computers = schema("computers").to_string();
-        assert!(computers.contains("workspaceDisplays"));
-        assert!(computers.contains("deskDisplays"));
-        assert!(computers.contains("keyboard"));
-        assert!(!computers.contains("resumeWindowManagementAtLogin"));
         assert!(
             settings["properties"]
                 .get("resumeWindowManagementAtLogin")
                 .is_none()
         );
-        assert!(computers.contains("textScale"));
     }
 
     #[test]

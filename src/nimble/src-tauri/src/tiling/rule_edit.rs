@@ -200,7 +200,7 @@ impl RuleChange {
             }
         }
         TilingConfig::from_namespace(Some(&namespace)).map_err(|error| {
-            format!("{error} Fix tiling.toml with Edit as code, then change the rule.")
+            format!("{error} Fix tiling.toml in your editor, then change the rule.")
         })?;
         Ok(namespace)
     }
@@ -417,7 +417,7 @@ mod tests {
         let error = change("A", vec![bundle("a")], FloatOnWorkspace)
             .apply(Some(json!({"inner": "wide"})))
             .unwrap_err();
-        assert!(error.contains("Edit as code"), "{error}");
+        assert!(error.contains("in your editor"), "{error}");
         let error = change("A", vec![bundle("a")], FloatOnWorkspace)
             .apply(Some(json!({"float": {"bundleId": "a"}})))
             .unwrap_err();

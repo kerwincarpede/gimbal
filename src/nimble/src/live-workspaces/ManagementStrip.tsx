@@ -52,7 +52,7 @@ export default function ManagementStrip({ status, empty, busy, manage, refresh, 
       case "check":
         return <button className="btn" type="button" onClick={refresh}>Check again</button>;
       case "code":
-        return <button className="btn" type="button" onClick={openCode}>Edit as code</button>;
+        return <button className="btn" type="button" onClick={openCode}>Open tiling.toml</button>;
       default:
         return null;
     }

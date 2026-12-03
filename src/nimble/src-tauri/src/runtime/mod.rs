@@ -8,6 +8,7 @@
 //! never touches `lib.rs`.
 
 pub mod action;
+pub mod code_editor;
 pub mod config;
 pub mod executor;
 pub mod leaders_file;
@@ -51,12 +52,12 @@ pub struct RuntimeState {
 /// Whether a change to `file` (or to every file, for `None`) can change
 /// Nimble's own settings.
 pub fn touches_settings(file: Option<&str>) -> bool {
-    file.is_none_or(|f| f == settings::SETTINGS || f == settings::COMPUTERS)
+    file.is_none_or(|f| f == settings::SETTINGS)
 }
 
-/// Applies Nimble's own settings again after `settings.toml` or
-/// `computers.toml` changed: the text size, menu look, Start at login and
-/// Hyper key. Each one changes only what differs.
+/// Applies Nimble's own settings again after `settings.toml` changed: the
+/// text size, menu look, Start at login and Hyper key. Each one changes only
+/// what differs.
 pub fn reapply_settings<R: Runtime>(app: &AppHandle<R>) {
     crate::appearance::reapply(app);
     crate::leader::menu::reapply(app);
@@ -65,8 +66,7 @@ pub fn reapply_settings<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Announces a change that may have replaced Nimble's own settings (an
-/// import, a new folder, a file saved as code, a renamed computer), after
-/// applying them again.
+/// import or a new folder), after applying them again.
 fn settings_changed<R: Runtime>(app: &AppHandle<R>, file: Option<&str>, revision: &str) {
     if touches_settings(file) {
         reapply_settings(app);
@@ -79,15 +79,16 @@ pub fn announce_change<R: Runtime>(app: &AppHandle<R>, revision: &str) {
     let _ = app.emit(CONFIG_CHANGED_EVENT, json!({ "revision": revision }));
 }
 
-/// Writes the schemas into the current configuration folder and watches it,
+/// Writes the schemas into the local data folder, points the configuration
+/// files at them and watches the configuration folder,
 /// replacing any earlier watch.
 /// A watcher that cannot start leaves the page's focus check as the only
 /// way outside edits are noticed.
 pub fn start_watch<R: Runtime>(app: &AppHandle<R>) {
     let state = app.state::<RuntimeState>();
     let folder = state.store().folder().to_path_buf();
-    // Best effort: a folder that cannot take the schemas still loads.
-    if let Err(error) = schemas::write_schemas(&folder) {
+    // Best effort: a schema that cannot be written never stops the app.
+    if let Err(error) = schemas::write_schemas(&folder, &schemas::folder(state.workspace_data())) {
         eprintln!("Nimble could not write the configuration schemas: {error}");
     }
     let handle = app.clone();
@@ -130,6 +131,9 @@ impl RuntimeState {
         // Commands no longer need trusting; drop the list earlier versions kept.
         let _ = std::fs::remove_file(app_data.join(RETIRED_TRUST_FILE));
         let store = ConfigStore::new(folder).with_local(&workspace_data);
+        if let Err(error) = settings::absorb_computers(&store, &app_config, &workspace_data) {
+            eprintln!("Nimble could not move computers.toml into settings.toml: {error}");
+        }
         if let Err(error) = crate::manager::editor::initialise(&store, &workspace_data) {
             eprintln!("Nimble could not initialise Workspaces: {error}");
         }
@@ -142,30 +146,14 @@ impl RuntimeState {
         }
     }
 
-    /// This computer's name, for its overrides in `computers.toml`.
-    pub fn computer(&self) -> String {
-        settings::computer_name(&self.app_config)
-    }
-
-    /// The setting `key` as this computer sees it; `None` is the default.
+    /// The setting `key`; `None` is the default.
     pub fn setting(&self, key: &str) -> Option<Value> {
-        settings::resolve(&self.store(), &self.computer(), key)
+        settings::resolve(&self.store(), key)
     }
 
-    /// This computer's own override for `key`, ignoring settings.toml.
-    pub fn own_setting(&self, key: &str) -> Option<Value> {
-        settings::own(&self.store(), &self.computer(), key)
-    }
-
-    /// Saves the setting `key` where this computer reads it from.
+    /// Saves the setting `key` to `settings.toml`.
     pub fn set_setting(&self, key: &str, value: Value) -> Result<String, String> {
-        settings::save(&self.store(), &self.computer(), key, value).map_err(|e| e.to_string())
-    }
-
-    /// Saves `key` as this computer's own override.
-    pub fn set_override(&self, key: &str, value: Value) -> Result<String, String> {
-        settings::save_override(&self.store(), &self.computer(), key, value)
-            .map_err(|e| e.to_string())
+        settings::save(&self.store(), key, value).map_err(|e| e.to_string())
     }
 
     /// The app's own data folder, for state that belongs to this computer
@@ -207,6 +195,11 @@ impl RuntimeState {
         let moved = inner.relocate(to).map_err(|e| e.to_string())?;
         config::write_location(&self.app_config, to).map_err(|e| e.to_string())?;
         crate::manager::editor::relocated(&inner, &moved, &self.workspace_data, copied_tiling);
+        if let Err(error) =
+            settings::absorb_computers(&moved, &self.app_config, &self.workspace_data)
+        {
+            eprintln!("Nimble could not move computers.toml into settings.toml: {error}");
+        }
         // A folder an earlier release used gets its implied Workspaces written.
         if let Err(error) = crate::manager::editor::seed(&moved, &self.workspace_data) {
             eprintln!("Nimble could not save the earlier Workspaces: {error}");
@@ -266,42 +259,19 @@ pub enum RuntimeRequest {
     OpenFile {
         file: String,
     },
-    /// This computer's name.
-    Computer,
-    /// Renames this computer, keeping its overrides.
-    RenameComputer {
-        name: String,
-    },
-    /// A setting as this computer sees it, or null for its default.
+    /// A setting, or null for its default.
     Setting {
         key: String,
     },
-    /// Saves a setting where this computer reads it from.
+    /// Saves a setting in settings.toml.
     SetSetting {
         key: String,
         value: Value,
     },
-    /// Saves a setting as this computer's own override.
-    SetOverride {
-        key: String,
-        value: Value,
-    },
-    /// One configuration file's text and its revision, for editing as code.
-    ReadFile {
-        file: String,
-    },
-    /// The problems in `text` as the configuration file `file`.
-    CheckFile {
-        file: String,
-        text: String,
-    },
-    /// Saves `text` as the configuration file `file` if it has no problems
-    /// and the file is still at `based_on`.
-    SaveFile {
-        file: String,
-        text: String,
-        based_on: String,
-    },
+    /// Whether Visual Studio Code is installed.
+    Vscode,
+    /// Opens the configuration folder in Visual Studio Code.
+    OpenFolderInVsCode,
     /// Renames a v1 Bench file on its existing revision.
     RenameBenchFile {
         based_on: String,
@@ -465,63 +435,43 @@ pub async fn handle<R: Runtime>(
             let store = state.store();
             to_value(blocking(move || files(&store)).await?)
         }
-        RuntimeRequest::Computer => Ok(Value::String(state.computer())),
-        RuntimeRequest::RenameComputer { name } => {
-            let store = state.store();
-            let app_config = state.app_config.clone();
-            let name = blocking(move || settings::rename_computer(&app_config, &store, &name))
-                .await?
-                .map_err(|e| e.to_string())?;
-            // The new name's overrides may differ: apply them now.
-            let revision = state
-                .store()
-                .current_revision()
-                .map_err(|e| e.to_string())?;
-            settings_changed(app, Some(settings::COMPUTERS), &revision);
-            Ok(Value::String(name))
-        }
         RuntimeRequest::Setting { key } => Ok(state.setting(&key).unwrap_or(Value::Null)),
         RuntimeRequest::SetSetting { key, value } => {
             let revision = state.set_setting(&key, value)?;
             settings_changed(app, Some(settings::SETTINGS), &revision);
             Ok(json!({ "revision": revision }))
         }
-        RuntimeRequest::SetOverride { key, value } => {
-            let revision = state.set_override(&key, value)?;
-            settings_changed(app, Some(settings::COMPUTERS), &revision);
-            Ok(json!({ "revision": revision }))
-        }
-        RuntimeRequest::ReadFile { file } => {
-            let store = state.store();
-            let (text, revision) = blocking(move || store.read_text(&file))
-                .await?
-                .map_err(|e| e.to_string())?;
-            Ok(json!({ "text": text, "revision": revision }))
-        }
-        RuntimeRequest::CheckFile { file, text } => to_value(config::check_text(&file, &text)),
-        RuntimeRequest::SaveFile {
-            file,
-            text,
-            based_on,
-        } => {
-            let store = state.store();
-            let name = file.clone();
-            let saved = blocking(move || store.save_text(&file, &text, &based_on))
-                .await?
-                .map_err(|e| e.to_string())?;
-            match saved {
-                Ok(revision) => {
-                    settings_changed(app, Some(&name), &revision);
-                    Ok(json!({ "saved": true, "revision": revision, "errors": [] }))
-                }
-                Err(errors) => Ok(json!({ "saved": false, "errors": errors })),
-            }
+        RuntimeRequest::Vscode => Ok(Value::Bool(
+            blocking(|| {
+                code_editor::vscode(Platform::current(), &code_editor::Machine::here()).is_some()
+            })
+            .await?,
+        )),
+        RuntimeRequest::OpenFolderInVsCode => {
+            let folder = state.store().folder().to_path_buf();
+            blocking(move || {
+                code_editor::open_folder(
+                    &folder,
+                    Platform::current(),
+                    &SystemLauncher,
+                    &code_editor::Machine::here(),
+                )
+            })
+            .await??;
+            Ok(Value::Null)
         }
         RuntimeRequest::OpenFile { file } => {
             let store = state.store();
-            let created =
-                blocking(move || open_file(&store, &file, Platform::current(), &SystemLauncher))
-                    .await??;
+            let created = blocking(move || {
+                open_file(
+                    &store,
+                    &file,
+                    Platform::current(),
+                    &SystemLauncher,
+                    &code_editor::Machine::here(),
+                )
+            })
+            .await??;
             if let Some(revision) = created {
                 announce_change(app, &revision);
             }
@@ -635,23 +585,15 @@ fn files(store: &ConfigStore) -> Vec<ConfigFileInfo> {
         .collect()
 }
 
-/// The program and arguments that open `path` in a text editor.
-pub fn editor(platform: Platform, path: &str) -> (String, Vec<String>) {
-    match platform {
-        Platform::Macos => ("open".into(), vec!["-t".into(), path.into()]),
-        Platform::Windows => ("notepad.exe".into(), vec![path.into()]),
-        Platform::Linux => ("xdg-open".into(), vec![path.into()]),
-    }
-}
-
-/// Opens the configuration file `name` (such as `leaders`) in the text
-/// editor, creating it first so a file nothing was saved in can be edited.
+/// Opens the configuration file `name` (such as `leaders`) in Visual Studio
+/// Code or the system's text editor, creating it first so a file nothing was saved in can be edited.
 /// Returns the configuration's new revision when it created the file.
 fn open_file(
     store: &ConfigStore,
     name: &str,
     platform: Platform,
     launcher: &dyn Launcher,
+    machine: &code_editor::Machine,
 ) -> Result<Option<String>, String> {
     if !config::FILES.iter().any(|(file, _)| *file == name) {
         return Err(format!("There is no {name} configuration file."));
@@ -674,10 +616,7 @@ fn open_file(
                 })?,
         )
     };
-    let (program, args) = editor(platform, &path.to_string_lossy());
-    launcher
-        .spawn_detached(&program, &args)
-        .map_err(|e| format!("The file could not be opened. {e}"))?;
+    code_editor::open_file(&path, platform, launcher, machine)?;
     Ok(created)
 }
 
@@ -773,15 +712,29 @@ mod tests {
         );
     }
 
+    fn no_editors() -> code_editor::Machine {
+        code_editor::Machine {
+            applications: Vec::new(),
+            programs: Vec::new(),
+            commands: Vec::new(),
+        }
+    }
+
     #[test]
     fn opening_a_file_creates_it_and_hands_it_to_the_editor() {
         let dir = tempfile::tempdir().unwrap();
         let store = ConfigStore::new(dir.path());
         let launcher = Recorder(Mutex::new(Vec::new()));
         assert!(
-            open_file(&store, "settings", Platform::Macos, &launcher)
-                .unwrap()
-                .is_some()
+            open_file(
+                &store,
+                "settings",
+                Platform::Macos,
+                &launcher,
+                &no_editors()
+            )
+            .unwrap()
+            .is_some()
         );
         let path = store.file("settings");
         assert!(path.exists());
@@ -792,9 +745,7 @@ mod tests {
                 vec!["-t".to_string(), path.to_string_lossy().into_owned()]
             )]
         );
-        assert!(open_file(&store, "nimble", Platform::Linux, &launcher).is_err());
-        assert_eq!(editor(Platform::Windows, "f").0, "notepad.exe");
-        assert_eq!(editor(Platform::Linux, "f").0, "xdg-open");
+        assert!(open_file(&store, "nimble", Platform::Linux, &launcher, &no_editors()).is_err());
         let listed = files(&store);
         assert_eq!(listed.len(), config::FILES.len() - 1);
         assert!(listed.iter().any(|f| f.name == "settings.toml" && f.exists));
@@ -802,27 +753,33 @@ mod tests {
 
     #[test]
     fn file_requests_parse() {
-        let request: RuntimeRequest = serde_json::from_value(json!({
-            "kind": "saveFile", "file": "leaders", "text": "version = 1", "basedOn": "none"
-        }))
-        .unwrap();
-        assert!(matches!(request, RuntimeRequest::SaveFile { based_on, .. } if based_on == "none"));
         for request in [
-            json!({ "kind": "readFile", "file": "leaders" }),
-            json!({ "kind": "checkFile", "file": "leaders", "text": "" }),
             json!({ "kind": "importFolder", "basedOn": "none" }),
             json!({ "kind": "files" }),
             json!({ "kind": "openFile", "file": "settings" }),
+            json!({ "kind": "vscode" }),
+            json!({ "kind": "openFolderInVsCode" }),
         ] {
             assert!(serde_json::from_value::<RuntimeRequest>(request).is_ok());
+        }
+        // The in-app code editor and per-computer settings are gone.
+        for kind in [
+            "readFile",
+            "checkFile",
+            "saveFile",
+            "computer",
+            "renameComputer",
+            "setOverride",
+        ] {
+            assert!(serde_json::from_value::<RuntimeRequest>(json!({ "kind": kind })).is_err());
         }
     }
 
     #[test]
-    fn only_settings_and_computers_changes_reapply_settings() {
+    fn only_settings_changes_reapply_settings() {
         assert!(touches_settings(None));
         assert!(touches_settings(Some("settings")));
-        assert!(touches_settings(Some("computers")));
+        assert!(!touches_settings(Some("computers")));
         assert!(!touches_settings(Some("leaders")));
         assert!(!touches_settings(Some("tiling")));
     }

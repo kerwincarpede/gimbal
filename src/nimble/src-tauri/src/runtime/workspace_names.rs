@@ -33,7 +33,7 @@ pub(super) fn file_spelling(name: &str, root: &mut Table, before: Option<&Table>
     let legacy_file = match name {
         LEGACY_BENCHES => true,
         "tiling" => before.is_some_and(legacy_tiling),
-        "computers" => before.is_some_and(legacy_computers),
+        "settings" => before.is_some_and(legacy_settings),
         _ => false,
     };
     let keep_desks = before.map_or(legacy_file, |old| {
@@ -80,14 +80,8 @@ fn legacy_tiling(before: &Table) -> bool {
     legacy || !canonical
 }
 
-fn legacy_computers(before: &Table) -> bool {
-    let uses = |name: &str| {
-        before
-            .values()
-            .filter_map(Value::as_table)
-            .any(|entry| entry.contains_key(name))
-    };
-    uses(DISPLAYS.1) || !uses(DISPLAYS.0)
+fn legacy_settings(before: &Table) -> bool {
+    before.contains_key(DISPLAYS.1) || !before.contains_key(DISPLAYS.0)
 }
 
 fn table<'a>(parent: Option<&'a Table>, key: &str) -> Option<&'a Table> {
@@ -147,13 +141,7 @@ fn visit<E>(
                 alias(hooks, table(before, "hooks"), HOOK)?;
             }
         }
-        "computers" => {
-            for (computer, settings) in root {
-                if let Some(settings) = settings.as_table_mut() {
-                    alias(settings, table(before, computer), DISPLAYS)?;
-                }
-            }
-        }
+        "settings" => alias(root, before, DISPLAYS)?,
         "benches" | LEGACY_BENCHES => {
             for (profile, old_profile) in entries(root, before, "profiles", same_id) {
                 alias(profile, old_profile, LANDING)?;

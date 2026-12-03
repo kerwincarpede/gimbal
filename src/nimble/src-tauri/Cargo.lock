@@ -2390,6 +2390,7 @@ dependencies = [
  "tempfile",
  "toml",
  "toml_edit",
+ "url",
  "window-vibrancy",
  "windows",
  "x11rb",

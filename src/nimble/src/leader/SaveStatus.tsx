@@ -13,7 +13,7 @@ export default function SaveStatus() {
   const blocker = dirty || changedOutside || error ? reason : null;
   if (!autosave || !config || !blocker) return null;
   // The last good copy's notice already says where leaders.toml is broken.
-  const shown = recoveredFrom && error?.includes("Nimble saves nothing") ? "fix leaders.toml in your editor or with Edit as code first." : blocker;
+  const shown = recoveredFrom && error?.includes("Nimble saves nothing") ? "fix leaders.toml in your editor first." : blocker;
   return (
     <span className="save-state warn" role="status">
       <Icon name="warn" />

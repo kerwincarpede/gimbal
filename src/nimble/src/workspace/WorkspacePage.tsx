@@ -17,7 +17,7 @@ import { duplicateProfile, metaLine, plural } from "./profile";
 import { settledCount } from "./run";
 import { useActivation } from "./useActivation";
 import { useWorkspaces, workspacesSettled } from "./useWorkspaces";
-import CodeEditor from "../runtime/CodeEditor";
+import { openConfigFile } from "../runtime/editor";
 import { runtime } from "../runtime/api";
 import FileText from "../app/FileText";
 import "./workspace.css";
@@ -32,7 +32,6 @@ interface Props {
 export default function WorkspacePage({ onShowLeader, initialStart = null }: Props) {
   const { platform, wayland } = useHost();
   const { snapshot, profiles, error, save, change, reload } = useWorkspaces();
-  const [asCode, setAsCode] = useState<string | null>(null);
   const [codeError, setCodeError] = useState<string | null>(null);
   const { config } = useLeaders();
   const toast = useToast();
@@ -139,15 +138,14 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
         setCodeError("Move one of benches.toml or workspaces.toml out of the configuration folder.");
         return;
       }
-      setAsCode(benches[0].name.replace(/\.toml$/, ""));
+      await openConfigFile(benches[0].name.replace(/\.toml$/, ""));
     } catch (reason) {
       setCodeError(String(reason));
     }
   };
   const editAsCode = (
-    <button type="button" className="btn sm" disabled={!workspacesSettled(save)} title={!workspacesSettled(save) ? "Wait for your changes to save first" : undefined} onClick={() => void openCode()}>Edit as code</button>
+    <button type="button" className="btn sm" disabled={!workspacesSettled(save)} title={!workspacesSettled(save) ? "Wait for your changes to save first" : undefined} onClick={() => void openCode()}>Open in editor</button>
   );
-  const codeDialog = asCode && <CodeEditor file={asCode} onClose={() => setAsCode(null)} />;
   const codeNotice = codeError && <p className="msg bad" role="alert"><FileText text={codeError} /></p>;
 
   if (!profiles.length) {
@@ -172,7 +170,6 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
           {codeNotice}
         </div>
         {dialog}
-        {codeDialog}
       </>
     );
   }
@@ -187,7 +184,6 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
             <button type="button" className="btn signal sm" onClick={() => setCreating("start")}><Icon name="plus" />New</button>
           </div>
         </div>
-        {codeDialog}
         {codeNotice}
         <p className="lp-sub">{plural(profiles.length, "bench", "benches")}</p>
         {attention.length > 0 && (

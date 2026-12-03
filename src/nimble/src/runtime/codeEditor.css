@@ -1,7 +1,0 @@
-/* The editor takes the room the head, messages and footer leave, so Save stays on screen at any text size. */
-.code-dlg { width: min(880px, 94vw); height: min(760px, 100%); }
-.code-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 0 20px 12px; min-width: 0; }
-.code-body > .msg { flex: none; max-height: 6.5em; overflow: auto; margin: 0; }
-.code-host { flex: 1; min-height: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.code-host .cm-editor { height: 100%; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 13px; }
-.code-host .cm-editor.cm-focused { outline: none; }

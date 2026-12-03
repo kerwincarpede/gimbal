@@ -165,11 +165,11 @@ fn read_tiling(store: &ConfigStore) -> (crate::tiling::TilingConfig, Option<Stri
         && let Ok(config) = TilingConfig::from_namespace(value.as_ref())
     {
         let problem = format!(
-            "{error} Nimble is using the rules from its last good copy. Fix tiling.toml with Edit as code to change them."
+            "{error} Nimble is using the rules from its last good copy. Fix tiling.toml in your editor to change them."
         );
         return (config, Some(problem));
     }
-    let problem = format!("{error} Fix tiling.toml with Edit as code to change the rules.");
+    let problem = format!("{error} Fix tiling.toml in your editor to change the rules.");
     (TilingConfig::default(), Some(problem))
 }
 
@@ -1015,7 +1015,7 @@ pub fn namespace_schema() -> schemars::Schema {
     schemars::schema_for!(profiles::WorkspaceConfig)
 }
 
-/// Whether `value` is a readable `workspace` namespace, for Edit as code.
+/// Whether `value` is a readable `workspace` namespace.
 pub fn check_namespace(value: &serde_json::Value) -> Result<(), String> {
     profiles::check_namespace(value)
 }
