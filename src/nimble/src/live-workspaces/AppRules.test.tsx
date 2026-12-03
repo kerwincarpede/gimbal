@@ -214,6 +214,8 @@ describe("App rules", () => {
     const dialog = await screen.findByRole("dialog", { name: "Add rule" });
     fireEvent.click(await within(dialog).findByRole("button", { name: "Choose Rider" }));
     const rule = await screen.findByRole("dialog", { name: "Rule for Rider" });
+    fireEvent.click(within(rule).getByText("What each rule means"));
+    expect(within(rule).getByText("Exclude from management takes priority over Float on its Workspace and saved Bench placements.")).toBeVisible();
     // Add rule offers only Float and Exclude.
     expect(within(rule).getAllByRole("radio").map((radio) => radio.getAttribute("value"))).toEqual(["float", "exclude"]);
     expect(within(rule).getByRole("button", { name: "Add rule" })).toBeDisabled();

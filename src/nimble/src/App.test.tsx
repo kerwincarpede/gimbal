@@ -47,6 +47,7 @@ function backend({ platform = "linux", firstRun = false, update = null, leaders 
   if (firstRun && leaders === DEFAULT_LEADERS) leaders = { leaders: [] };
   let revision = 1;
   let scale = textScale;
+  let benches = WORKSPACES;
   return mockCommands({
     app_info: () => ({ name: "Nimble", version: "0.4.0" }),
     text_scale: () => scale,
@@ -79,12 +80,27 @@ function backend({ platform = "linux", firstRun = false, update = null, leaders 
           throw new Error(`Unexpected runtime ${request.kind}`);
       }
     },
+    live_workspace_request: ({ request }) => {
+      if (request.kind === "load") return {
+        folder: WORKSPACES.folder, revision: "r1", upgraded: false, upgradeError: null,
+        problem: null, notice: null, benches: [], workspaces: [], mode: "focus", overlay: "",
+        tiling: null, leaderKeys: [], status: { ownership: "unsupported", displays: [] },
+      };
+      throw new Error(`Unexpected live Workspace ${request.kind}`);
+    },
     workspace_request: ({ request }) => {
       switch (request.kind) {
         case "displays":
           return { platform, displays: [], wayland: false, unavailable: null };
         case "load":
-          return WORKSPACES;
+          return benches;
+        case "save":
+          benches = { ...benches, config: request.config, revision: "w2" };
+          return benches;
+        case "checkApps":
+          return request.apps.map(() => true);
+        case "appRules":
+          return { folder: WORKSPACES.folder, revision: "r1", problem: null, float: [], exclude: [], pendingReleases: [], problems: [] };
         case "openWindows":
           return { available: false, reason: "Not here", displays: [], windows: [] };
         case "activation":
@@ -213,7 +229,7 @@ describe("App", () => {
     expect(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("heading", { name: "Updates" })).toBeInTheDocument();
   });
 
-  it("shows first-run setup over Benches, and Skip setup saves the leaders and is remembered", async () => {
+  it("opens Workspaces after skipping setup, saves the leaders and remembers dismissal", async () => {
     const calls = backend({ firstRun: true });
     const { unmount } = render(<App />);
     const setup = await screen.findByRole("dialog", { name: "Set up Nimble" });
@@ -223,8 +239,8 @@ describe("App", () => {
     await waitFor(() => expect(leaderRequests(calls, "status")).toHaveLength(1));
     fireEvent.click(within(setup).getByRole("button", { name: "Skip setup" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Set up Nimble" })).not.toBeInTheDocument());
-    expect(screen.getByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
-    expect(within(sections()).getByRole("button", { name: "Benches" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByText("No Workspaces yet")).toBeVisible();
+    expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
     expect(leaderRequests(calls, "saveConfig").length).toBeGreaterThan(0);
 
     // The next launch doesn't open setup again, even while the backend still reports a first run.
@@ -269,10 +285,33 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "Choose your main leader" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Go to Workspaces" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Set up Nimble" })).not.toBeInTheDocument());
+    expect(await screen.findByText("No Workspaces yet")).toBeVisible();
+    expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("still opens Benches when setup created a Bench", async () => {
+    const calls = backend({ firstRun: true });
+    render(<App />);
+    await ready("Ctrl ,");
+    fireEvent.click(await screen.findByRole("button", { name: "Get started" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    await screen.findByRole("heading", { name: "Make your first Bench" });
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Set up Nimble" })).getByRole("button", { name: /Start blank/ }));
+    const dialog = screen.getByRole("dialog", { name: "Untitled Bench" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Writing" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: /Next/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /Website/ }));
+    fireEvent.change(within(dialog).getByLabelText("Address"), { target: { value: "https://docs.example.com" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add website" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create Bench" }));
+    await waitFor(() => expect(calls.some((call) => call.cmd === "workspace_request"
+      && (call.payload as { request: { kind: string } }).request.kind === "save")).toBe(true));
     fireEvent.click(await screen.findByRole("button", { name: "Go to Benches" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Set up Nimble" })).not.toBeInTheDocument());
-    expect(screen.getByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
     expect(within(sections()).getByRole("button", { name: "Benches" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("button", { name: "Writing, 1 thing · no layout" })).toBeVisible();
   });
 
   it("never opens anything for an update a check found, but offers it in the toolbar", async () => {

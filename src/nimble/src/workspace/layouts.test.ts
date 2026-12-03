@@ -167,7 +167,7 @@ describe("layout helpers", () => {
           },
         ],
       }),
-    ).toContain("workspace name");
+    ).toContain("Workspace name");
     expect(
       layoutProblem({
         ...base,
