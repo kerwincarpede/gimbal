@@ -2587,12 +2587,13 @@ mod tests {
     fn workspace_table_edits_round_trip_with_blank_lines() {
         let (_dir, store) = store();
         let local = tempfile::tempdir().unwrap();
-        let start = "version = 1\n\n[workspaces]\nmode = 'focus'\n";
+        let start = "version = 1\n\n[workspaces]\nmode = 'focus'\n\n\
+                     # Status bar\n[hooks]\nworkspaceChanged = 'one'\n";
         let code = "\n\n# For development\n[[workspaces.named]]\nname = 'Code'\n";
         let notes = "\n[[workspaces.named]]\nname = 'Notes'\n\n\
                      [[workspaces.named.enter]]\ncommand = 'true' # keep\n";
         let mail = "\n[[workspaces.named]]\nname = \"Mail\"\n";
-        let end = "\n# Status bar\n[hooks]\nworkspaceChanged = 'one'\n\n# End of file\n";
+        let end = "\n# End of file\n";
         let original = format!("{start}{code}{notes}{end}");
         fs::write(store.file("tiling"), &original).unwrap();
 
@@ -2616,8 +2617,8 @@ mod tests {
         let notes_row = json!({"name": "Notes", "enter": [{"command": "true"}]});
         let mail_row = json!({"name": "Mail"});
         assert_eq!(
-            save(json!([code_row, notes_row, mail_row])),
-            format!("{start}{code}{notes}{mail}{end}")
+            save(json!([code_row, mail_row, notes_row])),
+            format!("{start}{code}{mail}{notes}{end}")
         );
         assert_eq!(
             save(json!([mail_row, code_row, notes_row])),
