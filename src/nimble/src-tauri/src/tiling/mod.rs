@@ -16,6 +16,8 @@ pub mod tree;
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) mod watch;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -130,6 +132,9 @@ struct Tracked {
     /// waiting to come to rest before checking if it was dropped onto another
     /// display.
     float_moved: bool,
+    /// Whether the size this window refused its current tile at has been
+    /// recorded, so later hand changes never count as a minimum.
+    learned: bool,
 }
 
 /// How many times a tile is asked for again when a window comes to rest
@@ -176,6 +181,10 @@ pub struct Engine {
     /// another display, for the desk manager to record.
     reassigned: BTreeMap<WindowId, String>,
     parked: BTreeSet<WindowId>,
+    /// The least width and height each window has shown it accepts, learned
+    /// when it stopped larger than its tile, so a hand resize leaves its
+    /// neighbour only what is left.
+    minimums: BTreeMap<WindowId, (i32, i32)>,
 }
 
 /// A floated window's tree and the window it sat after, or before when it
@@ -241,6 +250,7 @@ impl Engine {
         self.reassigned.remove(&id);
         self.desks.members.remove(&id);
         self.fullscreen.retain(|_, window| *window != id);
+        self.minimums.remove(&id);
         self.float_slots.remove(&id);
         if let Some(Tracked {
             tree: Some(key), ..
@@ -392,6 +402,7 @@ impl Engine {
             .collect();
         for id in closed {
             self.floating_frames.remove(&id);
+            self.minimums.remove(&id);
             if let Some(Tracked {
                 tree: Some(key), ..
             }) = self.windows.remove(&id)
@@ -435,6 +446,7 @@ impl Engine {
                 settled: false,
                 retries: 0,
                 float_moved: false,
+                learned: false,
             });
             let still = std::mem::replace(&mut tracked.last, window.frame) == window.frame;
             let current = tracked.tree.clone();
@@ -551,6 +563,29 @@ impl Engine {
                 // goes into a tile once.
                 tracked.settled = false;
                 tracked.target = None;
+                let resized = (window.frame.width - target.width).abs() > TOLERANCE
+                    || (window.frame.height - target.height).abs() > TOLERANCE;
+                if resized
+                    && self.desks.display(&key) == here
+                    && self.fullscreen.get(&key) != Some(&id)
+                    && let (Some(tree), Some((_, area, inner))) =
+                        (self.trees.get_mut(&key), self.areas.get(&key))
+                {
+                    // Resized by hand: the shared edges it moved become
+                    // weights. Anything else tiles back as before.
+                    let minimums = &self.minimums;
+                    tree.resize(&tree::Resize {
+                        area: *area,
+                        inner: *inner,
+                        padding: config.accordion_padding,
+                        id,
+                        from: target,
+                        to: window.frame,
+                        minimum: &|window| minimums.get(&window).copied().unwrap_or((0, 0)),
+                    });
+                    dirty.insert(key);
+                    continue;
+                }
                 if self.desks.display(&key) != here {
                     let next = self.desks.tree_for(None, &here);
                     tracked.tree = Some(next.clone());
@@ -566,8 +601,68 @@ impl Engine {
                 // clamped while crossing displays: ask again.
                 tracked.retries += 1;
                 again.push(Move { id, frame: target });
+            } else if !tracked.learned {
+                // It refused the tile Nimble wrote: remember the size it
+                // will not go below, once, for a neighbour's hand resize.
+                tracked.learned = true;
+                let mut least = self.minimums.get(&id).copied().unwrap_or_default();
+                let before = least;
+                if window.frame.width > target.width {
+                    least.0 = least.0.max(window.frame.width);
+                }
+                if window.frame.height > target.height {
+                    least.1 = least.1.max(window.frame.height);
+                }
+                if least != before {
+                    self.minimums.insert(id, least);
+                    // Its neighbours give up what the window needs.
+                    let minimums = &self.minimums;
+                    if let (Some(tree), Some((_, area, inner))) =
+                        (self.trees.get_mut(&key), self.areas.get(&key))
+                        && self.fullscreen.get(&key) != Some(&id)
+                    {
+                        let mut apply = |to: Rect| {
+                            tree.resize(&tree::Resize {
+                                area: *area,
+                                inner: *inner,
+                                padding: config.accordion_padding,
+                                id,
+                                from: target,
+                                to,
+                                minimum: &|window| minimums.get(&window).copied().unwrap_or((0, 0)),
+                            })
+                        };
+                        // Each axis on its own: the right or bottom edge
+                        // first, then the left or top for what is missing.
+                        let mut moved = false;
+                        if least.0 > target.width {
+                            let wide = Rect {
+                                width: least.0,
+                                ..target
+                            };
+                            moved |= apply(wide)
+                                || apply(Rect {
+                                    x: target.x + target.width - least.0,
+                                    ..wide
+                                });
+                        }
+                        if least.1 > target.height {
+                            let tall = Rect {
+                                height: least.1,
+                                ..target
+                            };
+                            moved |= apply(tall)
+                                || apply(Rect {
+                                    y: target.y + target.height - least.1,
+                                    ..tall
+                                });
+                        }
+                        if moved {
+                            dirty.insert(key);
+                        }
+                    }
+                }
             }
-            // Otherwise it refused the tile; leave it.
         }
         merges.sort();
         for (_, id, next) in merges {
@@ -647,6 +742,7 @@ impl Engine {
                     tracked.target = Some(frame);
                     tracked.settled = false;
                     tracked.retries = 0;
+                    tracked.learned = false;
                     self.placed.insert(id);
                     moves.push(Move { id, frame });
                 }
@@ -1971,6 +2067,10 @@ mod tests {
         for _ in 0..RETRIES {
             assert_eq!(engine.step(&screens, &windows, &config).len(), 1);
         }
+        // Having learned the size it needs, the neighbour gives it room once.
+        let moves = engine.step(&screens, &windows, &config);
+        assert!(moves.iter().any(|m| m.id == 2));
+        settle(&mut windows, &moves);
         for _ in 0..3 {
             assert!(engine.step(&screens, &windows, &config).is_empty());
         }
@@ -3519,5 +3619,296 @@ mod tests {
         assert_eq!(tiler.engine.tiled(), 1);
         assert!(state.lock().unwrap().applied.iter().all(|m| m.id != 3));
         assert_eq!(state.lock().unwrap().windows[1].frame, hand_frame);
+    }
+
+    #[test]
+    fn a_hand_resize_of_a_shared_edge_becomes_weights() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let mut windows = vec![
+            window(1, "Editor", rect(10, 10, 300, 300)),
+            window(2, "Editor", rect(20, 10, 300, 300)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+
+        windows[0].frame = rect(0, 0, 700, 500);
+        // Still being dragged: wait.
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        let moves = engine.step(&screens, &windows, &config);
+        assert!(moves.contains(&Move {
+            id: 2,
+            frame: rect(700, 0, 300, 500)
+        }));
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+    }
+
+    #[test]
+    fn a_hand_resize_of_an_outer_edge_tiles_back() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let mut windows = vec![
+            window(1, "Editor", rect(10, 10, 300, 300)),
+            window(2, "Editor", rect(20, 10, 300, 300)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        engine.step(&screens, &windows, &config);
+
+        windows[0].frame = rect(50, 0, 450, 500);
+        engine.step(&screens, &windows, &config);
+        let moves = engine.step(&screens, &windows, &config);
+        assert_eq!(
+            moves,
+            vec![Move {
+                id: 1,
+                frame: rect(0, 0, 500, 500)
+            }]
+        );
+    }
+
+    /// Two 500-wide tiles, placed and settled.
+    fn two_tiles() -> (Engine, Vec<Screen>, Vec<Observed>, TilingConfig) {
+        let screens = vec![screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let mut windows = vec![
+            window(1, "Editor", rect(10, 10, 300, 300)),
+            window(2, "Editor", rect(20, 10, 300, 300)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        (engine, screens, windows, config)
+    }
+
+    /// Two tiles where window 2's app will not go below 600 wide, so it
+    /// rests overlapping window 1 after the first placement.
+    fn refusing() -> (Engine, Vec<Screen>, Vec<Observed>, TilingConfig) {
+        let screens = vec![screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let mut windows = vec![
+            window(1, "Editor", rect(10, 10, 300, 300)),
+            window(2, "Editor", rect(20, 10, 300, 300)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        engine.step(&screens, &windows, &config);
+        windows[0].frame = rect(0, 0, 500, 500);
+        windows[1].frame = rect(400, 0, 600, 500);
+        (engine, screens, windows, config)
+    }
+
+    #[test]
+    fn a_refused_tile_teaches_a_minimum_and_the_neighbour_gives_way() {
+        let (mut engine, screens, windows, config) = refusing();
+        let mut moves = Vec::new();
+        for _ in 0..6 {
+            moves.extend(engine.step(&screens, &windows, &config));
+        }
+        assert_eq!(engine.minimums.get(&2), Some(&(600, 0)));
+        assert!(moves.contains(&Move {
+            id: 1,
+            frame: rect(0, 0, 400, 500)
+        }));
+        assert!(moves.contains(&Move {
+            id: 2,
+            frame: rect(400, 0, 600, 500)
+        }));
+    }
+
+    #[test]
+    fn a_hand_resize_after_a_refusal_never_raises_the_minimum() {
+        let (mut engine, screens, mut windows, config) = refusing();
+        for _ in 0..6 {
+            engine.step(&screens, &windows, &config);
+        }
+        windows[0].frame = rect(0, 0, 400, 500);
+        engine.step(&screens, &windows, &config);
+        engine.step(&screens, &windows, &config);
+        windows[1].frame = rect(200, 0, 800, 500);
+        for _ in 0..4 {
+            engine.step(&screens, &windows, &config);
+        }
+        assert_eq!(engine.minimums.get(&2), Some(&(600, 0)));
+    }
+
+    #[test]
+    fn a_hand_resize_leaves_a_neighbour_its_minimum() {
+        let (mut engine, screens, mut windows, config) = two_tiles();
+        engine.minimums.insert(2, (450, 0));
+        windows[0].frame = rect(0, 0, 800, 500);
+        engine.step(&screens, &windows, &config);
+        let moves = engine.step(&screens, &windows, &config);
+        assert!(moves.contains(&Move {
+            id: 2,
+            frame: rect(550, 0, 450, 500)
+        }));
+    }
+
+    #[test]
+    fn closed_windows_forget_their_minimum() {
+        let (mut engine, screens, mut windows, config) = two_tiles();
+        engine.minimums.insert(2, (450, 0));
+        windows.pop();
+        engine.step(&screens, &windows, &config);
+        assert!(engine.minimums.is_empty());
+    }
+
+    #[test]
+    fn a_hand_resize_inside_a_nested_group_moves_that_group_s_edge() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 600), true)];
+        let mut windows: Vec<Observed> = (1..=3)
+            .map(|id| window(id, "Editor", rect(10 * id as i32, 10, 300, 300)))
+            .collect();
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        // Group windows 2 and 3 vertically beside window 1.
+        let tree = engine.trees.get_mut("A").unwrap();
+        tree.children.truncate(1);
+        tree.children.push(tree::Child {
+            node: tree::Node::Container(Container {
+                orientation: Some(Orientation::Vertical),
+                mode: tree::Mode::Tiles,
+                children: vec![
+                    tree::Child {
+                        node: tree::Node::Window(2),
+                        weight: 1.0,
+                    },
+                    tree::Child {
+                        node: tree::Node::Window(3),
+                        weight: 1.0,
+                    },
+                ],
+            }),
+            weight: 1.0,
+        });
+        engine.invalidate();
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        let top = windows.iter().position(|w| w.id == 2).unwrap();
+        let from = windows[top].frame;
+        windows[top].frame = Rect {
+            height: from.height + 100,
+            ..from
+        };
+        engine.step(&screens, &windows, &config);
+        let moves = engine.step(&screens, &windows, &config);
+        assert!(moves.contains(&Move {
+            id: 3,
+            frame: rect(500, from.height + 100, 500, 600 - from.height - 100)
+        }));
+        assert!(moves.iter().all(|m| m.id != 1));
+    }
+
+    #[test]
+    fn a_full_screen_window_tiles_back_after_a_hand_resize() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let mut windows = vec![
+            window(1, "Editor", rect(10, 10, 300, 300)),
+            window(2, "Editor", rect(20, 10, 300, 300)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        engine.fullscreen.insert("A".into(), 1);
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        windows[0].frame = rect(0, 0, 700, 500);
+        engine.step(&screens, &windows, &config);
+        let moves = engine.step(&screens, &windows, &config);
+        assert_eq!(
+            moves,
+            vec![Move {
+                id: 1,
+                frame: rect(0, 0, 1000, 500)
+            }]
+        );
+    }
+
+    #[test]
+    fn an_accordion_window_tiles_back_after_a_hand_resize() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let mut windows = vec![
+            window(1, "Editor", rect(10, 10, 300, 300)),
+            window(2, "Editor", rect(20, 10, 300, 300)),
+        ];
+        let config: TilingConfig = serde_json::from_value(
+            serde_json::json!({"inner": 0, "outer": 0, "layout": "accordion", "accordionPadding": 30}),
+        )
+        .unwrap();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        let tile = windows[0].frame;
+        windows[0].frame = Rect {
+            width: tile.width - 200,
+            ..tile
+        };
+        engine.step(&screens, &windows, &config);
+        let moves = engine.step(&screens, &windows, &config);
+        assert_eq!(moves, vec![Move { id: 1, frame: tile }]);
+    }
+
+    #[test]
+    fn a_window_that_refuses_both_axes_gets_room_on_each() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 600), true)];
+        let mut windows: Vec<Observed> = (1..=3)
+            .map(|id| window(id, "Editor", rect(10 * id as i32, 10, 300, 300)))
+            .collect();
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        engine.step(&screens, &windows, &config);
+        // Window 1 beside a group of windows 2 and 3.
+        let tree = engine.trees.get_mut("A").unwrap();
+        tree.children.truncate(1);
+        tree.children.push(tree::Child {
+            node: tree::Node::Container(Container {
+                orientation: Some(Orientation::Vertical),
+                mode: tree::Mode::Tiles,
+                children: vec![
+                    tree::Child {
+                        node: tree::Node::Window(2),
+                        weight: 1.0,
+                    },
+                    tree::Child {
+                        node: tree::Node::Window(3),
+                        weight: 1.0,
+                    },
+                ],
+            }),
+            weight: 1.0,
+        });
+        engine.invalidate();
+        engine.step(&screens, &windows, &config);
+        // Window 2 needs 600 wide and 400 tall, more than its 500 by 300.
+        windows[0].frame = rect(0, 0, 500, 600);
+        windows[1].frame = rect(400, 0, 600, 400);
+        windows[2].frame = rect(500, 300, 500, 300);
+        let mut moves = Vec::new();
+        for _ in 0..6 {
+            moves.extend(engine.step(&screens, &windows, &config));
+        }
+        assert_eq!(engine.minimums.get(&2), Some(&(600, 400)));
+        assert!(moves.contains(&Move {
+            id: 1,
+            frame: rect(0, 0, 400, 600)
+        }));
+        assert!(moves.contains(&Move {
+            id: 2,
+            frame: rect(400, 0, 600, 400)
+        }));
+        assert!(moves.contains(&Move {
+            id: 3,
+            frame: rect(400, 400, 600, 200)
+        }));
     }
 }

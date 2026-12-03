@@ -1870,6 +1870,17 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             });
         }
         #[cfg(target_os = "macos")]
+        {
+            let watched = manager.clone();
+            // Only while Nimble places windows; a busy manager is.
+            crate::tiling::watch::start(move || {
+                watched
+                    .state
+                    .try_lock()
+                    .map_or(true, |state| state.tiling())
+            });
+        }
+        #[cfg(target_os = "macos")]
         let login_item = crate::background::prepare_login_item(&app);
         #[cfg(target_os = "macos")]
         if let Err(error) = &login_item {
@@ -2178,6 +2189,15 @@ pub(crate) struct Recipe;
 impl Drop for Recipe {
     fn drop(&mut self) {
         recipe(false);
+    }
+}
+
+/// A window finished moving or resizing by hand: look at the layout now
+/// instead of at the next tick.
+#[cfg(target_os = "macos")]
+pub(crate) fn window_settled() {
+    if let Some(manager) = MANAGER.get() {
+        manager.wake();
     }
 }
 
