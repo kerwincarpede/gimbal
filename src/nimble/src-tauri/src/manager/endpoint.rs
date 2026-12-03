@@ -428,12 +428,16 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         manager.events.set(tx).unwrap();
         let mut action = request(manager.clone(), 1, "move right");
-        let super::super::Event::Command(_, reply) =
+        let super::super::Event::Command(window_action, reply) =
             rx.recv_timeout(Duration::from_secs(2)).unwrap()
         else {
             panic!("expected a window command");
         };
-        reply.send(Err("private app and title".into())).unwrap();
+        manager.complete_window_command(
+            window_action,
+            Err("private app and title".into()),
+            Some(reply),
+        );
         assert_eq!(response(&mut action)["error"], "private app and title");
 
         assert_eq!(
@@ -441,11 +445,6 @@ mod tests {
             "manager"
         );
         response(&mut request(manager.clone(), 1, "status"));
-        manager.log_outcome(Source::Keyboard, Verb::Resize, &Ok(()));
-        manager.key_registration(Code::Registered);
-        manager.key_registration(Code::Registered);
-        manager.key_registration(Code::Partial);
-        manager.key_registration(Code::Registered);
 
         let contents = fs::read_to_string(folder.path().join("commands.jsonl")).unwrap();
         let entries: Vec<_> = contents
@@ -462,10 +461,6 @@ mod tests {
                 json!(["cli", "move", "unavailable"]),
                 json!(["cli", "move", "refused"]),
                 json!(["cli", "enable", "ok"]),
-                json!(["keyboard", "resize", "ok"]),
-                json!(["manager", "key-registration", "registered"]),
-                json!(["manager", "key-registration", "partial"]),
-                json!(["manager", "key-registration", "registered"]),
             ]
         );
         for private in [

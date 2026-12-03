@@ -1943,6 +1943,13 @@ impl<R: shortcuts::Registrar> KeyLoop<'_, R> {
             (Some(service), None) if active => Some(service.clone()),
             (_, error) => error,
         };
+        use command_log::Code;
+        let registration = match (error.is_some(), self.keys.has_registered()) {
+            (true, false) => Code::Failed,
+            (true, true) => Code::Partial,
+            (false, true) => Code::Registered,
+            (false, false) => Code::Idle,
+        };
         manager.update(|state| {
             if state.shortcut_error == error {
                 return false;
@@ -1950,13 +1957,6 @@ impl<R: shortcuts::Registrar> KeyLoop<'_, R> {
             state.shortcut_error = error;
             true
         });
-        use command_log::Code;
-        let registration = match &result {
-            Err(_) => Code::Failed,
-            Ok(Some(_)) => Code::Partial,
-            Ok(None) if self.keys.has_registered() => Code::Registered,
-            Ok(None) => Code::Idle,
-        };
         manager.key_registration(registration);
         result.map(|_| ())
     }
@@ -2047,6 +2047,27 @@ impl Manager {
                 code,
             );
         }
+    }
+
+    fn complete_desk_key(&self, desk: &crate::tiling::actions::DeskCommand) {
+        let result = self.key_desk_action(desk);
+        if let Some(verb) = command_log::Verb::from_cli(desk.command) {
+            self.log_outcome(command_log::Source::Keyboard, verb, &result);
+        }
+        self.complete_command(result, None);
+    }
+
+    fn complete_window_command(
+        &self,
+        action: Action,
+        result: Result<(), String>,
+        response: Option<std::sync::mpsc::Sender<Result<(), String>>>,
+    ) {
+        // The endpoint records CLI outcomes, including commands that never queued.
+        if response.is_none() {
+            self.log_outcome(command_log::Source::Keyboard, action.into(), &result);
+        }
+        self.complete_command(result, response);
     }
 
     fn complete_command(
@@ -2140,11 +2161,7 @@ fn run_loop(
             Some(Binding::Window(action)) => action,
             // A key queued just before a pause does nothing once paused.
             Some(Binding::Desk(desk)) => {
-                let result = manager.key_desk_action(&desk);
-                if let Some(verb) = command_log::Verb::from_cli(desk.command) {
-                    manager.log_outcome(command_log::Source::Keyboard, verb, &result);
-                }
-                manager.complete_command(result, None);
+                manager.complete_desk_key(&desk);
                 continue;
             }
             Some(Binding::Run(script)) => {
@@ -2160,10 +2177,7 @@ fn run_loop(
         if action == Action::Reload && result.is_ok() {
             tick = Instant::now();
         }
-        if response.is_none() {
-            manager.log_outcome(command_log::Source::Keyboard, action.into(), &result);
-        }
-        manager.complete_command(result, response);
+        manager.complete_window_command(action, result, response);
     }
 }
 
@@ -5789,32 +5803,32 @@ mod tests {
         assert_eq!(frame_in(&desktop, 2).x, 180);
     }
 
-    #[test]
-    fn command_outcomes_and_key_registration_keep_separate_status() {
-        use std::cell::Cell;
-        use tauri_plugin_global_shortcut::Shortcut;
+    #[derive(Default)]
+    struct FakeRegistrar {
+        refuse: std::cell::Cell<bool>,
+        refuse_only: std::cell::Cell<Option<tauri_plugin_global_shortcut::Shortcut>>,
+    }
 
-        struct Registrar {
-            refuse: Cell<bool>,
-        }
-        impl shortcuts::Registrar for Registrar {
-            fn register(
-                &self,
-                _: Shortcut,
-                _: &std::sync::mpsc::Sender<Event>,
-            ) -> Result<(), String> {
-                if self.refuse.get() {
-                    Err("Already held.".into())
-                } else {
-                    Ok(())
-                }
-            }
-
-            fn unregister(&self, _: Shortcut) -> Result<(), String> {
+    impl shortcuts::Registrar for FakeRegistrar {
+        fn register(
+            &self,
+            shortcut: tauri_plugin_global_shortcut::Shortcut,
+            _: &std::sync::mpsc::Sender<Event>,
+        ) -> Result<(), String> {
+            if self.refuse.get() || self.refuse_only.get() == Some(shortcut) {
+                Err("Already held.".into())
+            } else {
                 Ok(())
             }
         }
 
+        fn unregister(&self, _: tauri_plugin_global_shortcut::Shortcut) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn command_outcomes_and_key_registration_keep_separate_status() {
         let manager = Manager::with_config(
             || Observation {
                 displays: isolated_displays(),
@@ -5828,9 +5842,8 @@ mod tests {
             true
         });
         let (tx, _rx) = std::sync::mpsc::channel();
-        let registrar = Registrar {
-            refuse: Cell::new(true),
-        };
+        let registrar = FakeRegistrar::default();
+        registrar.refuse.set(true);
         let mut keys = KeyLoop {
             registrar: &registrar,
             tx: &tx,
@@ -5846,7 +5859,7 @@ mod tests {
         assert!(clash.as_str().unwrap().starts_with("Cannot register "));
         let bad_desk =
             crate::tiling::actions::DeskCommand::parse("workspace-switch Missing").unwrap();
-        manager.complete_command(manager.key_desk_action(&bad_desk), None);
+        manager.complete_desk_key(&bad_desk);
         assert_eq!(snapshot(&manager)["keyActionError"], "Unknown Workspace.");
 
         for result in [Ok(()), Err("A CLI command failed.".into())] {
@@ -5910,6 +5923,124 @@ mod tests {
         keys.sync(&manager, &config, true).unwrap();
         assert_eq!(snapshot(&manager)["shortcutError"], Value::Null);
         assert_eq!(snapshot(&manager)["keyActionError"], Value::Null);
+    }
+
+    #[test]
+    fn diagnostics_follow_key_registration_health_and_log_completed_keys() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut manager = Manager::with_config(
+            || Observation {
+                displays: isolated_displays(),
+                ..observation()
+            },
+            || Ok(desks::Config::legacy()),
+            Box::new(Fake(Arc::new(Mutex::new(Vec::new())))),
+        );
+        manager.command_log = Some(command_log::Log::new(folder.path().into(), "0.4.0".into()));
+        manager.update(|s| {
+            s.requested = true;
+            true
+        });
+
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let registrar = FakeRegistrar::default();
+        let mut keys = KeyLoop {
+            registrar: &registrar,
+            tx: &tx,
+            keys: shortcuts::Shortcuts::default(),
+            service_error: None,
+        };
+        let mut config = crate::tiling::TilingConfig::from_namespace(Some(&json!({
+            "shortcuts": {
+                "direct": { "Alt+1": "workspace-switch Private" },
+                "service": { "J": "next" }
+            }
+        })))
+        .unwrap();
+        let log = folder.path().join("commands.jsonl");
+        keys.sync(&manager, &config, false).unwrap();
+        assert!(!log.exists());
+
+        registrar.refuse.set(true);
+        for _ in 0..2 {
+            keys.sync(&manager, &config, true).unwrap();
+            assert!(snapshot(&manager)["shortcutError"].is_string());
+        }
+
+        registrar.refuse.set(false);
+        registrar
+            .refuse_only
+            .set(Some(crate::leader::shortcut::parse("Alt+2").unwrap()));
+        config.shortcuts.direct.insert(
+            "Alt+2".into(),
+            crate::tiling::rules::ShortcutValue::Command("next".into()),
+        );
+        keys.sync(&manager, &config, true).unwrap();
+        assert!(snapshot(&manager)["shortcutError"].is_string());
+        config.shortcuts.direct.remove("Alt+2");
+        keys.sync(&manager, &config, true).unwrap();
+        assert_eq!(snapshot(&manager)["shortcutError"], Value::Null);
+
+        let desk = crate::leader::shortcut::parse("Alt+1").unwrap();
+        let Some(shortcuts::Binding::Desk(desk)) =
+            keys.keys.key(desk.id(), true, std::time::Instant::now())
+        else {
+            panic!("expected the Workspace key binding");
+        };
+        manager.complete_desk_key(&desk);
+        assert_eq!(snapshot(&manager)["keyActionError"], "Unknown Workspace.");
+        let next = config.clone();
+        let result = keys.window_binding(&manager, Action::Reload, &mut config, || Ok(next));
+        assert!(result.is_ok());
+        manager.complete_window_command(Action::Reload, result, None);
+        assert_eq!(snapshot(&manager)["keyActionError"], Value::Null);
+
+        registrar.refuse.set(true);
+        let result = keys.window_binding(&manager, Action::Service, &mut config, || unreachable!());
+        let error = result.as_ref().unwrap_err().clone();
+        manager.complete_window_command(Action::Service, result, None);
+        assert_eq!(snapshot(&manager)["shortcutError"], error);
+        registrar.refuse.set(false);
+        for _ in 0..2 {
+            keys.sync(&manager, &config, true).unwrap();
+            assert_eq!(snapshot(&manager)["shortcutError"], error);
+        }
+
+        let result = keys.window_binding(&manager, Action::Service, &mut config, || unreachable!());
+        assert!(result.is_ok());
+        manager.complete_window_command(Action::Service, result, None);
+        assert_eq!(snapshot(&manager)["shortcutError"], Value::Null);
+        assert_eq!(snapshot(&manager)["keyActionError"], Value::Null);
+        for _ in 0..2 {
+            keys.sync(&manager, &config, false).unwrap();
+        }
+
+        let contents = std::fs::read_to_string(log).unwrap();
+        let entries: Vec<_> = contents
+            .lines()
+            .map(|line| {
+                let data: Value = serde_json::from_str(line).unwrap();
+                json!([data["source"], data["verb"], data["result"]])
+            })
+            .collect();
+        assert_eq!(
+            entries,
+            [
+                json!(["manager", "key-registration", "failed"]),
+                json!(["manager", "key-registration", "partial"]),
+                json!(["manager", "key-registration", "registered"]),
+                json!(["keyboard", "workspace-switch", "refused"]),
+                json!(["keyboard", "reload", "ok"]),
+                json!(["manager", "key-registration", "failed"]),
+                json!(["keyboard", "service", "refused"]),
+                json!(["manager", "key-registration", "partial"]),
+                json!(["manager", "key-registration", "registered"]),
+                json!(["keyboard", "service", "ok"]),
+                json!(["manager", "key-registration", "idle"]),
+            ]
+        );
+        assert!(!contents.contains("Unknown Workspace"));
+        assert!(!contents.contains("Private"));
     }
 
     #[test]
