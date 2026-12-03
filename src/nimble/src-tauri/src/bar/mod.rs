@@ -113,7 +113,13 @@ pub(crate) fn bar_state(window: WebviewWindow) -> Result<Snapshot, String> {
 pub(crate) async fn bar_close(window: WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if macos::snapshot(window.app_handle(), window.label()).is_some() {
-        return window.destroy().map_err(|error| error.to_string());
+        let app = window.app_handle().clone();
+        let label = window.label().to_owned();
+        // Hide rather than destroy: see `Desktop::parked`.
+        return window
+            .app_handle()
+            .run_on_main_thread(move || macos::close(&app, &label))
+            .map_err(|error| error.to_string());
     }
     #[cfg(not(target_os = "macos"))]
     let _ = window;

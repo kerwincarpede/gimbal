@@ -66,6 +66,9 @@ struct Desktop {
     asleep: bool,
     closed: BTreeSet<String>,
     panels: BTreeMap<String, Panel>,
+    /// Hidden panels kept for reuse. Tao's windows are never destroyed: tearing
+    /// down a window whose class was swapped aborts in its run-loop observer.
+    parked: BTreeMap<String, Panel>,
 }
 
 struct Panel {
@@ -260,14 +263,16 @@ fn screens(mtm: MainThreadMarker) -> Vec<(Display, NSRect, i32, bool)> {
 fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
     // Move the map out before calling AppKit or Tauri. Both can deliver
     // window events synchronously while a panel is shown or destroyed.
-    let (enabled, asleep, closed, mut previous) = DESKTOP.with_borrow_mut(|desktop| {
+    let (enabled, asleep, closed, mut previous, mut parked) = DESKTOP.with_borrow_mut(|desktop| {
         (
             desktop.enabled,
             desktop.asleep,
             desktop.closed.clone(),
             std::mem::take(&mut desktop.panels),
+            std::mem::take(&mut desktop.parked),
         )
     });
+
     let mut next = BTreeMap::new();
     if enabled {
         for (display, frame, bottom, full_screen) in screens(mtm) {
@@ -287,15 +292,17 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
                 let previous = registry.panels.insert(label.clone(), panel_state.clone());
                 (previous.as_ref() != Some(&panel_state), previous.is_none())
             };
+            let mut reused = false;
             let panel = previous
                 .remove(&label)
+                .or_else(|| parked.remove(&label).inspect(|_| reused = true))
                 .or_else(|| create_panel(app, &label));
             let Some(mut panel) = panel else {
                 remove_panel_state(app, &label);
                 continue;
             };
             update_panel(&mut panel, frame, shown);
-            if shown && changed && !is_new {
+            if shown && (reused || changed && !is_new) {
                 let state = app.state::<State>();
                 let snapshot = {
                     let mut registry = state.registry.lock().unwrap();
@@ -307,11 +314,15 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             next.insert(label, panel);
         }
     }
-    for (label, panel) in previous {
+    for (label, mut panel) in previous {
         remove_panel_state(app, &label);
-        let _ = panel.window.destroy();
+        hide(&mut panel);
+        parked.insert(label, panel);
     }
-    DESKTOP.with_borrow_mut(|desktop| desktop.panels = next);
+    DESKTOP.with_borrow_mut(|desktop| {
+        desktop.panels = next;
+        desktop.parked = parked;
+    });
     update_reservations(app);
 }
 
@@ -340,8 +351,17 @@ fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
         });
     }
     remove_panel_state(app, label);
+    // The class was not swapped, so this window is safe to destroy.
     let _ = window.destroy();
     None
+}
+
+/// Takes a panel off screen without tearing its window down.
+fn hide(panel: &mut Panel) {
+    if let Some(window) = native(&panel.window) {
+        window.orderOut(None);
+    }
+    panel.shown = false;
 }
 
 fn native(window: &WebviewWindow) -> Option<&NSWindow> {
@@ -412,28 +432,44 @@ pub(super) fn on_close(app: &AppHandle, label: &str) {
     if label.starts_with("bar-") && remove_panel_state(app, label) {
         DESKTOP.with_borrow_mut(|desktop| {
             desktop.panels.remove(label);
+            desktop.parked.remove(label);
             desktop.closed.insert(label.to_owned());
         });
         update_reservations(app);
     }
 }
 
+/// Closes one display's bar until the setting is switched off and on. The
+/// window is hidden and kept, never destroyed.
+pub(super) fn close(app: &AppHandle, label: &str) {
+    if !label.starts_with("bar-") {
+        return;
+    }
+    let panel = DESKTOP.with_borrow_mut(|desktop| {
+        desktop.closed.insert(label.to_owned());
+        desktop.panels.remove(label)
+    });
+    remove_panel_state(app, label);
+    if let Some(mut panel) = panel {
+        hide(&mut panel);
+        DESKTOP.with_borrow_mut(|desktop| desktop.parked.insert(label.to_owned(), panel));
+    }
+    update_reservations(app);
+}
+
+/// A hidden bar keeps its space so windows stay put through full screen and
+/// sleep; only a bar that is closed or disabled, and so absent, releases it.
+fn reservations(panels: &BTreeMap<String, PanelState>) -> (BTreeMap<String, i32>, bool) {
+    let reserved = panels
+        .values()
+        .map(|panel| (panel.display.id.clone(), panel.bottom))
+        .collect();
+    (reserved, panels.values().any(|panel| panel.shown))
+}
+
 fn update_reservations(app: &AppHandle) {
     let state = app.state::<State>();
-    let (reservations, visible) = {
-        let registry = state.registry.lock().unwrap();
-        // A hidden bar keeps its space so windows stay put through full
-        // screen and sleep; only closing or disabling it releases the row.
-        let reservations: BTreeMap<_, _> = registry
-            .panels
-            .values()
-            .map(|panel| (panel.display.id.clone(), panel.bottom))
-            .collect();
-        (
-            reservations,
-            registry.panels.values().any(|panel| panel.shown),
-        )
-    };
+    let (reservations, visible) = reservations(&state.registry.lock().unwrap().panels);
     {
         let mut current = RESERVATIONS.write().unwrap();
         if *current != reservations {
@@ -481,4 +517,43 @@ pub(crate) fn publish(app: &AppHandle, workspaces: Workspaces) {
             let _ = handle.emit_to(label, STATE_CHANGED, snapshot);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn panel(id: &str, shown: bool, bottom: i32) -> (String, PanelState) {
+        let display = Display {
+            id: id.into(),
+            notch_width: 0.0,
+            notch_height: 0.0,
+            notch_offset: 0.0,
+        };
+        (
+            label(id),
+            PanelState {
+                display,
+                shown,
+                bottom,
+            },
+        )
+    }
+
+    #[test]
+    fn closing_a_bar_releases_its_space_and_hiding_does_not() {
+        let mut panels = BTreeMap::from([panel("a", true, 32), panel("b", false, 40)]);
+        let (reserved, visible) = reservations(&panels);
+        assert_eq!(
+            reserved,
+            BTreeMap::from([("a".into(), 32), ("b".into(), 40)])
+        );
+        assert!(visible);
+        panels.remove(&label("a"));
+        let (reserved, visible) = reservations(&panels);
+        assert_eq!(reserved, BTreeMap::from([("b".into(), 40)]));
+        assert!(!visible);
+        panels.clear();
+        assert_eq!(reservations(&panels), (BTreeMap::new(), false));
+    }
 }
