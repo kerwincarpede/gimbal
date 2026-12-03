@@ -528,8 +528,8 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .toast i.warn { background: var(--warn); }
 .toast i.info { background: var(--ink-3); }
 @keyframes toastIn { from { opacity: 0; transform: translateY(8px); } }
-/* Anchored near the top, so changing state never moves its title. */
-.dlg.upd { align-self: start; margin-top: min(12vh, 120px); width: min(480px, 100%); height: auto; max-height: calc(100% - min(12vh, 120px)); }
+/* Centred like every dialog; it takes the height of whatever state it shows. */
+.dlg.upd { width: min(480px, 100%); height: auto; max-height: 100%; }
 .upd-body { padding-top: 0; gap: 14px; }
 .upd-head { display: flex; gap: 12px; align-items: center; }
 .upd-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 9px; background: var(--fill); color: var(--ink-2); }

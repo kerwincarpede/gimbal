@@ -212,8 +212,8 @@ pub(crate) enum Edit {
 impl Edit {
     fn files(&self) -> &[&str] {
         match self {
-            Self::Rename { .. } | Self::Remove { .. } => &["desks", "workspace", "computers"],
-            Self::Override { .. } => &["desks", "computers"],
+            Self::Rename { .. } | Self::Remove { .. } => &["desks", "workspace", "settings"],
+            Self::Override { .. } => &["desks", "settings"],
             _ => &["desks"],
         }
     }
@@ -275,11 +275,7 @@ fn checked_color(color: &Option<String>) -> Result<Value, ConfigError> {
     }
 }
 
-fn edit_file(
-    namespaces: &mut BTreeMap<String, Value>,
-    computer: &str,
-    edit: &Edit,
-) -> Result<Config, ConfigError> {
+fn edit_file(namespaces: &mut BTreeMap<String, Value>, edit: &Edit) -> Result<Config, ConfigError> {
     let desks = namespaces
         .entry("desks".into())
         .or_insert_with(|| json!({}));
@@ -436,11 +432,8 @@ fn edit_file(
         Edit::Rename { name, target } => retarget(namespaces, name, Some(target.trim()), false)?,
         Edit::Remove { name, target } => retarget(namespaces, name, target.as_deref(), true)?,
         Edit::Override { name, display } => {
-            let computers = namespaces
-                .entry("computers".into())
-                .or_insert_with(|| json!({}));
-            let settings = object(computers)?
-                .entry(computer)
+            let settings = namespaces
+                .entry("settings".into())
                 .or_insert_with(|| json!({}));
             let overrides = object(settings)?
                 .entry(super::DESK_DISPLAYS)
@@ -518,26 +511,20 @@ fn retarget(
             }
         }
     }
-    if let Some(computers) = namespaces
-        .get_mut("computers")
+    if let Some(displays) = namespaces
+        .get_mut("settings")
+        .and_then(|settings| settings.get_mut(super::DESK_DISPLAYS))
         .and_then(Value::as_object_mut)
+        && let Some(display) = displays.remove(old)
+        && !removing
+        && let Some(target) = target
     {
-        for computer in computers.values_mut() {
-            if let Some(displays) = computer
-                .get_mut(super::DESK_DISPLAYS)
-                .and_then(Value::as_object_mut)
-                && let Some(display) = displays.remove(old)
-                && !removing
-                && let Some(target) = target
-            {
-                if target != old && displays.contains_key(target) {
-                    return Err(ConfigError::Invalid(format!(
-                        "A computer already has a display override for {target}."
-                    )));
-                }
-                displays.insert(target.into(), display);
-            }
+        if target != old && displays.contains_key(target) {
+            return Err(ConfigError::Invalid(format!(
+                "There is already a display override for {target}."
+            )));
         }
+        displays.insert(target.into(), display);
     }
     Ok(())
 }
@@ -726,7 +713,6 @@ pub(super) fn commit(
     let _observe = manager.map(|manager| manager.observe.lock().unwrap());
     #[cfg(unix)]
     let mut state = manager.map(|manager| manager.state.lock().unwrap());
-    let computer = runtime.computer();
     let data = runtime.workspace_data();
     let store = runtime.lock();
     if store.folder().as_os_str() != std::ffi::OsStr::new(folder) {
@@ -753,7 +739,7 @@ pub(super) fn commit(
                 )?;
                 seeded = true;
             }
-            let updated = edit_file(namespaces, &computer, edit)?;
+            let updated = edit_file(namespaces, edit)?;
             #[cfg(unix)]
             {
                 config = updated;
@@ -852,10 +838,9 @@ pub(super) fn commit(
         {
             manager.action_results.remove_action(name, *trigger, *index);
         }
-        let settings = store.read_namespace("computers").ok().flatten();
+        let settings = store.read_namespace("settings").ok().flatten();
         let overrides = settings
             .as_ref()
-            .and_then(|value| value.get(&computer))
             .and_then(|value| value.get(super::DESK_DISPLAYS));
         state
             .desks
@@ -878,7 +863,7 @@ pub(super) fn commit(
 }
 
 /// The files a Workspace edit saves to, by namespace.
-const EDITED: [&str; 3] = ["desks", "workspace", "computers"];
+const EDITED: [&str; 3] = ["desks", "workspace", "settings"];
 
 fn snapshot(app: &AppHandle, runtime: &RuntimeState) -> Result<Value, String> {
     let store = runtime.store();
@@ -890,10 +875,8 @@ fn snapshot(app: &AppHandle, runtime: &RuntimeState) -> Result<Value, String> {
     let pending = implied(&store, data, values.get("desks"));
     let desks = with_implied(&store, data, values.get("desks").cloned());
     let config = Config::parse(desks.as_ref())?;
-    let computer = runtime.computer();
     let overrides = values
-        .get("computers")
-        .and_then(|value| value.get(&computer))
+        .get("settings")
         .and_then(|value| value.get(super::DESK_DISPLAYS));
     let benches: Vec<String> = values
         .get("workspace")
@@ -1123,7 +1106,7 @@ mod tests {
             data,
             edit.rename(),
             |values| {
-                edit_file(values, "Work Mac", &edit)?;
+                edit_file(values, &edit)?;
                 Ok(())
             },
             || Ok(None),
@@ -1288,7 +1271,7 @@ mod tests {
                         seed_rows(values.entry("desks".into()).or_insert_with(|| json!({})))?;
                         seeded = true;
                     }
-                    edit_file(values, "Work Mac", &edit).map(|_| ())
+                    edit_file(values, &edit).map(|_| ())
                 },
                 || Ok(None),
             )
@@ -1395,8 +1378,8 @@ mod tests {
                 include_str!("../../tests/fixtures/workspace-names/v1/workspaces.toml"),
             ),
             (
-                "computers",
-                include_str!("../../tests/fixtures/workspace-names/v1/computers.toml"),
+                "settings",
+                "version = 1\ndeskDisplays = { Code = \"DELL\" } # Keep this override.\n",
             ),
             (
                 "leaders",
@@ -1434,8 +1417,8 @@ mod tests {
         assert!(benches.contains("desk = \"Review\" # Keep this slot target."));
         assert!(benches.contains("futureSlot = true"));
         assert!(!store.file("benches").exists());
-        let computers = fs::read_to_string(store.file("computers")).unwrap();
-        assert!(computers.contains("deskDisplays = { Review = \"DELL\" } # Keep this override."));
+        let settings = fs::read_to_string(store.file("settings")).unwrap();
+        assert!(settings.contains("deskDisplays = { Review = \"DELL\" } # Keep this override."));
         assert_eq!(fs::read(store.file("leaders")).unwrap(), leaders);
 
         let remove = |target: Option<&str>| Edit::Remove {
@@ -1465,7 +1448,7 @@ mod tests {
                     local.path(),
                     None,
                     |values| {
-                        edit_file(values, "Work Mac", &edit)?;
+                        edit_file(values, &edit)?;
                         Ok(())
                     },
                     || Err(ConfigError::Invalid(

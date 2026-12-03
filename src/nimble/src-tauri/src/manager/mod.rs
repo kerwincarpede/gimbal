@@ -9,8 +9,8 @@ pub(crate) mod editor;
 
 pub use crate::tiling::rules::{PendingExclusionRelease, ReleaseState};
 
-/// This computer's override naming the display each desk prefers, by desk
-/// name. Displays differ between computers, so they live in computers.toml.
+/// The setting in settings.toml naming the display each desk prefers, by
+/// desk name.
 pub const DESK_DISPLAYS: &str = "deskDisplays";
 
 /// Why Workspace commands wait while an edit can be neither finished nor undone.
@@ -70,7 +70,7 @@ pub fn desks_schema() -> schemars::Schema {
     schemars::schema_for!(desk_config::Config)
 }
 
-/// Whether `value` is a readable `desks` namespace, for Edit as code.
+/// Whether `value` is a readable `desks` namespace.
 pub fn check_desks(value: &serde_json::Value) -> Result<(), String> {
     desk_config::Config::parse(Some(value)).map(|_| ())
 }
@@ -1777,7 +1777,7 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             let value = store.peek_namespace("desks").map_err(|e| e.to_string())?;
             let runtime = config_app.state::<crate::runtime::RuntimeState>();
             let value = runtime.desks(&store, value);
-            let displays = runtime.own_setting(DESK_DISPLAYS);
+            let displays = runtime.setting(DESK_DISPLAYS);
             Ok(desks::Config::parse(value.as_ref())?.with_displays(displays.as_ref()))
         };
         let read_tiling_app = app.clone();
@@ -1843,7 +1843,7 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
                 if let Ok(value) = store.read_namespace("desks")
                     && let Ok(config) = desks::Config::parse(runtime.desks(&store, value).as_ref())
                 {
-                    let displays = runtime.own_setting(DESK_DISPLAYS);
+                    let displays = runtime.setting(DESK_DISPLAYS);
                     state.desks.config = config.with_displays(displays.as_ref());
                 }
             }

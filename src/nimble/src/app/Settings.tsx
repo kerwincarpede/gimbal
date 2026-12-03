@@ -13,7 +13,7 @@ import NimbleLogo from "./NimbleLogo";
 import { Icon, type IconName } from "./icons";
 import { keyLabel, settingsShortcut } from "./keys";
 import { fileManager, trayName, useHost } from "./platform";
-import CodeEditor from "../runtime/CodeEditor";
+import { openConfigFile, useVsCode } from "../runtime/editor";
 import { liveWorkspaces } from "../live-workspaces/api";
 import { useToast } from "./toast";
 import type { SettingsSection } from "./openSettings";
@@ -384,14 +384,14 @@ function Configuration() {
   const { platform } = useHost();
   const { dirty: leadersDirty } = useLeaders();
   const { save: workspaceSave } = useWorkspaces();
-  // Drafts must settle before a file is replaced or edited as code.
+  // Drafts must settle before a file is replaced.
   const dirty = leadersDirty || !workspacesSettled(workspaceSave);
   const toast = useToast();
   const [folder, setFolder] = useState<string | null>(null);
   const [revision, setRevision] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [files, setFiles] = useState<ConfigFile[]>([]);
-  const [asCode, setAsCode] = useState<string | null>(null);
+  const vscode = useVsCode();
   const [renaming, setRenaming] = useState(false);
   const locked = dirty || renaming;
   const listFiles = useCallback(() => runtime({ kind: "files" }).then(setFiles), []);
@@ -447,12 +447,17 @@ function Configuration() {
             <button type="button" className="btn sm" onClick={() => runtime({ kind: "revealFolder" }).catch(fail)}>
               Show in {fileManager(platform)}
             </button>
+            {vscode && (
+              <button type="button" className="btn sm" onClick={() => runtime({ kind: "openFolderInVsCode" }).catch(fail)}>
+                Open in VS Code
+              </button>
+            )}
           </div>
         </div>
         <div className="set-row">
           <div className="set-wide">
             <b>Files</b>
-            <p>Edit them in any text editor. Nimble keeps your comments and reloads a file when it changes. Linked files stay linked when Nimble saves.</p>
+            <p>Open them in VS Code or your text editor. Nimble keeps your comments and reloads a file when it changes. Linked files stay linked when Nimble saves.</p>
             <ul className="cfg-files">
               {files.map((file) => (
                 <li key={file.name}>
@@ -468,11 +473,8 @@ function Configuration() {
                         Rename to benches.toml
                       </button>
                     )}
-                    <button type="button" className="btn sm" aria-label={`Edit ${file.name} as code`} disabled={locked} onClick={() => setAsCode(file.name.replace(/\.toml$/, ""))}>
-                      Edit as code
-                    </button>
-                    <button type="button" className="btn sm" aria-label={`Open ${file.name} in editor`} disabled={locked} onClick={() => runtime({ kind: "openFile", file: file.name.replace(/\.toml$/, "") }).then(load).catch(fail)}>
-                      Open in editor
+                    <button type="button" className="btn sm" aria-label={`Open ${file.name} in ${vscode ? "VS Code" : "editor"}`} disabled={locked} onClick={() => openConfigFile(file.name.replace(/\.toml$/, "")).then(load).catch(fail)}>
+                      {vscode ? "Open in VS Code" : "Open in editor"}
                     </button>
                   </span>
                 </li>
@@ -498,7 +500,6 @@ function Configuration() {
           </div>
         </div>
       </section>
-      {asCode && <CodeEditor file={asCode} onClose={() => { setAsCode(null); load().catch(fail); }} />}
       {dirty && <p className="msg warn">Save or discard your changes before editing or replacing the configuration files.</p>}
       {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
     </>

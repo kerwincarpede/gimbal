@@ -29,6 +29,8 @@ interface Backend {
   importConfig?: () => ConfigSnapshot | null;
   exported?: () => boolean;
   revealFolder?: () => null;
+  vscode?: boolean;
+  openFolderInVsCode?: () => null;
   revealLogsFolder?: () => null;
   load?: () => ConfigSnapshot;
   files?: () => RuntimeResults["files"];
@@ -78,6 +80,10 @@ function backend(options: Backend = {}): CommandCall[] {
           return options.renameBenchFile?.() ?? { revision: "r2" };
         case "openFile":
           return null;
+        case "openFolderInVsCode":
+          return options.openFolderInVsCode ? options.openFolderInVsCode() : null;
+        case "vscode":
+          return options.vscode ?? false;
         case "export":
           return options.exported ? options.exported() : true;
         case "revealFolder":
@@ -445,20 +451,17 @@ describe("Settings", () => {
       expect(screen.queryByText("Computer name")).not.toBeInTheDocument();
       expect(screen.queryByRole("textbox", { name: "Computer name" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Rename" })).not.toBeInTheDocument();
-      expect(requests(calls, "computer")).toEqual([]);
-      expect(requests(calls, "renameComputer")).toEqual([]);
     });
 
     it("keeps the files and imports usable while a workspace save is refused, but not while one is pending", async () => {
       backend();
       settings({ section: "configuration", workspaceSave: { state: "failed", message: "workspaces.toml has a mistake." } });
-      expect(await screen.findByRole("button", { name: "Edit workspaces.toml as code" })).toBeEnabled();
-      expect(screen.getByRole("button", { name: "Open workspaces.toml in editor" })).toBeEnabled();
+      expect(await screen.findByRole("button", { name: "Open workspaces.toml in editor" })).toBeEnabled();
       await waitFor(() => expect(screen.getByRole("button", { name: "Import…" })).toBeEnabled());
       cleanup();
       backend();
       settings({ section: "configuration", workspaceSave: { state: "saving" } });
-      expect(await screen.findByRole("button", { name: "Edit workspaces.toml as code" })).toBeDisabled();
+      expect(await screen.findByRole("button", { name: "Open workspaces.toml in editor" })).toBeDisabled();
     });
 
     it("renames a legacy Bench file only when asked", async () => {
@@ -475,11 +478,11 @@ describe("Settings", () => {
       await waitFor(() => expect(rename).toBeEnabled());
       expect(requests(calls, "renameBenchFile")).toEqual([]);
       fireEvent.click(rename);
-      expect(await screen.findByRole("button", { name: "Edit benches.toml as code" })).toBeEnabled();
+      expect(await screen.findByRole("button", { name: "Open benches.toml in editor" })).toBeEnabled();
       expect(requests(calls, "renameBenchFile")).toEqual([{ kind: "renameBenchFile", basedOn: "r1" }]);
     });
 
-    it("imports on the revision after a change, such as an Edit as code save", async () => {
+    it("imports on the revision after a change, such as one made in an editor", async () => {
       let revision = "r1";
       const calls = backend({ load: () => ({ ...SNAPSHOT, revision }), importConfig: () => ({ ...SNAPSHOT, revision: "r3" }) });
       settings({ section: "configuration" });
@@ -500,6 +503,32 @@ describe("Settings", () => {
       expect(await screen.findByText("Configuration imported")).toBeInTheDocument();
       expect(requests(calls, "importFolder")).toEqual([{ kind: "importFolder", basedOn: "r1" }]);
       expect(screen.getByText("settings.toml")).toBeInTheDocument();
+    });
+
+    it("opens files in VS Code, and the folder too, when VS Code is installed", async () => {
+      const calls = backend({ vscode: true });
+      settings({ section: "configuration" });
+      fireEvent.click(await screen.findByRole("button", { name: "Open leaders.toml in VS Code" }));
+      await waitFor(() => expect(requests(calls, "openFile")).toEqual([{ kind: "openFile", file: "leaders" }]));
+      expect(screen.queryByRole("button", { name: "Open leaders.toml in editor" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Open in VS Code" }));
+      await waitFor(() => expect(requests(calls, "openFolderInVsCode")).toEqual([{ kind: "openFolderInVsCode" }]));
+    });
+
+    it("offers VS Code only when it is installed, and no in-app code editor", async () => {
+      const calls = backend({ vscode: false });
+      settings({ section: "configuration" });
+      await screen.findByRole("button", { name: "Open leaders.toml in editor" });
+      await waitFor(() => expect(requests(calls, "vscode")).toHaveLength(1));
+      expect(screen.queryByRole("button", { name: "Open in VS Code" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /as code/ })).not.toBeInTheDocument();
+    });
+
+    it("says why opening the folder in VS Code failed", async () => {
+      backend({ vscode: true, openFolderInVsCode: () => { throw new Error("VS Code could not be opened."); } });
+      settings({ section: "configuration" });
+      fireEvent.click(await screen.findByRole("button", { name: "Open in VS Code" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("VS Code could not be opened.");
     });
 
     it("exports, saying so only when a file was written", async () => {

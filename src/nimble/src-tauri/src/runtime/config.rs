@@ -5,7 +5,8 @@
 //!
 //! Saves are atomic (write a temporary file, then rename) and are made onto
 //! the file's parsed document, so comments and layout survive. Each file
-//! keeps its last good copy as `<name>.last-good.toml` and has its own
+//! keeps its last good copy as `<name>.last-good.toml` in this computer's
+//! local data folder and has its own
 //! revision; the configuration's revision lists them all, and a save names
 //! the revision it was based on, so an edit made outside Nimble to the file
 //! being saved is reported as a conflict instead of being overwritten.
@@ -36,7 +37,6 @@ pub const FILES: &[(&str, &[&str])] = &[
     (LEGACY_BENCHES, &["workspace"]),
     ("tiling", &["tiling", "desks"]),
     ("settings", &["settings"]),
-    ("computers", &["computers"]),
 ];
 
 /// The Bench recipe file name on a new install.
@@ -49,14 +49,7 @@ fn bench_file(name: &str) -> bool {
 }
 
 /// The namespaces features may store. A feature adds its name to [`FILES`].
-pub const NAMESPACES: &[&str] = &[
-    "leader",
-    "workspace",
-    "settings",
-    "tiling",
-    "desks",
-    "computers",
-];
+pub const NAMESPACES: &[&str] = &["leader", "workspace", "settings", "tiling", "desks"];
 
 /// A configuration file's name inside the folder, such as `leaders.toml`.
 pub fn file_name(name: &str) -> String {
@@ -161,7 +154,7 @@ impl std::fmt::Display for ConfigError {
             ),
             Self::Broken(problem) => write!(
                 f,
-                "{problem} Fix it in your editor or with Edit as code; Nimble saves nothing to it until then."
+                "{problem} Fix it in your editor; Nimble saves nothing to it until then."
             ),
         }
     }
@@ -351,9 +344,10 @@ fn join(
     Ok(root)
 }
 
-/// The text a new file starts with.
-fn new_file(name: &str) -> String {
-    format!("#:schema ./{name}.schema.json\nversion = {CONFIG_VERSION}\n")
+/// The text a new file starts with. `schema` is what its `#:schema` line
+/// points at, see [`super::schemas::reference`].
+fn new_file(schema: &str) -> String {
+    format!("#:schema {schema}\nversion = {CONFIG_VERSION}\n")
 }
 
 /// Tables this deep or deeper are written inline, so a chord or an action
@@ -369,13 +363,14 @@ const INLINE_KEYS: [&str; 2] = ["inner", "outer"];
 /// comments, order and layout wherever the values did not change.
 pub fn render(
     name: &str,
+    schema: &str,
     existing: Option<&str>,
     namespaces: &BTreeMap<String, Value>,
 ) -> Result<String, ConfigError> {
     let mut document = existing
         .and_then(|text| text.parse::<DocumentMut>().ok())
         .unwrap_or_else(|| {
-            new_file(name)
+            new_file(schema)
                 .parse::<DocumentMut>()
                 .expect("the new file template parses")
         });
@@ -642,8 +637,6 @@ fn plain_value(value: &toml_edit::Value) -> Option<toml::Value> {
 }
 
 /// A problem found in a file's text, at a 1-based line and column.
-///
-/// Mirrored by `TextError` in `src/runtime/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TextError {
     pub line: usize,
@@ -675,7 +668,6 @@ fn check_value(namespace: &str, value: &Value) -> Result<(), String> {
         "tiling" => crate::tiling::TilingConfig::from_namespace(Some(value)).map(|_| ()),
         "desks" => crate::manager::check_desks(value),
         "settings" => super::settings::check_settings(value),
-        "computers" => super::settings::check_computers(value),
         _ => Ok(()),
     }
 }
@@ -1004,6 +996,12 @@ impl ConfigStore {
         self
     }
 
+    /// What the `#:schema` line of the file `name` points at.
+    fn schema(&self, name: &str) -> String {
+        let folder = self.local.as_deref().map(super::schemas::folder);
+        super::schemas::reference(folder.as_deref(), name)
+    }
+
     /// The folder holding the configuration.
     pub fn folder(&self) -> &Path {
         &self.folder
@@ -1058,8 +1056,21 @@ impl ConfigStore {
         }
     }
 
+    /// Where the last good copy of the file `name` is kept: in this
+    /// computer's local data folder, in a folder for each configuration
+    /// folder, so the files a user edits are the only ones in theirs. A store
+    /// with no local data folder keeps it beside the file.
     fn last_good(&self, name: &str) -> PathBuf {
-        self.folder.join(last_good_name(name))
+        match &self.local {
+            Some(local) => local
+                .join("last-good")
+                .join(format!(
+                    "{:016x}",
+                    fnv1a(self.folder.to_string_lossy().as_bytes())
+                ))
+                .join(last_good_name(name)),
+            None => self.folder.join(last_good_name(name)),
+        }
     }
 
     /// Whether nothing was ever saved here: no configuration file and no
@@ -1256,6 +1267,7 @@ impl ConfigStore {
         let existing = self.read(name)?;
         let text = render(
             name,
+            &self.schema(name),
             existing
                 .as_deref()
                 .and_then(|b| std::str::from_utf8(b).ok()),
@@ -1487,7 +1499,7 @@ impl ConfigStore {
                 None => {
                     if self.is_link(name) {
                         // Keep a link as given: empty the file it points to.
-                        let bytes = new_file(name).into_bytes();
+                        let bytes = new_file(&self.schema(name)).into_bytes();
                         let written = revision(Some(bytes.as_slice()));
                         LAST_WRITTEN
                             .lock()
@@ -1507,8 +1519,8 @@ impl ConfigStore {
         Ok(combined)
     }
 
-    /// The text of the configuration file `name` and its revision, for
-    /// editing as code. A missing file reads as the text a new one starts with.
+    /// The text of the configuration file `name` and its revision, to open
+    /// it for editing. A missing file reads as the text a new one starts with.
     pub fn read_text(&self, name: &str) -> Result<(String, String), ConfigError> {
         check_file(name)?;
         let _guard = write_guard();
@@ -1520,7 +1532,7 @@ impl ConfigStore {
                     String::from_utf8(bytes).map_err(|e| ConfigError::Invalid(e.to_string()))?;
                 Ok((text, rev))
             }
-            None => Ok((new_file(name), revision(None))),
+            None => Ok((new_file(&self.schema(name)), revision(None))),
         }
     }
 
@@ -1945,13 +1957,13 @@ impl ConfigStore {
                 existing =
                     existing.map(|text| align_workspace_tables(text, after.get("desks"), rename));
             }
-            if name == "computers"
+            if name == "settings"
                 && let Some((old, new)) = rename
                 && old != new
             {
                 existing = existing.map(|text| align_override_keys(text, old, new));
             }
-            let text = render(name, existing.as_deref(), &after)?;
+            let text = render(name, &self.schema(name), existing.as_deref(), &after)?;
             writes.push(WorkspaceWrite {
                 name: name.into(),
                 before: old,
@@ -2198,26 +2210,19 @@ fn align_workspace_tables(
     text
 }
 
-/// Moves the TOML key's comments along with a renamed override.
+/// Moves the TOML key's comments along with a renamed display override.
 fn align_override_keys(text: String, old: &str, new: &str) -> String {
     let Ok(mut doc) = text.parse::<DocumentMut>() else {
         return text;
     };
-    for (_, item) in doc.iter_mut() {
-        let Some(computer) = item.as_table_like_mut() else {
-            continue;
-        };
-        let spelling = if computer.contains_key("workspaceDisplays") {
-            "workspaceDisplays"
-        } else {
-            "deskDisplays"
-        };
-        let Some(displays) = computer.get_mut(spelling).and_then(Item::as_table_like_mut) else {
-            continue;
-        };
-        let Some(key) = displays.key(old) else {
-            continue;
-        };
+    let spelling = if doc.contains_key("workspaceDisplays") {
+        "workspaceDisplays"
+    } else {
+        "deskDisplays"
+    };
+    if let Some(displays) = doc.get_mut(spelling).and_then(Item::as_table_like_mut)
+        && let Some(key) = displays.key(old)
+    {
         let renamed = toml_edit::Key::new(new)
             .with_leaf_decor(key.leaf_decor().clone())
             .with_dotted_decor(key.dotted_decor().clone());
@@ -2273,7 +2278,7 @@ mod tests {
         fs::write(store.file("leaders"), "version = 1\n[leaders\n").unwrap();
         assert_eq!(
             store
-                .problem_with(&["desks", "workspace", "computers"])
+                .problem_with(&["desks", "workspace", "settings"])
                 .unwrap(),
             None
         );
@@ -2306,9 +2311,9 @@ mod tests {
                 "profiles = [{ id = 'dev', landingWorkspace = 'Review' }]\n",
             ),
             (
-                "computers",
-                "[mac.workspaceDisplays]\nCode = 'DELL'\n",
-                "[mac.workspaceDisplays]\nReview = 'DELL'\n",
+                "settings",
+                "[workspaceDisplays]\nCode = 'DELL'\n",
+                "[workspaceDisplays]\nReview = 'DELL'\n",
             ),
             (
                 RECOVERY_JOURNAL,
@@ -2377,7 +2382,7 @@ mod tests {
                 "interrupted after {interrupt_at}"
             );
             assert_eq!(
-                fs::read(reopened.last_good("tiling")).unwrap(),
+                fs::read(store.last_good("tiling")).unwrap(),
                 intent.writes[0].after
             );
         }
@@ -2400,7 +2405,7 @@ mod tests {
 
     #[test]
     fn replay_keeps_an_outside_change_and_undoes_the_rest() {
-        for outside in ["tiling", "computers"] {
+        for outside in ["tiling", "settings"] {
             let (dir, store) = store();
             let local = tempfile::tempdir().unwrap();
             let intent = rename_edit(&store, local.path());
@@ -2494,7 +2499,7 @@ mod tests {
         let local = tempfile::tempdir().unwrap();
         let intent = rename_edit(&store, local.path());
         crash_after(&store, local.path(), &intent, 2);
-        let Some(locked) = read_only_link(&store, "computers", local.path()) else {
+        let Some(locked) = read_only_link(&store, "settings", local.path()) else {
             return;
         };
         let reopened = ConfigStore::new(dir.path()).with_local(local.path());
@@ -2503,7 +2508,7 @@ mod tests {
         assert!(notice.contains("could not finish"), "{notice}");
         assert!(!reopened.has_workspace_edit());
         assert_eq!(holds(&reopened, local.path(), &intent), [Holds::Before; 4]);
-        assert!(store.file("computers").is_symlink());
+        assert!(store.file("settings").is_symlink());
     }
 
     #[cfg(unix)]
@@ -2512,13 +2517,13 @@ mod tests {
         let (dir, store) = store();
         let local = tempfile::tempdir().unwrap();
         let intent = rename_edit(&store, local.path());
-        let Some(locked) = read_only_link(&store, "computers", local.path()) else {
+        let Some(locked) = read_only_link(&store, "settings", local.path()) else {
             return;
         };
         let store = ConfigStore::new(dir.path()).with_local(local.path());
         let result = store.edit_workspaces(
             &store.current_revision().unwrap(),
-            &["desks", "computers"],
+            &["desks", "settings"],
             local.path(),
             None,
             |values| {
@@ -2526,14 +2531,14 @@ mod tests {
                     "desks".into(),
                     serde_json::json!({"named": [{"name": "Mail"}]}),
                 );
-                values.insert("computers".into(), serde_json::json!({"mac": {}}));
+                values.insert("settings".into(), serde_json::json!({"textScale": 100}));
                 Ok(())
             },
             || Ok(None),
         );
         unlock(&locked);
         let error = result.unwrap_err().to_string();
-        assert!(error.contains("computers.toml can't be written"), "{error}");
+        assert!(error.contains("settings.toml can't be written"), "{error}");
         assert!(!store.has_workspace_edit());
         assert_eq!(holds(&store, local.path(), &intent), [Holds::Before; 4]);
     }
@@ -2603,8 +2608,9 @@ mod tests {
         let output = dir.path().join("export.zip");
         store.export(&output).unwrap();
         let mut archived = zip::ZipArchive::new(fs::File::open(output).unwrap()).unwrap();
-        assert_eq!(archived.len(), 4);
-        for file in ["workspaces", "tiling", "computers", "leaders"] {
+        // computers.toml, which v1 kept, is no longer part of a configuration.
+        assert_eq!(archived.len(), 3);
+        for file in ["workspaces", "tiling", "leaders"] {
             let name = file_name(file);
             let mut bytes = Vec::new();
             std::io::Read::read_to_end(&mut archived.by_name(&name).unwrap(), &mut bytes).unwrap();
@@ -2698,10 +2704,7 @@ mod tests {
                 "tiling",
                 "[hooks]\ndeskChanged = 'one'\nworkspaceChanged = 'two'",
             ),
-            (
-                "computers",
-                "[mac]\ndeskDisplays = {}\nworkspaceDisplays = {}",
-            ),
+            ("settings", "deskDisplays = {}\nworkspaceDisplays = {}"),
             (
                 BENCHES,
                 "[[profiles]]\nlandingWorkspace = 'one'\nlandingDesk = 'two'",
@@ -3006,25 +3009,19 @@ vertical = 12 # rows
         assert!(saved.contains("[workspaces]"), "{saved}");
         assert!(!saved.contains("[desks]"), "{saved}");
 
-        let computer = "['Work Mac']\nworkspaceDisplays = { Code = 'DELL' }\n";
+        let displays = "workspaceDisplays = { Code = 'DELL' }\n";
         store
-            .save_text("computers", computer, "none")
+            .save_text("settings", displays, "none")
             .unwrap()
             .unwrap();
         assert_eq!(
-            super::super::settings::own(&store, "Work Mac", "deskDisplays"),
+            super::super::settings::resolve(&store, "deskDisplays"),
             Some(json!({"Code":"DELL"}))
         );
-        super::super::settings::save_override(
-            &store,
-            "Work Mac",
-            "workspaceDisplays",
-            json!({"Code":"built-in"}),
-        )
-        .unwrap();
+        super::super::settings::save(&store, "deskDisplays", json!({"Code":"built-in"})).unwrap();
         assert!(
             store
-                .read_text("computers")
+                .read_text("settings")
                 .unwrap()
                 .0
                 .contains("workspaceDisplays")
@@ -3068,20 +3065,17 @@ vertical = 12 # rows
         }
 
         let (_dir, store) = store();
-        fs::write(
-            store.file("computers"),
-            "[Other]\ndeskDisplays = { Code = 'DELL' }",
-        )
-        .unwrap();
-        super::super::settings::save_override(
-            &store,
-            "Mac",
-            "workspaceDisplays",
-            json!({"Code":"built-in"}),
-        )
-        .unwrap();
-        let (saved, _) = store.read_text("computers").unwrap();
-        assert_eq!(saved.matches("deskDisplays").count(), 2, "{saved}");
+        fs::write(store.file("settings"), "deskDisplays = { Code = 'DELL' }").unwrap();
+        super::super::settings::save(&store, "deskDisplays", json!({"Code":"built-in"})).unwrap();
+        let (saved, _) = store.read_text("settings").unwrap();
+        assert!(saved.contains("deskDisplays"), "{saved}");
+        assert!(!saved.contains("workspaceDisplays"), "{saved}");
+
+        let (_dir, store) = self::store();
+        super::super::settings::save(&store, "deskDisplays", json!({"Code":"built-in"})).unwrap();
+        let (saved, _) = store.read_text("settings").unwrap();
+        // A new file takes the Workspace spelling.
+        assert!(saved.contains("workspaceDisplays"), "{saved}");
     }
 
     #[test]
@@ -3429,7 +3423,12 @@ vertical = 12 # rows
             matches!(&refused, Err(ConfigError::Broken(p)) if p == &recovered),
             "{refused:?}"
         );
-        assert!(refused.unwrap_err().to_string().contains("Edit as code"));
+        assert!(
+            refused
+                .unwrap_err()
+                .to_string()
+                .contains("Fix it in your editor")
+        );
         assert!(matches!(
             store.modify_namespace("leader", |_| {}),
             Err(ConfigError::Broken(_))
@@ -3647,7 +3646,32 @@ vertical = 12 # rows
                 .file_type()
                 .is_symlink()
         );
-        assert_eq!(fs::read_to_string(&real).unwrap(), new_file("workspaces"));
+        assert_eq!(
+            fs::read_to_string(&real).unwrap(),
+            new_file("./workspaces.schema.json")
+        );
+    }
+
+    #[test]
+    fn last_good_copies_live_in_the_local_data_folder_not_the_configuration() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path()).with_local(local.path());
+        store
+            .save_namespace("leader", json!({"leaders": []}), "none")
+            .unwrap();
+        assert!(store.last_good("leaders").starts_with(local.path()));
+        assert!(store.last_good("leaders").exists());
+        assert!(!dir.path().join(last_good_name("leaders")).exists());
+        // Each configuration folder has its own, so switching folders keeps them apart.
+        let elsewhere = tempfile::tempdir().unwrap();
+        let other = ConfigStore::new(elsewhere.path()).with_local(local.path());
+        assert_ne!(store.last_good("leaders"), other.last_good("leaders"));
+        assert!(other.is_new());
+        assert!(!store.is_new());
+        // A broken file recovers from it.
+        fs::write(store.file("leaders"), "version = ").unwrap();
+        assert!(store.load().unwrap().recovered_from.is_some());
     }
 
     #[test]
@@ -3655,7 +3679,7 @@ vertical = 12 # rows
         let combined = with_revision_part("", "tiling", "abc");
         assert_eq!(
             combined,
-            "leaders=none;benches=none;workspaces=none;tiling=abc;settings=none;computers=none"
+            "leaders=none;benches=none;workspaces=none;tiling=abc;settings=none"
         );
         assert_eq!(revision_part(&combined, "tiling"), "abc");
         assert_eq!(revision_part("none", "tiling"), "none");

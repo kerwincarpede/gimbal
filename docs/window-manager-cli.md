@@ -83,7 +83,7 @@ name = "Notes"
 display = "built-in"
 ```
 
-Use a display UUID from `nimble snapshot`, a display name, part of a display name, or `built-in`. An exact name, ignoring case, wins. Otherwise part of a name, such as `"U2720"`, picks the one connected display whose name contains it, ignoring case. A part that more than one connected display contains matches none, and the Workspace prefers the primary display. Displays differ between computers, so a computer can name its own in `computers.toml`, for example `workspaceDisplays = { Code = "DELL U2720Q" }` under its name. Omit `display` to prefer the primary display. The overlay matches an app name or bundle ID. Set it to an empty string to turn following off. Invalid Workspace settings leave the last valid list in use and appear in `workspaceError`.
+Use a display UUID from `nimble snapshot`, a display name, part of a display name, or `built-in`. An exact name, ignoring case, wins. Otherwise part of a name, such as `"U2720"`, picks the one connected display whose name contains it, ignoring case. A part that more than one connected display contains matches none, and the Workspace prefers the primary display. A Workspace can also name its display in `settings.toml`, for example `workspaceDisplays = { Code = "DELL U2720Q" }`, which wins over the Workspace's own `display`. Omit `display` to prefer the primary display. The overlay matches an app name or bundle ID. Set it to an empty string to turn following off. Invalid Workspace settings leave the last valid list in use and appear in `workspaceError`.
 
 <a id="desk-mode-and-recovery"></a>
 
@@ -377,7 +377,7 @@ Actions run top to bottom; one failing action is reported on its row in **Worksp
 
 ## Upgrading an existing configuration
 
-Existing `desk-*` commands still work in scripts, CLI requests and shortcut bindings. Nimble also accepts `[desks]` in `tiling.toml`, `deskChanged` in `[hooks]` and `deskDisplays` in `computers.toml`. Use one spelling for each setting. Ordinary saves and exports keep the spellings already in use. If an existing file has neither spelling, Nimble adds the legacy key so older versions can still read it. New files use the current key.
+Existing `desk-*` commands still work in scripts, CLI requests and shortcut bindings. Nimble also accepts `[desks]` in `tiling.toml`, `deskChanged` in `[hooks]` and `deskDisplays` in `settings.toml`. Use one spelling for each setting. Ordinary saves and exports keep the spellings already in use. If an existing file has neither spelling, Nimble adds the legacy key so older versions can still read it. New files use the current key.
 
 An existing `workspaces.toml` contains Bench recipes. See [Benches](workspaces.md#bench-configuration) for the filename and target-field aliases.
 

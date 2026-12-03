@@ -141,7 +141,7 @@ On X11, the core keyboard stream marks events sent with SendEvent but can't iden
 
 On macOS, Windows and X11, choose **Leader Cuts → Configure Hyper key**, pick a key and choose **Done**. Hyper starts **Disabled**. Once enabled, the **Hyper shortcuts** row shows the key and whether it is active or needs attention. Its gear reopens the settings without switching menus.
 
-Changes take effect straight away. The Hyper setting lives in shared `settings.toml`. Use `computers.toml` to keep a different setting for one computer.
+Changes take effect straight away. The Hyper setting lives in `settings.toml`.
 #### Assign Hyper shortcuts
 
 1. In **Configure Hyper key**, choose your Hyper key, then **Done**. Choose **Hyper shortcuts** in the leaders list, or click the **Hyper** key on the map. Its coloured, four-point mark also identifies Hyper in the leaders list and toolbar.
@@ -214,18 +214,19 @@ A configuration saved before Leader Cuts had one menu and several triggers. Nimb
 
 - **Short forms:** a chord can just open a link, run a script, open an app or a folder: `b = { url = "https://example.com" }`, `r = { run = "make", label = "Build" }`, `a = { app = "com.apple.Safari" }` or `f = { folder = "~/Projects" }`. Nimble fills in the rest, and an action needs no `id`; saving keeps them as you wrote them.
 - **Comments survive:** saving in Leader Cuts changes only the values you changed, so your comments, order and layout stay.
-- **Settings and computers:** the menu look, Hyper key, update channel, Start at login, autosave, theme and text size live in `settings.toml`, shared by every computer that uses the folder. To keep a setting for one computer only, put it under that computer's name in `computers.toml` (the name is in **Settings → General**); the keyboard and each desk's display (`workspaceDisplays`) always live there:
+- **Settings:** the menu look, Hyper key, update channel, Start at login, autosave, theme, text size, keyboard and each Workspace's display (`workspaceDisplays`) all live in `settings.toml`:
 
   ```toml
-  ["Work laptop"]
   textScale = 125
   keyboard = "macbook"
   workspaceDisplays = { Code = "DELL U2720Q" }
   ```
 
-- **Dotfiles:** link `~/.config/nimble` to a folder in your dotfiles repository and add `*.last-good.toml` to its `.gitignore`. Nimble keeps the link and writes through it.
-- **Atomic saves and recovery:** saves are atomic, and Nimble keeps the last clean copy as `leaders.last-good.toml` and opens it if `leaders.toml` can't be read. Leader Cuts then says which line has the mistake and saves nothing to the file until you fix it, in your editor or with **Edit as code**, so your comments and half-made edits are never overwritten.
+  Earlier releases kept the settings that belonged to one computer in `computers.toml`. Nimble copies this computer's entry into `settings.toml` once, leaves `computers.toml` as it is and no longer reads it.
+
+- **Dotfiles:** link `~/.config/nimble` to a folder in your dotfiles repository. The folder holds only your four files, so there is nothing to ignore. Nimble keeps the link and writes through it.
+- **Atomic saves and recovery:** saves are atomic, and Nimble keeps the last clean copy in its own data folder, not yours, and opens it if `leaders.toml` can't be read. Leader Cuts then says which line has the mistake and saves nothing to the file until you fix it, in your editor, so your comments and half-made edits are never overwritten.
 - **Outside edits:** Nimble watches the configuration folder, reloads a file when it changes and checks it when you save and when the window comes back to the front.
-- **Edit as code:** **Edit as code** in Leader Cuts opens `leaders.toml` with highlighting. Nimble marks each problem on its line and column, and **Save** waits until there are none. If the file changes outside Nimble meanwhile, **Reload** shows the new text.
-- **Folder, import and export:** **Settings → Configuration** lists the files, with **Edit as code** and **Open in editor**, and has **Change…**, **Show in Finder** (or File Explorer, or Files), **Import…** (a zip), **Import folder…** and **Export…** (a zip of every file). Save or discard Leader Cuts changes before importing or changing the folder.
+- **Editing the files:** **Open in editor** in Leader Cuts opens `leaders.toml` in VS Code when it is installed, and otherwise in your computer's text editor. Nimble reloads the file when you save it. If the file has a mistake, Leader Cuts names the line and column and keeps using the last good copy until you fix it.
+- **Folder, import and export:** **Settings → Configuration** lists the files, with **Open in VS Code** (or **Open in editor** when VS Code isn't installed) for each, and has **Change…**, **Show in Finder** (or File Explorer, or Files), **Open in VS Code** for the whole folder when VS Code is installed, **Import…** (a zip), **Import folder…** and **Export…** (a zip of every file). Save or discard Leader Cuts changes before importing or changing the folder.
 - **Commands:** a command runs exactly as written when you press its key. Importing a configuration never runs anything by itself.

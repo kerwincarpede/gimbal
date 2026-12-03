@@ -175,9 +175,9 @@ export const WorkspacesContext = createContext<Workspaces>({
 });
 
 /**
- * Whether workspace edits have settled, so the file may be edited as code or
- * replaced. A refused save counts as settled: nothing can save until the
- * file is fixed, and Edit as code is how to fix it.
+ * Whether workspace edits have settled, so the file may be opened in an
+ * editor or replaced. A refused save counts as settled: nothing can save
+ * until the file is fixed, and an editor is how to fix it.
  */
 export function workspacesSettled(save: SaveState): boolean {
   return save.state === "saved" || save.state === "failed";

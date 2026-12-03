@@ -7,7 +7,8 @@ import { useInstalledApps } from "../workspace/apps";
 import PanelRow from "../leader/PanelRow";
 import { remember, remembered } from "../leader/storage";
 import { CONFIG_CHANGED_EVENT } from "../runtime/api";
-import CodeEditor from "../runtime/CodeEditor";
+import { openConfigFile } from "../runtime/editor";
+import { useToast } from "../app/toast";
 import AppRulesPanel from "./AppRules";
 import { ruleRows } from "./ruleModel";
 import { liveWorkspaces, saveTiling, type Management, type WorkspaceEdit, type WorkspaceSnapshot } from "./api";
@@ -129,7 +130,7 @@ export default function WorkspacesPage({ start = null }: {
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
-  const [code, setCode] = useState(false);
+  const toast = useToast();
   const [compact, setCompact] = useState(() => window.innerWidth < 860);
   const [detail, setDetail] = useState(!!start);
   const list = useRef<HTMLDivElement>(null);
@@ -292,11 +293,11 @@ export default function WorkspacesPage({ start = null }: {
     }
   };
 
-  const codeButton = <button type="button" className="ws-link" onClick={() => setCode(true)}>Open tiling.toml</button>;
+  const openTiling = () => openConfigFile("tiling").catch((e: unknown) => toast(String(e), "warn"));
+  const codeButton = <button type="button" className="ws-link" onClick={() => void openTiling()}>Open tiling.toml</button>;
   if (!snapshot) return <section className="ws-page ws-loading">
     <h1>Workspaces</h1>
     {loading ? <p role="status">Loading Workspaces…</p> : <div className="ws-notice" role="alert">{error} <button className="btn" type="button" onClick={() => void reload()}>Reload</button> {codeButton}</div>}
-    {code && <CodeEditor file="tiling" onClose={() => { setCode(false); void reload(); }} />}
   </section>;
 
   const tiling = snapshot.tiling;
@@ -322,7 +323,7 @@ export default function WorkspacesPage({ start = null }: {
       case "keys": return <KeysSetup {...setupProps} />;
       case "rules": return <AppRulesPanel state={rules} platform={platform} overlay={snapshot.overlay} status={snapshot.status}
         editable={!snapshot.problem} busy={saving} onOverlay={(app) => void save({ kind: "overlay", app })}
-        onRecover={() => void manage("recover")} onRetry={() => void manage("retryRelease")} onCode={() => setCode(true)} />;
+        onRecover={() => void manage("recover")} onRetry={() => void manage("retryRelease")} onCode={() => void openTiling()} />;
       case "spacing": return <SpacingSetup {...setupProps} />;
       case "events": return <EventsSetup {...setupProps} openWorkspace={(name) => {
         const index = rows.findIndex((row) => row.name === name);
@@ -374,7 +375,7 @@ export default function WorkspacesPage({ start = null }: {
   return (
     <div className="ws-page">
       <ManagementStrip status={snapshot.status} empty={!rows.length} busy={saving} manage={(action) => void manage(action)}
-        refresh={() => void reload()} openCode={() => setCode(true)} openKeys={() => showSetup("keys")} />
+        refresh={() => void reload()} openCode={() => void openTiling()} openKeys={() => showSetup("keys")} />
       {(snapshot.problem || error || (failure && !dialogue)) && <div role="alert" className="ws-notice">
         {failure ?? snapshot.problem ?? error} <button type="button" className="btn" onClick={() => { setFailure(null); void reload(); }}>Reload</button> {codeButton}
       </div>}
@@ -410,7 +411,6 @@ export default function WorkspacesPage({ start = null }: {
       {dialogue && <WorkspaceDialog dialogue={dialogue.value} snapshot={dialogue.base} saving={saving} error={failure}
         onSave={(edit) => void save(edit)} onClose={() => { setDialogue(null); setFailure(null); }}
         onReload={() => { setDialogue(null); setFailure(null); void reload(); }} onRecover={() => void manage("recover")} />}
-      {code && <CodeEditor file="tiling" onClose={() => { setCode(false); void reload(); }} />}
     </div>
   );
 }

@@ -17,7 +17,6 @@ function backend(stored: Record<string, unknown>, fails = false): CommandCall[] 
         case "setting":
           return stored[request.key] ?? null;
         case "setSetting":
-        case "setOverride":
           if (fails) throw new Error("settings.toml has a mistake");
           stored[request.key] = request.value;
           return { revision: "r2" };
@@ -29,13 +28,13 @@ function backend(stored: Record<string, unknown>, fails = false): CommandCall[] 
 }
 
 describe("settingStore", () => {
-  it("saves autosave as a shared setting and the keyboard as this computer's own", async () => {
+  it("saves every setting to settings.toml", async () => {
     const calls = backend({});
     await saveSetting("autosave", false);
-    await saveSetting("keyboard", "iso", true);
+    await saveSetting("keyboard", "iso");
     expect(requests(calls)).toEqual([
       { kind: "setSetting", key: "autosave", value: false },
-      { kind: "setOverride", key: "keyboard", value: "iso" },
+      { kind: "setSetting", key: "keyboard", value: "iso" },
     ]);
   });
 
@@ -54,7 +53,7 @@ describe("settingStore", () => {
 
   it("goes back to the old value and says why when a save fails", async () => {
     backend({}, true);
-    await expect(saveSetting("keyboard", "iso", true)).rejects.toThrow("settings.toml has a mistake");
+    await expect(saveSetting("keyboard", "iso")).rejects.toThrow("settings.toml has a mistake");
     expect(setting("keyboard")).toBeUndefined();
   });
 

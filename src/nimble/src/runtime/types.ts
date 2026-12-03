@@ -80,13 +80,6 @@ export interface ConfigFile {
   canRename: boolean;
 }
 
-/** Mirrors `TextError` in src-tauri/src/runtime/config.rs: a problem at a 1-based line and column. */
-export interface TextError {
-  line: number;
-  column: number;
-  message: string;
-}
-
 /** Mirrors `RunOutcome` in src-tauri/src/runtime/executor.rs. */
 export type RunOutcome =
   | { status: "handedOff" }

@@ -927,7 +927,7 @@ fn app_rules_save_on_the_current_file_keep_its_spelling_and_refuse_stale_or_brok
         unreadable
             .problem
             .as_deref()
-            .is_some_and(|p| p.contains("Edit as code"))
+            .is_some_and(|p| p.contains("in your editor"))
     );
     assert!(unreadable.exclude.is_empty());
 }

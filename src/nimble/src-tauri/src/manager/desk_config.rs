@@ -200,8 +200,8 @@ impl Config {
 }
 
 impl Config {
-    /// Uses this computer's displays for the desks it names, from its
-    /// `deskDisplays` override in computers.toml (desk name to display).
+    /// Uses the displays settings.toml names for desks, from its
+    /// `deskDisplays` setting (desk name to display).
     #[cfg(any(unix, test))]
     pub fn with_displays(mut self, displays: Option<&Value>) -> Self {
         let Some(displays) = displays.and_then(Value::as_object) else {

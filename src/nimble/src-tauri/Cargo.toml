@@ -35,6 +35,7 @@ zip = { version = "9", default-features = false }
 schemars = "1"
 # Names this computer for its overrides in computers.toml.
 gethostname = "1"
+url = "2"
 # The in-app updater, which installs Stable or Edge releases.
 tauri-plugin-updater = "2"
 # Finds the newest Edge release on the GitHub releases API. Both reuse the

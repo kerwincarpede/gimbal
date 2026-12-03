@@ -238,15 +238,15 @@ describe("LeaderPage", () => {
     expect(screen.getByText(/Opened the last good copy of your configuration/)).toHaveTextContent("leaders.toml has a mistake on line 9");
   });
 
-  it("shows file names as code and keeps Edit as code open to a broken file with unsaved edits", () => {
+  it("shows file names as code and keeps Open in editor available for a broken file with unsaved edits", () => {
     show({ recoveredFrom: "leaders.toml has a mistake on line 9, column 10: invalid string.", unsaved: true });
     expect(screen.getByText("leaders.toml", { selector: "code" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Edit as code" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Open in editor" })).toBeEnabled();
   });
 
-  it("waits for unsaved edits to save before Edit as code while the file is fine", () => {
+  it("waits for unsaved edits to save before Open in editor while the file is fine", () => {
     show({ unsaved: true });
-    expect(screen.getByRole("button", { name: "Edit as code" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Open in editor" })).toBeDisabled();
   });
 
   it("starts with no leaders, adds one and fills it from an idea", async () => {

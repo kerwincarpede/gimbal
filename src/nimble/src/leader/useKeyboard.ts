@@ -8,8 +8,8 @@ function stored(): string | null {
   return typeof value === "string" ? value : null;
 }
 
-/** One keyboard preference shared by leaders and Hyper shortcuts, kept as this computer's own in computers.toml. Full size until someone picks another. */
+/** One keyboard preference shared by leaders and Hyper shortcuts, saved in settings.toml. Full size until someone picks another. */
 export function useKeyboard(platform: Platform): [Keyboard, (keyboard: Keyboard) => void] {
   const keyboard = useSyncExternalStore(subscribeSettings, stored);
-  return [keyboardFor(platform, keyboard), (next: Keyboard) => void saveSetting("keyboard", next, true).catch(() => {})];
+  return [keyboardFor(platform, keyboard), (next: Keyboard) => void saveSetting("keyboard", next).catch(() => {})];
 }
