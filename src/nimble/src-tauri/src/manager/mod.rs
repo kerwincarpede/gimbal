@@ -2181,6 +2181,15 @@ impl Drop for Recipe {
     }
 }
 
+/// A window finished moving or resizing by hand: look at the layout now
+/// instead of at the next tick.
+#[cfg(target_os = "macos")]
+pub(crate) fn window_settled() {
+    if let Some(manager) = MANAGER.get() {
+        manager.wake();
+    }
+}
+
 /// What the focus highlight needs to know about `window`: whether tiling
 /// is paused and its desk's colour. Never waits on a busy manager; `None`
 /// then means "keep what you had".

@@ -176,6 +176,10 @@ pub struct Engine {
     /// another display, for the desk manager to record.
     reassigned: BTreeMap<WindowId, String>,
     parked: BTreeSet<WindowId>,
+    /// The least width and height each window has shown it accepts, learned
+    /// when it stopped larger than its tile, so a hand resize leaves its
+    /// neighbour only what is left.
+    minimums: BTreeMap<WindowId, (i32, i32)>,
 }
 
 /// A floated window's tree and the window it sat after, or before when it
@@ -551,6 +555,29 @@ impl Engine {
                 // goes into a tile once.
                 tracked.settled = false;
                 tracked.target = None;
+                let resized = (window.frame.width - target.width).abs() > TOLERANCE
+                    || (window.frame.height - target.height).abs() > TOLERANCE;
+                if resized
+                    && self.desks.display(&key) == here
+                    && self.fullscreen.get(&key) != Some(&id)
+                    && let (Some(tree), Some((_, area, inner))) =
+                        (self.trees.get_mut(&key), self.areas.get(&key))
+                {
+                    // Resized by hand: the shared edges it moved become
+                    // weights. Anything else tiles back as before.
+                    let minimums = &self.minimums;
+                    tree.resize(
+                        *area,
+                        *inner,
+                        config.accordion_padding,
+                        id,
+                        target,
+                        window.frame,
+                        &|window| minimums.get(&window).copied().unwrap_or((0, 0)),
+                    );
+                    dirty.insert(key);
+                    continue;
+                }
                 if self.desks.display(&key) != here {
                     let next = self.desks.tree_for(None, &here);
                     tracked.tree = Some(next.clone());
@@ -566,8 +593,17 @@ impl Engine {
                 // clamped while crossing displays: ask again.
                 tracked.retries += 1;
                 again.push(Move { id, frame: target });
+            } else {
+                // It refused the tile: remember any size it will not go
+                // below, for a neighbour's hand resize.
+                let least = self.minimums.entry(id).or_default();
+                if window.frame.width > target.width {
+                    least.0 = least.0.max(window.frame.width);
+                }
+                if window.frame.height > target.height {
+                    least.1 = least.1.max(window.frame.height);
+                }
             }
-            // Otherwise it refused the tile; leave it.
         }
         merges.sort();
         for (_, id, next) in merges {
@@ -3519,5 +3555,56 @@ mod tests {
         assert_eq!(tiler.engine.tiled(), 1);
         assert!(state.lock().unwrap().applied.iter().all(|m| m.id != 3));
         assert_eq!(state.lock().unwrap().windows[1].frame, hand_frame);
+    }
+
+    #[test]
+    fn a_hand_resize_of_a_shared_edge_becomes_weights() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let mut windows = vec![
+            window(1, "Editor", rect(10, 10, 300, 300)),
+            window(2, "Editor", rect(20, 10, 300, 300)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+
+        windows[0].frame = rect(0, 0, 700, 500);
+        // Still being dragged: wait.
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        let moves = engine.step(&screens, &windows, &config);
+        assert!(moves.contains(&Move {
+            id: 2,
+            frame: rect(700, 0, 300, 500)
+        }));
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+    }
+
+    #[test]
+    fn a_hand_resize_of_an_outer_edge_tiles_back() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let mut windows = vec![
+            window(1, "Editor", rect(10, 10, 300, 300)),
+            window(2, "Editor", rect(20, 10, 300, 300)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        engine.step(&screens, &windows, &config);
+
+        windows[0].frame = rect(50, 0, 450, 500);
+        engine.step(&screens, &windows, &config);
+        let moves = engine.step(&screens, &windows, &config);
+        assert_eq!(
+            moves,
+            vec![Move {
+                id: 1,
+                frame: rect(0, 0, 500, 500)
+            }]
+        );
     }
 }

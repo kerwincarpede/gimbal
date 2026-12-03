@@ -345,6 +345,8 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
             && let Some(dragging) = drag.tick(now)
         {
             super::report_drag(app, dragging);
+            // The tiler settles a hand resize or drop once the window rests.
+            crate::manager::window_settled();
             changed = true;
         }
         if !(changed || events.changed) {
