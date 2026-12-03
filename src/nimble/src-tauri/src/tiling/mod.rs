@@ -137,12 +137,6 @@ struct Tracked {
     /// Whether the size this window refused its current tile at has been
     /// recorded, so later hand changes never count as a minimum.
     learned: bool,
-    /// Whether the previous step found the window gliding.
-    glided: bool,
-    /// Whether a glide ended under the user's hand, so the window rests
-    /// part way to its tile. It goes back to its tile when released, unless
-    /// a drop was recorded; it is never read as a hand resize.
-    grabbed: bool,
 }
 
 /// How many times a tile is asked for again when a window comes to rest
@@ -482,8 +476,6 @@ impl Engine {
                 retries: 0,
                 float_moved: false,
                 learned: false,
-                glided: false,
-                grabbed: false,
             });
             let still = std::mem::replace(&mut tracked.last, window.frame) == window.frame;
             let current = tracked.tree.clone();
@@ -593,17 +585,11 @@ impl Engine {
             if self.gliding.contains(&id) {
                 // On its way to its tile: wait for it to arrive. Whatever
                 // frame it is read at proves nothing yet.
-                tracked.glided = true;
                 tracked.settled = false;
                 continue;
             }
-            if std::mem::take(&mut tracked.glided) && self.button {
-                // The glide ended under the user's hand, part way there.
-                tracked.grabbed = true;
-            }
             if window.frame.near(target, TOLERANCE) {
                 tracked.settled = true;
-                tracked.grabbed = false;
             } else if self.button {
                 // Held by hand, even at rest: neither tiled back nor learned
                 // from. It is handled once the button is up.
@@ -620,28 +606,6 @@ impl Engine {
                 // Moved by hand and just let go, but the drop is not recorded
                 // yet: the watcher records it moments after release, and its
                 // wake places the window from it.
-            } else if tracked.grabbed
-                && released
-                && !self
-                    .dropped
-                    .as_ref()
-                    .is_some_and(|(dragged, _, _)| *dragged == id)
-            {
-                // Let go part way along its glide: the watcher records a drop
-                // moments after release, so wait one more step for it.
-            } else if tracked.grabbed {
-                tracked.grabbed = false;
-                tracked.settled = false;
-                tracked.target = None;
-                if self.fullscreen.get(&key) != Some(&id)
-                    && let Some(hit) = self.take_drop(id)
-                {
-                    let moved = self.drop_on(screens, config, id, &key, hit);
-                    dirty.extend(moved);
-                    continue;
-                }
-                // Not dropped anywhere: back to its tile, never a resize.
-                dirty.insert(key);
             } else if tracked.settled {
                 // Moved by hand after it was placed and now at rest: a window
                 // dropped on another display joins the desk shown there, then
@@ -4151,30 +4115,54 @@ mod tests {
     }
 
     #[test]
-    fn a_glide_ended_by_a_grab_goes_back_to_its_tile_without_resizing_anything() {
-        let (mut engine, screens, mut windows, config) = two_tiles();
-        engine.gliding = [2].into();
-        windows[1].frame = rect(650, 0, 350, 500);
-        engine.step(&screens, &windows, &config);
-        // The button goes down and the glide stops where it is.
+    fn a_window_pressed_on_mid_glide_is_on_its_tile_and_can_be_dropped_to_swap() {
+        let (mut engine, screens, mut windows, config) = pair();
+        let tile = windows[0].frame;
+        // Gliding, read part way; then the press finishes it on its tile.
+        engine.gliding = [1].into();
+        windows[0].frame = rect(120, 0, 380, 500);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
         engine.gliding.clear();
+        windows[0].frame = tile;
         engine.button = true;
         assert!(engine.step(&screens, &windows, &config).is_empty());
-        assert!(engine.step(&screens, &windows, &config).is_empty());
-        // Released: two steps for the watcher's record, then back to the tile.
+        // Dragged over the other tile and released there.
+        windows[0].frame = rect(600, 100, 500, 500);
+        engine.record_drop(1, windows[0].frame, 750, 250);
         engine.button = false;
-        let mut moves = Vec::new();
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![
+                Move {
+                    id: 1,
+                    frame: rect(500, 0, 500, 500)
+                },
+                Move {
+                    id: 2,
+                    frame: rect(0, 0, 500, 500)
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_click_during_a_glide_leaves_the_layout_as_animation_off_would() {
+        let (mut engine, screens, mut windows, config) = two_tiles();
+        engine.gliding = [1, 2].into();
+        windows[1].frame = rect(650, 0, 350, 500);
+        engine.step(&screens, &windows, &config);
+        // The press finishes both on their exact tiles.
+        engine.gliding.clear();
+        windows[1].frame = rect(500, 0, 500, 500);
+        engine.button = true;
+        let mut moves = engine.step(&screens, &windows, &config);
+        engine.button = false;
         for _ in 0..4 {
             moves.extend(engine.step(&screens, &windows, &config));
         }
-        assert!(moves.contains(&Move {
-            id: 2,
-            frame: rect(500, 0, 500, 500)
-        }));
-        assert!(
-            !moves.iter().any(|m| m.id == 1 && m.frame.width != 500),
-            "{moves:?}"
-        );
+        assert!(moves.is_empty(), "{moves:?}");
+        assert!(engine.minimums.is_empty());
     }
 
     #[test]

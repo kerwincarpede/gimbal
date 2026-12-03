@@ -196,7 +196,7 @@ With `[animation] retile = true`, windows glide to their new tiles when you chan
 
 - **Same result.** The last frame of every glide is exactly the frame an instant retile sets, so the final layout matches animation off. Focus and keys never wait for a glide.
 - **No glide.** The window jumps to its tile when an app is too slow to follow, and nothing glides while macOS has **Reduce motion** on. Switching Workspaces, hiding and recovery never animate.
-- **Taking hold.** Pressing the mouse button stops every glide where it is, with no final placement. The window then follows the normal drag rules: it goes back to its tile on release unless you dropped it on another tile. A glide that ends on its tile, or is refused there, goes through the usual retry and minimum-size handling.
+- **Taking hold.** Pressing the mouse button during a glide jumps every gliding window to its tile, so a window you press on is already at its exact tile frame and size. Dragging, dropping and resizing then work as they do with animation off. A glide that is refused at its tile goes through the usual retry and minimum-size handling.
 - **Limits.** `duration` stays within 0 to 500 ms. The default is 180 ms with `ease-out`.
 
 **Workspaces → Setup → Layout and animation** has an **Animation** card with the same three settings. Animation only affects macOS, the one platform that tiles.

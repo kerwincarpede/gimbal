@@ -325,14 +325,11 @@ impl Glide {
         loop {
             let started = Instant::now();
             // Read before taking the guard: it is the mouse, not a window.
-            let grabbed = super::watch::button_down();
+            let pressed = super::watch::button_down();
             let steps = {
                 let Ok(mut now) = glide.lock() else { return };
                 let config = now.config.clone();
-                let (steps, stopped) = now.machine.tick(&config, started, grabbed);
-                for id in stopped {
-                    now.windows.remove(&id);
-                }
+                let steps = now.machine.tick(&config, started, pressed);
                 if steps.is_empty() && now.machine.is_empty() {
                     now.running = false;
                     return;

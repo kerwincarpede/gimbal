@@ -236,26 +236,18 @@ impl Animator {
         (frame, false)
     }
 
-    /// The writes to make at `now`. When the user holds a window
-    /// (`grabbed`, the mouse button is down), every glide stops where it is
-    /// and nothing is written: no final placement over the user's hand.
-    /// Returns the windows so released.
-    pub fn tick(
-        &mut self,
-        config: &AnimationConfig,
-        now: Instant,
-        grabbed: bool,
-    ) -> (Vec<Step>, Vec<WindowId>) {
-        if grabbed {
-            let stopped = std::mem::take(&mut self.tweens).into_keys().collect();
-            return (Vec::new(), stopped);
-        }
+    /// The writes to make at `now`. When the user presses the mouse button
+    /// (`pressed`), every glide finishes at once: each window gets its exact
+    /// final frame, so none is ever left part way for a drag, a drop or a
+    /// click to find.
+    pub fn tick(&mut self, config: &AnimationConfig, now: Instant, pressed: bool) -> Vec<Step> {
         let mut steps = Vec::new();
         for (id, tween) in &mut self.tweens {
             if tween.finishing {
                 continue;
             }
             let (frame, done) = Self::interpolate(tween, config, now);
+            let done = done || pressed;
             tween.finishing = done;
             steps.push(Step {
                 id: *id,
@@ -267,7 +259,7 @@ impl Animator {
                 },
             });
         }
-        (steps, Vec::new())
+        steps
     }
 }
 
@@ -345,8 +337,7 @@ mod tests {
             .unwrap();
         assert!(animator.is_gliding(1));
         assert_eq!(animator.target(1), Some(rect(100, 50, 200, 100)));
-        let (mid, stopped) = animator.tick(&config, ms(start, 50), false);
-        assert!(stopped.is_empty());
+        let mid = animator.tick(&config, ms(start, 50), false);
         assert_eq!(
             mid,
             vec![Step {
@@ -355,7 +346,7 @@ mod tests {
                 action: Action::Write(rect(50, 25, 150, 100)),
             }]
         );
-        let (end, _) = animator.tick(&config, ms(start, 100), false);
+        let end = animator.tick(&config, ms(start, 100), false);
         assert_eq!(
             end,
             vec![Step {
@@ -367,7 +358,7 @@ mod tests {
         // Still gliding until the exact placement is written, and never
         // handed out twice.
         assert!(animator.is_gliding(1));
-        assert!(animator.tick(&config, ms(start, 200), false).0.is_empty());
+        assert!(animator.tick(&config, ms(start, 200), false).is_empty());
         assert!(animator.complete(1, generation));
         assert!(!animator.is_gliding(1));
         assert!(animator.is_empty());
@@ -398,7 +389,7 @@ mod tests {
             animator.frame_at(1, &config, later),
             Some(rect(50, 0, 100, 100))
         );
-        let (end, _) = animator.tick(&config, ms(later, 100), false);
+        let end = animator.tick(&config, ms(later, 100), false);
         assert_eq!(end[0].action, Action::Finish(rect(0, 100, 100, 100)));
     }
 
@@ -410,7 +401,7 @@ mod tests {
         let old = animator
             .retarget(1, rect(0, 0, 10, 10), rect(100, 0, 10, 10), &config, start)
             .unwrap();
-        let (steps, _) = animator.tick(&config, ms(start, 100), false);
+        let steps = animator.tick(&config, ms(start, 100), false);
         assert_eq!(steps[0].generation, old);
         // A retarget lands while the old final placement is being written.
         let new = animator
@@ -428,7 +419,7 @@ mod tests {
         animator.jump(1, old);
         assert!(animator.is_gliding(1));
         assert_eq!(animator.target(1), Some(rect(0, 50, 10, 10)));
-        let (next, _) = animator.tick(&config, ms(start, 120), false);
+        let next = animator.tick(&config, ms(start, 120), false);
         assert!(matches!(next[0].action, Action::Write(_)));
         assert!(animator.current(1, new));
     }
@@ -458,7 +449,7 @@ mod tests {
         let now = Instant::now();
         let mut animator = Animator::default();
         animator.retarget(1, rect(0, 0, 1, 1), rect(5, 5, 9, 9), &config, now);
-        let (steps, _) = animator.tick(&config, now, false);
+        let steps = animator.tick(&config, now, false);
         assert_eq!(steps[0].action, Action::Finish(rect(5, 5, 9, 9)));
     }
 
@@ -471,26 +462,47 @@ mod tests {
             .retarget(1, rect(0, 0, 10, 10), rect(90, 0, 10, 10), &config, start)
             .unwrap();
         animator.jump(1, generation);
-        let (steps, _) = animator.tick(&config, ms(start, 10), false);
+        let steps = animator.tick(&config, ms(start, 10), false);
         assert_eq!(steps[0].action, Action::Finish(rect(90, 0, 10, 10)));
     }
 
     #[test]
-    fn a_grab_stops_every_glide_without_a_placement() {
+    fn a_press_finishes_every_glide_on_its_exact_frame() {
         let config = config(Easing::Linear);
         let start = Instant::now();
         let mut animator = Animator::default();
-        animator.retarget(1, rect(0, 0, 10, 10), rect(90, 0, 10, 10), &config, start);
-        animator.retarget(2, rect(0, 0, 10, 10), rect(0, 90, 10, 10), &config, start);
-        let (steps, stopped) = animator.tick(&config, ms(start, 200), true);
-        assert!(steps.is_empty());
-        assert_eq!(stopped, vec![1, 2]);
+        let one = animator
+            .retarget(1, rect(0, 0, 10, 10), rect(90, 0, 10, 10), &config, start)
+            .unwrap();
+        let two = animator
+            .retarget(2, rect(0, 0, 10, 10), rect(0, 90, 20, 10), &config, start)
+            .unwrap();
+        let steps = animator.tick(&config, ms(start, 20), true);
+        assert_eq!(
+            steps,
+            vec![
+                Step {
+                    id: 1,
+                    generation: one,
+                    action: Action::Finish(rect(90, 0, 10, 10))
+                },
+                Step {
+                    id: 2,
+                    generation: two,
+                    action: Action::Finish(rect(0, 90, 20, 10))
+                },
+            ]
+        );
+        // Each finishes once, and stays gliding until written.
+        assert!(animator.tick(&config, ms(start, 30), true).is_empty());
+        assert!(animator.is_gliding(1));
+        assert!(animator.complete(1, one));
+        assert!(animator.complete(2, two));
         assert!(animator.is_empty());
-        assert!(!animator.is_gliding(1));
     }
 
     #[test]
-    fn a_window_that_is_not_grabbed_keeps_gliding() {
+    fn a_window_with_no_press_keeps_gliding() {
         let config = config(Easing::Linear);
         let start = Instant::now();
         let mut animator = Animator::default();
@@ -498,8 +510,7 @@ mod tests {
             .retarget(1, rect(0, 0, 10, 10), rect(100, 0, 10, 10), &config, start)
             .unwrap();
         for step in 1..=9 {
-            let (steps, stopped) = animator.tick(&config, ms(start, step * 10), false);
-            assert!(stopped.is_empty());
+            let steps = animator.tick(&config, ms(start, step * 10), false);
             assert_eq!(steps.len(), 1);
             assert!(matches!(steps[0].action, Action::Write(_)));
             assert!(animator.current(1, generation));
