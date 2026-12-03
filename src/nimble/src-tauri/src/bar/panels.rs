@@ -96,7 +96,7 @@ pub(crate) async fn bar_panel_open(window: WebviewWindow, id: PanelId) -> Result
     #[cfg(target_os = "macos")]
     {
         use tauri::Manager;
-        return super::macos::open_detail(window.app_handle(), window.label(), id);
+        super::macos::open_detail(window.app_handle(), window.label(), id)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -111,7 +111,7 @@ pub(crate) async fn bar_panel_close(window: WebviewWindow) -> Result<(), String>
     #[cfg(target_os = "macos")]
     {
         use tauri::Manager;
-        return super::macos::close_detail_command(window.app_handle(), window.label());
+        super::macos::close_detail_command(window.app_handle(), window.label())
     }
     #[cfg(not(target_os = "macos"))]
     {

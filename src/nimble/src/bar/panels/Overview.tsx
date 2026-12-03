@@ -12,6 +12,9 @@ function OverviewCard({ workspace, current, onSwitch }: {
   const description = useId();
   const { name, tiles, showing, windows, chord } = workspace;
   const empty = windows === 0;
+  const count = `${windows} ${windows === 1 ? "window" : "windows"}`;
+  const position = current ? "Current" : showing ? "Showing" : null;
+  const key = chord ? keyLabel(chord, "macos") : null;
 
   return (
     <button
@@ -41,12 +44,12 @@ function OverviewCard({ workspace, current, onSwitch }: {
         ))}
       </span>
       <span className="bar-overview-name" title={name}>{name}</span>
-      <span id={description} className="bar-overview-details">
-        <span>{windows} {windows === 1 ? "window" : "windows"}</span>
-        {current && <span className="bar-overview-badge">Current</span>}
-        {!current && showing && <span className="bar-overview-badge">Showing</span>}
+      <span id={description} hidden>{[count, position, empty ? "Empty" : null, key].filter(Boolean).join(", ")}</span>
+      <span className="bar-overview-details" aria-hidden="true">
+        <span>{count}</span>
+        {position && <span className="bar-overview-badge">{position}</span>}
         {empty && <span className="bar-overview-badge">Empty</span>}
-        {chord && <kbd>{keyLabel(chord, "macos")}</kbd>}
+        {key && <kbd>{key}</kbd>}
       </span>
     </button>
   );

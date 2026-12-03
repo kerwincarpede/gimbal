@@ -276,14 +276,14 @@ describe("Workspaces overview", () => {
       .toEqual(["MacBook Display", "Studio Display"]);
     const card = within(overview).getByRole("button", { name: longName });
     expect(card).toHaveFocus();
-    expect(card).toHaveAccessibleDescription("1 window Current ⌥1");
+    expect(card).toHaveAccessibleDescription("1 window, Current, ⌥1");
     expect(within(card).getByTitle(longName)).toHaveClass("bar-overview-name");
     expect(within(card).getByTitle("Terminal")).toHaveStyle({ left: "25%", width: "75%" });
     const empty = within(overview).getByRole("button", { name: "Empty desk" });
-    expect(empty).toHaveAccessibleDescription("0 windows Empty");
+    expect(empty).toHaveAccessibleDescription("0 windows, Empty");
     expect(empty).toHaveAttribute("data-empty", "true");
     expect(within(overview).getByRole("button", { name: "Showing elsewhere" }))
-      .toHaveAccessibleDescription("2 windows Showing");
+      .toHaveAccessibleDescription("2 windows, Showing");
     expect(within(within(overview).getByRole("region", { name: "MacBook Display" })).getAllByRole("button")).toHaveLength(14);
 
     fireEvent.click(current);

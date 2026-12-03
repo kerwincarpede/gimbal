@@ -3251,6 +3251,91 @@ mod tests {
         ])
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn overview_groups_the_manager_layout_and_lists_only_direct_switch_chords() {
+        let manager = Manager::new(|| Observation {
+            displays: two_displays(),
+            ..observation()
+        });
+        *manager.tiler.lock().unwrap() =
+            crate::tiling::Tiler::new(Box::new(Fake(Arc::new(Mutex::new(Vec::new())))));
+        manager.update(|state| {
+            state.requested = true;
+            state.desks.config = serde_json::from_value(json!({
+                "named": [
+                    {"name": "Code", "display": "ext"},
+                    {"name": "Mail", "display": "int"},
+                    {"name": "Empty", "display": "ext"}
+                ]
+            }))
+            .unwrap();
+            state.desks.assign(1, "Code");
+            true
+        });
+        let mut config = crate::tiling::TilingConfig::default();
+        manager.tile(&mut config, || {
+            crate::tiling::TilingConfig::from_namespace(Some(&json!({
+                "shortcuts": {"direct": {
+                    "Alt+1": "desk-send Code",
+                    "Alt+2": "workspace-switch Code",
+                    "Alt+3": "desk-send Empty"
+                }}
+            })))
+        });
+
+        let data = manager.bar_overview();
+        let [external, internal] = data.displays.as_slice() else {
+            panic!("expected two display groups, got {:?}", data.displays);
+        };
+        assert_eq!(
+            (external.id.as_deref(), external.name.as_str()),
+            (Some("ext"), "HISENSE")
+        );
+        assert_eq!(
+            (internal.id.as_deref(), internal.name.as_str()),
+            (Some("int"), "Retina")
+        );
+        let [code, empty] = external.workspaces.as_slice() else {
+            panic!("expected both Workspaces on the external display");
+        };
+        assert_eq!(code.name, "Code");
+        assert_eq!(code.chord.as_deref(), Some("Alt+2"));
+        assert!(code.showing);
+        assert_eq!(code.windows, 1);
+        assert_eq!(code.tiles.len(), 1);
+        assert_eq!(
+            (code.tiles[0].id, code.tiles[0].app.as_str()),
+            (1, "Editor")
+        );
+        assert_eq!(empty.name, "Empty");
+        assert!(!empty.showing);
+        assert!(empty.chord.is_none());
+        assert_eq!(empty.windows, 0);
+        assert!(empty.tiles.is_empty());
+        assert_eq!(internal.workspaces[0].name, "Mail");
+
+        // A Workspace uses the primary display as fallback while any display
+        // exists. The unassigned group can only appear with no known displays.
+        manager.update(|state| {
+            state.observation.displays = json!([]);
+            true
+        });
+        let data = manager.bar_overview();
+        let [unassigned] = data.displays.as_slice() else {
+            panic!("expected a single unassigned group");
+        };
+        assert!(unassigned.id.is_none());
+        assert_eq!(unassigned.name, "Unassigned");
+        assert_eq!(unassigned.workspaces.len(), 3);
+        assert!(
+            unassigned
+                .workspaces
+                .iter()
+                .all(|row| row.tiles.is_empty() && !row.showing)
+        );
+    }
+
     #[test]
     fn a_send_read_back_from_a_busy_app_is_not_undone() {
         let manager = Manager::new(|| Observation {
