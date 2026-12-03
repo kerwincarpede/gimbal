@@ -31,6 +31,9 @@ const STATE_CHANGED: &str = "bar://state-changed";
 static VISIBLE: AtomicBool = AtomicBool::new(false);
 /// Only `bar-focus` lets a bar take the keyboard, so a click never steals it.
 static KEYABLE: AtomicBool = AtomicBool::new(false);
+/// Lets a panel tell its page it lost the keyboard, which no DOM event reports
+/// when another app takes it from a panel in a background app.
+static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 static RESERVATIONS: RwLock<BTreeMap<String, Reservation>> = RwLock::new(BTreeMap::new());
 
 #[derive(Default)]
@@ -101,6 +104,14 @@ define_class!(
             KEYABLE.load(Ordering::Relaxed)
         }
 
+        #[unsafe(method(resignKeyWindow))]
+        fn resign_key_window(&self) {
+            // SAFETY: Calls NSPanel's own implementation with no arguments.
+            let _: () = unsafe { objc2::msg_send![super(self), resignKeyWindow] };
+            KEYABLE.store(false, Ordering::Relaxed);
+            announce_resigned(self);
+        }
+
         #[unsafe(method(canBecomeMainWindow))]
         fn can_become_main(&self) -> bool {
             false
@@ -112,6 +123,25 @@ define_class!(
         }
     }
 );
+
+/// Tells the page of the bar whose panel resigned key to leave keyboard mode.
+fn announce_resigned(panel: &BarPanel) {
+    let Some(app) = APP.get() else { return };
+    let target: *const NSWindow = std::ptr::from_ref(panel).cast();
+    // A resign can arrive while the map is borrowed for changes; skip then.
+    let label = DESKTOP.with(|desktop| {
+        let desktop = desktop.try_borrow().ok()?;
+        desktop
+            .panels
+            .values()
+            .chain(desktop.parked.values())
+            .find(|panel| native(&panel.window).is_some_and(|window| std::ptr::eq(window, target)))
+            .map(|panel| panel.window.label().to_owned())
+    });
+    if let Some(label) = label {
+        let _ = app.emit_to(label, super::RESIGNED_EVENT, ());
+    }
+}
 
 define_class!(
     /// Receives screen layout, native Space and sleep notifications.
@@ -151,6 +181,7 @@ define_class!(
 );
 
 pub(super) fn start(app: &AppHandle) {
+    let _ = APP.set(app.clone());
     app.manage(State::default());
     observe(app);
     let handle = app.clone();

@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it } from "vitest";
 import { mockCommands } from "../test/mockCommands";
 import BarWindow from "./BarWindow";
-import { BAR_FOCUS_EVENT, BAR_STATE_EVENT, type BarLayout, type BarState, type BarWidgetSetting } from "./api";
+import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, type BarLayout, type BarState, type BarWidgetSetting } from "./api";
 
 function displayState(
   count: number,
@@ -205,5 +205,17 @@ describe("Workspace bar", () => {
     fireEvent.keyDown(document.body, { key: "Escape" });
     await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_release" })));
     expect(bar).not.toHaveAttribute("data-keyboard");
+  });
+
+  it("leaves keyboard mode without calling back when the panel resigns key", async () => {
+    const calls = mockCommands({ bar_state: () => displayState(3), bar_release: () => null });
+    render(<BarWindow />);
+    const bar = await screen.findByRole("main");
+    await act(() => emit(BAR_FOCUS_EVENT));
+    await waitFor(() => expect(bar).toHaveAttribute("data-keyboard", "true"));
+    await act(() => emit(BAR_RESIGNED_EVENT));
+    await waitFor(() => expect(bar).not.toHaveAttribute("data-keyboard"));
+    expect(document.activeElement?.classList.contains("bar-slot")).toBe(false);
+    expect(calls.some((call) => call.cmd === "bar_release")).toBe(false);
   });
 });

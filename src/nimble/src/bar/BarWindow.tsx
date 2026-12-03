@@ -4,7 +4,7 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import { Icon } from "../app/icons";
 import { liveWorkspaces } from "../live-workspaces/api";
-import { BAR_FOCUS_EVENT, BAR_STATE_EVENT, barClose, barOpenWorkspaces, barRelease, barState, type BarState } from "./api";
+import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, barClose, barOpenWorkspaces, barRelease, barState, type BarState } from "./api";
 import { moveFocus } from "./keyboard";
 import { WorkspaceButton } from "./WorkspaceButtons";
 import { limitSlots, splitSlots, workspaceSlots } from "./workspaces";
@@ -84,11 +84,18 @@ export default function BarWindow() {
       const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("nav .bar-slot"));
       (buttons.find((button) => button.hasAttribute("aria-current")) ?? buttons[0])?.focus();
     });
+    // Rust has already released the keyboard, so only the page's own state resets.
+    const resigned = getCurrentWindow().listen(BAR_RESIGNED_EVENT, () => {
+      if (disposed) return;
+      setKeyboard(false);
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
     void subscription.then(() => disposed ? undefined : barState().then(update)).catch(() => {});
     return () => {
       disposed = true;
       void subscription.then((unlisten) => unlisten()).catch(() => {});
       void focus.then((unlisten) => unlisten()).catch(() => {});
+      void resigned.then((unlisten) => unlisten()).catch(() => {});
     };
   }, []);
 

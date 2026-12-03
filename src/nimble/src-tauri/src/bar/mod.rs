@@ -101,6 +101,10 @@ pub(crate) fn available_area(id: &str, visible: crate::tiling::Rect) -> crate::t
 #[cfg(target_os = "macos")]
 const FOCUS_EVENT: &str = "bar://focus";
 
+/// Sent to a bar's webview when its panel lost the keyboard.
+#[cfg(target_os = "macos")]
+const RESIGNED_EVENT: &str = "bar://resigned";
+
 /// Makes the bar on the focused display take the keyboard without activating
 /// Nimble, for the `bar-focus` command.
 pub(crate) fn focus(app: &AppHandle) -> Result<(), String> {
