@@ -37,7 +37,7 @@ export default function Menu({ label, children = label, className = "btn", align
   useEffect(() => {
     if (!open) return;
     const choices = enabledItems();
-    const first = initialFocus.current === "first" ? choices[0] : choices.at(-1);
+    const first = initialFocus.current === "first" ? choices[0] : choices[choices.length - 1];
     (first ?? popup.current)?.focus();
 
     const outside = (event: PointerEvent) => {
@@ -72,7 +72,7 @@ export default function Menu({ label, children = label, className = "btn", align
     if (!choices.length) return;
     const index = choices.indexOf(document.activeElement as HTMLButtonElement);
     if (event.key === "Home") choices[0].focus();
-    else if (event.key === "End") choices.at(-1)?.focus();
+    else if (event.key === "End") choices[choices.length - 1]?.focus();
     else if (event.key === "ArrowUp") choices[index <= 0 ? choices.length - 1 : index - 1].focus();
     else choices[(index + 1) % choices.length].focus();
   };
