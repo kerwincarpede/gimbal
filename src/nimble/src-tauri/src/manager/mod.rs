@@ -115,8 +115,6 @@ use serde_json::{Value, json};
 use std::sync::{Condvar, Mutex};
 
 #[cfg(unix)]
-
-#[cfg(unix)]
 #[derive(Clone, PartialEq)]
 pub(crate) struct Observation {
     pub supported: bool,
@@ -1364,13 +1362,14 @@ impl Manager {
         // window between this check and the restore.
         let mut tiler = self.tiler.lock().unwrap();
         let journalled = state.isolation.has_entries();
+        let restrict_sweep = journalled || state.isolation.used();
         if !sweep && !tiler.has_placements() && !journalled {
             state.revision += 1;
             self.changed.notify_all();
             return Ok(());
         }
         let result = (|| {
-            self.reread_tiling(&mut state);
+            let rules_read = self.reread_tiling(&mut state);
             let screens = crate::tiling::screens(&state.observation.displays);
             state.isolation.require_recovery();
             Self::recover_isolation(&mut state, &mut tiler, &screens)?;
@@ -1385,7 +1384,11 @@ impl Manager {
             }
             let config = state.tiling_config.clone();
             tiler.set_overlay(&state.desks.config.overlay);
-            // A sweep only replays what Nimble itself moved and journalled.
+            // Without readable rules a sweep can't tell which apps are
+            // excluded, so it only replays what Nimble itself moved.
+            if sweep && !restrict_sweep && rules_read {
+                tiler.collect_stranded(&screens, &config)?;
+            }
             tiler.run(crate::tiling::Command::Restore, &screens, &config)?;
             Ok(())
         })();
@@ -4210,6 +4213,45 @@ mod tests {
     }
 
     #[test]
+    fn a_mirrored_display_is_skipped_by_name_while_the_other_display_still_hides() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("desk-recovery.json");
+        let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
+            windows: vec![
+                observed_win(1, "com.mitchellh.ghostty", "Ghostty", 10, 40, 300, 300),
+                observed_win(2, "com.apple.Safari", "Safari", 20, 40, 300, 300),
+            ],
+            hidden_or_protected: Default::default(),
+            focused: Some(1),
+            raised: Vec::new(),
+            closed: Vec::new(),
+            // The Retina display is mirrored, so the native sample leaves it out.
+            topology: vec![isolated_topology()[0]],
+            stale: Default::default(),
+            unavailable: Default::default(),
+            permission_lost: false,
+            fresh_snapshot: true,
+            written: Vec::new(),
+        }));
+        let obs = Arc::new(Mutex::new(Observation {
+            displays: isolated_displays(),
+            ..observation()
+        }));
+        let manager = isolated_manager(desktop.clone(), obs, journal);
+        let mut config = rider_config(false);
+        let float_off = || Ok(rider_config(false));
+        manager.tile(&mut config, float_off);
+        desktop.lock().unwrap().focused = Some(2);
+        manager.desk_command("desk-send", Some("2"), false).unwrap();
+        assert!(frame_in(&desktop, 2).x >= 999 || frame_in(&desktop, 2).y >= 799);
+        let status = snapshot(&manager);
+        assert_eq!(status["workspaceMode"], "isolated");
+        let reason = status["workspaceFallbackReason"].as_str().unwrap();
+        assert!(reason.contains("Skipped Retina"), "{reason}");
+        assert!(!reason.contains("HISENSE"), "{reason}");
+    }
+
+    #[test]
     fn sending_floats_across_displays_alone_in_move_all_and_via_bench_preserves_size_and_focus() {
         let dir = tempfile::tempdir().unwrap();
         let journal = dir.path().join("desk-recovery.json");
@@ -4454,10 +4496,7 @@ mod tests {
             displays: isolated_displays(),
             ..observation()
         }));
-        let manager = isolated_manager(desktop.clone(),
-            obs.clone(),
-            journal.clone(),
-        );
+        let manager = isolated_manager(desktop.clone(), obs.clone(), journal.clone());
         let mut config = rider_config(true);
         let float_on = || Ok(rider_config(true));
         manager.tile(&mut config, float_on);
@@ -6009,10 +6048,7 @@ mod tests {
             displays: isolated_displays(),
             ..observation()
         }));
-        let manager = isolated_manager(desktop.clone(),
-            obs,
-            dir.path().join("desk-recovery.json"),
-        );
+        let manager = isolated_manager(desktop.clone(), obs, dir.path().join("desk-recovery.json"));
         let read = || {
             crate::tiling::TilingConfig::from_namespace(Some(&json!({
                 "exclude": [{"bundleId":"com.grabit.app"}]

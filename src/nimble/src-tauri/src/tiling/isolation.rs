@@ -163,49 +163,61 @@ fn save(path: &Path, journal: &Journal) -> Result<(), String> {
     Ok(())
 }
 
-/// Admits hiding when the native display sample matches AppKit's screens.
-/// A display whose bottom corners are both blocked by other displays still
-/// hides windows, in the less-blocked corner; the note names each such
-/// display, since a sliver of a hidden window may show there.
+/// Admits hiding on every display the native sample and AppKit's screens
+/// agree on. A display with no such match, such as a mirrored or inactive
+/// one, is skipped and named in the note, and the others still hide. A
+/// display whose bottom corners are both blocked by other displays hides in
+/// the less-blocked corner, and the note says a sliver may show there.
 pub(crate) fn admit(topology: &Topology, screens: &[Screen]) -> Result<Option<String>, String> {
-    if !matches_screens(topology, screens) {
-        return Err("The display arrangement does not match the screens macOS reports.".into());
-    }
-    let blocked: Vec<&str> = topology
+    let matched = |screen: &Screen| {
+        topology
+            .iter()
+            .filter(|(_, bounds)| fits(screen.work_area, *bounds))
+            .count()
+    };
+    let usable: Vec<(u32, Rect)> = topology
         .iter()
-        .filter(|&&(id, bounds)| !corner_free(bounds, (id, bounds), topology))
-        .map(|&(_, bounds)| {
-            screens
-                .iter()
-                .find(|screen| fits(screen.work_area, bounds))
-                .map_or("a display", |screen| screen.name.as_str())
-        })
-        .collect();
-    Ok((!blocked.is_empty()).then(|| {
-        format!(
-            "Other displays touch both bottom corners of {}, so a sliver of a hidden window may show.",
-            blocked.join(" and ")
-        )
-    }))
-}
-
-fn matches_screens(topology: &Topology, screens: &[Screen]) -> bool {
-    !topology.is_empty()
-        && topology.len() == screens.len()
-        && topology.iter().all(|(_, bounds)| {
+        .copied()
+        .filter(|(_, bounds)| {
             screens
                 .iter()
                 .filter(|screen| fits(screen.work_area, *bounds))
                 .count()
                 == 1
         })
-        && screens.iter().all(|screen| {
-            topology
+        .collect();
+    if usable.is_empty() {
+        return Err("The display arrangement does not match the screens macOS reports.".into());
+    }
+    let mut notes = Vec::new();
+    let skipped: Vec<&str> = screens
+        .iter()
+        .filter(|screen| matched(screen) != 1)
+        .map(|screen| screen.name.as_str())
+        .collect();
+    if !skipped.is_empty() {
+        notes.push(format!(
+            "Skipped {}: a mirrored or inactive display, so its windows stay where they are.",
+            skipped.join(" and ")
+        ));
+    }
+    let blocked: Vec<&str> = usable
+        .iter()
+        .filter(|&&(id, bounds)| !corner_free(bounds, (id, bounds), topology))
+        .filter_map(|&(_, bounds)| {
+            screens
                 .iter()
-                .filter(|(_, bounds)| fits(screen.work_area, *bounds))
-                .count()
-                == 1
+                .find(|screen| fits(screen.work_area, bounds))
+                .map(|screen| screen.name.as_str())
         })
+        .collect();
+    if !blocked.is_empty() {
+        notes.push(format!(
+            "Other displays touch both bottom corners of {}, so a sliver of a hidden window may show.",
+            blocked.join(" and ")
+        ));
+    }
+    Ok((!notes.is_empty()).then(|| notes.join(" ")))
 }
 
 fn fits(frame: Rect, bounds: Rect) -> bool {
@@ -319,7 +331,7 @@ fn parking_frame(frame: Rect, (id, bounds): (u32, Rect), topology: &Topology) ->
 
 /// Whether a frame sits in a bottom corner of `display` as parking leaves
 /// it, allowing for the sliver macOS keeps on screen.
-fn in_corner(frame: Rect, bounds: Rect) -> bool {
+fn in_corner(frame: Rect, (id, bounds): (u32, Rect), topology: &Topology) -> bool {
     let (x, y) = (i64::from(frame.x), i64::from(frame.y));
     let (right, bottom) = (x + i64::from(frame.width), y + i64::from(frame.height));
     let left_edge = i64::from(bounds.x);
@@ -328,7 +340,17 @@ fn in_corner(frame: Rect, bounds: Rect) -> bool {
     let low = (bottom_edge - SLIVER..bottom_edge).contains(&y) && bottom > bottom_edge;
     let bottom_right = (right_edge - SLIVER..right_edge).contains(&x) && right > right_edge;
     let bottom_left = (left_edge + 1..=left_edge + SLIVER).contains(&right) && x < left_edge;
-    low && (bottom_right || bottom_left)
+    if !(low && (bottom_right || bottom_left)) {
+        return false;
+    }
+    // A frame over another display is hidden only where parking itself had
+    // to use a blocked corner, because both were blocked.
+    clear_of_others(frame, id, topology)
+        || (!corner_free(frame, (id, bounds), topology)
+            && parking_frame(frame, (id, bounds), topology).is_some_and(|parked| {
+                (i64::from(parked.x) - x).abs() <= SLIVER
+                    && (i64::from(parked.y) - y).abs() <= SLIVER
+            }))
 }
 
 /// Whether a window is parked: entirely off screen, or in a display corner.
@@ -336,7 +358,7 @@ fn hidden(frame: Rect, topology: &Topology) -> bool {
     offscreen(frame, topology)
         || topology
             .iter()
-            .any(|&(_, bounds)| in_corner(frame, bounds))
+            .any(|&display| in_corner(frame, display, topology))
 }
 
 /// The display a desk's windows park on: the desk's own display when it is
@@ -395,7 +417,7 @@ fn move_verified(
     let accepts = |actual: Rect| {
         actual == frame
             || topology.iter().any(|&display| {
-                in_corner(frame, display.1) && in_corner(actual, display.1)
+                in_corner(frame, display, topology) && in_corner(actual, display, topology)
             })
     };
     let (id, current) = desktop
@@ -579,9 +601,7 @@ impl Isolation {
             return Err("Workspace recovery storage is unavailable.".into());
         }
         if self.pending {
-            return Err(
-                "Restore the pending Workspace windows before hiding Workspaces.".into(),
-            );
+            return Err("Restore the pending Workspace windows before hiding Workspaces.".into());
         }
         if let Some(error) = &self.declined {
             return Err(error.clone());
@@ -728,9 +748,23 @@ impl Isolation {
                     .expect("visible unchanged windows were skipped")
                     .frame
             } else {
-                parking_display(screens, &topology, destination, before)
+                match parking_display(screens, &topology, destination, before)
                     .and_then(|parking| parking_frame(before, parking, &topology))
-                    .ok_or("This Workspace's display has no bottom corner to hide windows in.")?
+                {
+                    Some(frame) => frame,
+                    None => {
+                        let app = if window.app_name.is_empty() {
+                            window.bundle_id.as_deref().unwrap_or("Unknown app")
+                        } else {
+                            &window.app_name
+                        };
+                        skipped.insert(
+                            window.id,
+                            format!("Skipped {app}: its display can't hide windows."),
+                        );
+                        continue;
+                    }
+                }
             };
             let entry = Entry {
                 identity: identity.clone(),
@@ -1931,6 +1965,78 @@ mod tests {
     }
 
     #[test]
+    fn hides_in_the_less_blocked_corner_when_both_are_blocked_and_returns_the_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path.clone()));
+        let (mut fake, _, _) = window_setup();
+        let topology = vec![
+            (1, rect(0, 0, 1000, 640)),
+            (2, rect(-300, 300, 300, 400)),
+            (3, rect(1000, 300, 300, 400)),
+        ];
+        let screens = vec![screen("A", rect(0, 20, 1000, 600), true)];
+        let windows = vec![window(1, 20, 20), window(2, 140, 20)];
+        fake.topology = topology.clone();
+        fake.frames = windows.iter().map(|w| (w.id, w.frame)).collect();
+        fake.journal_path = Some(path.clone());
+        let mut view = DeskView {
+            members: [(1, "1".into()), (2, "1".into())].into(),
+            displays: [("1".into(), "A".into()), ("2".into(), "A".into())].into(),
+            selected: [("A".into(), "2".into())].into(),
+        };
+        let go = |isolation: &mut Isolation, fake: &mut Fake, view: &DeskView| {
+            isolation.switch(
+                fake,
+                Switch {
+                    topology: topology.clone(),
+                    screens: &screens,
+                    view,
+                    windows: &windows,
+                    display: "A",
+                    selection_only: true,
+                    unparked_transfers: &[],
+                    transfers: &[],
+                },
+            )
+        };
+        go(&mut isolation, &mut fake, &view).unwrap();
+        for id in [1, 2] {
+            let frame = fake.frames[&id];
+            assert_eq!(frame.y, 639);
+            assert!(!clear_of_others(frame, 1, &topology));
+            assert!(hidden(frame, &topology));
+        }
+        assert_eq!(isolation.parked_ids(), [1, 2].into());
+        assert_eq!(read(&path).unwrap().entries.len(), 2);
+        view.selected.insert("A".into(), "1".into());
+        go(&mut isolation, &mut fake, &view).unwrap();
+        assert_eq!(fake.frames[&1], windows[0].frame);
+        assert_eq!(fake.frames[&2], windows[1].frame);
+        assert!(!isolation.has_entries());
+    }
+
+    #[test]
+    fn a_visible_window_straddling_a_corner_onto_another_display_is_not_hidden() {
+        // Display B overlaps A's bottom-right corner, but A's bottom-left is free.
+        let topology = vec![(1, rect(0, 0, 1000, 640)), (2, rect(900, 500, 400, 400))];
+        assert!(!hidden(rect(950, 600, 90, 80), &topology));
+        assert!(
+            hidden(rect(999, 639, 90, 80), &topology) || hidden(rect(-89, 639, 90, 80), &topology)
+        );
+    }
+
+    #[test]
+    fn skips_only_a_display_the_native_sample_leaves_out_and_names_it() {
+        let (_, _, screens) = window_setup();
+        let note = admit(&[(1, rect(0, 0, 1000, 640))], &screens)
+            .unwrap()
+            .unwrap();
+        assert!(note.contains("Skipped B"), "{note}");
+        assert!(!note.contains("Skipped A"), "{note}");
+    }
+
+    #[test]
     fn rejects_a_clamp_that_leaves_more_than_a_sliver_visible() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("recovery.json");
@@ -1949,7 +2055,7 @@ mod tests {
         let (_, _, screens) = window_setup();
         let topology = vec![(1, rect(0, 0, 1000, 640)), (2, rect(-300, 0, 300, 550))];
         assert_eq!(admit(&topology, &screens), Ok(None));
-        assert!(admit(&topology, &screens[..1]).is_err());
+        assert!(admit(&topology, &[]).is_err());
         let dir = tempfile::tempdir().unwrap();
         let mut isolation = Isolation::open(Ok(dir.path().join("recovery.json")));
         assert_eq!(isolation.admission(&topology, &screens), Ok(None));

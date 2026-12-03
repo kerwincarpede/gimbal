@@ -692,7 +692,9 @@ fn eligible_identity_window(identity: &Identity) -> Result<Option<(CFType, Rect)
     Ok(Some((element, frame)))
 }
 
-fn display_topology(allow_mirrors: bool) -> Result<Topology, String> {
+/// The drawable displays. A mirrored or inactive display is left out, so
+/// hiding skips only it.
+fn display_topology() -> Result<Topology, String> {
     let mut displays = [0; 32];
     let mut count = 0;
     // SAFETY: Core Graphics receives the capacity and an equally sized writable buffer.
@@ -704,15 +706,9 @@ fn display_topology(allow_mirrors: bool) -> Result<Topology, String> {
     let mut topology = Vec::new();
     for &id in &displays[..count as usize] {
         let display = core_graphics::display::CGDisplay::new(id);
-        if !allow_mirrors && (display.is_in_mirror_set() || !display.is_active()) {
-            return Err(
-                "The online display arrangement includes a mirrored or inactive display.".into(),
-            );
-        }
-        if allow_mirrors
-            && (!display.is_active()
-                || display.mirrors_display() != 0
-                || (display.is_in_hw_mirror_set() && display.primary_display() != id))
+        if !display.is_active()
+            || display.mirrors_display() != 0
+            || (display.is_in_hw_mirror_set() && display.primary_display() != id)
         {
             continue;
         }
@@ -754,11 +750,11 @@ impl Desktop for AxDesktop {
     }
 
     fn isolation_topology(&self) -> Result<Topology, String> {
-        display_topology(false)
+        display_topology()
     }
 
     fn recovery_topology(&self) -> Result<Topology, String> {
-        display_topology(true)
+        display_topology()
     }
 
     fn fresh_isolation_snapshot(&self) -> bool {

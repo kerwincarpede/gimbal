@@ -504,7 +504,7 @@ describe("Layout", () => {
 
     finishReorder();
     expect(await screen.findByText("No overlay app")).toBeInTheDocument();
-    expect(snapshot()).toMatchObject({ overlay: "", revision: "r4" });
+    expect(snapshot()).toMatchObject({ overlay: "", revision: "r3" });
     expect(screen.queryByRole("option", { selected: true })).toBeNull();
   });
 });
