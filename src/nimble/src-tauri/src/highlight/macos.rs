@@ -347,10 +347,26 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
             super::report_drag(app, dragging);
             changed = true;
         }
-        if !(changed || events.changed) {
+        let layout = super::layout_refresh();
+        if !(changed || events.changed || layout.is_some()) {
             continue;
         }
-        let focused = pid.and_then(|pid| focused_window(pid, observer.as_ref()));
+        let focused = if layout.is_some() {
+            // The focused app may have changed during this run-loop slice.
+            frontmost_pid().and_then(|pid| {
+                focused_window(
+                    pid,
+                    observer.as_ref().filter(|observer| observer.pid == pid),
+                )
+            })
+        } else {
+            pid.and_then(|pid| focused_window(pid, observer.as_ref()))
+        };
+        if let Some(generation) = layout
+            && !super::resume_layout(app, generation, focused.clone())
+        {
+            continue;
+        }
         if last.as_ref() != Some(&focused) {
             let window = focused.as_ref().map_or(0, |f| f.window);
             if last
@@ -363,7 +379,9 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
                     super::native_window(skylight::watch(window as u32).then_some(window));
                 });
             }
-            super::report(app, focused.clone());
+            if layout.is_none() {
+                super::report(app, focused.clone());
+            }
             last = Some(focused);
         }
     }

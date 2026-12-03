@@ -344,6 +344,98 @@ struct Inner {
     /// The focused window whose moves come from the window server (macOS):
     /// its frame is that one, never an older one Accessibility reports late.
     native_window: Option<u64>,
+    #[cfg(target_os = "macos")]
+    layout: LayoutTransition,
+}
+
+/// A mark stays hidden through overlapping layout changes and until the
+/// tracker reads focus and geometry after the last change.
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct LayoutTransition {
+    active: usize,
+    generation: u64,
+    hidden: bool,
+}
+
+#[cfg(target_os = "macos")]
+impl LayoutTransition {
+    fn begin(&mut self) -> bool {
+        self.active += 1;
+        self.generation += 1;
+        !std::mem::replace(&mut self.hidden, true)
+    }
+
+    fn ready(&self) -> Option<u64> {
+        (self.hidden && self.active == 0).then_some(self.generation)
+    }
+
+    fn end(&mut self) {
+        self.active -= 1;
+    }
+}
+
+/// Keeps the focus mark hidden while the macOS tiler rearranges windows.
+#[cfg(target_os = "macos")]
+pub struct LayoutChange {
+    _private: (),
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for LayoutChange {
+    fn drop(&mut self) {
+        lock().layout.end();
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn begin_layout_change<R: Runtime>(app: &AppHandle<R>) -> LayoutChange {
+    let first = lock().layout.begin();
+    if first {
+        publish(app);
+    }
+    LayoutChange { _private: () }
+}
+
+#[cfg(target_os = "macos")]
+fn layout_refresh() -> Option<u64> {
+    lock().layout.ready()
+}
+
+#[cfg(target_os = "macos")]
+fn resume_layout<R: Runtime>(
+    app: &AppHandle<R>,
+    generation: u64,
+    focused: Option<Focused>,
+) -> bool {
+    if !take_after_layout(
+        &mut lock(),
+        generation,
+        focused,
+        crate::manager::highlight_context,
+    ) {
+        return false;
+    }
+    publish(app);
+    true
+}
+
+#[cfg(target_os = "macos")]
+fn take_after_layout(
+    inner: &mut Inner,
+    generation: u64,
+    focused: Option<Focused>,
+    context: impl Fn(u64) -> Option<Context>,
+) -> bool {
+    if inner.layout.ready() != Some(generation) {
+        return false;
+    }
+    // Keep the fresh frame even when the focused window stayed the same.
+    let native = inner.native_window.take();
+    take(inner, focused, context);
+    inner.native_window = native;
+    inner.layout.hidden = false;
+    true
 }
 
 static STATE: LazyLock<Mutex<Inner>> = LazyLock::new(Mutex::default);
@@ -401,6 +493,10 @@ fn relative(rect: Rect, display: Display) -> Rect {
 
 /// Whether the focused window gets a mark now.
 fn marked(inner: &Inner) -> bool {
+    #[cfg(target_os = "macos")]
+    if inner.layout.hidden {
+        return false;
+    }
     let signal = signal(&inner.settings, inner.leader, inner.context.paused);
     // The native border stands in for the mark until a signal shows.
     let native = inner.native && signal.is_none();
@@ -554,18 +650,23 @@ fn publish<R: Runtime>(app: &AppHandle<R>) {
                     .mark_frame
                     .is_some_and(|(before, serial)| before.is_some() && serial != inner.serial);
             inner.mark_frame = Some((frame, inner.serial));
-            (frame, glide)
+            (frame, glide, inner.serial)
         });
         (states, placement)
     };
     #[cfg(target_os = "macos")]
-    if let Some((frame, glide)) = placement
+    if let Some((frame, glide, serial)) = placement
         && let Some(window) = app.get_webview_window(MARK_LABEL)
     {
+        let place = move || {
+            if lock().mark_frame == Some((frame, serial)) {
+                macos::place_mark(&window, frame, glide);
+            }
+        };
         if macos::on_main_thread() {
-            macos::place_mark(&window, frame, glide);
+            place();
         } else {
-            let _ = app.run_on_main_thread(move || macos::place_mark(&window, frame, glide));
+            let _ = app.run_on_main_thread(place);
         }
     }
     #[cfg(not(target_os = "macos"))]
@@ -1099,6 +1200,52 @@ mod tests {
         assert!(marked(&inner));
         let value = serde_json::to_value(HighlightSettings::default()).unwrap();
         assert_eq!(value["hideWhileMoving"], json!(false));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_mark_waits_for_the_last_layout_change_and_a_fresh_frame() {
+        let mut inner = Inner {
+            settings: on(),
+            focused: Some(window(100.0)),
+            ..Inner::default()
+        };
+        inner.native_window = inner.focused.as_ref().map(|window| window.window);
+        let context = |_| Some(Context::default());
+        assert!(marked(&inner));
+        assert!(inner.layout.begin());
+        assert!(!inner.layout.begin());
+        inner.layout.end();
+        assert!(inner.layout.ready().is_none());
+        assert!(!marked(&inner));
+        inner.layout.end();
+        let earlier = inner.layout.ready().unwrap();
+        assert!(!inner.layout.begin());
+        assert!(!take_after_layout(
+            &mut inner,
+            earlier,
+            Some(window(150.0)),
+            context
+        ));
+        inner.layout.end();
+        assert!(!take_after_layout(
+            &mut inner,
+            earlier,
+            Some(window(150.0)),
+            context
+        ));
+        assert_eq!(mark_frame(&inner), None);
+
+        let latest = inner.layout.ready().unwrap();
+        let settled = window(200.0);
+        assert!(take_after_layout(
+            &mut inner,
+            latest,
+            Some(settled.clone()),
+            context
+        ));
+        assert_eq!(mark_frame(&inner), Some(around(settled.rect)));
+        assert_eq!(inner.native_window, Some(settled.window));
     }
 
     #[test]

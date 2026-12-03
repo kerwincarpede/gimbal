@@ -26,6 +26,8 @@ use core_graphics::geometry::{CGPoint, CGSize};
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 
+use crate::highlight::{LayoutChange, begin_layout_change};
+
 use super::animation::{Action, AnimationConfig, Animator};
 use super::isolation::{Identity, IdentityError, Topology};
 use super::{Desktop, FocusedWindowApp, Move, Observed, Rect, WindowId};
@@ -226,8 +228,8 @@ struct Known {
 }
 
 /// The Accessibility desktop and its session-local window identities.
-#[derive(Default)]
 pub(super) struct AxDesktop {
+    app: tauri::AppHandle,
     /// Every window seen while its app runs, including ones hidden or
     /// minimised now, so they keep their IDs.
     known: Vec<Known>,
@@ -263,6 +265,7 @@ struct Glide {
     /// right after the exact placement.
     finished: Vec<(WindowId, Rect)>,
     running: bool,
+    layout_change: Option<LayoutChange>,
 }
 
 struct Flying {
@@ -302,10 +305,14 @@ impl Glide {
     }
 
     /// Starts the thread that writes frames, unless it is running.
-    fn run(glide: &Shared) {
+    fn run(glide: &Shared, layout_change: LayoutChange) {
         {
             let Ok(mut now) = glide.lock() else { return };
-            if now.running || now.machine.is_empty() {
+            if now.machine.is_empty() {
+                return;
+            }
+            now.layout_change.get_or_insert(layout_change);
+            if now.running {
                 return;
             }
             now.running = true;
@@ -320,6 +327,7 @@ impl Glide {
             && let Ok(mut now) = glide.lock()
         {
             now.running = false;
+            now.layout_change = None;
         }
     }
 
@@ -335,6 +343,7 @@ impl Glide {
                 let steps = now.machine.tick(&config, started, pressed);
                 if steps.is_empty() && now.machine.is_empty() {
                     now.running = false;
+                    now.layout_change = None;
                     return;
                 }
                 steps
@@ -612,6 +621,19 @@ fn running_apps(overlay: &str) -> Vec<App> {
 }
 
 impl AxDesktop {
+    pub(super) fn new(app: tauri::AppHandle) -> Self {
+        Self {
+            app,
+            known: Vec::new(),
+            overlay: String::new(),
+            next: 0,
+            last: HashMap::new(),
+            stale: Default::default(),
+            complete_snapshot: false,
+            glide: Default::default(),
+        }
+    }
+
     fn identify(&mut self, pid: i32, element: CFType) -> WindowId {
         if let Some(known) = self
             .known
@@ -1220,7 +1242,12 @@ impl Desktop for AxDesktop {
             .ok_or_else(|| "Window refused to close.".into())
     }
     fn apply(&mut self, moves: &[Move]) {
+        let _layout_change = (!moves.is_empty()).then(|| begin_layout_change(&self.app));
         let _ = self.place(moves);
+    }
+
+    fn layout_change(&self) -> Option<LayoutChange> {
+        Some(begin_layout_change(&self.app))
     }
 
     fn place(&mut self, moves: &[Move]) -> Result<(), String> {
@@ -1243,10 +1270,14 @@ impl Desktop for AxDesktop {
     }
 
     fn apply_animated(&mut self, moves: &[Move], animation: &AnimationConfig) {
+        if moves.is_empty() {
+            return;
+        }
         if !animation.enabled() || reduce_motion() {
             self.apply(moves);
             return;
         }
+        let layout_change = begin_layout_change(&self.app);
         let now = Instant::now();
         let mut instant = Vec::new();
         for m in moves {
@@ -1268,7 +1299,7 @@ impl Desktop for AxDesktop {
         if !instant.is_empty() {
             self.apply(&instant);
         }
-        Glide::run(&self.glide);
+        Glide::run(&self.glide, layout_change);
     }
 }
 

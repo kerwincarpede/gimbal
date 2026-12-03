@@ -1234,6 +1234,11 @@ pub trait Desktop: Send {
     }
     /// Applies moves without raising or focusing any window.
     fn apply(&mut self, moves: &[Move]);
+    /// Hides the focus mark for a layout change that also changes focus.
+    #[cfg(target_os = "macos")]
+    fn layout_change(&self) -> Option<crate::highlight::LayoutChange> {
+        None
+    }
     /// Applies the moves of a retile, gliding the windows there when
     /// `animation` asks. Never blocks the caller, and every window ends on
     /// the exact frame `apply` would have set.
@@ -1254,10 +1259,10 @@ impl Desktop for Unsupported {
 }
 
 /// The desktop for this platform.
-pub fn system_desktop() -> Box<dyn Desktop> {
+pub fn system_desktop(_app: &tauri::AppHandle) -> Box<dyn Desktop> {
     #[cfg(target_os = "macos")]
     {
-        Box::new(macos::AxDesktop::default())
+        Box::new(macos::AxDesktop::new(_app.clone()))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -1755,6 +1760,8 @@ impl Tiler {
         if self.engine.is_excluded(&focused_window, config) {
             return Err(format!("{} is excluded.", focused_window.app_name));
         }
+        #[cfg(target_os = "macos")]
+        let _accordion_focus_change;
         if action == CloseOthers {
             // A drag changes the physical display before the next settled tiling tick.
             // Closing must never reflow a window first or rely on its saved display.
@@ -1897,10 +1904,15 @@ impl Tiler {
                     if let Some(target) =
                         tree.edit(action, id, area, gap, config.accordion_padding)?
                     {
+                        let accordion = tree.has_accordion();
+                        #[cfg(target_os = "macos")]
+                        if accordion {
+                            _accordion_focus_change = self.desktop.layout_change();
+                        }
                         self.desktop.focus(target)?;
                         // Only an accordion moves when focus does.
                         self.engine.focus = Some(target);
-                        if !tree.has_accordion() {
+                        if !accordion {
                             return Ok(());
                         }
                     } else {
