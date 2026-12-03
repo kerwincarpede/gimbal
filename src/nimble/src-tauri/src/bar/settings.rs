@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::layout::Layout;
+
 /// Persisted under `bar` in `settings.toml`.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
@@ -66,6 +68,11 @@ struct DisplayChange {
     id: String,
     layout: Option<String>,
     widgets: Option<Vec<WidgetSetting>>,
+}
+
+/// The layout the settings page shows: a known name, or `auto` for the default.
+fn stored_layout(stored: &str) -> &'static str {
+    Layout::parse(stored).map_or("auto", Layout::name)
 }
 
 impl BarSettings {
@@ -174,11 +181,7 @@ pub(crate) async fn bar_settings(
                         id,
                         name,
                         notched,
-                        layout: if choice.layout.is_empty() {
-                            "auto".into()
-                        } else {
-                            choice.layout
-                        },
+                        layout: stored_layout(&choice.layout).into(),
                         widgets: choice.widgets,
                     }
                 })
@@ -205,7 +208,7 @@ pub(crate) async fn bar_settings(
 
 #[cfg(test)]
 mod tests {
-    use super::{BarSettings, DisplayChange, WidgetSetting};
+    use super::{BarSettings, DisplayChange, WidgetSetting, stored_layout};
     use crate::runtime::{config::ConfigStore, settings};
     use serde_json::json;
 
@@ -262,6 +265,14 @@ mod tests {
         assert!(
             settings::check_settings(&json!({"bar": {"displays": {"x": {"layout": 3}}}})).is_err()
         );
+    }
+
+    #[test]
+    fn an_unknown_stored_layout_reports_auto() {
+        assert_eq!(stored_layout("rail-right"), "rail-right");
+        for stored in ["", "auto", "sideways"] {
+            assert_eq!(stored_layout(stored), "auto");
+        }
     }
 
     #[test]

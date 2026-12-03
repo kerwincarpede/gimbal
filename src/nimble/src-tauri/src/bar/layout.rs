@@ -2,6 +2,9 @@
 
 use crate::tiling::Rect;
 
+/// The height of a bar along the top, or more where a camera needs it.
+pub(super) const BAR_HEIGHT: f64 = 32.0;
+
 /// The rail's width in points.
 pub(super) const RAIL_WIDTH: f64 = 48.0;
 /// The row under a camera that stays clear of windows.
@@ -64,6 +67,70 @@ pub(crate) struct Reservation {
     pub left: Option<i32>,
     /// The left edge of a right rail.
     pub right: Option<i32>,
+}
+
+/// A rectangle in AppKit points, with the origin at the bottom left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Frame {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Where a bar's panel goes and what it reserves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Geometry {
+    pub frame: Frame,
+    pub reservation: Reservation,
+}
+
+/// Places a bar on one display. `full` is the display's frame, `visible` its
+/// frame without the Dock, and `desktop_top` the height of the primary display.
+pub(super) fn geometry(
+    layout: Layout,
+    full: Frame,
+    visible: Frame,
+    notch_height: f64,
+    desktop_top: f64,
+) -> Geometry {
+    let top = full.y + full.height;
+    // The top-left distance from the display's top edge to a row's bottom.
+    let below = |height: f64| (desktop_top - top + height).ceil() as i32;
+    if layout.is_rail() {
+        // Stay inside the visible frame so a Dock on that side stays clear.
+        let x = if layout == Layout::RailLeft {
+            visible.x
+        } else {
+            visible.x + visible.width - RAIL_WIDTH
+        };
+        return Geometry {
+            frame: Frame {
+                x,
+                y: visible.y,
+                width: RAIL_WIDTH,
+                height: top - visible.y,
+            },
+            reservation: Reservation {
+                top: (notch_height > 0.0).then(|| below(CAMERA_ROW.max(notch_height))),
+                left: (layout == Layout::RailLeft).then(|| (x + RAIL_WIDTH).ceil() as i32),
+                right: (layout == Layout::RailRight).then(|| x.floor() as i32),
+            },
+        };
+    }
+    let height = BAR_HEIGHT.max(notch_height);
+    Geometry {
+        frame: Frame {
+            x: full.x,
+            y: top - height,
+            width: full.width,
+            height,
+        },
+        reservation: Reservation {
+            top: Some(below(height)),
+            ..Reservation::default()
+        },
+    }
 }
 
 /// Clips the visible area to what a bar leaves free.
@@ -187,12 +254,97 @@ mod tests {
             }
         );
         assert_eq!(reserve(AREA, &Reservation::default()), AREA);
-        // A Dock on the same side already narrowed the area.
-        let docked = Rect {
-            x: 60,
-            width: 1380,
-            ..AREA
-        };
-        assert_eq!(reserve(docked, &left).x, 60);
+    }
+
+    fn frame(x: f64, y: f64, width: f64, height: f64) -> Frame {
+        Frame {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    // A 1512 by 982 notched display, primary, 982 points tall.
+    const MACBOOK: Frame = Frame {
+        x: 0.0,
+        y: 0.0,
+        width: 1512.0,
+        height: 982.0,
+    };
+
+    #[test]
+    fn a_left_rail_starts_after_a_dock_on_the_left() {
+        let visible = frame(70.0, 0.0, 1442.0, 950.0);
+        let placed = geometry(Layout::RailLeft, MACBOOK, visible, 0.0, 982.0);
+        assert_eq!(placed.frame, frame(70.0, 0.0, 48.0, 982.0));
+        assert_eq!(
+            placed.reservation,
+            Reservation {
+                top: None,
+                left: Some(118),
+                right: None
+            }
+        );
+        // The same Dock does not move a rail on the other side.
+        let right = geometry(Layout::RailRight, MACBOOK, visible, 0.0, 982.0);
+        assert_eq!(right.frame, frame(1464.0, 0.0, 48.0, 982.0));
+        assert_eq!(right.reservation.right, Some(1464));
+    }
+
+    #[test]
+    fn a_right_rail_ends_before_a_dock_on_the_right_and_a_bottom_dock_shortens_it() {
+        let visible = frame(0.0, 0.0, 1442.0, 950.0);
+        let placed = geometry(Layout::RailRight, MACBOOK, visible, 0.0, 982.0);
+        assert_eq!(placed.frame, frame(1394.0, 0.0, 48.0, 982.0));
+        assert_eq!(placed.reservation.right, Some(1394));
+        let bottom = frame(0.0, 60.0, 1512.0, 890.0);
+        let placed = geometry(Layout::RailLeft, MACBOOK, bottom, 0.0, 982.0);
+        assert_eq!(placed.frame, frame(0.0, 60.0, 48.0, 922.0));
+        assert_eq!(placed.reservation.left, Some(48));
+    }
+
+    #[test]
+    fn only_a_display_with_a_camera_reserves_the_row_under_it() {
+        let plain = geometry(Layout::RailLeft, MACBOOK, MACBOOK, 0.0, 982.0);
+        assert_eq!(plain.reservation.top, None);
+        let notched = geometry(Layout::RailLeft, MACBOOK, MACBOOK, 38.0, 982.0);
+        assert_eq!(notched.reservation.top, Some(38));
+        let short = geometry(Layout::RailRight, MACBOOK, MACBOOK, 20.0, 982.0);
+        assert_eq!(short.reservation.top, Some(32));
+    }
+
+    #[test]
+    fn a_secondary_display_uses_its_own_origin_and_the_primary_height() {
+        // An external display to the right of and above a 982 point primary.
+        let external = frame(1512.0, 500.0, 2560.0, 1440.0);
+        let visible = frame(1512.0, 500.0, 2560.0, 1410.0);
+        let left = geometry(Layout::RailLeft, external, visible, 0.0, 982.0);
+        assert_eq!(left.frame, frame(1512.0, 500.0, 48.0, 1440.0));
+        assert_eq!(left.reservation.left, Some(1560));
+        let right = geometry(Layout::RailRight, external, visible, 0.0, 982.0);
+        assert_eq!(right.frame.x, 4024.0);
+        assert_eq!(right.reservation.right, Some(4024));
+        // Its top edge is 958 points above the primary's: 982 - 1940 + 32.
+        let bar = geometry(Layout::Full, external, visible, 0.0, 982.0);
+        assert_eq!(bar.frame, frame(1512.0, 1908.0, 2560.0, 32.0));
+        assert_eq!(bar.reservation.top, Some(-926));
+    }
+
+    #[test]
+    fn top_bars_cover_the_width_and_grow_to_the_camera() {
+        let wings = geometry(Layout::Wings, MACBOOK, MACBOOK, 38.0, 982.0);
+        assert_eq!(wings.frame, frame(0.0, 944.0, 1512.0, 38.0));
+        assert_eq!(wings.reservation.top, Some(38));
+        let full = geometry(Layout::Full, MACBOOK, MACBOOK, 0.0, 982.0);
+        assert_eq!(full.frame.height, 32.0);
+        assert_eq!(
+            full.reservation,
+            Reservation {
+                top: Some(32),
+                left: None,
+                right: None
+            }
+        );
     }
 }

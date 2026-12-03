@@ -23,11 +23,10 @@ use tauri::{
     AppHandle, Emitter, Listener, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
-use super::layout::{self, CAMERA_ROW, Layout, RAIL_WIDTH, Reservation};
+use super::layout::{self, Frame, Geometry, Layout, Reservation};
 use super::settings::BarSettings;
 use super::{Display, Snapshot, Workspaces, settings};
 
-const HEIGHT: f64 = 32.0;
 const STATE_CHANGED: &str = "bar://state-changed";
 static VISIBLE: AtomicBool = AtomicBool::new(false);
 static RESERVATIONS: RwLock<BTreeMap<String, Reservation>> = RwLock::new(BTreeMap::new());
@@ -263,38 +262,23 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
             };
             let choice = saved.displays.get(&id).cloned().unwrap_or_default();
             let layout = Layout::resolve(&choice.layout, notch_height > 0.0);
-            let top = full.origin.y + full.size.height;
-            // The top-left distance from the display's top edge to a row's bottom.
-            let below = |height: f64| (desktop_top - top + height).ceil() as i32;
-            let (frame, reservation) = if layout.is_rail() {
-                // Stay inside the visible frame so a Dock on that side stays clear.
-                let x = if layout == Layout::RailLeft {
-                    visible.origin.x
-                } else {
-                    visible.origin.x + visible.size.width - RAIL_WIDTH
-                };
-                let frame = NSRect::new(
-                    NSPoint::new(x, visible.origin.y),
-                    NSSize::new(RAIL_WIDTH, top - visible.origin.y),
-                );
-                let reservation = Reservation {
-                    top: (notch_height > 0.0).then(|| below(CAMERA_ROW.max(notch_height))),
-                    left: (layout == Layout::RailLeft).then(|| (x + RAIL_WIDTH).ceil() as i32),
-                    right: (layout == Layout::RailRight).then(|| x.floor() as i32),
-                };
-                (frame, reservation)
-            } else {
-                let height = HEIGHT.max(notch_height);
-                let frame = NSRect::new(
-                    NSPoint::new(full.origin.x, top - height),
-                    NSSize::new(full.size.width, height),
-                );
-                let reservation = Reservation {
-                    top: Some(below(height)),
-                    ..Reservation::default()
-                };
-                (frame, reservation)
+            let to_frame = |rect: NSRect| Frame {
+                x: rect.origin.x,
+                y: rect.origin.y,
+                width: rect.size.width,
+                height: rect.size.height,
             };
+            let Geometry { frame, reservation } = layout::geometry(
+                layout,
+                to_frame(full),
+                to_frame(visible),
+                notch_height,
+                desktop_top,
+            );
+            let frame = NSRect::new(
+                NSPoint::new(frame.x, frame.y),
+                NSSize::new(frame.width, frame.height),
+            );
             let full_screen = super::spaces::is_full_screen(&id);
             let display = Display {
                 id,
@@ -670,7 +654,7 @@ mod tests {
     }
 
     fn rect(x: f64, y: f64) -> NSRect {
-        NSRect::new(NSPoint::new(x, y), NSSize::new(1512.0, HEIGHT))
+        NSRect::new(NSPoint::new(x, y), NSSize::new(1512.0, layout::BAR_HEIGHT))
     }
 
     #[test]
