@@ -1,0 +1,58 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Split wings · Daily widgets</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px "Instrument Sans",-apple-system,system-ui,sans-serif;color:var(--foreground,#ddd)}main{max-width:1300px;margin:auto}button{font:inherit;cursor:pointer;color:inherit;background:transparent;border:0}button:focus-visible,input:focus-visible{outline:2px solid #c2b5ff;outline-offset:-2px}nav{display:flex;gap:4px;margin:4px 0 10px}nav button{padding:6px 10px;border-radius:6px}nav [aria-pressed=true]{background:var(--secondary,#333)}
+.screen{position:relative;isolation:isolate;overflow:hidden;border:4px solid #0b0a0d;border-radius:16px;container-type:inline-size;height:355px;color:#f6f4fa;background:#6c596f}.scene{position:absolute;width:100%;height:100%;z-index:-1}.bar{display:grid;grid-template-columns:1fr clamp(40px,8cqw,92px) 1fr;align-items:center;height:33px;background:#030304;padding:0 8px}.wing,.stats,.numbers{display:flex;align-items:center}.wing{justify-content:space-between;min-width:0}.stats{gap:3px}.stats button{white-space:nowrap;color:#d0cdd7;font:500 10px/24px ui-monospace,monospace;padding:0 4px}.stats button:hover,.tabs button:hover{color:white}.accent{color:#d0b8ff}.mint{color:#91d5c6}.stats .unit{color:#a6a0b1}.num{padding:0;width:clamp(19px,3.2cqw,37px);height:30px;color:#a8a4b0;font-weight:560;position:relative}.num[aria-pressed=true]{color:white}.num[aria-pressed=true]:after{content:'';position:absolute;bottom:1px;left:30%;width:40%;height:2px;background:#c2b1fa;border-radius:2px}.camera{height:100%;display:grid;justify-content:center}.camera:before{content:'';margin-top:5px;width:4px;height:4px;background:#131520;border-radius:50%}.external .bar{grid-template-columns:1fr 10px 1fr}.external .camera:before{display:none}
+.drawer{margin:0 auto;width:min(330px,96%);background:#030304;border-radius:0 0 17px 17px;padding:1px 17px 15px;position:relative;box-shadow:0 7px 16px #19112333}.drawer:before,.drawer:after{content:'';position:absolute;top:0;width:12px;height:12px}.drawer:before{right:100%;background:radial-gradient(circle at left bottom,transparent 11.5px,#030304 12px)}.drawer:after{left:100%;background:radial-gradient(circle at right bottom,transparent 11.5px,#030304 12px)}.tabs{display:flex;align-items:center;gap:4px;border-bottom:1px solid #2b2830;padding:4px 0 8px}.tabs button{font-size:12px;color:#aba6b6;padding:5px 8px;border-radius:5px}.tabs [aria-pressed=true]{background:#29242f;color:#e7d8ff}.tabs .close{margin-left:auto;font-size:17px}h2{font-size:14px;margin:14px 0 10px;font-weight:600}.row{display:flex;align-items:center;gap:8px;margin:8px 0;font-size:12px}.row label,.row .name{width:79px}.row strong,.value{margin-left:auto;font:12px ui-monospace,monospace}.track{flex:1;height:4px;background:#252329;border-radius:5px;overflow:hidden}.track i{display:block;height:100%;background:#bb9ee8;width:var(--n)}.foot{color:#b0aab8;font-size:11px;margin:11px 0 0}.graph{display:flex;align-items:end;height:33px;gap:2px}.graph i{flex:1;background:#87c5b6;border-radius:2px}.vol{accent-color:#b9a2eb;min-width:0;flex:1}.compact{display:none}.under{position:absolute;bottom:13px;left:15px;color:white;font:11px ui-monospace,monospace;text-shadow:0 1px 5px #241c31}.stamp{color:#d3cad8}.shortBatt{display:none}
+@container(max-width:635px){.secondary,.fullDate{display:none}.stats button{padding:0 2px}.shortBatt{display:inline}.longBatt{display:none}}
+@container(max-width:445px){.compact{display:block}.extra{display:none}.bar{padding:0 3px}.stats .compact{font:600 11px system-ui}.num{width:19px}}
+@media(prefers-reduced-motion:no-preference){.drawer.pop{animation:open .18s ease-out}.num[aria-pressed=true]:after{animation:open .16s ease-out}@keyframes open{from{opacity:.3;transform:translateY(-4px)}}}
+
+.toolbar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px}
+.separate .bar{--slot:clamp(17px,3cqw,37px);--camera:clamp(32px,7cqw,92px);display:grid;grid-template-columns:auto 1fr repeat(4,var(--slot)) var(--camera) repeat(4,var(--slot)) 1fr auto;background:transparent;padding:0;height:33px}
+.separate .wing{display:contents}
+.separate .stats,.separate .numbers,.separate .camera{background:#030304;height:33px}
+.separate .wing:first-child .stats{grid-column:1;border-radius:0 0 10px 0}
+.separate .wing:last-child .stats{grid-column:13;border-radius:0 0 0 10px}
+.separate .wing:first-child .numbers{grid-column:3/7;border-radius:0 0 0 10px}
+.separate .camera{grid-column:7}
+.separate .wing:last-child .numbers{grid-column:8/12;border-radius:0 0 10px 0}
+.separate .num{width:var(--slot);flex:none}
+.separate .bar{grid-template-columns:minmax(0,1fr) 6px repeat(4,var(--slot)) var(--camera) repeat(4,var(--slot)) 6px minmax(0,1fr)}
+.separate .stats{width:max-content;max-width:100%;padding-inline:3px}
+.separate .wing:last-child .stats{justify-self:end}
+.separate.external .bar{--camera:10px}
+@container(max-width:725px){.separate .secondary,.separate .fullDate{display:none}}
+@container(max-width:490px){.separate .extra{display:none}}
+</style>
+<main><div class="toolbar"><nav aria-label="Display"><button aria-pressed="true">MacBook</button><button aria-pressed="false">External display</button></nav><nav aria-label="Bar layout"><button aria-pressed="false">Continuous</button><button aria-pressed="true">Three wings</button></nav></div>
+<div class="screen separate"><canvas class="scene" aria-hidden="true"></canvas><div class="bar">
+<div class="wing"><div class="stats"><button data-pane="usage" aria-label="AI quota remaining"><b class="accent">AI</b> 24%</button><button class="extra" data-pane="system" aria-label="CPU and memory"><b class="mint">▂▅▃</b> 18% <span class="secondary">· RAM 61%</span></button></div><div class="numbers"></div></div><div class="camera"></div>
+<div class="wing"><div class="numbers"></div><div class="stats"><button class="extra" data-pane="device" aria-label="Battery and volume"><span class="longBatt">▰ 82% · <span class="level">45%</span> ♪</span><span class="shortBatt">▰ 82%</span></button><button data-pane="device" aria-label="Date and time"><span class="fullDate">Thu 3 Dec · </span>10:42</button></div></div></div>
+<section class="drawer" aria-label="Status details"><div class="tabs"><button data-pane="usage">AI usage</button><button data-pane="system">System</button><button data-pane="device">Device</button><button class="close" aria-label="Close details">×</button></div>
+<div id="usage"><h2>Quota remaining</h2><div class="meters"></div><p class="foot">Claude has the lowest balance · resets in 48 min</p></div>
+<div id="system" hidden><h2>System activity</h2><div class="row">CPU <strong>18%</strong></div><div class="graph" aria-label="CPU history, last minute"></div><div class="row">Memory <strong>19.5 / 32 GB · 61%</strong></div></div>
+<div id="device" hidden><h2>Power and sound</h2><div class="row">Battery <strong>82% · on battery</strong></div><div class="row"><label for="vol">Volume</label><input id="vol" class="vol" type="range" value="45"><output class="value" for="vol">45%</output></div><div class="row">Local time <strong>Thu 3 Dec · 10:42</strong></div></div></section>
+<span class="under">Split wings <span class="stamp">/ sample readings</span></span></div></main>
+<script>
+const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
+const screenEl=$('.screen'),drawer=$('.drawer'),selected=[3,5];let display=0,pane='usage',opener;
+function openPane(name){pane=name;drawer.hidden=false;for(const section of ['usage','system','device'])$('#'+section).hidden=section!==name;all('.tabs [data-pane]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.pane===name)));all('.stats button').forEach(b=>b.setAttribute('aria-expanded',String(b.dataset.pane===name)));drawer.classList.remove('pop');void drawer.offsetWidth;drawer.classList.add('pop')}
+function closePane(){drawer.hidden=true;all('.stats button').forEach(b=>b.setAttribute('aria-expanded','false'))}
+all('[data-pane]').forEach(b=>b.onclick=()=>{if(b.closest('.stats')){opener=b;if(!drawer.hidden&&pane===b.dataset.pane){closePane();return}}openPane(b.dataset.pane)});
+function dismiss(){closePane();(opener||$('.stats button')).focus()}
+$('.close').onclick=dismiss;document.onkeydown=e=>{if(e.key==='Escape'&&!drawer.hidden)dismiss()};
+const layouts=all('nav[aria-label="Bar layout"] button');
+layouts.forEach((button,index)=>button.onclick=()=>{
+ screenEl.classList.toggle('separate',index===1);
+ layouts.forEach((option,i)=>option.setAttribute('aria-pressed',String(i===index)));
+});
+function select(i){selected[display]=i;all('.num').forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)))}
+for(let i=0;i<7;i++){const b=document.createElement('button');b.className='num';b.textContent=i+1;b.setAttribute('aria-label','Workspace '+(i+1));b.onclick=()=>{select(i);closePane()};all('.numbers')[i<4?0:1].append(b)}
+all('nav[aria-label=Display] button').forEach((button,i)=>button.onclick=()=>{display=i;screenEl.classList.toggle('external',i===1);all('nav[aria-label=Display] button').forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));select(selected[i])});
+for(const [name,value] of [['Codex',42],['Claude',24],['Pi',91],['Antigravity',63]]){const r=document.createElement('div');r.className='row';r.innerHTML='<span class="name">'+name+'</span><span class="track"><i style="--n:'+value+'%"></i></span><strong>'+value+'%</strong>';$('.meters').append(r)}
+for(const height of [12,14,19,16,21,47,30,41,18,15,11,20,37,72,49,35,20,30,28,18,24,53,45,29,18]){const bar=document.createElement('i');bar.style.height=height+'%';$('.graph').append(bar)}
+$('#vol').oninput=e=>{const level=e.target.value+'%';$('.level').textContent=level;$('output').textContent=level};select(3);openPane('usage');
+function landscape(){const c=$('canvas'),w=c.clientWidth,h=c.clientHeight,d=Math.min(devicePixelRatio||1,2);c.width=w*d;c.height=h*d;const g=c.getContext('2d');g.scale(d,d);const sky=g.createLinearGradient(0,0,0,h);sky.addColorStop(0,'#282639');sky.addColorStop(.42,'#8c728c');sky.addColorStop(.75,'#edb294');sky.addColorStop(1,'#bd8695');g.fillStyle=sky;g.fillRect(0,0,w,h);
+for(let k=0;k<6;k++){const t=k/5;function ridge(x){const f=x/w;return h*(.59+.064*k+.082*Math.sin(f*5.4+k*1.3)+.06*Math.sin(f*10+k*.9)+.018*Math.sin(f*22+k*.74))}g.beginPath();g.moveTo(0,h);for(let x=0;x<=w+3;x+=3)g.lineTo(x,ridge(x));g.lineTo(w,h);g.closePath();g.fillStyle=['#a3879b','#8c718b','#795e7b','#604d69','#493e57','#332e43'][k];g.fill();g.save();g.clip();g.strokeStyle='rgba(239,205,216,'+(.20-t*.035)+')';g.lineWidth=.65;for(let j=0;j<75;j++){g.beginPath();for(let x=0;x<=w+4;x+=4){const y=ridge(x)+j*(2.2+k*.45)+Math.sin(x/w*7+j*.05)*j*.18;x?g.lineTo(x,y):g.moveTo(x,y)}g.stroke()}g.restore()}}
+new ResizeObserver(landscape).observe(screenEl);landscape();
+</script></html>

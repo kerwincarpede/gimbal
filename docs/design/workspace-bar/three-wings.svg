@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 248" role="img">
+<title>Three wings with Workspace 4 selected and the system panel open</title>
+<defs><linearGradient id="sky" x2=".8" y2="1"><stop stop-color="#84748e"/><stop offset="1" stop-color="#e6aa99"/></linearGradient></defs>
+<rect width="1000" height="248" fill="url(#sky)"/><path fill="#977a90" d="M0 180 Q160 96 350 190T690 155T1000 160V248H0Z"/><path fill="#715f79" d="M0 225 Q180 152 405 207T805 186T1000 182V248H0Z"/>
+<g font-family="system-ui, sans-serif">
+<path fill="#030304" d="M0 0h250v28q0 11 -11 11h-228q-11 0 -11 -11Z"/>
+<path fill="#030304" d="M342 0h316v28q0 11 -11 11h-294q-11 0 -11 -11Z"/>
+<path fill="#030304" d="M750 0h250v28q0 11 -11 11h-228q-11 0 -11 -11Z"/>
+<rect x="348" y="27" width="304" height="189" rx="14" fill="#030304"/>
+<text x="15" y="25" font-size="15" fill="#d2b6ff" font-weight="500">AI 24%</text>
+<text x="91" y="25" font-size="14" fill="#eeedf4" font-weight="500">CPU 18%   RAM 61%</text>
+<text x="762" y="25" font-size="14" fill="#eeedf4" font-weight="500">82%   ♪ 45%   ·   Thu 3 Dec   10:42</text>
+<circle cx="500" cy="12" r="3" fill="#171825"/>
+<text x="361" y="25" font-size="16" fill="#aca7b5" font-weight="500">1</text>
+<text x="389" y="25" font-size="16" fill="#aca7b5" font-weight="500">2</text>
+<text x="417" y="25" font-size="16" fill="#aca7b5" font-weight="500">3</text>
+<text x="445" y="25" font-size="16" fill="white" font-weight="500">4</text>
+<text x="545" y="25" font-size="16" fill="#aca7b5" font-weight="500">5</text>
+<text x="573" y="25" font-size="16" fill="#aca7b5" font-weight="500">6</text>
+<text x="601" y="25" font-size="16" fill="#aca7b5" font-weight="500">7</text>
+<rect x="444" y="31" width="12" height="2" fill="#c3aefa"/>
+<text x="367" y="65" font-size="13" fill="#b5a8ca" font-weight="500">AI usage</text>
+<text x="451" y="65" font-size="13" fill="#ebd7ff" font-weight="500">System</text>
+<text x="532" y="65" font-size="13" fill="#b5a8ca" font-weight="500">Device</text>
+<text x="624" y="65" font-size="16" fill="#eeedf4" font-weight="500">×</text>
+<path stroke="#38343e" d="M366 77H633"/>
+<text x="367" y="103" font-size="15" fill="#eeedf4" font-weight="500">CPU · last minute</text>
+<text x="595" y="103" font-size="15" fill="#b6e6d6" font-weight="500">18%</text>
+<rect x="368" y="139" width="8" height="8" rx="2" fill="#91c7b9"/>
+<rect x="379" y="135" width="8" height="12" rx="2" fill="#91c7b9"/>
+<rect x="390" y="129" width="8" height="18" rx="2" fill="#91c7b9"/>
+<rect x="401" y="133" width="8" height="14" rx="2" fill="#91c7b9"/>
+<rect x="412" y="126" width="8" height="21" rx="2" fill="#91c7b9"/>
+<rect x="423" y="116" width="8" height="31" rx="2" fill="#91c7b9"/>
+<rect x="434" y="125" width="8" height="22" rx="2" fill="#91c7b9"/>
+<rect x="445" y="130" width="8" height="17" rx="2" fill="#91c7b9"/>
+<rect x="456" y="133" width="8" height="14" rx="2" fill="#91c7b9"/>
+<rect x="467" y="138" width="8" height="9" rx="2" fill="#91c7b9"/>
+<rect x="478" y="129" width="8" height="18" rx="2" fill="#91c7b9"/>
+<rect x="489" y="127" width="8" height="20" rx="2" fill="#91c7b9"/>
+<rect x="500" y="135" width="8" height="12" rx="2" fill="#91c7b9"/>
+<rect x="511" y="129" width="8" height="18" rx="2" fill="#91c7b9"/>
+<rect x="522" y="121" width="8" height="26" rx="2" fill="#91c7b9"/>
+<rect x="533" y="119" width="8" height="28" rx="2" fill="#91c7b9"/>
+<rect x="544" y="132" width="8" height="15" rx="2" fill="#91c7b9"/>
+<rect x="555" y="138" width="8" height="9" rx="2" fill="#91c7b9"/>
+<rect x="566" y="132" width="8" height="15" rx="2" fill="#91c7b9"/>
+<rect x="577" y="128" width="8" height="19" rx="2" fill="#91c7b9"/>
+<rect x="588" y="134" width="8" height="13" rx="2" fill="#91c7b9"/>
+<rect x="599" y="130" width="8" height="17" rx="2" fill="#91c7b9"/>
+<rect x="610" y="135" width="8" height="12" rx="2" fill="#91c7b9"/>
+<text x="367" y="186" font-size="15" fill="#eeedf4" font-weight="500">Memory</text>
+<text x="490" y="186" font-size="15" fill="#eeedf4" font-weight="500">19.5 / 32 GB · 61%</text>
+</g></svg>

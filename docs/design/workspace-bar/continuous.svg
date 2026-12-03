@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 248" role="img">
+<title>Continuous bar with Workspace 4 selected and the AI usage panel open</title>
+<defs><linearGradient id="sky" x2=".8" y2="1"><stop stop-color="#84748e"/><stop offset="1" stop-color="#e6aa99"/></linearGradient></defs>
+<rect width="1000" height="248" fill="url(#sky)"/><path fill="#977a90" d="M0 180 Q160 96 350 190T690 155T1000 160V248H0Z"/><path fill="#715f79" d="M0 225 Q180 152 405 207T805 186T1000 182V248H0Z"/>
+<g font-family="system-ui, sans-serif">
+<rect width="1000" height="39" fill="#030304"/>
+<rect x="348" y="27" width="304" height="189" rx="14" fill="#030304"/>
+<text x="15" y="25" font-size="15" fill="#d2b6ff" font-weight="500">AI 24%</text>
+<text x="91" y="25" font-size="14" fill="#eeedf4" font-weight="500">CPU 18%   RAM 61%</text>
+<text x="762" y="25" font-size="14" fill="#eeedf4" font-weight="500">82%   ♪ 45%   ·   Thu 3 Dec   10:42</text>
+<circle cx="500" cy="12" r="3" fill="#171825"/>
+<text x="361" y="25" font-size="16" fill="#aca7b5" font-weight="500">1</text>
+<text x="389" y="25" font-size="16" fill="#aca7b5" font-weight="500">2</text>
+<text x="417" y="25" font-size="16" fill="#aca7b5" font-weight="500">3</text>
+<text x="445" y="25" font-size="16" fill="white" font-weight="500">4</text>
+<text x="545" y="25" font-size="16" fill="#aca7b5" font-weight="500">5</text>
+<text x="573" y="25" font-size="16" fill="#aca7b5" font-weight="500">6</text>
+<text x="601" y="25" font-size="16" fill="#aca7b5" font-weight="500">7</text>
+<rect x="444" y="31" width="12" height="2" fill="#c3aefa"/>
+<text x="367" y="65" font-size="13" fill="#ebd7ff" font-weight="500">AI usage</text>
+<text x="451" y="65" font-size="13" fill="#b5a8ca" font-weight="500">System</text>
+<text x="532" y="65" font-size="13" fill="#b5a8ca" font-weight="500">Device</text>
+<text x="624" y="65" font-size="16" fill="#eeedf4" font-weight="500">×</text>
+<path stroke="#38343e" d="M366 77H633"/>
+<text x="367" y="104" font-size="14" fill="#eeedf4" font-weight="500">Codex</text>
+<rect x="459" y="96" width="126" height="4" rx="2" fill="#333139"/><rect x="459" y="96" width="52.92" height="4" rx="2" fill="#b99fe0"/>
+<text x="597" y="104" font-size="14" fill="#eeedf4" font-weight="500">42%</text>
+<text x="367" y="132" font-size="14" fill="#eeedf4" font-weight="500">Claude</text>
+<rect x="459" y="124" width="126" height="4" rx="2" fill="#333139"/><rect x="459" y="124" width="30.240000000000002" height="4" rx="2" fill="#b99fe0"/>
+<text x="597" y="132" font-size="14" fill="#eeedf4" font-weight="500">24%</text>
+<text x="367" y="160" font-size="14" fill="#eeedf4" font-weight="500">Pi</text>
+<rect x="459" y="152" width="126" height="4" rx="2" fill="#333139"/><rect x="459" y="152" width="114.66" height="4" rx="2" fill="#b99fe0"/>
+<text x="597" y="160" font-size="14" fill="#eeedf4" font-weight="500">91%</text>
+<text x="367" y="188" font-size="14" fill="#eeedf4" font-weight="500">Antigravity</text>
+<rect x="459" y="180" width="126" height="4" rx="2" fill="#333139"/><rect x="459" y="180" width="79.38" height="4" rx="2" fill="#b99fe0"/>
+<text x="597" y="188" font-size="14" fill="#eeedf4" font-weight="500">63%</text>
+</g></svg>
