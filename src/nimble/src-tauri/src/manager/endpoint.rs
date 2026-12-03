@@ -1,6 +1,9 @@
 //! Version 1 uses newline-delimited JSON over a socket inside a private directory.
 
-use super::Manager;
+use super::{
+    Manager,
+    command_log::{Code, Source, Verb},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -161,12 +164,22 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
         let result = manager
             .events
             .get()
-            .ok_or("Manager is starting.".to_string())
+            .ok_or("Manager is starting.")
             .and_then(|tx| {
                 tx.send(super::Event::Command(action, response))
-                    .map_err(|_| "Manager stopped.".to_string())?;
-                rx.recv().map_err(|_| "Manager stopped.".to_string())?
+                    .map_err(|_| "Manager stopped.")?;
+                rx.recv().map_err(|_| "Manager stopped.")
             });
+        let result = match result {
+            Ok(result) => {
+                manager.log_outcome(Source::Cli, action.into(), &result);
+                result
+            }
+            Err(error) => {
+                manager.log_command(Source::Cli, action.into(), Code::Unavailable);
+                Err(error.to_string())
+            }
+        };
         let mut reply = manager.state.lock().unwrap().snapshot();
         if let Err(e) = result {
             reply["error"] = json!(e);
@@ -175,10 +188,13 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
     }
     if let Some(result) = action {
         let mut reply = state.snapshot();
+        drop(state);
+        if let Some(verb) = Verb::from_cli(&req.command) {
+            manager.log_outcome(Source::Cli, verb, &result);
+        }
         if let Err(error) = result {
             reply["error"] = json!(error);
         }
-        drop(state);
         return write_json(&mut stream, &reply);
     }
     match req.command.as_str() {
@@ -197,6 +213,9 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
                     Ok(())
                 }
             };
+            if let Some(verb) = Verb::from_cli(&req.command) {
+                manager.log_outcome(Source::Cli, verb, &result);
+            }
             let mut reply = manager.state.lock().unwrap().snapshot();
             if let Err(error) = result {
                 reply["error"] = json!(error);
@@ -391,6 +410,88 @@ mod tests {
                 .get("error")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn diagnostics_log_direct_and_queued_outcomes_once_without_arguments_or_errors() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut manager = manager();
+        Arc::get_mut(&mut manager).unwrap().command_log = Some(
+            super::super::command_log::Log::new(folder.path().into(), "0.4.0".into()),
+        );
+
+        let mut refused =
+            target_request(manager.clone(), 1, "desk-switch", Some("private workspace"));
+        assert_eq!(response(&mut refused)["error"], "disabled");
+        let mut offline = request(manager.clone(), 1, "move left");
+        assert_eq!(response(&mut offline)["error"], "Manager is starting.");
+        let (tx, rx) = std::sync::mpsc::channel();
+        manager.events.set(tx).unwrap();
+        let mut action = request(manager.clone(), 1, "move right");
+        let super::super::Event::Command(window_action, reply) =
+            rx.recv_timeout(Duration::from_secs(2)).unwrap()
+        else {
+            panic!("expected a window command");
+        };
+        manager.complete_window_command(
+            window_action,
+            Err("private app and title".into()),
+            Some(reply),
+        );
+        assert_eq!(response(&mut action)["error"], "private app and title");
+
+        assert_eq!(
+            response(&mut request(manager.clone(), 1, "enable"))["ownership"],
+            "manager"
+        );
+        response(&mut request(manager.clone(), 1, "status"));
+
+        let contents = fs::read_to_string(folder.path().join("commands.jsonl")).unwrap();
+        let entries: Vec<_> = contents
+            .lines()
+            .map(|line| {
+                let data: Value = serde_json::from_str(line).unwrap();
+                json!([data["source"], data["verb"], data["result"]])
+            })
+            .collect();
+        assert_eq!(
+            entries,
+            [
+                json!(["cli", "workspace-switch", "refused"]),
+                json!(["cli", "move", "unavailable"]),
+                json!(["cli", "move", "refused"]),
+                json!(["cli", "enable", "ok"]),
+            ]
+        );
+        for private in [
+            "private",
+            "disabled",
+            "right",
+            "left",
+            "Manager is starting",
+        ] {
+            assert!(!contents.contains(private), "{contents}");
+        }
+    }
+
+    #[test]
+    fn failed_diagnostic_writes_leave_cli_results_unchanged() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("not-a-folder");
+        fs::write(&path, "keep this file").unwrap();
+        let mut manager = manager();
+        Arc::get_mut(&mut manager).unwrap().command_log = Some(
+            super::super::command_log::Log::new(path.clone(), "0.4.0".into()),
+        );
+        assert_eq!(
+            response(&mut request(manager.clone(), 1, "workspace-next"))["error"],
+            "disabled"
+        );
+        assert_eq!(
+            response(&mut request(manager, 1, "enable"))["ownership"],
+            "manager"
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), "keep this file");
     }
 
     #[test]

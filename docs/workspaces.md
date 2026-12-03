@@ -93,6 +93,10 @@ A bench can span several of Nimble's named Workspaces, across monitors. Choose e
 
 **Workspaces** shows the reason when a key action fails. A registration warning tells you which keys Nimble could not set up. When you run the command in a terminal, its refusal appears on stderr and it exits with status 1.
 
+### Recent command results
+
+Choose **Settings → About → Open logs folder** to see the window manager's recent CLI and keyboard results and key registration changes. Nimble keeps the current local JSON Lines file and two backups (up to 1 MiB each) across restarts, with time, version, platform, source, verb and result code. The files omit arguments, names, identifiers, output and raw errors. See [Command diagnostics](window-manager-cli.md#command-diagnostics) for the folder on each platform. Review a file and attach it yourself if you want to share it.
+
 ### Capturing workspace and order
 
 Both **From what's open now** and **Update from what's open** offer **Capture workspace and order**, off by default. Tick it to save the chosen windows' live workspace assignments and their order in each workspace's tiling tree, alongside their display and fallback geometry. Only selected rows participate; unselected saved placements stay untouched. Capture does not change the landing workspace.

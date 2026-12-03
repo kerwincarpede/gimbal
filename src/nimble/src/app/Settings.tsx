@@ -623,6 +623,15 @@ function About({ version, updates, onUpdates }: { version: string | null; update
           </div>
           <span className="pill">{systemName(platform, wayland)}</span>
         </div>
+        <div className="set-row">
+          <div>
+            <b>Command logs</b>
+            <p>Recent window manager command results are kept on this computer.</p>
+          </div>
+          <button type="button" className="btn sm" onClick={() => runtime({ kind: "revealLogsFolder" }).catch((error: unknown) => toast(`Could not open logs: ${String(error)}`, "warn"))}>
+            Open logs folder
+          </button>
+        </div>
       </section>
       <section className="set-group" aria-label="Links">
         {LINKS.map((link) => (

@@ -125,6 +125,10 @@ pub(super) struct Shortcuts {
     repeat: Option<(u32, Action, Instant)>,
 }
 impl Shortcuts {
+    pub(super) fn has_registered(&self) -> bool {
+        !self.registered.is_empty()
+    }
+
     pub fn service(&mut self) {
         self.service = true;
         self.repeat = None;

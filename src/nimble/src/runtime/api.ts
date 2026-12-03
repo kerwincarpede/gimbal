@@ -34,6 +34,7 @@ export type RuntimeRequest =
   | { kind: "background" }
   | { kind: "pickFolder" }
   | { kind: "revealFolder" }
+  | { kind: "revealLogsFolder" }
   | { kind: "firstRun" }
   | { kind: "permissions" }
   | { kind: "openPermission"; which: PermissionName };
@@ -67,6 +68,7 @@ export interface RuntimeResults {
   background: BackgroundStatus;
   pickFolder: string | null;
   revealFolder: null;
+  revealLogsFolder: null;
   firstRun: boolean;
   permissions: Permissions;
   openPermission: null;

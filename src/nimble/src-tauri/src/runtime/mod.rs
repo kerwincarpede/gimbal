@@ -180,6 +180,11 @@ impl RuntimeState {
         &self.workspace_data
     }
 
+    /// The fixed app-local folder for diagnostic files.
+    pub(crate) fn logs_folder(&self) -> PathBuf {
+        self.workspace_data.join("logs")
+    }
+
     /// The `desks` namespace as Nimble uses it, including the Workspaces an
     /// earlier release implied until they are saved.
     pub(crate) fn desks(&self, store: &ConfigStore, desks: Option<Value>) -> Option<Value> {
@@ -246,29 +251,50 @@ pub enum RuntimeRequest {
     /// Asks for a folder and moves the configuration there.
     ChooseFolder,
     /// Asks for a zip and replaces every configuration file with its files.
-    Import { based_on: String },
+    Import {
+        based_on: String,
+    },
     /// Asks for a folder and replaces every configuration file with its files.
-    ImportFolder { based_on: String },
+    ImportFolder {
+        based_on: String,
+    },
     /// Asks where to save, and writes every configuration file into a zip.
     Export,
     /// The configuration files, whether each exists yet.
     Files,
     /// Opens one configuration file (such as `leaders`) in the text editor.
-    OpenFile { file: String },
+    OpenFile {
+        file: String,
+    },
     /// This computer's name.
     Computer,
     /// Renames this computer, keeping its overrides.
-    RenameComputer { name: String },
+    RenameComputer {
+        name: String,
+    },
     /// A setting as this computer sees it, or null for its default.
-    Setting { key: String },
+    Setting {
+        key: String,
+    },
     /// Saves a setting where this computer reads it from.
-    SetSetting { key: String, value: Value },
+    SetSetting {
+        key: String,
+        value: Value,
+    },
     /// Saves a setting as this computer's own override.
-    SetOverride { key: String, value: Value },
+    SetOverride {
+        key: String,
+        value: Value,
+    },
     /// One configuration file's text and its revision, for editing as code.
-    ReadFile { file: String },
+    ReadFile {
+        file: String,
+    },
     /// The problems in `text` as the configuration file `file`.
-    CheckFile { file: String, text: String },
+    CheckFile {
+        file: String,
+        text: String,
+    },
     /// Saves `text` as the configuration file `file` if it has no problems
     /// and the file is still at `based_on`.
     SaveFile {
@@ -277,15 +303,21 @@ pub enum RuntimeRequest {
         based_on: String,
     },
     /// Renames a v1 Bench file on its existing revision.
-    RenameBenchFile { based_on: String },
+    RenameBenchFile {
+        based_on: String,
+    },
     /// Whether Nimble starts at login.
     StartAtLogin,
     /// Turns starting at login on or off.
-    SetStartAtLogin { enabled: bool },
+    SetStartAtLogin {
+        enabled: bool,
+    },
     /// Whether this Mac resumes window management at login.
     ResumeWindowManagementAtLogin,
     /// Saves this Mac’s choice without changing either login or ownership now.
-    SetResumeWindowManagementAtLogin { enabled: bool },
+    SetResumeWindowManagementAtLogin {
+        enabled: bool,
+    },
     /// Quits Nimble, rather than closing to the background.
     Quit,
     /// Whether the tray or menu-bar icon could be shown.
@@ -294,12 +326,15 @@ pub enum RuntimeRequest {
     PickFolder,
     /// Opens the configuration folder in the system file manager.
     RevealFolder,
+    RevealLogsFolder,
     /// Whether nothing was ever saved in the configuration folder.
     FirstRun,
     /// Whether macOS has granted the permissions Nimble uses.
     Permissions,
     /// Asks the system for a permission and opens the pane that grants it.
-    OpenPermission { which: Permission },
+    OpenPermission {
+        which: Permission,
+    },
 }
 
 fn to_value<T: serde::Serialize>(value: T) -> Result<Value, String> {
@@ -541,6 +576,11 @@ pub async fn handle<R: Runtime>(
             blocking(move || reveal(&folder, Platform::current(), &SystemLauncher)).await??;
             Ok(Value::Null)
         }
+        RuntimeRequest::RevealLogsFolder => {
+            let folder = state.logs_folder();
+            blocking(move || reveal(&folder, Platform::current(), &SystemLauncher)).await??;
+            Ok(Value::Null)
+        }
         RuntimeRequest::FirstRun => {
             let store = state.store();
             Ok(Value::Bool(blocking(move || store.is_new()).await?))
@@ -644,8 +684,7 @@ fn open_file(
 /// Opens `folder` in the file manager, creating it first so a folder
 /// nothing was saved in yet can still be shown.
 fn reveal(folder: &Path, platform: Platform, launcher: &dyn Launcher) -> Result<(), String> {
-    std::fs::create_dir_all(folder)
-        .map_err(|e| format!("The configuration folder could not be created. {e}"))?;
+    std::fs::create_dir_all(folder).map_err(|e| format!("The folder could not be created. {e}"))?;
     let target = Target::Folder {
         path: folder.to_string_lossy().into_owned(),
     };
@@ -682,7 +721,13 @@ mod tests {
 
     #[test]
     fn new_requests_parse() {
-        for kind in ["pickFolder", "revealFolder", "firstRun", "permissions"] {
+        for kind in [
+            "pickFolder",
+            "revealFolder",
+            "revealLogsFolder",
+            "firstRun",
+            "permissions",
+        ] {
             assert!(serde_json::from_value::<RuntimeRequest>(json!({ "kind": kind })).is_ok());
         }
         let request: RuntimeRequest =
