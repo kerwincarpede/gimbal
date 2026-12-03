@@ -39,6 +39,11 @@ describe("Workspace bar", () => {
     expect(code).toHaveAttribute("data-occupied", "true");
     expect(screen.getByRole("button", { name: "Workspace 2" })).toHaveAttribute("data-showing-elsewhere", "true");
     expect(screen.getByRole("button", { name: "Workspace 3" })).toHaveAccessibleDescription("0 windows");
+    expect(screen.getByRole("button", { name: "Workspace 3" })).not.toHaveAttribute("data-occupied");
+    expect(code).not.toHaveAttribute("data-showing-elsewhere");
+    expect(screen.getByRole("button", { name: "Workspace 2" })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("button", { name: "Workspace 4" })).not.toHaveAttribute("data-showing-elsewhere");
+    expect(screen.getAllByRole("button", { current: true })).toEqual([code]);
   });
 
   it("keeps the current Workspace visible when the last slot becomes overflow", async () => {

@@ -420,16 +420,17 @@ pub(super) fn on_close(app: &AppHandle, label: &str) {
 
 fn update_reservations(app: &AppHandle) {
     let state = app.state::<State>();
-    let reservations: BTreeMap<_, _> = state
-        .registry
-        .lock()
-        .unwrap()
-        .panels
-        .values()
-        .filter(|panel| panel.shown)
-        .map(|panel| (panel.display.id.clone(), panel.bottom))
-        .collect();
-    let visible = !reservations.is_empty();
+    let (reservations, visible) = {
+        let registry = state.registry.lock().unwrap();
+        // A hidden bar keeps its space so windows stay put through full
+        // screen and sleep; only closing or disabling it releases the row.
+        let reservations: BTreeMap<_, _> = registry
+            .panels
+            .values()
+            .map(|panel| (panel.display.id.clone(), panel.bottom))
+            .collect();
+        (reservations, registry.panels.values().any(|panel| panel.shown))
+    };
     {
         let mut current = RESERVATIONS.write().unwrap();
         if *current != reservations {
