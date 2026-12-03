@@ -186,6 +186,8 @@ desktopId = "org.example.GrabIt"
 
 **Workspaces › Setup › App rules** edits `[[float]]` and `[[exclude]]` for you. **Add rule** offers the app you used last before switching to Nimble (on macOS), a search of installed apps that shows each app's rule, and a field for a bundle ID or app name (an `.exe` or AUMID on Windows, a desktop entry ID or window class on Linux) when an app isn't found. It offers **Float on its Workspace** and **Exclude from management**. Choosing an app that already has a rule opens that rule to change instead of adding a second one. Each rule's button changes it in place; **Use Workspace layout** removes the rule. A row can cover more IDs, added or removed under the rule.
 
+On macOS, a rule with no label or a label equal to its own bundle ID shows the installed app's name when Nimble can find it, including apps outside the picker. If the bundle ID can't be resolved, the row keeps its original label, app name or ID. Custom labels and shared groups keep their names. Showing an installed name leaves the saved rule as written.
+
 App rules saves to `tiling.toml` only if nothing else changed it since the list was read, and keeps the rest of the file, comments included, as written. When `tiling.toml` can't be read, the list shows the rules from its last good copy and can't be changed until the file is fixed. Rules for other platforms' apps are kept and shown when you use Nimble there. Rules that match nothing are listed with the reason. An excluded app with parked windows shows **Releasing** until every window is back in view, or **Not released yet** with the reason, **Try again** and **Bring all windows back**. The overlay card chooses the overlay app, or turns it off.
 
 ### App placement exclusions and recovery

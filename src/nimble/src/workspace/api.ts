@@ -236,6 +236,7 @@ export type WorkspaceRequest =
   | { kind: "save"; config: WorkspaceConfig; folder: string; basedOn: string }
   | { kind: "apps" }
   | { kind: "checkApps"; apps: AppId[] }
+  | { kind: "bundleNames"; bundleIds: string[] }
   | { kind: "openWindows" }
   | { kind: "activity"; profileId: string };
 
@@ -257,6 +258,7 @@ export interface WorkspaceResults {
   save: WorkspaceSnapshot;
   apps: InstalledApp[];
   checkApps: boolean[];
+  bundleNames: (string | null)[];
   openWindows: OpenWindows;
   activity: ActivityEntry[];
 }

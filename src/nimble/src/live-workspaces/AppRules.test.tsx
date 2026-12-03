@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { HostContext } from "../app/platform";
 import type { Platform } from "../runtime/types";
 import { CONFIG_CHANGED_EVENT } from "../runtime/api";
-import { mockCommands } from "../test/mockCommands";
+import { mockCommands, type CommandCall } from "../test/mockCommands";
 import type { AppRule, AppRulesSnapshot, InstalledApp, PendingExclusionRelease, RuleChange } from "../workspace/api";
 import { forgetInstalledApps } from "../workspace/apps";
 import { sameRule } from "./ruleModel";
@@ -16,7 +16,13 @@ const APPS: InstalledApp[] = [
   { name: "Grab-it", app: { kind: "bundleId", id: "com.grabit.app" } },
   { name: "GarageBand", app: { kind: "bundleId", id: "com.apple.garageband10" } },
   { name: "OpenWhispr", app: { kind: "bundleId", id: "com.openwhispr.app" } },
+  { name: "Calculator", app: { kind: "bundleId", id: "com.apple.calculator" } },
 ];
+
+const FINDER = "com.apple.finder";
+const UNKNOWN = "com.example.unknown";
+const bundleRequests = (calls: CommandCall[]) => calls.filter((call) => call.cmd === "workspace_request"
+  && (call.payload as { request: { kind: string } }).request.kind === "bundleNames");
 
 const builtin = { id: "built-in-uuid", name: "Built-in", primary: true, builtIn: true, workArea: { x: 0, y: 0, width: 100, height: 80 } };
 
@@ -69,6 +75,7 @@ function backend({ float = [], exclude = [], pending = [], problem = null, probl
     workspace_request: ({ request }) => {
       switch (request.kind) {
         case "apps": return APPS;
+        case "bundleNames": return request.bundleIds.map((id) => id === FINDER ? "Finder" : null);
         case "appRules": return rules;
         case "lastApp": return last;
         case "saveAppRule":
@@ -125,6 +132,59 @@ describe("App rules", () => {
     expect(screen.getByText("Skips automatic placement. On macOS, you can still send its windows to another Workspace.")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "All 3" })).toBeChecked();
     expect(screen.getByRole("button", { name: /App rules.*3 rules/ })).toBeInTheDocument();
+  });
+
+  it("names missing bundles in one batch and leaves their stored rules alone", async () => {
+    const fake = backend({
+      float: [{ bundleId: FINDER }, { bundleId: "com.apple.calculator", label: "com.apple.calculator" }, { bundleId: UNKNOWN }],
+      exclude: [{ bundleId: FINDER, label: FINDER }],
+    });
+    await openRules();
+    expect(await screen.findByRole("button", { name: "Finder: Float on its Workspace. Change rule" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Finder: Exclude from management. Change rule" })).toBeVisible();
+    expect(within(list()).getAllByText("Fi")).toHaveLength(2);
+    expect(ruleButton("Calculator")).toBeVisible();
+    expect(within(list()).getByText(UNKNOWN, { selector: "strong" })).toBeVisible();
+    expect(bundleRequests(fake.calls)).toEqual([
+      { cmd: "workspace_request", payload: { request: { kind: "bundleNames", bundleIds: [FINDER, UNKNOWN] } } },
+    ]);
+    expect(fake.changes).toEqual([]);
+  });
+
+  it("keeps custom names and shared groups even when a label matches one member's bundle ID", async () => {
+    const fake = backend({
+      float: [{ bundleId: FINDER, label: FINDER }, { bundleId: "com.example.helper", label: FINDER }],
+      exclude: [{ bundleId: FINDER, label: "File browser" }],
+    });
+    await openRules();
+    expect(await screen.findByText(FINDER + " · com.example.helper")).toBeVisible();
+    expect(ruleButton("File browser")).toBeVisible();
+    expect(within(list()).getByText(FINDER, { selector: "strong" })).toBeVisible();
+    expect(bundleRequests(fake.calls)).toEqual([]);
+  });
+
+  it("resolves Finder on manual entry and leaves picker searches on the catalog", async () => {
+    const fake = backend({ last: null });
+    await openRules();
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+    const search = screen.getByRole("searchbox", { name: "Search installed apps" });
+    fireEvent.change(search, { target: { value: "finder" } });
+    expect(await screen.findByText(/No installed app matches “finder”/)).toBeVisible();
+    fireEvent.change(search, { target: { value: "calc" } });
+    expect(await screen.findByRole("button", { name: /Calculator/ })).toBeVisible();
+    expect(bundleRequests(fake.calls)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Can’t find it? Enter its bundle ID or name" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "ID or name" }), { target: { value: FINDER } });
+    fireEvent.click(screen.getByRole("button", { name: "Choose" }));
+    const rule = await screen.findByRole("dialog", { name: "Rule for Finder" });
+    fireEvent.click(within(rule).getByRole("radio", { name: /Float on its Workspace/ }));
+    fireEvent.click(within(rule).getByRole("button", { name: "Add rule" }));
+    expect(await screen.findByRole("button", { name: "Finder: Float on its Workspace. Change rule" })).toBeVisible();
+    expect(within(list()).getByText("Fi")).toBeVisible();
+    expect(fake.changes).toEqual([{ label: "Finder", apps: [{ bundleId: FINDER }], rule: "floatOnWorkspace" }]);
+    expect(bundleRequests(fake.calls)).toEqual([
+      { cmd: "workspace_request", payload: { request: { kind: "bundleNames", bundleIds: [FINDER] } } },
+    ]);
   });
 
   it("filters by text and rule, and says when nothing matches", async () => {

@@ -4,12 +4,15 @@ import { Icon } from "../app/icons";
 import { AppPicker, AppTile } from "../runtime/TargetFields";
 import type { Platform } from "../runtime/types";
 import { workspace, type AppRule, type InstalledApp, type RuleChange } from "../workspace/api";
+import { installedApps } from "../workspace/apps";
 import { appIdText } from "../workspace/profile";
 import ManualId from "./ManualId";
 import {
   CONSEQUENCES,
   PLACEMENT,
   RULE_NAMES,
+  bundleIdForName,
+  catalogBundleName,
   ruleForApp,
   ruleIdText,
   rowForApp,
@@ -33,12 +36,14 @@ const MANUAL_LABEL: Record<Platform, string> = {
 interface Picked {
   label: string;
   ids: AppRule[];
+  bundleId?: string;
 }
 
 /** Picks an app, then Float or Exclude, and adds the rule. An app that already has a rule opens that rule instead. */
-export default function AddRuleDialog({ platform, rows, saving, error, managing, isolated, shortName, onSave, onClose, onExisting }: {
+export default function AddRuleDialog({ platform, rows, lookupBundleNames, saving, error, managing, isolated, shortName, onSave, onClose, onExisting }: {
   platform: Platform;
   rows: RuleRow[];
+  lookupBundleNames: (ids: string[]) => Promise<Map<string, string>>;
   saving: boolean;
   error: string | null;
   /** Whether Nimble is managing windows now. */
@@ -63,6 +68,22 @@ export default function AddRuleDialog({ platform, rows, saving, error, managing,
     };
   }, []);
 
+  const bundleId = picked?.bundleId;
+  useEffect(() => {
+    if (!bundleId) return;
+    let current = true;
+    void installedApps()
+      .then(async (apps) => catalogBundleName(bundleId, apps) ?? (await lookupBundleNames([bundleId])).get(bundleId))
+      .then((name) => {
+        if (current) setPicked((previous) => previous?.bundleId === bundleId
+          ? { label: name ?? previous.label, ids: previous.ids }
+          : previous);
+      });
+    return () => {
+      current = false;
+    };
+  }, [bundleId, lookupBundleNames]);
+
   const pickApp = (app: InstalledApp) => {
     const existing = rowForApp(rows, platform, app);
     if (existing) onExisting(existing);
@@ -71,7 +92,11 @@ export default function AddRuleDialog({ platform, rows, saving, error, managing,
   const pickRule = (rule: AppRule) => {
     const existing = rowForRule(rows, rule);
     if (existing) onExisting(existing);
-    else setPicked({ label: ruleIdText(rule).replace(/^(name|class): /, ""), ids: [rule] });
+    else setPicked({
+      label: ruleIdText(rule).replace(/^(name|class): /, ""),
+      ids: [rule],
+      bundleId: bundleIdForName(rule, platform),
+    });
   };
   const lastRow = last ? rowForApp(rows, platform, last) : undefined;
 
@@ -110,7 +135,7 @@ export default function AddRuleDialog({ platform, rows, saving, error, managing,
         <span className="ws-muted ar-applies">Applies within a second.{managing ? "" : " No window moves until management is on."}</span>
         <button type="button" className="btn" disabled={saving} onClick={() => setPicked(null)}>Back</button>
         <button type="button" className="btn" disabled={saving} onClick={onClose}>Cancel</button>
-        <button type="button" className="btn primary" disabled={saving || !choice} onClick={add}>{saving ? "Saving…" : "Add rule"}</button>
+        <button type="button" className="btn primary" disabled={saving || !choice || !!bundleId} onClick={add}>{saving ? "Saving…" : "Add rule"}</button>
       </>}>
       <div className="dlg-body ar-add">
         <p className="ws-muted mono">{picked.ids.map(ruleIdText).join(" · ")}</p>
