@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// A unique AX identifier and window server number within one surviving app.
+/// A window server number and corroborating AX identifier within one surviving app.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Identity {
     pub pid: i32,
@@ -15,6 +15,40 @@ pub struct Identity {
     pub bundle_id: String,
     pub identifier: String,
     pub number: u32,
+}
+
+/// Only a refusal specific to one window may be skipped before a selection moves anything.
+#[derive(Debug)]
+pub enum IdentityError {
+    Window {
+        number: Option<u32>,
+        reason: &'static str,
+    },
+    Read(String),
+}
+
+impl From<String> for IdentityError {
+    fn from(reason: String) -> Self {
+        Self::Read(reason)
+    }
+}
+
+impl From<IdentityError> for String {
+    fn from(error: IdentityError) -> Self {
+        match error {
+            IdentityError::Window { reason, .. } => reason.into(),
+            IdentityError::Read(reason) => reason,
+        }
+    }
+}
+
+impl Identity {
+    pub(crate) fn refusal(&self, reason: &'static str) -> IdentityError {
+        IdentityError::Window {
+            number: Some(self.number),
+            reason,
+        }
+    }
 }
 
 /// A complete native display sample in the same desktop points as AX.
@@ -66,6 +100,8 @@ pub(crate) struct Isolation {
     topology: Option<Topology>,
     pending: bool,
     declined: Option<String>,
+    // Diagnostics only: never journal a window we did not move or gate the next switch on it.
+    skipped: BTreeMap<WindowId, String>,
     used: bool,
 }
 
@@ -319,7 +355,22 @@ fn move_verified(
     }
 }
 
+fn preflight_window(
+    desktop: &mut dyn Desktop,
+    id: WindowId,
+) -> Result<(Identity, Rect), IdentityError> {
+    let identity = desktop.isolation_identity(id)?;
+    let (resolved, frame) = desktop
+        .resolve_isolation(&identity)?
+        .ok_or_else(|| identity.refusal("The window closed."))?;
+    if resolved != id {
+        return Err(identity.refusal("The window identity changed during preflight."));
+    }
+    Ok((identity, frame))
+}
+
 pub(crate) struct Switch<'a> {
+    pub selection_only: bool,
     pub topology: Topology,
     pub screens: &'a [Screen],
     pub view: &'a DeskView,
@@ -423,6 +474,20 @@ impl Isolation {
             .map(|entry| (entry.activation, entry.parked))
     }
 
+    pub(crate) fn skipped_reason(&mut self, view: &DeskView) -> Option<String> {
+        self.skipped.retain(|id, _| {
+            !self.parked.contains_key(id)
+                && view.members.get(id).is_some_and(|desk| {
+                    view.displays
+                        .get(desk)
+                        .and_then(|display| view.selected.get(display))
+                        .is_some_and(|selected| selected != desk)
+                })
+        });
+        (!self.skipped.is_empty())
+            .then(|| self.skipped.values().cloned().collect::<Vec<_>>().join(" "))
+    }
+
     pub(crate) fn visible_inactive_windows(
         &self,
         topology: &Topology,
@@ -498,6 +563,7 @@ impl Isolation {
         mut store: impl FnMut(&Path, &Journal) -> Result<(), String>,
     ) -> Result<(), String> {
         let Switch {
+            selection_only,
             topology,
             screens,
             view,
@@ -540,6 +606,7 @@ impl Isolation {
         }
         let stale = desktop.stale();
         let mut new_entries = Vec::new();
+        let mut skipped = BTreeMap::new();
         for window in windows {
             if self.parked.contains_key(&window.id) {
                 continue;
@@ -563,11 +630,26 @@ impl Isolation {
             if stale.contains(&window.id) {
                 return Err("A desk window did not provide fresh Accessibility data.".into());
             }
-            let identity = desktop.isolation_identity(window.id)?;
-            let (id, before) = desktop
-                .resolve_isolation(&identity)?
-                .ok_or("A desk window closed.")?;
-            if id != window.id || before != window.frame || hidden(before, &topology) {
+            let (identity, before) = match preflight_window(desktop, window.id) {
+                Ok(pair) => pair,
+                Err(IdentityError::Window { number, reason })
+                    if selection_only && !visible && transfer.is_none() =>
+                {
+                    let label = number.map_or_else(
+                        || format!("tracked window {}", window.id),
+                        |n| format!("window {n}"),
+                    );
+                    let app = if window.app_name.is_empty() {
+                        window.bundle_id.as_deref().unwrap_or("Unknown app")
+                    } else {
+                        &window.app_name
+                    };
+                    skipped.insert(window.id, format!("Skipped {app} {label}: {reason}"));
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if before != window.frame || hidden(before, &topology) {
                 return Err("A desk window changed during preflight.".into());
             }
             let after = if visible {
@@ -591,7 +673,7 @@ impl Isolation {
             };
             new_entries.push(entry.clone());
             if !visible {
-                next.insert(id, entry);
+                next.insert(window.id, entry);
             }
             changes.push(Transition {
                 identity,
@@ -604,6 +686,7 @@ impl Isolation {
             return Err("The display arrangement changed during desk preflight.".into());
         }
         if changes.is_empty() && next.len() == self.parked.len() {
+            self.skipped.extend(skipped);
             self.topology = Some(topology);
             return Ok(());
         }
@@ -696,6 +779,7 @@ impl Isolation {
         }
         self.journal = committed;
         self.parked = next;
+        self.skipped.extend(skipped);
         self.topology = Some(topology);
         Ok(())
     }
@@ -881,7 +965,7 @@ impl Isolation {
                         app_name: entry.app_name.clone(),
                         workspace: entry.desk.clone(),
                         state: ReleaseState::Blocked,
-                        reason: Some(reason),
+                        reason: Some(reason.into()),
                     });
                     unresolved.push(entry.clone());
                 }
@@ -920,7 +1004,7 @@ impl Isolation {
                         app_name: entry.app_name.clone(),
                         workspace: entry.desk.clone(),
                         state: ReleaseState::Blocked,
-                        reason: Some(reason),
+                        reason: Some(reason.into()),
                     });
                     unresolved.push(entry);
                 }
@@ -1197,17 +1281,22 @@ mod tests {
             self.stale.clone()
         }
 
-        fn isolation_identity(&self, id: WindowId) -> Result<Identity, String> {
+        fn isolation_identity(&self, id: WindowId) -> Result<Identity, IdentityError> {
             Ok(identity(id))
         }
 
         fn resolve_isolation(
             &mut self,
             key: &Identity,
-        ) -> Result<Option<(WindowId, Rect)>, String> {
+        ) -> Result<Option<(WindowId, Rect)>, IdentityError> {
             let id = u64::from(key.number);
-            if self.permission_lost || self.unavailable.contains(&id) {
-                return Err("Protected, stale or ambiguous identity.".into());
+            if self.permission_lost {
+                return Err(IdentityError::Read(
+                    "Accessibility permission required.".into(),
+                ));
+            }
+            if self.unavailable.contains(&id) {
+                return Err(key.refusal("Protected or ambiguous identity."));
             }
             Ok((key == &identity(id))
                 .then(|| self.frames.get(&id).map(|&frame| (id, frame)))
@@ -1266,6 +1355,7 @@ mod tests {
                 view,
                 windows,
                 display: "A",
+                selection_only: true,
                 transfers: &[],
             },
         )
@@ -1373,6 +1463,7 @@ mod tests {
                     view: &view,
                     windows: &windows,
                     display: "A",
+                    selection_only: false,
                     transfers: &[Move {
                         id: 1,
                         frame: destination,
@@ -1391,7 +1482,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_or_ambiguous_identity_aborts_before_first_write() {
+    fn a_local_refusal_skips_only_the_outgoing_window_after_a_fresh_sample() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("recovery.json");
         let mut isolation = Isolation::open(Ok(path.clone()));
@@ -1399,12 +1490,40 @@ mod tests {
         fake.stale.insert(2);
         let error = switch(&mut isolation, &mut fake, &windows, &screens, &view()).unwrap_err();
         assert!(error.contains("fresh Accessibility"));
-        fake.stale.clear();
-        fake.unavailable.insert(2);
-        let error = switch(&mut isolation, &mut fake, &windows, &screens, &view()).unwrap_err();
-        assert!(error.contains("ambiguous identity"));
         assert!(fake.written.is_empty());
         assert!(!path.exists());
+        fake.stale.clear();
+        fake.unavailable.insert(2);
+        let mut view = view();
+        switch(&mut isolation, &mut fake, &windows, &screens, &view).unwrap();
+        assert_eq!(isolation.parked_ids(), [1].into());
+        assert_eq!(
+            read(&path)
+                .unwrap()
+                .entries
+                .iter()
+                .map(|e| e.identity.number)
+                .collect::<Vec<_>>(),
+            [1]
+        );
+        assert_eq!(fake.frames[&2], windows[1].frame);
+        assert_eq!(
+            isolation.skipped_reason(&view).unwrap(),
+            "Skipped Fixture window 2: Protected or ambiguous identity."
+        );
+
+        // A refusal on the *return* still blocks, without dropping the original journal.
+        fake.unavailable.insert(1);
+        view.selected.insert("A".into(), "1".into());
+        assert!(switch(&mut isolation, &mut fake, &windows, &screens, &view).is_err());
+        assert_eq!(read(&path).unwrap().entries.len(), 1);
+        fake.unavailable.remove(&1);
+        let topology = fake.topology.clone();
+        Isolation::open(Ok(path))
+            .recover(&mut fake, &screens, Some(&topology))
+            .unwrap();
+        assert_eq!(fake.frames[&1], windows[0].frame);
+        assert!(fake.written.iter().all(|m| m.id == 1));
     }
 
     #[test]
@@ -1507,6 +1626,7 @@ mod tests {
             windows: &windows,
             display: "A",
             transfers: &[],
+            selection_only: true,
         };
         let mut writes = 0;
         let store = |path: &Path, journal: &Journal| {
@@ -1690,6 +1810,7 @@ mod tests {
                     view: &view,
                     windows: &windows,
                     display: "B",
+                    selection_only: true,
                     transfers: &[],
                 },
             )
@@ -1803,6 +1924,7 @@ mod tests {
                     view: &view(),
                     windows: &windows,
                     display: "A",
+                    selection_only: true,
                     transfers: &[],
                 },
             )

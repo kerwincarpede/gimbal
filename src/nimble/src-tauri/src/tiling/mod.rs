@@ -846,8 +846,13 @@ pub trait Desktop: Send {
     }
     /// An identity that can be resolved without this tiler's session IDs.
     #[cfg(unix)]
-    fn isolation_identity(&self, _: WindowId) -> Result<isolation::Identity, String> {
-        Err("This window has no recoverable identity.".into())
+    fn isolation_identity(
+        &self,
+        _: WindowId,
+    ) -> Result<isolation::Identity, isolation::IdentityError> {
+        Err(isolation::IdentityError::Read(
+            "Window identity is unavailable on this system.".into(),
+        ))
     }
     /// Finds a uniquely identified eligible window. Only a positively gone
     /// identity returns None; unavailable or ambiguous data returns an error.
@@ -855,8 +860,10 @@ pub trait Desktop: Send {
     fn resolve_isolation(
         &mut self,
         _: &isolation::Identity,
-    ) -> Result<Option<(WindowId, Rect)>, String> {
-        Err("Workspace recovery is unavailable on this system.".into())
+    ) -> Result<Option<(WindowId, Rect)>, isolation::IdentityError> {
+        Err(isolation::IdentityError::Read(
+            "Workspace recovery is unavailable on this system.".into(),
+        ))
     }
     /// Returns placement failures to explicit desk and recovery requests.
     fn place(&mut self, moves: &[Move]) -> Result<(), String> {
