@@ -151,6 +151,7 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
             Some(manager.bench_command(&req.command, req.target.as_deref()))
         }
         command => crate::tiling::actions::desk_verb(command).map(|verb| {
+            crate::bar::release_keyboard();
             let result = manager.desk_command(verb, req.target.as_deref(), req.no_wrap);
             // Report the focus the command left, not the one before it.
             manager.refresh();

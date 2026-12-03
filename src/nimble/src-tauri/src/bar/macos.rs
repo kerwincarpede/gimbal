@@ -10,6 +10,7 @@ use std::sync::{
 
 use block2::RcBlock;
 use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{
     AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, sel,
@@ -18,9 +19,12 @@ use objc2_app_kit::{
     NSApplicationDidChangeScreenParametersNotification, NSEvent, NSEventMask,
     NSMainMenuWindowLevel, NSPanel, NSResponder, NSScreen, NSWindow, NSWindowCollectionBehavior,
     NSWindowStyleMask, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
-    NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
+    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceScreensDidSleepNotification,
+    NSWorkspaceScreensDidWakeNotification,
 };
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize};
+use objc2_foundation::{
+    NSNotification, NSNotificationCenter, NSObjectProtocol, NSPoint, NSRect, NSSize,
+};
 use tauri::{
     AppHandle, Emitter, Listener, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
@@ -96,7 +100,7 @@ thread_local! {
     /// Tauri, whose window state may be borrowed while AppKit calls back.
     static LABELS: RefCell<Labels> = RefCell::default();
     /// The global mouse monitor that ends keyboard mode on a click in another app.
-    static MONITOR: RefCell<Monitoring<Retained<AnyObject>>> = RefCell::default();
+    static MONITOR: RefCell<Monitoring<Held>> = RefCell::default();
 }
 
 /// The one monitor that may exist, and the bar that has the keyboard. Kept
@@ -121,16 +125,77 @@ impl<T> Monitoring<T> {
     fn stop(&mut self) -> Option<(String, T)> {
         self.active.take()
     }
+
+    /// Takes the monitor only when `label` is the bar that has the keyboard,
+    /// so hiding one bar never ends another's.
+    fn stop_for(&mut self, label: &str) -> Option<(String, T)> {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|(owner, _)| owner == label)
+        {
+            self.active.take()
+        } else {
+            None
+        }
+    }
 }
+
+/// What watches for the user leaving the bar: a global mouse monitor and an
+/// observer of another app coming to the front, such as with Cmd-Tab.
+struct Held {
+    mouse: Retained<AnyObject>,
+    activation: Retained<ProtocolObject<dyn NSObjectProtocol>>,
+}
+
+/// Whether a bar has the keyboard, so the manager can skip the release.
+static HOLDING: AtomicBool = AtomicBool::new(false);
 
 /// Removes the global monitor, if there is one. Skips quietly when called
 /// while the monitor is being changed, which only an AppKit callback can cause.
 fn stop_monitor() -> Option<String> {
-    let (label, token) = MONITOR.with(|monitor| monitor.try_borrow_mut().ok()?.stop())?;
-    // SAFETY: The token came from `addGlobalMonitorForEventsMatchingMask:handler:`
-    // and is removed once, because `stop` handed it over.
-    unsafe { NSEvent::removeMonitor(&token) };
+    remove(MONITOR.with(|monitor| monitor.try_borrow_mut().ok()?.stop()))
+}
+
+/// Removes the monitor only when `label` is the bar that owns it.
+fn stop_monitor_for(label: &str) -> Option<String> {
+    remove(MONITOR.with(|monitor| monitor.try_borrow_mut().ok()?.stop_for(label)))
+}
+
+fn remove(taken: Option<(String, Held)>) -> Option<String> {
+    let (label, held) = taken?;
+    HOLDING.store(false, Ordering::Relaxed);
+    // SAFETY: The tokens came from `addGlobalMonitorForEventsMatchingMask:handler:`
+    // and `addObserverForName:object:queue:usingBlock:` and are removed once,
+    // because `stop` handed them over.
+    unsafe {
+        NSEvent::removeMonitor(&held.mouse);
+        NSWorkspace::sharedWorkspace()
+            .notificationCenter()
+            .removeObserver(AsRef::<AnyObject>::as_ref(&*held.activation));
+    }
     Some(label)
+}
+
+/// Leaves AppKit's callback, then gives the keyboard back from the main thread.
+fn defer_click_away() {
+    if let Some(app) = APP.get().cloned() {
+        tauri::async_runtime::spawn(async move {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || click_away(&handle));
+        });
+    }
+}
+
+/// Gives the keyboard back before a window or Workspace command runs. Does
+/// nothing unless a bar has the keyboard.
+pub(crate) fn release_keyboard() {
+    if HOLDING.load(Ordering::Relaxed)
+        && let Some(app) = APP.get()
+    {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || click_away(&handle));
+    }
 }
 
 /// Watches for a click in another app while `label` has the keyboard. Global
@@ -138,20 +203,28 @@ fn stop_monitor() -> Option<String> {
 /// clicked away.
 fn start_monitor(label: &str) {
     stop_monitor();
-    let handler = RcBlock::new(|_event: NonNull<NSEvent>| {
-        if let Some(app) = APP.get().cloned() {
-            // Leave AppKit's callback before touching windows.
-            let handle = app.clone();
-            let _ = app.run_on_main_thread(move || click_away(&handle));
-        }
-    });
+    let handler = RcBlock::new(|_event: NonNull<NSEvent>| defer_click_away());
+    let activated = RcBlock::new(|_notification: NonNull<NSNotification>| defer_click_away());
     // AppKit copies the block, so it lives until the monitor is removed.
     let mask =
         NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
-    let token = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &handler);
-    if let Some(token) = token {
-        MONITOR.with_borrow_mut(|monitor| monitor.start(label.to_owned(), token));
-    }
+    let Some(mouse) = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &handler) else {
+        return;
+    };
+    // SAFETY: The name is AppKit's constant and the block is only called on the
+    // posting thread, where it just queues work.
+    let activation = unsafe {
+        NSWorkspace::sharedWorkspace()
+            .notificationCenter()
+            .addObserverForName_object_queue_usingBlock(
+                Some(NSWorkspaceDidActivateApplicationNotification),
+                None,
+                None,
+                &activated,
+            )
+    };
+    HOLDING.store(true, Ordering::Relaxed);
+    MONITOR.with_borrow_mut(|monitor| monitor.start(label.to_owned(), Held { mouse, activation }));
 }
 
 /// The user clicked in another app: give the keyboard back as Escape does.
@@ -199,7 +272,6 @@ define_class!(
             // SAFETY: Calls NSPanel's own implementation with no arguments.
             let _: () = unsafe { objc2::msg_send![super(self), resignKeyWindow] };
             KEYABLE.store(false, Ordering::Relaxed);
-            stop_monitor();
             announce_resigned(self);
         }
 
@@ -221,6 +293,7 @@ fn announce_resigned(panel: &BarPanel) {
     let address = std::ptr::from_ref(panel).addr();
     let label = LABELS.with(|labels| Some(labels.try_borrow().ok()?.get(address)?.to_owned()));
     if let Some(label) = label {
+        stop_monitor_for(&label);
         send_resigned(label);
     }
 }
@@ -566,7 +639,7 @@ fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
 fn hide(panel: &mut Panel) {
     // A parked panel must not stay key or keyable.
     KEYABLE.store(false, Ordering::Relaxed);
-    stop_monitor();
+    stop_monitor_for(panel.window.label());
     if let Some(window) = native(&panel.window) {
         window.orderOut(None);
     }
@@ -619,7 +692,7 @@ fn update_panel(panel: &mut Panel, frame: NSRect, shown: bool) {
             window.orderFrontRegardless();
         } else {
             KEYABLE.store(false, Ordering::Relaxed);
-            stop_monitor();
+            stop_monitor_for(panel.window.label());
             window.orderOut(None);
             send_resigned(panel.window.label().to_owned());
         }
@@ -685,7 +758,7 @@ pub(super) fn release(app: &AppHandle, label: &str) {
     let label = label.to_owned();
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        stop_monitor();
+        stop_monitor_for(&label);
         give_back(&handle, &label);
     });
 }
@@ -911,5 +984,15 @@ mod tests {
         assert_eq!(monitoring.stop(), Some(("bar-b".into(), 2)));
         // A second release finds nothing to remove or announce.
         assert_eq!(monitoring.stop(), None);
+    }
+
+    #[test]
+    fn hiding_one_bar_keeps_the_monitor_of_the_bar_with_the_keyboard() {
+        let mut monitoring = Monitoring::<u32>::default();
+        assert_eq!(monitoring.stop_for("bar-a"), None);
+        monitoring.start("bar-a".into(), 1);
+        assert_eq!(monitoring.stop_for("bar-b"), None);
+        assert_eq!(monitoring.stop_for("bar-a"), Some(("bar-a".into(), 1)));
+        assert_eq!(monitoring.stop_for("bar-a"), None);
     }
 }

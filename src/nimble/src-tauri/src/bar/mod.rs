@@ -117,6 +117,13 @@ pub(crate) fn focus(app: &AppHandle) -> Result<(), String> {
     }
 }
 
+/// Gives the keyboard back to the app in front before a command runs. Does
+/// nothing when no bar has it.
+pub(crate) fn release_keyboard() {
+    #[cfg(target_os = "macos")]
+    macos::release_keyboard();
+}
+
 /// Gives the keyboard back to the app in front.
 #[tauri::command]
 pub(crate) fn bar_release(window: WebviewWindow) -> Result<(), String> {
