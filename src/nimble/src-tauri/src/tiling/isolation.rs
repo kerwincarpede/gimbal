@@ -2029,9 +2029,8 @@ mod tests {
     #[test]
     fn skips_only_a_display_the_native_sample_leaves_out_and_names_it() {
         let (_, _, screens) = window_setup();
-        let note = admit(&[(1, rect(0, 0, 1000, 640))], &screens)
-            .unwrap()
-            .unwrap();
+        let topology = vec![(1, rect(0, 0, 1000, 640))];
+        let note = admit(&topology, &screens).unwrap().unwrap();
         assert!(note.contains("Skipped B"), "{note}");
         assert!(!note.contains("Skipped A"), "{note}");
     }
