@@ -229,7 +229,7 @@ Versions come from published `v*` tags and from drafts that reserve versions for
 
 The first release, made while main has no `v*` tag or draft, takes the version in `src/nimble/src-tauri/tauri.conf.json` (0.1.0), however many commits came before it. CI stamps the reserved version into `tauri.conf.json` before building, so no version field is bumped by hand.
 
-A failed run leaves a hidden draft that keeps its version. Retrying that commit with `auto` replaces the draft and keeps the version; other commits never take it. Once a later version is published, drafts for lower versions that are more than a day old are deleted; retrying such a commit reserves its version again. The notes of each release open with a one-line **Edge build** paragraph.
+A failed or cancelled run removes its own unfinished draft and records the commit and version under a `release-reservations/v*` tag. Choose **Re-run all jobs** to recreate the draft and rebuild its assets with the same version. If cleanup could not run, publishing a later version removes older drafts after a day. The notes of each release open with a one-line **Edge build** paragraph.
 
 Release titles say which channel a release is on; tags and installers keep the plain version. An Edge release is titled with its version and how many Edge releases it is since the current Stable one, for example `0.15.9-rc-3` for the tag `v0.15.9`; a draft still building is titled `0.15.9 (building)`. Lower versions still building count, so overlapping releases get different numbers. [`.github/scripts/release_titles.py`](../.github/scripts/release_titles.py) picks the title and finds the abandoned drafts. Promotion renames the release to its plain version, `0.15.9`.
 
