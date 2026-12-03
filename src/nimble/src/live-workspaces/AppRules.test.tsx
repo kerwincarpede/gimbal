@@ -35,7 +35,7 @@ function apply(rules: AppRulesSnapshot, change: RuleChange): AppRulesSnapshot {
   return { ...next, revision: `${rules.revision}+` };
 }
 
-function backend({ float = [], exclude = [], pending = [], problem = null, problems = [], last = APPS[0], managing = false, platform = "macos" }: {
+function backend({ float = [], exclude = [], pending = [], problem = null, problems = [], last = APPS[0], managing = false, platform = "macos", loadError }: {
   float?: AppRule[];
   exclude?: AppRule[];
   pending?: PendingExclusionRelease[];
@@ -44,6 +44,7 @@ function backend({ float = [], exclude = [], pending = [], problem = null, probl
   last?: InstalledApp | null;
   managing?: boolean;
   platform?: Platform;
+  loadError?: string;
 } = {}) {
   let rules: AppRulesSnapshot = { folder: "/test/nimble", revision: "r1", problem, float, exclude, pendingReleases: pending, problems };
   let fail: string | null = null;
@@ -76,7 +77,9 @@ function backend({ float = [], exclude = [], pending = [], problem = null, probl
       switch (request.kind) {
         case "apps": return APPS;
         case "bundleNames": return request.bundleIds.map((id) => id === FINDER ? "Finder" : null);
-        case "appRules": return rules;
+        case "appRules":
+          if (loadError) throw loadError;
+          return rules;
         case "lastApp": return last;
         case "saveAppRule":
           if (fail) throw fail;
@@ -334,8 +337,17 @@ describe("App rules", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Exclude from management/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/changed outside Nimble/)).toBeInTheDocument();
+    expect(within(screen.getByRole("heading", { name: "App rules" }).parentElement!).getByText("Changes not saved.")).toBeVisible();
     // The editor stays open with the choice, so nothing is lost.
     expect(screen.getByRole("radio", { name: /Exclude from management/ })).toBeChecked();
+  });
+
+  it("does not report a rules read failure as an unsaved edit", async () => {
+    backend({ loadError: "Cannot read app rules" });
+    await openRules();
+    expect(await screen.findByText("Cannot read app rules")).toBeVisible();
+    expect(within(screen.getByRole("heading", { name: "App rules" }).parentElement!).getByText("Changes save as you go.")).toBeVisible();
+    expect(screen.queryByText("Changes not saved.")).not.toBeInTheDocument();
   });
 
   it("never shows an excluded parked app as released early", async () => {
@@ -385,6 +397,7 @@ describe("App rules", () => {
     expect(screen.getByText("[[exclude]] rule 2: Each app rule needs an app identity.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add rule" })).toBeDisabled();
     expect(ruleButton("Rider")).toBeDisabled();
+    expect(within(screen.getByRole("heading", { name: "App rules" }).parentElement!).getByText("Saving unavailable.")).toBeVisible();
   });
 
   it("changes or turns off the overlay app", async () => {

@@ -306,6 +306,7 @@ describe("Workspaces", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("tiling.toml has a mistake");
     expect(button("New")).toBeDisabled();
     expect(button("Rename Code")).toBeDisabled();
+    expect(screen.getByText("Saving unavailable.")).toBeVisible();
     expect(screen.getByText(/previous built-in Workspaces/)).toBeVisible();
   });
 
