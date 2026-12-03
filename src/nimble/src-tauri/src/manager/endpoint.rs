@@ -527,11 +527,16 @@ mod tests {
         let enabled = response(&mut request(manager.clone(), 1, "enable"));
         assert_eq!(enabled["ownership"], "manager");
         assert_eq!(response(&mut subscriber), enabled);
+        // Settle the fake's fallback reason first, so the disable makes one change.
+        let settled = response(&mut request(manager.clone(), 1, "status"));
+        assert_eq!(
+            settled["workspaceFallbackReason"],
+            "Hiding Workspaces is unavailable on this system."
+        );
+        assert_eq!(response(&mut subscriber), settled);
         let disabled = response(&mut request(manager.clone(), 1, "disable"));
         assert_eq!(disabled["ownership"], "disabled");
         assert_eq!(disabled["enabled"], false);
-        // Enable, the disable request's own refresh adding the fallback
-        // reason, then disable.
         assert_eq!(disabled["revision"], 3);
         assert_eq!(response(&mut subscriber), disabled);
         assert_eq!(response(&mut request(manager, 1, "disable")), disabled);
