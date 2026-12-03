@@ -1748,8 +1748,6 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
     let marked_for_login = crate::background::has_login_item_marker(args);
     #[cfg(not(target_os = "macos"))]
     let _ = args;
-    #[cfg(target_os = "macos")]
-    crate::tiling::watch::start();
     #[cfg(unix)]
     std::thread::spawn(move || {
         #[cfg(target_os = "macos")]
@@ -1869,6 +1867,17 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
                         .state
                         .try_lock()
                         .map_or(true, |state| state.requested)
+            });
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let watched = manager.clone();
+            // Only while Nimble places windows; a busy manager is.
+            crate::tiling::watch::start(move || {
+                watched
+                    .state
+                    .try_lock()
+                    .map_or(true, |state| state.tiling())
             });
         }
         #[cfg(target_os = "macos")]

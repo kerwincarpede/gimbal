@@ -3,7 +3,7 @@
 //! One thread keeps an `AXObserver` on every regular app and runs its run
 //! loop in short slices, listening for `AXWindowMoved` and
 //! `AXWindowResized`. A burst of them is one gesture. Once the windows stop
-//! changing for [`QUIET`], the manager is woken twice, [`SETTLE`] apart, so
+//! changing for [`QUIET`] and the left mouse button is up, the manager is woken twice, [`SETTLE`] apart, so
 //! its second look sees the window at rest and applies a hand resize or
 //! drop at once instead of at the next tick.
 
@@ -51,8 +51,25 @@ const QUIET: Duration = Duration::from_millis(120);
 const SETTLE: Duration = Duration::from_millis(100);
 /// How often the running apps are looked at again.
 const REFRESH: Duration = Duration::from_secs(2);
+/// How long to wait between checks while nothing is placing windows.
+const IDLE: Duration = Duration::from_millis(250);
 /// One run-loop slice.
 const SLICE: f64 = 0.04;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventSourceButtonState(state_id: i32, button: u32) -> bool;
+}
+
+/// `kAXErrorNotificationAlreadyRegistered`, which counts as registered.
+const ALREADY_REGISTERED: i32 = -25209;
+
+/// Whether the left mouse button is held down, anywhere.
+fn button_down() -> bool {
+    // SAFETY: Reads the combined session's button state; 0 is the combined
+    // session state and the left button.
+    unsafe { CGEventSourceButtonState(0, 0) }
+}
 
 thread_local! {
     static HEARD: Cell<bool> = const { Cell::new(false) };
@@ -93,17 +110,23 @@ impl Watch {
         }
         // SAFETY: A non-null create result is owned.
         let element = unsafe { CFType::wrap_under_create_rule(element) };
+        let mut registered = false;
         for name in ["AXWindowMoved", "AXWindowResized"] {
             let name = CFString::new(name);
             // SAFETY: Both are live AX objects; no refcon is used.
-            unsafe {
+            let result = unsafe {
                 AXObserverAddNotification(
                     observer.as_CFTypeRef(),
                     element.as_CFTypeRef(),
                     name.as_concrete_TypeRef(),
                     ptr::null_mut(),
-                );
-            }
+                )
+            };
+            registered |= result == 0 || result == ALREADY_REGISTERED;
+        }
+        if !registered {
+            // An app still starting up: try again at the next refresh.
+            return None;
         }
         // SAFETY: The observer is live; its source lives as long as it does.
         let (source, run_loop) = unsafe {
@@ -132,22 +155,32 @@ impl Drop for Watch {
     }
 }
 
-/// Starts watching, once. The thread lives as long as the app.
-pub(crate) fn start() {
+/// Starts watching, once, while `wanted` holds. The thread lives as long as
+/// the app and idles, observing nothing, when `wanted` is false.
+pub(crate) fn start(wanted: impl Fn() -> bool + Send + 'static) {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
         let _ = std::thread::Builder::new()
             .name("nimble-window-watch".into())
-            .spawn(run);
+            .spawn(move || run(&wanted));
     });
 }
 
-fn run() {
+fn run(wanted: &dyn Fn() -> bool) {
     let mut watches: Vec<Watch> = Vec::new();
     let mut refreshed: Option<Instant> = None;
     let mut last_heard: Option<Instant> = None;
     let mut second_wake: Option<Instant> = None;
     loop {
+        if !wanted() {
+            watches.clear();
+            refreshed = None;
+            last_heard = None;
+            second_wake = None;
+            HEARD.with(|heard| heard.set(false));
+            std::thread::sleep(IDLE);
+            continue;
+        }
         if refreshed.is_none_or(|at| at.elapsed() >= REFRESH) {
             refreshed = Some(Instant::now());
             // SAFETY: Reads this process's Accessibility permission.
@@ -171,8 +204,11 @@ fn run() {
             last_heard = Some(Instant::now());
             second_wake = None;
         }
+        // A pause with the button still down is not a release: keep the
+        // gesture pending and look again until the button is up.
         if let Some(at) = last_heard
             && at.elapsed() >= QUIET
+            && !button_down()
         {
             last_heard = None;
             crate::manager::window_settled();

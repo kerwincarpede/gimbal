@@ -615,19 +615,7 @@ impl Engine {
                 }
                 if least != before {
                     self.minimums.insert(id, least);
-                    // Its neighbours give up what the window needs: grow it
-                    // to the right and down, or left and up at the end of
-                    // its group.
-                    let grown = Rect {
-                        width: target.width.max(least.0),
-                        height: target.height.max(least.1),
-                        ..target
-                    };
-                    let back = Rect {
-                        x: target.x + target.width - grown.width,
-                        y: target.y + target.height - grown.height,
-                        ..grown
-                    };
+                    // Its neighbours give up what the window needs.
                     let minimums = &self.minimums;
                     if let (Some(tree), Some((_, area, inner))) =
                         (self.trees.get_mut(&key), self.areas.get(&key))
@@ -644,7 +632,32 @@ impl Engine {
                                 minimum: &|window| minimums.get(&window).copied().unwrap_or((0, 0)),
                             })
                         };
-                        if apply(grown) || apply(back) {
+                        // Each axis on its own: the right or bottom edge
+                        // first, then the left or top for what is missing.
+                        let mut moved = false;
+                        if least.0 > target.width {
+                            let wide = Rect {
+                                width: least.0,
+                                ..target
+                            };
+                            moved |= apply(wide)
+                                || apply(Rect {
+                                    x: target.x + target.width - least.0,
+                                    ..wide
+                                });
+                        }
+                        if least.1 > target.height {
+                            let tall = Rect {
+                                height: least.1,
+                                ..target
+                            };
+                            moved |= apply(tall)
+                                || apply(Rect {
+                                    y: target.y + target.height - least.1,
+                                    ..tall
+                                });
+                        }
+                        if moved {
                             dirty.insert(key);
                         }
                     }
@@ -3843,5 +3856,59 @@ mod tests {
         engine.step(&screens, &windows, &config);
         let moves = engine.step(&screens, &windows, &config);
         assert_eq!(moves, vec![Move { id: 1, frame: tile }]);
+    }
+
+    #[test]
+    fn a_window_that_refuses_both_axes_gets_room_on_each() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 600), true)];
+        let mut windows: Vec<Observed> = (1..=3)
+            .map(|id| window(id, "Editor", rect(10 * id as i32, 10, 300, 300)))
+            .collect();
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        engine.step(&screens, &windows, &config);
+        // Window 1 beside a group of windows 2 and 3.
+        let tree = engine.trees.get_mut("A").unwrap();
+        tree.children.truncate(1);
+        tree.children.push(tree::Child {
+            node: tree::Node::Container(Container {
+                orientation: Some(Orientation::Vertical),
+                mode: tree::Mode::Tiles,
+                children: vec![
+                    tree::Child {
+                        node: tree::Node::Window(2),
+                        weight: 1.0,
+                    },
+                    tree::Child {
+                        node: tree::Node::Window(3),
+                        weight: 1.0,
+                    },
+                ],
+            }),
+            weight: 1.0,
+        });
+        engine.invalidate();
+        engine.step(&screens, &windows, &config);
+        // Window 2 needs 600 wide and 400 tall, more than its 500 by 300.
+        windows[0].frame = rect(0, 0, 500, 600);
+        windows[1].frame = rect(400, 0, 600, 400);
+        windows[2].frame = rect(500, 300, 500, 300);
+        let mut moves = Vec::new();
+        for _ in 0..6 {
+            moves.extend(engine.step(&screens, &windows, &config));
+        }
+        assert_eq!(engine.minimums.get(&2), Some(&(600, 400)));
+        assert!(moves.contains(&Move {
+            id: 1,
+            frame: rect(0, 0, 400, 600)
+        }));
+        assert!(moves.contains(&Move {
+            id: 2,
+            frame: rect(400, 0, 600, 400)
+        }));
+        assert!(moves.contains(&Move {
+            id: 3,
+            frame: rect(400, 400, 600, 200)
+        }));
     }
 }
