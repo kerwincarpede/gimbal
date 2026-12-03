@@ -6,7 +6,6 @@
 .ws-loading { padding: 24px; gap: 12px; }
 .ws-strip { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 22px; border-bottom: 1px solid var(--line); background: var(--chrome); }
 .ws-state { color: var(--ok); }
-.ws-mode { padding: 2px 7px; margin-inline-start: 8px; border-radius: 5px; background: var(--ok-soft); }
 .ws-muted, .ws-row small, .ws-add small { color: var(--ink-3); }
 .ws-panel-row { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--panel-width) 9px minmax(0, 1fr); }
 .ws-panel-row.folded { grid-template-columns: 38px minmax(0, 1fr); }

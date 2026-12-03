@@ -1191,7 +1191,7 @@ impl Tiler {
     /// After a host restart there are no AX identities to replay. An explicit
     /// recovery request also gathers live, stranded non-excluded windows from
     /// this sample.
-    #[cfg(unix)]
+    #[cfg(all(unix, test))]
     pub(crate) fn collect_stranded(
         &mut self,
         screens: &[Screen],

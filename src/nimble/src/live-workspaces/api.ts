@@ -65,10 +65,9 @@ export interface ManagementStatus {
   conflict?: string | null;
   recoveryError?: string | null;
   tiledWindows?: number;
+  /** `isolated` while other Workspaces' windows are hidden; `focus` when Nimble isn't managing windows. */
   workspaceMode?: "focus" | "isolated" | "recoveryPending";
-  /** The mode tiling.toml asks for; `workspaceMode` is the one in effect. */
-  workspaceRequestedMode?: "focus" | "isolated";
-  /** Why Isolated fell back to Focus only. */
+  /** Which display or window can't hide its other Workspaces' windows, and why. */
   workspaceFallbackReason?: string | null;
   /** Why a Workspace or window key couldn't be registered. */
   shortcutError?: string | null;
@@ -103,8 +102,6 @@ export interface WorkspaceSnapshot {
   /** The saved Bench names a Bench action can switch to. */
   benches: string[];
   workspaces: NamedWorkspace[];
-  /** The switching mode tiling.toml asks for. */
-  mode: "focus" | "isolated";
   /** The app that follows focus instead of staying on a Workspace. */
   overlay: string;
   /** The tiling namespace as saved, for the setup screens. */
@@ -126,7 +123,6 @@ export type WorkspaceEdit =
   | { kind: "addAction"; name: string; trigger: ActionTrigger; action: WorkspaceAction }
   | { kind: "reorderAction"; name: string; trigger: ActionTrigger; from: number; to: number }
   | { kind: "removeAction"; name: string; trigger: ActionTrigger; index: number }
-  | { kind: "mode"; mode: "focus" | "isolated" }
   | { kind: "overlay"; app: string };
 
 /** Mirrors `Management` in manager/editor.rs. */

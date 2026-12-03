@@ -115,7 +115,6 @@ use serde_json::{Value, json};
 use std::sync::{Condvar, Mutex};
 
 #[cfg(unix)]
-use desk_config::Mode;
 
 #[cfg(unix)]
 #[derive(Clone, PartialEq)]
@@ -205,14 +204,9 @@ impl State {
 
     fn snapshot(&self) -> Value {
         let env = &self.observation;
-        let requested = if self.desks.config.mode == Mode::Isolated {
-            "isolated"
-        } else {
-            "focus"
-        };
         let mode = if self.recovery_pending() {
             "recoveryPending"
-        } else if requested == "isolated" && self.isolation_reason.is_none() && self.tiling() {
+        } else if self.tiling() {
             "isolated"
         } else {
             "focus"
@@ -229,8 +223,8 @@ impl State {
             "shortcutError":self.shortcut_error,"keyActionError":self.key_action_error,"paused":self.paused,"tiledWindows":self.tiled,"tilingError":self.tiling_error,
             "recoveryError":self.isolation_recovery_error.as_ref().or(self.recovery_error.as_ref()),
             "pendingExclusionReleases":self.pending_exclusion_releases,
-            "deskMode":mode,"deskRequestedMode":requested,"deskFallbackReason":self.isolation_reason,
-            "workspaceMode":mode,"workspaceRequestedMode":requested,"workspaceFallbackReason":self.isolation_reason,
+            "deskMode":mode,"deskFallbackReason":self.isolation_reason,
+            "workspaceMode":mode,"workspaceFallbackReason":self.isolation_reason,
             "focusedApp":env.focused,"deskError":self.desk_error,"workspaceError":self.desk_error,
             "desks":workspaces,"workspaces":workspaces,"displays":env.displays});
         // macOS can keep focus on the previous desk's window after an empty
@@ -739,13 +733,12 @@ impl Manager {
         tiler: &mut Tiler,
         screens: &[Screen],
     ) -> Option<Topology> {
-        let requested = state.desks.config.mode == Mode::Isolated;
         let active = state.ownership() == "manager" && !state.paused && state.desk_error.is_none();
-        let topology = (requested && active).then(|| tiler.desktop().isolation_topology());
+        let topology = active.then(|| tiler.desktop().isolation_topology());
         state
             .isolation
             .check_topology(topology.as_ref().and_then(|result| result.as_ref().ok()));
-        if !requested || !active {
+        if !active {
             state.isolation.require_recovery();
         }
         if state.isolation.has_entries() && !state.isolation.needs_recovery() {
@@ -763,24 +756,20 @@ impl Manager {
                     Some("Waiting for a fresh display arrangement.".into()),
                 ),
                 Some(Ok(topology)) => match state.isolation.admission(&topology, screens) {
-                    Ok(()) if tiler.ready_for_isolation() => (
+                    Ok(note) if tiler.ready_for_isolation() => (
                         Some(topology),
-                        state.isolation_visibility.clone(),
+                        match (state.isolation_visibility.clone(), note) {
+                            (Some(visibility), Some(note)) => Some(format!("{note} {visibility}")),
+                            (visibility, note) => visibility.or(note),
+                        },
                     ),
-                    Ok(()) => (
+                    Ok(_) => (
                         None,
                         Some("Waiting for the window manager's first placement sample.".into()),
                     ),
                     Err(reason) => (None, Some(reason)),
                 },
                 Some(Err(error)) => (None, Some(error)),
-                None if requested => (
-                    None,
-                    Some(
-                        "Isolated Workspaces need active placement ownership and valid Workspace settings."
-                            .into(),
-                    ),
-                ),
                 None => (None, None),
             }
         };
@@ -847,10 +836,6 @@ impl Manager {
         let observe = self.observe.lock().unwrap();
         let config = (self.read_desks)();
         let tiling_update = self.read_tiling().and_then(Result::ok);
-        let track_topology = config
-            .as_ref()
-            .is_ok_and(|config| config.mode == Mode::Isolated)
-            || self.state.lock().unwrap().isolation.has_entries();
         let native_topology = || {
             self.tiler
                 .lock()
@@ -859,7 +844,7 @@ impl Manager {
                 .recovery_topology()
                 .ok()
         };
-        let before = track_topology.then(native_topology).flatten();
+        let before = native_topology();
         let next = observe();
         let observed_topology =
             before.filter(|topology| native_topology().as_ref() == Some(topology));
@@ -1379,15 +1364,13 @@ impl Manager {
         // window between this check and the restore.
         let mut tiler = self.tiler.lock().unwrap();
         let journalled = state.isolation.has_entries();
-        let restrict_sweep =
-            journalled || state.isolation.used() || state.desks.config.mode == Mode::Isolated;
         if !sweep && !tiler.has_placements() && !journalled {
             state.revision += 1;
             self.changed.notify_all();
             return Ok(());
         }
         let result = (|| {
-            let rules_read = self.reread_tiling(&mut state);
+            self.reread_tiling(&mut state);
             let screens = crate::tiling::screens(&state.observation.displays);
             state.isolation.require_recovery();
             Self::recover_isolation(&mut state, &mut tiler, &screens)?;
@@ -1402,11 +1385,7 @@ impl Manager {
             }
             let config = state.tiling_config.clone();
             tiler.set_overlay(&state.desks.config.overlay);
-            // Without readable rules a sweep can't tell which apps are
-            // excluded, so it only replays what Nimble itself moved.
-            if sweep && !restrict_sweep && rules_read {
-                tiler.collect_stranded(&screens, &config)?;
-            }
+            // A sweep only replays what Nimble itself moved and journalled.
             tiler.run(crate::tiling::Command::Restore, &screens, &config)?;
             Ok(())
         })();
@@ -2725,7 +2704,6 @@ mod tests {
         let opted_in = Manager::new(observation);
         opted_in.resume_at_login(true, Ok(true), true);
         assert_eq!(snapshot(&opted_in)["ownership"], "manager");
-        assert_eq!(snapshot(&opted_in)["deskMode"], "focus");
     }
 
     #[test]
@@ -3913,21 +3891,14 @@ mod tests {
     }
 
     fn isolated_manager(
-        mode: Mode,
         desktop: Arc<Mutex<IsolatedDesktopState>>,
         obs: Arc<Mutex<Observation>>,
         journal: std::path::PathBuf,
     ) -> Manager {
-        let mode = Arc::new(Mutex::new(mode));
         let obs_reader = obs.clone();
         let manager = Manager::with_config(
             move || obs_reader.lock().unwrap().clone(),
-            move || {
-                Ok(desks::Config {
-                    mode: *mode.lock().unwrap(),
-                    ..desks::Config::legacy()
-                })
-            },
+            move || Ok(desks::Config::legacy()),
             Box::new(IsolatedFake(desktop)),
         );
         manager.update(|state| {
@@ -4013,7 +3984,7 @@ mod tests {
             displays: isolated_displays(),
             ..observation()
         }));
-        let manager = isolated_manager(Mode::Isolated, desktop.clone(), obs.clone(), journal);
+        let manager = isolated_manager(desktop.clone(), obs.clone(), journal);
         let mut config = rider_config(true);
         let float_on = || Ok(rider_config(true));
 
@@ -4162,15 +4133,9 @@ mod tests {
     }
 
     #[test]
-    fn focus_only_mode_and_sticky_overlay_stay_distinct_and_close_others_stays_tiled_only() {
+    fn sticky_overlay_follows_and_close_others_stays_tiled_only() {
         let dir = tempfile::tempdir().unwrap();
         let journal = dir.path().join("desk-recovery.json");
-        let rider_frame = crate::tiling::Rect {
-            x: 150,
-            y: 120,
-            width: 400,
-            height: 300,
-        };
         let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
             windows: vec![
                 observed_win(1, "com.mitchellh.ghostty", "Ghostty", 10, 40, 300, 300),
@@ -4195,37 +4160,12 @@ mod tests {
             ..observation()
         }));
 
-        // First test focus-only mode: Rider stays visible in place when switching away,
-        // clicking Rider selects desk 1, and only OpenWhispr follows to Built-in.
-        let focus_mgr =
-            isolated_manager(Mode::Focus, desktop.clone(), obs.clone(), journal.clone());
-        let mut config = rider_config(true);
-        let float_on = || Ok(rider_config(true));
-        focus_mgr.tile(&mut config, float_on);
-        focus_mgr
-            .desk_command("desk-switch", Some("2"), false)
-            .unwrap();
-        assert_eq!(snapshot(&focus_mgr)["deskMode"], "focus");
-        assert_eq!(frame_in(&desktop, 3), rider_frame);
-
-        // Clicking Rider (member of desk 1) selects desk 1 in focus-only mode.
-        desktop.lock().unwrap().focused = Some(3);
-        focus_mgr.tile(&mut config, float_on);
-        assert_eq!(focus_mgr.hook_focus().focused().unwrap().desk, "1");
-
-        // Switching to desk 6 (Built-in) moves OpenWhispr to Built-in without taking focus,
-        // while Rider stays on HISENSE.
-        focus_mgr
-            .desk_command("desk-switch", Some("6"), false)
-            .unwrap();
-        assert_eq!(desktop.lock().unwrap().focused, Some(4));
-        assert!(frame_in(&desktop, 5).x >= 1000);
-        assert_eq!(frame_in(&desktop, 3), rider_frame);
-
-        // Now test isolated mode: overlay follows across displays immediately without parking
+        // The overlay follows across displays immediately without parking
         // or taking focus, records its transfer so Bring all windows back restores it,
         // refuses Alt+X and desk-send, and CloseOthers stays tiled-only.
-        let iso_mgr = isolated_manager(Mode::Isolated, desktop.clone(), obs, journal);
+        let iso_mgr = isolated_manager(desktop.clone(), obs, journal);
+        let mut config = rider_config(true);
+        let float_on = || Ok(rider_config(true));
         let overlay_on_ext = crate::tiling::Rect {
             x: 400,
             y: 700,
@@ -4298,7 +4238,7 @@ mod tests {
             displays: isolated_displays(),
             ..observation()
         }));
-        let manager = isolated_manager(Mode::Isolated, desktop.clone(), obs, journal);
+        let manager = isolated_manager(desktop.clone(), obs, journal);
         let mut config = rider_config(true);
         let float_on = || Ok(rider_config(true));
         manager.tile(&mut config, float_on);
@@ -4424,7 +4364,7 @@ mod tests {
             displays: isolated_displays(),
             ..observation()
         }));
-        let manager = isolated_manager(Mode::Isolated, desktop.clone(), obs, journal.clone());
+        let manager = isolated_manager(desktop.clone(), obs, journal.clone());
         let mut config = rider_config(false);
         let mut tick = || manager.tile(&mut config, || Ok(rider_config(false)));
         let select = |desk| {
@@ -4440,7 +4380,7 @@ mod tests {
         tick();
         assert_eq!(manager.state.lock().unwrap().desks.focus().0, "7");
         let status = snapshot(&manager);
-        assert_eq!(status["workspaceMode"], "focus");
+        assert_eq!(status["workspaceMode"], "isolated");
         let reason = status["workspaceFallbackReason"].as_str().unwrap();
         for id in [1, 2] {
             assert!(reason.contains(&format!("TextEdit tracked window {id}")));
@@ -4514,9 +4454,7 @@ mod tests {
             displays: isolated_displays(),
             ..observation()
         }));
-        let manager = isolated_manager(
-            Mode::Isolated,
-            desktop.clone(),
+        let manager = isolated_manager(desktop.clone(),
             obs.clone(),
             journal.clone(),
         );
@@ -4524,7 +4462,7 @@ mod tests {
         let float_on = || Ok(rider_config(true));
         manager.tile(&mut config, float_on);
 
-        // Stale float aborts isolated switch before writing anything and falls back to focus-only.
+        // Stale float aborts isolated switch before writing anything and reports why.
         desktop.lock().unwrap().stale.insert(2);
         desktop.lock().unwrap().written.clear();
         assert!(
@@ -4533,7 +4471,7 @@ mod tests {
                 .is_err()
         );
         assert!(desktop.lock().unwrap().written.is_empty());
-        assert_eq!(snapshot(&manager)["deskMode"], "focus");
+        assert_eq!(snapshot(&manager)["deskMode"], "isolated");
         desktop.lock().unwrap().stale.clear();
 
         // Re-arm after the stale sample. A local refusal on a float is different:
@@ -4552,7 +4490,7 @@ mod tests {
         assert!(frame_in(&desktop, 1).x >= 999);
         assert_eq!(frame_in(&desktop, 2), rider_ext);
         let status = snapshot(&manager);
-        assert_eq!(status["workspaceMode"], "focus");
+        assert_eq!(status["workspaceMode"], "isolated");
         assert!(
             status["workspaceFallbackReason"]
                 .as_str()
@@ -4692,7 +4630,7 @@ mod tests {
         obs.lock().unwrap().permission = true;
         desktop.lock().unwrap().permission_lost = false;
         desktop.lock().unwrap().unavailable.insert(2);
-        let restarted = isolated_manager(Mode::Isolated, desktop.clone(), obs.clone(), journal);
+        let restarted = isolated_manager(desktop.clone(), obs.clone(), journal);
         // Ghostty (1) recovered; Rider (2) stays pending in journal without speculative moves.
         assert!(frame_in(&desktop, 1).x < 999);
         assert!(frame_in(&desktop, 2).x >= 999);
@@ -6071,9 +6009,7 @@ mod tests {
             displays: isolated_displays(),
             ..observation()
         }));
-        let manager = isolated_manager(
-            Mode::Focus,
-            desktop.clone(),
+        let manager = isolated_manager(desktop.clone(),
             obs,
             dir.path().join("desk-recovery.json"),
         );
@@ -6175,12 +6111,7 @@ mod tests {
         let tiling_reader = tiling_state.clone();
         let manager = Manager::with_config(
             move || obs_reader.lock().unwrap().clone(),
-            move || {
-                Ok(desks::Config {
-                    mode: Mode::Isolated,
-                    ..desks::Config::legacy()
-                })
-            },
+            move || Ok(desks::Config::legacy()),
             Box::new(IsolatedFake(desktop.clone())),
         )
         .with_tiling(move || Ok(tiling_reader.lock().unwrap().clone()));

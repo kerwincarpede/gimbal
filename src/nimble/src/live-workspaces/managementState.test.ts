@@ -26,13 +26,13 @@ describe("the management strip", () => {
     }
   });
 
-  it("says why a display tiles as one group and how many windows are parked", () => {
+  it("says why a display tiles as one group and how many windows are hidden", () => {
     expect(stripState(base, true).reason).toContain("one group");
     const parked = stripState({ ...base, workspaceMode: "isolated", workspaces: [
       { name: "Code", displayId: null, fallback: false, active: true, focused: true, members: 2, parked: 0 },
       { name: "Mail", displayId: null, fallback: false, active: false, focused: false, members: 3, parked: 3 },
     ] }, false);
-    expect(parked.reason).toBe("3 windows parked on other Workspaces");
+    expect(parked.reason).toBe("3 windows hidden on other Workspaces");
     expect(stripState({ ...base, displays: [{ id: "a", name: "A", primary: true, workArea: { x: 0, y: 0, width: 1, height: 1 } }] }, false).reason)
       .toBe("1 display · 4 windows tiled");
   });

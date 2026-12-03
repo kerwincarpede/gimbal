@@ -159,17 +159,6 @@ pub(crate) fn is_hex_color(color: &str) -> bool {
     color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// How an explicit desk switch presents the selected desk.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Mode {
-    #[default]
-    Focus,
-    Isolated,
-}
-
 // Only macOS and Linux read the fields and run desks.
 #[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
@@ -177,7 +166,6 @@ pub(crate) enum Mode {
 pub(crate) struct Config {
     pub(crate) named: Vec<Named>,
     pub overlay: String,
-    pub(crate) mode: Mode,
 }
 
 impl Config {
@@ -194,7 +182,6 @@ impl Config {
                 })
                 .collect(),
             overlay: "OpenWhispr".into(),
-            mode: Mode::Focus,
         }
     }
 }

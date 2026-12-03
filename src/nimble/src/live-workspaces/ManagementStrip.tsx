@@ -4,7 +4,7 @@ import Dialog from "../app/Dialog";
 import Menu from "../app/Menu";
 import { useOpenSettings } from "../app/openSettings";
 import type { Management, ManagementStatus } from "./api";
-import { MODE_NAMES, SHAPES, stripState } from "./managementState";
+import { SHAPES, stripState } from "./managementState";
 
 /**
  * The strip at the top of Workspaces: what Nimble is doing with your
@@ -35,9 +35,7 @@ export default function ManagementStrip({ status, empty, busy, manage, refresh, 
   }
   const state = stripState(status, empty);
   const managing = status.ownership === "manager";
-  const requested = status.workspaceRequestedMode;
-  const effect = status.workspaceMode === "recoveryPending" ? undefined : status.workspaceMode;
-  const fallback = managing && requested && effect && requested !== effect;
+  const fallback = managing && !status.paused && status.workspaceMode !== "recoveryPending" && !!status.workspaceFallbackReason;
   const primary = (() => {
     switch (state.primary) {
       case "enable":
@@ -64,12 +62,9 @@ export default function ManagementStrip({ status, empty, busy, manage, refresh, 
       <div>
         {/* Read once when the state changes, not on every count update. */}
         <strong role="status"><span className={state.shape === "on" ? "ws-state" : state.shape === "attention" ? "ws-warn" : "ws-muted"} aria-hidden="true">{SHAPES[state.shape]} </span>{state.heading}</strong>
-        {managing && effect && !status.paused && (fallback
-          ? <span className="ws-mode warn"><s>{MODE_NAMES[requested]}</s> <span aria-hidden="true">→</span><span className="ws-hidden"> using </span> {MODE_NAMES[effect]}</span>
-          : <span className="ws-mode">{MODE_NAMES[effect]}</span>)}
         <div className="ws-muted" id={reasonId}>{state.primary === "enable" && busy
           ? "Wait for the current change to finish."
-          : fallback && status.workspaceFallbackReason ? status.workspaceFallbackReason : state.reason}</div>
+          : fallback ? status.workspaceFallbackReason : state.reason}</div>
         {status.shortcutError && managing && <div className="ws-warn">
           <span aria-hidden="true">⚠ </span>{refusedChords(status.shortcutError).length
             ? "Another app holds some keys. Nimble’s other keys still work."

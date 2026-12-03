@@ -359,7 +359,6 @@ mod tests {
         for (canonical, legacy) in [
             ("workspaces", "desks"),
             ("workspaceMode", "deskMode"),
-            ("workspaceRequestedMode", "deskRequestedMode"),
             ("workspaceFallbackReason", "deskFallbackReason"),
             ("workspaceError", "deskError"),
         ] {

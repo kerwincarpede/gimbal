@@ -1241,7 +1241,6 @@ mod tests {
             config: Config {
                 named: Vec::new(),
                 overlay: String::new(),
-                mode: super::super::desk_config::Mode::Focus,
             },
             ..Default::default()
         };

@@ -1,68 +1,15 @@
 import { keyLabel } from "../app/keys";
 import { useHost } from "../app/platform";
-import type { Management, ManagementStatus, WorkspaceEdit } from "./api";
-import { MODE_NAMES, modeComeback } from "./managementState";
 import { SHORT_RULE_NAMES } from "./ruleModel";
 import { ChoiceCards, type SetupProps } from "./SetupControls";
 import { DEFAULT_ACCORDION } from "./tiling";
-
-/**
- * The mode switching uses now, beside the one tiling.toml asks for, with
- * why they differ and what, if anything, brings the chosen one back.
- */
-export function ModeInEffect({ status, requested, manage, disabled }: {
-  status: ManagementStatus;
-  requested: "focus" | "isolated";
-  manage: (action: Management) => void;
-  disabled: boolean;
-}) {
-  if (status.ownership !== "manager") {
-    return <p className="ws-muted">Takes effect while Nimble manages windows.</p>;
-  }
-  if (status.workspaceMode === "recoveryPending") {
-    return (
-      <div className="ws-effect warn" role="status">
-        <p><span aria-hidden="true">⚠ </span><strong>In effect: waiting for windows to come back.</strong> Nimble won’t place windows until they do.</p>
-        <button type="button" className="btn" disabled={disabled} onClick={() => manage("recover")}>Bring all windows back</button>
-      </div>
-    );
-  }
-  const asked = status.workspaceRequestedMode ?? requested;
-  if (status.paused) {
-    if (asked === "focus") return <p className="ws-muted">Paused. {MODE_NAMES.focus} comes back when you resume.</p>;
-    return (
-      <div className="ws-effect" role="status">
-        <p><strong>Paused.</strong> {MODE_NAMES[asked]} comes back when you resume.</p>
-        <button type="button" className="btn" disabled={disabled} onClick={() => manage("resume")}>Resume</button>
-      </div>
-    );
-  }
-  const effect = status.workspaceMode ?? "focus";
-  if (asked === effect) return <p className="ws-muted">In effect: {MODE_NAMES[effect]}</p>;
-  const comeback = modeComeback(status);
-  return (
-    <div className="ws-effect warn" role="status">
-      <dl>
-        <dt>You chose</dt><dd><s>{MODE_NAMES[asked]}</s></dd>
-        <dt>In effect</dt>
-        <dd><strong><span aria-hidden="true">⚠ </span>{MODE_NAMES[effect]}</strong>{!comeback && status.workspaceFallbackReason && <> · {status.workspaceFallbackReason}</>}</dd>
-        {comeback
-          ? <><dt>To change back</dt><dd>{comeback.step}</dd></>
-          : <><dt>Changes back</dt><dd>On its own when {MODE_NAMES[asked]} can work again. Nothing to do.</dd></>}
-      </dl>
-      {comeback?.action === "recover" && <button type="button" className="btn" disabled={disabled} onClick={() => manage("recover")}>Bring all windows back</button>}
-    </div>
-  );
-}
 
 function commandKey(direct: Record<string, unknown>, command: string) {
   return Object.entries(direct).find(([, value]) => value === command)?.[0];
 }
 
-/** Layout, floating and switching: the defaults every Workspace uses. */
-export default function LayoutSetup({ snapshot, disabled, save, saveStatus, edit, manage, openSpacing, openAppRules }: SetupProps & {
-  edit: (edit: WorkspaceEdit) => void;
-  manage: (action: Management) => void;
+/** Layout and floating windows: the defaults every Workspace uses. */
+export default function LayoutSetup({ snapshot, disabled, save, saveStatus, openSpacing, openAppRules }: SetupProps & {
   openSpacing: () => void;
   openAppRules: () => void;
 }) {
@@ -76,7 +23,7 @@ export default function LayoutSetup({ snapshot, disabled, save, saveStatus, edit
   return (
     <>
       <header>
-        <h2>Layout and switching</h2>
+        <h2>Layout</h2>
         {saveStatus}
       </header>
       <section className="ws-card" aria-labelledby="ws-layout-title">
@@ -108,17 +55,6 @@ export default function LayoutSetup({ snapshot, disabled, save, saveStatus, edit
           </button></li>
           {snapshot.overlay && <li>{snapshot.overlay} follows focus instead</li>}
         </ul>
-      </section>
-      <section className="ws-card" aria-labelledby="ws-switching-title">
-        <h3 id="ws-switching-title">Switching</h3>
-        <p className="ws-muted">What happens to other Workspaces on the same display</p>
-        <ChoiceCards label="Switching" value={snapshot.mode} disabled={disabled}
-          onChange={(mode) => edit({ kind: "mode", mode })}
-          options={[
-            { value: "focus", title: MODE_NAMES.focus, text: "Its windows come to the front. Other Workspaces’ windows stay visible behind them." },
-            { value: "isolated", title: MODE_NAMES.isolated, text: "Other Workspaces’ windows are parked at a bottom corner and come back when you switch to them." },
-          ]} />
-        <ModeInEffect status={snapshot.status} requested={snapshot.mode} manage={manage} disabled={disabled} />
       </section>
     </>
   );

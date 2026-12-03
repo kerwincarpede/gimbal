@@ -83,7 +83,7 @@ function backend({ platform = "linux", firstRun = false, update = null, leaders 
     live_workspace_request: ({ request }) => {
       if (request.kind === "load") return {
         folder: WORKSPACES.folder, revision: "r1", upgraded: false, upgradeError: null,
-        problem: null, notice: null, benches: [], workspaces: [], mode: "focus", overlay: "",
+        problem: null, notice: null, benches: [], workspaces: [], overlay: "",
         tiling: null, leaderKeys: [], status: { ownership: "unsupported", displays: [] },
       };
       throw new Error(`Unexpected live Workspace ${request.kind}`);

@@ -163,25 +163,30 @@ fn save(path: &Path, journal: &Journal) -> Result<(), String> {
     Ok(())
 }
 
-/// Admits isolation when the native display sample matches AppKit's screens
-/// and every display has a bottom corner free of other displays, where a
-/// window as large as the display can be parked.
-pub(crate) fn admit(topology: &Topology, screens: &[Screen]) -> Result<(), String> {
+/// Admits hiding when the native display sample matches AppKit's screens.
+/// A display whose bottom corners are both blocked by other displays still
+/// hides windows, in the less-blocked corner; the note names each such
+/// display, since a sliver of a hidden window may show there.
+pub(crate) fn admit(topology: &Topology, screens: &[Screen]) -> Result<Option<String>, String> {
     if !matches_screens(topology, screens) {
         return Err("The display arrangement does not match the screens macOS reports.".into());
     }
-    for &(id, bounds) in topology {
-        if parking_frame(bounds, (id, bounds), topology).is_none() {
-            let name = screens
+    let blocked: Vec<&str> = topology
+        .iter()
+        .filter(|&&(id, bounds)| !corner_free(bounds, (id, bounds), topology))
+        .map(|&(_, bounds)| {
+            screens
                 .iter()
                 .find(|screen| fits(screen.work_area, bounds))
-                .map_or("a display", |screen| screen.name.as_str());
-            return Err(format!(
-                "Other displays touch both bottom corners of {name}, so desks use focus-only mode."
-            ));
-        }
-    }
-    Ok(())
+                .map_or("a display", |screen| screen.name.as_str())
+        })
+        .collect();
+    Ok((!blocked.is_empty()).then(|| {
+        format!(
+            "Other displays touch both bottom corners of {}, so a sliver of a hidden window may show.",
+            blocked.join(" and ")
+        )
+    }))
 }
 
 fn matches_screens(topology: &Topology, screens: &[Screen]) -> bool {
@@ -241,27 +246,80 @@ fn clear_of_others(frame: Rect, display: u32, topology: &Topology) -> bool {
         .all(|&(id, bounds)| id == display || !intersects(frame, bounds))
 }
 
-/// Parks a window as AeroSpace does: its top-left 1 point inside the
-/// display's bottom-right corner, or with its top-right 1 point inside the
-/// bottom-left corner when another display adjoins the bottom-right one.
-fn parking_frame(frame: Rect, (id, bounds): (u32, Rect), topology: &Topology) -> Option<Rect> {
-    let y = bounds.y.checked_add(bounds.height)?.checked_sub(1)?;
-    let right = bounds.x.checked_add(bounds.width)?.checked_sub(1);
-    let left = bounds.x.checked_sub(frame.width)?.checked_add(1);
+/// How much of a frame lies over displays other than `display`.
+fn blocked_area(frame: Rect, display: u32, topology: &Topology) -> i64 {
+    topology
+        .iter()
+        .filter(|&&(id, _)| id != display)
+        .map(|&(_, bounds)| {
+            let wide = (i64::from(frame.x) + i64::from(frame.width))
+                .min(i64::from(bounds.x) + i64::from(bounds.width))
+                - i64::from(frame.x).max(i64::from(bounds.x));
+            let high = (i64::from(frame.y) + i64::from(frame.height))
+                .min(i64::from(bounds.y) + i64::from(bounds.height))
+                - i64::from(frame.y).max(i64::from(bounds.y));
+            wide.max(0) * high.max(0)
+        })
+        .sum()
+}
+
+/// The two bottom-corner frames a window can hide in: its top-left 1 point
+/// inside the display's bottom-right corner, then its top-right 1 point
+/// inside the bottom-left corner.
+fn corner_frames(frame: Rect, bounds: Rect) -> Vec<Rect> {
+    let Some(y) = bounds
+        .y
+        .checked_add(bounds.height)
+        .and_then(|y| y.checked_sub(1))
+    else {
+        return Vec::new();
+    };
+    let right = bounds
+        .x
+        .checked_add(bounds.width)
+        .and_then(|x| x.checked_sub(1));
+    let left = bounds
+        .x
+        .checked_sub(frame.width)
+        .and_then(|x| x.checked_add(1));
     [right, left]
         .into_iter()
         .flatten()
         .map(|x| Rect { x, y, ..frame })
-        .find(|parked| {
+        .filter(|parked| {
             parked.x.checked_add(parked.width).is_some()
                 && parked.y.checked_add(parked.height).is_some()
-                && clear_of_others(*parked, id, topology)
+        })
+        .collect()
+}
+
+/// Whether a window as large as the display can hide in a corner clear of
+/// every other display.
+fn corner_free(frame: Rect, (id, bounds): (u32, Rect), topology: &Topology) -> bool {
+    corner_frames(frame, bounds)
+        .iter()
+        .any(|parked| clear_of_others(*parked, id, topology))
+}
+
+/// Hides a window as AeroSpace does: in the bottom-right corner, or the
+/// bottom-left one when another display adjoins the bottom-right one. When
+/// other displays touch both, the less-blocked corner, where a sliver may show.
+fn parking_frame(frame: Rect, (id, bounds): (u32, Rect), topology: &Topology) -> Option<Rect> {
+    let corners = corner_frames(frame, bounds);
+    corners
+        .iter()
+        .copied()
+        .find(|parked| clear_of_others(*parked, id, topology))
+        .or_else(|| {
+            corners
+                .into_iter()
+                .min_by_key(|parked| blocked_area(*parked, id, topology))
         })
 }
 
 /// Whether a frame sits in a bottom corner of `display` as parking leaves
 /// it, allowing for the sliver macOS keeps on screen.
-fn in_corner(frame: Rect, (id, bounds): (u32, Rect), topology: &Topology) -> bool {
+fn in_corner(frame: Rect, bounds: Rect) -> bool {
     let (x, y) = (i64::from(frame.x), i64::from(frame.y));
     let (right, bottom) = (x + i64::from(frame.width), y + i64::from(frame.height));
     let left_edge = i64::from(bounds.x);
@@ -270,7 +328,7 @@ fn in_corner(frame: Rect, (id, bounds): (u32, Rect), topology: &Topology) -> boo
     let low = (bottom_edge - SLIVER..bottom_edge).contains(&y) && bottom > bottom_edge;
     let bottom_right = (right_edge - SLIVER..right_edge).contains(&x) && right > right_edge;
     let bottom_left = (left_edge + 1..=left_edge + SLIVER).contains(&right) && x < left_edge;
-    low && (bottom_right || bottom_left) && clear_of_others(frame, id, topology)
+    low && (bottom_right || bottom_left)
 }
 
 /// Whether a window is parked: entirely off screen, or in a display corner.
@@ -278,7 +336,7 @@ fn hidden(frame: Rect, topology: &Topology) -> bool {
     offscreen(frame, topology)
         || topology
             .iter()
-            .any(|&display| in_corner(frame, display, topology))
+            .any(|&(_, bounds)| in_corner(frame, bounds))
 }
 
 /// The display a desk's windows park on: the desk's own display when it is
@@ -337,7 +395,7 @@ fn move_verified(
     let accepts = |actual: Rect| {
         actual == frame
             || topology.iter().any(|&display| {
-                in_corner(frame, display, topology) && in_corner(actual, display, topology)
+                in_corner(frame, display.1) && in_corner(actual, display.1)
             })
     };
     let (id, current) = desktop
@@ -510,14 +568,19 @@ impl Isolation {
         })
     }
 
-    /// Whether desks may isolate now, or why they stay focus-only.
-    pub(crate) fn admission(&self, topology: &Topology, screens: &[Screen]) -> Result<(), String> {
+    /// Whether other Workspaces' windows may be hidden now, with a note on
+    /// displays where a sliver may show, or why not.
+    pub(crate) fn admission(
+        &self,
+        topology: &Topology,
+        screens: &[Screen],
+    ) -> Result<Option<String>, String> {
         if self.path.is_none() {
             return Err("Workspace recovery storage is unavailable.".into());
         }
         if self.pending {
             return Err(
-                "Restore the pending Workspace windows before isolating Workspaces.".into(),
+                "Restore the pending Workspace windows before hiding Workspaces.".into(),
             );
         }
         if let Some(error) = &self.declined {
@@ -667,7 +730,7 @@ impl Isolation {
             } else {
                 parking_display(screens, &topology, destination, before)
                     .and_then(|parking| parking_frame(before, parking, &topology))
-                    .ok_or("Other displays touch both bottom corners of this desk's display.")?
+                    .ok_or("This Workspace's display has no bottom corner to hide windows in.")?
             };
             let entry = Entry {
                 identity: identity.clone(),
@@ -1882,14 +1945,14 @@ mod tests {
     }
 
     #[test]
-    fn admits_any_arrangement_with_a_free_bottom_corner_on_every_display() {
+    fn admits_any_arrangement_and_names_displays_with_both_bottom_corners_blocked() {
         let (_, _, screens) = window_setup();
         let topology = vec![(1, rect(0, 0, 1000, 640)), (2, rect(-300, 0, 300, 550))];
-        assert_eq!(admit(&topology, &screens), Ok(()));
+        assert_eq!(admit(&topology, &screens), Ok(None));
         assert!(admit(&topology, &screens[..1]).is_err());
         let dir = tempfile::tempdir().unwrap();
         let mut isolation = Isolation::open(Ok(dir.path().join("recovery.json")));
-        assert_eq!(isolation.admission(&topology, &screens), Ok(()));
+        assert_eq!(isolation.admission(&topology, &screens), Ok(None));
         isolation.decline("A move failed.".into());
         assert_eq!(
             isolation.admission(&topology, &screens),
@@ -1897,7 +1960,8 @@ mod tests {
         );
         assert!(Isolation::default().admission(&topology, &screens).is_err());
 
-        // A centre display flanked below on both sides has no free corner.
+        // A centre display flanked below on both sides has no free corner: it
+        // still hides windows, in the less-blocked one, and says so.
         let screens = vec![
             screen("M", rect(0, 25, 1000, 575), true),
             screen("L", rect(-1000, 300, 1000, 600), false),
@@ -1908,42 +1972,11 @@ mod tests {
             (2, rect(-1000, 300, 1000, 600)),
             (3, rect(1000, 300, 1000, 600)),
         ];
-        let error = admit(&topology, &screens).unwrap_err();
-        assert!(error.contains("both bottom corners of M"));
-        assert!(error.contains("focus-only"));
-    }
-
-    #[test]
-    fn falls_back_before_any_write_when_a_window_cannot_park() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("recovery.json");
-        let mut isolation = Isolation::open(Ok(path.clone()));
-        let (mut fake, windows, screens) = window_setup();
-        // A display below and to the right of A, reached only by window 1's
-        // corner frame, and one touching A's bottom-left corner.
-        let topology = vec![
-            (1, rect(0, 0, 1000, 640)),
-            (2, rect(-300, 0, 300, 700)),
-            (3, rect(1050, 700, 100, 100)),
-        ];
-        fake.topology = topology.clone();
-        let error = isolation
-            .switch(
-                &mut fake,
-                Switch {
-                    topology,
-                    screens: &screens,
-                    view: &view(),
-                    windows: &windows,
-                    display: "A",
-                    selection_only: true,
-                    unparked_transfers: &[],
-                    transfers: &[],
-                },
-            )
-            .unwrap_err();
-        assert!(error.contains("both bottom corners"));
-        assert!(fake.written.is_empty());
-        assert!(!path.exists());
+        let note = admit(&topology, &screens).unwrap().unwrap();
+        assert!(note.contains("both bottom corners of M"), "{note}");
+        assert!(note.contains("sliver"), "{note}");
+        let hidden = parking_frame(rect(0, 0, 400, 300), topology[0], &topology).unwrap();
+        assert_eq!(hidden.y, 599);
+        assert!(blocked_area(hidden, 1, &topology) > 0);
     }
 }
