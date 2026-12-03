@@ -21,6 +21,7 @@
 .set-row .set-wide .cfg-files .path { margin-top: 0; }
 .set-row b { font-weight: 600; }
 .set-row p { margin: 2px 0 0; color: var(--ink-2); font-size: 13px; }
+.set-row .row-actions { display: flex; align-items: center; gap: 8px; }
 /* About: the logo and a line about Nimble, then the details. */
 .about-hero { display: grid; gap: 12px; justify-items: start; padding: 10px 2px 6px; }
 .about-hero p { margin: 0; max-width: 520px; color: var(--ink-2); font-size: 14px; line-height: 1.5; }

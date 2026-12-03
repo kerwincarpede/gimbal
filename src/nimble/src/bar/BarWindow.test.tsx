@@ -4,12 +4,17 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it } from "vitest";
 import { mockCommands } from "../test/mockCommands";
 import BarWindow from "./BarWindow";
-import { BAR_STATE_EVENT, type BarState } from "./api";
+import { BAR_STATE_EVENT, type BarLayout, type BarState, type BarWidgetSetting } from "./api";
 
-function displayState(count: number, notched = true): BarState {
+function displayState(
+  count: number,
+  notched = true,
+  layout: BarLayout = notched ? "wings" : "full",
+  widgets: BarWidgetSetting[] = [],
+): BarState {
   return {
     revision: 1,
-    display: { id: "local", notchWidth: notched ? 160 : 0, notchHeight: notched ? 32 : 0, notchOffset: 0 },
+    display: { id: "local", notchWidth: notched ? 160 : 0, notchHeight: notched ? 32 : 0, notchOffset: 0, layout, narrow: false, widgets },
     workspaces: {
       managing: true,
       rows: Array.from({ length: count }, (_, index) => ({
@@ -87,5 +92,33 @@ describe("Workspace bar", () => {
     await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 2 }));
     expect(screen.getByText("Window management is off")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Workspace 2" })).not.toBeInTheDocument();
+  });
+
+  it("draws a rail with the Workspaces in one column and flags narrow displays", async () => {
+    const state = displayState(4, false, "rail-left");
+    mockCommands({ bar_state: () => ({ ...state, display: { ...state.display, narrow: true } }) });
+    render(<BarWindow />);
+    const bar = await screen.findByRole("main");
+    expect(bar).toHaveClass("bar-rail", "bar-rail-left", "bar-narrow");
+    const nav = screen.getByRole("navigation", { name: "Workspaces" });
+    expect(nav.children).toHaveLength(1);
+    expect(nav.children[0].children).toHaveLength(4);
+    expect(bar.querySelector("hr")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Close Workspace bar" })).toBeInTheDocument();
+  });
+
+  it("leaves a rail on a notched display unsplit and hides a turned-off widget", async () => {
+    mockCommands({ bar_state: () => displayState(6, true, "rail-right") });
+    const { unmount } = render(<BarWindow />);
+    const nav = await screen.findByRole("navigation", { name: "Workspaces" });
+    expect(nav.children).toHaveLength(1);
+    expect(nav.children[0].children).toHaveLength(6);
+    unmount();
+
+    mockCommands({ bar_state: () => displayState(3, true, "full", [{ id: "workspaces", enabled: false }]) });
+    render(<BarWindow />);
+    expect(await screen.findByRole("main")).toHaveClass("bar-full");
+    expect(screen.queryByRole("navigation", { name: "Workspaces" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Workspaces" })).toBeInTheDocument();
   });
 });
