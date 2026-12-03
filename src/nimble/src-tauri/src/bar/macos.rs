@@ -429,7 +429,10 @@ fn update_reservations(app: &AppHandle) {
             .values()
             .map(|panel| (panel.display.id.clone(), panel.bottom))
             .collect();
-        (reservations, registry.panels.values().any(|panel| panel.shown))
+        (
+            reservations,
+            registry.panels.values().any(|panel| panel.shown),
+        )
     };
     {
         let mut current = RESERVATIONS.write().unwrap();
