@@ -1,11 +1,24 @@
 import { invoke } from "@tauri-apps/api/core";
 
+/** The four layouts a display can choose. */
+export type BarLayout = "wings" | "full" | "rail-left" | "rail-right";
+
+/** A widget's place in a display's order and whether it shows. Mirrors `WidgetSetting` in src-tauri/src/bar/settings.rs. */
+export interface BarWidgetSetting {
+  id: string;
+  enabled: boolean;
+}
+
 /** Mirrors `Display` in src-tauri/src/bar/mod.rs. Geometry is in AppKit points. */
 export interface BarDisplay {
   id: string;
   notchWidth: number;
   notchHeight: number;
   notchOffset: number;
+  layout: BarLayout;
+  /** Below about 1,500 points wide. */
+  narrow: boolean;
+  widgets: BarWidgetSetting[];
 }
 
 /** Mirrors `Workspace` in src-tauri/src/bar/mod.rs. */
@@ -55,11 +68,22 @@ export function barOpenWorkspaces(): Promise<void> {
 export interface BarSettingsStatus {
   enabled: boolean;
   menuBarAutoHide: boolean;
+  displays: BarDisplayStatus[];
+}
+
+/** A connected display and its saved choices. `auto` means the display's default layout. */
+export interface BarDisplayStatus {
+  id: string;
+  name: string;
+  notched: boolean;
+  layout: BarLayout | "auto";
+  widgets: BarWidgetSetting[];
 }
 
 export interface BarSettingsRequest {
   enabled?: boolean;
   openMenuBarSettings?: boolean;
+  display?: { id: string; layout?: BarLayout | "auto"; widgets?: BarWidgetSetting[] };
 }
 
 /** Reads or saves the opt-in and can open the macOS menu bar preferences. */

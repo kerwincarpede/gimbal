@@ -18,17 +18,18 @@ use objc2_app_kit::{
     NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceScreensDidSleepNotification,
     NSWorkspaceScreensDidWakeNotification,
 };
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSRect};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize};
 use tauri::{
     AppHandle, Emitter, Listener, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
+use super::layout::{self, Frame, Geometry, Layout, Reservation};
+use super::settings::BarSettings;
 use super::{Display, Snapshot, Workspaces, settings};
 
-const HEIGHT: f64 = 32.0;
 const STATE_CHANGED: &str = "bar://state-changed";
 static VISIBLE: AtomicBool = AtomicBool::new(false);
-static RESERVATIONS: RwLock<BTreeMap<String, i32>> = RwLock::new(BTreeMap::new());
+static RESERVATIONS: RwLock<BTreeMap<String, Reservation>> = RwLock::new(BTreeMap::new());
 
 #[derive(Default)]
 struct State {
@@ -47,7 +48,7 @@ struct Registry {
 struct PanelState {
     display: Display,
     shown: bool,
-    bottom: i32,
+    reservation: Reservation,
 }
 
 impl Registry {
@@ -63,6 +64,7 @@ impl Registry {
 #[derive(Default)]
 struct Desktop {
     enabled: bool,
+    settings: BarSettings,
     asleep: bool,
     closed: BTreeSet<String>,
     panels: BTreeMap<String, Panel>,
@@ -195,18 +197,21 @@ fn apply(app: &AppHandle) {
     let revision = app.state::<State>().request.fetch_add(1, Ordering::Relaxed) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let enabled = settings::load(&app).enabled;
+        let saved = settings::load(&app);
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
             if handle.state::<State>().request.load(Ordering::Relaxed) != revision {
                 return;
             }
             let changed = DESKTOP.with_borrow_mut(|desktop| {
-                if desktop.enabled == enabled {
+                if desktop.enabled == saved.enabled && desktop.settings == saved {
                     return false;
                 }
-                desktop.enabled = enabled;
-                desktop.closed.clear();
+                if desktop.enabled != saved.enabled {
+                    desktop.closed.clear();
+                }
+                desktop.enabled = saved.enabled;
+                desktop.settings = saved;
                 true
             });
             if changed && let Some(mtm) = MainThreadMarker::new() {
@@ -220,7 +225,15 @@ fn label(id: &str) -> String {
     format!("bar-{id}")
 }
 
-fn screens(mtm: MainThreadMarker) -> Vec<(Display, NSRect, i32, bool)> {
+struct Screen {
+    display: Display,
+    name: String,
+    frame: NSRect,
+    reservation: Reservation,
+    full_screen: bool,
+}
+
+fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
     let screens = NSScreen::screens(mtm);
     let Some(primary) = screens.firstObject() else {
         return Vec::new();
@@ -230,7 +243,8 @@ fn screens(mtm: MainThreadMarker) -> Vec<(Display, NSRect, i32, bool)> {
         .iter()
         .filter_map(|screen| {
             let id = crate::workspace::display_uuid(crate::workspace::screen_number(&screen)?)?;
-            let mut frame = screen.frame();
+            let full = screen.frame();
+            let visible = screen.visibleFrame();
             let notch_height = if objc2::available!(macos = 12.0) {
                 screen.safeAreaInsets().top
             } else {
@@ -240,44 +254,104 @@ fn screens(mtm: MainThreadMarker) -> Vec<(Display, NSRect, i32, bool)> {
                 let left = screen.auxiliaryTopLeftArea().size.width;
                 let right = screen.auxiliaryTopRightArea().size.width;
                 (
-                    (frame.size.width - left - right).max(0.0),
+                    (full.size.width - left - right).max(0.0),
                     (left - right) / 2.0,
                 )
             } else {
                 (0.0, 0.0)
             };
-            let height = HEIGHT.max(notch_height);
-            frame.origin.y += frame.size.height - height;
-            frame.size.height = height;
+            let choice = saved.displays.get(&id).cloned().unwrap_or_default();
+            let layout = Layout::resolve(&choice.layout, notch_height > 0.0);
+            let to_frame = |rect: NSRect| Frame {
+                x: rect.origin.x,
+                y: rect.origin.y,
+                width: rect.size.width,
+                height: rect.size.height,
+            };
+            let Geometry { frame, reservation } = layout::geometry(
+                layout,
+                to_frame(full),
+                to_frame(visible),
+                notch_height,
+                desktop_top,
+            );
+            let frame = NSRect::new(
+                NSPoint::new(frame.x, frame.y),
+                NSSize::new(frame.width, frame.height),
+            );
             let full_screen = super::spaces::is_full_screen(&id);
             let display = Display {
                 id,
                 notch_width,
                 notch_height,
                 notch_offset,
+                layout: layout.name(),
+                narrow: layout::is_narrow(full.size.width),
+                widgets: choice.widgets,
             };
-            let bottom = (desktop_top - frame.origin.y).ceil() as i32;
-            Some((display, frame, bottom, full_screen))
+            let name = screen.localizedName().to_string();
+            Some(Screen {
+                display,
+                name,
+                frame,
+                reservation,
+                full_screen,
+            })
         })
         .collect()
+}
+
+/// Each connected display's id, name and whether it has a camera notch.
+pub(super) fn connected(app: &AppHandle) -> Vec<(String, String, bool)> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let sent = app.run_on_main_thread(move || {
+        if let Some(mtm) = MainThreadMarker::new() {
+            let found = screens(mtm, &BarSettings::default())
+                .into_iter()
+                .map(|screen| {
+                    (
+                        screen.display.id,
+                        screen.name,
+                        screen.display.notch_height > 0.0,
+                    )
+                })
+                .collect();
+            let _ = sender.send(found);
+        }
+    });
+    if sent.is_err() {
+        return Vec::new();
+    }
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap_or_default()
 }
 
 fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
     // Move the map out before calling AppKit or Tauri. Both can deliver
     // window events synchronously while a panel is shown or destroyed.
-    let (enabled, asleep, closed, mut previous, mut parked) = DESKTOP.with_borrow_mut(|desktop| {
-        (
-            desktop.enabled,
-            desktop.asleep,
-            desktop.closed.clone(),
-            std::mem::take(&mut desktop.panels),
-            std::mem::take(&mut desktop.parked),
-        )
-    });
+    let (enabled, saved, asleep, closed, mut previous, mut parked) =
+        DESKTOP.with_borrow_mut(|desktop| {
+            (
+                desktop.enabled,
+                desktop.settings.clone(),
+                desktop.asleep,
+                desktop.closed.clone(),
+                std::mem::take(&mut desktop.panels),
+                std::mem::take(&mut desktop.parked),
+            )
+        });
 
     let mut next = BTreeMap::new();
     if enabled {
-        for (display, frame, bottom, full_screen) in screens(mtm) {
+        for Screen {
+            display,
+            frame,
+            reservation,
+            full_screen,
+            ..
+        } in screens(mtm, &saved)
+        {
             let label = label(&display.id);
             if closed.contains(&label) {
                 continue;
@@ -286,7 +360,7 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             let panel_state = PanelState {
                 display,
                 shown,
-                bottom,
+                reservation,
             };
             let (changed, is_new) = {
                 let state = app.state::<State>();
@@ -468,10 +542,10 @@ pub(super) fn close(app: &AppHandle, label: &str) {
 
 /// A hidden bar keeps its space so windows stay put through full screen and
 /// sleep; only a bar that is closed or disabled, and so absent, releases it.
-fn reservations(panels: &BTreeMap<String, PanelState>) -> (BTreeMap<String, i32>, bool) {
+fn reservations(panels: &BTreeMap<String, PanelState>) -> (BTreeMap<String, Reservation>, bool) {
     let reserved = panels
         .values()
-        .map(|panel| (panel.display.id.clone(), panel.bottom))
+        .map(|panel| (panel.display.id.clone(), panel.reservation))
         .collect();
     (reserved, panels.values().any(|panel| panel.shown))
 }
@@ -493,8 +567,8 @@ fn update_reservations(app: &AppHandle) {
     }
 }
 
-/// The bottom edge of the visible bar in top-left desktop coordinates.
-pub(super) fn reserved_top(id: &str) -> Option<i32> {
+/// The edges the visible bar claims in top-left desktop coordinates.
+pub(super) fn reservation(id: &str) -> Option<Reservation> {
     RESERVATIONS.read().unwrap().get(id).copied()
 }
 
@@ -530,8 +604,6 @@ pub(crate) fn publish(app: &AppHandle, workspaces: Workspaces) {
 
 #[cfg(test)]
 mod tests {
-    use objc2_foundation::{NSPoint, NSSize};
-
     use super::*;
 
     fn panel(id: &str, shown: bool, bottom: i32) -> (String, PanelState) {
@@ -540,15 +612,28 @@ mod tests {
             notch_width: 0.0,
             notch_height: 0.0,
             notch_offset: 0.0,
+            layout: "full",
+            narrow: false,
+            widgets: Vec::new(),
         };
         (
             label(id),
             PanelState {
                 display,
                 shown,
-                bottom,
+                reservation: Reservation {
+                    top: Some(bottom),
+                    ..Reservation::default()
+                },
             },
         )
+    }
+
+    fn top(bottom: i32) -> Reservation {
+        Reservation {
+            top: Some(bottom),
+            ..Reservation::default()
+        }
     }
 
     #[test]
@@ -557,19 +642,19 @@ mod tests {
         let (reserved, visible) = reservations(&panels);
         assert_eq!(
             reserved,
-            BTreeMap::from([("a".into(), 32), ("b".into(), 40)])
+            BTreeMap::from([("a".into(), top(32)), ("b".into(), top(40))])
         );
         assert!(visible);
         panels.remove(&label("a"));
         let (reserved, visible) = reservations(&panels);
-        assert_eq!(reserved, BTreeMap::from([("b".into(), 40)]));
+        assert_eq!(reserved, BTreeMap::from([("b".into(), top(40))]));
         assert!(!visible);
         panels.clear();
         assert_eq!(reservations(&panels), (BTreeMap::new(), false));
     }
 
     fn rect(x: f64, y: f64) -> NSRect {
-        NSRect::new(NSPoint::new(x, y), NSSize::new(1512.0, HEIGHT))
+        NSRect::new(NSPoint::new(x, y), NSSize::new(1512.0, layout::BAR_HEIGHT))
     }
 
     #[test]

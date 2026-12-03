@@ -1,5 +1,7 @@
 //! The Workspace bar and its desktop integration.
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod layout;
 #[cfg(target_os = "macos")]
 mod macos;
 pub(crate) mod settings;
@@ -19,6 +21,11 @@ pub(crate) struct Display {
     notch_width: f64,
     notch_height: f64,
     notch_offset: f64,
+    /// One of `wings`, `full`, `rail-left` and `rail-right`.
+    layout: &'static str,
+    /// Below about 1,500 points.
+    narrow: bool,
+    widgets: Vec<settings::WidgetSetting>,
 }
 
 /// Mirrors `BarWorkspace` in `src/bar/api.ts`.
@@ -55,6 +62,12 @@ pub(crate) struct Snapshot {
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{has_visible_panels, publish};
 
+/// Connected displays as id, name and whether they have a camera notch.
+#[cfg(target_os = "macos")]
+pub(crate) fn connected_displays(app: &AppHandle) -> Vec<(String, String, bool)> {
+    macos::connected(app)
+}
+
 /// Starts the bar lifecycle on platforms that provide a native panel.
 pub(crate) fn start(app: &AppHandle) {
     #[cfg(target_os = "macos")]
@@ -73,26 +86,14 @@ pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
     let _ = (window, event);
 }
 
-/// Clips the visible tiling area to the bar's edge on this display.
+/// Clips the visible tiling area to the bar's edges on this display.
 pub(crate) fn available_area(id: &str, visible: crate::tiling::Rect) -> crate::tiling::Rect {
     #[cfg(target_os = "macos")]
-    if let Some(bottom) = macos::reserved_top(id) {
-        return reserve_top(visible, bottom);
+    if let Some(reservation) = macos::reservation(id) {
+        return layout::reserve(visible, &reservation);
     }
     #[cfg(not(target_os = "macos"))]
     let _ = id;
-    visible
-}
-
-#[cfg(any(target_os = "macos", test))]
-fn reserve_top(mut visible: crate::tiling::Rect, bottom: i32) -> crate::tiling::Rect {
-    // AppKit may already exclude part or all of the row, including the
-    // camera's cutout. Reserve only the portion inside its visible frame.
-    let inset = bottom
-        .saturating_sub(visible.y)
-        .clamp(0, visible.height.max(0));
-    visible.y += inset;
-    visible.height -= inset;
     visible
 }
 
@@ -141,37 +142,4 @@ pub(crate) fn bar_open_workspaces(window: WebviewWindow) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     let _ = window;
     Err("This window has no Workspace bar.".into())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::reserve_top;
-    use crate::tiling::Rect;
-
-    #[test]
-    fn reserve_only_the_part_of_the_bar_inside_the_work_area() {
-        let work_area = Rect {
-            x: -1440,
-            y: 50,
-            width: 1440,
-            height: 850,
-        };
-        assert_eq!(reserve_top(work_area, 44), work_area);
-        assert_eq!(
-            reserve_top(work_area, 60),
-            Rect {
-                y: 60,
-                height: 840,
-                ..work_area
-            },
-        );
-        assert_eq!(
-            reserve_top(work_area, 1000),
-            Rect {
-                y: 900,
-                height: 0,
-                ..work_area
-            },
-        );
-    }
 }

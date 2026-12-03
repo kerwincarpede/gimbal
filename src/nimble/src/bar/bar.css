@@ -30,10 +30,11 @@
   padding-inline: 12px;
 }
 
-.bar-leading { justify-self: start; }
-.bar-trailing { justify-self: end; }
+.bar-leading { grid-column: 1; justify-self: start; }
+.bar-trailing { grid-column: 3; justify-self: end; }
 .bar-centre {
   justify-self: center;
+  grid-column: 2;
   translate: var(--bar-camera-offset) 0;
 }
 
@@ -156,4 +157,41 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
+}
+
+.bar-narrow .bar-workspace-name { max-inline-size: 8ch; }
+
+/* A rail is 48 points wide and full height. Labels stay upright. */
+.bar-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  padding-block: 8px;
+  background: var(--bar-bg);
+}
+
+.bar-rail-left { border-right: 1px solid var(--line); }
+.bar-rail-right { border-left: 1px solid var(--line); }
+
+.bar-rail :is(.bar-rail-top, .bar-rail-middle, .bar-rail-bottom, .bar-centre, .bar-workspace-row) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  min-width: 0;
+}
+
+.bar-rail-middle { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.bar-rail .bar-slot { width: 36px; min-width: 0; padding-inline: 0; }
+.bar-rail .bar-workspace-name { display: none; }
+.bar-rail .bar-status { font-size: 11px; }
+
+.bar-divider {
+  width: 24px;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--line-2);
 }
