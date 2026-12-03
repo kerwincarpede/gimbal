@@ -16,7 +16,7 @@ pub(in crate::workspace) mod macos;
 #[cfg(target_os = "windows")]
 pub(in crate::workspace) mod windows;
 
-/// The most app IDs one `checkApps` request may ask about.
+/// The most app IDs one lookup request may ask about.
 pub(super) const MAX_CHECKS: usize = 1000;
 
 /// An app a user can launch, with the ID this platform launches it by.
@@ -53,6 +53,15 @@ pub(super) fn check(apps: &[AppId]) -> Vec<bool> {
     let found = windows::check(apps);
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     let found = vec![false; apps.len()];
+    found
+}
+
+/// The names of registered macOS bundles, with a miss for each unknown ID.
+pub(super) fn bundle_names(bundle_ids: &[String]) -> Vec<Option<String>> {
+    #[cfg(target_os = "macos")]
+    let found = macos::bundle_names(bundle_ids);
+    #[cfg(not(target_os = "macos"))]
+    let found = vec![None; bundle_ids.len()];
     found
 }
 
@@ -187,6 +196,15 @@ mod tests {
 
     fn desktop(id: &str) -> AppId {
         AppId::DesktopId { id: id.into() }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn bundle_name_lookup_returns_a_miss_for_each_id_on_other_platforms() {
+        assert_eq!(
+            bundle_names(&["com.apple.finder".to_owned(), "com.test.unknown".to_owned()]),
+            [None, None]
+        );
     }
 
     #[test]

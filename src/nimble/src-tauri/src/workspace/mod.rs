@@ -121,6 +121,8 @@ pub enum WorkspaceRequest {
     Apps,
     /// Whether each app ID resolves to an installed app on this computer.
     CheckApps { apps: Vec<AppId> },
+    /// Names of registered macOS app bundles, in request order.
+    BundleNames { bundle_ids: Vec<String> },
     /// Reads the windows open now, so a new profile can start from them.
     OpenWindows,
     /// The last runs of a profile, newest first.
@@ -352,6 +354,17 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
                 ));
             }
             Ok(json!(blocking(move || Ok(apps::check(&apps))).await?))
+        }
+        WorkspaceRequest::BundleNames { bundle_ids } => {
+            if bundle_ids.len() > apps::MAX_CHECKS {
+                return Err(format!(
+                    "Look up at most {} bundle IDs at a time.",
+                    apps::MAX_CHECKS
+                ));
+            }
+            Ok(json!(
+                blocking(move || Ok(apps::bundle_names(&bundle_ids))).await?
+            ))
         }
         WorkspaceRequest::OpenWindows => {
             let handle = app.clone();

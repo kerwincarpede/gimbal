@@ -97,6 +97,7 @@ export interface RuleRow {
   key: string;
   kind: RuleKind;
   label: string;
+  displayName?: string;
   ids: AppRule[];
 }
 
@@ -154,6 +155,23 @@ function installedName(rule: AppRule, platform: Platform, apps: InstalledApp[] |
   return apps?.find((app) => ruleNamesApp(rule, platform, app))?.name;
 }
 
+/** A macOS bundle ID whose rule has no distinct label. */
+export function bundleIdForName(rule: AppRule, platform: Platform): string | undefined {
+  const id = rule.bundleId?.trim();
+  const label = rule.label?.trim();
+  return platform === "macos" && id && (!label || label === id) ? id : undefined;
+}
+
+/** The display name of this bundle in the picker catalog, when it is listed. */
+export function catalogBundleName(id: string, apps: InstalledApp[]): string | undefined {
+  return apps.find((app) => app.app.kind === "bundleId" && app.app.id === id)?.name;
+}
+
+/** The name to show for a rule row. The original label still identifies the group. */
+export function rowName(row: RuleRow): string {
+  return row.displayName ?? row.label;
+}
+
 /** The name a rule shows: its label, the installed app it names, its app name, or its ID. */
 export function ruleName(rule: AppRule, platform: Platform, apps: InstalledApp[] | null): string {
   return rule.label?.trim() || installedName(rule, platform, apps) || rule.appName?.trim() || ruleIdText(rule);
@@ -203,7 +221,7 @@ export type RuleFilter = "all" | RuleKind;
 export function filterRows(rows: RuleRow[], text: string, filter: RuleFilter): RuleRow[] {
   const query = text.trim().toLowerCase();
   return rows.filter((row) => (filter === "all" || row.kind === filter)
-    && (!query || row.label.toLowerCase().includes(query) || row.ids.some((id) => ruleIdText(id).toLowerCase().includes(query))));
+    && (!query || rowName(row).toLowerCase().includes(query) || row.ids.some((id) => ruleIdText(id).toLowerCase().includes(query))));
 }
 
 /** The parked windows a row's app still has to bring back before it is released. */

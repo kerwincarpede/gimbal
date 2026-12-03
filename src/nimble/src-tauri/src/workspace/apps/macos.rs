@@ -60,3 +60,37 @@ pub(super) fn check(apps: &[AppId]) -> Vec<bool> {
             .collect()
     })
 }
+
+/// The bundle names Launch Services can resolve, in request order.
+pub(super) fn bundle_names(bundle_ids: &[String]) -> Vec<Option<String>> {
+    autoreleasepool(|_| {
+        let workspace = NSWorkspace::sharedWorkspace();
+        bundle_ids
+            .iter()
+            .map(|id| {
+                let id = id.trim();
+                if id.is_empty() || id.contains('\0') {
+                    return None;
+                }
+                let url =
+                    workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(id))?;
+                let path = url.path()?.to_string();
+                bundle_name(std::path::Path::new(&path))
+            })
+            .collect()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bundle_names;
+
+    #[test]
+    fn resolves_finder_and_preserves_unknown_bundle_ids_as_misses() {
+        let names = bundle_names(&[
+            "com.apple.finder".to_owned(),
+            "com.nimble.test.nonexistent-app-7ab10d5".to_owned(),
+        ]);
+        assert_eq!(names, [Some("Finder".to_owned()), None]);
+    }
+}

@@ -9,6 +9,7 @@ import { useInstalledApps } from "../workspace/apps";
 import AddRuleDialog from "./AddRuleDialog";
 import ManualId from "./ManualId";
 import type { AppRulesState } from "./useAppRules";
+import { useRuleNames } from "./useRuleNames";
 import type { ManagementStatus } from "./api";
 import {
   PLACEMENT,
@@ -19,7 +20,7 @@ import {
   otherPlatformRules,
   pendingFor,
   ruleIdText,
-  ruleRows,
+  rowName,
   sameRule,
   type RuleChoice,
   type RuleFilter,
@@ -88,6 +89,7 @@ function RuleEditor({ row, platform, busy, onSave, onClose }: {
   const name = useId();
   const [choice, setChoice] = useState<RuleChoice>(row.kind);
   const others = row.ids.length > 1;
+  const label = rowName(row);
   return (
     <div className="ar-editor" onKeyDown={(event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -96,7 +98,7 @@ function RuleEditor({ row, platform, busy, onSave, onClose }: {
       }
     }}>
       <fieldset className="ar-choices">
-        <legend>Rule for {row.label}</legend>
+        <legend>Rule for {label}</legend>
         {(["layout", "float", "exclude"] as const).map((option) => (
           <label key={option} className={`ar-choice${choice === option ? " on" : ""}`}>
             <input type="radio" name={name} value={option} checked={choice === option} autoFocus={choice === option}
@@ -119,12 +121,12 @@ function RuleEditor({ row, platform, busy, onSave, onClose }: {
           {row.ids.map((id) => (
             <li key={ruleIdText(id)}>
               <code>{ruleIdText(id)}</code>
-              {others && <button type="button" className="link-btn" disabled={busy} aria-label={`Remove ${ruleIdText(id)} from ${row.label}`}
+              {others && <button type="button" className="link-btn" disabled={busy} aria-label={`Remove ${ruleIdText(id)} from ${label}`}
                 onClick={() => onSave({ label: row.label, apps: bare(row).filter((other) => !sameRule(other, id)), rule: PLACEMENT[row.kind], remove: [id] })}>Remove</button>}
             </li>
           ))}
         </ul>
-        <ManualId platform={platform} label={`Add another ID to ${row.label}, such as a helper app`} action="Add ID"
+        <ManualId platform={platform} label={`Add another ID to ${label}, such as a helper app`} action="Add ID"
           onAdd={(rule) => {
             if (!row.ids.some((id) => sameRule(id, rule))) onSave({ label: row.label, apps: [...bare(row), rule], rule: PLACEMENT[row.kind] });
           }} />
@@ -210,7 +212,7 @@ export default function AppRulesPanel({ state, platform, overlay, status, editab
   const addButton = useRef<HTMLButtonElement>(null);
   const filterField = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
-  const rows = rules ? ruleRows(rules, platform, apps) : [];
+  const { rows, lookup } = useRuleNames(rules, platform, apps);
   const shown = filterRows(rows, text, filter);
   const releases = status.pendingExclusionReleases ?? rules?.pendingReleases ?? [];
   // Releases no visible row shows, such as under a filter, still need a notice.
@@ -238,8 +240,7 @@ export default function AppRulesPanel({ state, platform, overlay, status, editab
     focusLabel.current = null;
     return false;
   };
-  const describe = (rule: RuleChange) => {
-    const name = rule.label ?? "The app";
+  const describe = (rule: RuleChange, name = rule.label ?? "The app") => {
     return rule.rule === "useWorkspaceLayout" ? `Removed the rule for ${name}. It uses the Workspace layout.`
       : `${name}: ${rule.rule === "floatOnWorkspace" ? RULE_NAMES.float : RULE_NAMES.exclude}.`;
   };
@@ -301,23 +302,24 @@ export default function AppRulesPanel({ state, platform, overlay, status, editab
               {shown.map((row) => {
                 const pending = row.kind === "exclude" ? pendingFor(row, releases) : [];
                 const editing = open === row.key;
+                const label = rowName(row);
                 return (
                   <li key={row.key} className={`ar-row ${row.kind}`}>
                     <div className="ar-line">
-                      <AppTile name={row.label} size={30} />
+                      <AppTile name={label} size={30} />
                       <span className="ar-name">
-                        <strong>{row.label}</strong>
+                        <strong>{label}</strong>
                         <small className="mono">{row.ids.map(ruleIdText).join(" · ")}</small>
                       </span>
                       <button type="button" className="ar-rule" data-rule={row.label.toLowerCase()} aria-expanded={editing} disabled={locked && !editing}
-                        aria-label={`${row.label}: ${RULE_NAMES[row.kind]}. Change rule`}
+                        aria-label={`${label}: ${RULE_NAMES[row.kind]}. Change rule`}
                         onClick={() => setOpen(editing ? null : row.key)}>
                         <Icon name={row.kind} />{RULE_NAMES[row.kind]}<Icon name="chev" className="ar-down" />
                       </button>
                     </div>
                     {pending.length > 0 && <Pending releases={pending} busy={busy} onRecover={onRecover} onRetry={onRetry} />}
                     {editing && <RuleEditor row={row} platform={platform} busy={saving}
-                      onSave={(rule) => void change(rule, describe(rule))}
+                      onSave={(rule) => void change(rule, describe(rule, label))}
                       onClose={() => {
                         focusLabel.current = row.label;
                         setOpen(null);
@@ -339,7 +341,7 @@ export default function AppRulesPanel({ state, platform, overlay, status, editab
         </>
       )}
       {adding && rules && (
-        <AddRuleDialog platform={platform} rows={rows} saving={saving} error={error} managing={status.ownership === "manager" && !status.paused}
+        <AddRuleDialog platform={platform} rows={rows} lookupBundleNames={lookup} saving={saving} error={error} managing={status.ownership === "manager" && !status.paused}
           isolated={status.workspaceMode === "isolated"} shortName={(row) => (row ? SHORT_NAMES[row.kind] : SHORT_NAMES.layout)}
           onClose={() => setAdding(false)}
           onExisting={(row) => {
@@ -347,7 +349,7 @@ export default function AppRulesPanel({ state, platform, overlay, status, editab
             setFilter("all");
             setText("");
             setOpen(row.key);
-            setAnnouncement(`${row.label} already has a rule: ${RULE_NAMES[row.kind]}. Change it here.`);
+            setAnnouncement(`${rowName(row)} already has a rule: ${RULE_NAMES[row.kind]}. Change it here.`);
           }}
           onSave={async (rule) => {
             if (await change(rule, describe(rule))) setAdding(false);
