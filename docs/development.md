@@ -147,7 +147,7 @@ On Windows, Tauri embeds the Common Controls 6 manifest only in the app, so the 
 | Checks | Ubuntu 24.04 | `npm run lint`, the CI script tests, `npm run test:coverage`, `npm run build`, `cargo fmt --check`, `cargo clippy` with warnings as errors, and the Rust tests under `cargo llvm-cov` |
 | Rust tests | Windows and macOS | `cargo test`, so code behind `#[cfg(windows)]` and `#[cfg(target_os = "macos")]` is tested as well as built |
 | build-route | Ubuntu 24.04 | Decides whether the Build jobs package installers |
-| Build | Ubuntu 24.04 (x86_64 and arm64), Windows, macOS (Apple silicon) | Builds the app on each platform |
+| Build | Ubuntu 24.04 (x86_64), Windows, macOS (Apple silicon) | Builds the app on each platform |
 
 Checks measures coverage while it runs the tests. `npm run test:coverage` fails below 90% of lines or 83% of branches. `cargo llvm-cov` (pinned in `ci.yml`) prints a line summary in the job log and fails below 59% of lines (1 point below the coverage measured when the floor was set, and never above 68%; raise it as Rust code gains tests). The HTML and lcov reports for both are uploaded as one `coverage` artifact, even when a test or a floor fails.
 
@@ -161,7 +161,7 @@ Ordinary pull requests link the native app with `tauri build --no-bundle` and pr
 - `.github/scripts/` or a workflow
 - a `package.json`, `package-lock.json`, `.cargo/` or `.gitattributes`
 
-A packaging build runs `tauri-action` and uploads the installers as one artifact per runner (`nimble-<runner>`): `.deb`, `.rpm` and `.AppImage` for Linux, `.msi` and `-setup.exe` for Windows, and an Apple silicon `_aarch64.dmg` for macOS. macOS builds target `aarch64-apple-darwin` only, so Rust compiles once rather than building both Apple silicon and Intel binaries.
+A packaging build runs `tauri-action` and uploads the installers as one artifact per runner (`nimble-<runner>`): `.deb`, `.rpm` and `.AppImage` for x86_64 Linux, `.msi` for Windows, and an Apple silicon `_aarch64.dmg` for macOS. macOS builds target `aarch64-apple-darwin` only, so Rust compiles once rather than building both Apple silicon and Intel binaries.
 
 To force packaging for any branch, open **Actions → CI → Run workflow** on GitHub and leave **Build and upload installers on every platform** ticked, or from a terminal:
 
@@ -196,14 +196,14 @@ It then opens Nimble. It needs `curl`, `tar`, and `jq` or `python3`. [`.github/w
 
 ## Releases
 
-Each non-docs push to `main`, such as a merged code pull request, is released as an Edge build: a [GitHub release](https://github.com/kerwincarpede/nimble/releases) of that commit, marked as a pre-release and never as the latest release, with the installers attached (`.msi` and `-setup.exe` for Windows, an Apple silicon `_aarch64.dmg` for macOS, and `.AppImage`, `.deb` and `.rpm` for Linux). Copies on the Edge channel update to them. A Stable release is an Edge release promoted later, with the same installers (see [Promoting to Stable](#promoting-to-stable)), and installed copies offer only those.
+Each non-docs push to `main`, such as a merged code pull request, is released as an Edge build: a [GitHub release](https://github.com/kerwincarpede/nimble/releases) of that commit, marked as a pre-release and never as the latest release, with the installers attached (`.msi` for Windows, an Apple silicon `_aarch64.dmg` for macOS, and `.AppImage`, `.deb` and `.rpm` for x86_64 Linux). Copies on the Edge channel update to them. A Stable release is an Edge release promoted later, with the same installers (see [Promoting to Stable](#promoting-to-stable)), and installed copies offer only those.
 
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) has three jobs:
 
 | Job | What it does |
 | --- | --- |
 | Version | Reserves the next version and opens a draft release for it |
-| CI | Runs `ci.yml` with that `version` and `release_id`: every check, and installers for all four platforms uploaded into the draft |
+| CI | Runs `ci.yml` with that `version` and `release_id`: every check, and installers for all three platforms uploaded into the draft |
 | Publish release | Writes `latest.json`, attaches it, and publishes the draft as an Edge pre-release, which creates its tag |
 
 Only the short Version job runs one at a time (`queue: max`); two installer pipelines can run together. Every code merge keeps its release, even if a later one finishes first.

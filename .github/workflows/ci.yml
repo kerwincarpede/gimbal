@@ -185,7 +185,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [ubuntu-24.04, ubuntu-24.04-arm, windows-latest, macos-latest]
+        platform: [ubuntu-24.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v7
@@ -293,7 +293,7 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
         run: npm run tauri -- build --no-bundle ${{ runner.os == 'macOS' && '--target aarch64-apple-darwin' || '' }}
 
-      # Bundling downloads its tools (WiX and NSIS, the GStreamer plugin,
+      # Bundling downloads its tools (WiX, the GStreamer plugin,
       # linuxdeploy) from GitHub releases, which now and then answer with a
       # bad file ("hash mismatch of downloaded file", "failed to run
       # linuxdeploy"). Bundling fails before anything is uploaded, so the
@@ -348,7 +348,6 @@ jobs:
         if: needs.build-route.outputs.package == 'true'
         uses: actions/upload-artifact@v7
         with:
-          # Per runner, so the x86_64 and arm64 Linux builds don't collide.
           name: nimble-${{ matrix.platform }}
           if-no-files-found: error
           path: |
@@ -356,5 +355,4 @@ jobs:
             src/nimble/src-tauri/target/release/bundle/rpm/*.rpm
             src/nimble/src-tauri/target/release/bundle/appimage/*.AppImage
             src/nimble/src-tauri/target/release/bundle/msi/*.msi
-            src/nimble/src-tauri/target/release/bundle/nsis/*.exe
             src/nimble/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg

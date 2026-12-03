@@ -118,10 +118,6 @@ RELEASE_PACKAGES = [
     "Nimble_0.4.0_amd64.AppImage",
     "Nimble_0.4.0_amd64.deb",
     "Nimble-0.4.0-1.x86_64.rpm",
-    "Nimble_0.4.0_aarch64.AppImage",
-    "Nimble_0.4.0_arm64.deb",
-    "Nimble-0.4.0-1.aarch64.rpm",
-    "Nimble_0.4.0_x64-setup.exe",
     "Nimble_0.4.0_x64_en-US.msi",
 ]
 
@@ -138,7 +134,7 @@ class Platforms(unittest.TestCase):
         found = platforms_for(RELEASE_PACKAGES)
         self.assertEqual(found["darwin-aarch64"], found["darwin-aarch64-app"])
         self.assertEqual(
-            found["windows-x86_64"]["url"], "https://dl/Nimble_0.4.0_x64-setup.exe"
+            found["windows-x86_64"], found["windows-x86_64-msi"]
         )
         self.assertEqual(
             found["windows-x86_64-msi"]["signature"], "sig Nimble_0.4.0_x64_en-US.msi"
@@ -191,10 +187,10 @@ class Platforms(unittest.TestCase):
         self.assertEqual(sorted(found), ["darwin-aarch64", "darwin-aarch64-app"])
         self.assertEqual(found["darwin-aarch64"]["url"], "https://dl/Nimble_aarch64.app.tar.gz")
 
-    def test_requires_apple_silicon_and_arm64_linux_but_not_intel_macs(self):
+    def test_requires_apple_silicon_only_on_macos(self):
         self.assertIn("darwin-aarch64", manifest.REQUIRED)
         self.assertNotIn("darwin-x86_64", manifest.REQUIRED)
-        self.assertIn("linux-aarch64", manifest.REQUIRED)
+        self.assertNotIn("linux-aarch64", manifest.REQUIRED)
 
 
 if __name__ == "__main__":

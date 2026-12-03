@@ -36,13 +36,13 @@ Download the installer for your computer from the **[latest release](https://git
 
 | Computer | Download | Notes |
 | --- | --- | --- |
-| **Windows** 10 or 11 | `Nimble_<version>_x64-setup.exe` | Recommended. The `.msi` works too. |
+| **Windows** 10 or 11 | `Nimble_<version>_x64_en-US.msi` | For x64 PCs. |
 | **Mac** with Apple silicon | `Nimble_<version>_aarch64.dmg` | M1 or later. Intel Macs are not supported. |
-| **Ubuntu**, Debian | `Nimble_<version>_amd64.deb` | Also Mint and Pop!_OS. On arm64: `Nimble_<version>_arm64.deb` |
-| **Fedora**, openSUSE | `Nimble-<version>-1.x86_64.rpm` | Also RHEL. On arm64: `Nimble-<version>-1.aarch64.rpm` |
-| **Other Linux** | `Nimble_<version>_amd64.AppImage` | Runs without installing. On arm64: `Nimble_<version>_aarch64.AppImage` |
+| **Ubuntu**, Debian | `Nimble_<version>_amd64.deb` | Also Mint and Pop!_OS. |
+| **Fedora**, openSUSE | `Nimble-<version>-1.x86_64.rpm` | Also RHEL. |
+| **Other Linux** | `Nimble_<version>_amd64.AppImage` | Runs without installing. |
 
-Not sure which Linux build you need? Run `uname -m` in a terminal: `x86_64` takes the `amd64`/`x86_64` files, `aarch64` the `arm64`/`aarch64` ones.
+Linux downloads require an x86_64 processor. Run `uname -m` to check your architecture.
 
 :::note
 Nimble isn't signed with a paid developer certificate, so Windows and macOS warn you the first time you open a downloaded installer. That's expected. The steps below get you past it.
@@ -51,7 +51,7 @@ Nimble isn't signed with a paid developer certificate, so Windows and macOS warn
 <Tabs syncKey="os">
 <TabItem label="Windows" icon="seti:windows">
 
-1. Double-click `Nimble_<version>_x64-setup.exe`.
+1. Double-click `Nimble_<version>_x64_en-US.msi`.
 2. If Windows shows **Windows protected your PC**, click **More info**, then **Run anyway**.
 3. Follow the installer, then open Nimble from the Start menu.
 

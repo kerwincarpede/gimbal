@@ -40,14 +40,13 @@ PACKAGES = [
     (".AppImage", "linux", "appimage", True),
     (".deb", "linux", "deb", False),
     (".rpm", "linux", "rpm", False),
-    ("-setup.exe", "windows", "nsis", True),
-    (".msi", "windows", "msi", False),
+    ("-setup.exe", "windows", "nsis", False),
+    (".msi", "windows", "msi", True),
 ]
 
 # Every release must update these, or it is not published.
 REQUIRED = [
     "darwin-aarch64",
-    "linux-aarch64",
     "linux-x86_64",
     "windows-x86_64",
 ]

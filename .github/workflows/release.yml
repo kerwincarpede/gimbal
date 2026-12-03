@@ -116,10 +116,9 @@ jobs:
 
           | Platform | Installer |
           | --- | --- |
-          | Windows | `.msi` or `-setup.exe` |
+          | Windows | `.msi` |
           | macOS (Apple silicon only) | `_aarch64.dmg` |
           | Linux (x86_64) | `_amd64.AppImage`, `_amd64.deb` or `.x86_64.rpm` |
-          | Linux (arm64) | `_aarch64.AppImage`, `_arm64.deb` or `.aarch64.rpm` |
 
           The installers are not signed with a paid certificate, so Windows SmartScreen and macOS Gatekeeper warn on first launch.
 
@@ -193,7 +192,7 @@ jobs:
       # Installed copies of Nimble read latest.json from the latest (Stable)
       # release to find and verify the update package for their platform;
       # promote.yml reuses this file when it makes the release Stable. Written
-      # here rather than by each build, so the four builds cannot race to
+      # here rather than by each build, so the builds cannot race to
       # rewrite it.
       - name: Prepare release notes and add the updater manifest
         env:
