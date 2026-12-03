@@ -21,7 +21,7 @@ export const WINDOW_COMMANDS = [
   "move left", "move down", "move up", "move right",
   "join left", "join down", "join up", "join right",
   "previous", "next", "resize shrink", "resize grow", "balance",
-  "toggle-layout", "toggle-float", "toggle-fullscreen", "flatten", "close-others",
+  "toggle-layout", "toggle-float", "toggle-fullscreen", "flatten", "close-others", "bar-focus",
 ] as const;
 export type WindowCommand = typeof WINDOW_COMMANDS[number];
 
@@ -192,7 +192,7 @@ const WINDOW_WORDS: Record<string, string> = {
   "resize shrink": "makes the window smaller", balance: "evens out window sizes", flatten: "flattens the layout",
   "toggle-layout": "switches between Tiles and Accordion", "toggle-float": "floats or tiles the window",
   "toggle-fullscreen": "makes the window fill the display", "close-others": "closes the other windows",
-  reload: "reloads tiling.toml", service: "starts service mode",
+  reload: "reloads tiling.toml", service: "starts service mode", "bar-focus": "moves the keyboard to the Workspace bar",
 };
 const DIRECTION_WORDS: Record<string, string> = { left: "to the left", right: "to the right", up: "above", down: "below" };
 
@@ -330,6 +330,7 @@ const WINDOW_SUGGESTIONS: [WindowCommand, string][] = [
   ["previous", "Alt+BracketLeft"], ["next", "Alt+BracketRight"],
   ["resize shrink", "Alt+Minus"], ["resize grow", "Alt+Equal"], ["balance", "Alt+Shift+Equal"],
   ["toggle-layout", "Alt+Slash"], ["toggle-float", "Alt+Shift+Space"], ["toggle-fullscreen", "Alt+Shift+F"],
+  ["bar-focus", "Alt+B"],
 ];
 
 /**

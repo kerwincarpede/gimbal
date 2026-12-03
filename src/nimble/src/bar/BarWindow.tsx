@@ -1,10 +1,11 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import { Icon } from "../app/icons";
 import { liveWorkspaces } from "../live-workspaces/api";
-import { BAR_STATE_EVENT, barClose, barOpenWorkspaces, barState, type BarState } from "./api";
+import { BAR_FOCUS_EVENT, BAR_STATE_EVENT, barClose, barOpenWorkspaces, barRelease, barState, type BarState } from "./api";
+import { moveFocus } from "./keyboard";
 import { WorkspaceButton } from "./WorkspaceButtons";
 import { limitSlots, splitSlots, workspaceSlots } from "./workspaces";
 import { widgetGroups } from "./widgets";
@@ -14,12 +15,54 @@ import "./bar.css";
 export default function BarWindow() {
   const [state, setState] = useState<BarState | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  // Set while `bar-focus` has the keyboard, so the white outline shows only then.
+  const [keyboard, setKeyboard] = useState(false);
+  const bar = useRef<HTMLElement>(null);
   const run = (action: Promise<unknown>) => {
     setFailure(null);
     void action.catch((error: unknown) => setFailure(String(error)));
   };
   const openWorkspaces = () => run(barOpenWorkspaces());
   const switchTo = (name: string) => run(liveWorkspaces({ kind: "manage", action: { switch: name } }));
+
+  const stops = () => Array.from(bar.current?.querySelectorAll<HTMLButtonElement>("nav .bar-slot") ?? []);
+  const leave = () => {
+    setKeyboard(false);
+    void barRelease().catch(() => {});
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!keyboard) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      leave();
+      return;
+    }
+    const buttons = stops();
+    const index = buttons.findIndex((button) => button === document.activeElement);
+    if (event.key === "Enter" || event.key === " ") {
+      if (index >= 0) {
+        event.preventDefault();
+        buttons[index].click();
+      }
+      return;
+    }
+    const next = moveFocus(index, buttons.length, event.key, event.shiftKey);
+    if (next !== null) {
+      event.preventDefault();
+      buttons[next].focus();
+    }
+  };
+
+  useEffect(() => {
+    if (!keyboard) return;
+    // Clicking away or another app taking the keyboard ends it.
+    const stop = () => {
+      setKeyboard(false);
+      void barRelease().catch(() => {});
+    };
+    window.addEventListener("blur", stop);
+    return () => window.removeEventListener("blur", stop);
+  }, [keyboard]);
 
   useEffect(() => {
     let disposed = false;
@@ -30,10 +73,17 @@ export default function BarWindow() {
     };
     // Subscribe first so a change during the initial read cannot be missed.
     const subscription = getCurrentWindow().listen<BarState>(BAR_STATE_EVENT, ({ payload }) => update(payload));
+    const focus = getCurrentWindow().listen(BAR_FOCUS_EVENT, () => {
+      if (disposed) return;
+      setKeyboard(true);
+      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("nav .bar-slot"));
+      (buttons.find((button) => button.hasAttribute("aria-current")) ?? buttons[0])?.focus();
+    });
     void subscription.then(() => disposed ? undefined : barState().then(update)).catch(() => {});
     return () => {
       disposed = true;
       void subscription.then((unlisten) => unlisten()).catch(() => {});
+      void focus.then((unlisten) => unlisten()).catch(() => {});
     };
   }, []);
 
@@ -89,7 +139,7 @@ export default function BarWindow() {
 
   if (rail) {
     return (
-      <main className={className} style={geometry}>
+      <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined} onKeyDown={onKeyDown}>
         <div className="bar-rail-top">
           {open}
           {groups.left.map(widget)}
@@ -105,7 +155,7 @@ export default function BarWindow() {
     );
   }
   return (
-    <main className={className} style={geometry}>
+    <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined} onKeyDown={onKeyDown}>
       <div className="bar-leading">
         {open}
         {groups.left.map(widget)}

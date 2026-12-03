@@ -39,6 +39,7 @@ pub(super) enum Verb {
     CloseOthers,
     Reload,
     Service,
+    BarFocus,
     WorkspaceSwitch,
     WorkspaceNext,
     WorkspacePrevious,
@@ -72,6 +73,7 @@ impl From<Action> for Verb {
             Action::CloseOthers => Self::CloseOthers,
             Action::Reload => Self::Reload,
             Action::Service => Self::Service,
+            Action::BarFocus => Self::BarFocus,
         }
     }
 }
@@ -202,6 +204,12 @@ fn absent_ok(result: io::Result<()>) -> io::Result<()> {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn bar_focus_is_logged_by_its_own_name() {
+        let verb = Verb::from_cli("bar-focus").unwrap();
+        assert_eq!(serde_json::to_value(verb).unwrap(), json!("bar-focus"));
+    }
 
     #[test]
     fn rotates_before_the_next_line_would_cross_one_mib_and_keeps_two_backups() {

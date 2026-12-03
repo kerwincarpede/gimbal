@@ -29,6 +29,8 @@ use super::{Display, Snapshot, Workspaces, settings};
 
 const STATE_CHANGED: &str = "bar://state-changed";
 static VISIBLE: AtomicBool = AtomicBool::new(false);
+/// Only `bar-focus` lets a bar take the keyboard, so a click never steals it.
+static KEYABLE: AtomicBool = AtomicBool::new(false);
 static RESERVATIONS: RwLock<BTreeMap<String, Reservation>> = RwLock::new(BTreeMap::new());
 
 #[derive(Default)]
@@ -96,7 +98,7 @@ define_class!(
     impl BarPanel {
         #[unsafe(method(canBecomeKeyWindow))]
         fn can_become_key(&self) -> bool {
-            false
+            KEYABLE.load(Ordering::Relaxed)
         }
 
         #[unsafe(method(canBecomeMainWindow))]
@@ -434,6 +436,8 @@ fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
 /// Takes a panel off screen without tearing its window down. The cached frame
 /// is dropped so a reused panel always gets its frame applied before showing.
 fn hide(panel: &mut Panel) {
+    // A parked panel must not stay key or keyable.
+    KEYABLE.store(false, Ordering::Relaxed);
     if let Some(window) = native(&panel.window) {
         window.orderOut(None);
     }
@@ -482,6 +486,7 @@ fn update_panel(panel: &mut Panel, frame: NSRect, shown: bool) {
         if shown {
             window.orderFrontRegardless();
         } else {
+            KEYABLE.store(false, Ordering::Relaxed);
             window.orderOut(None);
         }
         panel.shown = shown;
@@ -492,6 +497,65 @@ fn update_panel(panel: &mut Panel, frame: NSRect, shown: bool) {
 /// created or parked, a different target, or AppKit moved the window.
 fn frame_stale(applied: Option<NSRect>, actual: NSRect, target: NSRect) -> bool {
     applied != Some(target) || actual != target
+}
+
+/// Runs on the main thread and waits for the answer.
+fn on_main<T: Send + 'static>(
+    app: &AppHandle,
+    work: impl FnOnce(MainThreadMarker) -> T + Send + 'static,
+) -> Result<T, String> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        if let Some(mtm) = MainThreadMarker::new() {
+            let _ = sender.send(work(mtm));
+        }
+    })
+    .map_err(|error| error.to_string())?;
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .map_err(|_| "The Workspace bar did not answer.".to_owned())
+}
+
+/// Makes the bar on the display with the focused window the key window and
+/// tells its page to take the keyboard. Nimble stays in the background.
+pub(super) fn focus(app: &AppHandle) -> Result<(), String> {
+    let target = on_main(app, |mtm| {
+        let wanted = NSScreen::mainScreen(mtm)
+            .and_then(|screen| crate::workspace::screen_number(&screen))
+            .and_then(crate::workspace::display_uuid)
+            .map(|id| label(&id));
+        DESKTOP.with_borrow(|desktop| {
+            let panel = wanted
+                .as_ref()
+                .and_then(|label| desktop.panels.get(label))
+                .filter(|panel| panel.shown)
+                .or_else(|| desktop.panels.values().find(|panel| panel.shown))?;
+            let window = native(&panel.window)?;
+            KEYABLE.store(true, Ordering::Relaxed);
+            window.makeKeyWindow();
+            Some(panel.window.label().to_owned())
+        })
+    })?;
+    let label = target.ok_or("No Workspace bar is showing.")?;
+    app.emit_to(label, super::FOCUS_EVENT, ())
+        .map_err(|error| error.to_string())
+}
+
+/// Takes the keyboard back from the bar so the app in front has it again.
+pub(super) fn release(app: &AppHandle, label: &str) {
+    let label = label.to_owned();
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        KEYABLE.store(false, Ordering::Relaxed);
+        let window = handle.get_webview_window(&label);
+        if let Some(native) = window.as_ref().and_then(native)
+            && native.isKeyWindow()
+        {
+            // Closing and reopening the panel hands key status to the app in front.
+            native.orderOut(None);
+            native.orderFrontRegardless();
+        }
+    });
 }
 
 pub(super) fn snapshot(app: &AppHandle, label: &str) -> Option<Snapshot> {

@@ -27,6 +27,8 @@ pub enum Action {
     CloseOthers,
     Reload,
     Service,
+    /// Gives keyboard focus to this display's Workspace bar.
+    BarFocus,
 }
 
 impl Action {
@@ -46,6 +48,7 @@ impl Action {
             "close-others" => CloseOthers,
             "reload" => Reload,
             "service" => Service,
+            "bar-focus" => BarFocus,
             _ => {
                 let (verb, dir) = command.split_once(' ')?;
                 let dir = match dir {
@@ -583,6 +586,17 @@ mod tests {
             None
         );
         assert_eq!(Action::parse("desk-switch 1"), None);
+    }
+
+    #[test]
+    fn bar_focus_is_a_command_without_arguments() {
+        assert_eq!(Action::parse("bar-focus"), Some(BarFocus));
+        assert_eq!(Action::parse("bar-focus left"), None);
+    }
+
+    #[test]
+    fn bar_focus_does_not_edit_the_tree() {
+        assert!(tree().edit(BarFocus, 1, AREA, NO_GAPS, 0).is_err());
     }
 
     #[test]

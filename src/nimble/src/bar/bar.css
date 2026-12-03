@@ -126,7 +126,8 @@
 
 .bar-slot[aria-current]::after { background: var(--accent); }
 
-.workspace-bar button:focus-visible {
+.workspace-bar button:focus-visible,
+.workspace-bar[data-keyboard] button:focus {
   z-index: 1;
   outline: 2px solid #fff;
   outline-offset: 1px;

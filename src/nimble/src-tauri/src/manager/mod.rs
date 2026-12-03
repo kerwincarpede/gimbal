@@ -2220,7 +2220,12 @@ fn run_loop(
             }
             Some(Binding::Escape) | None => continue,
         };
-        let result = key_loop.window_binding(manager, action, &mut config, &settings);
+        let result = if action == Action::BarFocus {
+            // The bar is a window of this app, so no tiling is needed.
+            crate::bar::focus(app)
+        } else {
+            key_loop.window_binding(manager, action, &mut config, &settings)
+        };
         if action == Action::Reload && result.is_ok() {
             tick = Instant::now();
         }
