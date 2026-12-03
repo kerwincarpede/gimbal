@@ -1033,6 +1033,7 @@ impl Manager {
             return Err(TILING_UNREAD.into());
         }
         let mut tiler = self.tiler.lock().unwrap();
+        state.isolation.retry_hiding();
         let topology = Self::check_isolation(&mut state, &mut tiler, &screens);
         if state.recovery_pending() {
             return Err("Restore the pending Workspace windows before changing Workspaces.".into());
@@ -1083,6 +1084,8 @@ impl Manager {
         else {
             return Ok(());
         };
+        #[cfg(target_os = "macos")]
+        let _layout_change = tiler.desktop().layout_change();
         let mut overlay_error = None;
         if let Some(topology) = &topology {
             let view = desks.view(&screens);
@@ -1804,7 +1807,7 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             crate::workspace::run_cli(&bench_app, command, target)
         };
         let mut manager =
-            Manager::with_config(observe, read_desks, crate::tiling::system_desktop())
+            Manager::with_config(observe, read_desks, crate::tiling::system_desktop(&app))
                 .with_tiling(read_tiling)
                 .with_last_good_tiling(last_good_tiling)
                 .with_bench(run_bench);
@@ -3743,6 +3746,7 @@ mod tests {
         unavailable: std::collections::BTreeSet<crate::tiling::WindowId>,
         permission_lost: bool,
         fresh_snapshot: bool,
+        refuse_parking: Option<crate::tiling::WindowId>,
         written: Vec<crate::tiling::Move>,
     }
 
@@ -3897,6 +3901,14 @@ mod tests {
             let mut state = self.0.lock().unwrap();
             for &movement in moves {
                 state.written.push(movement);
+                if state.refuse_parking == Some(movement.id)
+                    && state
+                        .topology
+                        .iter()
+                        .any(|(_, bounds)| movement.frame.y == bounds.y + bounds.height - 1)
+                {
+                    continue;
+                }
                 if let Some(window) = state.windows.iter_mut().find(|w| w.id == movement.id) {
                     window.frame = movement.frame;
                 }
@@ -4046,6 +4058,7 @@ mod tests {
             unavailable: Default::default(),
             permission_lost: false,
             fresh_snapshot: true,
+            refuse_parking: None,
             written: Vec::new(),
         }));
         let obs = Arc::new(Mutex::new(Observation {
@@ -4221,6 +4234,7 @@ mod tests {
             unavailable: Default::default(),
             permission_lost: false,
             fresh_snapshot: true,
+            refuse_parking: None,
             written: Vec::new(),
         }));
         let obs = Arc::new(Mutex::new(Observation {
@@ -4296,6 +4310,7 @@ mod tests {
             unavailable: Default::default(),
             permission_lost: false,
             fresh_snapshot: true,
+            refuse_parking: None,
             written: Vec::new(),
         }));
         let obs = Arc::new(Mutex::new(Observation {
@@ -4339,6 +4354,7 @@ mod tests {
             unavailable: Default::default(),
             permission_lost: false,
             fresh_snapshot: true,
+            refuse_parking: None,
             written: Vec::new(),
         }));
         let obs = Arc::new(Mutex::new(Observation {
@@ -4465,6 +4481,7 @@ mod tests {
             unavailable: [1, 2].into(),
             permission_lost: false,
             fresh_snapshot: true,
+            refuse_parking: None,
             written: vec![],
         }));
         let obs = Arc::new(Mutex::new(Observation {
@@ -4516,6 +4533,63 @@ mod tests {
     }
 
     #[test]
+    fn the_next_switch_retries_hiding_after_a_verified_rollback() {
+        let dir = tempfile::tempdir().unwrap();
+        let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
+            windows: vec![
+                observed_win(
+                    1,
+                    "com.microsoft.edgemac",
+                    "Microsoft Edge",
+                    10,
+                    40,
+                    300,
+                    300,
+                ),
+                observed_win(2, "com.jetbrains.rider", "Rider", 180, 110, 420, 300),
+            ],
+            hidden_or_protected: Default::default(),
+            focused: Some(1),
+            raised: Vec::new(),
+            closed: Vec::new(),
+            topology: isolated_topology(),
+            stale: Default::default(),
+            unavailable: Default::default(),
+            permission_lost: false,
+            fresh_snapshot: true,
+            refuse_parking: None,
+            written: Vec::new(),
+        }));
+        let obs = Arc::new(Mutex::new(Observation {
+            displays: isolated_displays(),
+            ..observation()
+        }));
+        let manager = isolated_manager(desktop.clone(), obs, dir.path().join("recovery.json"));
+        let mut config = rider_config(true);
+        manager.tile(&mut config, || Ok(rider_config(true)));
+        let original = [frame_in(&desktop, 1), frame_in(&desktop, 2)];
+        desktop.lock().unwrap().refuse_parking = Some(2);
+
+        let switch = |target| manager.desk_command("desk-switch", Some(target), false);
+        let error = switch("2").unwrap_err();
+        assert_eq!(error, "A window did not reach its requested frame.");
+        assert_eq!([frame_in(&desktop, 1), frame_in(&desktop, 2)], original);
+        manager.refresh();
+        assert!(!manager.state.lock().unwrap().recovery_pending());
+        assert_eq!(snapshot(&manager)["workspaceFallbackReason"], error);
+
+        desktop.lock().unwrap().refuse_parking = None;
+        switch("2").unwrap();
+        assert_eq!(manager.state.lock().unwrap().desks.focus().0, "2");
+        assert!(frame_in(&desktop, 1).x >= 999);
+        assert!(frame_in(&desktop, 2).x >= 999);
+        assert!(snapshot(&manager)["workspaceFallbackReason"].is_null());
+
+        switch("1").unwrap();
+        assert_eq!([frame_in(&desktop, 1), frame_in(&desktop, 2)], original);
+    }
+
+    #[test]
     fn isolated_floats_handle_hotplug_permission_loss_protected_windows_crash_replay_and_bring_all_back()
      {
         let dir = tempfile::tempdir().unwrap();
@@ -4555,6 +4629,7 @@ mod tests {
             unavailable: Default::default(),
             permission_lost: false,
             fresh_snapshot: true,
+            refuse_parking: None,
             written: Vec::new(),
         }));
         let obs = Arc::new(Mutex::new(Observation {
@@ -4578,13 +4653,8 @@ mod tests {
         assert_eq!(snapshot(&manager)["deskMode"], "isolated");
         desktop.lock().unwrap().stale.clear();
 
-        // Re-arm after the stale sample. A local refusal on a float is different:
-        // Ghostty parks, the float stays put, and the selection commits.
-        manager.update(|state| {
-            state.isolation.reset_gate();
-            true
-        });
-        manager.refresh();
+        // The next switch retries after the stale sample. A local refusal on a
+        // float leaves the float put while Ghostty parks and the selection commits.
         desktop.lock().unwrap().unavailable.insert(2);
         manager
             .desk_command("desk-switch", Some("2"), false)
@@ -4681,9 +4751,14 @@ mod tests {
         );
         assert_eq!(frame_in(&desktop, 2), rider_parked);
         assert_eq!(snapshot(&manager)["deskMode"], "recoveryPending");
+        assert_eq!(
+            manager.desk_command("desk-switch", Some("1"), false),
+            Err("Restore the pending Workspace windows before changing Workspaces.".into())
+        );
+        assert_eq!(frame_in(&desktop, 2), rider_parked);
 
-        // Recovery while Rider (2) is still minimised restores Ghostty (1), leaves the
-        // minimised Rider (2) untouched and keeps its entry pending in the journal.
+        // Recovery returns Ghostty (1) and keeps the minimised Rider (2) pending
+        // in the journal until it can be moved safely.
         desktop.lock().unwrap().written.clear();
         assert!(manager.recover(true).is_err());
         assert!(frame_in(&desktop, 1).x < 999);
@@ -4938,6 +5013,7 @@ mod tests {
                 unavailable: Default::default(),
                 permission_lost: false,
                 fresh_snapshot: true,
+                refuse_parking: None,
                 written: Vec::new(),
             }));
             let reader = runtime.clone();
@@ -5687,6 +5763,7 @@ mod tests {
             unavailable: Default::default(),
             permission_lost: false,
             fresh_snapshot: true,
+            refuse_parking: None,
             written: Vec::new(),
         }));
         let last_good: Arc<Mutex<Result<crate::tiling::TilingConfig, String>>> =
@@ -5775,6 +5852,7 @@ mod tests {
             unavailable: Default::default(),
             permission_lost: false,
             fresh_snapshot: true,
+            refuse_parking: None,
             written: Vec::new(),
         }));
         let rules = |value: Value| crate::tiling::TilingConfig::from_namespace(Some(&value));
@@ -6107,6 +6185,7 @@ mod tests {
             unavailable: Default::default(),
             permission_lost: false,
             fresh_snapshot: true,
+            refuse_parking: None,
             written: Vec::new(),
         }));
         let obs = Arc::new(Mutex::new(Observation {
@@ -6191,6 +6270,7 @@ mod tests {
             unavailable: Default::default(),
             permission_lost: false,
             fresh_snapshot: true,
+            refuse_parking: None,
             written: Vec::new(),
         }));
         let obs = Arc::new(Mutex::new(Observation {

@@ -614,8 +614,14 @@ impl Isolation {
         self.require_recovery();
     }
 
-    pub(crate) fn reset_gate(&mut self) {
+    /// Let the next Workspace command recheck admission. Pending recovery
+    /// still has to finish before the command can move windows.
+    pub(crate) fn retry_hiding(&mut self) {
         self.declined = None;
+    }
+
+    pub(crate) fn reset_gate(&mut self) {
+        self.retry_hiding();
         self.require_recovery();
     }
 

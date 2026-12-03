@@ -29,6 +29,8 @@ With **Signals** on, the mark turns amber while a leader menu is open and dashed
 
 The mark moves to a newly focused window at once; choose **Glide** under **Motion** to have it slide there instead. It stays on a window while you drag or resize it, as if part of it; turn on **Hide while moving** to have it hide instead and come back once the window is still. It hides over full-screen windows (unless **Hide in full screen** is off), for apps in **Skip these apps**, while Mission Control, App Exposé or Show Desktop is open on macOS, and when no window has focus. Dialogs, alerts and system prompts are never marked: on macOS only standard windows are, on Windows dialog boxes are skipped, and on X11 windows of the dialog type are. Nimble's own window is marked too, so you can watch the mark change as you tune it; its leader menu never is.
 
+On macOS the mark briefly hides when Nimble rearranges the layout, switches Workspaces, or changes focus inside an Accordion with a shortcut. It reappears around the focused window once the move finishes, including when retile animation is on.
+
 ## Workspace colours
 
 With the colour set to **Workspace**, the mark takes the colour of the Workspace the window is on. A Workspace in `tiling.toml` can name its own:
