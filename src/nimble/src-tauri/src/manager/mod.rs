@@ -1,5 +1,7 @@
 //! Per-login placement ownership and the versioned local command interface.
 
+#[cfg(unix)]
+mod command_log;
 pub(crate) mod desk_config;
 #[cfg(unix)]
 mod desks;
@@ -153,6 +155,7 @@ struct State {
     tiled: usize,
     tiling_error: Option<String>,
     shortcut_error: Option<String>,
+    key_registration: command_log::Code,
     key_action_error: Option<String>,
     /// While a key is being recorded in the app, Nimble's keys stay released
     /// until then so the chord reaches the recorder.
@@ -271,6 +274,7 @@ struct Manager {
     action_results: actions::ResultStore,
     action_runner: std::sync::OnceLock<actions::ActionRunner>,
     action_debounce: std::time::Duration,
+    command_log: Option<command_log::Log>,
 }
 
 #[cfg(unix)]
@@ -325,6 +329,7 @@ impl Manager {
                 tiled: 0,
                 tiling_error: None,
                 shortcut_error: None,
+                key_registration: command_log::Code::Idle,
                 key_action_error: None,
                 recipes: 0,
                 #[cfg(test)]
@@ -347,6 +352,7 @@ impl Manager {
             action_results: actions::ResultStore::default(),
             action_runner: std::sync::OnceLock::new(),
             action_debounce: actions::DEBOUNCE,
+            command_log: None,
         }
     }
 
@@ -1804,10 +1810,19 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
         let run_bench = move |command: &str, target: Option<&str>| {
             crate::workspace::run_cli(&bench_app, command, target)
         };
-        let manager = Manager::with_config(observe, read_desks, crate::tiling::system_desktop())
-            .with_tiling(read_tiling)
-            .with_last_good_tiling(last_good_tiling)
-            .with_bench(run_bench);
+        let mut manager =
+            Manager::with_config(observe, read_desks, crate::tiling::system_desktop())
+                .with_tiling(read_tiling)
+                .with_last_good_tiling(last_good_tiling)
+                .with_bench(run_bench);
+        {
+            use tauri::Manager as _;
+            let folder = app.state::<crate::runtime::RuntimeState>().logs_folder();
+            manager.command_log = Some(command_log::Log::new(
+                folder,
+                crate::app_version(app.package_info()),
+            ));
+        }
         #[cfg(target_os = "macos")]
         {
             use tauri::Manager as _;
@@ -1935,6 +1950,14 @@ impl<R: shortcuts::Registrar> KeyLoop<'_, R> {
             state.shortcut_error = error;
             true
         });
+        use command_log::Code;
+        let registration = match &result {
+            Err(_) => Code::Failed,
+            Ok(Some(_)) => Code::Partial,
+            Ok(None) if self.keys.has_registered() => Code::Registered,
+            Ok(None) => Code::Idle,
+        };
+        manager.key_registration(registration);
         result.map(|_| ())
     }
 
@@ -1985,6 +2008,45 @@ impl Manager {
             return Err("Enable and resume the window manager first.".into());
         }
         self.desk_command(desk.command, desk.desk.as_deref(), desk.no_wrap)
+    }
+
+    fn log_command(
+        &self,
+        source: command_log::Source,
+        verb: command_log::Verb,
+        result: command_log::Code,
+    ) {
+        if let Some(log) = &self.command_log {
+            log.record(source, verb, result);
+        }
+    }
+
+    fn log_outcome(
+        &self,
+        source: command_log::Source,
+        verb: command_log::Verb,
+        result: &Result<(), String>,
+    ) {
+        let code = if result.is_ok() {
+            command_log::Code::Ok
+        } else {
+            command_log::Code::Refused
+        };
+        self.log_command(source, verb, code);
+    }
+
+    fn key_registration(&self, code: command_log::Code) {
+        let previous = {
+            let mut state = self.state.lock().unwrap();
+            std::mem::replace(&mut state.key_registration, code)
+        };
+        if previous != code {
+            self.log_command(
+                command_log::Source::Manager,
+                command_log::Verb::KeyRegistration,
+                code,
+            );
+        }
     }
 
     fn complete_command(
@@ -2078,7 +2140,11 @@ fn run_loop(
             Some(Binding::Window(action)) => action,
             // A key queued just before a pause does nothing once paused.
             Some(Binding::Desk(desk)) => {
-                manager.complete_command(manager.key_desk_action(&desk), None);
+                let result = manager.key_desk_action(&desk);
+                if let Some(verb) = command_log::Verb::from_cli(desk.command) {
+                    manager.log_outcome(command_log::Source::Keyboard, verb, &result);
+                }
+                manager.complete_command(result, None);
                 continue;
             }
             Some(Binding::Run(script)) => {
@@ -2093,6 +2159,9 @@ fn run_loop(
         let result = key_loop.window_binding(manager, action, &mut config, &settings);
         if action == Action::Reload && result.is_ok() {
             tick = Instant::now();
+        }
+        if response.is_none() {
+            manager.log_outcome(command_log::Source::Keyboard, action.into(), &result);
         }
         manager.complete_command(result, response);
     }

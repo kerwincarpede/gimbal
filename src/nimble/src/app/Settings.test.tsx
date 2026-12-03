@@ -29,6 +29,7 @@ interface Backend {
   importConfig?: () => ConfigSnapshot | null;
   exported?: () => boolean;
   revealFolder?: () => null;
+  revealLogsFolder?: () => null;
   load?: () => ConfigSnapshot;
   files?: () => RuntimeResults["files"];
   renameBenchFile?: () => { revision: string };
@@ -81,6 +82,8 @@ function backend(options: Backend = {}): CommandCall[] {
           return options.exported ? options.exported() : true;
         case "revealFolder":
           return options.revealFolder ? options.revealFolder() : null;
+        case "revealLogsFolder":
+          return options.revealLogsFolder ? options.revealLogsFolder() : null;
         default:
           throw new Error(`Unexpected ${request.kind}`);
       }
@@ -716,6 +719,20 @@ describe("Settings › About", () => {
     cleanup();
     settings({ section: "about", platform: "windows" });
     expect(screen.getByText("Windows")).toBeInTheDocument();
+  });
+
+  it("opens the logs folder and reports when the file manager cannot open it", async () => {
+    const revealLogsFolder = vi.fn<() => null>().mockReturnValueOnce(null).mockImplementationOnce(() => {
+      throw new Error("File manager unavailable");
+    });
+    const calls = backend({ revealLogsFolder });
+    settings({ section: "about" });
+    const button = screen.getByRole("button", { name: "Open logs folder" });
+    fireEvent.click(button);
+    await waitFor(() => expect(requests(calls, "revealLogsFolder")).toHaveLength(1));
+    fireEvent.click(button);
+    expect(await screen.findByText(/Could not open logs: .*File manager unavailable/)).toBeInTheDocument();
+    expect(requests(calls, "revealLogsFolder")).toHaveLength(2);
   });
 
   it("copies a link instead of opening it", async () => {

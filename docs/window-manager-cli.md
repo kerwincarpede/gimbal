@@ -32,6 +32,18 @@ Put the PATH line in your shell profile if needed. The link follows app upgrades
 
 Management starts disabled by default. **Launch** and **Rearrange windows** temporarily take precedence as `workspaceRecipe`. Bench switch and reapply leave tiling running. While another detected tiler runs, Nimble yields ownership. `bench-switch`, `bench-back` and `bench-reapply` run across macOS and Linux (Unix builds) without enabling tiling or requiring window-manager support. Linux hosts expose inspection and report unsupported tiling management. Windows returns an unsupported-session error for CLI commands.
 
+## Command diagnostics
+
+Choose **Settings → About → Open logs folder** to inspect recent window manager command results. The folder is created on first use and lives in this installation's local app data.
+
+- macOS: `~/Library/Application Support/com.kerwincarpede.nimble/logs`
+- Linux: `$XDG_DATA_HOME/com.kerwincarpede.nimble/logs` (defaults to `~/.local/share/com.kerwincarpede.nimble/logs`)
+- Windows: `%LOCALAPPDATA%\com.kerwincarpede.nimble\logs`. Windows does not host these manager commands.
+
+`commands.jsonl` has one JSON object per line for each window or Workspace command completed by the host, and for changes in key registration status. The host rotates the file before a new line would exceed 1 MiB and keeps the current file plus two backups across restarts. Entries give `time` (Unix epoch milliseconds), `version`, `platform`, `source` (`cli`, `keyboard` or `manager`), `verb` and a fixed `result` code. Legacy `desk-*` spellings appear as `workspace-*`. Codes are `ok`, `refused` or `unavailable` for commands and `idle`, `registered`, `partial` or `failed` for registration.
+
+The log omits arguments, names, identifiers, output and raw errors. Nimble keeps the files on this computer. To share a file for troubleshooting, review it in the logs folder and attach a copy yourself.
+
 ## Resume management at login on macOS
 
 In **Settings → General**, turn on **Start at login** and **Resume window management at login**. The second choice is off by default and saved only in this installation's local app data, not in shared configuration. It works with focus-only Workspaces and takes effect the next time Nimble starts from its login item. Opening Nimble yourself or restarting after an update leaves management off until you run `nimble enable`. Nimble checks that its login item actually launched the process; a copied launch argument is not enough.
