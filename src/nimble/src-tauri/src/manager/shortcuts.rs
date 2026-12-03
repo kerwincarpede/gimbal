@@ -129,6 +129,9 @@ impl Shortcuts {
         self.service = true;
         self.repeat = None;
     }
+    pub fn in_service(&self) -> bool {
+        self.service
+    }
     pub fn cancel(&mut self) {
         self.service = false;
         self.repeat = None;

@@ -1894,6 +1894,8 @@ struct KeyLoop<'a, R> {
     registrar: &'a R,
     tx: &'a std::sync::mpsc::Sender<Event>,
     keys: shortcuts::Shortcuts,
+    /// A failed reload or temporary service registration needs its own retry.
+    attempt_error: Option<(Action, String)>,
 }
 
 #[cfg(unix)]
@@ -1904,6 +1906,18 @@ impl<R: shortcuts::Registrar> KeyLoop<'_, R> {
         config: &crate::tiling::TilingConfig,
         active: bool,
     ) -> Result<(), String> {
+        self.sync_registration(manager, config, active, None)
+    }
+
+    fn sync_registration(
+        &mut self,
+        manager: &Manager,
+        config: &crate::tiling::TilingConfig,
+        active: bool,
+        attempt: Option<Action>,
+    ) -> Result<(), String> {
+        let attempt =
+            attempt.or_else(|| (active && self.keys.in_service()).then_some(Action::Service));
         let result = self.keys.sync(
             self.registrar,
             self.tx,
@@ -1911,9 +1925,32 @@ impl<R: shortcuts::Registrar> KeyLoop<'_, R> {
             active,
             std::time::Instant::now(),
         );
+        if let Some(attempt) = attempt {
+            match &result {
+                Err(error) => self.attempt_error = Some((attempt, error.clone())),
+                Ok(_)
+                    if self
+                        .attempt_error
+                        .as_ref()
+                        .is_some_and(|(failed, _)| *failed == attempt) =>
+                {
+                    self.attempt_error = None;
+                }
+                Ok(_) => {}
+            }
+        }
         let error = match &result {
             Ok(refused) => refused.clone(),
             Err(error) => Some(error.clone()),
+        };
+        // Restoring direct keys after an unsuccessful service entry says
+        // nothing about whether the service chords are now available.
+        let error = match (&self.attempt_error, error) {
+            (Some((_, attempt)), Some(error)) if active && attempt != &error => {
+                Some(format!("{error} {attempt}"))
+            }
+            (Some((_, attempt)), None) if active => Some(attempt.clone()),
+            (_, error) => error,
         };
         manager.update(|state| {
             if state.shortcut_error == error {
@@ -1942,7 +1979,7 @@ impl<R: shortcuts::Registrar> KeyLoop<'_, R> {
             Action::Reload => {
                 let next = settings()?;
                 self.keys.cancel();
-                self.sync(manager, &next, true)?;
+                self.sync_registration(manager, &next, true, Some(action))?;
                 *config = next;
                 Ok(())
             }
@@ -2003,6 +2040,7 @@ fn run_loop(
         registrar: app,
         tx: &tx,
         keys: shortcuts::Shortcuts::default(),
+        attempt_error: None,
     };
     let mut hooks = hooks::Hooks::default();
     let mut tick = Instant::now();
@@ -5746,6 +5784,7 @@ mod tests {
             registrar: &registrar,
             tx: &tx,
             keys: shortcuts::Shortcuts::default(),
+            attempt_error: None,
         };
         let mut config = crate::tiling::TilingConfig::from_namespace(Some(&json!({
             "shortcuts": { "direct": { "Alt+1": "workspace-switch 1" }, "service": { "J": "next" } }
@@ -5795,12 +5834,114 @@ mod tests {
                 assert_eq!(snapshot(&manager)["shortcutError"], reason);
                 manager.complete_command(Ok(()), None);
                 assert_eq!(snapshot(&manager)["shortcutError"], reason);
+                // The loop restores direct registration after the attempt.
+                // Both its current direct clash and the failed attempt stay visible.
+                keys.sync(&manager, &config, true).unwrap();
+                let status = snapshot(&manager);
+                let warning = status["shortcutError"].as_str().unwrap();
+                assert!(warning.starts_with(clash.as_str().unwrap()), "{warning}");
+                assert!(warning.contains(&reason), "{warning}");
+            }
+            if action == Action::Reload {
+                let unchanged = config.clone();
+                keys.window_binding(&manager, action, &mut config, || Ok(unchanged))
+                    .unwrap();
+                assert_eq!(snapshot(&manager)["shortcutError"], clash);
             }
         }
         registrar.refuse.set(false);
+        keys.window_binding(&manager, Action::Service, &mut config, || unreachable!())
+            .unwrap();
+        keys.keys.cancel();
         keys.sync(&manager, &config, true).unwrap();
         assert_eq!(snapshot(&manager)["shortcutError"], Value::Null);
         assert_eq!(snapshot(&manager)["keyActionError"], Value::Null);
+    }
+
+    #[test]
+    fn dragging_a_focused_excluded_window_joins_the_workspace_shown_on_the_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
+            windows: vec![observed_win(
+                2,
+                "com.grabit.app",
+                "Grab-it",
+                180,
+                120,
+                360,
+                260,
+            )],
+            hidden_or_protected: Default::default(),
+            focused: Some(2),
+            raised: Vec::new(),
+            closed: Vec::new(),
+            topology: isolated_topology(),
+            stale: Default::default(),
+            unavailable: Default::default(),
+            permission_lost: false,
+            fresh_snapshot: true,
+            written: Vec::new(),
+        }));
+        let obs = Arc::new(Mutex::new(Observation {
+            displays: isolated_displays(),
+            ..observation()
+        }));
+        let manager = isolated_manager(
+            Mode::Focus,
+            desktop.clone(),
+            obs,
+            dir.path().join("desk-recovery.json"),
+        );
+        let read = || {
+            crate::tiling::TilingConfig::from_namespace(Some(&json!({
+                "exclude": [{"bundleId":"com.grabit.app"}]
+            })))
+        };
+        let mut config = Default::default();
+        manager.tile(&mut config, read);
+        manager
+            .desk_command("desk-switch", Some("7"), false)
+            .unwrap();
+        manager
+            .desk_command("desk-switch", Some("1"), false)
+            .unwrap();
+        let screens = crate::tiling::screens(&isolated_displays());
+        assert_eq!(
+            manager.state.lock().unwrap().desks.view(&screens).members[&2],
+            "1"
+        );
+        assert_eq!(desktop.lock().unwrap().focused, Some(2));
+
+        let dragged = crate::tiling::Rect {
+            x: 1130,
+            ..frame_in(&desktop, 2)
+        };
+        desktop.lock().unwrap().windows[0].frame = dragged;
+        manager.tile(&mut config, read);
+        manager.tile(&mut config, read);
+
+        let state = manager.state.lock().unwrap();
+        let view = state.desks.view(&screens);
+        assert_eq!(view.members[&2], "7");
+        assert_eq!(view.selected["ext"], "1");
+        assert_eq!(view.selected["int"], "7");
+        assert_eq!(state.desks.focus(), ("7", Some(2)));
+        assert_eq!(state.desks.snapshot(&screens)[6]["lastFocusedWindow"], 2);
+        assert_eq!(
+            state.desks.snapshot(&screens)[0]["lastFocusedWindow"],
+            Value::Null
+        );
+        assert_eq!(frame_in(&desktop, 2), dragged);
+        assert!(desktop.lock().unwrap().written.is_empty());
+        drop(state);
+
+        // Sending back to the other display's inactive Workspace is a
+        // transfer, so it must not be reassigned to the Workspace shown there.
+        manager.desk_command("desk-send", Some("2"), false).unwrap();
+        manager.tile(&mut config, read);
+        let view = manager.state.lock().unwrap().desks.view(&screens);
+        assert_eq!(view.members[&2], "2");
+        assert_eq!(view.selected["ext"], "1");
     }
 
     #[test]

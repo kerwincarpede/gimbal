@@ -89,7 +89,7 @@ A bench can span several of Nimble's named Workspaces, across monitors. Choose e
 
 ### Moving an excluded window yourself
 
-**Exclude from management** in **Workspaces → Setup → App rules** keeps the app out of tiling, parking and saved Bench placement. Its eligible windows still belong to Workspaces. You can send them individually or with all windows on the current Workspace. A send to another display fits the window to the new work area.
+**Exclude from management** in **Workspaces → Setup → App rules** keeps the app out of tiling, parking and saved Bench placement. Its eligible windows still belong to Workspaces. When you drag a window to another display, it joins the Workspace shown there. You can send windows individually or with all windows on the current Workspace. A send to another display fits the window to the new work area.
 
 **Workspaces** shows the reason when a key action fails. A registration warning tells you which keys Nimble could not set up. When you run the command in a terminal, its refusal appears on stderr and it exits with status 1.
 

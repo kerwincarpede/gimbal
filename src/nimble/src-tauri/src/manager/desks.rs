@@ -65,6 +65,9 @@ pub(super) struct Desks {
     last: BTreeMap<String, Vec<WindowId>>,
     observed_focus: Option<WindowId>,
     excluded: BTreeSet<WindowId>,
+    /// Last on-screen observations of excluded windows, which the tiler
+    /// does not track. Absence from a sample ends drop detection.
+    excluded_frames: BTreeMap<WindowId, Rect>,
     /// Windows a topology change left to rehome, with the moves tried so far.
     /// A window stays here while minimised or refusing a move, so a later
     /// tick still brings it to its desk's display.
@@ -197,13 +200,19 @@ impl Desks {
         self.members
             .retain(|_, name| self.config.index(name).is_some());
         if self.config.named.is_empty() {
+            self.excluded_frames.clear();
             self.observed_focus = focused;
             return;
         }
+        let previous_excluded = std::mem::take(&mut self.excluded_frames);
+        let mut focus_moved = false;
         for w in windows {
             if self.overlay(w) {
                 self.members.remove(&w.id);
-            } else if !self.members.contains_key(&w.id) {
+                continue;
+            }
+            let excluded = self.is_excluded(w.id);
+            if !self.members.contains_key(&w.id) {
                 let screen = screen_for(screens, w.frame);
                 if let Some(desk) = self
                     .active_on(&screen.id, screens)
@@ -213,8 +222,13 @@ impl Desks {
                     self.members.insert(w.id, desk);
                 }
             }
+            if excluded {
+                let previous = previous_excluded.get(&w.id).copied();
+                focus_moved |=
+                    self.observe_excluded_position(w, screens, previous) && focused == Some(w.id);
+            }
         }
-        if focused != self.observed_focus {
+        if focused != self.observed_focus || focus_moved {
             self.observed_focus = focused;
             if let Some((id, desk)) =
                 focused.and_then(|id| self.members.get(&id).cloned().map(|d| (id, d)))
@@ -232,6 +246,48 @@ impl Desks {
                 }
             }
         }
+    }
+
+    /// Update Workspace membership when an excluded window changes displays
+    /// by hand. A window brought to its assigned display keeps its Workspace.
+    fn observe_excluded_position(
+        &mut self,
+        window: &Observed,
+        screens: &[Screen],
+        previous: Option<Rect>,
+    ) -> bool {
+        let here = screen_for(screens, window.frame);
+        let (x, y) = window.frame.centre();
+        if !here.work_area.contains(x, y) {
+            if let Some(frame) = previous {
+                self.excluded_frames.insert(window.id, frame);
+            }
+            return false;
+        }
+        self.excluded_frames.insert(window.id, window.frame);
+        let crossed = previous.is_some_and(|frame| {
+            let (x, y) = frame.centre();
+            screens
+                .iter()
+                .find(|screen| screen.work_area.contains(x, y))
+                .is_some_and(|screen| screen.id != here.id)
+        });
+        if !crossed {
+            return false;
+        }
+        let assigned = self
+            .members
+            .get(&window.id)
+            .and_then(|name| self.config.index(name))
+            .and_then(|index| self.config.named[index].screen(screens));
+        if assigned.is_none_or(|screen| screen.id == here.id) {
+            return false;
+        }
+        let Some(desk) = self.active_on(&here.id, screens).map(str::to_owned) else {
+            return false;
+        };
+        self.assign(window.id, &desk);
+        true
     }
 
     /// What the tiler needs to know: each window's desk, each desk's display
@@ -474,6 +530,9 @@ impl Desks {
             if (transfer || (!stay && self.overlay(w)))
                 && let Some(m) = move_to(w, screen, screens)
             {
+                if transfer && self.is_excluded(w.id) {
+                    self.excluded_frames.insert(w.id, m.frame);
+                }
                 moves.push(m);
             }
         }
