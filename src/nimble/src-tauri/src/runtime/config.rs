@@ -547,7 +547,7 @@ fn merge_tables(tables: &mut ArrayOfTables, values: &[toml::Value], depth: usize
                 previous = found;
                 table
             }
-            None => Table::new(),
+            None => new_table_entry(),
         };
         merge_table(&mut table, fields, depth);
         merged.push(table);
@@ -560,6 +560,13 @@ fn merge_tables(tables: &mut ArrayOfTables, values: &[toml::Value], depth: usize
         }
     }
     *tables = merged;
+}
+
+/// Separate a new array entry from the preceding table.
+fn new_table_entry() -> Table {
+    let mut table = Table::new();
+    table.decor_mut().set_prefix("\n");
+    table
 }
 
 /// An entry's `name`, read as a value.
@@ -2155,24 +2162,14 @@ fn align_workspace_tables(
                 rows.insert(name, table.clone());
             }
         }
-        let same_order = tables
+        let entries = named
             .iter()
-            .map(|row| row["name"].as_str().unwrap_or_default())
-            .eq(named
-                .iter()
-                .map(old_name)
-                .collect::<Vec<_>>()
-                .iter()
-                .map(String::as_str));
-        let mut result = ArrayOfTables::new();
-        for row in named {
-            let mut table = rows.remove(old_name(row).as_str()).unwrap_or_default();
-            if !same_order {
-                clear_positions(&mut table);
-            }
-            result.push(table);
-        }
-        *tables = result;
+            .map(|row| {
+                rows.remove(old_name(row).as_str())
+                    .unwrap_or_else(new_table_entry)
+            })
+            .collect::<Vec<_>>();
+        *tables = place_workspace_tables(entries);
         return if named.is_empty() {
             *item = toml_edit::value(toml_edit::Array::new());
             doc.to_string()
@@ -2208,6 +2205,49 @@ fn align_workspace_tables(
         return doc.to_string();
     }
     text
+}
+
+/// Keep Workspace headers in their original part of the document when their
+/// order changes. Each moved row carries its own comments and nested tables.
+fn place_workspace_tables(mut entries: Vec<Table>) -> ArrayOfTables {
+    let mut positions: Vec<_> = entries.iter().filter_map(Table::position).collect();
+    if !positions.is_sorted() {
+        positions.sort_unstable();
+        for (table, position) in entries
+            .iter_mut()
+            .filter(|table| table.position().is_some())
+            .zip(positions.iter().copied())
+        {
+            clear_positions(table);
+            table.set_position(Some(position));
+        }
+    }
+
+    let mut previous = positions.first().copied();
+    let mut result = ArrayOfTables::new();
+    for mut table in entries {
+        if table.position().is_some() {
+            previous = last_table_position(&table);
+        } else {
+            // Unpositioned tables otherwise inherit whichever section the
+            // serializer visited last, which can be outside Workspaces.
+            table.set_position(previous);
+        }
+        result.push(table);
+    }
+    result
+}
+
+/// A new sibling can share this position and follow the row's last child.
+fn last_table_position(table: &Table) -> Option<isize> {
+    table.iter().fold(table.position(), |position, (_, item)| {
+        let child = match item {
+            Item::Table(table) => last_table_position(table),
+            Item::ArrayOfTables(tables) => tables.iter().filter_map(last_table_position).max(),
+            _ => None,
+        };
+        position.max(child)
+    })
 }
 
 /// Moves the TOML key's comments along with a renamed display override.
@@ -2541,6 +2581,49 @@ mod tests {
         assert!(error.contains("settings.toml can't be written"), "{error}");
         assert!(!store.has_workspace_edit());
         assert_eq!(holds(&store, local.path(), &intent), [Holds::Before; 4]);
+    }
+
+    #[test]
+    fn workspace_table_edits_round_trip_with_blank_lines() {
+        let (_dir, store) = store();
+        let local = tempfile::tempdir().unwrap();
+        let start = "version = 1\n\n[workspaces]\nmode = 'focus'\n";
+        let code = "\n\n# For development\n[[workspaces.named]]\nname = 'Code'\n";
+        let notes = "\n[[workspaces.named]]\nname = 'Notes'\n\n\
+                     [[workspaces.named.enter]]\ncommand = 'true' # keep\n";
+        let mail = "\n[[workspaces.named]]\nname = \"Mail\"\n";
+        let end = "\n# Status bar\n[hooks]\nworkspaceChanged = 'one'\n\n# End of file\n";
+        let original = format!("{start}{code}{notes}{end}");
+        fs::write(store.file("tiling"), &original).unwrap();
+
+        let save = |named: Value| {
+            store
+                .edit_workspaces(
+                    &store.current_revision().unwrap(),
+                    &["desks"],
+                    local.path(),
+                    None,
+                    |namespaces| {
+                        namespaces.get_mut("desks").unwrap()["named"] = named;
+                        Ok(())
+                    },
+                    || Ok(None),
+                )
+                .unwrap();
+            fs::read_to_string(store.file("tiling")).unwrap()
+        };
+        let code_row = json!({"name": "Code"});
+        let notes_row = json!({"name": "Notes", "enter": [{"command": "true"}]});
+        let mail_row = json!({"name": "Mail"});
+        assert_eq!(
+            save(json!([code_row, notes_row, mail_row])),
+            format!("{start}{code}{notes}{mail}{end}")
+        );
+        assert_eq!(
+            save(json!([mail_row, code_row, notes_row])),
+            format!("{start}{mail}{code}{notes}{end}")
+        );
+        assert_eq!(save(json!([code_row, notes_row])), original);
     }
 
     #[test]
