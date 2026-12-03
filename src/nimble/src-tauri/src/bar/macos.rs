@@ -18,7 +18,7 @@ use objc2_app_kit::{
     NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceScreensDidSleepNotification,
     NSWorkspaceScreensDidWakeNotification,
 };
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSRect};
 use tauri::{
     AppHandle, Emitter, Listener, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
@@ -73,7 +73,9 @@ struct Desktop {
 
 struct Panel {
     window: WebviewWindow,
-    frame: NSRect,
+    /// The frame last applied, or `None` once the panel is parked: AppKit may
+    /// move a hidden window, for example when its display disconnects.
+    frame: Option<NSRect>,
     shown: bool,
 }
 
@@ -343,10 +345,9 @@ fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
     if let Some(native) = native(&window)
         && convert(native)
     {
-        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0));
         return Some(Panel {
             window,
-            frame,
+            frame: None,
             shown: false,
         });
     }
@@ -356,12 +357,14 @@ fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
     None
 }
 
-/// Takes a panel off screen without tearing its window down.
+/// Takes a panel off screen without tearing its window down. The cached frame
+/// is dropped so a reused panel always gets its frame applied before showing.
 fn hide(panel: &mut Panel) {
     if let Some(window) = native(&panel.window) {
         window.orderOut(None);
     }
     panel.shown = false;
+    panel.frame = None;
 }
 
 fn native(window: &WebviewWindow) -> Option<&NSWindow> {
@@ -397,9 +400,9 @@ fn update_panel(panel: &mut Panel, frame: NSRect, shown: bool) {
     let Some(window) = native(&panel.window) else {
         return;
     };
-    if panel.frame != frame {
+    if frame_stale(panel.frame, window.frame(), frame) {
         window.setFrame_display(frame, shown);
-        panel.frame = frame;
+        panel.frame = Some(frame);
     }
     if panel.shown != shown {
         if shown {
@@ -409,6 +412,12 @@ fn update_panel(panel: &mut Panel, frame: NSRect, shown: bool) {
         }
         panel.shown = shown;
     }
+}
+
+/// Whether a panel needs `target` applied: nothing applied since it was
+/// created or parked, a different target, or AppKit moved the window.
+fn frame_stale(applied: Option<NSRect>, actual: NSRect, target: NSRect) -> bool {
+    applied != Some(target) || actual != target
 }
 
 pub(super) fn snapshot(app: &AppHandle, label: &str) -> Option<Snapshot> {
@@ -521,6 +530,8 @@ pub(crate) fn publish(app: &AppHandle, workspaces: Workspaces) {
 
 #[cfg(test)]
 mod tests {
+    use objc2_foundation::{NSPoint, NSSize};
+
     use super::*;
 
     fn panel(id: &str, shown: bool, bottom: i32) -> (String, PanelState) {
@@ -555,5 +566,23 @@ mod tests {
         assert!(!visible);
         panels.clear();
         assert_eq!(reservations(&panels), (BTreeMap::new(), false));
+    }
+
+    fn rect(x: f64, y: f64) -> NSRect {
+        NSRect::new(NSPoint::new(x, y), NSSize::new(1512.0, HEIGHT))
+    }
+
+    #[test]
+    fn a_reused_panel_gets_its_frame_even_when_the_target_is_unchanged() {
+        let top = rect(0.0, 950.0);
+        let moved = rect(0.0, 1400.0);
+        // Shown and in place: nothing to do.
+        assert!(!frame_stale(Some(top), top, top));
+        // Parked, then reused for the same display: apply it again.
+        assert!(frame_stale(None, top, top));
+        // AppKit moved the window behind the cache's back.
+        assert!(frame_stale(Some(top), moved, top));
+        // The display moved.
+        assert!(frame_stale(Some(top), top, moved));
     }
 }
