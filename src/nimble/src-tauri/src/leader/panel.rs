@@ -66,6 +66,10 @@ pub fn convert<R: Runtime>(overlay: &WebviewWindow<R>) {
 #[cfg(not(target_os = "macos"))]
 pub fn convert<R: Runtime>(_overlay: &WebviewWindow<R>) {}
 
+/// Whether the native window can take a fieldless panel subclass safely.
+#[cfg(target_os = "macos")]
+pub(crate) use macos::swappable;
+
 /// Turns a focus highlight overlay into a panel that never takes focus or
 /// clicks, sits on every Space and over full-screen apps, and that a window
 /// manager such as AeroSpace leaves alone, as it does the leader menu.
@@ -182,7 +186,7 @@ mod macos {
     /// Whether an object of class `current` can take `panel` as its class:
     /// the panel adds no fields to NSWindow, and the object is a window at
     /// least that large, so every field stays where its code expects it.
-    pub(super) fn swappable(current: &AnyClass, panel: &AnyClass, window: &AnyClass) -> bool {
+    pub(crate) fn swappable(current: &AnyClass, panel: &AnyClass, window: &AnyClass) -> bool {
         panel.instance_size() == window.instance_size()
             && current.instance_size() >= window.instance_size()
             && is_subclass(current, window)

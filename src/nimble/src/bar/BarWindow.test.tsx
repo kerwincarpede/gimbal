@@ -1,0 +1,91 @@
+import { emit } from "@tauri-apps/api/event";
+import { mockWindows } from "@tauri-apps/api/mocks";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it } from "vitest";
+import { mockCommands } from "../test/mockCommands";
+import BarWindow from "./BarWindow";
+import { BAR_STATE_EVENT, type BarState } from "./api";
+
+function displayState(count: number, notched = true): BarState {
+  return {
+    revision: 1,
+    display: { id: "local", notchWidth: notched ? 160 : 0, notchHeight: notched ? 32 : 0, notchOffset: 0 },
+    workspaces: {
+      managing: true,
+      rows: Array.from({ length: count }, (_, index) => ({
+        name: index === count - 1 ? "Code" : String(index + 1),
+        displayId: index < 3 ? "external" : "local",
+        focused: index === count - 1,
+        showing: index === 1 || index === count - 1,
+        windows: index === 2 ? 0 : 2,
+      })),
+    },
+  };
+}
+
+describe("Workspace bar", () => {
+  beforeEach(() => mockWindows("bar-local"));
+  it("splits slots around the camera and shows the Workspace states", async () => {
+    mockCommands({ bar_state: () => displayState(7) });
+    render(<BarWindow />);
+    const bar = await screen.findByRole("main");
+    expect(bar).toHaveClass("bar-wings");
+    const nav = screen.getByRole("navigation", { name: "Workspaces" });
+    expect(nav.children[0].children).toHaveLength(4);
+    expect(nav.children[1].children).toHaveLength(3);
+    const code = screen.getByRole("button", { name: "Workspace Code" });
+    expect(code).toHaveAttribute("aria-current", "true");
+    expect(code).toHaveTextContent("· Code");
+    expect(code).toHaveAttribute("data-occupied", "true");
+    expect(screen.getByRole("button", { name: "Workspace 2" })).toHaveAttribute("data-showing-elsewhere", "true");
+    expect(screen.getByRole("button", { name: "Workspace 3" })).toHaveAccessibleDescription("0 windows");
+    expect(screen.getByRole("button", { name: "Workspace 3" })).not.toHaveAttribute("data-occupied");
+    expect(code).not.toHaveAttribute("data-showing-elsewhere");
+    expect(screen.getByRole("button", { name: "Workspace 2" })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("button", { name: "Workspace 4" })).not.toHaveAttribute("data-showing-elsewhere");
+    expect(screen.getAllByRole("button", { current: true })).toEqual([code]);
+  });
+
+  it("keeps the current Workspace visible when the last slot becomes overflow", async () => {
+    const state = displayState(12);
+    const calls = mockCommands({
+      bar_state: () => state,
+      bar_open_workspaces: () => null,
+      bar_close: () => null,
+    });
+    render(<BarWindow />);
+    const nav = await screen.findByRole("navigation", { name: "Workspaces" });
+    expect(nav.children[0].children).toHaveLength(5);
+    expect(nav.children[1].children).toHaveLength(5);
+    expect(within(nav).getByRole("button", { name: "Workspace Code" })).toHaveAttribute("aria-current", "true");
+    const overflow = within(nav).getByRole("button", { name: "3 more Workspaces" });
+    expect(overflow).toHaveTextContent("+3");
+    fireEvent.click(overflow);
+    fireEvent.click(screen.getByRole("button", { name: "Close Workspace bar" }));
+    await waitFor(() => {
+      expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_open_workspaces" }));
+      expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_close" }));
+    });
+  });
+
+  it("switches using the manager and follows its pushed states in the full bar", async () => {
+    const state = displayState(3, false);
+    const calls = mockCommands({
+      bar_state: () => state,
+      live_workspace_request: () => { throw new Error("Could not switch"); },
+    });
+    render(<BarWindow />);
+    expect(await screen.findByRole("main")).toHaveClass("bar-full");
+    fireEvent.click(screen.getByRole("button", { name: "Workspace 2" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not switch");
+    expect(calls).toContainEqual({
+      cmd: "live_workspace_request",
+      payload: { request: { kind: "manage", action: { switch: "2" } } },
+    });
+
+    await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 3, workspaces: { managing: false, rows: [] } }));
+    await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 2 }));
+    expect(screen.getByText("Window management is off")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Workspace 2" })).not.toBeInTheDocument();
+  });
+});

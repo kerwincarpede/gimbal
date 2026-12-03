@@ -6,6 +6,8 @@ mod apps;
 #[cfg(test)]
 mod bench_tests;
 mod layout;
+#[cfg(target_os = "macos")]
+pub(crate) use layout::{display_uuid, screen_number};
 mod profiles;
 
 use std::sync::LazyLock;

@@ -255,6 +255,8 @@
 html, body, #root { height: 100%; margin: 0; }
 #root { overflow: clip; }
 html, body { background: var(--bg); }
+html.workspace-bar-window,
+.workspace-bar-window body { background: transparent; overflow: hidden; }
 body { color: var(--ink); font-family: var(--ui); font-size: 13.5px; line-height: 1.45; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
