@@ -21,8 +21,8 @@ import type { SetupProps } from "./SetupControls";
 import SpacingSetup from "./SpacingSetup";
 import WorkspaceDialog, { type WorkspaceDialogue } from "./WorkspaceDialog";
 import WorkspaceInspector, { WorkspaceStatus } from "./WorkspaceInspector";
-import { useAppRules, type SaveQueue } from "./useAppRules";
-import { displayState, plateStyle } from "./presentation";
+import { useAppRules } from "./useAppRules";
+import { displayState, plateStyle, reorderHint } from "./presentation";
 import { linked } from "./tiling";
 import "./workspaces.css";
 import "./setup.css";
@@ -33,12 +33,15 @@ type Selection = { workspace: string; index: number } | { setup: SetupPage } | n
 /** Set once the upgrade notice is dismissed on this computer. */
 const UPGRADE_DISMISSED_KEY = "nimble.workspaces.upgradeNoticeDismissed";
 
-function DisplaysInspector({ snapshot }: { snapshot: WorkspaceSnapshot }) {
+function DisplaysInspector({ snapshot, saveStatus }: { snapshot: WorkspaceSnapshot; saveStatus: ReactNode }) {
   const { workspaces, status } = snapshot;
   const assigned = workspaces.map((row, index) => ({ row, index, resolved: displayState(row, status) }));
   return (
     <>
-      <h2>Displays</h2>
+      <header>
+        <h2>Displays</h2>
+        {saveStatus}
+      </header>
       <div className="ws-display-map">
         {status.displays.map((display) => <section className="ws-card" key={display.id}>
           <h3>{display.name}{display.primary ? " · Main" : ""}</h3>
@@ -129,7 +132,8 @@ export default function WorkspacesPage({ start = null }: {
   const [dialogue, setDialogue] = useState<{ value: WorkspaceDialogue; base: WorkspaceSnapshot } | null>(null);
   const [pendingEdits, setPendingEdits] = useState(0);
   const saving = pendingEdits > 0;
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ message: string; kind: "save" | "management" } | null>(null);
+  const [pendingSaves, setPendingSaves] = useState(0);
   const [announcement, setAnnouncement] = useState("");
   const toast = useToast();
   const [compact, setCompact] = useState(() => window.innerWidth < 860);
@@ -139,11 +143,12 @@ export default function WorkspacesPage({ start = null }: {
   // The latest snapshot, so queued setup saves build on each other.
   const latest = useRef<WorkspaceSnapshot | null>(null);
   const saves = useRef<Promise<unknown>>(Promise.resolve());
-  /** Runs a tiling.toml save after the ones before it. */
-  const queue: SaveQueue = useCallback((task) => {
+  /** Runs an operation after the ones before it, tracking writes for the save status. */
+  const queue = useCallback(<T,>(task: () => Promise<T>, writesConfig = true) => {
+    if (writesConfig) setPendingSaves((count) => count + 1);
     const run = saves.current.catch(() => {}).then(task);
     saves.current = run;
-    return run;
+    return writesConfig ? run.finally(() => setPendingSaves((count) => count - 1)) : run;
   }, []);
   const backButton = useRef<HTMLButtonElement>(null);
   const drag = useRef<string | null>(null);
@@ -208,15 +213,16 @@ export default function WorkspacesPage({ start = null }: {
     setFailure(null);
     setDialogue({ value, base: snapshot });
   };
-  const showSetup = (page: SetupPage) => {
+  const showSetup = (page: SetupPage, focusId?: string) => {
     setSelection({ setup: page });
     setDetail(true);
+    if (focusId) requestAnimationFrame(() => document.getElementById(focusId)?.focus());
   };
 
   // Keep the Workspace controls busy until their queued operations finish.
-  const queueEdit = (task: () => Promise<void>) => {
+  const queueEdit = (task: () => Promise<void>, writesConfig = true) => {
     setPendingEdits((count) => count + 1);
-    return queue(task).finally(() => setPendingEdits((count) => count - 1));
+    return queue(task, writesConfig).finally(() => setPendingEdits((count) => count - 1));
   };
   const save = (edit: WorkspaceEdit) => {
     const setup = edit.kind === "mode" || edit.kind === "overlay";
@@ -248,25 +254,26 @@ export default function WorkspacesPage({ start = null }: {
       setCursor(index >= 0 ? index : null);
       if (edit.kind === "create" || edit.kind === "rename") setDetail(true);
       if (edit.kind === "remove" && !next.workspaces.length) setDetail(false);
-      setAnnouncement(edit.kind === "reorder" ? `${edit.name} moved to position ${index + 1} of ${next.workspaces.length}.`
-        : edit.kind === "rename" ? `Renamed ${edit.name} to ${edit.target}.`
-          : edit.kind === "remove" ? `Removed ${edit.name}.`
-            : edit.kind === "addAction" ? "Action added."
-              : edit.kind === "reorderAction" ? `Action moved to position ${edit.to + 1}.`
-                : edit.kind === "removeAction" ? "Action removed."
-                  : "Workspace saved.");
+      if (edit.kind === "create") toast(`Created ${edit.name}`);
+      else if (edit.kind === "rename") toast(`Renamed ${edit.name} to ${edit.target}`);
+      else if (edit.kind === "remove") toast(`Removed ${edit.name}`);
+      else setAnnouncement(edit.kind === "reorder" ? `${edit.name} moved to position ${index + 1} of ${next.workspaces.length}.`
+        : edit.kind === "addAction" ? "Action added."
+          : edit.kind === "reorderAction" ? `Action moved to position ${edit.to + 1}.`
+            : edit.kind === "removeAction" ? "Action removed."
+              : "Workspace saved.");
     } catch (error) {
-      setFailure(String(error));
+      setFailure({ message: String(error), kind: "save" });
     }
   };
   const manage = (action: Management) => queueEdit(async () => {
-    setFailure(null);
+    setFailure((current) => current?.kind === "save" ? current : null);
     try {
       accept(await liveWorkspaces({ kind: "manage", action }));
     } catch (error) {
-      setFailure(String(error));
+      setFailure({ message: String(error), kind: "management" });
     }
-  });
+  }, false);
   /** Saves the tiling namespace from the setup screens, one save at a time. */
   const saveSettings: SetupProps["save"] = (update) => queue(async () => {
     const base = latest.current;
@@ -281,7 +288,7 @@ export default function WorkspacesPage({ start = null }: {
       void reload();
       return true;
     } catch (error) {
-      setFailure(String(error));
+      setFailure({ message: String(error), kind: "save" });
       return false;
     }
   });
@@ -331,13 +338,22 @@ export default function WorkspacesPage({ start = null }: {
     { page: "spacing", icon: "blank", title: "Spacing", summary: `${linked(tiling?.inner) ? "Same both ways" : "Separate gaps"}${tiling?.displays?.length ? ` · ${tiling.displays.length} ${tiling.displays.length === 1 ? "display" : "displays"}` : ""}` },
     { page: "events", icon: "play", title: "Events", summary: failedHooks ? `${failedHooks} failed` : hookCount ? `${hookCount} set` : "None set" },
   ];
-  const setupProps: SetupProps = { snapshot, disabled: !!snapshot.problem, save: saveSettings };
+  const inAppRules = selection && "setup" in selection && selection.setup === "rules";
+  const saveFailed = failure?.kind === "save" || (inAppRules && rules.saveFailed);
+  const saveBlocked = !!snapshot.problem || (inAppRules && !!rules.rules?.problem);
+  let saveMessage = "Changes save as you go.";
+  if (pendingSaves > 0) saveMessage = "Saving…";
+  else if (saveFailed) saveMessage = "Changes not saved.";
+  else if (saveBlocked) saveMessage = "Saving unavailable.";
+  const saveStatus = <p className={`ws-save ${pendingSaves === 0 && (saveFailed || saveBlocked) ? "ws-warn" : "ws-muted"}`} role="status">{saveMessage}</p>;
+  const setupProps: SetupProps = { snapshot, disabled: !!snapshot.problem, save: saveSettings, saveStatus };
   const setupPage = (page: SetupPage) => {
     switch (page) {
-      case "displays": return <DisplaysInspector snapshot={snapshot} />;
-      case "layout": return <LayoutSetup {...setupProps} edit={(edit) => void save(edit)} manage={(action) => void manage(action)} />;
+      case "displays": return <DisplaysInspector snapshot={snapshot} saveStatus={saveStatus} />;
+      case "layout": return <LayoutSetup {...setupProps} edit={(edit) => void save(edit)} manage={(action) => void manage(action)}
+        openSpacing={() => showSetup("spacing", "ws-accordion-title")} openAppRules={() => showSetup("rules", "ws-rules-title")} />;
       case "keys": return <KeysSetup {...setupProps} />;
-      case "rules": return <AppRulesPanel state={rules} platform={platform} overlay={snapshot.overlay} status={snapshot.status}
+      case "rules": return <AppRulesPanel state={rules} platform={platform} overlay={snapshot.overlay} status={snapshot.status} saveStatus={saveStatus}
         editable={!snapshot.problem} busy={saving} onOverlay={(app) => void save({ kind: "overlay", app })}
         onRecover={() => void manage("recover")} onRetry={() => void manage("retryRelease")} onCode={() => void openTiling()} />;
       case "spacing": return <SpacingSetup {...setupProps} />;
@@ -348,6 +364,7 @@ export default function WorkspacesPage({ start = null }: {
     }
   };
 
+  const listHint = rows.length > 1 ? reorderHint(platform) : undefined;
   const drawList = (fold: ReactNode) => (
     <aside className="ws-list-pane" hidden={compact && detail}>
       <header className="ws-list-head">
@@ -357,7 +374,7 @@ export default function WorkspacesPage({ start = null }: {
       </header>
       <p className="ws-muted">{rows.length === 0 ? "No Workspaces yet" : `${rows.length} ${rows.length === 1 ? "Workspace" : "Workspaces"}`}</p>
       {rows.length > 0 ? (
-        <div ref={list} className="ws-list" role="listbox" aria-label="Workspaces" tabIndex={0} aria-activedescendant={`${id}-${active}`} onKeyDown={onListKey}>
+        <div ref={list} className="ws-list" role="listbox" aria-label="Workspaces" aria-description={listHint} tabIndex={0} aria-activedescendant={`${id}-${active}`} onKeyDown={onListKey}>
           {rows.map((row, index) => {
             const switchKey = row.keys.find((key) => key.scope === "direct" && /^(workspace|desk)-switch\s/.test(key.command));
             return (
@@ -376,6 +393,7 @@ export default function WorkspacesPage({ start = null }: {
           })}
         </div>
       ) : <button type="button" className="ws-add" disabled={saving || !!snapshot.problem} onClick={() => openDialog({ kind: "create" })}>+ Add a Workspace <small>Name, colour and display</small></button>}
+      {listHint && <small className="ws-muted" aria-hidden="true">{listHint}</small>}
       <section className="ws-setup">
         <h2>Setup</h2>
         {setupEntries.map(({ page, icon, title, summary }) => (
@@ -394,7 +412,7 @@ export default function WorkspacesPage({ start = null }: {
         refresh={() => void reload()} openCode={() => void openTiling()} openKeys={() => showSetup("keys")} />
       {(snapshot.problem || error || (failure && !dialogue)) && <div role="alert" className="notice bad">
         <Icon name="warn" />
-        <div>{failure ?? snapshot.problem ?? error} <button type="button" className="btn" onClick={() => { setFailure(null); void reload(); }}>Reload</button> {codeButton}</div>
+        <div>{failure?.message ?? snapshot.problem ?? error} <button type="button" className="btn" onClick={() => { setFailure(null); void reload(); }}>Reload</button> {codeButton}</div>
       </div>}
       {snapshot.notice && snapshot.notice !== dismissedNotice && <div role="alert" className="notice warn">
         <Icon name="warn" />
@@ -417,24 +435,26 @@ export default function WorkspacesPage({ start = null }: {
       <PanelRow panel="workspaces" first={drawList} compact={compact} second={
         <article className="ws-inspector" hidden={compact && !detail && rows.length > 0}
           onKeyDown={(event) => { if (compact && event.key === "Escape") back(); }}>
-          {compact && detail && <button ref={backButton} type="button" className="btn ws-back" onClick={back}><Icon name="back" /> Workspaces</button>}
-          {selection && "setup" in selection ? setupPage(selection.setup) : rows[selected] ? (
-            <WorkspaceInspector key={rows[selected].name} row={rows[selected]} index={selected} total={rows.length} status={snapshot.status}
-              benches={snapshot.benches}
-              editBlockedReason={saving ? "Wait for the current change to finish." : snapshot.problem ? "Fix tiling.toml before switching." : undefined}
-              edit={(edit) => void save(edit)}
-              rename={() => openDialog({ kind: "rename", row: rows[selected] })}
-              remove={() => openDialog({ kind: "remove", row: rows[selected] })}
-              switchTo={() => void manage({ switch: rows[selected].name })} />
-          ) : <>
-            <h2>Set up your Workspaces</h2>
-            <p>A Workspace groups windows on one display. Give each Workspace a name, colour and preferred display.</p>
-            <button type="button" className="btn ink" disabled={saving || !!snapshot.problem} onClick={() => openDialog({ kind: "create" })}>New Workspace</button>
-            <div className="ws-card"><p>Changes save to tiling.toml in your Nimble folder.</p>{codeButton}</div>
-          </>}
+          <div className="ws-inspector-content">
+            {compact && detail && <button ref={backButton} type="button" className="btn" onClick={back}><Icon name="back" /> Workspaces</button>}
+            {selection && "setup" in selection ? setupPage(selection.setup) : rows[selected] ? (
+              <WorkspaceInspector key={rows[selected].name} row={rows[selected]} index={selected} total={rows.length} status={snapshot.status}
+                benches={snapshot.benches} saveStatus={saveStatus}
+                editBlockedReason={saving ? "Wait for the current change to finish." : snapshot.problem ? "Fix tiling.toml before switching." : undefined}
+                edit={(edit) => void save(edit)}
+                rename={() => openDialog({ kind: "rename", row: rows[selected] })}
+                remove={() => openDialog({ kind: "remove", row: rows[selected] })}
+                switchTo={() => void manage({ switch: rows[selected].name })} />
+            ) : <>
+              <h2>Set up your Workspaces</h2>
+              <p>A Workspace groups windows on one display. Give each Workspace a name, colour and preferred display.</p>
+              <button type="button" className="btn ink" disabled={saving || !!snapshot.problem} onClick={() => openDialog({ kind: "create" })}>New Workspace</button>
+              <div className="ws-card"><p>Changes save to tiling.toml in your Nimble folder.</p>{codeButton}</div>
+            </>}
+          </div>
         </article>
       } />
-      {dialogue && <WorkspaceDialog dialogue={dialogue.value} snapshot={dialogue.base} saving={saving} error={failure}
+      {dialogue && <WorkspaceDialog dialogue={dialogue.value} snapshot={dialogue.base} saving={saving} error={failure?.message ?? null}
         onSave={(edit) => void save(edit)} onClose={() => { setDialogue(null); setFailure(null); }}
         onReload={() => { setDialogue(null); setFailure(null); void reload(); }} onRecover={() => void manage("recover")} />}
     </div>

@@ -15,8 +15,10 @@
 .ws-list-pane[hidden], .ws-inspector[hidden] { display: none; }
 .ws-list-pane { background: var(--chrome); }
 .ws-inspector { padding-inline: clamp(16px, 3vw, 42px); }
+.ws-inspector-content { width: 100%; max-width: 740px; margin-inline: auto; display: flex; flex-direction: column; gap: 14px; }
 .ws-list-head, .ws-inspector-head { display: flex; align-items: center; gap: 8px; }
 .ws-list-head h1 { margin-right: auto; }
+.ws-save { font-size: .9em; }
 .ws-inspector-head h2 { overflow-wrap: anywhere; }
 .ws-inspector-head .ws-actions { margin-inline-start: auto; }
 .ws-actions { display: flex; align-items: flex-start; gap: 6px; }
@@ -42,6 +44,10 @@
 .ws-link { color: var(--accent); }
 .ws-card, .ws-form { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .ws-card { padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.ws-card-head { align-self: stretch; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.ws-card-head h3 { overflow-wrap: anywhere; }
+.ws-card-head > * + * { margin-inline-start: auto; }
+.ws-card-head > .ws-field { width: auto; }
 .ws-field { width: 100%; display: grid; gap: 5px; }
 .ws-field > :is(span, label):first-child, .ws-colours legend { font-weight: 600; color: var(--ink-2); }
 .ws-field :is(input, select) { width: min(100%, 350px); padding: 6px 8px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; }
@@ -65,7 +71,7 @@
 .ws-display-table table { border-collapse: collapse; width: 100%; text-align: start; }
 .ws-display-table :is(th, td) { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: start; }
 .ws-display-table small { display: block; }
-.ws-back, .ws-inspector > button { width: fit-content; }
+.ws-inspector-content > button { width: fit-content; }
 .ws-act-sec { align-items: stretch; }
 .ws-act-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; width: 100%; }
 .ws-act { display: grid; grid-template-columns: 16px 28px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 9px; background: var(--bg); border: 1px solid var(--line); }

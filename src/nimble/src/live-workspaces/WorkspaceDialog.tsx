@@ -77,7 +77,7 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
         {kind === "rename" && confirm && row && <>
           <h3>{row.name} → {trimmed}</h3>
           <p>Workspace links, display overrides and window history move to the new name together.</p>
-          <WorkspaceLinks row={row} state={state} />
+          <WorkspaceLinks row={row} state={state} includeActionCount />
           {row.commands.length > 0 && <div className="notice warn">
             <Icon name="warn" />
             <div>
@@ -98,7 +98,7 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
             <li>{saving ? "Recovering parked windows before removal…" : "Parked windows come back first."}</li>
             <li>{target ? `Windows and Bench targets move to ${target}.` : "Bench targets are cleared."} Keys and display overrides are removed.</li>
           </ol>
-          <WorkspaceLinks row={row} state={state} />
+          <WorkspaceLinks row={row} state={state} includeActionCount />
         </>}
         {error && <div className="notice bad" role="alert">
           <Icon name="warn" />

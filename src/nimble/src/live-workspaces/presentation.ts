@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import type { Platform } from "../runtime/types";
 import type { ManagementStatus, NamedWorkspace } from "./api";
 
 export const PLATES = [
@@ -36,4 +37,8 @@ export function displayState(row: NamedWorkspace, status: ManagementStatus) {
   const fallback = state?.fallback ?? (!!wanted && !preferred && !!resolved);
   const label = resolved?.name ?? displayName(wanted, status.displays);
   return { state, fallback, label, wanted };
+}
+
+export function reorderHint(platform: Platform) {
+  return platform === "macos" ? "Reorder with ⌥ ↑ or ⌥ ↓." : "Reorder with Alt + ↑ or Alt + ↓.";
 }

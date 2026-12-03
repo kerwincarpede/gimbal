@@ -140,7 +140,7 @@ function HookCard({ hook, field, title, placeholder, tiling, disabled, save, res
 }
 
 /** The hooks Nimble already runs, set up without editing a file. */
-export default function EventsSetup({ snapshot, disabled, save, openWorkspace }: SetupProps & {
+export default function EventsSetup({ snapshot, disabled, save, saveStatus, openWorkspace }: SetupProps & {
   /** Opens a Workspace in the inspector, where its own actions are. */
   openWorkspace: (name: string) => void;
 }) {
@@ -148,7 +148,10 @@ export default function EventsSetup({ snapshot, disabled, save, openWorkspace }:
   const tiling = snapshot.tiling ?? {};
   return (
     <>
-      <h2>Events</h2>
+      <header>
+        <h2>Events</h2>
+        {saveStatus}
+      </header>
       <p className="ws-muted">
         {platform === "macos"
           ? "Run your own command when something changes, for example to update SketchyBar. They run while Nimble manages windows, paused or not."

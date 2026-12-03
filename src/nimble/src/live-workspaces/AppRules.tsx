@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Segmented } from "../app/controls";
 import { Icon } from "../app/icons";
 import { hereName } from "../app/platform";
@@ -186,11 +186,12 @@ function OverlayText({ platform, onSet }: { platform: Platform; onSet: (app: str
 }
 
 /** App rules: which apps float, which Nimble leaves alone, and the overlay app. */
-export default function AppRulesPanel({ state, platform, overlay, status, editable, busy, onOverlay, onRecover, onRetry, onCode }: {
+export default function AppRulesPanel({ state, platform, overlay, status, saveStatus, editable, busy, onOverlay, onRecover, onRetry, onCode }: {
   state: AppRulesState;
   platform: Platform;
   overlay: string;
   status: ManagementStatus;
+  saveStatus: ReactNode;
   /** Whether the Workspaces files can be saved, for the overlay app. */
   editable: boolean;
   busy: boolean;
@@ -246,17 +247,23 @@ export default function AppRulesPanel({ state, platform, overlay, status, editab
   };
   const counts = { all: rows.length, float: rows.filter((row) => row.kind === "float").length, exclude: rows.filter((row) => row.kind === "exclude").length };
   const others = rules ? otherPlatformRules(rules, platform) : 0;
+  const addRule = <button ref={addButton} type="button" className="btn ink" disabled={locked} onClick={() => {
+    if (!rows.length) {
+      setFilter("all");
+      setText("");
+    }
+    setAdding(true);
+  }}><Icon name="plus" />Add rule</button>;
 
   return (
     <div className="ar">
       <header className="ws-inspector-head">
         <div>
-          <h2>App rules</h2>
-          <p className="ws-muted">{rules ? `${plural(rows.length, "rule")} on ${hereName(platform)}. ` : ""}Apps without a rule use the Workspace layout.</p>
+          <h2 id="ws-rules-title" tabIndex={-1}>App rules</h2>
+          {saveStatus}
+          {rows.length > 0 && <p className="ws-muted">{plural(rows.length, "rule")} on {hereName(platform)}. Apps without a rule use the Workspace layout.</p>}
         </div>
-        <span className="ws-actions">
-          <button ref={addButton} type="button" className="btn ink" disabled={locked} onClick={() => setAdding(true)}><Icon name="plus" />Add rule</button>
-        </span>
+        {rows.length > 0 && <span className="ws-actions">{addRule}</span>}
       </header>
       <div className="ws-announcement" role="status">{announcement}</div>
       {error && <div className="notice bad" role="alert">
@@ -279,7 +286,7 @@ export default function AppRulesPanel({ state, platform, overlay, status, editab
       {!rules && !error && <p role="status">Loading app rules…</p>}
       {rules && (
         <>
-          <div className="ar-filters">
+          {rows.length > 0 && <div className="ar-filters">
             <label className="search ar-search">
               <Icon name="search" />
               <input ref={filterField} type="search" aria-label="Filter rules" placeholder="Filter rules" value={text} onChange={(event) => setText(event.currentTarget.value)} />
@@ -289,11 +296,15 @@ export default function AppRulesPanel({ state, platform, overlay, status, editab
               { value: "float", label: `Float ${counts.float}` },
               { value: "exclude", label: `Exclude ${counts.exclude}` },
             ]} />
-          </div>
+          </div>}
           {unlisted.length > 0 && <Pending releases={unlisted} busy={busy} onRecover={onRecover} onRetry={onRetry} />}
           {rows.length === 0 ? (
             <div className="ws-card ar-empty">
-              <p>No app rules yet. Every app uses its Workspace’s layout.</p>
+              <header className="ws-card-head">
+                <h3>No app rules yet</h3>
+                {addRule}
+              </header>
+              <p>Every app uses its Workspace’s layout.</p>
             </div>
           ) : shown.length === 0 ? (
             <div className="ws-card ar-empty">

@@ -15,7 +15,7 @@ const invalid = "Fix tiling.toml before switching.";
 
 function inspector(overrides: Partial<ManagementStatus> = {}, editBlockedReason?: string) {
   return <WorkspaceInspector row={row} index={0} total={1} status={{ ...status, ...overrides }} benches={[]}
-    editBlockedReason={editBlockedReason} edit={vi.fn()} rename={vi.fn()} remove={vi.fn()} switchTo={vi.fn()} />;
+    saveStatus={null} editBlockedReason={editBlockedReason} edit={vi.fn()} rename={vi.fn()} remove={vi.fn()} switchTo={vi.fn()} />;
 }
 
 describe("Disabled action reasons", () => {

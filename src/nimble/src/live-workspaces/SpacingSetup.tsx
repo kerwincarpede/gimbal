@@ -45,7 +45,7 @@ export function SpacingPreview({ display, gaps }: { display: DisplayInfo | undef
 }
 
 /** Gaps between windows and around the edge, globally and per display. */
-export default function SpacingSetup({ snapshot, disabled, save }: SetupProps) {
+export default function SpacingSetup({ snapshot, disabled, save, saveStatus }: SetupProps) {
   const tiling: TilingSettings = snapshot.tiling ?? {};
   const displays: DisplayInfo[] = snapshot.status.displays;
   const rules = tiling.displays ?? [];
@@ -64,7 +64,10 @@ export default function SpacingSetup({ snapshot, disabled, save }: SetupProps) {
 
   return (
     <>
-      <h2>Spacing</h2>
+      <header>
+        <h2>Spacing</h2>
+        {saveStatus}
+      </header>
       <p className="ws-muted">In points. Changes apply within a second while Nimble manages windows.</p>
       <section className="ws-card ws-preview-card" aria-labelledby={previewId}>
         <div className="ws-field">
@@ -104,12 +107,24 @@ export default function SpacingSetup({ snapshot, disabled, save }: SetupProps) {
           </div>}
       </section>
       <section className="ws-card" aria-labelledby="ws-accordion-title">
-        <h3 id="ws-accordion-title">Accordion offset</h3>
+        <h3 id="ws-accordion-title" tabIndex={-1}>Accordion offset</h3>
         <NumberField label="Accordion offset" hideLabel value={tiling.accordionPadding ?? DEFAULT_ACCORDION} disabled={disabled}
           onCommit={(value) => value !== null && void save((current) => ({ ...current, accordionPadding: value }))} />
       </section>
       <section className="ws-card" aria-labelledby="ws-per-display-title">
-        <h3 id="ws-per-display-title">Per display</h3>
+        <header className="ws-card-head">
+          <h3 id="ws-per-display-title">Per display</h3>
+          {unruled.length > 0 && <label className="ws-field">
+            <span>Add a display</span>
+            <select value="" disabled={disabled} onChange={(event) => {
+              const display = displays.find((candidate) => candidate.id === event.currentTarget.value);
+              if (display) setRules((now) => [...now, newRule(display, displays)]);
+            }}>
+              <option value="">Choose a display</option>
+              {unruled.map((display) => <option key={display.id} value={display.id}>{display.name}</option>)}
+            </select>
+          </label>}
+        </header>
         {rules.length > 0 && <div className="ws-display-table">
           <table>
             <thead><tr><th scope="col">Display</th>{COLUMNS.map(([field, name]) => <th key={field} scope="col">{name}</th>)}<th scope="col"><span className="ws-hidden">Remove</span></th></tr></thead>
@@ -143,16 +158,6 @@ export default function SpacingSetup({ snapshot, disabled, save }: SetupProps) {
           </table>
         </div>}
         <p className="ws-muted">Bold values are this display’s own; grey ones follow the settings above. Leave a value empty to follow them. Gaps around the edge never take more than half the screen, so large values shrink on a small display.</p>
-        {unruled.length > 0 && <label className="ws-field">
-          <span>Add a display</span>
-          <select value="" disabled={disabled} onChange={(event) => {
-            const display = displays.find((candidate) => candidate.id === event.currentTarget.value);
-            if (display) setRules((now) => [...now, newRule(display, displays)]);
-          }}>
-            <option value="">Choose a display</option>
-            {unruled.map((display) => <option key={display.id} value={display.id}>{display.name}</option>)}
-          </select>
-        </label>}
       </section>
     </>
   );

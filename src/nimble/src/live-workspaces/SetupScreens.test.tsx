@@ -11,12 +11,13 @@ const row = (name: string): NamedWorkspace => ({ name, color: null, display: "",
 const hisense = { id: "H-1", name: "HISENSE", primary: true, workArea: { x: 0, y: 0, width: 3840, height: 2160 } };
 const builtIn = { id: "B-1", name: "Built-in", primary: false, builtIn: true, workArea: { x: 0, y: 0, width: 1512, height: 945 } };
 
-function backend({ tiling = null, status = {}, problem = null, saveError = null, reorderWait }: {
+function backend({ tiling = null, status = {}, problem = null, saveError = null, reorderWait, manageError }: {
   tiling?: TilingSettings | null;
   status?: Partial<ManagementStatus>;
   problem?: string | null;
   saveError?: string | null;
   reorderWait?: Promise<void>;
+  manageError?: string;
 } = {}) {
   let value: WorkspaceSnapshot = {
     folder: "/test/nimble", revision: "r1", upgraded: false, upgradeError: null, problem, notice: null, benches: [],
@@ -49,6 +50,7 @@ function backend({ tiling = null, status = {}, problem = null, saveError = null,
           return value;
         }
         case "manage":
+          if (manageError) throw manageError;
           value = { ...value, status: { ...value.status, paused: request.action === "pause" } };
           manages.push(JSON.stringify(request.action));
           return value;
@@ -391,6 +393,7 @@ describe("Events", () => {
     expect(screen.getAllByRole("button", { name: "Run now" })[0]).toBeDisabled();
     fireEvent.keyDown(command, { key: "Enter" });
     expect(await screen.findByText(/changed on disk/)).toBeVisible();
+    expect(screen.getByText("Changes not saved.")).toBeVisible();
   });
 });
 
@@ -408,11 +411,16 @@ describe("Layout and switching", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Accordion/ }));
     await waitFor(() => expect(saves).toHaveLength(1));
     expect(saves[0].layout).toBe("accordion");
-    const offset = await screen.findByLabelText("Accordion offset");
+    expect(screen.queryByRole("spinbutton", { name: "Accordion offset" })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit in Spacing" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Accordion offset" })).toHaveFocus());
+    const offset = await screen.findByRole("spinbutton", { name: "Accordion offset" });
     fireEvent.change(offset, { target: { value: "40" } });
     fireEvent.blur(offset);
     await waitFor(() => expect(saves).toHaveLength(2));
     expect(saves[1]).toMatchObject({ layout: "accordion", accordionPadding: 40 });
+    await open(/^Layout and switching/);
+    expect(screen.getByText(/Accordion offset · 40 pt/)).toBeVisible();
 
     fireEvent.click(screen.getByRole("radio", { name: /Isolated/ }));
     await waitFor(() => expect(calls.some((call) => JSON.stringify(call.payload).includes('"mode":"isolated"'))).toBe(true));
@@ -420,6 +428,8 @@ describe("Layout and switching", () => {
     expect(effect.length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("You chose")).toBeVisible();
     expect(screen.getByText(/Nothing to do/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "1 app always floats" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "App rules" })).toHaveFocus());
   });
 
   it("names the step that brings Isolated back, or Resume while paused", async () => {
@@ -484,6 +494,36 @@ describe("Layout and switching", () => {
 });
 
 describe("Management strip", () => {
+  it.each(["switch", "recover", "pause"] as const)("does not report a failed %s as an unsaved change", async (action) => {
+    backend({ manageError: "Window action failed" });
+    page();
+    await screen.findByRole("button", { name: "Switch to" });
+    if (action === "recover") {
+      fireEvent.click(screen.getByRole("button", { name: "More window management actions" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Bring all windows back" }));
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: action === "switch" ? "Switch to" : "Pause" }));
+    }
+    expect(await screen.findByText("Window action failed")).toBeVisible();
+    expect(screen.getByText("Changes save as you go.")).toBeVisible();
+    expect(screen.queryByText("Changes not saved.")).not.toBeInTheDocument();
+  });
+
+  it("keeps an earlier save failure after a management action", async () => {
+    const { manages } = backend({ saveError: "Could not save tiling.toml" });
+    page();
+    await open(/^Events/);
+    const command = screen.getAllByRole("textbox", { name: "Command" })[0];
+    fireEvent.change(command, { target: { value: "echo hi" } });
+    fireEvent.keyDown(command, { key: "Enter" });
+    expect(await screen.findByText("Changes not saved.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await waitFor(() => expect(manages).toEqual([JSON.stringify("pause")]));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled());
+    expect(screen.getByText("Changes not saved.")).toBeVisible();
+    expect(screen.getByText("Could not save tiling.toml")).toBeVisible();
+  });
+
   it("names each state and offers one safe next step", async () => {
     const { calls } = backend({ status: { workspaceMode: "recoveryPending", recoveryError: null } });
     const { unmount } = page();

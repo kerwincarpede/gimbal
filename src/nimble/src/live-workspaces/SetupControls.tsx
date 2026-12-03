@@ -85,6 +85,7 @@ export function ChoiceCards<T extends string>({ label, value, options, onChange,
 /** What every setup screen gets from the Workspaces page. */
 export interface SetupProps {
   snapshot: WorkspaceSnapshot;
+  saveStatus: ReactNode;
   /** Saving, or a file a save would write has a problem. */
   disabled: boolean;
   /**
