@@ -2361,6 +2361,7 @@ name = "nimble"
 version = "0.1.0"
 dependencies = [
  "ashpd",
+ "block2",
  "core-foundation 0.10.1",
  "core-graphics",
  "foreign-types",

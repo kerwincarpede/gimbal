@@ -2,21 +2,23 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ptr::NonNull;
 use std::sync::{
     Mutex, RwLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
+use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{
     AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, sel,
 };
 use objc2_app_kit::{
-    NSApplicationDidChangeScreenParametersNotification, NSMainMenuWindowLevel, NSPanel,
-    NSResponder, NSScreen, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
-    NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceScreensDidSleepNotification,
-    NSWorkspaceScreensDidWakeNotification,
+    NSApplicationDidChangeScreenParametersNotification, NSEvent, NSEventMask,
+    NSMainMenuWindowLevel, NSPanel, NSResponder, NSScreen, NSWindow, NSWindowCollectionBehavior,
+    NSWindowStyleMask, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
+    NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize};
 use tauri::{
@@ -93,6 +95,70 @@ thread_local! {
     /// rather than in `DESKTOP`, which moves a panel out while hiding it, or in
     /// Tauri, whose window state may be borrowed while AppKit calls back.
     static LABELS: RefCell<Labels> = RefCell::default();
+    /// The global mouse monitor that ends keyboard mode on a click in another app.
+    static MONITOR: RefCell<Monitoring<Retained<AnyObject>>> = RefCell::default();
+}
+
+/// The one monitor that may exist, and the bar that has the keyboard. Kept
+/// apart from AppKit so its bookkeeping can be tested.
+struct Monitoring<T> {
+    active: Option<(String, T)>,
+}
+
+impl<T> Default for Monitoring<T> {
+    fn default() -> Self {
+        Self { active: None }
+    }
+}
+
+impl<T> Monitoring<T> {
+    /// Records a new monitor for `label`, returning the one it replaces.
+    fn start(&mut self, label: String, token: T) -> Option<T> {
+        self.active.replace((label, token)).map(|(_, old)| old)
+    }
+
+    /// Takes the monitor and its bar, leaving none.
+    fn stop(&mut self) -> Option<(String, T)> {
+        self.active.take()
+    }
+}
+
+/// Removes the global monitor, if there is one. Skips quietly when called
+/// while the monitor is being changed, which only an AppKit callback can cause.
+fn stop_monitor() -> Option<String> {
+    let (label, token) = MONITOR.with(|monitor| monitor.try_borrow_mut().ok()?.stop())?;
+    // SAFETY: The token came from `addGlobalMonitorForEventsMatchingMask:handler:`
+    // and is removed once, because `stop` handed it over.
+    unsafe { NSEvent::removeMonitor(&token) };
+    Some(label)
+}
+
+/// Watches for a click in another app while `label` has the keyboard. Global
+/// monitors only see events bound for other apps, so any hit means the user
+/// clicked away.
+fn start_monitor(label: &str) {
+    stop_monitor();
+    let handler = RcBlock::new(|_event: NonNull<NSEvent>| {
+        if let Some(app) = APP.get().cloned() {
+            // Leave AppKit's callback before touching windows.
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || click_away(&handle));
+        }
+    });
+    // AppKit copies the block, so it lives until the monitor is removed.
+    let mask =
+        NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+    let token = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &handler);
+    if let Some(token) = token {
+        MONITOR.with_borrow_mut(|monitor| monitor.start(label.to_owned(), token));
+    }
+}
+
+/// The user clicked in another app: give the keyboard back as Escape does.
+fn click_away(app: &AppHandle) {
+    if let Some(label) = stop_monitor() {
+        give_back(app, &label);
+    }
 }
 
 /// Bar labels by native window address. Bar windows are never destroyed while
@@ -133,6 +199,7 @@ define_class!(
             // SAFETY: Calls NSPanel's own implementation with no arguments.
             let _: () = unsafe { objc2::msg_send![super(self), resignKeyWindow] };
             KEYABLE.store(false, Ordering::Relaxed);
+            stop_monitor();
             announce_resigned(self);
         }
 
@@ -499,6 +566,7 @@ fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
 fn hide(panel: &mut Panel) {
     // A parked panel must not stay key or keyable.
     KEYABLE.store(false, Ordering::Relaxed);
+    stop_monitor();
     if let Some(window) = native(&panel.window) {
         window.orderOut(None);
     }
@@ -551,6 +619,7 @@ fn update_panel(panel: &mut Panel, frame: NSRect, shown: bool) {
             window.orderFrontRegardless();
         } else {
             KEYABLE.store(false, Ordering::Relaxed);
+            stop_monitor();
             window.orderOut(None);
             send_resigned(panel.window.label().to_owned());
         }
@@ -600,7 +669,10 @@ pub(super) fn focus(app: &AppHandle) -> Result<(), String> {
             window.makeKeyWindow();
             // Only this call may make a bar key: once it is, nothing else can.
             KEYABLE.store(false, Ordering::Relaxed);
-            Some(panel.window.label().to_owned())
+            let label = panel.window.label().to_owned();
+            // Replaces the monitor of any bar that had the keyboard before.
+            start_monitor(&label);
+            Some(label)
         })
     })?;
     let label = target.ok_or("No Workspace bar is showing.")?;
@@ -613,16 +685,23 @@ pub(super) fn release(app: &AppHandle, label: &str) {
     let label = label.to_owned();
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        KEYABLE.store(false, Ordering::Relaxed);
-        let window = handle.get_webview_window(&label);
-        if let Some(native) = window.as_ref().and_then(native)
-            && native.isKeyWindow()
-        {
-            // Closing and reopening the panel hands key status to the app in front.
-            native.orderOut(None);
-            native.orderFrontRegardless();
-        }
+        stop_monitor();
+        give_back(&handle, &label);
     });
+}
+
+/// Drops key from a bar and tells its page, so the app in front has the keyboard.
+fn give_back(app: &AppHandle, label: &str) {
+    KEYABLE.store(false, Ordering::Relaxed);
+    let window = app.get_webview_window(label);
+    if let Some(native) = window.as_ref().and_then(native)
+        && native.isKeyWindow()
+    {
+        // Closing and reopening the panel hands key status to the app in front.
+        native.orderOut(None);
+        native.orderFrontRegardless();
+    }
+    send_resigned(label.to_owned());
 }
 
 pub(super) fn snapshot(app: &AppHandle, label: &str) -> Option<Snapshot> {
@@ -820,5 +899,17 @@ mod tests {
         assert!(frame_stale(Some(top), moved, top));
         // The display moved.
         assert!(frame_stale(Some(top), top, moved));
+    }
+
+    #[test]
+    fn only_one_monitor_exists_and_stopping_takes_it_once() {
+        let mut monitoring = Monitoring::<u32>::default();
+        assert_eq!(monitoring.stop(), None);
+        assert_eq!(monitoring.start("bar-a".into(), 1), None);
+        // Moving the keyboard to another bar replaces the first monitor.
+        assert_eq!(monitoring.start("bar-b".into(), 2), Some(1));
+        assert_eq!(monitoring.stop(), Some(("bar-b".into(), 2)));
+        // A second release finds nothing to remove or announce.
+        assert_eq!(monitoring.stop(), None);
     }
 }
