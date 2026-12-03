@@ -180,7 +180,7 @@ describe("Workspaces", () => {
     fireEvent.click(spacing);
 
     expect(spacing).toHaveAttribute("aria-current", "page");
-    expect(screen.queryByRole("option", { selected: true })).toBeNull();
+    expect(within(list()).queryByRole("option", { selected: true })).toBeNull();
   });
 
   it("selects the nearest Workspace after a reload removes the selection", async () => {
