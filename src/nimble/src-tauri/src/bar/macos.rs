@@ -89,6 +89,30 @@ struct Panel {
 thread_local! {
     static DESKTOP: RefCell<Desktop> = RefCell::default();
     static OBSERVER: RefCell<Option<Retained<Observer>>> = const { RefCell::new(None) };
+    /// Each bar panel's label by window address. AppKit callbacks look here
+    /// rather than in `DESKTOP`, which moves a panel out while hiding it, or in
+    /// Tauri, whose window state may be borrowed while AppKit calls back.
+    static LABELS: RefCell<Labels> = RefCell::default();
+}
+
+/// Bar labels by native window address. Bar windows are never destroyed while
+/// Nimble runs, so an address stays with its label until `forget`.
+#[derive(Default)]
+struct Labels(BTreeMap<usize, String>);
+
+impl Labels {
+    fn remember(&mut self, address: usize, label: &str) {
+        self.0.retain(|_, known| known != label);
+        self.0.insert(address, label.to_owned());
+    }
+
+    fn get(&self, address: usize) -> Option<&str> {
+        self.0.get(&address).map(String::as_str)
+    }
+
+    fn forget(&mut self, label: &str) {
+        self.0.retain(|_, known| known != label);
+    }
 }
 
 define_class!(
@@ -125,22 +149,26 @@ define_class!(
 );
 
 /// Tells the page of the bar whose panel resigned key to leave keyboard mode.
+/// Runs inside AppKit, so it touches neither `DESKTOP` nor Tauri's windows.
 fn announce_resigned(panel: &BarPanel) {
-    let Some(app) = APP.get() else { return };
-    let target: *const NSWindow = std::ptr::from_ref(panel).cast();
-    // A resign can arrive while the map is borrowed for changes; skip then.
-    let label = DESKTOP.with(|desktop| {
-        let desktop = desktop.try_borrow().ok()?;
-        desktop
-            .panels
-            .values()
-            .chain(desktop.parked.values())
-            .find(|panel| native(&panel.window).is_some_and(|window| std::ptr::eq(window, target)))
-            .map(|panel| panel.window.label().to_owned())
-    });
+    let address = std::ptr::from_ref(panel).addr();
+    let label = LABELS.with(|labels| Some(labels.try_borrow().ok()?.get(address)?.to_owned()));
     if let Some(label) = label {
-        let _ = app.emit_to(label, super::RESIGNED_EVENT, ());
+        send_resigned(label);
     }
+}
+
+/// Tells a bar's page it no longer has the keyboard, so its outline goes. The
+/// event leaves from another thread: Tauri then queues it on the event loop
+/// instead of handling it inside an AppKit callback that may run while Tauri
+/// is already handling a window.
+fn send_resigned(label: String) {
+    let Some(app) = APP.get().cloned() else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        let _ = app.emit_to(label, super::RESIGNED_EVENT, ());
+    });
 }
 
 define_class!(
@@ -452,6 +480,8 @@ fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
     if let Some(native) = native(&window)
         && convert(native)
     {
+        let address = std::ptr::from_ref(native).addr();
+        LABELS.with_borrow_mut(|labels| labels.remember(address, label));
         return Some(Panel {
             window,
             frame: None,
@@ -472,6 +502,9 @@ fn hide(panel: &mut Panel) {
     if let Some(window) = native(&panel.window) {
         window.orderOut(None);
     }
+    // Reset the page even if the panel was not key, so a reused bar never
+    // comes back with its outline on.
+    send_resigned(panel.window.label().to_owned());
     panel.shown = false;
     panel.frame = None;
 }
@@ -519,6 +552,7 @@ fn update_panel(panel: &mut Panel, frame: NSRect, shown: bool) {
         } else {
             KEYABLE.store(false, Ordering::Relaxed);
             window.orderOut(None);
+            send_resigned(panel.window.label().to_owned());
         }
         panel.shown = shown;
     }
@@ -609,7 +643,11 @@ fn remove_panel_state(app: &AppHandle, label: &str) -> bool {
 }
 
 pub(super) fn on_close(app: &AppHandle, label: &str) {
-    if label.starts_with("bar-") && remove_panel_state(app, label) {
+    if !label.starts_with("bar-") {
+        return;
+    }
+    LABELS.with_borrow_mut(|labels| labels.forget(label));
+    if remove_panel_state(app, label) {
         DESKTOP.with_borrow_mut(|desktop| {
             desktop.panels.remove(label);
             desktop.parked.remove(label);
@@ -752,6 +790,22 @@ mod tests {
 
     fn rect(x: f64, y: f64) -> NSRect {
         NSRect::new(NSPoint::new(x, y), NSSize::new(1512.0, layout::BAR_HEIGHT))
+    }
+
+    #[test]
+    fn a_resigning_panel_finds_its_label_by_address() {
+        let mut labels = Labels::default();
+        labels.remember(0x10, "bar-a");
+        labels.remember(0x20, "bar-b");
+        assert_eq!(labels.get(0x10), Some("bar-a"));
+        assert_eq!(labels.get(0x30), None);
+        // A label recreated in a new window moves to the new address.
+        labels.remember(0x30, "bar-a");
+        assert_eq!(labels.get(0x10), None);
+        assert_eq!(labels.get(0x30), Some("bar-a"));
+        labels.forget("bar-b");
+        assert_eq!(labels.get(0x20), None);
+        assert_eq!(labels.get(0x30), Some("bar-a"));
     }
 
     #[test]
