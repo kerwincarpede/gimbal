@@ -258,10 +258,10 @@ describe("Items", () => {
     expect(screen.getByText("Reruns on switch")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit Figma" }));
-    expect(screen.queryByRole("checkbox", { name: "Rerun when switching to this bench" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Rerun when switching to this Bench" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit Docs" }));
-    const checkbox = screen.getByRole("checkbox", { name: "Rerun when switching to this bench" });
+    const checkbox = screen.getByRole("checkbox", { name: "Rerun when switching to this Bench" });
     expect(checkbox).toBeChecked();
     fireEvent.click(checkbox);
     expect(onToggleRerun).toHaveBeenCalledWith("docs", false);

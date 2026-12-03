@@ -108,7 +108,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
             <p><FileText text={error} /></p>
             <button type="button" className="btn" onClick={() => void reload()}>Try again</button>
           </>
-        ) : "Loading benches…"}
+        ) : "Loading Benches…"}
       </div>
     );
   }
@@ -161,7 +161,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
             <circle cx="47" cy="42" r="4" style={{ fill: "var(--signal)" }} />
           </svg>
           <h2>Open a whole project in one go</h2>
-          <p>A bench opens the apps, folders, websites and commands a project needs, then puts each window where it belongs.</p>
+          <p>A Bench opens the apps, folders, websites and commands a project needs, then puts each window where it belongs.</p>
           <div className="row">
             <button type="button" className="btn ink" onClick={() => setCreating("capture")}><Icon name="capture" />From what's open now</button>
             <button type="button" className="btn" onClick={() => setCreating("blank")}><Icon name="blank" />Start blank</button>
@@ -185,11 +185,11 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
           </div>
         </div>
         {codeNotice}
-        <p className="lp-sub">{plural(profiles.length, "bench", "benches")}</p>
+        <p className="lp-sub">{plural(profiles.length, "Bench", "Benches")}</p>
         {attention.length > 0 && (
           <button type="button" className="health-sum" onClick={() => setSelected(attention[0].id)}>
             <Icon name="warn" />
-            {plural(attention.length, "bench", "benches")} {attention.length === 1 ? "needs" : "need"} attention
+            {plural(attention.length, "Bench", "Benches")} {attention.length === 1 ? "needs" : "need"} attention
           </button>
         )}
         {snapshot.recoveredFrom && <p className="notice warn file-notice" role="status"><Icon name="warn" /><span>Opened the last good copy of your configuration. <FileText text={snapshot.recoveredFrom} /></span></p>}
@@ -222,10 +222,10 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
         </ul>
         <div className="lp-foot">
           <p className="engrave">Tip</p>
-          <p className="faint">Hover a bench and press <Icon name="play" /> to launch it without opening it.</p>
+          <p className="faint">Hover a Bench and press <Icon name="play" /> to launch it without opening it.</p>
         </div>
       </aside>
-      <section className="insp-pane" aria-label="Selected bench">
+      <section className="insp-pane" aria-label="Selected Bench">
         {current && (
           <>
             {snapshot.profileErrors[current.id] && <p className="notice bad" role="alert"><Icon name="warn" />{snapshot.profileErrors[current.id]}</p>}

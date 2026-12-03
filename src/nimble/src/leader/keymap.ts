@@ -12,11 +12,11 @@ export const KINDS: { kind: Kind; does: string; name: string }[] = [
   { kind: "folder", does: "Open folder", name: "Folder" },
   { kind: "url", does: "Open website", name: "Website" },
   { kind: "cmd", does: "Run command", name: "Command" },
-  { kind: "launch", does: "Launch bench", name: "Launch" },
-  { kind: "switch", does: "Switch bench", name: "Switch" },
+  { kind: "launch", does: "Launch Bench", name: "Launch" },
+  { kind: "switch", does: "Switch Bench", name: "Switch" },
   { kind: "rearrange", does: "Rearrange windows", name: "Rearrange" },
-  { kind: "back", does: "Previous bench", name: "Previous" },
-  { kind: "reapply", does: "Reapply bench", name: "Reapply" },
+  { kind: "back", does: "Previous Bench", name: "Previous" },
+  { kind: "reapply", does: "Reapply Bench", name: "Reapply" },
   { kind: "menu", does: "Open menu", name: "Menu" },
 ];
 
@@ -78,7 +78,11 @@ function defaultLabel(kind: Kind): string {
 }
 
 /** Every default label an older version could have left on an item of any kind. */
-const GENERIC_LABELS = new Set([...KINDS.map((k) => k.does), "Launch workspace", defaultLabel("menu")]);
+const GENERIC_LABELS = new Set([
+  ...KINDS.map((k) => k.does),
+  "Launch workspace", "Launch bench", "Switch bench", "Previous bench", "Reapply bench",
+  defaultLabel("menu"),
+]);
 
 /** Whether an edit may rename `item`. A blank label follows; missing ownership is a legacy item, which follows only with a generic default. Consult it only in edit handlers. */
 export function followsTarget(item: MenuItem): boolean {

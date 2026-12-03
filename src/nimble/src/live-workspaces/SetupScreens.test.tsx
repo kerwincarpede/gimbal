@@ -406,7 +406,7 @@ describe("Layout and switching", () => {
     page();
     await open(/^Layout and switching/);
     expect(screen.getByText(/switches the focused group between the two until management restarts/)).toBeVisible();
-    expect(screen.getByText("1 app always floats")).toBeVisible();
+    expect(screen.getByText("Floats · 1")).toBeVisible();
     expect(screen.getByText("OpenWhispr follows focus instead")).toBeVisible();
     fireEvent.click(screen.getByRole("radio", { name: /Accordion/ }));
     await waitFor(() => expect(saves).toHaveLength(1));
@@ -428,7 +428,7 @@ describe("Layout and switching", () => {
     expect(effect.length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("You chose")).toBeVisible();
     expect(screen.getByText(/Nothing to do/)).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "1 app always floats" }));
+    fireEvent.click(screen.getByRole("button", { name: "Floats · 1" }));
     await waitFor(() => expect(screen.getByRole("heading", { name: "App rules" })).toHaveFocus());
   });
 

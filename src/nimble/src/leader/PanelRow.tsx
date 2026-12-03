@@ -119,15 +119,16 @@ export default function PanelRow({ panel, first, second, compact = false }: {
   };
 
   const firstFolds = panel === "workspaces";
+  const foldLabel = firstFolds ? fold : fold?.toLowerCase();
   const foldControl = fold && !compact && (
-    <button ref={foldButton} type="button" className="icon-btn lc-fold" aria-expanded={true} aria-label={`Hide ${fold.toLowerCase()}`} title={`Hide ${fold.toLowerCase()}`} onClick={() => toggle(true)}>
+    <button ref={foldButton} type="button" className="icon-btn lc-fold" aria-expanded={true} aria-label={`Hide ${foldLabel}`} title={`Hide ${foldLabel}`} onClick={() => toggle(true)}>
       <Icon name={firstFolds ? "back" : "chev"} />
     </button>
   );
   const firstPanel = typeof first === "function" ? first(foldControl) : first;
   if (fold && folded && !compact) {
     const foldedRail = (
-      <button ref={rail} type="button" className="lc-rail" aria-expanded={false} aria-label={`Show ${fold.toLowerCase()}`} title={`Show ${fold.toLowerCase()}`} onClick={() => toggle(false)}>
+      <button ref={rail} type="button" className="lc-rail" aria-expanded={false} aria-label={`Show ${foldLabel}`} title={`Show ${foldLabel}`} onClick={() => toggle(false)}>
         <Icon name={firstFolds ? "chev" : "back"} />
         <span>{fold}</span>
       </button>
@@ -147,7 +148,7 @@ export default function PanelRow({ panel, first, second, compact = false }: {
   return (
     <div className={row} ref={container} style={{ "--panel-width": panelWidth } as CSSProperties}>
       {firstPanel}
-      {!compact && <div role="separator" aria-label={`Resize ${panel}`} aria-orientation="vertical"
+      {!compact && <div role="separator" aria-label={`Resize ${firstFolds ? fold : panel}`} aria-orientation="vertical"
         aria-valuemin={min} aria-valuemax={limit} aria-valuenow={width} aria-valuetext={`${width} pixels`}
         tabIndex={0} className="lc-resizer" title="Drag to resize · double-click to reset"
         onPointerDown={(event) => {

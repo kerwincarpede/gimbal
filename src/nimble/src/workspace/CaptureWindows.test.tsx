@@ -23,7 +23,7 @@ it("offers workspace capture separately and reports selected and skipped assignm
   fireEvent.click(rows[0]);
   expect(rows[0]).not.toBeChecked();
   expect(screen.queryByText("Work · position 2")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByLabelText("Capture workspace and order"));
+  fireEvent.click(screen.getByLabelText("Capture Workspace and order"));
   expect(screen.getByText("Work · position 2")).toBeInTheDocument();
   expect(screen.getByText("Window management is disabled.")).toBeInTheDocument();
   fireEvent.click(rows[1]);

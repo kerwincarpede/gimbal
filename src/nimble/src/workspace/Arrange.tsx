@@ -72,7 +72,7 @@ export function Canvas({ profile, layout, live, platform, excluded: excludedApps
                 if (!item) return null;
                 const excluded = isExcludedItem(excludedApps, platform, item);
                 const style = { left: `${placement.rect.x}%`, top: `${placement.rect.y}%`, width: `${placement.rect.width}%`, height: `${placement.rect.height}%` };
-                const suffix = excluded ? EXCLUDED_LABEL : placement.desk ?? "No workspace";
+                const suffix = excluded ? EXCLUDED_LABEL : placement.desk ?? "No Workspace";
                 const body = (
                   <>
                     <span className="wr-bar">{excluded ? <Icon name="exclude" /> : <><i /><i /><i /></>}{item.label}{!mini && ` · ${suffix}`}</span>
@@ -180,9 +180,9 @@ export default function Arrange({ profile, displays, deskNames = null, onChange 
         <h3>Arrange windows</h3>
         <p className="sub">Optional. Save where each app's window goes for a set of displays. When you launch, Nimble uses the setup that matches the displays you have connected.</p>
       </div>
-      <p className="sub">Workspace targets join the macOS manager's tiling layout; rectangles are only the per-display fallback. Capture saves live tree order, but Reapply does not rebuild a global cross-app order.</p>
-      <WorkspacePicker label="Landing workspace" empty="No landing workspace" names={deskNames} value={profile.landingDesk} onChange={(landingDesk) => onChange({ ...profile, landingDesk })} />
-      {current && ambiguousPlacements(profile, current.layout).size > 0 && <p className="msg bad">Some same-app windows need distinct, non-empty titles. Their placements are saved but skipped when running this bench.</p>}
+      <p className="sub">With window management on macOS, windows join their assigned Workspace’s layout. If the Workspace is unavailable, Nimble uses the saved display and position.</p>
+      <WorkspacePicker label="Landing Workspace" empty="No landing Workspace" names={deskNames} value={profile.landingDesk} onChange={(landingDesk) => onChange({ ...profile, landingDesk })} />
+      {current && ambiguousPlacements(profile, current.layout).size > 0 && <p className="msg bad">Some same-app windows need distinct, non-empty titles. Their placements are saved but skipped when running this Bench.</p>}
       <div className="setups" role="tablist" aria-label="Display setups">
         {mine.map(({ layout }, index) => (
           <button key={index} type="button" role="tab" className="tab" aria-selected={index === setup} onClick={() => {

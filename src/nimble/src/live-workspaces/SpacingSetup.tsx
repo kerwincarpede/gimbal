@@ -157,7 +157,7 @@ export default function SpacingSetup({ snapshot, disabled, save, saveStatus }: S
             })}</tbody>
           </table>
         </div>}
-        <p className="ws-muted">Bold values are this display’s own; grey ones follow the settings above. Leave a value empty to follow them. Gaps around the edge never take more than half the screen, so large values shrink on a small display.</p>
+        <p className="ws-muted">Bold values apply to this display. Clear a value to use the default shown in grey.</p>
       </section>
     </>
   );

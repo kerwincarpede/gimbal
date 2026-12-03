@@ -37,7 +37,7 @@ export function PlacementDestination({ placement, label, layout, displays, names
   const disconnected = displays?.platform === layout.platform && !live.some(({ id }) => id === placement.displayId);
   return (
     <div className="destination-fields">
-      <WorkspacePicker label={label ? `${label} workspace` : "Workspace"} empty="No workspace" names={names} value={placement.desk} onChange={(desk) => onChange({ desk })} />
+      <WorkspacePicker label={label ? `${label} Workspace` : "Workspace"} empty="No Workspace" names={names} value={placement.desk} onChange={(desk) => onChange({ desk })} />
       <div className="field">
         <label htmlFor={id}>{label ? `${label} display` : "Display"}</label>
         <select id={id} value={placement.displayId} onChange={(event) => onChange({ displayId: event.target.value })}>

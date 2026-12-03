@@ -142,7 +142,7 @@ describe("profileProblem", () => {
   });
 
   it("asks for a bench name and item names", () => {
-    expect(profileProblem(profile({ name: "  " }))).toBe("Give the bench a name.");
+    expect(profileProblem(profile({ name: "  " }))).toBe("Give the Bench a name.");
     expect(profileProblem(profile({ items: [{ ...figma, label: " " }] }))).toBe("Give each thing a name.");
   });
 

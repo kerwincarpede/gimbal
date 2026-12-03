@@ -53,7 +53,7 @@ function show(start: Start | undefined, profiles: Profile[] = existing) {
 }
 
 const footer = () => screen.getByRole("dialog").querySelector(".dlg-foot [role=status]") as HTMLElement;
-const create = () => screen.getByRole("button", { name: "Create bench" });
+const create = () => screen.getByRole("button", { name: "Create Bench" });
 const tab = (name: RegExp) => within(screen.getByRole("navigation", { name: "Steps" })).getByRole("button", { name });
 
 describe("NewWorkspace", () => {
@@ -67,7 +67,7 @@ describe("NewWorkspace", () => {
     expect(onClose).toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: /Blank/ }));
-    expect(screen.getByRole("dialog", { name: "Untitled bench" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Untitled Bench" })).toBeInTheDocument();
     // Back from the first step returns to the start screen.
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(await screen.findByRole("dialog", { name: "How do you want to start?" })).toBeInTheDocument();
@@ -82,18 +82,18 @@ describe("NewWorkspace", () => {
     // A blank start has no start screen to go back to.
     expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
     expect(create()).toBeDisabled();
-    expect(create()).toHaveAttribute("title", "Name this bench to create it.");
-    expect(footer()).toHaveTextContent("Name this bench to create it.");
+    expect(create()).toHaveAttribute("title", "Name this Bench to create it.");
+    expect(footer()).toHaveTextContent("Name this Bench to create it.");
     expect(tab(/Name/)).toHaveTextContent("Needs a name");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     fireEvent.change(name, { target: { value: " client WORK " } });
-    expect(screen.getByRole("alert")).toHaveTextContent("Another bench is already called “client WORK”.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Another Bench is already called “client WORK”.");
     expect(name).toHaveAttribute("aria-invalid", "true");
     expect(tab(/Name/)).toHaveTextContent("Name already used");
 
     fireEvent.change(name, { target: { value: "" } });
-    expect(screen.getByRole("alert")).toHaveTextContent("Name this bench to create it.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Name this Bench to create it.");
 
     fireEvent.change(name, { target: { value: " Writing " } });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -192,7 +192,7 @@ describe("NewWorkspace", () => {
       expect(box).toHaveAttribute("aria-checked", "false");
       fireEvent.click(box);
     }
-    expect(screen.getByLabelText("Capture workspace and order")).not.toBeChecked();
+    expect(screen.getByLabelText("Capture Workspace and order")).not.toBeChecked();
     expect(boxes[0]).toHaveTextContent("Homepage · Built-in");
     // A window on a display that is not connected shows no display name.
     expect(boxes[2]).not.toHaveTextContent("·");
@@ -209,7 +209,7 @@ describe("NewWorkspace", () => {
     fireEvent.click(boxes[2]);
 
     fireEvent.click(screen.getByRole("button", { name: "Continue with 2 things" }));
-    expect(screen.getByRole("dialog", { name: "Untitled bench" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Untitled Bench" })).toBeInTheDocument();
     expect(tab(/What opens/)).toHaveTextContent("2 things");
     expect(tab(/Arrange windows/)).toHaveTextContent("1 setup · 2 windows");
 
@@ -241,7 +241,7 @@ describe("NewWorkspace", () => {
     const rows = within(await screen.findByRole("list", { name: "Open now" })).getAllByRole("checkbox");
     fireEvent.click(rows[0]);
     fireEvent.click(rows[1]);
-    fireEvent.click(screen.getByLabelText("Capture workspace and order"));
+    fireEvent.click(screen.getByLabelText("Capture Workspace and order"));
     fireEvent.click(screen.getByRole("button", { name: "Continue with 1 thing" }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Coding" } });
     fireEvent.click(create());
@@ -273,7 +273,7 @@ describe("NewWorkspace", () => {
     expect(await screen.findByText(/Wayland doesn't share window positions\./)).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Open now" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Start blank" }));
-    expect(screen.getByRole("dialog", { name: "Untitled bench" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Untitled Bench" })).toBeInTheDocument();
     // With nothing captured, Back goes to the start screen.
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("dialog", { name: "How do you want to start?" })).toBeInTheDocument();

@@ -282,7 +282,7 @@ describe("LeaderCutsSection", () => {
     unmount();
 
     render(wrap(<LeaderCutsSection profile={{ ...work, layouts: [] }} onShowLeader={onShowLeader} />, { value: leaders({ leaders: [] }) }));
-    expect(screen.getByText("No key reaches this bench yet.")).toBeInTheDocument();
+    expect(screen.getByText("No key reaches this Bench yet.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Add to Leader Cuts" }));
     expect(screen.getByText(/You have no leaders yet/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Go to Leader Cuts" }));

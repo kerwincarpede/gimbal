@@ -424,7 +424,7 @@ export default function WorkspaceActions({ row, status, benches, disabled, edit 
       />
       {runs && (
         <p className="ws-muted ws-act-note">
-          Actions run top to bottom after focus settles for 300 ms, leave before enter. None run while paused or off, and switches made while they run, including by a Bench they start, run no more actions.
+          Nimble runs each list from top to bottom, starting with the Workspace you leave. Actions run only while window management is on and unpaused.
         </p>
       )}
     </>

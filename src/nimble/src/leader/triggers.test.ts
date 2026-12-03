@@ -224,7 +224,7 @@ describe("leadersProblem", () => {
     const work: MenuItem = { type: "workspace", key: "w", label: "Work", profileId: "gone", mode: "activate" };
     const profiles: Profile[] = [{ id: "work", name: "Work", items: [] }];
     expect(leadersProblem([leader("1", "", [work])], "macos")).toBeNull();
-    expect(leadersProblem([leader("1", "", [work])], "macos", profiles)).toBe("Leader 1: Work: its bench was removed. Choose another one.");
+    expect(leadersProblem([leader("1", "", [work])], "macos", profiles)).toBe("Leader 1: Work: its Bench was removed. Choose another one.");
   });
 
   it("refuses two leaders on one key", () => {

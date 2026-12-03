@@ -56,7 +56,7 @@ describe("MenuTree", () => {
     expect(row("Tools")).toHaveTextContent("2 items");
     expect(row("One")).toHaveTextContent("1 item");
     expect(row("Desk")).toHaveTextContent("Desk work");
-    expect(row("Lost")).toHaveTextContent("Missing bench");
+    expect(row("Lost")).toHaveTextContent("Missing Bench");
     expect(row("Empty")).toHaveTextContent("0 items");
   });
 
@@ -72,8 +72,8 @@ describe("MenuTree", () => {
       },
     });
     expect(row("Warm")).toHaveTextContent("Desk work");
-    expect(row("Back")).toHaveTextContent("Previous bench");
-    expect(row("Reapply")).toHaveTextContent("Current bench");
+    expect(row("Back")).toHaveTextContent("Previous Bench");
+    expect(row("Reapply")).toHaveTextContent("Current Bench");
   });
 
   it("selects the root or an item from its label or its row", () => {

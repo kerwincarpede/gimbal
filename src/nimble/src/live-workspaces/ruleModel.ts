@@ -51,6 +51,12 @@ export const RULE_NAMES: Record<RuleChoice, string> = {
   exclude: "Exclude from management",
 };
 
+export const SHORT_RULE_NAMES: Record<RuleChoice, string> = {
+  layout: "No rule",
+  float: "Floats",
+  exclude: "Excluded",
+};
+
 /** One line on what each rule does, as App rules lists them. */
 export const RULE_HINTS: Record<RuleChoice, string> = {
   layout: "Tiles or Accordion, like any app. Same as no rule.",

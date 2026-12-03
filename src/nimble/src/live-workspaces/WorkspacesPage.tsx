@@ -10,7 +10,7 @@ import { CONFIG_CHANGED_EVENT } from "../runtime/api";
 import { openConfigFile } from "../runtime/editor";
 import { useToast } from "../app/toast";
 import AppRulesPanel from "./AppRules";
-import { ruleRows } from "./ruleModel";
+import { SHORT_RULE_NAMES, ruleRows } from "./ruleModel";
 import { liveWorkspaces, saveTiling, type Management, type WorkspaceEdit, type WorkspaceSnapshot } from "./api";
 import EventsSetup from "./EventsSetup";
 import { chordsFor } from "./keyBindings";
@@ -334,7 +334,7 @@ export default function WorkspacesPage({ start = null }: {
     { page: "displays", icon: "display", title: "Displays", summary: `${snapshot.status.displays.length} connected` },
     { page: "layout", icon: "config", title: "Layout and switching", summary: `${tiling?.layout === "accordion" ? "Accordion" : "Tiles"} · ${snapshot.mode === "isolated" ? "Isolated" : "Focus only"}` },
     { page: "keys", icon: "key", title: "Keys", summary: keyCount ? `${keyCount} set` : "None set" },
-    { page: "rules", icon: "exclude", title: "App rules", summary: ruleCount === null ? "Float or exclude apps" : ruleCount === 0 ? "No rules" : `${ruleCount} ${ruleCount === 1 ? "rule" : "rules"}` },
+    { page: "rules", icon: "exclude", title: "App rules", summary: ruleCount === null ? `${SHORT_RULE_NAMES.float} and ${SHORT_RULE_NAMES.exclude}` : ruleCount === 0 ? "No rules" : `${ruleCount} ${ruleCount === 1 ? "rule" : "rules"}` },
     { page: "spacing", icon: "blank", title: "Spacing", summary: `${linked(tiling?.inner) ? "Same both ways" : "Separate gaps"}${tiling?.displays?.length ? ` · ${tiling.displays.length} ${tiling.displays.length === 1 ? "display" : "displays"}` : ""}` },
     { page: "events", icon: "play", title: "Events", summary: failedHooks ? `${failedHooks} failed` : hookCount ? `${hookCount} set` : "None set" },
   ];

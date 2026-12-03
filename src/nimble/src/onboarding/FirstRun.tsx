@@ -48,6 +48,8 @@ export default function FirstRun({ existing, onDone }: Props) {
   const [listening, setListening] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [creating, setCreating] = useState<Start | null>(null);
+  const [createdBench, setCreatedBench] = useState(false);
+  const destination = createdBench ? "workspaces" : "live-workspaces";
   const [closing, setClosing] = useState(false);
   const cap = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -106,7 +108,7 @@ export default function FirstRun({ existing, onDone }: Props) {
     return ok ? first.id : null;
   };
 
-  const finish = async (next: View = "workspaces") => {
+  const finish = async (next: View = "live-workspaces") => {
     if (closing) return;
     setClosing(true);
     // Remembered first, so setup stays closed even when nothing can be saved.
@@ -282,12 +284,15 @@ export default function FirstRun({ existing, onDone }: Props) {
           <div className="ob-mark"><NimbleMark size={96} enter /></div>
           {title("You're set")}
           <p>{chosen.key ? `${chosen.mode === "shortcut" ? `Press ${phrase}` : phrase} anywhere to open your menu.` : "Add a key in Leader Cuts to open your menu from anywhere."}</p>
+          <p>Set up window management in Workspaces.</p>
           {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
           <div className="row">
             <button type="button" className="btn" disabled={!chosen.key} onClick={() => void keep().then((id) => {
               if (id) void request({ kind: "open", leaderId: id }).catch(() => {});
             })}>Try it now</button>
-            <button type="button" className="btn ink" disabled={closing} onClick={() => void finish("workspaces")}>Go to Benches</button>
+            <button type="button" className="btn ink" disabled={closing} onClick={() => void finish(destination)}>
+              {createdBench ? "Go to Benches" : "Go to Workspaces"}
+            </button>
           </div>
         </div>
       );
@@ -324,7 +329,7 @@ export default function FirstRun({ existing, onDone }: Props) {
         title="Set up Nimble"
         eyebrow={`Step ${index + 1} of ${steps.length}`}
         className="ob"
-        onClose={() => void finish()}
+        onClose={() => void finish(last ? destination : undefined)}
         scrimCloses={false}
         below={rail}
         footer={
@@ -360,6 +365,7 @@ export default function FirstRun({ existing, onDone }: Props) {
           onClose={() => setCreating(null)}
           onCreate={(profile) => {
             change((list) => [...list, profile]);
+            setCreatedBench(true);
             setCreating(null);
             advance("done");
           }}

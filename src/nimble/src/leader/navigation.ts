@@ -95,10 +95,10 @@ export function menuProblem(items: MenuItem[], profiles?: readonly Profile[]): s
       if (!item.label.trim()) return "Give the action a label.";
     } else if (item.type === "workspace") {
       if (!item.label.trim()) return "Give the action a label.";
-      if (!item.profileId.trim()) return `${item.label}: choose a bench.`;
+      if (!item.profileId.trim()) return `${item.label}: choose a Bench.`;
       if (profiles) {
         const profile = profiles.find(({ id }) => id === item.profileId);
-        if (!profile) return `${item.label}: its bench was removed. Choose another one.`;
+        if (!profile) return `${item.label}: its Bench was removed. Choose another one.`;
         if (item.mode === "restore" && !restorable(profile)) {
           return `${item.label}: ${profile.name} has no window layout to rearrange. Add one in Benches, or choose Launch.`;
         }
