@@ -110,20 +110,20 @@ All are called from Rust, so the page needs no plugin permissions; the overlay w
 
 ## Checks
 
-Run these before you push. CI runs the same ones. From the repository root, test the CI scripts:
+Run these before you push. CI runs the same checks. From the repository root, install dependencies and test the CI scripts.
 
 ```sh
+npm ci
 python3 -m unittest discover .github/scripts
 ```
 
-Then, from `src/nimble/`:
+From `src/nimble/`, run `npm run verify:frontend` before pushing. It runs lint and the production build concurrently and reports failure if either fails. Also run the coverage and Rust checks below.
 
 | Command | What it checks |
 | --- | --- |
-| `npm run lint` | ESLint and `tsc --noEmit` |
+| `npm run verify:frontend` | ESLint, TypeScript checks and the production bundle |
 | `npm run test` | The Vitest tests |
 | `npm run test:coverage` | The Vitest tests, failing below 90% of lines or 83% of branches |
-| `npm run build` | The frontend type-checks and bundles |
 | `cargo fmt --manifest-path src-tauri/Cargo.toml --check` | Rust formatting |
 | `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | Rust lints, with warnings as errors |
 | `cargo test --manifest-path src-tauri/Cargo.toml` | The Rust tests |
@@ -146,8 +146,7 @@ On Windows, Tauri embeds the Common Controls 6 manifest only in the app, so the 
 | --- | --- | --- |
 | Checks | Ubuntu 24.04 | `npm run lint`, the CI script tests, `npm run test:coverage`, `npm run build`, `cargo fmt --check`, `cargo clippy` with warnings as errors, and the Rust tests under `cargo llvm-cov` |
 | Rust tests | Windows and macOS | `cargo test`, so code behind `#[cfg(windows)]` and `#[cfg(target_os = "macos")]` is tested as well as built |
-| build-route | Ubuntu 24.04 | Decides whether the Build jobs package installers |
-| Build | Ubuntu 24.04 (x86_64 and arm64), Windows, macOS (Apple silicon) | Builds the app on each platform |
+| Build | Ubuntu 24.04 (x86_64), Windows, macOS (Apple silicon) | Links the native app without bundling on pull requests; release runs call `installers.yml` instead |
 
 Checks measures coverage while it runs the tests. `npm run test:coverage` fails below 90% of lines or 83% of branches. `cargo llvm-cov` (pinned in `ci.yml`) prints a line summary in the job log and fails below 59% of lines (1 point below the coverage measured when the floor was set, and never above 68%; raise it as Rust code gains tests). The HTML and lcov reports for both are uploaded as one `coverage` artifact, even when a test or a floor fails.
 
@@ -155,19 +154,18 @@ On Linux, [`.github/scripts/install_linux_deps.py`](../.github/scripts/install_l
 
 ### Packaging
 
-Ordinary pull requests link the native app with `tauri build --no-bundle` and produce no installers. [`.github/scripts/packaging_route.sh`](../.github/scripts/packaging_route.sh) switches a pull request to full packaging when it changes a packaging input:
+Pull requests run `ci.yml`, which links the native app with `tauri build --no-bundle` and produces no installers. That CI step disables link-time optimisation and uses 16 Cargo codegen units.
 
-- anything in `src/nimble/src-tauri/` outside `src/` and `tests/` (such as `tauri.conf.json`, `Cargo.toml`, icons and `build.rs`), or a binary in `src/bin/`
-- `.github/scripts/` or a workflow
-- a `package.json`, `package-lock.json`, `.cargo/` or `.gitattributes`
+[`.github/workflows/installers.yml`](../.github/workflows/installers.yml) (**Build installers**) is an independent workflow that builds installers with the shipping profile in `Cargo.toml` and uploads them as one artifact per runner (`nimble-<runner>`): `.deb`, `.rpm` and `.AppImage` for x86_64 Linux, `.msi` for Windows, and an Apple silicon `_aarch64.dmg` for macOS. macOS builds target `aarch64-apple-darwin` only, so Rust compiles once rather than building both Apple silicon and Intel binaries.
 
-A packaging build runs `tauri-action` and uploads the installers as one artifact per runner (`nimble-<runner>`): `.deb`, `.rpm` and `.AppImage` for Linux, `.msi` and `-setup.exe` for Windows, and an Apple silicon `_aarch64.dmg` for macOS. macOS builds target `aarch64-apple-darwin` only, so Rust compiles once rather than building both Apple silicon and Intel binaries.
-
-To force packaging for any branch, open **Actions → CI → Run workflow** on GitHub and leave **Build and upload installers on every platform** ticked, or from a terminal:
+Run **Build installers** on demand whenever a branch changes packaging inputs (`src/nimble/src-tauri/` outside `src/` and `tests/`, a binary in `src/bin/`, `.github/scripts/`, `.github/actions/`, workflows, `package.json`, `package-lock.json`, `.cargo/` or `.gitattributes`) or needs downloadable installers. Open **Actions → Build installers → Run workflow** on GitHub and choose a platform (`all`, `linux`, `windows` or `macos`), or from a terminal:
 
 ```sh
-gh workflow run ci.yml --ref my-branch -f package=true
+gh workflow run installers.yml --ref my-branch
+gh workflow run installers.yml --ref my-branch -f platform=windows
 ```
+
+Release runs (`release.yml`) call `ci.yml` with `version` and `release_id`, which calls `installers.yml` to build and upload signed installers for all three platforms before publishing.
 
 ## Docs site
 
@@ -196,14 +194,14 @@ It then opens Nimble. It needs `curl`, `tar`, and `jq` or `python3`. [`.github/w
 
 ## Releases
 
-Each non-docs push to `main`, such as a merged code pull request, is released as an Edge build: a [GitHub release](https://github.com/kerwincarpede/nimble/releases) of that commit, marked as a pre-release and never as the latest release, with the installers attached (`.msi` and `-setup.exe` for Windows, an Apple silicon `_aarch64.dmg` for macOS, and `.AppImage`, `.deb` and `.rpm` for Linux). Copies on the Edge channel update to them. A Stable release is an Edge release promoted later, with the same installers (see [Promoting to Stable](#promoting-to-stable)), and installed copies offer only those.
+Each non-docs push to `main`, such as a merged code pull request, is released as an Edge build: a [GitHub release](https://github.com/kerwincarpede/nimble/releases) of that commit, marked as a pre-release and never as the latest release, with the installers attached (`.msi` for Windows, an Apple silicon `_aarch64.dmg` for macOS, and `.AppImage`, `.deb` and `.rpm` for x86_64 Linux). Copies on the Edge channel update to them. A Stable release is an Edge release promoted later, with the same installers (see [Promoting to Stable](#promoting-to-stable)), and installed copies offer only those.
 
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) has three jobs:
 
 | Job | What it does |
 | --- | --- |
 | Version | Reserves the next version and opens a draft release for it |
-| CI | Runs `ci.yml` with that `version` and `release_id`: every check, and installers for all four platforms uploaded into the draft |
+| CI | Runs `ci.yml` with that `version` and `release_id`: every check, and installers for all three platforms uploaded into the draft |
 | Publish release | Writes `latest.json`, attaches it, and publishes the draft as an Edge pre-release, which creates its tag |
 
 Only the short Version job runs one at a time (`queue: max`); two installer pipelines can run together. Every code merge keeps its release, even if a later one finishes first.
@@ -229,7 +227,7 @@ Versions come from published `v*` tags and from drafts that reserve versions for
 
 The first release, made while main has no `v*` tag or draft, takes the version in `src/nimble/src-tauri/tauri.conf.json` (0.1.0), however many commits came before it. CI stamps the reserved version into `tauri.conf.json` before building, so no version field is bumped by hand.
 
-A failed run leaves a hidden draft that keeps its version. Retrying that commit with `auto` replaces the draft and keeps the version; other commits never take it. Once a later version is published, drafts for lower versions that are more than a day old are deleted; retrying such a commit reserves its version again. The notes of each release open with a one-line **Edge build** paragraph.
+A failed or cancelled run removes its own unfinished draft and records the commit and version under a `release-reservations/v*` tag. Choose **Re-run all jobs** to recreate the draft and rebuild its assets with the same version. If cleanup could not run, publishing a later version removes older drafts after a day. The notes of each release open with a one-line **Edge build** paragraph.
 
 Release titles say which channel a release is on; tags and installers keep the plain version. An Edge release is titled with its version and how many Edge releases it is since the current Stable one, for example `0.15.9-rc-3` for the tag `v0.15.9`; a draft still building is titled `0.15.9 (building)`. Lower versions still building count, so overlapping releases get different numbers. [`.github/scripts/release_titles.py`](../.github/scripts/release_titles.py) picks the title and finds the abandoned drafts. Promotion renames the release to its plain version, `0.15.9`.
 

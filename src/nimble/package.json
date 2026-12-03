@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "lint": "eslint . && tsc --noEmit",
+    "verify:frontend": "node scripts/verify-frontend.mjs",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "tauri": "tauri"

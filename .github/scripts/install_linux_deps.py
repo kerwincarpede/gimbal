@@ -11,6 +11,20 @@ from pathlib import Path
 APT = ["apt-get", "-o", "Acquire::Retries=1", "-o", "Acquire::http::Timeout=20",
        "-o", "Acquire::https::Timeout=20"]
 
+# Tauri's Linux build dependencies (webkit2gtk 4.1 and friends).
+DEFAULT_PACKAGES = (
+    "libwebkit2gtk-4.1-dev",
+    "libayatana-appindicator3-dev",
+    "librsvg2-dev",
+    "libxdo-dev",
+    "libssl-dev",
+    "patchelf",
+    "build-essential",
+    "curl",
+    "wget",
+    "file",
+)
+
 
 def sources(text, mirror, arch):
     # ubuntu.sources uses deb822. Hosted runners may use mirror+file: URIs,
@@ -25,7 +39,8 @@ def sources(text, mirror, arch):
     return re.sub(r"(?m)^URIs:.*$", f"URIs: {uri}", text)
 
 
-def install(packages, source=Path("/etc/apt/sources.list.d/ubuntu.sources")):
+def install(packages=DEFAULT_PACKAGES, source=Path("/etc/apt/sources.list.d/ubuntu.sources")):
+    packages = list(packages) or list(DEFAULT_PACKAGES)
     original = source.read_text()
     for mirror in ("archive.ubuntu.com", "azure.archive.ubuntu.com"):
         source.write_text(sources(original, mirror, platform.machine()))
@@ -46,4 +61,4 @@ def install(packages, source=Path("/etc/apt/sources.list.d/ubuntu.sources")):
 
 if __name__ == "__main__":
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-    install(sys.argv[1:])
+    install(sys.argv[1:] or DEFAULT_PACKAGES)

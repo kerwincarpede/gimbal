@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Reserve versions in commit order, even when release builds overlap.
 
-Published tags and draft releases are anchors. Replay first-parent commits
-after the nearest anchor, skipping docs-only changes just as release.yml does.
-The version job is serialised; builds need not be. Failed drafts keep their
+Published tags, failed-build reservation tags and draft releases are anchors.
+Replay first-parent commits after the nearest anchor, skipping docs-only changes.
+The version job is serialised; builds need not be. Failed builds keep their
 reservation so a retry gets the same version and later versions never move.
 """
 
@@ -89,6 +89,13 @@ def main():
             sha = git("rev-parse", f"{tag}^{{commit}}")
             anchors[sha] = tuple(map(int, match.groups()))
             published.add(sha)
+    for tag in git("tag", "--list", "release-reservations/v*").splitlines():
+        if match := VERSION.fullmatch(tag.removeprefix("release-reservations/")):
+            sha = git("rev-parse", f"{tag}^{{commit}}")
+            anchors[sha] = tuple(map(int, match.groups()))
+            if sha == args.sha:
+                # A full rerun replays the original workflow dispatch inputs.
+                args.bump = "auto"
     for release in releases:
         if release.get("draft") and (match := VERSION.fullmatch(release["tag_name"])):
             anchors[release["target_commitish"]] = tuple(map(int, match.groups()))

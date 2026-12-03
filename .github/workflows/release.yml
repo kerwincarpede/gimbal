@@ -116,10 +116,9 @@ jobs:
 
           | Platform | Installer |
           | --- | --- |
-          | Windows | `.msi` or `-setup.exe` |
+          | Windows | `.msi` |
           | macOS (Apple silicon only) | `_aarch64.dmg` |
           | Linux (x86_64) | `_amd64.AppImage`, `_amd64.deb` or `.x86_64.rpm` |
-          | Linux (arm64) | `_aarch64.AppImage`, `_arm64.deb` or `.aarch64.rpm` |
 
           The installers are not signed with a paid certificate, so Windows SmartScreen and macOS Gatekeeper warn on first launch.
 
@@ -164,8 +163,8 @@ jobs:
           done
           echo "release_id=$id" >> "$GITHUB_OUTPUT"
 
-  # The same checks and installer builds as every CI run, stamped with the
-  # release version and uploading the installers into the draft.
+  # Runs the CI checks and builds the release installers, stamped with the
+  # release version and uploaded into the draft.
   ci:
     name: CI
     needs: version
@@ -193,7 +192,7 @@ jobs:
       # Installed copies of Nimble read latest.json from the latest (Stable)
       # release to find and verify the update package for their platform;
       # promote.yml reuses this file when it makes the release Stable. Written
-      # here rather than by each build, so the four builds cannot race to
+      # here rather than by each build, so the builds cannot race to
       # rewrite it.
       - name: Prepare release notes and add the updater manifest
         env:
@@ -250,10 +249,7 @@ jobs:
             -F draft=false -F prerelease=true -f make_latest=false -f name="$NAME" -F body=@release-notes.md \
             --jq '"Published \(.tag_name) as \(.name): \(.html_url)"'
 
-      # A failed run leaves its draft behind to keep its version reserved.
-      # Once a later version is out and the draft is a day old, nothing is
-      # building it, so it only clutters the releases page. Retrying that
-      # commit reserves its version again.
+      # Fallback for drafts left behind if immediate cleanup could not run.
       - name: Delete abandoned drafts
         env:
           GH_TOKEN: ${{ github.token }}
@@ -266,3 +262,37 @@ jobs:
                 echo "Deleted abandoned draft $id" ||
                 echo "::warning::Could not delete abandoned draft $id."
             done
+
+  cleanup:
+    name: Remove unfinished draft
+    # Version selection must see either the draft or its reservation tag.
+    concurrency:
+      group: release-version
+      queue: max
+    needs: [version, ci, publish]
+    if: ${{ always() && (failure() || cancelled()) && needs.version.outputs.release_id != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Keep the version reservation and remove this run's draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.version.outputs.release_id }}
+          TAG: v${{ needs.version.outputs.version }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          release=$(gh api "$repo/releases/$RELEASE_ID")
+          if ! jq -e --arg tag "$TAG" --arg sha "$GITHUB_SHA" \
+            '.draft == true and .tag_name == $tag and .target_commitish == $sha' <<< "$release" >/dev/null; then
+            exit 0
+          fi
+
+          # Preserve even a manually chosen bump when its draft disappears.
+          ref="tags/release-reservations/$TAG"
+          if ! gh api "$repo/git/refs" -f ref="refs/$ref" -f sha="$GITHUB_SHA" >/dev/null; then
+            test "$(gh api "$repo/git/ref/$ref" --jq .object.sha)" = "$GITHUB_SHA"
+          fi
+          gh api --method DELETE "$repo/releases/$RELEASE_ID"

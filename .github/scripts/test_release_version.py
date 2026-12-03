@@ -120,3 +120,9 @@ class GitHistory(unittest.TestCase):
             }]))
             self.assertEqual(version(merged), "version=1.3.0")
             self.assertEqual(version(two), "version=1.3.1")
+
+            # A failed manual major bump survives draft cleanup and a full rerun.
+            releases.write_text("[]")
+            git("tag", "release-reservations/v2.0.0", merged)
+            self.assertEqual(version(merged), "version=2.0.0")
+            self.assertEqual(version(two), "version=2.0.1")

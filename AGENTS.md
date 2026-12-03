@@ -23,7 +23,8 @@ Run these before you push. CI runs the same ones:
 npm ci                                   # repository root
 python3 -m unittest discover .github/scripts
 cd src/nimble
-npm run lint && npm run test:coverage && npm run build
+npm run verify:frontend                   # lint and production build concurrently
+npm run test:coverage
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
@@ -33,7 +34,16 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## CI
 
-`.github/workflows/ci.yml` runs Checks on Linux, the Rust tests on Windows and macOS, and builds the app on four runners. Ordinary PRs link the app without installers; PRs that change packaging inputs (`src-tauri/` outside `src/` and `tests/`, `.github/scripts/`, the workflows, package files) build and upload installers. Force packaging with `gh workflow run ci.yml --ref <branch> -f package=true`. See [docs/development.md](docs/development.md#ci).
+`.github/workflows/ci.yml` runs Checks on Linux, the Rust tests on Windows and macOS, and links the app without bundling on three runners for every pull request.
+
+`.github/workflows/installers.yml` is the separate installer check. Pull requests do not run it automatically. Run it on your branch whenever a change touches packaging inputs (`src-tauri/` outside `src/` and `tests/`, a binary in `src-tauri/src/bin/`, `.github/scripts/`, `.github/actions/`, workflows, `package.json`, `package-lock.json`, `.cargo/` or `.gitattributes`) or needs downloadable installers:
+
+```sh
+gh workflow run installers.yml --ref <branch>
+gh workflow run installers.yml --ref <branch> -f platform=windows   # all, linux, windows or macos
+```
+
+Use `-f platform=<platform>` when only one platform's packaging changed; use `all` (the default) for shared packaging changes. Releases (`release.yml`) always run `installers.yml` on all three platforms before publishing. See [docs/development.md](docs/development.md#ci).
 
 `.github/workflows/docs.yml` builds the docs site on PRs and deploys it to GitHub Pages from `main`; `install.yml` smoke-tests `install.sh` on macOS and three Linux distributions. `ci.yml` and `release.yml` skip changes that touch only `src/nimble-docs/`. See [docs/development.md](docs/development.md#docs-site).
 

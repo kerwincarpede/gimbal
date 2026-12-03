@@ -48,3 +48,15 @@ class Downloads(unittest.TestCase):
                 deps.install(["libwebkit2gtk-4.1-dev"], source)
         self.assertEqual(len(run.call_args_list), 2)
         self.assertTrue(all("--no-download" not in call.args[0] for call in run.call_args_list))
+
+    @patch.object(deps.subprocess, "run")
+    def test_default_packages_used_when_none_are_passed(self, run):
+        with tempfile.TemporaryDirectory() as folder, patch.object(deps.platform, "machine", return_value="x86_64"):
+            source = Path(folder) / "ubuntu.sources"
+            source.write_text(SOURCE)
+            deps.install([], source)
+        download_cmd = run.call_args_list[1].args[0]
+        install_cmd = run.call_args_list[2].args[0]
+        for package in deps.DEFAULT_PACKAGES:
+            self.assertIn(package, download_cmd)
+            self.assertIn(package, install_cmd)
