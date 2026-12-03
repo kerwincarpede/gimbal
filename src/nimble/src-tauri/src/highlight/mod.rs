@@ -934,11 +934,20 @@ fn watch<R: Runtime>(app: AppHandle<R>) {
 }
 
 fn create_overlay<R: Runtime>(app: &AppHandle<R>, label: &str) -> Option<WebviewWindow<R>> {
+    create_panel(app, label, "highlight")
+}
+
+/// A see-through, click-through overlay window for the page `window`. The
+/// label tells the page which window's states are its own.
+pub(crate) fn create_panel<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    window: &str,
+) -> Option<WebviewWindow<R>> {
     let window = WebviewWindowBuilder::new(
         app,
         label,
-        // The label tells the page which window's states are its own.
-        WebviewUrl::App(format!("index.html?window=highlight&label={label}").into()),
+        WebviewUrl::App(format!("index.html?window={window}&label={label}").into()),
     )
     .title(OVERLAY_TITLE)
     .transparent(true)

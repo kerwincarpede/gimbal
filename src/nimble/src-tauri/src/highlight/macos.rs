@@ -347,6 +347,13 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
             super::report_drag(app, dragging);
             changed = true;
         }
+        // The drop zone follows the pointer while a window is dragged, under
+        // the dragged window, and clears when the drag ends.
+        crate::dropzone::follow(
+            app,
+            drag.last_move.is_some(),
+            last.as_ref().and_then(Option::as_ref).map(|f| f.window),
+        );
         if !(changed || events.changed) {
             continue;
         }
@@ -370,6 +377,7 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
     if drag.last_move.is_some() {
         super::report_drag(app, false);
     }
+    crate::dropzone::follow(app, false, None);
     if overview {
         super::report_overview(app, false);
     }

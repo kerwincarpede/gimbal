@@ -2201,6 +2201,16 @@ pub(crate) fn window_settled() {
     }
 }
 
+/// What dropping the window being dragged now would do: the part of a tile
+/// to light up and whether it swaps or inserts. Never waits on a busy
+/// manager; `None` then means "no zone for now".
+#[cfg(target_os = "macos")]
+pub(crate) fn drop_zone_now() -> Option<(crate::tiling::Rect, crate::tiling::dropzone::Zone)> {
+    let manager = MANAGER.get()?;
+    let tiler = manager.tiler.try_lock().ok()?;
+    tiler.drop_zone_now()
+}
+
 /// What the focus highlight needs to know about `window`: whether tiling
 /// is paused and its desk's colour. Never waits on a busy manager; `None`
 /// then means "keep what you had".

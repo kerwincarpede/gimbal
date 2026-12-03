@@ -3,6 +3,7 @@ use tauri::Manager;
 
 pub mod appearance;
 pub mod background;
+pub mod dropzone;
 pub mod highlight;
 pub mod leader;
 pub mod manager;

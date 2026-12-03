@@ -996,6 +996,9 @@ impl Desktop for AxDesktop {
     fn focused_window_app(&self) -> Option<FocusedWindowApp> {
         focused_window_app(&self.known)
     }
+    fn pointer(&self) -> Option<(i32, i32)> {
+        pointer_position()
+    }
     fn live_frame(&self, id: WindowId) -> Result<Rect, String> {
         let known = self
             .known
@@ -1118,6 +1121,15 @@ impl Desktop for AxDesktop {
         }
         error.map_or(Ok(()), Err)
     }
+}
+
+/// The pointer in desktop points, top-left origin as Accessibility reports.
+pub(crate) fn pointer_position() -> Option<(i32, i32)> {
+    use core_graphics::event::CGEvent;
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+    let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState).ok()?;
+    let at = CGEvent::new(source).ok()?.location();
+    Some((at.x.round() as i32, at.y.round() as i32))
 }
 
 #[cfg(test)]
