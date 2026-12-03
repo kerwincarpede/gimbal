@@ -193,6 +193,9 @@ pub struct Engine {
     /// the overlay showed under the pointer at mouse-up, and when. Only this
     /// places a dropped window, so a move nobody dragged tiles back.
     dropped: Option<(WindowId, dropzone::Hit, std::time::Instant)>,
+    /// Whether the left mouse button was down when the desktop was read. A
+    /// window away from its tile is left alone until it is up.
+    button: bool,
 }
 
 /// A floated window's tree and the window it sat after, or before when it
@@ -563,6 +566,9 @@ impl Engine {
             };
             if window.frame.near(target, TOLERANCE) {
                 tracked.settled = true;
+            } else if self.button {
+                // Held by hand, even at rest: neither tiled back nor learned
+                // from. It is handled once the button is up.
             } else if !still {
                 // Still moving, such as mid-drag: wait for it to stop.
             } else if tracked.settled {
@@ -906,6 +912,10 @@ impl Engine {
         {
             return None;
         }
+        // Only once it has actually left its tile.
+        if frame.near(target, TOLERANCE) {
+            return None;
+        }
         self.drop_hit(dragged, x, y)
     }
 
@@ -1083,6 +1093,11 @@ pub trait Desktop: Send {
     /// Where the pointer is in desktop points, when it can be read.
     fn pointer(&self) -> Option<(i32, i32)> {
         None
+    }
+    /// Whether the left mouse button is held down. Off macOS nothing is
+    /// dragged by hand here, so it is never.
+    fn button_down(&self) -> bool {
+        false
     }
     /// The window server's number for a window, to stack an overlay by it.
     fn window_number(&self, _: WindowId) -> Option<u32> {
@@ -1932,6 +1947,7 @@ impl Tiler {
                     .inspect_err(|_| self.active = false)?;
                 let windows = self.logical_windows(windows)?;
                 self.engine.focus = self.desktop.focused().ok();
+                self.engine.button = self.desktop.button_down();
                 let moves = self.engine.step(screens, &windows, config);
                 self.desktop.apply(&moves);
                 self.tiled_now = moves.iter().map(|m| m.id).collect();
@@ -4288,5 +4304,43 @@ mod tests {
         assert_eq!(left.rect, rect(500, 0, 250, 500));
         assert_eq!(engine.drop_zone(1, rect(0, 0, 700, 500), 600, 250), None);
         assert_eq!(engine.drop_zone(9, moved, 600, 250), None);
+    }
+
+    #[test]
+    fn a_window_held_away_from_its_tile_is_left_alone_until_the_button_is_up() {
+        let (mut engine, screens, mut windows, config) = pair();
+        windows[0].frame = rect(600, 100, 500, 500);
+        engine.button = true;
+        engine.record_drop(1, windows[0].frame, 750, 250);
+        // Held at rest for many ticks: no retile, no weights, no minimums.
+        for _ in 0..6 {
+            assert!(engine.step(&screens, &windows, &config).is_empty());
+        }
+        assert!(engine.minimums.is_empty());
+        engine.button = false;
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![
+                Move {
+                    id: 1,
+                    frame: rect(500, 0, 500, 500)
+                },
+                Move {
+                    id: 2,
+                    frame: rect(0, 0, 500, 500)
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn the_zone_waits_until_the_window_has_left_its_tile() {
+        let (engine, _, _, _) = pair();
+        assert_eq!(engine.drop_zone(1, rect(0, 0, 500, 500), 750, 250), None);
+        assert!(
+            engine
+                .drop_zone(1, rect(30, 0, 500, 500), 750, 250)
+                .is_some()
+        );
     }
 }

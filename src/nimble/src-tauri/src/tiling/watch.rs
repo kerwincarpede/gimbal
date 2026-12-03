@@ -65,7 +65,7 @@ unsafe extern "C" {
 const ALREADY_REGISTERED: i32 = -25209;
 
 /// Whether the left mouse button is held down, anywhere.
-fn button_down() -> bool {
+pub(crate) fn button_down() -> bool {
     // SAFETY: Reads the combined session's button state; 0 is the combined
     // session state and the left button.
     unsafe { CGEventSourceButtonState(0, 0) }
