@@ -432,6 +432,13 @@ describe("Management strip", () => {
     expect(await screen.findByRole("heading", { name: "Keys" })).toBeVisible();
   });
 
+  it("shows the failed key action without a registration warning", async () => {
+    backend({ status: { keyActionError: "Unknown Workspace." } });
+    page();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Key action failed. Unknown Workspace.");
+    expect(screen.queryByText(/Nimble’s keys are off/)).not.toBeInTheDocument();
+  });
+
   it("asks before restoring positions", async () => {
     const { calls } = backend();
     page();

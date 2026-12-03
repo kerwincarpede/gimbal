@@ -129,6 +129,9 @@ impl Shortcuts {
         self.service = true;
         self.repeat = None;
     }
+    pub fn in_service(&self) -> bool {
+        self.service
+    }
     pub fn cancel(&mut self) {
         self.service = false;
         self.repeat = None;
@@ -204,7 +207,9 @@ impl Shortcuts {
         }
         let message = format!("Cannot register {}: {reason}", refused.join(", "));
         if self.service {
-            self.wanted = Bindings::new();
+            // Reconcile temporary registrations even when the normal
+            // bindings are empty or agree with the last wanted set.
+            self.retry_at = Some(now);
             return Err(message);
         }
         self.refused = Some(message);

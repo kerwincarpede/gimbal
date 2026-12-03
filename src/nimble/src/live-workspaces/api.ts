@@ -70,8 +70,10 @@ export interface ManagementStatus {
   workspaceRequestedMode?: "focus" | "isolated";
   /** Why Isolated fell back to Focus only. */
   workspaceFallbackReason?: string | null;
-  /** Why a Workspace or window key couldn't be registered or run. */
+  /** Why a Workspace or window key couldn't be registered. */
   shortcutError?: string | null;
+  /** Why the last keyboard action failed. */
+  keyActionError?: string | null;
   /** Why the tiling settings or Workspaces couldn't be read. */
   tilingError?: string | null;
   workspaceError?: string | null;

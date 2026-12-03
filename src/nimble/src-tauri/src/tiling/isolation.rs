@@ -377,6 +377,8 @@ pub(crate) struct Switch<'a> {
     pub windows: &'a [Observed],
     pub display: &'a str,
     pub transfers: &'a [Move],
+    /// Excluded windows can move explicitly, but must stay visible.
+    pub unparked_transfers: &'a [Observed],
 }
 
 impl Isolation {
@@ -570,6 +572,7 @@ impl Isolation {
             windows,
             display,
             transfers,
+            unparked_transfers,
         } = request;
         let path = self
             .path
@@ -607,7 +610,11 @@ impl Isolation {
         let stale = desktop.stale();
         let mut new_entries = Vec::new();
         let mut skipped = BTreeMap::new();
-        for window in windows {
+        for (window, unparked) in windows
+            .iter()
+            .map(|window| (window, false))
+            .chain(unparked_transfers.iter().map(|window| (window, true)))
+        {
             if self.parked.contains_key(&window.id) {
                 continue;
             }
@@ -623,7 +630,7 @@ impl Isolation {
             if transfer.is_none() && (destination != display || screen.id != display) {
                 continue;
             }
-            let visible = view.selected.get(destination) == Some(desk);
+            let visible = unparked || view.selected.get(destination) == Some(desk);
             if visible && transfer.is_none() {
                 continue;
             }
@@ -1356,6 +1363,7 @@ mod tests {
                 windows,
                 display: "A",
                 selection_only: true,
+                unparked_transfers: &[],
                 transfers: &[],
             },
         )
@@ -1464,6 +1472,7 @@ mod tests {
                     windows: &windows,
                     display: "A",
                     selection_only: false,
+                    unparked_transfers: &[],
                     transfers: &[Move {
                         id: 1,
                         frame: destination,
@@ -1625,6 +1634,7 @@ mod tests {
             view: &view,
             windows: &windows,
             display: "A",
+            unparked_transfers: &[],
             transfers: &[],
             selection_only: true,
         };
@@ -1811,6 +1821,7 @@ mod tests {
                     windows: &windows,
                     display: "B",
                     selection_only: true,
+                    unparked_transfers: &[],
                     transfers: &[],
                 },
             )
@@ -1925,6 +1936,7 @@ mod tests {
                     windows: &windows,
                     display: "A",
                     selection_only: true,
+                    unparked_transfers: &[],
                     transfers: &[],
                 },
             )

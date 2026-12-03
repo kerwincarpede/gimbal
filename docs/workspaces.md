@@ -68,7 +68,7 @@ Each bench can store one display setup per set of displays, per platform, such a
 
 ## Launching, switching and rearranging
 
-- **Launch** opens or reuses each item in order and restores the matching layout. Excluded apps may still launch, but Nimble never moves, resizes, routes or focuses their windows — even when window management is off or paused — across macOS, Windows and Linux X11. User-configured Wayland compositor commands run outside Nimble's exclusion enforcement.
+- **Launch** opens or reuses each item in order and restores the matching layout. A Bench can still launch excluded apps. It skips moving, resizing, routing and focusing their windows on macOS, Windows and Linux X11, even when window management is off or paused. User-configured Wayland compositor commands run outside Nimble's exclusion enforcement.
 - **Switch** switches warmly to the bench: apps that already have open windows stay in place (**✓ Already running · kept in place**), missing apps launch and are placed into the saved layout, and non-app items stay as they are (**Skipped · stays as is**) unless ticked with **Rerun when switching to this bench**. Nimble tracks the session's current and previous bench for **Previous bench** (`nimble bench-back`) and **Reapply bench** (`nimble bench-reapply`). Switching again supersedes an in-flight switch cleanly without stealing focus back from the newer bench.
 - **Rearrange windows** moves windows that are already open into the layout and launches nothing. An active **Launch** or **Rearrange** refuses overlapping runs until finished or cancelled.
 - Progress shows in the inspector, and as a thin bar on the list row: a tick rail fills item by item, and each item names its result: **Waiting**, **Opening…**, **✓ Opened**, **✓ Already running**, **↗ Handed to the system** (the request was accepted; it can be too early to tell whether it finished opening), **Skipped · stays as is**, **placed on** a display, **kept in place**, **fallback display**, or **! Failed** with the reason.
@@ -86,6 +86,12 @@ A bench can span several of Nimble's named Workspaces, across monitors. Choose e
 - Only the latest switch selects `landingWorkspace` and focuses its last-focused eligible window. A window arriving late from an older switch still joins its Workspace without being raised or focused.
 - Management must be enabled, unpaused, permitted and free of a detected competing tiler. Otherwise, or if a Workspace name is unknown, Nimble leaves Workspace membership unchanged, uses the saved per-monitor placement where possible and reports the reason. An unavailable Accessibility permission can prevent placement altogether.
 - **Launch** and **Rearrange windows** keep their per-monitor layout behaviour and temporarily yield manager placement as `workspaceRecipe`. Workspace targets are not applied by these actions. Windows and Linux report unsupported Workspace targets and retain their existing placement behaviour, including the Wayland compositor command.
+
+### Moving an excluded window yourself
+
+**Exclude from management** in **Workspaces → Setup → App rules** keeps the app out of tiling, parking and saved Bench placement. Its eligible windows still belong to Workspaces. When you drag a window to another display, it joins the Workspace shown there. You can send windows individually or with all windows on the current Workspace. A send to another display fits the window to the new work area.
+
+**Workspaces** shows the reason when a key action fails. A registration warning tells you which keys Nimble could not set up. When you run the command in a terminal, its refusal appears on stderr and it exits with status 1.
 
 ### Capturing workspace and order
 

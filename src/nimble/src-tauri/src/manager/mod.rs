@@ -153,6 +153,7 @@ struct State {
     tiled: usize,
     tiling_error: Option<String>,
     shortcut_error: Option<String>,
+    key_action_error: Option<String>,
     /// While a key is being recorded in the app, Nimble's keys stay released
     /// until then so the chord reaches the recorder.
     keys_held_until: Option<std::time::Instant>,
@@ -222,7 +223,7 @@ impl State {
             "capabilities":{"management":env.supported,"tiling":env.supported,"desks":env.supported,"workspaces":env.supported},
             "permission":if env.supported {Some(env.permission)} else {None},
             "enabled":self.requested,"ownership":self.ownership(),"conflict":env.conflict,
-            "shortcutError":self.shortcut_error,"paused":self.paused,"tiledWindows":self.tiled,"tilingError":self.tiling_error,
+            "shortcutError":self.shortcut_error,"keyActionError":self.key_action_error,"paused":self.paused,"tiledWindows":self.tiled,"tilingError":self.tiling_error,
             "recoveryError":self.isolation_recovery_error.as_ref().or(self.recovery_error.as_ref()),
             "pendingExclusionReleases":self.pending_exclusion_releases,
             "deskMode":mode,"deskRequestedMode":requested,"deskFallbackReason":self.isolation_reason,
@@ -324,6 +325,7 @@ impl Manager {
                 tiled: 0,
                 tiling_error: None,
                 shortcut_error: None,
+                key_action_error: None,
                 recipes: 0,
                 #[cfg(test)]
                 recipe_starts: 0,
@@ -651,7 +653,6 @@ impl Manager {
                 tiler.set_parked(&state.isolation);
                 for id in report.released_ids {
                     tiler.release_window(screens, id);
-                    state.desks.drop_window(id);
                 }
                 state.pending_exclusion_releases.clear();
                 state.blocked_release = None;
@@ -722,7 +723,6 @@ impl Manager {
             for &id in &excluded_ids {
                 tiler.release_window(screens, id);
             }
-            state.desks.forget_windows(&excluded_ids);
         }
         result
     }
@@ -792,7 +792,8 @@ impl Manager {
         screens: &[Screen],
         topology: &Topology,
     ) {
-        let view = state.desks.view(screens);
+        let mut view = state.desks.view(screens);
+        view.members.retain(|id, _| !state.desks.is_excluded(*id));
         state.isolation_visibility = if !tiler.desktop().fresh_isolation_snapshot() {
             Some("The Workspace’s Accessibility sample is incomplete.".into())
         } else if let Some(reason) = state.isolation.skipped_reason(&view) {
@@ -1064,48 +1065,18 @@ impl Manager {
             }
             return Err(error);
         }
-        let excluded_ids: std::collections::BTreeSet<_> = tiler
-            .observed
-            .iter()
-            .filter(|w| {
-                effective_config.excludes_macos(w.bundle_id.as_deref(), &w.app_name)
-                    && state.isolation.parked_frame(w.id).is_none()
-            })
-            .map(|w| w.id)
-            .collect();
         desks.prune(tiler.known_ids());
-        desks.forget_windows(&excluded_ids);
-        let managed = tiler.managed_observed(&effective_config);
-        let focused = tiler.focused_managed(&effective_config);
-        if matches!(command, "desk-send" | "desk-send-and-follow") {
-            if let Some(id) = sent {
-                if let Some(window) = tiler.observed.iter().find(|w| {
-                    w.id == id
-                        && effective_config.excludes_macos(w.bundle_id.as_deref(), &w.app_name)
-                }) {
-                    return Err(format!("{} is excluded.", window.app_name));
-                }
-            } else if let Some(window) = tiler.focused_excluded(&effective_config) {
-                return Err(format!("{} is excluded.", window.app_name));
-            } else if tiler.focused().is_none()
-                && let Some(app) = tiler.desktop().focused_window_app()
-                && effective_config
-                    .excludes_macos(app.bundle_id.as_deref(), app.name.as_deref().unwrap_or(""))
-            {
-                let name = app
-                    .name
-                    .as_deref()
-                    .or(app.bundle_id.as_deref())
-                    .unwrap_or("This app");
-                return Err(format!("{name} is excluded."));
-            }
+        desks.update_exclusions(&tiler.observed, &effective_config);
+        let focused = tiler.focused();
+        if bench && sent.is_some_and(|id| desks.is_excluded(id)) {
+            return Err("Excluded · not positioned".into());
         }
-        desks.observe_with_mode(&managed, focused, &screens, topology.is_some());
+        desks.observe_with_mode(&tiler.observed, focused, &screens, topology.is_some());
         let Some(switch) = desks.switch(
             command,
             target,
             no_wrap,
-            &managed,
+            &tiler.observed,
             sent.or(focused),
             &screens,
         )?
@@ -1121,6 +1092,15 @@ impl Manager {
                     "The bench window is ineligible for isolated Workspace placement.".into(),
                 );
             }
+            let unparked_transfers = tiler
+                .observed
+                .iter()
+                .filter(|window| {
+                    desks.is_excluded(window.id)
+                        && switch.moves.iter().any(|movement| movement.id == window.id)
+                })
+                .cloned()
+                .collect::<Vec<_>>();
             let result = state.isolation.switch(
                 tiler.desktop(),
                 crate::tiling::isolation::Switch {
@@ -1134,6 +1114,7 @@ impl Manager {
                     windows: &candidates,
                     display: &switch.display,
                     transfers: &switch.moves,
+                    unparked_transfers: &unparked_transfers,
                 },
             );
             tiler.set_parked(&state.isolation);
@@ -1189,7 +1170,7 @@ impl Manager {
                 let _ = tiler.focus(id);
             }
         }
-        desks.acknowledge_focus(tiler.focused_managed(&effective_config));
+        desks.acknowledge_focus(tiler.focused());
         // Tile the selected desk immediately. If an isolated move appears
         // unsettled in this read, recover before placing anything else.
         tiler.set_desks(desks.view(&screens));
@@ -1252,7 +1233,7 @@ impl Manager {
         }
         let (desk, window) = state.desks.focus();
         let bundle_id = state.observation.focused.clone();
-        // Observe excluded focus for bar hooks without changing Workspace selection.
+        // Report the frontmost excluded app even if it has no eligible Workspace window.
         if let Some(excluded) = tiler.focused_excluded(&state.tiling_config) {
             return hooks::Sample::Focused(hooks::Focus {
                 desk: desk.to_owned(),
@@ -1338,24 +1319,19 @@ impl Manager {
         }
         let id = id.ok();
         if !screens.is_empty() && tiler.sample().is_ok() {
-            let excluded_ids: std::collections::BTreeSet<_> = tiler
-                .observed
-                .iter()
-                .filter(|w| {
-                    state
-                        .tiling_config
-                        .excludes_macos(w.bundle_id.as_deref(), &w.app_name)
-                        && state.isolation.parked_frame(w.id).is_none()
-                })
-                .map(|w| w.id)
-                .collect();
-            state.desks.prune(tiler.known_ids());
-            state.desks.forget_windows(&excluded_ids);
-            let managed = tiler.managed_observed(&state.tiling_config);
-            let focused = tiler.focused_managed(&state.tiling_config);
-            state
-                .desks
-                .observe_with_mode(&managed, focused, &screens, topology.is_some());
+            let State {
+                desks,
+                tiling_config,
+                ..
+            } = &mut *state;
+            desks.prune(tiler.known_ids());
+            desks.update_exclusions(&tiler.observed, tiling_config);
+            desks.observe_with_mode(
+                &tiler.observed,
+                tiler.focused(),
+                &screens,
+                topology.is_some(),
+            );
         }
         if let Some(id) = id
             && tiler.observed.iter().any(|w| {
@@ -1586,27 +1562,21 @@ impl Manager {
                 if state.paused {
                     let _ = tiler.sample()?;
                 }
-                let excluded_ids: std::collections::BTreeSet<_> = tiler
-                    .observed
-                    .iter()
-                    .filter(|w| {
-                        config.excludes_macos(w.bundle_id.as_deref(), &w.app_name)
-                            && state.isolation.parked_frame(w.id).is_none()
-                    })
-                    .map(|w| w.id)
-                    .collect();
-                let managed = tiler.managed_observed(&config);
-                let focus = tiler.focused_managed(&config);
                 state.desks.prune(tiler.known_ids());
-                state.desks.forget_windows(&excluded_ids);
-                state
-                    .desks
-                    .observe_with_mode(&managed, focus, &screens, topology.is_some());
+                state.desks.update_exclusions(&tiler.observed, &config);
+                state.desks.observe_with_mode(
+                    &tiler.observed,
+                    tiler.focused(),
+                    &screens,
+                    topology.is_some(),
+                );
                 for (id, desk) in tiler.take_reassigned() {
                     state.desks.assign(id, &desk);
                 }
                 if !state.paused {
-                    let mut moves = state.desks.follow(&screens, &managed);
+                    let mut moves = state
+                        .desks
+                        .follow(&screens, &tiler.managed_observed(&config));
                     // A window this tick already tiled on its desk's
                     // display needs no second move there.
                     moves.retain(|m| {
@@ -1920,6 +1890,124 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
 }
 
 #[cfg(unix)]
+struct KeyLoop<'a, R> {
+    registrar: &'a R,
+    tx: &'a std::sync::mpsc::Sender<Event>,
+    keys: shortcuts::Shortcuts,
+    /// Direct-key sync cannot tell whether temporary service keys would register.
+    service_error: Option<String>,
+}
+
+#[cfg(unix)]
+impl<R: shortcuts::Registrar> KeyLoop<'_, R> {
+    fn sync(
+        &mut self,
+        manager: &Manager,
+        config: &crate::tiling::TilingConfig,
+        active: bool,
+    ) -> Result<(), String> {
+        let service = active && self.keys.in_service();
+        let result = self.keys.sync(
+            self.registrar,
+            self.tx,
+            &config.shortcuts,
+            active,
+            std::time::Instant::now(),
+        );
+        let error = match &result {
+            Ok(refused) => refused.clone(),
+            Err(error) => Some(error.clone()),
+        };
+        if service {
+            self.service_error = error.clone();
+        }
+        let error = match (&self.service_error, error) {
+            (Some(service), Some(error)) if active && service != &error => {
+                Some(format!("{error} {service}"))
+            }
+            (Some(service), None) if active => Some(service.clone()),
+            (_, error) => error,
+        };
+        manager.update(|state| {
+            if state.shortcut_error == error {
+                return false;
+            }
+            state.shortcut_error = error;
+            true
+        });
+        result.map(|_| ())
+    }
+
+    fn window_binding(
+        &mut self,
+        manager: &Manager,
+        action: Action,
+        config: &mut crate::tiling::TilingConfig,
+        settings: impl FnOnce() -> Result<crate::tiling::TilingConfig, String>,
+    ) -> Result<(), String> {
+        if !matches!(action, Action::Reload | Action::Service) {
+            return manager.window_action(action, config);
+        }
+        if !manager.state.lock().unwrap().tiling() {
+            return Err("Enable and resume the window manager first.".into());
+        }
+        match action {
+            Action::Reload => {
+                let next = settings()?;
+                self.keys.cancel();
+                let result = self.sync(manager, &next, true);
+                if result.is_ok() {
+                    *config = next;
+                } else {
+                    // Keep retrying the failed bindings until the next settings read,
+                    // rather than briefly reporting success from the old bindings.
+                    config.shortcuts = next.shortcuts;
+                }
+                result
+            }
+            Action::Service => {
+                self.keys.service();
+                let result = self.sync(manager, config, true);
+                if result.is_err() {
+                    self.keys.cancel();
+                }
+                result
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Manager {
+    fn key_desk_action(&self, desk: &crate::tiling::actions::DeskCommand) -> Result<(), String> {
+        if !self.state.lock().unwrap().tiling() {
+            return Err("Enable and resume the window manager first.".into());
+        }
+        self.desk_command(desk.command, desk.desk.as_deref(), desk.no_wrap)
+    }
+
+    fn complete_command(
+        &self,
+        result: Result<(), String>,
+        response: Option<std::sync::mpsc::Sender<Result<(), String>>>,
+    ) {
+        if let Some(response) = response {
+            let _ = response.send(result);
+            return;
+        }
+        let error = result.err();
+        self.update(|state| {
+            if state.key_action_error == error {
+                return false;
+            }
+            state.key_action_error = error;
+            true
+        });
+    }
+}
+
+#[cfg(unix)]
 fn run_loop(
     app: &tauri::AppHandle,
     manager: &Manager,
@@ -1930,19 +2018,14 @@ fn run_loop(
     use crate::tiling::TilingConfig;
     use std::time::{Duration, Instant};
     let mut config = TilingConfig::default();
-    let mut keys = shortcuts::Shortcuts::default();
+    let mut key_loop = KeyLoop {
+        registrar: app,
+        tx: &tx,
+        keys: shortcuts::Shortcuts::default(),
+        service_error: None,
+    };
     let mut hooks = hooks::Hooks::default();
     let mut tick = Instant::now();
-    let mut registration_failed = false;
-    let report = |error: Option<String>| {
-        manager.update(|s| {
-            if s.shortcut_error == error {
-                return false;
-            }
-            s.shortcut_error = error;
-            true
-        })
-    };
     loop {
         let now = Instant::now();
         if now >= tick {
@@ -1960,94 +2043,58 @@ fn run_loop(
         }
         manager.poll_actions(Instant::now());
         let active = manager.state.lock().unwrap().keys_active(Instant::now());
-        match keys.sync(app, &tx, &config.shortcuts, active, Instant::now()) {
-            // Chords the system refused are skipped; the others still work.
-            Ok(refused) => {
-                if refused.is_some() || std::mem::take(&mut registration_failed) {
-                    registration_failed = refused.is_some();
-                    report(refused);
-                }
-            }
-            Err(e) => {
-                // A failed one-shot registration must release all temporary keys.
-                keys.cancel();
-                let _ = keys.sync(app, &tx, &config.shortcuts, false, Instant::now());
-                report(Some(e));
-                registration_failed = true;
-            }
+        if key_loop.sync(manager, &config, active).is_err() {
+            // A failed one-shot registration must release all temporary keys.
+            key_loop.keys.cancel();
+            let _ = key_loop
+                .keys
+                .sync(app, &tx, &config.shortcuts, false, Instant::now());
         }
-        let until = [Some(tick), keys.repeat_at(), manager.action_settle_at()]
-            .into_iter()
-            .flatten()
-            .min()
-            .unwrap_or(tick);
+        let until = [
+            Some(tick),
+            key_loop.keys.repeat_at(),
+            manager.action_settle_at(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(tick);
         let event = rx.recv_timeout(until.saturating_duration_since(Instant::now()));
         use shortcuts::Binding;
         let (binding, response) = match event {
             Ok(Event::Command(action, response)) => (Some(Binding::Window(action)), Some(response)),
-            Ok(Event::Key(id, pressed)) => (keys.key(id, pressed, Instant::now()), None),
+            Ok(Event::Key(id, pressed)) => (key_loop.keys.key(id, pressed, Instant::now()), None),
             Ok(Event::Wake) => {
                 tick = Instant::now();
                 continue;
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                (keys.repeat(Instant::now()).map(Binding::Window), None)
-            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (
+                key_loop.keys.repeat(Instant::now()).map(Binding::Window),
+                None,
+            ),
             Err(_) => return,
         };
         let action = match binding {
             Some(Binding::Window(action)) => action,
             // A key queued just before a pause does nothing once paused.
             Some(Binding::Desk(desk)) => {
-                let result = if manager.state.lock().unwrap().tiling() {
-                    manager.desk_command(desk.command, desk.desk.as_deref(), desk.no_wrap)
-                } else {
-                    Err("Enable and resume the window manager first.".into())
-                };
-                report(result.err());
+                manager.complete_command(manager.key_desk_action(&desk), None);
                 continue;
             }
             Some(Binding::Run(script)) => {
                 if manager.state.lock().unwrap().tiling() {
                     hooks::run_detached(script);
+                    manager.complete_command(Ok(()), None);
                 }
                 continue;
             }
             Some(Binding::Escape) | None => continue,
         };
-        let result = (|| match action {
-            Action::Reload => {
-                let state = manager.state.lock().unwrap();
-                if !state.tiling() {
-                    return Err("Enable and resume the window manager first.".into());
-                }
-                let next = settings()?;
-                keys.cancel();
-                drop(state);
-                keys.sync(app, &tx, &next.shortcuts, true, Instant::now())?;
-                config = next;
-                tick = Instant::now();
-                Ok(())
-            }
-            Action::Service => {
-                let state = manager.state.lock().unwrap();
-                if !state.tiling() {
-                    return Err("Enable and resume the window manager first.".into());
-                }
-                drop(state);
-                keys.service();
-                if let Err(err) = keys.sync(app, &tx, &config.shortcuts, true, Instant::now()) {
-                    keys.cancel();
-                    return Err(err);
-                }
-                Ok(())
-            }
-            _ => manager.window_action(action, &config),
-        })();
-        report(result.as_ref().err().cloned());
-        if let Some(response) = response {
-            let _ = response.send(result);
+        let result = key_loop.window_binding(manager, action, &mut config, &settings);
+        if action == Action::Reload && result.is_ok() {
+            tick = Instant::now();
         }
+        manager.complete_command(result, response);
     }
 }
 
@@ -5674,7 +5721,216 @@ mod tests {
     }
 
     #[test]
-    fn excluded_windows_refuse_desk_commands_update_hooks_and_release_safely_when_parked() {
+    fn command_outcomes_and_key_registration_keep_separate_status() {
+        use std::cell::Cell;
+        use tauri_plugin_global_shortcut::Shortcut;
+
+        struct Registrar {
+            refuse: Cell<bool>,
+        }
+        impl shortcuts::Registrar for Registrar {
+            fn register(
+                &self,
+                _: Shortcut,
+                _: &std::sync::mpsc::Sender<Event>,
+            ) -> Result<(), String> {
+                if self.refuse.get() {
+                    Err("Already held.".into())
+                } else {
+                    Ok(())
+                }
+            }
+
+            fn unregister(&self, _: Shortcut) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let manager = Manager::with_config(
+            || Observation {
+                displays: isolated_displays(),
+                ..observation()
+            },
+            || Ok(desks::Config::legacy()),
+            Box::new(Fake(Arc::new(Mutex::new(Vec::new())))),
+        );
+        manager.update(|s| {
+            s.requested = true;
+            true
+        });
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let registrar = Registrar {
+            refuse: Cell::new(true),
+        };
+        let mut keys = KeyLoop {
+            registrar: &registrar,
+            tx: &tx,
+            keys: shortcuts::Shortcuts::default(),
+            service_error: None,
+        };
+        let mut config = crate::tiling::TilingConfig::from_namespace(Some(&json!({
+            "shortcuts": { "direct": { "Alt+1": "workspace-switch 1" }, "service": { "J": "next" } }
+        })))
+        .unwrap();
+        keys.sync(&manager, &config, true).unwrap();
+        let clash = snapshot(&manager)["shortcutError"].clone();
+        assert!(clash.as_str().unwrap().starts_with("Cannot register "));
+        let bad_desk =
+            crate::tiling::actions::DeskCommand::parse("workspace-switch Missing").unwrap();
+        manager.complete_command(manager.key_desk_action(&bad_desk), None);
+        assert_eq!(snapshot(&manager)["keyActionError"], "Unknown Workspace.");
+
+        for result in [Ok(()), Err("A CLI command failed.".into())] {
+            let (reply, reader) = std::sync::mpsc::channel();
+            manager.complete_command(result.clone(), Some(reply));
+            assert_eq!(reader.recv().unwrap(), result);
+            assert_eq!(snapshot(&manager)["keyActionError"], "Unknown Workspace.");
+            assert_eq!(snapshot(&manager)["shortcutError"], clash);
+        }
+        manager.complete_command(Ok(()), None);
+        assert_eq!(snapshot(&manager)["keyActionError"], Value::Null);
+        assert_eq!(snapshot(&manager)["shortcutError"], clash);
+
+        let mut bad = config.clone();
+        bad.shortcuts.direct.insert(
+            "J".into(),
+            crate::tiling::rules::ShortcutValue::Command("next".into()),
+        );
+        for (action, error) in [
+            (Action::Reload, "Direct shortcut J needs a modifier."),
+            (Action::Service, "Cannot register "),
+        ] {
+            for from_cli in [true, false] {
+                let result = keys.window_binding(&manager, action, &mut config, || Ok(bad.clone()));
+                let reason = result.as_ref().unwrap_err().clone();
+                assert!(reason.starts_with(error), "{reason}");
+                if from_cli {
+                    let (reply, reader) = std::sync::mpsc::channel();
+                    manager.complete_command(result, Some(reply));
+                    assert_eq!(reader.recv().unwrap(), Err(reason.clone()));
+                    assert_eq!(snapshot(&manager)["keyActionError"], Value::Null);
+                } else {
+                    manager.complete_command(result, None);
+                    assert_eq!(snapshot(&manager)["keyActionError"], reason);
+                }
+                assert_eq!(snapshot(&manager)["shortcutError"], reason);
+                manager.complete_command(Ok(()), None);
+                assert_eq!(snapshot(&manager)["shortcutError"], reason);
+                if action == Action::Reload {
+                    // The loop first sees the same bad settings and then a fixed
+                    // file without any further reload command.
+                    assert_eq!(keys.sync(&manager, &config, true), Err(reason.clone()));
+                    assert_eq!(snapshot(&manager)["shortcutError"], reason);
+                    config.shortcuts.direct.remove("J");
+                    keys.sync(&manager, &config, true).unwrap();
+                    assert_eq!(snapshot(&manager)["shortcutError"], clash);
+                } else {
+                    // Restoring direct keys says nothing about the failed service entry.
+                    keys.sync(&manager, &config, true).unwrap();
+                    let status = snapshot(&manager);
+                    let warning = status["shortcutError"].as_str().unwrap();
+                    assert!(warning.starts_with(clash.as_str().unwrap()), "{warning}");
+                    assert!(warning.contains(&reason), "{warning}");
+                }
+            }
+        }
+        registrar.refuse.set(false);
+        keys.window_binding(&manager, Action::Service, &mut config, || unreachable!())
+            .unwrap();
+        keys.keys.cancel();
+        keys.sync(&manager, &config, true).unwrap();
+        assert_eq!(snapshot(&manager)["shortcutError"], Value::Null);
+        assert_eq!(snapshot(&manager)["keyActionError"], Value::Null);
+    }
+
+    #[test]
+    fn dragging_a_focused_excluded_window_joins_the_workspace_shown_on_the_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
+            windows: vec![observed_win(
+                2,
+                "com.grabit.app",
+                "Grab-it",
+                180,
+                120,
+                360,
+                260,
+            )],
+            hidden_or_protected: Default::default(),
+            focused: Some(2),
+            raised: Vec::new(),
+            closed: Vec::new(),
+            topology: isolated_topology(),
+            stale: Default::default(),
+            unavailable: Default::default(),
+            permission_lost: false,
+            fresh_snapshot: true,
+            written: Vec::new(),
+        }));
+        let obs = Arc::new(Mutex::new(Observation {
+            displays: isolated_displays(),
+            ..observation()
+        }));
+        let manager = isolated_manager(
+            Mode::Focus,
+            desktop.clone(),
+            obs,
+            dir.path().join("desk-recovery.json"),
+        );
+        let read = || {
+            crate::tiling::TilingConfig::from_namespace(Some(&json!({
+                "exclude": [{"bundleId":"com.grabit.app"}]
+            })))
+        };
+        let mut config = Default::default();
+        manager.tile(&mut config, read);
+        manager
+            .desk_command("desk-switch", Some("7"), false)
+            .unwrap();
+        manager
+            .desk_command("desk-switch", Some("1"), false)
+            .unwrap();
+        let screens = crate::tiling::screens(&isolated_displays());
+        assert_eq!(
+            manager.state.lock().unwrap().desks.view(&screens).members[&2],
+            "1"
+        );
+        assert_eq!(desktop.lock().unwrap().focused, Some(2));
+
+        let dragged = crate::tiling::Rect {
+            x: 1130,
+            ..frame_in(&desktop, 2)
+        };
+        desktop.lock().unwrap().windows[0].frame = dragged;
+        manager.tile(&mut config, read);
+        manager.tile(&mut config, read);
+
+        let state = manager.state.lock().unwrap();
+        let view = state.desks.view(&screens);
+        assert_eq!(view.members[&2], "7");
+        assert_eq!(view.selected["ext"], "1");
+        assert_eq!(view.selected["int"], "7");
+        assert_eq!(state.desks.focus(), ("7", Some(2)));
+        assert_eq!(state.desks.snapshot(&screens)[6]["lastFocusedWindow"], 2);
+        assert_eq!(
+            state.desks.snapshot(&screens)[0]["lastFocusedWindow"],
+            Value::Null
+        );
+        assert_eq!(frame_in(&desktop, 2), dragged);
+        assert!(desktop.lock().unwrap().written.is_empty());
+        drop(state);
+
+        // Sending back to the other display's inactive Workspace is a
+        // transfer, so it must not be reassigned to the Workspace shown there.
+        manager.desk_command("desk-send", Some("2"), false).unwrap();
+        manager.tile(&mut config, read);
+        let view = manager.state.lock().unwrap().desks.view(&screens);
+        assert_eq!(view.members[&2], "2");
+        assert_eq!(view.selected["ext"], "1");
+    }
+
+    #[test]
+    fn excluded_windows_transfer_explicitly_and_release_safely_when_parked() {
         let dir = tempfile::tempdir().unwrap();
         let journal = dir.path().join("desk-recovery.json");
         let grabit_initial = crate::tiling::Rect {
@@ -5799,8 +6055,8 @@ mod tests {
             0
         );
 
-        // Case 3: Focusing excluded Grab-it updates bar hooks without changing Workspace selection,
-        // and desk-send / desk-send-and-follow / bench_frame refuse without touching neighbours.
+        // Case 3: Excluded Grab-it participates in Workspace focus and membership.
+        // Ordinary window commands and saved Bench placement still leave it alone.
         manager
             .desk_command("desk-switch", Some("1"), false)
             .unwrap();
@@ -5828,19 +6084,22 @@ mod tests {
         }
 
         desktop.lock().unwrap().written.clear();
-        assert!(
-            manager
-                .desk_command("desk-send", Some("2"), false)
-                .unwrap_err()
-                .contains("excluded")
-        );
-        assert!(
-            manager
-                .desk_command("desk-send-and-follow", Some("2"), false)
-                .unwrap_err()
-                .contains("excluded")
-        );
-        assert!(desktop.lock().unwrap().written.is_empty());
+        manager.desk_command("desk-send", Some("2"), false).unwrap();
+        assert_eq!(frame_in(&desktop, 2), grabit_initial);
+        assert_eq!(manager.state.lock().unwrap().desks.focus().0, "1");
+        assert_ne!(desktop.lock().unwrap().focused, Some(2));
+        manager
+            .desk_command("desk-switch", Some("2"), false)
+            .unwrap();
+        assert_eq!(desktop.lock().unwrap().focused, Some(2));
+        assert_eq!(frame_in(&desktop, 2), grabit_initial);
+        manager
+            .desk_command("desk-send-and-follow", Some("1"), false)
+            .unwrap();
+        assert_eq!(manager.state.lock().unwrap().desks.focus().0, "1");
+        assert_eq!(desktop.lock().unwrap().focused, Some(2));
+
+        desktop.lock().unwrap().written.clear();
         // A key handled with the loop's older settings still sees the new rule.
         let stale = crate::tiling::TilingConfig::from_namespace(Some(&json!({
             "inner": 0,
@@ -5868,15 +6127,31 @@ mod tests {
         assert_eq!(bench_err, "Excluded · not positioned");
         assert!(!placed.get());
 
-        // desk-move-all-then-switch moves managed Ghostty (1) and Safari (3) to Workspace 2,
-        // never touching excluded Grab-it (2).
-        desktop.lock().unwrap().focused = Some(1);
-        obs.lock().unwrap().focused = Some("com.mitchellh.ghostty".into());
+        // A mixed transfer from excluded focus keeps Grab-it floating and fits
+        // its frame to the destination; a subsequent tick leaves that frame alone.
+        manager
+            .desk_command("desk-move-all-then-switch", Some("6"), false)
+            .unwrap();
+        assert_eq!(
+            frame_in(&desktop, 2),
+            crate::tiling::Rect {
+                x: 1180,
+                ..grabit_initial
+            }
+        );
+        assert_eq!(desktop.lock().unwrap().focused, Some(2));
+        let screens = crate::tiling::screens(&isolated_displays());
+        let view = manager.state.lock().unwrap().desks.view(&screens);
+        for id in [1, 2, 3] {
+            assert_eq!(view.members[&id], "6");
+        }
         desktop.lock().unwrap().written.clear();
+        manager.tile(&mut config, || Ok(tiling_state.lock().unwrap().clone()));
+        assert!(desktop.lock().unwrap().written.iter().all(|m| m.id != 2));
+        assert_eq!(frame_in(&desktop, 2).x, 1180);
         manager
             .desk_command("desk-move-all-then-switch", Some("2"), false)
             .unwrap();
-        assert!(desktop.lock().unwrap().written.iter().all(|m| m.id != 2));
         assert_eq!(frame_in(&desktop, 2), grabit_initial);
 
         // Case 4: Mandatory journal recovery never suppresses recovering a parked excluded window.

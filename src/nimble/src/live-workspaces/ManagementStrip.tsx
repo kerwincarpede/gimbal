@@ -71,6 +71,9 @@ export default function ManagementStrip({ status, empty, busy, manage, refresh, 
             ? "Another app holds some keys. Nimble’s other keys still work."
             : "Nimble’s keys are off until this is fixed."} {status.shortcutError} <button type="button" className="ws-link" onClick={openKeys}>Keys</button>
         </div>}
+        {status.keyActionError && managing && <div className="ws-warn" role="alert">
+          <span aria-hidden="true">⚠ </span>Key action failed. {status.keyActionError}
+        </div>}
       </div>
       <div className="ws-actions">
         {primary}
