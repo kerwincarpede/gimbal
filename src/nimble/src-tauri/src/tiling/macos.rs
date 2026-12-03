@@ -259,6 +259,9 @@ struct Glide {
     config: AnimationConfig,
     /// Each flying window's app and element.
     windows: HashMap<WindowId, Flying>,
+    /// Glides finished since the tiler last asked, with the frame read back
+    /// right after the exact placement.
+    finished: Vec<(WindowId, Rect)>,
     running: bool,
 }
 
@@ -366,6 +369,9 @@ impl Glide {
                         let _ = place_window(pid, &element, target);
                         if now.machine.complete(step.id, step.generation) {
                             now.windows.remove(&step.id);
+                            if let Ok(Some(frame)) = eligible(&element, false) {
+                                now.finished.push((step.id, frame));
+                            }
                         }
                     }
                 }
@@ -1013,6 +1019,13 @@ impl Desktop for AxDesktop {
         self.last = last;
         self.complete_snapshot = complete;
         Ok(out)
+    }
+
+    fn finished_glides(&mut self) -> Vec<(WindowId, Rect)> {
+        self.glide
+            .lock()
+            .map(|mut glide| std::mem::take(&mut glide.finished))
+            .unwrap_or_default()
     }
 
     fn gliding(&self) -> std::collections::BTreeSet<WindowId> {

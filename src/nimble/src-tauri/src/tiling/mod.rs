@@ -208,6 +208,9 @@ pub struct Engine {
     /// somewhere along the way: they are never settled, never read as a hand
     /// move or resize, and never taught as a minimum.
     gliding: BTreeSet<WindowId>,
+    /// Glides that finished since the last step, each with the frame read
+    /// back right after its exact placement. Taken by the next step.
+    finished: Vec<(WindowId, Rect)>,
     /// Whether the button was down at the previous step. The watcher
     /// records a drop a few milliseconds after release, so a step that sees
     /// the button just come up before then waits one more step.
@@ -453,6 +456,7 @@ impl Engine {
                     .map(move |(index, id)| (id, (key.clone(), index)))
             })
             .collect();
+        let finished = std::mem::take(&mut self.finished);
         let mut merges = Vec::new();
         let mut again = Vec::new();
         let mut ordered: Vec<&Observed> = observed
@@ -477,6 +481,17 @@ impl Engine {
                 float_moved: false,
                 learned: false,
             });
+            // A glide that finished since the last step was placed exactly,
+            // so the window is settled as if read at that frame, and a drop
+            // or resize that follows at once is the user's.
+            if let Some((_, frame)) = finished.iter().find(|(done, _)| *done == id)
+                && tracked
+                    .target
+                    .is_some_and(|target| frame.near(target, TOLERANCE))
+            {
+                tracked.settled = true;
+                tracked.last = *frame;
+            }
             let still = std::mem::replace(&mut tracked.last, window.frame) == window.frame;
             let current = tracked.tree.clone();
             if floating {
@@ -1212,6 +1227,11 @@ pub trait Desktop: Send {
     fn gliding(&self) -> BTreeSet<WindowId> {
         BTreeSet::new()
     }
+    /// Glides that finished since the last call, each with the frame read
+    /// back right after its final placement.
+    fn finished_glides(&mut self) -> Vec<(WindowId, Rect)> {
+        Vec::new()
+    }
     /// Applies moves without raising or focusing any window.
     fn apply(&mut self, moves: &[Move]);
     /// Applies the moves of a retile, gliding the windows there when
@@ -1474,6 +1494,7 @@ impl Tiler {
         let windows = self.desktop.windows()?;
         let windows = self.logical_windows(windows)?;
         self.engine.gliding = self.desktop.gliding();
+        self.engine.finished = self.desktop.finished_glides();
         let moves = self.engine.step(screens, &windows, &config);
         self.desktop.apply(&moves);
         self.tiled_now = moves.iter().map(|m| m.id).collect();
@@ -1782,6 +1803,7 @@ impl Tiler {
         }
         self.engine.focus = Some(id);
         self.engine.gliding = self.desktop.gliding();
+        self.engine.finished = self.desktop.finished_glides();
         let moves = self.engine.step(screens, &observed, config);
         self.desktop.apply_animated(&moves, &config.animation);
         let tree = self.engine.windows[&id].tree.clone();
@@ -1891,6 +1913,7 @@ impl Tiler {
             }
         }
         self.engine.gliding = self.desktop.gliding();
+        self.engine.finished = self.desktop.finished_glides();
         let moves = self.engine.step(screens, &observed, config);
         self.desktop.apply_animated(&moves, &config.animation);
         for m in &moves {
@@ -1996,6 +2019,7 @@ impl Tiler {
                 self.engine.focus = self.desktop.focused().ok();
                 self.engine.button = self.desktop.button_down();
                 self.engine.gliding = self.desktop.gliding();
+                self.engine.finished = self.desktop.finished_glides();
                 let moves = self.engine.step(screens, &windows, config);
                 self.desktop.apply_animated(&moves, &config.animation);
                 self.tiled_now = moves.iter().map(|m| m.id).collect();
@@ -4122,14 +4146,11 @@ mod tests {
         engine.gliding = [1].into();
         windows[0].frame = rect(120, 0, 380, 500);
         assert!(engine.step(&screens, &windows, &config).is_empty());
+        // The press finishes it on its tile, and it is dragged at once.
         engine.gliding.clear();
-        windows[0].frame = tile;
-        engine.button = true;
-        assert!(engine.step(&screens, &windows, &config).is_empty());
-        // Dragged over the other tile and released there.
+        engine.finished = vec![(1, tile)];
         windows[0].frame = rect(600, 100, 500, 500);
         engine.record_drop(1, windows[0].frame, 750, 250);
-        engine.button = false;
         assert!(engine.step(&screens, &windows, &config).is_empty());
         assert_eq!(
             engine.step(&screens, &windows, &config),
@@ -4144,6 +4165,25 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_window_pressed_on_mid_glide_and_resized_at_once_moves_its_neighbour() {
+        let (mut engine, screens, mut windows, config) = two_tiles();
+        engine.gliding = [1].into();
+        windows[0].frame = rect(0, 0, 380, 500);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        engine.gliding.clear();
+        engine.finished = vec![(1, rect(0, 0, 500, 500))];
+        windows[0].frame = rect(0, 0, 400, 500);
+        let mut moves = Vec::new();
+        for _ in 0..3 {
+            moves.extend(engine.step(&screens, &windows, &config));
+        }
+        assert!(moves.contains(&Move {
+            id: 2,
+            frame: rect(400, 0, 600, 500)
+        }));
     }
 
     #[test]
