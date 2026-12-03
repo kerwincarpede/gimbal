@@ -32,8 +32,8 @@ Run `nimble bar-focus`, or press a key bound to it, to move the keyboard to the 
 
 - A white outline marks the Workspace the keyboard is on. It starts on the current Workspace and stays apart from the fill and ring that show which Workspaces are showing.
 - The arrow keys, Tab and Shift+Tab move it to every Workspace and the **+N** count, wrapping at the ends. Home and End jump to the first and last.
-- Return or Space switches to that Workspace, or opens the **Workspaces** page from **+N**.
-- Escape, or clicking another app, gives the keyboard back to the app in front.
+- Return or Space switches to that Workspace, or opens the **Workspaces** page from **+N**, and gives the keyboard back to the app in front.
+- Escape, or clicking another app, also gives the keyboard back. The outline goes away when the keyboard does.
 
 `bar-focus` reports an error when no bar is showing, for example while the display sleeps or Nimble has the bar off. It is only available on macOS.
 

@@ -28,6 +28,8 @@ export default function BarWindow() {
   const stops = () => Array.from(bar.current?.querySelectorAll<HTMLButtonElement>("nav .bar-slot") ?? []);
   const leave = () => {
     setKeyboard(false);
+    // The outline belongs to keyboard mode, so no slot keeps focus after it.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     void barRelease().catch(() => {});
   };
   const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -42,6 +44,7 @@ export default function BarWindow() {
       if (index >= 0) {
         event.preventDefault();
         buttons[index].click();
+        leave();
       }
       return;
     }
@@ -62,12 +65,8 @@ export default function BarWindow() {
   useEffect(() => {
     if (!keyboard) return;
     // Clicking away or another app taking the keyboard ends it.
-    const stop = () => {
-      setKeyboard(false);
-      void barRelease().catch(() => {});
-    };
-    window.addEventListener("blur", stop);
-    return () => window.removeEventListener("blur", stop);
+    window.addEventListener("blur", leave);
+    return () => window.removeEventListener("blur", leave);
   }, [keyboard]);
 
   useEffect(() => {

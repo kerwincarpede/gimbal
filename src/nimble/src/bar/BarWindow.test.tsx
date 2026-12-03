@@ -150,6 +150,7 @@ describe("Workspace bar", () => {
     fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
     await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_release" })));
     expect(bar).not.toHaveAttribute("data-keyboard");
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("ignores keys until bar-focus gives it the keyboard", async () => {
@@ -176,13 +177,20 @@ describe("Workspace bar", () => {
     const first = document.activeElement as HTMLElement;
     fireEvent.keyDown(first, { key: " " });
     await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "live_workspace_request" })));
-    fireEvent.keyDown(first, { key: "End" });
+    // Activating gives the keyboard back.
+    await waitFor(() => expect(bar).not.toHaveAttribute("data-keyboard"));
+    await act(() => emit(BAR_FOCUS_EVENT));
+    await waitFor(() => expect(bar).toHaveAttribute("data-keyboard", "true"));
+    fireEvent.keyDown(document.activeElement as Element, { key: "End" });
     expect(screen.getByRole("button", { name: "3 more Workspaces" })).toHaveFocus();
     fireEvent.keyDown(document.activeElement as Element, { key: "Enter" });
     await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_open_workspaces" })));
+    await act(() => emit(BAR_FOCUS_EVENT));
+    await waitFor(() => expect(bar).toHaveAttribute("data-keyboard", "true"));
     fireEvent(window, new Event("blur"));
     await waitFor(() => expect(bar).not.toHaveAttribute("data-keyboard"));
     expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_release" }));
+    expect(document.activeElement?.classList.contains("bar-slot")).toBe(false);
   });
 
   it("leaves with Escape when no slot has focus", async () => {
