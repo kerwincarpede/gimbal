@@ -487,6 +487,29 @@ describe("Layout", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: "App rules" })).toHaveFocus());
   });
 
+  it("saves the retile animation", async () => {
+    const { saves } = backend({});
+    page();
+    await open(/^Layout and animation/);
+    expect(screen.getByRole("heading", { name: "Layout and animation" })).toBeVisible();
+    expect(screen.queryByRole("spinbutton", { name: "Duration" })).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "Animate retiling" }));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0].animation).toEqual({ retile: true });
+    const duration = await screen.findByRole("spinbutton", { name: "Duration" });
+    expect(duration).toHaveValue(180);
+    fireEvent.change(duration, { target: { value: "300" } });
+    fireEvent.blur(duration);
+    await waitFor(() => expect(saves).toHaveLength(2));
+    expect(saves[1].animation).toEqual({ retile: true, duration: 300 });
+    fireEvent.change(duration, { target: { value: "501" } });
+    fireEvent.blur(duration);
+    expect(await screen.findByText("Enter a whole number from 0 to 500.")).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: /Linear/ }));
+    await waitFor(() => expect(saves).toHaveLength(3));
+    expect(saves[2].animation).toEqual({ retile: true, duration: 300, easing: "linear" });
+  });
+
   it("applies queued overlay changes after a Workspace reorder", async () => {
     let finishReorder = () => {};
     const reorderWait = new Promise<void>((resolve) => { finishReorder = resolve; });

@@ -25,6 +25,9 @@ export interface DisplayRule {
   [field: string]: unknown;
 }
 
+/** Mirrors `Easing` in src-tauri/src/tiling/animation.rs. */
+export type Easing = "ease-out" | "ease-in-out" | "linear";
+
 /**
  * Mirrors `TilingConfig` in src-tauri/src/tiling/rules.rs as tiling.toml
  * spells it. The Workspace-changed hook reads as `deskChanged` whichever
@@ -35,6 +38,7 @@ export interface TilingSettings {
   outer?: OuterGap;
   layout?: "tiles" | "accordion";
   accordionPadding?: number;
+  animation?: { retile?: boolean; duration?: number; easing?: Easing; [field: string]: unknown };
   displays?: DisplayRule[];
   float?: unknown[];
   shortcuts?: { direct?: Record<string, ShortcutValue>; service?: Record<string, string>; [field: string]: unknown };
@@ -46,6 +50,8 @@ export interface TilingSettings {
 export const DEFAULT_INNER = 8;
 export const DEFAULT_OUTER = 10;
 export const DEFAULT_ACCORDION = 30;
+export const DEFAULT_ANIMATION_MS = 180;
+export const MAX_ANIMATION_MS = 500;
 
 export interface Axes {
   horizontal: number;

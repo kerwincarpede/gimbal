@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::runtime::action::{AppId, Platform};
 
+use super::animation::AnimationConfig;
 use super::tree::{InnerGaps, Mode, Rect};
 
 const DEFAULT_INNER: i32 = 8;
@@ -414,6 +415,8 @@ pub struct TilingConfig {
     pub outer: Edges,
     pub layout: Mode,
     pub accordion_padding: i32,
+    /// Whether retiling glides windows to their tiles.
+    pub animation: AnimationConfig,
     pub displays: Vec<DisplayRule>,
     pub float: Vec<AppRule>,
     pub exclude: Vec<AppRule>,
@@ -433,6 +436,7 @@ impl Default for TilingConfig {
             outer: Edges::all(10),
             layout: Mode::Tiles,
             accordion_padding: 30,
+            animation: AnimationConfig::default(),
             displays: Vec::new(),
             float: Vec::new(),
             exclude: Vec::new(),

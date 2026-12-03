@@ -417,6 +417,7 @@ mod tests {
             "outer",
             "layout",
             "accordionPadding",
+            "animation",
             "displays",
             "float",
             "exclude",
@@ -431,6 +432,16 @@ mod tests {
                 .get("named")
                 .is_some()
         );
+        assert_eq!(
+            tiling["properties"]["animation"]["$ref"],
+            "#/$defs/AnimationConfig"
+        );
+        let animation = &tiling["$defs"]["AnimationConfig"];
+        for field in ["retile", "duration", "easing"] {
+            assert!(animation["properties"].get(field).is_some(), "{field}");
+        }
+        assert_eq!(animation["properties"]["duration"]["maximum"], 500);
+        assert!(tiling.to_string().contains("ease-in-out"));
         assert_eq!(
             tiling["properties"]["inner"]["$ref"],
             "#/$defs/InnerGapInput"
