@@ -1894,8 +1894,8 @@ struct KeyLoop<'a, R> {
     registrar: &'a R,
     tx: &'a std::sync::mpsc::Sender<Event>,
     keys: shortcuts::Shortcuts,
-    /// A failed reload or temporary service registration needs its own retry.
-    attempt_error: Option<(Action, String)>,
+    /// Direct-key sync cannot tell whether temporary service keys would register.
+    service_error: Option<String>,
 }
 
 #[cfg(unix)]
@@ -1906,18 +1906,7 @@ impl<R: shortcuts::Registrar> KeyLoop<'_, R> {
         config: &crate::tiling::TilingConfig,
         active: bool,
     ) -> Result<(), String> {
-        self.sync_registration(manager, config, active, None)
-    }
-
-    fn sync_registration(
-        &mut self,
-        manager: &Manager,
-        config: &crate::tiling::TilingConfig,
-        active: bool,
-        attempt: Option<Action>,
-    ) -> Result<(), String> {
-        let attempt =
-            attempt.or_else(|| (active && self.keys.in_service()).then_some(Action::Service));
+        let service = active && self.keys.in_service();
         let result = self.keys.sync(
             self.registrar,
             self.tx,
@@ -1925,31 +1914,18 @@ impl<R: shortcuts::Registrar> KeyLoop<'_, R> {
             active,
             std::time::Instant::now(),
         );
-        if let Some(attempt) = attempt {
-            match &result {
-                Err(error) => self.attempt_error = Some((attempt, error.clone())),
-                Ok(_)
-                    if self
-                        .attempt_error
-                        .as_ref()
-                        .is_some_and(|(failed, _)| *failed == attempt) =>
-                {
-                    self.attempt_error = None;
-                }
-                Ok(_) => {}
-            }
-        }
         let error = match &result {
             Ok(refused) => refused.clone(),
             Err(error) => Some(error.clone()),
         };
-        // Restoring direct keys after an unsuccessful service entry says
-        // nothing about whether the service chords are now available.
-        let error = match (&self.attempt_error, error) {
-            (Some((_, attempt)), Some(error)) if active && attempt != &error => {
-                Some(format!("{error} {attempt}"))
+        if service {
+            self.service_error = error.clone();
+        }
+        let error = match (&self.service_error, error) {
+            (Some(service), Some(error)) if active && service != &error => {
+                Some(format!("{error} {service}"))
             }
-            (Some((_, attempt)), None) if active => Some(attempt.clone()),
+            (Some(service), None) if active => Some(service.clone()),
             (_, error) => error,
         };
         manager.update(|state| {
@@ -1979,9 +1955,15 @@ impl<R: shortcuts::Registrar> KeyLoop<'_, R> {
             Action::Reload => {
                 let next = settings()?;
                 self.keys.cancel();
-                self.sync_registration(manager, &next, true, Some(action))?;
-                *config = next;
-                Ok(())
+                let result = self.sync(manager, &next, true);
+                if result.is_ok() {
+                    *config = next;
+                } else {
+                    // Keep retrying the failed bindings until the next settings read,
+                    // rather than briefly reporting success from the old bindings.
+                    config.shortcuts = next.shortcuts;
+                }
+                result
             }
             Action::Service => {
                 self.keys.service();
@@ -2040,7 +2022,7 @@ fn run_loop(
         registrar: app,
         tx: &tx,
         keys: shortcuts::Shortcuts::default(),
-        attempt_error: None,
+        service_error: None,
     };
     let mut hooks = hooks::Hooks::default();
     let mut tick = Instant::now();
@@ -5784,7 +5766,7 @@ mod tests {
             registrar: &registrar,
             tx: &tx,
             keys: shortcuts::Shortcuts::default(),
-            attempt_error: None,
+            service_error: None,
         };
         let mut config = crate::tiling::TilingConfig::from_namespace(Some(&json!({
             "shortcuts": { "direct": { "Alt+1": "workspace-switch 1" }, "service": { "J": "next" } }
@@ -5834,19 +5816,22 @@ mod tests {
                 assert_eq!(snapshot(&manager)["shortcutError"], reason);
                 manager.complete_command(Ok(()), None);
                 assert_eq!(snapshot(&manager)["shortcutError"], reason);
-                // The loop restores direct registration after the attempt.
-                // Both its current direct clash and the failed attempt stay visible.
-                keys.sync(&manager, &config, true).unwrap();
-                let status = snapshot(&manager);
-                let warning = status["shortcutError"].as_str().unwrap();
-                assert!(warning.starts_with(clash.as_str().unwrap()), "{warning}");
-                assert!(warning.contains(&reason), "{warning}");
-            }
-            if action == Action::Reload {
-                let unchanged = config.clone();
-                keys.window_binding(&manager, action, &mut config, || Ok(unchanged))
-                    .unwrap();
-                assert_eq!(snapshot(&manager)["shortcutError"], clash);
+                if action == Action::Reload {
+                    // The loop first sees the same bad settings and then a fixed
+                    // file without any further reload command.
+                    assert_eq!(keys.sync(&manager, &config, true), Err(reason.clone()));
+                    assert_eq!(snapshot(&manager)["shortcutError"], reason);
+                    config.shortcuts.direct.remove("J");
+                    keys.sync(&manager, &config, true).unwrap();
+                    assert_eq!(snapshot(&manager)["shortcutError"], clash);
+                } else {
+                    // Restoring direct keys says nothing about the failed service entry.
+                    keys.sync(&manager, &config, true).unwrap();
+                    let status = snapshot(&manager);
+                    let warning = status["shortcutError"].as_str().unwrap();
+                    assert!(warning.starts_with(clash.as_str().unwrap()), "{warning}");
+                    assert!(warning.contains(&reason), "{warning}");
+                }
             }
         }
         registrar.refuse.set(false);
