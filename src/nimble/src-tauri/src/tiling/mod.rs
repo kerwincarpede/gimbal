@@ -4089,12 +4089,23 @@ mod tests {
         assert!(instant.lock().unwrap().is_empty());
     }
 
-    /// The moves two refusing tiles ask for once the glide has ended and
-    /// window 2 rests at the size it refused, with `before` steps read while
-    /// it glides.
-    fn refused_after_glide(glide: bool) -> (Engine, Vec<Move>) {
+    /// How window 2 reaches the size it refuses in [`refused_after_glide`].
+    #[derive(Clone, Copy, PartialEq)]
+    enum Arrival {
+        /// Placed with animation off.
+        Instant,
+        /// Glided, and the end of the glide was not reported.
+        Glided,
+        /// Glided, and the finished glide was reported at the refused frame
+        /// it was read back at, as macOS reports every finished glide.
+        Reported,
+    }
+
+    /// The moves two refusing tiles ask for once window 2 rests at the size
+    /// it refused, and whether window 2 was settled after the first of them.
+    fn refused_after_glide(arrival: Arrival) -> (Engine, Vec<Move>, bool) {
         let (mut engine, screens, mut windows, config) = refusing();
-        if glide {
+        if arrival != Arrival::Instant {
             // Both windows read exactly at their tiles while gliding.
             windows[0].frame = rect(0, 0, 500, 500);
             windows[1].frame = rect(500, 0, 500, 500);
@@ -4104,22 +4115,39 @@ mod tests {
             }
             engine.gliding.clear();
             windows[1].frame = rect(400, 0, 600, 500);
+            if arrival == Arrival::Reported {
+                engine.finished = vec![(2, windows[1].frame)];
+            }
         }
-        let mut moves = Vec::new();
-        for _ in 0..6 {
+        let mut moves = engine.step(&screens, &windows, &config);
+        let settled = engine.windows[&2].settled;
+        for _ in 1..6 {
             moves.extend(engine.step(&screens, &windows, &config));
         }
-        (engine, moves)
+        (engine, moves, settled)
     }
 
     #[test]
     fn a_refused_final_frame_after_a_glide_learns_like_animation_off() {
-        let (plain, plain_moves) = refused_after_glide(false);
-        let (glided, glided_moves) = refused_after_glide(true);
+        let (plain, plain_moves, _) = refused_after_glide(Arrival::Instant);
+        let (glided, glided_moves, _) = refused_after_glide(Arrival::Glided);
         assert_eq!(glided.minimums.get(&2), Some(&(600, 0)));
         assert_eq!(glided.minimums, plain.minimums);
         // The same retries and the same neighbour giving way: the reading at
         // the target during the glide never became a hand resize.
+        assert_eq!(glided_moves, plain_moves);
+    }
+
+    #[test]
+    fn a_finished_glide_read_off_its_tile_is_not_settled_and_learns_like_animation_off() {
+        let (plain, plain_moves, _) = refused_after_glide(Arrival::Instant);
+        let (glided, glided_moves, settled) = refused_after_glide(Arrival::Reported);
+        // Finished at a frame the app refused, not at its tile: it is not
+        // settled there, so resting at that frame is no hand resize.
+        assert!(!settled);
+        assert_eq!(glided.minimums.get(&2), Some(&(600, 0)));
+        assert_eq!(glided.minimums, plain.minimums);
+        // The same retries and the same neighbour giving way as animation off.
         assert_eq!(glided_moves, plain_moves);
     }
 
