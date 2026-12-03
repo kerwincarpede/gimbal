@@ -143,8 +143,8 @@ describe("App rules", () => {
       exclude: [{ bundleId: FINDER, label: FINDER }],
     });
     await openRules();
-    expect(await screen.findByRole("button", { name: "Finder: Float on its Workspace. Change rule" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Finder: Exclude from management. Change rule" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Finder: Floats. Change rule" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Finder: Excluded. Change rule" })).toBeVisible();
     expect(within(list()).getAllByText("Fi")).toHaveLength(2);
     expect(ruleButton("Calculator")).toBeVisible();
     expect(within(list()).getByText(UNKNOWN, { selector: "strong" })).toBeVisible();
@@ -182,7 +182,7 @@ describe("App rules", () => {
     const rule = await screen.findByRole("dialog", { name: "Rule for Finder" });
     fireEvent.click(within(rule).getByRole("radio", { name: /Float on its Workspace/ }));
     fireEvent.click(within(rule).getByRole("button", { name: "Add rule" }));
-    expect(await screen.findByRole("button", { name: "Finder: Float on its Workspace. Change rule" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Finder: Floats. Change rule" })).toBeVisible();
     expect(within(list()).getByText("Fi")).toBeVisible();
     expect(fake.changes).toEqual([{ label: "Finder", apps: [{ bundleId: FINDER }], rule: "floatOnWorkspace" }]);
     expect(bundleRequests(fake.calls)).toEqual([
