@@ -1,0 +1,30 @@
+name: Set up native build
+description: Install native and frontend dependencies and restore the Rust build cache.
+runs:
+  using: composite
+  steps:
+    - name: Install Linux build dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: sudo python3 .github/scripts/install_linux_deps.py
+
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: package-lock.json
+
+    # macOS supports Apple silicon only.
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || '' }}
+
+    # Keep the Apple silicon cache separate from older universal builds.
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: src/nimble/src-tauri
+        key: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || '' }}
+
+    - name: Install frontend dependencies
+      shell: bash
+      run: npm ci

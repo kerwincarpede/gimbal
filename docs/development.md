@@ -146,8 +146,7 @@ On Windows, Tauri embeds the Common Controls 6 manifest only in the app, so the 
 | --- | --- | --- |
 | Checks | Ubuntu 24.04 | `npm run lint`, the CI script tests, `npm run test:coverage`, `npm run build`, `cargo fmt --check`, `cargo clippy` with warnings as errors, and the Rust tests under `cargo llvm-cov` |
 | Rust tests | Windows and macOS | `cargo test`, so code behind `#[cfg(windows)]` and `#[cfg(target_os = "macos")]` is tested as well as built |
-| build-route | Ubuntu 24.04 | Decides whether the Build jobs package installers |
-| Build | Ubuntu 24.04 (x86_64), Windows, macOS (Apple silicon) | Builds the app on each platform |
+| Build | Ubuntu 24.04 (x86_64), Windows, macOS (Apple silicon) | Links the native app without bundling on pull requests; release runs call `installers.yml` instead |
 
 Checks measures coverage while it runs the tests. `npm run test:coverage` fails below 90% of lines or 83% of branches. `cargo llvm-cov` (pinned in `ci.yml`) prints a line summary in the job log and fails below 59% of lines (1 point below the coverage measured when the floor was set, and never above 68%; raise it as Rust code gains tests). The HTML and lcov reports for both are uploaded as one `coverage` artifact, even when a test or a floor fails.
 
@@ -155,19 +154,18 @@ On Linux, [`.github/scripts/install_linux_deps.py`](../.github/scripts/install_l
 
 ### Packaging
 
-Ordinary pull requests link the native app with `tauri build --no-bundle` and produce no installers. That CI step disables link-time optimisation and uses 16 Cargo codegen units. Installer and release builds use the shipping profile in `Cargo.toml`. [`.github/scripts/packaging_route.sh`](../.github/scripts/packaging_route.sh) switches a pull request to full packaging when it changes a packaging input:
+Pull requests run `ci.yml`, which links the native app with `tauri build --no-bundle` and produces no installers. That CI step disables link-time optimisation and uses 16 Cargo codegen units.
 
-- anything in `src/nimble/src-tauri/` outside `src/` and `tests/` (such as `tauri.conf.json`, `Cargo.toml`, icons and `build.rs`), or a binary in `src/bin/`
-- `.github/scripts/` or a workflow
-- a `package.json`, `package-lock.json`, `.cargo/` or `.gitattributes`
+[`.github/workflows/installers.yml`](../.github/workflows/installers.yml) (**Build installers**) is an independent workflow that builds installers with the shipping profile in `Cargo.toml` and uploads them as one artifact per runner (`nimble-<runner>`): `.deb`, `.rpm` and `.AppImage` for x86_64 Linux, `.msi` for Windows, and an Apple silicon `_aarch64.dmg` for macOS. macOS builds target `aarch64-apple-darwin` only, so Rust compiles once rather than building both Apple silicon and Intel binaries.
 
-A packaging build runs `tauri-action` and uploads the installers as one artifact per runner (`nimble-<runner>`): `.deb`, `.rpm` and `.AppImage` for x86_64 Linux, `.msi` for Windows, and an Apple silicon `_aarch64.dmg` for macOS. macOS builds target `aarch64-apple-darwin` only, so Rust compiles once rather than building both Apple silicon and Intel binaries.
-
-To force packaging for any branch, open **Actions → CI → Run workflow** on GitHub and leave **Build and upload installers on every platform** ticked, or from a terminal:
+Run **Build installers** on demand whenever a branch changes packaging inputs (`src/nimble/src-tauri/` outside `src/` and `tests/`, a binary in `src/bin/`, `.github/scripts/`, `.github/actions/`, workflows, `package.json`, `package-lock.json`, `.cargo/` or `.gitattributes`) or needs downloadable installers. Open **Actions → Build installers → Run workflow** on GitHub and choose a platform (`all`, `linux`, `windows` or `macos`), or from a terminal:
 
 ```sh
-gh workflow run ci.yml --ref my-branch -f package=true
+gh workflow run installers.yml --ref my-branch
+gh workflow run installers.yml --ref my-branch -f platform=windows
 ```
+
+Release runs (`release.yml`) call `ci.yml` with `version` and `release_id`, which calls `installers.yml` to build and upload signed installers for all three platforms before publishing.
 
 ## Docs site
 

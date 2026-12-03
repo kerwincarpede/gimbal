@@ -163,8 +163,8 @@ jobs:
           done
           echo "release_id=$id" >> "$GITHUB_OUTPUT"
 
-  # The same checks and installer builds as every CI run, stamped with the
-  # release version and uploading the installers into the draft.
+  # Runs the CI checks and builds the release installers, stamped with the
+  # release version and uploaded into the draft.
   ci:
     name: CI
     needs: version
