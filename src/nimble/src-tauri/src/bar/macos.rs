@@ -921,12 +921,22 @@ fn detail_frame(
     rows: usize,
 ) -> (NSRect, OpenPanel) {
     const MAX_WIDTH: f64 = 720.0;
-    const MAX_HEIGHT: f64 = 440.0;
+    // Match the overview's web layout: panel title and padding, then space
+    // for each display heading, cards (including wrapped badges), row gap
+    // and a non-overlay horizontal scrollbar. Beyond two rows, scroll in
+    // the panel instead of extending the native window further.
+    const OVERVIEW_CHROME: f64 = 64.0;
+    const OVERVIEW_ROW: f64 = 208.0;
+    const MAX_DISPLAY_ROWS: usize = 2;
     let origin = closed.origin;
     let top = origin.y + closed.size.height;
     let visible_right = visible.origin.x + visible.size.width;
     let visible_top = visible.origin.y + visible.size.height;
-    let desired_height = (58.0 + rows.max(1) as f64 * 154.0).min(MAX_HEIGHT);
+    let desired_height = match id {
+        PanelId::Overview => {
+            OVERVIEW_CHROME + rows.clamp(1, MAX_DISPLAY_ROWS) as f64 * OVERVIEW_ROW
+        }
+    };
     let mut frame = closed;
     let (width, height, inset, last_start) = if layout.is_rail() {
         let available_width = if layout == Layout::RailLeft {
@@ -1236,6 +1246,52 @@ mod tests {
         let (frame, _) = detail_frame(right, visible, Layout::RailRight, PanelId::Overview, 1, 2);
         assert_eq!(frame.origin.x + frame.size.width, 1512.0);
         assert_eq!(frame.size.height, right.size.height);
+    }
+
+    #[test]
+    fn two_display_rows_fit_when_the_screen_has_room_and_scroll_when_it_does_not() {
+        let roomy = NSRect::new(NSPoint::new(0.0, 50.0), NSSize::new(1512.0, 900.0));
+        let short = NSRect::new(NSPoint::new(0.0, 700.0), NSSize::new(1512.0, 250.0));
+        for layout in [
+            Layout::Wings,
+            Layout::Full,
+            Layout::RailLeft,
+            Layout::RailRight,
+        ] {
+            let closed = |visible: NSRect| {
+                if layout.is_rail() {
+                    let x = if layout == Layout::RailLeft {
+                        0.0
+                    } else {
+                        1464.0
+                    };
+                    NSRect::new(
+                        NSPoint::new(x, visible.origin.y),
+                        NSSize::new(48.0, 982.0 - visible.origin.y),
+                    )
+                } else {
+                    rect(0.0, 950.0)
+                }
+            };
+            let (frame, one) = detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 1);
+            let (expanded, two) =
+                detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 2);
+            let (_, many) = detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 8);
+            let (limited, constrained) =
+                detail_frame(closed(short), short, layout, PanelId::Overview, 1, 2);
+            assert_eq!(one.height, 272.0);
+            assert_eq!(two.height, 480.0);
+            assert_eq!(many.height, two.height);
+            assert_eq!(constrained.height, 250.0);
+            if layout.is_rail() {
+                assert_eq!(expanded.size.height, frame.size.height);
+                assert_eq!(constrained.inset, 32.0);
+                assert_eq!(constrained.last_start, constrained.inset);
+            } else {
+                assert_eq!(expanded.size.height, layout::BAR_HEIGHT + two.height);
+                assert_eq!(limited.origin.y, short.origin.y);
+            }
+        }
     }
 
     #[test]
