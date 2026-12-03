@@ -185,6 +185,7 @@ describe("FirstRun", () => {
     next("Not now");
     expect(rail("Step 5 of 5: Done")).toBeInTheDocument();
     expect(screen.getByText("Hold Space anywhere to open your menu.")).toBeInTheDocument();
+    expect(screen.getByText("Set up window management in Workspaces.")).toBeVisible();
     expect(within(sheet()).queryByRole("button", { name: "Skip setup" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Try it now" }));
@@ -194,8 +195,8 @@ describe("FirstRun", () => {
     expect(requests(calls, "open")).toEqual([{ kind: "open", leaderId }]);
 
     expect(setupDismissed()).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Go to Benches" }));
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
+    fireEvent.click(screen.getByRole("button", { name: "Go to Workspaces" }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("live-workspaces"));
     expect(savedConfigs(calls)).toHaveLength(3);
     expect(localStorage.getItem(SETUP_DISMISSED_KEY)).toBe("1");
   });
@@ -204,7 +205,7 @@ describe("FirstRun", () => {
     const calls = backend();
     const onDone = await show();
     next("Skip setup");
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("live-workspaces"));
     expect(savedConfigs(calls)).toEqual([{ kind: "saveConfig", basedOn: "r1", config: { leaders: [] } }]);
   });
 
@@ -232,7 +233,7 @@ describe("FirstRun", () => {
     next();
     await waitFor(() => expect(rail("Step 4 of 5: First Bench")).toBeInTheDocument());
     next("Skip setup");
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("live-workspaces"));
     const held: LeaderConfig = { leaders: [{ ...existing, trigger: { key: "Space", mode: "hold", holdMs: 300 } }] };
     expect(savedConfigs(calls).map((request) => [request.basedOn, request.config])).toEqual([
       ["r1", held],
@@ -414,10 +415,10 @@ describe("FirstRun", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("System Settings is not available");
   });
 
-  it("makes the first workspace in the New workspace dialog", async () => {
+  it("goes to Benches after making the first Bench", async () => {
     vi.spyOn(crypto, "randomUUID").mockReturnValue("1-2-3-4-5");
     const calls = backend();
-    await show();
+    const onDone = await show();
     next("Get started");
     next();
     next();
@@ -432,14 +433,14 @@ describe("FirstRun", () => {
     expect(sheet()).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Start blank/ }));
-    const dialog = screen.getByRole("dialog", { name: "Untitled bench" });
+    const dialog = screen.getByRole("dialog", { name: "Untitled Bench" });
     expect(within(dialog).queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Writing" } });
     fireEvent.click(within(dialog).getByRole("button", { name: /Next/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: /Website/ }));
     fireEvent.change(within(dialog).getByLabelText("Address"), { target: { value: "https://docs.example.com" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add website" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create bench" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create Bench" }));
 
     expect(screen.getAllByRole("dialog")).toEqual([sheet()]);
     expect(rail("Step 5 of 5: Done")).toBeInTheDocument();
@@ -450,13 +451,15 @@ describe("FirstRun", () => {
       basedOn: "w1",
       config: { profiles: [expect.objectContaining({ id: "1-2-3-4-5", name: "Writing", items: [expect.objectContaining({ label: "docs.example.com" })] })] },
     });
+    next("Go to Benches");
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
   });
 
   it("finishes without saving when the configuration could not load", async () => {
     const calls = backend({ loadFails: true });
     const onDone = await show();
     next("Skip setup");
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("live-workspaces"));
     expect(savedConfigs(calls)).toHaveLength(0);
   });
 
@@ -468,7 +471,7 @@ describe("FirstRun", () => {
     });
     const onDone = await show();
     next("Skip setup");
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("live-workspaces"));
     expect(savedConfigs(calls)).toHaveLength(1);
     expect(setupDismissed()).toBe(true);
   });
@@ -479,7 +482,7 @@ describe("FirstRun", () => {
     fireEvent.click(screen.getByTestId("scrim"));
     expect(onDone).not.toHaveBeenCalled();
     fireEvent.keyDown(sheet(), { key: "Escape" });
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("live-workspaces"));
     expect(setupDismissed()).toBe(true);
   });
 
@@ -494,7 +497,7 @@ describe("FirstRun", () => {
     await waitFor(() => expect(rail("Step 4 of 5: First Bench")).toBeInTheDocument());
     expect(screen.getByText(/This is optional\./)).toBeInTheDocument();
     next("Skip setup");
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith("workspaces"));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("live-workspaces"));
     expect(requests(calls, "save")).toHaveLength(0);
   });
 

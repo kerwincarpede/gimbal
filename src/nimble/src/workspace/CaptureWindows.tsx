@@ -15,9 +15,9 @@ export default function CaptureWindows({ open, chosen, onChoose, assignments, on
     <>
       <label className="row">
         <input type="checkbox" checked={assignments} onChange={(event) => onAssignments(event.target.checked)} />
-        Capture workspace and order
+        Capture Workspace and order
       </label>
-      <p className="sub">Only ticked windows are saved. Workspace and order capture reads the macOS manager without moving or managing any window. Skipped assignments keep their saved workspace, if any.</p>
+      <p className="sub">Nimble saves the windows you tick. On macOS you can also save their Workspace and order.</p>
       <ul className="cap-list" aria-label="Open now">
         {!open.windows.length && <li className="faint">No windows are open.</li>}
         {open.windows.map((window) => {

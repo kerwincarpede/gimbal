@@ -129,8 +129,8 @@ describe("App rules", () => {
     expect(screen.getByText("3 rules on this Mac. Apps without a rule use the Workspace layout.")).toBeInTheDocument();
     expect(screen.getByText("com.grabit.app · com.grabit.helper")).toBeInTheDocument();
     expect(screen.getByText("name: Calculator")).toBeInTheDocument();
-    expect(ruleButton("Rider")).toHaveTextContent("Float on its Workspace");
-    expect(ruleButton("Grab-it")).toHaveTextContent("Exclude from management");
+    expect(ruleButton("Rider")).toHaveTextContent("Floats");
+    expect(ruleButton("Grab-it")).toHaveTextContent("Excluded");
     expect(screen.getByText(/1 rule here is for another computer/)).toBeInTheDocument();
     expect(screen.getByText("Skips automatic placement. On macOS, you can still send its windows to another Workspace.")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "All 3" })).toBeChecked();
@@ -194,7 +194,7 @@ describe("App rules", () => {
     backend({ float: [{ bundleId: "com.jetbrains.rider" }], exclude: [{ bundleId: "com.grabit.app" }] });
     await openRules();
     await waitFor(() => expect(rows()).toHaveLength(2));
-    fireEvent.click(screen.getByRole("radio", { name: "Exclude 1" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Excluded 1" }));
     expect(rows()).toEqual([expect.stringContaining("Grab-it")]);
     fireEvent.change(screen.getByRole("searchbox", { name: "Filter rules" }), { target: { value: "rider" } });
     expect(screen.getByText("No rules match.")).toBeInTheDocument();
@@ -224,7 +224,7 @@ describe("App rules", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(fake.changes).toEqual([{ label: "Rider", apps: [{ bundleId: "com.jetbrains.rider" }], rule: "floatOnWorkspace" }]);
     await waitFor(() => expect(ruleButton("Rider")).toHaveFocus());
-    expect(screen.getByText("Rider: Float on its Workspace.")).toBeInTheDocument();
+    expect(screen.getByText("Rider: Floats.")).toBeInTheDocument();
   });
 
   it("searches installed apps with the keyboard and shows the rule each already has", async () => {
@@ -258,17 +258,17 @@ describe("App rules", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Add rule" }));
     fireEvent.click(await screen.findByRole("button", { name: "Choose Rider" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(screen.getByText("Rider already has a rule: Float on its Workspace. Change it here.")).toBeInTheDocument();
+    expect(screen.getByText("Rider already has a rule: Floats. Change it here.")).toBeInTheDocument();
     const editor = screen.getByRole("group", { name: "Rule for Rider" });
     expect(within(editor).getByRole("radio", { name: /Float on its Workspace/ })).toHaveFocus();
     expect(within(editor).getAllByRole("radio")).toHaveLength(3);
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     fireEvent.click(within(editor).getByRole("radio", { name: /Exclude from management/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(ruleButton("Rider")).toHaveTextContent("Exclude from management"));
+    await waitFor(() => expect(ruleButton("Rider")).toHaveTextContent("Excluded"));
     expect(fake.changes).toEqual([{ label: "Rider", apps: [{ bundleId: "com.jetbrains.rider" }], rule: "excludeFromManagement" }]);
     expect(ruleButton("Rider")).toHaveFocus();
-    expect(screen.getByRole("radio", { name: "Float 0" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Floats 0" })).toBeInTheDocument();
   });
 
   it("adds a duplicate ID by hand as the existing rule, and both Grab-it IDs to one row", async () => {
@@ -378,7 +378,7 @@ describe("App rules", () => {
     await openRules();
     await waitFor(() => expect(rows()).toHaveLength(2));
     expect(screen.getAllByRole("alert")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("radio", { name: "Float 1" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Floats 1" }));
     expect(rows()).toEqual([expect.stringContaining("Rider")]);
     const blocked = screen.getByRole("alert");
     expect(blocked).toHaveTextContent("Not released yet · A window didn’t come back from Chat.");

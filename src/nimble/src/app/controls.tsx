@@ -107,8 +107,15 @@ export function Segmented<T extends string>({ label, options, value, onChange, s
 }
 
 /** A hardware switch. */
-export function Switch({ label, checked, onChange, disabled }: { label: string; checked: boolean; onChange: (next: boolean) => void; disabled?: boolean }) {
-  return <button type="button" role="switch" className="sw" aria-label={label} aria-checked={checked} disabled={disabled} onClick={() => onChange(!checked)} />;
+export function Switch({ label, checked, onChange, disabled, describedBy }: {
+  label: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  disabled?: boolean;
+  describedBy?: string;
+}) {
+  return <button type="button" role="switch" className="sw" aria-label={label} aria-checked={checked}
+    aria-describedby={describedBy} disabled={disabled} onClick={() => onChange(!checked)} />;
 }
 
 interface FaderProps {

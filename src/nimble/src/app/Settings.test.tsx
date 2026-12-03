@@ -237,29 +237,32 @@ describe("Settings", () => {
       expect(requests(calls, "resumeWindowManagementAtLogin")).toEqual([]);
     });
 
-    it("saves the two login preferences separately on macOS", async () => {
+    it("can change the resume preference only while Start at login is on", async () => {
       const calls = backend();
       settings({ platform: "macos" });
       const start = screen.getByRole("switch", { name: "Start at login" });
       const resume = screen.getByRole("switch", { name: "Resume window management at login" });
+      expect(resume).toBeDisabled();
+      expect(resume).toHaveAccessibleDescription("Turn on Start at login to use this setting.");
+      fireEvent.click(resume);
+      expect(requests(calls, "setResumeWindowManagementAtLogin")).toEqual([]);
+
+      fireEvent.click(start);
       await waitFor(() => expect(resume).toBeEnabled());
+      expect(resume).not.toHaveAccessibleDescription();
       expect(resume).toHaveAttribute("aria-checked", "false");
-      expect(screen.getByText(/Requires Start at login/)).toBeInTheDocument();
 
       fireEvent.click(resume);
       await waitFor(() => expect(resume).toHaveAttribute("aria-checked", "true"));
-      expect(start).toHaveAttribute("aria-checked", "false");
-      expect(requests(calls, "setStartAtLogin")).toEqual([]);
-
       fireEvent.click(start);
-      await waitFor(() => expect(start).toHaveAttribute("aria-checked", "true"));
-      fireEvent.click(resume);
-      await waitFor(() => expect(resume).toHaveAttribute("aria-checked", "false"));
-      expect(start).toHaveAttribute("aria-checked", "true");
-      expect(requests(calls, "setStartAtLogin")).toEqual([{ kind: "setStartAtLogin", enabled: true }]);
+      await waitFor(() => expect(resume).toBeDisabled());
+      expect(resume).toHaveAttribute("aria-checked", "true");
+      expect(requests(calls, "setStartAtLogin")).toEqual([
+        { kind: "setStartAtLogin", enabled: true },
+        { kind: "setStartAtLogin", enabled: false },
+      ]);
       expect(requests(calls, "setResumeWindowManagementAtLogin")).toEqual([
         { kind: "setResumeWindowManagementAtLogin", enabled: true },
-        { kind: "setResumeWindowManagementAtLogin", enabled: false },
       ]);
     });
 

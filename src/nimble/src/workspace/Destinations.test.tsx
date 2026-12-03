@@ -11,10 +11,10 @@ describe("workspace destinations", () => {
   it("edits and clears a workspace or landing target, retaining unknown names", () => {
     function Harness() {
       const [value, change] = useState<string | null>("old");
-      return <WorkspacePicker label="Landing workspace" empty="No landing workspace" names={["Code", "Mail"]} value={value} onChange={change} />;
+      return <WorkspacePicker label="Landing Workspace" empty="No landing Workspace" names={["Code", "Mail"]} value={value} onChange={change} />;
     }
     render(<Harness />);
-    const picker = screen.getByLabelText("Landing workspace");
+    const picker = screen.getByLabelText("Landing Workspace");
     expect(picker).toHaveValue("old");
     expect(screen.getByText("Workspace “old” is no longer configured.")).toBeInTheDocument();
     fireEvent.change(picker, { target: { value: "Code" } });
@@ -28,9 +28,9 @@ describe("workspace destinations", () => {
     const change = vi.fn();
     render(<PlacementDestination placement={placement} label="Editor" layout={layout} displays={{ platform: "macos", wayland: false, unavailable: null, displays: [{ id: "live", name: "Laptop", primary: true, workArea: { x: 0, y: 0, width: 1000, height: 800 } }] }} names={["Code"]} onChange={change} />);
     expect(screen.getByText("Display “Office” is disconnected.")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Editor workspace"), { target: { value: "Code" } });
+    fireEvent.change(screen.getByLabelText("Editor Workspace"), { target: { value: "Code" } });
     expect(change).toHaveBeenLastCalledWith({ desk: "Code" });
-    fireEvent.change(screen.getByLabelText("Editor workspace"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Editor Workspace"), { target: { value: "" } });
     expect(change).toHaveBeenLastCalledWith({ desk: null });
     fireEvent.change(screen.getByLabelText("Editor display"), { target: { value: "live" } });
     expect(change).toHaveBeenLastCalledWith({ displayId: "live" });

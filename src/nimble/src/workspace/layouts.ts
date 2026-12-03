@@ -154,13 +154,13 @@ export function layoutProblem(profile: Profile): string | null {
       const item = profile.items.find(({ id }) => id === placement.itemId);
       const target = item?.targets[layout.platform];
       if (!target || target.type !== "app") {
-        return "Each placement needs a bench application on its platform.";
+        return "Each placement needs a Bench application on its platform.";
       }
       if (!layout.displays.includes(placement.displayId)) {
         return "Choose a display from this setup for each placement.";
       }
       if (placement.desk !== undefined && placement.desk !== null && !placement.desk.trim()) {
-        return "Enter a workspace name for the placement, or omit it.";
+        return "Enter a Workspace name for the placement, or omit it.";
       }
       const { x, y, width, height } = placement.rect;
       if (
@@ -379,7 +379,7 @@ export function captureAssignmentProblem(window: OpenWindow, all: OpenWindow[]):
   if (window.excluded) return EXCLUDED_LABEL;
   const peers = all.filter((other) => sameAppIdentity(other.app, window.app));
   if ((peers.length > 1 && !window.title.trim()) || peers.some((other) => other.id !== window.id && other.title.trim() === window.title.trim())) {
-    return "Skipped workspace and order: give same-app windows distinct, non-empty titles.";
+    return "Skipped Workspace and order: give same-app windows distinct, non-empty titles.";
   }
   if (window.assignment?.state !== "managed") return window.assignment?.reason ?? "Workspace and order are unavailable for this window.";
   return null;

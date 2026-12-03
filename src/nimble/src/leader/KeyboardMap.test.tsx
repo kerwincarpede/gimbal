@@ -595,21 +595,21 @@ describe("KeyboardMap's keyboard picker", () => {
     rect.mockRestore();
   });
 
-  it("names switch, previous bench and reapply bench keys", () => {
+  it("names switch, previous and reapply Bench keys", () => {
     show({
       leader: {
         ...main,
         items: [
           { type: "workspace", key: "s", label: "Work warm", profileId: "desk", mode: "switch" },
-          { type: "bench", key: "p", label: "Previous bench", run: "back" },
-          { type: "bench", key: "y", label: "Reapply bench", run: "reapply" },
+          { type: "bench", key: "p", label: "Previous Bench", run: "back" },
+          { type: "bench", key: "y", label: "Reapply Bench", run: "reapply" },
         ],
       },
     });
     const keys = screen.getByRole("group", { name: "Keys in this menu" });
     expect(within(keys).getByRole("button", { name: "S, Switch, Work warm" })).toBeInTheDocument();
-    expect(within(keys).getByRole("button", { name: "P, Previous, Previous bench" })).toBeInTheDocument();
-    expect(within(keys).getByRole("button", { name: "Y, Reapply, Reapply bench" })).toBeInTheDocument();
+    expect(within(keys).getByRole("button", { name: "P, Previous, Previous Bench" })).toBeInTheDocument();
+    expect(within(keys).getByRole("button", { name: "Y, Reapply, Reapply Bench" })).toBeInTheDocument();
   });
 });
 

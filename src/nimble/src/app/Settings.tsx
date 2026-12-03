@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useId, useState, type CSSProperties } from "react";
 import FileText from "./FileText";
 import { listen } from "@tauri-apps/api/event";
 import { CONFIG_CHANGED_EVENT, runtime } from "../runtime/api";
@@ -211,6 +211,7 @@ function Appearance({ textSize }: { textSize: TextSize }) {
 
 function General() {
   const { platform } = useHost();
+  const resumeReasonId = useId();
   const [startAtLogin, setStartAtLogin] = useState(false);
   const [resumeAtLogin, setResumeAtLogin] = useState<boolean | null>(null);
   const [loginReason, setLoginReason] = useState<string | null>(null);
@@ -253,13 +254,15 @@ function General() {
           <div className="set-row">
             <div>
               <b>Resume window management at login</b>
-              <p>Off unless you turn it on. Saved on this Mac only. Requires Start at login. Nimble first brings back any parked windows, then starts only with Accessibility access and no other window manager running.</p>
+              <p>Saved on this Mac only. At login, Nimble brings back parked windows before resuming management. It needs Accessibility access, and any other window manager must be off.</p>
+              {!startAtLogin && <p id={resumeReasonId}>Turn on Start at login to use this setting.</p>}
               {loginReason && <p className="msg warn" role="status">At the last login, management stayed off. {loginReason} Turn it on from Workspaces when you’re ready.</p>}
             </div>
             <Switch
               label="Resume window management at login"
               checked={resumeAtLogin ?? false}
-              disabled={resumeAtLogin === null}
+              disabled={!startAtLogin || resumeAtLogin === null}
+              describedBy={!startAtLogin ? resumeReasonId : undefined}
               onChange={(enabled) => runtime({ kind: "setResumeWindowManagementAtLogin", enabled })
                 .then(setResumeAtLogin)
                 .catch((e: unknown) => setMessage(String(e)))}

@@ -199,7 +199,7 @@ function toasts() {
   return document.querySelector(".toasts") as HTMLElement;
 }
 
-const inspector = () => screen.getByRole("region", { name: "Selected bench" });
+const inspector = () => screen.getByRole("region", { name: "Selected Bench" });
 const list = () => screen.getByRole("list", { name: "Bench list" });
 
 /** The list row for the bench called `name`. */
@@ -227,20 +227,20 @@ describe("WorkspacePage", () => {
       },
     });
     renderPage();
-    expect(screen.getByText("Loading benches…")).toHaveAttribute("role", "status");
+    expect(screen.getByText("Loading Benches…")).toHaveAttribute("role", "status");
     expect(await screen.findByText(/disk is busy/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { name: "Benches" })).toBeInTheDocument();
     expect(requests(calls, "load")).toHaveLength(2);
   });
 
-  it("starts empty and opens the New bench dialog either way", async () => {
+  it("starts empty and opens the New Bench dialog either way", async () => {
     backend({ profiles: [] });
     renderPage();
     expect(await screen.findByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Start blank" }));
-    expect(screen.getByRole("dialog", { name: "Untitled bench" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Untitled Bench" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
@@ -258,7 +258,7 @@ describe("WorkspacePage", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: /Figma/ }));
     fireEvent.click(screen.getByRole("button", { name: "Continue with 1 thing" }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Design" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create bench" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create Bench" }));
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await waitFor(() => expect(lastSaved(calls).map((p) => p.name)).toEqual(["Writing", "Design"]));
@@ -275,13 +275,13 @@ describe("WorkspacePage", () => {
     expect(work).toHaveAttribute("aria-current", "true");
     expect(work).toHaveTextContent("2 things · 1 display setup");
     expect(await within(work).findByText("c")).toBeInTheDocument();
-    expect(screen.getByText("2 benches")).toBeInTheDocument();
+    expect(screen.getByText("2 Benches")).toBeInTheDocument();
 
     fireEvent.click(row("Writing"));
     expect(within(inspector()).getByRole("button", { name: "Writing. Rename" })).toBeInTheDocument();
     expect(row("Writing")).toHaveAttribute("aria-current", "true");
 
-    const health = await screen.findByRole("button", { name: "1 bench needs attention" });
+    const health = await screen.findByRole("button", { name: "1 Bench needs attention" });
     fireEvent.click(health);
     expect(within(inspector()).getByRole("button", { name: "Client work. Rename" })).toBeInTheDocument();
     expect(within(inspector()).getByText("Not installed on this Mac")).toBeInTheDocument();
@@ -346,13 +346,13 @@ describe("WorkspacePage", () => {
     const input = screen.getByRole("textbox", { name: "Bench name" });
 
     fireEvent.change(input, { target: { value: " writing " } });
-    expect(screen.getByRole("alert")).toHaveTextContent("Another bench is called writing. Choose another name.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Another Bench is called writing. Choose another name.");
     expect(input).toHaveAttribute("aria-invalid", "true");
     fireEvent.keyDown(input, { key: "Enter" });
     expect(input).toBeInTheDocument();
 
     fireEvent.change(input, { target: { value: "  " } });
-    expect(screen.getByRole("alert")).toHaveTextContent("Give the bench a name.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Give the Bench a name.");
 
     fireEvent.keyDown(input, { key: "Escape" });
     expect(screen.queryByRole("textbox", { name: "Bench name" })).not.toBeInTheDocument();
@@ -481,14 +481,14 @@ describe("WorkspacePage", () => {
       ]),
     });
     renderPage();
-    expect(await screen.findByText("is open but isn't in this bench.", { exact: false })).toHaveTextContent("Linear is open");
+    expect(await screen.findByText("is open but isn't in this Bench.", { exact: false })).toHaveTextContent("Linear is open");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss suggestion" }));
-    expect(screen.getByText("is open but isn't in this bench.", { exact: false })).toHaveTextContent("Notion is open");
+    expect(screen.getByText("is open but isn't in this Bench.", { exact: false })).toHaveTextContent("Notion is open");
 
     fireEvent.click(screen.getByRole("button", { name: "Add it" }));
     await waitFor(() => expect(lastSaved(calls)[0].items.map((item) => item.label)).toEqual(["Figma", "Slack", "Notion"]));
     expect(within(toasts()).getByText("Added Notion to Client work")).toBeInTheDocument();
-    expect(screen.queryByText("is open but isn't in this bench.", { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByText("is open but isn't in this Bench.", { exact: false })).not.toBeInTheDocument();
   });
 
   it("duplicates from the overflow menu and deletes after confirming", async () => {
@@ -685,24 +685,24 @@ describe("WorkspacePage", () => {
     ]) });
     renderPage();
     expect(await screen.findByText("Workspace “Old” is no longer configured.")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Landing workspace"), { target: { value: "Code" } });
+    fireEvent.change(screen.getByLabelText("Landing Workspace"), { target: { value: "Code" } });
     await waitFor(() => expect(lastSaved(calls)[0].landingDesk).toBe("Code"));
-    fireEvent.change(screen.getByLabelText("Figma workspace"), { target: { value: "Mail" } });
+    fireEvent.change(screen.getByLabelText("Figma Workspace"), { target: { value: "Mail" } });
     await waitFor(() => expect(lastSaved(calls)[0].layouts![0].placements[0].desk).toBe("Mail"));
-    fireEvent.change(screen.getByLabelText("Figma workspace"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Figma Workspace"), { target: { value: "" } });
     await waitFor(() => expect(lastSaved(calls)[0].layouts![0].placements[0].desk).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Update from what's open" }));
     const row = await screen.findByRole("checkbox", { name: /Slack/ });
     expect(row).toBeChecked();
     fireEvent.click(row);
-    fireEvent.click(screen.getByLabelText("Capture workspace and order"));
+    fireEvent.click(screen.getByLabelText("Capture Workspace and order"));
     expect(screen.getByText("Code · position 1")).toBeInTheDocument();
     expect(screen.getByText("Unmanaged window")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save chosen windows" }));
     await waitFor(() => expect(lastSaved(calls)[0].layouts![0].placements[0].desk).toBe("Code"));
     expect(lastSaved(calls)[0].layouts![0].placements[1]).toEqual(untouched);
     expect(lastSaved(calls)[0].landingDesk).toBe("Code");
-    fireEvent.change(screen.getByLabelText("Landing workspace"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Landing Workspace"), { target: { value: "" } });
     await waitFor(() => expect(lastSaved(calls)[0].landingDesk).toBeNull());
   });
 
@@ -722,7 +722,7 @@ describe("WorkspacePage", () => {
     const { onShowLeader } = renderPage();
     const cuts = await screen.findByRole("region", { name: "Leader Cuts" });
     expect(await within(cuts).findByText("launches it")).toBeInTheDocument();
-    expect(within(cuts).getByText("Keys that reach this bench.")).toBeInTheDocument();
+    expect(within(cuts).getByText("Keys that reach this Bench.")).toBeInTheDocument();
     fireEvent.click(within(cuts).getByRole("button", { name: "Show" }));
     expect(onShowLeader).toHaveBeenCalledWith({ leaderId: "main", keys: ["c"] });
 

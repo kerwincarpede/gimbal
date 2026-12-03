@@ -272,15 +272,15 @@ describe("Workspaces", () => {
     backend([first]);
     render(<WorkspacesPage />);
     await screen.findByRole("listbox");
-    const separator = screen.getByRole("separator", { name: "Resize workspaces" });
+    const separator = screen.getByRole("separator", { name: "Resize Workspaces" });
     fireEvent.keyDown(separator, { key: "ArrowRight" });
     expect(localStorage.getItem("nimble.workspaces.listWidth")).toBe("316");
-    fireEvent.click(button("Hide workspaces"));
-    expect(button("Show workspaces")).toHaveFocus();
+    fireEvent.click(button("Hide Workspaces"));
+    expect(button("Show Workspaces")).toHaveFocus();
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(localStorage.getItem("nimble.workspaces.listFolded")).toBe("true");
-    fireEvent.click(button("Show workspaces"));
-    expect(button("Hide workspaces")).toHaveFocus();
+    fireEvent.click(button("Show Workspaces"));
+    expect(button("Hide Workspaces")).toHaveFocus();
   });
 
   it("uses two steps at a narrow width and returns to the list on Escape", async () => {

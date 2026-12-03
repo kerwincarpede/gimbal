@@ -114,7 +114,7 @@ describe("RunProgress", () => {
         ],
       }),
     );
-    expect(screen.getByRole("region", { name: "Switching bench" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Switching Bench" })).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Switching to Client work…");
     expect(screen.getByText("✓ Already running · kept in place")).toBeInTheDocument();
     expect(screen.getByText("Skipped · stays as is")).toBeInTheDocument();

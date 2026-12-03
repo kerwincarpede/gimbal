@@ -15,6 +15,7 @@ import {
   PLACEMENT,
   RULE_HINTS,
   RULE_NAMES,
+  SHORT_RULE_NAMES,
   filterRows,
   joinNames,
   otherPlatformRules,
@@ -26,9 +27,6 @@ import {
   type RuleFilter,
   type RuleRow,
 } from "./ruleModel";
-
-
-const SHORT_NAMES: Record<RuleChoice, string> = { layout: "No rule", float: "Floats", exclude: "Excluded" };
 
 /** What a platform's rules match, for the line under the list. */
 const MATCHES: Record<Platform, string> = {
@@ -243,7 +241,7 @@ export default function AppRulesPanel({ state, platform, overlay, status, saveSt
   };
   const describe = (rule: RuleChange, name = rule.label ?? "The app") => {
     return rule.rule === "useWorkspaceLayout" ? `Removed the rule for ${name}. It uses the Workspace layout.`
-      : `${name}: ${rule.rule === "floatOnWorkspace" ? RULE_NAMES.float : RULE_NAMES.exclude}.`;
+      : `${name}: ${rule.rule === "floatOnWorkspace" ? SHORT_RULE_NAMES.float : SHORT_RULE_NAMES.exclude}.`;
   };
   const counts = { all: rows.length, float: rows.filter((row) => row.kind === "float").length, exclude: rows.filter((row) => row.kind === "exclude").length };
   const others = rules ? otherPlatformRules(rules, platform) : 0;
@@ -293,8 +291,8 @@ export default function AppRulesPanel({ state, platform, overlay, status, saveSt
             </label>
             <Segmented label="Show rules" size="sm" value={filter} onChange={setFilter} options={[
               { value: "all", label: `All ${counts.all}` },
-              { value: "float", label: `Float ${counts.float}` },
-              { value: "exclude", label: `Exclude ${counts.exclude}` },
+              { value: "float", label: `${SHORT_RULE_NAMES.float} ${counts.float}` },
+              { value: "exclude", label: `${SHORT_RULE_NAMES.exclude} ${counts.exclude}` },
             ]} />
           </div>}
           {unlisted.length > 0 && <Pending releases={unlisted} busy={busy} onRecover={onRecover} onRetry={onRetry} />}
@@ -330,9 +328,9 @@ export default function AppRulesPanel({ state, platform, overlay, status, saveSt
                         <small className="mono">{row.ids.map(ruleIdText).join(" · ")}</small>
                       </span>
                       <button type="button" className="ar-rule" data-rule={row.label.toLowerCase()} aria-expanded={editing} disabled={locked && !editing}
-                        aria-label={`${label}: ${RULE_NAMES[row.kind]}. Change rule`}
+                        aria-label={`${label}: ${SHORT_RULE_NAMES[row.kind]}. Change rule`}
                         onClick={() => setOpen(editing ? null : row.key)}>
-                        <Icon name={row.kind} />{RULE_NAMES[row.kind]}<Icon name="chev" className="ar-down" />
+                        <Icon name={row.kind} />{SHORT_RULE_NAMES[row.kind]}<Icon name="chev" className="ar-down" />
                       </button>
                     </div>
                     {pending.length > 0 && <Pending releases={pending} busy={busy} onRecover={onRecover} onRetry={onRetry} />}
@@ -360,14 +358,14 @@ export default function AppRulesPanel({ state, platform, overlay, status, saveSt
       )}
       {adding && rules && (
         <AddRuleDialog platform={platform} rows={rows} lookupBundleNames={lookup} saving={saving} error={error} managing={status.ownership === "manager" && !status.paused}
-          isolated={status.workspaceMode === "isolated"} shortName={(row) => (row ? SHORT_NAMES[row.kind] : SHORT_NAMES.layout)}
+          isolated={status.workspaceMode === "isolated"} shortName={(row) => (row ? SHORT_RULE_NAMES[row.kind] : SHORT_RULE_NAMES.layout)}
           onClose={() => setAdding(false)}
           onExisting={(row) => {
             setAdding(false);
             setFilter("all");
             setText("");
             setOpen(row.key);
-            setAnnouncement(`${rowName(row)} already has a rule: ${RULE_NAMES[row.kind]}. Change it here.`);
+            setAnnouncement(`${rowName(row)} already has a rule: ${SHORT_RULE_NAMES[row.kind]}. Change it here.`);
           }}
           onSave={async (rule) => {
             if (await change(rule, describe(rule))) setAdding(false);

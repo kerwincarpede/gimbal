@@ -17,7 +17,7 @@ export default function RunProgress({ activation, busy, onCancel, onDone }: Prop
   const running = activation.state === "running" || activation.state === "cancelling";
   const summary = runSummary(activation);
   return (
-    <section className="wi-sec run" aria-label={restore ? "Rearranging windows" : switching ? "Switching bench" : "Launch progress"}>
+    <section className="wi-sec run" aria-label={restore ? "Rearranging windows" : switching ? "Switching Bench" : "Launch progress"}>
       {activation.items.length > 0 && (
         <div className="rail" style={{ "--n": activation.items.length } as CSSProperties} aria-hidden="true">
           {activation.items.map((item) => <span key={item.id} className={`tick ${itemState(item, restore).tone}`}><i /></span>)}

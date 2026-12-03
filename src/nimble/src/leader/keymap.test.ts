@@ -89,13 +89,13 @@ describe("newItem", () => {
   });
 
   it("makes bench items that launch, switch, rearrange, go back or reapply", () => {
-    expect(newItem("launch", "l", "macos")).toEqual({ type: "workspace", autoLabel: true, key: "l", label: "Launch bench", profileId: "", mode: "activate" });
-    expect(newItem("switch", "s", "macos")).toEqual({ type: "workspace", autoLabel: true, key: "s", label: "Switch bench", profileId: "", mode: "switch" });
+    expect(newItem("launch", "l", "macos")).toEqual({ type: "workspace", autoLabel: true, key: "l", label: "Launch Bench", profileId: "", mode: "activate" });
+    expect(newItem("switch", "s", "macos")).toEqual({ type: "workspace", autoLabel: true, key: "s", label: "Switch Bench", profileId: "", mode: "switch" });
     expect(newItem("rearrange", "r", "macos", "Tidy")).toEqual({ type: "workspace", autoLabel: false, key: "r", label: "Tidy", profileId: "", mode: "restore" });
     const back = newItem("back", "p", "macos");
     const reapply = newItem("reapply", "y", "macos");
-    expect(back).toEqual({ type: "bench", autoLabel: true, key: "p", label: "Previous bench", run: "back" });
-    expect(reapply).toEqual({ type: "bench", autoLabel: true, key: "y", label: "Reapply bench", run: "reapply" });
+    expect(back).toEqual({ type: "bench", autoLabel: true, key: "p", label: "Previous Bench", run: "back" });
+    expect(reapply).toEqual({ type: "bench", autoLabel: true, key: "y", label: "Reapply Bench", run: "reapply" });
     expect("profileId" in back).toBe(false);
     expect(kindOf(back, "macos")).toBe("back");
     expect(kindOf(reapply, "macos")).toBe("reapply");
@@ -145,7 +145,7 @@ describe("convertItem", () => {
       type: "workspace",
       key: "r",
       autoLabel: true,
-      label: "Launch bench",
+      label: "Launch Bench",
       profileId: "",
       mode: "activate",
     });
@@ -157,17 +157,19 @@ describe("convertItem", () => {
       profileId: "",
       mode: "switch",
     });
-    // Legacy items labelled "Launch workspace" still count as following their target.
-    expect(
-      convertItem({ type: "workspace", key: "l", label: "Launch workspace", profileId: "work", mode: "activate" }, "switch", "macos", "Work"),
-    ).toEqual({
-      type: "workspace",
-      key: "l",
-      autoLabel: true,
-      label: "Switch Work",
-      profileId: "work",
-      mode: "switch",
-    });
+    // Both legacy default labels still count as following their target.
+    for (const label of ["Launch workspace", "Launch bench"]) {
+      expect(
+        convertItem({ type: "workspace", key: "l", label, profileId: "work", mode: "activate" }, "switch", "macos", "Work"),
+      ).toEqual({
+        type: "workspace",
+        key: "l",
+        autoLabel: true,
+        label: "Switch Work",
+        profileId: "work",
+        mode: "switch",
+      });
+    }
   });
 
   it("turns an action into a workspace item or a menu, keeping key and label", () => {

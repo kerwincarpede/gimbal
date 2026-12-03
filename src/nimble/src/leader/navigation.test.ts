@@ -74,18 +74,18 @@ describe("leader navigation", () => {
 
   it("runs bench items by key path and checks their bench before saving", () => {
     const work: MenuItem = { type: "workspace", key: "w", label: "Work", profileId: "work", mode: "activate" };
-    const prev: MenuItem = { type: "bench", key: "p", label: "Previous bench", run: "back" };
-    const reapply: MenuItem = { type: "bench", key: "r", label: "Reapply bench", run: "reapply" };
+    const prev: MenuItem = { type: "bench", key: "p", label: "Previous Bench", run: "back" };
+    const reapply: MenuItem = { type: "bench", key: "r", label: "Reapply Bench", run: "reapply" };
     const items: MenuItem[] = [{ type: "submenu", key: "p", label: "Benches", items: [work, prev, reapply] }];
     expect(step(items, ["p"], "w")).toEqual({ kind: "run", keys: ["p", "w"], label: "Work" });
-    expect(step(items, ["p"], "p")).toEqual({ kind: "run", keys: ["p", "p"], label: "Previous bench" });
+    expect(step(items, ["p"], "p")).toEqual({ kind: "run", keys: ["p", "p"], label: "Previous Bench" });
     expect(itemLabel(work)).toBe("Work");
-    expect(itemLabel(prev)).toBe("Previous bench");
+    expect(itemLabel(prev)).toBe("Previous Bench");
     expect(itemLabel(items[0])).toBe("Benches …");
     expect(menuProblem(items)).toBeNull();
     const profile = { id: "work", name: "Work", items: [] };
     expect(menuProblem(items, [profile])).toBeNull();
-    expect(menuProblem(items, [{ ...profile, id: "home" }])).toMatch(/Work: its bench was removed/);
+    expect(menuProblem(items, [{ ...profile, id: "home" }])).toMatch(/Work: its Bench was removed/);
     // Restoring needs a layout somewhere, as the backend's restore check does.
     const restoring: MenuItem[] = [{ ...work, mode: "restore" }];
     expect(menuProblem(restoring, [profile])).toMatch(/Work has no window layout to rearrange/);
@@ -95,7 +95,7 @@ describe("leader navigation", () => {
     expect(menuProblem(restoring, [{ ...profile, layouts: [{ platform: "macos", displays: ["d"], placements: [placement] }] }])).toBeNull();
     expect(menuProblem(restoring, [{ ...profile, layouts: [{ platform: "macos", displays: ["d"], placements: [] }] }])).not.toBeNull();
     expect(menuProblem(restoring, [{ ...profile, waylandCommand: { mode: "shell", script: "swaymsg", cwd: null, env: [], timeoutMs: 1000, maxOutputBytes: 1024 } }])).toBeNull();
-    expect(menuProblem([{ ...work, profileId: "" }])).toMatch(/choose a bench\./);
+    expect(menuProblem([{ ...work, profileId: "" }])).toMatch(/choose a Bench\./);
     expect(menuProblem([{ ...work, label: " " }])).toMatch(/label/);
     expect(menuProblem([{ ...prev, label: " " }])).toMatch(/label/);
   });

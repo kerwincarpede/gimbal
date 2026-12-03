@@ -80,16 +80,16 @@ export function canRearrange(profile: Profile, platform: Platform, wayland: bool
 
 /** Why `profile` cannot be saved yet, or null. Mirrors the checks Rust makes. */
 export function profileProblem(profile: Profile): string | null {
-  if (!profile.name.trim()) return "Give the bench a name.";
+  if (!profile.name.trim()) return "Give the Bench a name.";
   if (profile.landingDesk !== undefined && profile.landingDesk !== null && !profile.landingDesk.trim()) {
-    return "Choose a landing workspace, or leave it unset.";
+    return "Choose a landing Workspace, or leave it unset.";
   }
   const rerun = new Set<string>();
   for (const id of profile.rerunOnSwitch ?? []) {
     if (rerun.has(id)) return "List each rerun item at most once.";
     rerun.add(id);
     const item = profile.items.find((entry) => entry.id === id);
-    if (!item) return "Each rerun item must belong to this bench.";
+    if (!item) return "Each rerun item must belong to this Bench.";
     const nonApp = PLATFORMS.some((platform) => {
       const type = item.targets[platform].type;
       return type === "folder" || type === "url" || type === "urls" || type === "command";

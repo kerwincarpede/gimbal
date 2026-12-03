@@ -60,7 +60,7 @@ export default function NewWorkspace({ profiles, displays, deskNames, start = "s
   }, [phase, open]);
 
   const name = profile.name.trim();
-  const nameProblem = !name ? "Name this bench to create it." : duplicateName(profiles, name) ? `Another bench is already called “${name}”.` : null;
+  const nameProblem = !name ? "Name this Bench to create it." : duplicateName(profiles, name) ? `Another Bench is already called “${name}”.` : null;
   const problems = [
     nameProblem && { step: 0, text: nameProblem },
     !profile.items.length && { step: 1, text: "Add something to open first." },
@@ -87,7 +87,7 @@ export default function NewWorkspace({ profiles, displays, deskNames, start = "s
   if (phase === "start") {
     const count = open?.windows.length ?? 0;
     return (
-      <Dialog title="How do you want to start?" eyebrow="New bench" onClose={onClose} footer={
+      <Dialog title="How do you want to start?" eyebrow="New Bench" onClose={onClose} footer={
         <>
           <span className="why"><Icon name="info" />You can change everything afterwards.</span>
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
@@ -148,7 +148,7 @@ export default function NewWorkspace({ profiles, displays, deskNames, start = "s
           )}
           {open?.available && (
             <>
-              <p className="sub" style={{ margin: 0 }}>Tick what this bench should open. Nimble saves where each window is, for the displays you have now.</p>
+              <p className="sub" style={{ margin: 0 }}>Tick what this Bench should open. Nimble saves where each window is, for the displays you have now.</p>
               <div className="cap-grid">
                 <div><CaptureWindows open={open} chosen={chosen} onChoose={setChosen} assignments={assignments} onAssignments={setAssignments} /></div>
                 {preview && preview.layouts[0] && (
@@ -164,8 +164,8 @@ export default function NewWorkspace({ profiles, displays, deskNames, start = "s
 
   return (
     <Dialog
-      title={name || "Untitled bench"}
-      eyebrow="New bench"
+      title={name || "Untitled Bench"}
+      eyebrow="New Bench"
       onClose={onClose}
       below={
         <nav className="steptabs" aria-label="Steps">
@@ -185,7 +185,7 @@ export default function NewWorkspace({ profiles, displays, deskNames, start = "s
           </span>
           {(step > 0 || start !== "blank") && <button type="button" className="btn" onClick={back}><Icon name="back" />Back</button>}
           {step < 2 && <button type="button" className="btn" onClick={() => setStep(step + 1)}>Next<Icon name="chev" /></button>}
-          <button type="button" className="btn ink" disabled={problems.length > 0} title={problems[0]?.text} onClick={create}>Create bench</button>
+          <button type="button" className="btn ink" disabled={problems.length > 0} title={problems[0]?.text} onClick={create}>Create Bench</button>
         </>
       }
     >
@@ -193,7 +193,7 @@ export default function NewWorkspace({ profiles, displays, deskNames, start = "s
         {step === 0 && (
           <>
             <div>
-              <h3>Name your bench</h3>
+              <h3>Name your Bench</h3>
               <p className="sub">Use the name you'd say out loud. It shows in the list and in Leader Cuts.</p>
             </div>
             <div className="field">

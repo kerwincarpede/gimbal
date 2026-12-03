@@ -111,8 +111,8 @@ export default function Inspector(props: Props) {
                   }
                 }}
               />
-              {duplicate && <p className="msg bad" role="alert">Another bench is called {name.trim()}. Choose another name.</p>}
-              {!name.trim() && <p className="msg bad" role="alert">Give the bench a name.</p>}
+              {duplicate && <p className="msg bad" role="alert">Another Bench is called {name.trim()}. Choose another name.</p>}
+              {!name.trim() && <p className="msg bad" role="alert">Give the Bench a name.</p>}
             </div>
           ) : (
             <h1 style={{ margin: 0, fontSize: "inherit" }}>
@@ -161,7 +161,7 @@ export default function Inspector(props: Props) {
       {suggestion && (
         <div className="nudge">
           <Icon name="bulb" />
-          <span><b>{suggestion.name}</b> is open but isn't in this bench.</span>
+          <span><b>{suggestion.name}</b> is open but isn't in this Bench.</span>
           <button type="button" className="btn sm" onClick={suggestion.add}><Icon name="plus" />Add it</button>
           <button type="button" className="icon-btn" aria-label="Dismiss suggestion" onClick={suggestion.dismiss}><Icon name="x" /></button>
         </div>
@@ -199,7 +199,7 @@ export default function Inspector(props: Props) {
         />
       </section>
       <div className="wi-sec">
-        <WorkspacePicker label="Landing workspace" empty="No landing workspace" names={props.deskNames ?? null} value={profile.landingDesk}
+        <WorkspacePicker label="Landing Workspace" empty="No landing Workspace" names={props.deskNames ?? null} value={profile.landingDesk}
           onChange={(landingDesk) => props.onChange({ ...profile, landingDesk })} />
       </div>
       <WindowsSection profile={profile} displays={displays} deskNames={props.deskNames} onChange={props.onChange} onAdjust={props.onAdjust} />

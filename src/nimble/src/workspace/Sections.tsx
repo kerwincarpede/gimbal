@@ -167,7 +167,7 @@ export function WindowsSection({ profile, displays, deskNames = null, onChange, 
         </div>
       </div>
       <p className="sub">With window management on macOS, a Workspace target puts the window in that Workspace’s layout. If the Workspace is unavailable, Nimble uses the saved display and position.</p>
-      {ambiguousPlacements(profile, setup).size > 0 && <p className="msg bad">Some same-app windows need distinct, non-empty titles. Their placements are saved but skipped when running this bench.</p>}
+      {ambiguousPlacements(profile, setup).size > 0 && <p className="msg bad">Some same-app windows need distinct, non-empty titles. Their placements are saved but skipped when running this Bench.</p>}
       <Canvas profile={profile} layout={setup} live={displays} platform={platform} excluded={excludedApps} mini />
       {onChange && setup.placements.map((placement) => {
         const item = profile.items.find(({ id }) => id === placement.itemId);
@@ -250,7 +250,7 @@ export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
       <div className="wi-sec-head">
         <div>
           <p className="engrave">Leader Cuts</p>
-          <p className="sub">{paths.length ? "Keys that reach this bench." : "No key reaches this bench yet."}</p>
+          <p className="sub">{paths.length ? "Keys that reach this Bench." : "No key reaches this Bench yet."}</p>
         </div>
         {!giving && (
           <button type="button" className="btn sm" disabled={!config} onClick={() => {
@@ -279,7 +279,7 @@ export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
       )}
       {giving && !leader && (
         <div className="give">
-          <p className="small">You have no leaders yet. Add one in Leader Cuts, then give this bench a key.</p>
+          <p className="small">You have no leaders yet. Add one in Leader Cuts, then give this Bench a key.</p>
           <div className="row">
             <button type="button" className="btn sm" onClick={() => onShowLeader({ leaderId: null })}>Go to Leader Cuts</button>
             <button type="button" className="btn sm ghost" onClick={() => setGiving(false)}>Cancel</button>

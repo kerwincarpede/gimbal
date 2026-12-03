@@ -11,6 +11,7 @@ import {
   CONSEQUENCES,
   PLACEMENT,
   RULE_NAMES,
+  SHORT_RULE_NAMES,
   bundleIdForName,
   catalogBundleName,
   ruleForApp,
@@ -170,7 +171,7 @@ export default function AddRuleDialog({ platform, rows, lookupBundleNames, savin
               </tr>
             ))}</tbody>
           </table>
-          <p className="ws-muted">Exclude wins over a Bench’s saved frame or Workspace target, and over a Float rule for the same app.</p>
+          <p className="ws-muted">{SHORT_RULE_NAMES.exclude} takes priority over {SHORT_RULE_NAMES.float} and saved Bench placements.</p>
         </details>
       </div>
     </Dialog>

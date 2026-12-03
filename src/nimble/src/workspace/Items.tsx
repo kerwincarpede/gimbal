@@ -195,7 +195,7 @@ function ItemRow({ item, health, open, dragging, rerun, onToggle, onKey, onPoint
                 checked={rerun}
                 onChange={(e) => onToggleRerun(e.target.checked)}
               />
-              <span>Rerun when switching to this bench</span>
+              <span>Rerun when switching to this Bench</span>
             </label>
           )}
         </div>

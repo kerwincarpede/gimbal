@@ -144,7 +144,7 @@ describe("useWorkspaceStore", () => {
   it("holds back an invalid profile, shown with its problem, until it is fixed", async () => {
     const { result, saves } = await loadedStore();
     act(() => result.current.change(rename("  ")));
-    expect(result.current.save).toEqual({ state: "waiting", problem: "Give the bench a name." });
+    expect(result.current.save).toEqual({ state: "waiting", problem: "Give the Bench a name." });
     expect(result.current.profiles[0].name).toBe("  ");
     expect(saves()).toEqual([]);
 

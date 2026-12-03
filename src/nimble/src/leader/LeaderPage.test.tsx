@@ -265,7 +265,7 @@ describe("LeaderPage", () => {
 
     const workspaces = screen.getByRole("button", { name: /^Benches/ });
     expect(workspaces).toBeDisabled();
-    expect(workspaces).toHaveTextContent("Make a bench first, then give each one a key here.");
+    expect(workspaces).toHaveTextContent("Make a Bench first, then give each one a key here.");
 
     fireEvent.click(screen.getByRole("button", { name: /^Links/ }));
     expect(await screen.findByText("Links filled with 3 keys. Change any of them.")).toBeInTheDocument();

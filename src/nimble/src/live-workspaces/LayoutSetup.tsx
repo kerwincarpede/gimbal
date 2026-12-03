@@ -2,6 +2,7 @@ import { keyLabel } from "../app/keys";
 import { useHost } from "../app/platform";
 import type { Management, ManagementStatus, WorkspaceEdit } from "./api";
 import { MODE_NAMES, modeComeback } from "./managementState";
+import { SHORT_RULE_NAMES } from "./ruleModel";
 import { ChoiceCards, type SetupProps } from "./SetupControls";
 import { DEFAULT_ACCORDION } from "./tiling";
 
@@ -103,7 +104,7 @@ export default function LayoutSetup({ snapshot, disabled, save, saveStatus, edit
         <ul className="ws-links">
           {floatKey && <li><kbd className="kc xs">{keyLabel(floatKey, platform)}</kbd> floats or tiles the focused window</li>}
           <li><button type="button" className="ws-link" title="Open App rules" onClick={openAppRules}>
-            {floats === 0 ? "No apps always float" : `${floats} ${floats === 1 ? "app always floats" : "apps always float"}`}
+            {SHORT_RULE_NAMES.float} · {floats}
           </button></li>
           {snapshot.overlay && <li>{snapshot.overlay} follows focus instead</li>}
         </ul>

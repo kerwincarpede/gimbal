@@ -154,7 +154,7 @@ describe("layout helpers", () => {
           },
         ],
       }),
-    ).toContain("bench application");
+    ).toContain("Bench application");
 
     expect(
       layoutProblem({
@@ -326,7 +326,7 @@ describe("more layout validation", () => {
       layoutProblem(withLayouts([{ platform: "linux", displays: ["DP-1"], placements: [placement(), placement({ title: "Docs" })] }])),
     ).toContain("unique ID");
     expect(layoutProblem(withLayouts([{ platform: "linux", displays: ["DP-1"], placements: [placement({ itemId: "gone" })] }]))).toContain(
-      "bench application",
+      "Bench application",
     );
   });
 

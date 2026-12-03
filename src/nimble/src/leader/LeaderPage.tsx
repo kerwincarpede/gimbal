@@ -464,7 +464,7 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
                   {IDEAS.map((idea) => (
                     <button key={idea.name} type="button" className="idea" disabled={idea.name === "workspaces" && !profiles.length} onClick={() => fill(idea.name)}>
                       <span className="ihd"><span className={`tyb ty-${idea.icon === "launch" ? "launch" : idea.icon === "folder" ? "folder" : "url"}`}><Icon name={idea.icon} /></span><b>{idea.title}</b></span>
-                      <small>{idea.name === "workspaces" && !profiles.length ? "Make a bench first, then give each one a key here." : idea.text}</small>
+                      <small>{idea.name === "workspaces" && !profiles.length ? "Make a Bench first, then give each one a key here." : idea.text}</small>
                       <span className="ikeys">{ideaKeys(idea.name, profiles, platform, wayland).map((key, i) => <kbd key={i} className="kc xs">{key}</kbd>)}</span>
                     </button>
                   ))}
