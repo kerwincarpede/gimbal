@@ -110,20 +110,20 @@ All are called from Rust, so the page needs no plugin permissions; the overlay w
 
 ## Checks
 
-Run these before you push. CI runs the same ones. From the repository root, test the CI scripts:
+Run these before you push. CI runs the same checks. From the repository root, install dependencies and test the CI scripts.
 
 ```sh
+npm ci
 python3 -m unittest discover .github/scripts
 ```
 
-Then, from `src/nimble/`:
+From `src/nimble/`, run `npm run verify:frontend` before pushing. It runs lint and the production build concurrently and reports failure if either fails. Also run the coverage and Rust checks below.
 
 | Command | What it checks |
 | --- | --- |
-| `npm run lint` | ESLint and `tsc --noEmit` |
+| `npm run verify:frontend` | ESLint, TypeScript checks and the production bundle |
 | `npm run test` | The Vitest tests |
 | `npm run test:coverage` | The Vitest tests, failing below 90% of lines or 83% of branches |
-| `npm run build` | The frontend type-checks and bundles |
 | `cargo fmt --manifest-path src-tauri/Cargo.toml --check` | Rust formatting |
 | `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | Rust lints, with warnings as errors |
 | `cargo test --manifest-path src-tauri/Cargo.toml` | The Rust tests |
@@ -155,7 +155,7 @@ On Linux, [`.github/scripts/install_linux_deps.py`](../.github/scripts/install_l
 
 ### Packaging
 
-Ordinary pull requests link the native app with `tauri build --no-bundle` and produce no installers. [`.github/scripts/packaging_route.sh`](../.github/scripts/packaging_route.sh) switches a pull request to full packaging when it changes a packaging input:
+Ordinary pull requests link the native app with `tauri build --no-bundle` and produce no installers. That CI step disables link-time optimisation and uses 16 Cargo codegen units. Installer and release builds use the shipping profile in `Cargo.toml`. [`.github/scripts/packaging_route.sh`](../.github/scripts/packaging_route.sh) switches a pull request to full packaging when it changes a packaging input:
 
 - anything in `src/nimble/src-tauri/` outside `src/` and `tests/` (such as `tauri.conf.json`, `Cargo.toml`, icons and `build.rs`), or a binary in `src/bin/`
 - `.github/scripts/` or a workflow

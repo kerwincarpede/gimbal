@@ -23,7 +23,8 @@ Run these before you push. CI runs the same ones:
 npm ci                                   # repository root
 python3 -m unittest discover .github/scripts
 cd src/nimble
-npm run lint && npm run test:coverage && npm run build
+npm run verify:frontend                   # lint and production build concurrently
+npm run test:coverage
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
