@@ -291,7 +291,9 @@ Every shortcut value is also a CLI command. In a Leader Key shell action, use th
 | Press the close buttons of the other tiled windows of this Workspace on this display (floating windows are left alone) | `close-others` |
 | Reread settings and register the direct keys | `reload` |
 
-Nimble checks the file each second while active. Run `nimble reload` for an immediate result. Like the window commands, Workspace and command keys are registered only while Nimble manages windows and is not paused. `shortcutError` in `nimble status` reports registration problems, such as an invalid chord, two names for the same chord or a chord another app holds. A registration failure during reload or service mode stays visible while the regular keys are registered again. Change the chord or release it in the other app, then retry the command that failed. Escape is reserved in service mode.
+Nimble checks the file each second while active. Run `nimble reload` for an immediate result. Like the window commands, Workspace and command keys are registered only while Nimble manages windows and is not paused. `shortcutError` in `nimble status` reports registration problems, such as an invalid chord, two names for the same chord or a chord another app holds. If reload fails because of invalid shortcut settings, fix the file. Nimble clears that warning on its next check of the corrected file.
+
+A service registration warning stays visible when Nimble restores the regular keys. Fix the service chord or release it in the other app, then enter service mode again to retry. Escape is reserved in service mode.
 
 ## Hooks
 
