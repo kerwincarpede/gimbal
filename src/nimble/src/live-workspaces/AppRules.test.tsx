@@ -262,14 +262,14 @@ describe("App rules", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByText("Rider already has a rule: Floats. Change it here.")).toBeInTheDocument();
     const editor = screen.getByRole("group", { name: "Rule for Rider" });
-    expect(within(editor).getByRole("radio", { name: /Float on its Workspace/ })).toHaveFocus();
+    await waitFor(() => expect(within(editor).getByRole("radio", { name: /Float on its Workspace/ })).toHaveFocus());
     expect(within(editor).getAllByRole("radio")).toHaveLength(3);
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     fireEvent.click(within(editor).getByRole("radio", { name: /Exclude from management/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(ruleButton("Rider")).toHaveTextContent("Excluded"));
     expect(fake.changes).toEqual([{ label: "Rider", apps: [{ bundleId: "com.jetbrains.rider" }], rule: "excludeFromManagement" }]);
-    expect(ruleButton("Rider")).toHaveFocus();
+    await waitFor(() => expect(ruleButton("Rider")).toHaveFocus());
     expect(screen.getByRole("radio", { name: "Floats 0" })).toBeInTheDocument();
   });
 
