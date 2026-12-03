@@ -26,7 +26,7 @@ use core_graphics::geometry::{CGPoint, CGSize};
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 
-use super::isolation::{Identity, Topology};
+use super::isolation::{Identity, IdentityError, Topology};
 use super::{Desktop, FocusedWindowApp, Move, Observed, Rect, WindowId};
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -108,11 +108,22 @@ fn symbol<T>(name: &std::ffi::CStr) -> Option<T> {
 
 /// The window server's number for an Accessibility window.
 fn window_number(element: &CFType) -> Option<u32> {
-    let get_window = symbol::<AxGetWindow>(c"_AXUIElementGetWindow")?;
+    read_window_number(element).ok().flatten()
+}
+
+fn read_window_number(element: &CFType) -> Result<Option<u32>, String> {
+    let Some(get_window) = symbol::<AxGetWindow>(c"_AXUIElementGetWindow") else {
+        return Err("The Accessibility window number API is unavailable.".into());
+    };
     let mut number = 0u32;
     // SAFETY: The element is a live AX window and the out pointer is local.
-    (unsafe { get_window(element.as_CFTypeRef(), &raw mut number) } == 0 && number != 0)
-        .then_some(number)
+    match unsafe { get_window(element.as_CFTypeRef(), &raw mut number) } {
+        0 => Ok((number != 0).then_some(number)),
+        -25205 | -25212 => Ok(None), // Unsupported attribute or no value.
+        code => Err(format!(
+            "Could not read an Accessibility window number ({code})."
+        )),
+    }
 }
 
 /// The number of an app's window when it is the topmost ordinary window on
@@ -561,18 +572,69 @@ fn server_has_window(number: u32) -> Option<bool> {
     (!numbers.is_empty()).then(|| numbers.iter().any(|candidate| *candidate == number))
 }
 
-fn gone_from_sessions(ax_has_number: bool, server_has_number: Option<bool>) -> bool {
-    !ax_has_number && server_has_number == Some(false)
+type NumberedWindow<T> = Result<(T, Option<u32>, Option<String>), IdentityError>;
+
+// Do not pick the first matching sibling. Finish the AX read before deciding whether
+// the number is unique, and consult the server only to confirm a complete AX absence.
+fn match_number<T>(
+    identity: &Identity,
+    windows: impl Iterator<Item = NumberedWindow<T>>,
+    server: impl FnOnce(u32) -> Option<bool>,
+) -> Result<Option<T>, IdentityError> {
+    let mut found = None;
+    let mut conflict = false;
+    for window in windows {
+        let (element, number, identifier) = window?;
+        if number == Some(identity.number) {
+            conflict |= identifier.as_deref() != Some(identity.identifier.as_str());
+            conflict |= found.replace(element).is_some();
+        } else if number.is_none() {
+            conflict = true;
+        }
+    }
+    if !conflict {
+        if found.is_some() {
+            return Ok(found);
+        }
+        match server(identity.number) {
+            Some(false) => return Ok(None),
+            None => {
+                return Err(IdentityError::Read(
+                    "Could not read the window server's window list.".into(),
+                ));
+            }
+            Some(true) => {}
+        }
+    }
+    Err(identity.refusal("The original window could not be identified."))
 }
 
-fn identity_window(identity: &Identity) -> Result<Option<(CFType, Rect)>, String> {
-    // SAFETY: Checks accessibility permission without prompting.
-    if !unsafe { AXIsProcessTrusted() } {
-        return Err(ACCESSIBILITY.into());
-    }
-    if process_start(identity.pid)? != Some(identity.started) {
+fn in_original_process<T>(
+    identity: &Identity,
+    mut start: impl FnMut(i32) -> Result<Option<(u64, u64)>, String>,
+    lookup: impl FnOnce() -> Result<Option<T>, IdentityError>,
+) -> Result<Option<T>, IdentityError> {
+    if start(identity.pid)? != Some(identity.started) {
         return Ok(None);
     }
+    let window = lookup()?;
+    if start(identity.pid)? != Some(identity.started) {
+        return Ok(None);
+    }
+    Ok(window)
+}
+
+fn identity_window(identity: &Identity) -> Result<Option<(CFType, Rect)>, IdentityError> {
+    // SAFETY: Checks accessibility permission without prompting.
+    if !unsafe { AXIsProcessTrusted() } {
+        return Err(IdentityError::Read(ACCESSIBILITY.into()));
+    }
+    in_original_process(identity, process_start, || {
+        eligible_identity_window(identity)
+    })
+}
+
+fn eligible_identity_window(identity: &Identity) -> Result<Option<(CFType, Rect)>, IdentityError> {
     let eligible_app = autoreleasepool(|_| {
         objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(identity.pid)
             .is_some_and(|app| {
@@ -584,9 +646,12 @@ fn identity_window(identity: &Identity) -> Result<Option<(CFType, Rect)>, String
             })
     });
     if !eligible_app {
-        return Err("The original app is not currently eligible for desk recovery.".into());
+        return Err(
+            identity.refusal("The original app is not currently eligible for Workspace recovery.")
+        );
     }
-    let unavailable = || "Could not read the original app's Accessibility windows.".to_owned();
+    let unavailable =
+        || IdentityError::Read("Could not read the original app's Accessibility windows.".into());
     let deadline = Instant::now() + READ_TIME;
     // SAFETY: The PID was verified above. The AX create transfers ownership.
     let element = unsafe {
@@ -601,9 +666,7 @@ fn identity_window(identity: &Identity) -> Result<Option<(CFType, Rect)>, String
         .map_err(|_| unavailable())?
         .and_then(|value| value.downcast::<CFArray>())
         .ok_or_else(unavailable)?;
-    let mut found = None;
-    let mut ax_has_number = false;
-    for raw in windows.get_all_values() {
+    let candidates = windows.get_all_values().into_iter().map(|raw| {
         if Instant::now() >= deadline || raw.is_null() {
             return Err(unavailable());
         }
@@ -615,29 +678,17 @@ fn identity_window(identity: &Identity) -> Result<Option<(CFType, Rect)>, String
         }
         set_timeout(&element)?;
         let identifier = string(&element, "AXIdentifier").map_err(|_| unavailable())?;
-        let number = window_number(&element);
-        ax_has_number |= number == Some(identity.number);
-        if identifier.as_deref() == Some(identity.identifier.as_str())
-            && found.replace((element, number)).is_some()
-        {
-            return Err("The window's Accessibility identifier is ambiguous.".into());
-        }
-    }
-    let element = match found {
-        Some((element, Some(number))) if number == identity.number => element,
-        None | Some((_, Some(_)))
-            if gone_from_sessions(ax_has_number, server_has_window(identity.number)) =>
-        {
-            return Ok(None);
-        }
-        _ => return Err("The original window could not be identified.".into()),
+        let number = read_window_number(&element)?;
+        Ok((element, number, identifier))
+    });
+    let Some(element) = match_number(identity, candidates, server_has_window)? else {
+        return Ok(None);
     };
     let frame = eligible(&element, false)
         .map_err(|_| unavailable())?
-        .ok_or("The original window is minimised, fullscreen or otherwise protected.")?;
-    if process_start(identity.pid)? != Some(identity.started) {
-        return Ok(None);
-    }
+        .ok_or_else(|| {
+            identity.refusal("The original window is minimised, fullscreen or otherwise protected.")
+        })?;
     Ok(Some((element, frame)))
 }
 
@@ -714,16 +765,20 @@ impl Desktop for AxDesktop {
         self.complete_snapshot
     }
 
-    fn isolation_identity(&self, id: WindowId) -> Result<Identity, String> {
-        let unavailable = || "This window has no recoverable Accessibility identity.".to_owned();
+    fn isolation_identity(&self, id: WindowId) -> Result<Identity, IdentityError> {
+        let unavailable = |number| IdentityError::Window {
+            number,
+            reason: "This window has no recoverable Accessibility identity.",
+        };
         let known = self
             .known
             .iter()
             .find(|known| known.id == id)
-            .ok_or_else(unavailable)?;
+            .ok_or_else(|| unavailable(None))?;
+        let unavailable = || unavailable(known.number);
         let started = process_start(known.pid)?.ok_or_else(unavailable)?;
         let identifier = string(&known.element, "AXIdentifier")
-            .map_err(|_| unavailable())?
+            .map_err(|code| format!("Could not read the Accessibility identifier ({code})."))?
             .filter(|identifier| !identifier.is_empty())
             .ok_or_else(unavailable)?;
         let bundle_id = autoreleasepool(|_| {
@@ -732,10 +787,23 @@ impl Desktop for AxDesktop {
                 .map(|id| id.to_string())
         })
         .ok_or_else(unavailable)?;
-        let number = known
-            .number
-            .filter(|&number| server_has_window(number) == Some(true))
-            .ok_or_else(unavailable)?;
+        let number = read_window_number(&known.element)?.ok_or_else(unavailable)?;
+        let unavailable = || IdentityError::Window {
+            number: Some(number),
+            reason: "This window has no recoverable Accessibility identity.",
+        };
+        if known.number.is_some_and(|original| original != number) {
+            return Err(unavailable());
+        }
+        match server_has_window(number) {
+            Some(true) => {}
+            Some(false) => return Err(unavailable()),
+            None => {
+                return Err(IdentityError::Read(
+                    "Could not read the window server's window list.".into(),
+                ));
+            }
+        }
         Ok(Identity {
             pid: known.pid,
             started,
@@ -748,7 +816,7 @@ impl Desktop for AxDesktop {
     fn resolve_isolation(
         &mut self,
         identity: &Identity,
-    ) -> Result<Option<(WindowId, Rect)>, String> {
+    ) -> Result<Option<(WindowId, Rect)>, IdentityError> {
         Ok(identity_window(identity)?
             .map(|(element, frame)| (self.identify(identity.pid, element), frame)))
     }
@@ -1051,13 +1119,74 @@ impl Desktop for AxDesktop {
 
 #[cfg(test)]
 mod tests {
-    use super::gone_from_sessions;
+    use super::*;
+
+    fn key(identifier: &str) -> Identity {
+        Identity {
+            pid: 17,
+            started: (5, 6),
+            bundle_id: "org.test.App".into(),
+            identifier: identifier.into(),
+            number: 42,
+        }
+    }
 
     #[test]
-    fn closing_a_window_requires_agreement_from_ax_and_the_window_server() {
-        assert!(gone_from_sessions(false, Some(false)));
-        assert!(!gone_from_sessions(true, Some(false)));
-        assert!(!gone_from_sessions(false, Some(true)));
-        assert!(!gone_from_sessions(false, None));
+    fn shared_identifiers_match_by_number_in_either_order() {
+        for identifier in ["FinderWindow", "_NS:31"] {
+            let key = key(identifier);
+            for numbers in [[41, 42], [42, 41]] {
+                // Same title on both elements: it is never an input to matching.
+                let elements = numbers
+                    .into_iter()
+                    .map(|n| Ok(((n, "Untitled"), Some(n), Some(identifier.into()))));
+                assert_eq!(
+                    match_number(&key, elements, |_| unreachable!()).unwrap(),
+                    Some((42, "Untitled"))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_complete_agreement_can_identify_or_retire_a_window() {
+        let key = key("_NS:31");
+        let lookup = |rows: &[(Option<u32>, &str)], server| {
+            match_number(
+                &key,
+                rows.iter().map(|&(n, id)| Ok(((), n, Some(id.into())))),
+                |_| server,
+            )
+        };
+        assert!(lookup(&[(Some(42), "another")], Some(false)).is_err());
+        assert!(lookup(&[(Some(42), "_NS:31"); 2], Some(true)).is_err());
+        assert!(lookup(&[(None, "_NS:31")], Some(false)).is_err());
+        assert!(lookup(&[(Some(41), "_NS:31")], Some(true)).is_err());
+        assert!(lookup(&[], None).is_err());
+        assert_eq!(lookup(&[(Some(41), "_NS:31")], Some(false)).unwrap(), None);
+        let error = IdentityError::Read("AX read failed".into());
+        assert!(matches!(
+            match_number(
+                &key,
+                [Ok(((), Some(42), Some("_NS:31".into()))), Err(error)].into_iter(),
+                |_| unreachable!()
+            ),
+            Err(IdentityError::Read(_))
+        ));
+    }
+
+    #[test]
+    fn a_reused_pid_never_resolves_the_old_window() {
+        let key = key("FinderWindow");
+        let reused = Some((10, 0));
+        assert_eq!(
+            in_original_process::<()>(&key, |_| Ok(reused), || unreachable!()).unwrap(),
+            None
+        );
+        let mut starts = [Some(key.started), reused].into_iter();
+        assert_eq!(
+            in_original_process(&key, |_| Ok(starts.next().unwrap()), || Ok(Some(42))).unwrap(),
+            None
+        );
     }
 }

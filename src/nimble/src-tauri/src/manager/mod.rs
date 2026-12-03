@@ -143,7 +143,7 @@ struct State {
     workspace_edit_pending: bool,
     isolation: Isolation,
     isolation_reason: Option<String>,
-    isolation_visibility: Option<&'static str>,
+    isolation_visibility: Option<String>,
     observed_topology: Option<Topology>,
     isolation_recovery_error: Option<String>,
     pending_exclusion_releases: Vec<PendingExclusionRelease>,
@@ -312,7 +312,9 @@ impl Manager {
                 workspace_edit_pending: false,
                 isolation: Isolation::default(),
                 isolation_reason: None,
-                isolation_visibility: Some("Waiting for a fresh Workspace visibility sample."),
+                isolation_visibility: Some(
+                    "Waiting for a fresh Workspace visibility sample.".into(),
+                ),
                 observed_topology: None,
                 isolation_recovery_error: None,
                 pending_exclusion_releases: Vec::new(),
@@ -688,7 +690,8 @@ impl Manager {
         } else if state.observation.conflict.is_some() || state.recipes > 0 {
             Err("Workspace recovery is waiting for exclusive placement access.".into())
         } else {
-            state.isolation_visibility = Some("Waiting for a fresh Workspace visibility sample.");
+            state.isolation_visibility =
+                Some("Waiting for a fresh Workspace visibility sample.".into());
             state
                 .isolation
                 .recover(tiler.desktop(), screens, state.observed_topology.as_ref())
@@ -756,7 +759,7 @@ impl Manager {
                 Some(Ok(topology)) => match state.isolation.admission(&topology, screens) {
                     Ok(()) if tiler.ready_for_isolation() => (
                         Some(topology),
-                        state.isolation_visibility.map(str::to_owned),
+                        state.isolation_visibility.clone(),
                     ),
                     Ok(()) => (
                         None,
@@ -776,7 +779,8 @@ impl Manager {
             }
         };
         if topology.is_none() {
-            state.isolation_visibility = Some("Waiting for a fresh Workspace visibility sample.");
+            state.isolation_visibility =
+                Some("Waiting for a fresh Workspace visibility sample.".into());
         }
         state.isolation_reason = reason;
         topology
@@ -790,19 +794,24 @@ impl Manager {
     ) {
         let view = state.desks.view(screens);
         state.isolation_visibility = if !tiler.desktop().fresh_isolation_snapshot() {
-            Some("The Workspace’s Accessibility sample is incomplete.")
+            Some("The Workspace’s Accessibility sample is incomplete.".into())
+        } else if let Some(reason) = state.isolation.skipped_reason(&view) {
+            Some(reason)
         } else if state.isolation.visible_inactive_windows(
             topology,
             &view,
             &tiler.isolation_candidates(&state.tiling_config),
         ) {
             Some(
-                "An inactive Workspace has a visible window. Switch to its Workspace to reconcile.",
+                "An inactive Workspace has a visible window. Switch to its Workspace to reconcile."
+                    .into(),
             )
         } else {
             None
         };
-        state.isolation_reason = state.isolation_visibility.map(str::to_owned);
+        state
+            .isolation_reason
+            .clone_from(&state.isolation_visibility);
     }
 
     fn refresh(&self) {
@@ -1115,6 +1124,10 @@ impl Manager {
             let result = state.isolation.switch(
                 tiler.desktop(),
                 crate::tiling::isolation::Switch {
+                    selection_only: matches!(
+                        command,
+                        "desk-switch" | "desk-back" | "desk-next" | "desk-previous"
+                    ),
                     topology: topology.clone(),
                     screens: &screens,
                     view: &view,
@@ -3657,10 +3670,20 @@ mod tests {
         fn isolation_identity(
             &self,
             id: crate::tiling::WindowId,
-        ) -> Result<crate::tiling::isolation::Identity, String> {
+        ) -> Result<crate::tiling::isolation::Identity, crate::tiling::isolation::IdentityError>
+        {
+            use crate::tiling::isolation::IdentityError;
             let state = self.0.lock().unwrap();
-            if state.permission_lost || state.unavailable.contains(&id) {
-                return Err("Ambiguous or protected window identity.".into());
+            if state.permission_lost {
+                return Err(IdentityError::Read(
+                    "Accessibility permission required.".into(),
+                ));
+            }
+            if state.unavailable.contains(&id) {
+                return Err(IdentityError::Window {
+                    number: None,
+                    reason: "Ambiguous or protected window identity.",
+                });
             }
             let window = state
                 .windows
@@ -3674,14 +3697,19 @@ mod tests {
         fn resolve_isolation(
             &mut self,
             key: &crate::tiling::isolation::Identity,
-        ) -> Result<Option<(crate::tiling::WindowId, crate::tiling::Rect)>, String> {
+        ) -> Result<
+            Option<(crate::tiling::WindowId, crate::tiling::Rect)>,
+            crate::tiling::isolation::IdentityError,
+        > {
             let state = self.0.lock().unwrap();
             let id = u64::from(key.number);
-            if state.permission_lost
-                || state.unavailable.contains(&id)
-                || state.hidden_or_protected.contains(&id)
-            {
-                return Err("Protected, stale or ambiguous identity.".into());
+            if state.permission_lost {
+                return Err(crate::tiling::isolation::IdentityError::Read(
+                    "Accessibility permission required.".into(),
+                ));
+            }
+            if state.unavailable.contains(&id) || state.hidden_or_protected.contains(&id) {
+                return Err(key.refusal("Protected, stale or ambiguous identity."));
             }
             Ok(state.windows.iter().find(|w| w.id == id).and_then(|w| {
                 let bundle = w.bundle_id.as_deref().unwrap_or("org.nimble.App");
@@ -4243,6 +4271,74 @@ mod tests {
     }
 
     #[test]
+    fn all_refused_switch_selects_the_destination_and_retries_without_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("desk-recovery.json");
+        let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
+            windows: vec![
+                observed_win(1, "com.apple.TextEdit", "TextEdit", 1100, 60, 200, 200),
+                observed_win(2, "com.apple.TextEdit", "TextEdit", 1400, 80, 250, 230),
+            ],
+            hidden_or_protected: Default::default(),
+            focused: Some(1),
+            raised: vec![],
+            closed: vec![],
+            topology: isolated_topology(),
+            stale: Default::default(),
+            unavailable: [1, 2].into(),
+            permission_lost: false,
+            fresh_snapshot: true,
+            written: vec![],
+        }));
+        let obs = Arc::new(Mutex::new(Observation {
+            displays: isolated_displays(),
+            ..observation()
+        }));
+        let manager = isolated_manager(Mode::Isolated, desktop.clone(), obs, journal.clone());
+        let mut config = rider_config(false);
+        let mut tick = || manager.tile(&mut config, || Ok(rider_config(false)));
+        let select = |desk| {
+            manager
+                .desk_command("desk-switch", Some(desk), false)
+                .unwrap()
+        };
+        tick();
+        select("6");
+        let before = [frame_in(&desktop, 1), frame_in(&desktop, 2)];
+        desktop.lock().unwrap().written.clear();
+        select("7");
+        tick();
+        assert_eq!(manager.state.lock().unwrap().desks.focus().0, "7");
+        let status = snapshot(&manager);
+        assert_eq!(status["workspaceMode"], "focus");
+        let reason = status["workspaceFallbackReason"].as_str().unwrap();
+        for id in [1, 2] {
+            assert!(reason.contains(&format!("TextEdit tracked window {id}")));
+        }
+        assert_eq!([frame_in(&desktop, 1), frame_in(&desktop, 2)], before);
+        assert!(desktop.lock().unwrap().written.is_empty());
+        assert!(!journal.exists());
+
+        desktop.lock().unwrap().windows.retain(|w| w.id == 1);
+        tick();
+        assert!(
+            !snapshot(&manager)["workspaceFallbackReason"]
+                .as_str()
+                .unwrap()
+                .contains("window 2")
+        );
+        desktop.lock().unwrap().unavailable.clear();
+        select("6");
+        assert!(snapshot(&manager)["workspaceFallbackReason"].is_null());
+        let original = frame_in(&desktop, 1);
+        select("7");
+        assert_eq!(snapshot(&manager)["workspaceMode"], "isolated");
+        assert!(frame_in(&desktop, 1).x >= 1799);
+        select("6");
+        assert_eq!(frame_in(&desktop, 1), original);
+    }
+
+    #[test]
     fn isolated_floats_handle_hotplug_permission_loss_protected_windows_crash_replay_and_bring_all_back()
      {
         let dir = tempfile::tempdir().unwrap();
@@ -4310,30 +4406,33 @@ mod tests {
         assert_eq!(snapshot(&manager)["deskMode"], "focus");
         desktop.lock().unwrap().stale.clear();
 
-        // Re-arm isolation gate, then ambiguous identity on float aborts before writing anything.
+        // Re-arm after the stale sample. A local refusal on a float is different:
+        // Ghostty parks, the float stays put, and the selection commits.
         manager.update(|state| {
             state.isolation.reset_gate();
             true
         });
         manager.refresh();
         desktop.lock().unwrap().unavailable.insert(2);
+        manager
+            .desk_command("desk-switch", Some("2"), false)
+            .unwrap();
+        manager.tile(&mut config, float_on);
+        assert_eq!(manager.state.lock().unwrap().desks.focus().0, "2");
+        assert!(frame_in(&desktop, 1).x >= 999);
+        assert_eq!(frame_in(&desktop, 2), rider_ext);
+        let status = snapshot(&manager);
+        assert_eq!(status["workspaceMode"], "focus");
         assert!(
-            manager
-                .desk_command("desk-switch", Some("2"), false)
-                .is_err()
+            status["workspaceFallbackReason"]
+                .as_str()
+                .unwrap()
+                .contains("Rider tracked window 2")
         );
-        assert!(desktop.lock().unwrap().written.is_empty());
-        assert_eq!(snapshot(&manager)["deskMode"], "focus");
         desktop.lock().unwrap().unavailable.clear();
 
-        // Re-arm isolation gate, then park Ghostty (1) and Rider (2) by switching to desk 2,
-        // and park Rider (3) on Built-in by switching Built-in to desk 7.
-        // Protected/minimised Rider (4) is never touched.
-        manager.update(|state| {
-            state.isolation.reset_gate();
-            true
-        });
-        manager.refresh();
+        // Retry the same selection without resetting the gate. Then park Rider (3)
+        // on Built-in by switching to desk 7. The minimised Rider (4) stays put.
         manager
             .desk_command("desk-switch", Some("2"), false)
             .unwrap();
