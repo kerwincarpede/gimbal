@@ -310,7 +310,10 @@ export default function WorkspacesPage({ start = null }: {
   const codeButton = <button type="button" className="ws-link" onClick={() => void openTiling()}>Open tiling.toml</button>;
   if (!snapshot) return <section className="ws-page ws-loading">
     <h1>Workspaces</h1>
-    {loading ? <p role="status">Loading Workspaces…</p> : <div className="ws-notice" role="alert">{error} <button className="btn" type="button" onClick={() => void reload()}>Reload</button> {codeButton}</div>}
+    {loading ? <p role="status">Loading Workspaces…</p> : <div className="notice bad" role="alert">
+      <Icon name="warn" />
+      <div>{error} <button className="btn" type="button" onClick={() => void reload()}>Reload</button> {codeButton}</div>
+    </div>}
   </section>;
 
   const tiling = snapshot.tiling;
@@ -349,7 +352,7 @@ export default function WorkspacesPage({ start = null }: {
     <aside className="ws-list-pane" hidden={compact && detail}>
       <header className="ws-list-head">
         <h1>Workspaces</h1>
-        <button type="button" className="btn primary" disabled={saving || !!snapshot.problem} onClick={() => openDialog({ kind: "create" })}>New</button>
+        <button type="button" className="btn ink" disabled={saving || !!snapshot.problem} onClick={() => openDialog({ kind: "create" })}>New</button>
         {fold}
       </header>
       <p className="ws-muted">{rows.length === 0 ? "No Workspaces yet" : `${rows.length} ${rows.length === 1 ? "Workspace" : "Workspaces"}`}</p>
@@ -389,18 +392,26 @@ export default function WorkspacesPage({ start = null }: {
     <div className="ws-page">
       <ManagementStrip status={snapshot.status} empty={!rows.length} busy={saving} manage={(action) => void manage(action)}
         refresh={() => void reload()} openCode={() => void openTiling()} openKeys={() => showSetup("keys")} />
-      {(snapshot.problem || error || (failure && !dialogue)) && <div role="alert" className="ws-notice">
-        {failure ?? snapshot.problem ?? error} <button type="button" className="btn" onClick={() => { setFailure(null); void reload(); }}>Reload</button> {codeButton}
+      {(snapshot.problem || error || (failure && !dialogue)) && <div role="alert" className="notice bad">
+        <Icon name="warn" />
+        <div>{failure ?? snapshot.problem ?? error} <button type="button" className="btn" onClick={() => { setFailure(null); void reload(); }}>Reload</button> {codeButton}</div>
       </div>}
-      {snapshot.notice && snapshot.notice !== dismissedNotice && <div role="alert" className="ws-notice">
-        {snapshot.notice} <button type="button" className="btn" onClick={() => setDismissedNotice(snapshot.notice)}>Dismiss</button>
+      {snapshot.notice && snapshot.notice !== dismissedNotice && <div role="alert" className="notice warn">
+        <Icon name="warn" />
+        <div>{snapshot.notice} <button type="button" className="btn" onClick={() => setDismissedNotice(snapshot.notice)}>Dismiss</button></div>
       </div>}
-      {snapshot.upgraded && snapshot.upgradeError ? <div role="alert" className="ws-notice">
-        Nimble is using your previous built-in Workspaces but couldn’t save them to tiling.toml yet. {snapshot.upgradeError}{" "}
-        <button type="button" className="btn" onClick={() => void reload()}>Try again</button> {codeButton}
-      </div> : snapshot.upgraded && !upgradeDismissed && <div className="ws-notice">
-        Your previous built-in Workspaces were saved to tiling.toml. {codeButton}{" "}
-        <button type="button" className="btn" onClick={() => { remember(UPGRADE_DISMISSED_KEY, "true"); setUpgradeDismissed(true); }}>Dismiss</button>
+      {snapshot.upgraded && snapshot.upgradeError ? <div role="alert" className="notice bad">
+        <Icon name="warn" />
+        <div>
+          Nimble is using your previous built-in Workspaces but couldn’t save them to tiling.toml yet. {snapshot.upgradeError}{" "}
+          <button type="button" className="btn" onClick={() => void reload()}>Try again</button> {codeButton}
+        </div>
+      </div> : snapshot.upgraded && !upgradeDismissed && <div className="notice info">
+        <Icon name="info" />
+        <div>
+          Your previous built-in Workspaces were saved to tiling.toml. {codeButton}{" "}
+          <button type="button" className="btn" onClick={() => { remember(UPGRADE_DISMISSED_KEY, "true"); setUpgradeDismissed(true); }}>Dismiss</button>
+        </div>
       </div>}
       <div className="ws-announcement" role="status">{announcement}</div>
       <PanelRow panel="workspaces" first={drawList} compact={compact} second={
@@ -409,14 +420,16 @@ export default function WorkspacesPage({ start = null }: {
           {compact && detail && <button ref={backButton} type="button" className="btn ws-back" onClick={back}><Icon name="back" /> Workspaces</button>}
           {selection && "setup" in selection ? setupPage(selection.setup) : rows[selected] ? (
             <WorkspaceInspector key={rows[selected].name} row={rows[selected]} index={selected} total={rows.length} status={snapshot.status}
-              benches={snapshot.benches} disabled={saving || !!snapshot.problem} edit={(edit) => void save(edit)}
+              benches={snapshot.benches}
+              editBlockedReason={saving ? "Wait for the current change to finish." : snapshot.problem ? "Fix tiling.toml before switching." : undefined}
+              edit={(edit) => void save(edit)}
               rename={() => openDialog({ kind: "rename", row: rows[selected] })}
               remove={() => openDialog({ kind: "remove", row: rows[selected] })}
               switchTo={() => void manage({ switch: rows[selected].name })} />
           ) : <>
             <h2>Set up your Workspaces</h2>
             <p>A Workspace groups windows on one display. Give each Workspace a name, colour and preferred display.</p>
-            <button type="button" className="btn primary" disabled={saving || !!snapshot.problem} onClick={() => openDialog({ kind: "create" })}>New Workspace</button>
+            <button type="button" className="btn ink" disabled={saving || !!snapshot.problem} onClick={() => openDialog({ kind: "create" })}>New Workspace</button>
             <div className="ws-card"><p>Changes save to tiling.toml in your Nimble folder.</p>{codeButton}</div>
           </>}
         </article>

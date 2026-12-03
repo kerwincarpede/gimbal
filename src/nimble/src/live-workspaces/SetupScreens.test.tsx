@@ -334,7 +334,9 @@ describe("Events", () => {
     await open(/^Events/);
     const focus = within(screen.getByRole("region", { name: "When another window takes focus" }));
     expect(focus.getByText(/Failed · exit 127/)).toBeVisible();
-    expect(focus.getByText("sh: sketchybr: command not found")).toBeVisible();
+    const output = focus.getByText("sh: sketchybr: command not found");
+    expect(output).toBeVisible();
+    expect(output.closest(".notice")).toHaveClass("bad");
 
     const workspace = within(screen.getByRole("region", { name: "When the focused Workspace changes" }));
     expect(workspace.getByText("Not run yet")).toBeVisible();
@@ -486,7 +488,7 @@ describe("Management strip", () => {
     const { calls } = backend({ status: { workspaceMode: "recoveryPending", recoveryError: null } });
     const { unmount } = page();
     expect(await screen.findByText("Waiting for windows to come back")).toBeVisible();
-    fireEvent.click(within(screen.getByRole("region", { name: "Window management" })).getAllByRole("button", { name: "Bring all windows back" })[0]);
+    fireEvent.click(within(screen.getByRole("region", { name: "Window management" })).getByRole("button", { name: "Bring all windows back" }));
     await waitFor(() => expect(calls.some((call) => JSON.stringify(call.payload).includes('"action":"recover"'))).toBe(true));
     unmount();
 
@@ -495,6 +497,7 @@ describe("Management strip", () => {
     expect(await screen.findByText("Needs Accessibility access")).toBeVisible();
     expect(screen.getByRole("button", { name: "Open permissions" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Turn on" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Turn on" })).toHaveAccessibleDescription(/macOS must allow Nimble to move windows/);
     permission.unmount();
 
     backend({ status: { ownership: "disabled", enabled: false, permission: false } });
@@ -533,7 +536,8 @@ describe("Management strip", () => {
     const { calls } = backend();
     page();
     await screen.findByText("Managing windows");
-    fireEvent.click(screen.getByRole("button", { name: "Restore positions…" }));
+    fireEvent.click(screen.getByRole("button", { name: "More window management actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Restore positions…" }));
     expect(screen.getByRole("dialog", { name: "Restore positions?" })).toBeVisible();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Restore and turn off" })));
     expect(calls.some((call) => JSON.stringify(call.payload).includes('"action":"restore"'))).toBe(true);

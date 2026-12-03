@@ -294,7 +294,7 @@ function PermissionRow({ name, title, text, state, onOpen }: { name: PermissionN
       ) : (
         <span className="row">
           <span className="pill warn"><Icon name="warn" />Needed</span>
-          <button type="button" className="btn sm signal" onClick={() => onOpen(name)}>Open System Settings</button>
+          <button type="button" className="btn sm ink" onClick={() => onOpen(name)}>Open System Settings</button>
         </span>
       )}
     </div>
@@ -545,7 +545,7 @@ function UpdatesSection({ updates }: { updates: Updates }) {
             {available ? (
               <>
                 <span className="pill warn"><Icon name="update" />Nimble {available.info.version} is available</span>
-                <button type="button" className="btn sm signal" onClick={updates.openDialog}>Install…</button>
+                <button type="button" className="btn sm ink" onClick={updates.openDialog}>Install…</button>
               </>
             ) : (
               <>

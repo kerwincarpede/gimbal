@@ -1,4 +1,6 @@
+import { useId } from "react";
 import { keyLabel } from "../app/keys";
+import Menu from "../app/Menu";
 import { hereName, useHost } from "../app/platform";
 import type { ManagementStatus, NamedWorkspace, WorkspaceEdit, WorkspaceState } from "./api";
 import WorkspaceActions from "./WorkspaceActions";
@@ -79,13 +81,13 @@ export function WorkspaceLinks({ row, state }: { row: NamedWorkspace; state?: Wo
   );
 }
 
-export default function WorkspaceInspector({ row, index, total, status, benches, disabled, edit, rename, remove, switchTo }: {
+export default function WorkspaceInspector({ row, index, total, status, benches, editBlockedReason, edit, rename, remove, switchTo }: {
   row: NamedWorkspace;
   index: number;
   total: number;
   status: ManagementStatus;
   benches: string[];
-  disabled: boolean;
+  editBlockedReason?: string;
   edit: (edit: WorkspaceEdit) => void;
   rename: () => void;
   remove: () => void;
@@ -93,6 +95,12 @@ export default function WorkspaceInspector({ row, index, total, status, benches,
 }) {
   const { platform } = useHost();
   const { state, fallback, label, wanted } = displayState(row, status);
+  const switchReasonId = useId();
+  const disabled = !!editBlockedReason;
+  let switchReason = editBlockedReason;
+  if (state?.focused) switchReason = "This Workspace is already focused.";
+  else if (status.paused) switchReason = "Resume window management to switch.";
+  else if (status.workspaceMode === "recoveryPending") switchReason = "Bring your windows back before switching.";
   return (
     <>
       <header className="ws-inspector-head">
@@ -102,14 +110,16 @@ export default function WorkspaceInspector({ row, index, total, status, benches,
           <div className="ws-muted">Workspace {index + 1} of {total}{state?.focused ? " · Focused" : state?.active ? " · Active" : ""}</div>
         </div>
         <div className="ws-actions">
-          {status.ownership === "manager" && <button type="button" className="btn" disabled={disabled || state?.focused || status.paused || status.workspaceMode === "recoveryPending"} onClick={switchTo}>Switch to</button>}
-          <details className="ws-menu">
-            <summary aria-label={`More actions for ${row.name}`}>More</summary>
-            <button type="button" className="btn" disabled={disabled} onClick={rename}>Rename</button>
-            <button type="button" className="btn" disabled={disabled || index === 0} onClick={() => edit({ kind: "reorder", name: row.name, position: index - 1 })}>Move up</button>
-            <button type="button" className="btn" disabled={disabled || index === total - 1} onClick={() => edit({ kind: "reorder", name: row.name, position: index + 1 })}>Move down</button>
-            <button type="button" className="btn" disabled={disabled} onClick={remove}>Remove…</button>
-          </details>
+          {status.ownership === "manager" && <div className="ws-action">
+            <button type="button" className="btn" disabled={!!switchReason} aria-describedby={switchReason ? switchReasonId : undefined} onClick={switchTo}>Switch to</button>
+            {switchReason && <small className="ws-muted" id={switchReasonId}>{switchReason}</small>}
+          </div>}
+          <Menu label={`More actions for ${row.name}`} align="end" items={[
+            { label: "Rename", disabled, onSelect: rename },
+            { label: "Move up", disabled: disabled || index === 0, onSelect: () => edit({ kind: "reorder", name: row.name, position: index - 1 }) },
+            { label: "Move down", disabled: disabled || index === total - 1, onSelect: () => edit({ kind: "reorder", name: row.name, position: index + 1 }) },
+            { label: "Remove…", disabled, danger: true, separatorBefore: true, onSelect: remove },
+          ]}>More</Menu>
         </div>
       </header>
       <section className="ws-card">

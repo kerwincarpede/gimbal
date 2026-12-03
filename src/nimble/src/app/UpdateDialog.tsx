@@ -89,7 +89,7 @@ export default function UpdateDialog({ updates }: { updates: Updates }) {
     footer = (
       <>
         <button type="button" className="btn" onClick={closeDialog}>Close</button>
-        <button type="button" className="btn signal" data-autofocus onClick={() => void updates.install()}>Try again</button>
+        <button type="button" className="btn ink" data-autofocus onClick={() => void updates.install()}>Try again</button>
       </>
     );
   } else if (state === "checking") {
@@ -105,7 +105,7 @@ export default function UpdateDialog({ updates }: { updates: Updates }) {
     footer = (
       <>
         <button type="button" className="btn" onClick={closeDialog}>Close</button>
-        <button type="button" className="btn signal" data-autofocus onClick={() => void updates.check()}>Try again</button>
+        <button type="button" className="btn ink" data-autofocus onClick={() => void updates.check()}>Try again</button>
       </>
     );
   } else if (available) {
@@ -124,12 +124,12 @@ export default function UpdateDialog({ updates }: { updates: Updates }) {
       <>
         <span className="upd-note">Nimble restarts to finish. Your leaders and benches stay as they are.</span>
         <button type="button" className="btn" onClick={closeDialog}>Later</button>
-        <button type="button" className="btn signal" data-autofocus onClick={() => void updates.install()}>Install and restart</button>
+        <button type="button" className="btn ink" data-autofocus onClick={() => void updates.install()}>Install and restart</button>
       </>
     );
   } else {
     body = <Head icon={mark("home")} title="Nimble is up to date" lead={`${current} is the newest version.`} />;
-    footer = <button type="button" className="btn signal" data-autofocus onClick={closeDialog}>OK</button>;
+    footer = <button type="button" className="btn ink" data-autofocus onClick={closeDialog}>OK</button>;
   }
   return (
     <Dialog title="Updates" className="upd" top onClose={closeDialog} footer={footer}>

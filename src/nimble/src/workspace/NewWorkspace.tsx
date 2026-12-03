@@ -124,7 +124,7 @@ export default function NewWorkspace({ profiles, displays, deskNames, start = "s
         <>
           <span className="why" />
           <button type="button" className="btn" onClick={back}><Icon name="back" />Back</button>
-          <button type="button" className="btn signal" disabled={!apps} onClick={() => {
+          <button type="button" className="btn ink" disabled={!apps} onClick={() => {
             if (!open) return;
             const captured = captureItems(open, chosen, platform, assignments);
             setProfile({ ...profile, items: captured.items, layouts: captured.layouts });
@@ -185,7 +185,7 @@ export default function NewWorkspace({ profiles, displays, deskNames, start = "s
           </span>
           {(step > 0 || start !== "blank") && <button type="button" className="btn" onClick={back}><Icon name="back" />Back</button>}
           {step < 2 && <button type="button" className="btn" onClick={() => setStep(step + 1)}>Next<Icon name="chev" /></button>}
-          <button type="button" className="btn signal" disabled={problems.length > 0} title={problems[0]?.text} onClick={create}>Create bench</button>
+          <button type="button" className="btn ink" disabled={problems.length > 0} title={problems[0]?.text} onClick={create}>Create bench</button>
         </>
       }
     >

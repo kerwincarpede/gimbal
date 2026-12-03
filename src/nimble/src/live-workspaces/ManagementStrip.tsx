@@ -1,6 +1,7 @@
 import { refusedChords } from "./keyBindings";
-import { useState } from "react";
+import { useId, useState } from "react";
 import Dialog from "../app/Dialog";
+import Menu from "../app/Menu";
 import { useOpenSettings } from "../app/openSettings";
 import type { Management, ManagementStatus } from "./api";
 import { MODE_NAMES, SHAPES, stripState } from "./managementState";
@@ -21,6 +22,7 @@ export default function ManagementStrip({ status, empty, busy, manage, refresh, 
 }) {
   const openSettings = useOpenSettings();
   const [restoring, setRestoring] = useState(false);
+  const reasonId = useId();
   if (status.ownership === "unsupported") {
     return (
       <section className="ws-strip" aria-label="Window management">
@@ -39,7 +41,7 @@ export default function ManagementStrip({ status, empty, busy, manage, refresh, 
   const primary = (() => {
     switch (state.primary) {
       case "enable":
-        return <button className="btn ink" type="button" disabled={busy || !!status.conflict} onClick={() => manage("enable")}>Turn on</button>;
+        return <button className="btn ink" type="button" disabled={busy} aria-describedby={busy ? reasonId : undefined} onClick={() => manage("enable")}>Turn on</button>;
       case "resume":
         return <button className="btn ink" type="button" disabled={busy} onClick={() => manage("resume")}>Resume</button>;
       case "recover":
@@ -47,7 +49,7 @@ export default function ManagementStrip({ status, empty, busy, manage, refresh, 
       case "permissions":
         return <>
           <button className="btn ink" type="button" onClick={() => openSettings("permissions")}>Open permissions</button>
-          {!status.enabled && <button className="btn" type="button" disabled>Turn on</button>}
+          {!status.enabled && <button className="btn" type="button" disabled aria-describedby={reasonId}>Turn on</button>}
         </>;
       case "check":
         return <button className="btn" type="button" onClick={refresh}>Check again</button>;
@@ -65,7 +67,9 @@ export default function ManagementStrip({ status, empty, busy, manage, refresh, 
         {managing && effect && !status.paused && (fallback
           ? <span className="ws-mode warn"><s>{MODE_NAMES[requested]}</s> <span aria-hidden="true">→</span><span className="ws-hidden"> using </span> {MODE_NAMES[effect]}</span>
           : <span className="ws-mode">{MODE_NAMES[effect]}</span>)}
-        <div className="ws-muted">{fallback && status.workspaceFallbackReason ? status.workspaceFallbackReason : state.reason}</div>
+        <div className="ws-muted" id={reasonId}>{state.primary === "enable" && busy
+          ? "Wait for the current change to finish."
+          : fallback && status.workspaceFallbackReason ? status.workspaceFallbackReason : state.reason}</div>
         {status.shortcutError && managing && <div className="ws-warn">
           <span aria-hidden="true">⚠ </span>{refusedChords(status.shortcutError).length
             ? "Another app holds some keys. Nimble’s other keys still work."
@@ -78,12 +82,13 @@ export default function ManagementStrip({ status, empty, busy, manage, refresh, 
       <div className="ws-actions">
         {primary}
         {managing && state.primary !== "resume" && <button className="btn" type="button" disabled={busy} onClick={() => manage(status.paused ? "resume" : "pause")}>{status.paused ? "Resume" : "Pause"}</button>}
-        <details className="ws-menu">
-          <summary aria-label="More window management actions">More</summary>
-          {status.enabled && <button className="btn" type="button" disabled={busy} onClick={() => manage("disable")}>Turn off</button>}
-          {status.enabled && <button className="btn" type="button" disabled={busy} onClick={() => setRestoring(true)}>Restore positions…</button>}
-          <button className="btn" type="button" disabled={busy} onClick={() => manage("recover")}>Bring all windows back</button>
-        </details>
+        <Menu label="More window management actions" align="end" items={[
+          ...(status.enabled ? [
+            { label: "Turn off", disabled: busy, onSelect: () => manage("disable") },
+            { label: "Restore positions…", disabled: busy, onSelect: () => setRestoring(true) },
+          ] : []),
+          { label: "Bring all windows back", disabled: busy, onSelect: () => manage("recover") },
+        ]}>More</Menu>
       </div>
       {restoring && <Dialog title="Restore positions?" onClose={() => setRestoring(false)} footer={<>
         <button type="button" className="btn ghost" onClick={() => setRestoring(false)}>Cancel</button>

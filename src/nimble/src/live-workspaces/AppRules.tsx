@@ -109,8 +109,8 @@ function RuleEditor({ row, platform, busy, onSave, onClose }: {
         ))}
       </fieldset>
       <div className="ar-editor-foot">
-        <button type="button" className="btn" disabled={busy} onClick={onClose}>Cancel</button>
-        <button type="button" className="btn primary" disabled={busy || choice === row.kind}
+        <button type="button" className="btn ghost" disabled={busy} onClick={onClose}>Cancel</button>
+        <button type="button" className="btn ink" disabled={busy || choice === row.kind}
           onClick={() => onSave({ label: row.label, apps: bare(row), rule: PLACEMENT[choice] })}>
           {choice === "layout" ? "Remove rule" : "Save"}
         </button>
@@ -255,17 +255,24 @@ export default function AppRulesPanel({ state, platform, overlay, status, editab
           <p className="ws-muted">{rules ? `${plural(rows.length, "rule")} on ${hereName(platform)}. ` : ""}Apps without a rule use the Workspace layout.</p>
         </div>
         <span className="ws-actions">
-          <button ref={addButton} type="button" className="btn primary" disabled={locked} onClick={() => setAdding(true)}><Icon name="plus" />Add rule</button>
+          <button ref={addButton} type="button" className="btn ink" disabled={locked} onClick={() => setAdding(true)}><Icon name="plus" />Add rule</button>
         </span>
       </header>
       <div className="ws-announcement" role="status">{announcement}</div>
-      {error && <div className="ws-notice" role="alert">{error} <button type="button" className="btn" onClick={() => void reload()}>Reload</button></div>}
-      {rules?.problem && <div className="ws-notice" role="alert">{rules.problem} <button type="button" className="ws-link" onClick={onCode}>Open tiling.toml</button></div>}
+      {error && <div className="notice bad" role="alert">
+        <Icon name="warn" /><div>{error} <button type="button" className="btn" onClick={() => void reload()}>Reload</button></div>
+      </div>}
+      {rules?.problem && <div className="notice bad" role="alert">
+        <Icon name="warn" /><div>{rules.problem} <button type="button" className="ws-link" onClick={onCode}>Open tiling.toml</button></div>
+      </div>}
       {rules && rules.problems.length > 0 && (
-        <div className="ws-notice" role="status">
-          <strong>{rules.problems.length === 1 ? "A rule in tiling.toml matches nothing" : `${rules.problems.length} rules in tiling.toml match nothing`}</strong>
-          <ul className="ws-links">{rules.problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>
-          <button type="button" className="ws-link" onClick={onCode}>Open tiling.toml</button>
+        <div className="notice warn" role="status">
+          <Icon name="warn" />
+          <div>
+            <strong>{rules.problems.length === 1 ? "A rule in tiling.toml matches nothing" : `${rules.problems.length} rules in tiling.toml match nothing`}</strong>
+            <ul className="ws-links">{rules.problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>
+            <button type="button" className="ws-link" onClick={onCode}>Open tiling.toml</button>
+          </div>
         </div>
       )}
       <OverlayCard overlay={overlay} platform={platform} apps={apps} disabled={!editable} onChange={onOverlay} />

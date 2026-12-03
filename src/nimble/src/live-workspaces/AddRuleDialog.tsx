@@ -103,7 +103,7 @@ export default function AddRuleDialog({ platform, rows, lookupBundleNames, savin
   if (!picked) {
     return (
       <Dialog title="Add rule" eyebrow="App rules" onClose={onClose} className="ar-dialog"
-        footer={<button type="button" className="btn" onClick={onClose}>Cancel</button>}>
+        footer={<button type="button" className="btn ghost" onClick={onClose}>Cancel</button>}>
         <div className="dlg-body ar-add">
           {last && (
             <section className="ar-last" aria-label="The app you used last">
@@ -112,7 +112,7 @@ export default function AddRuleDialog({ platform, rows, lookupBundleNames, savin
                 <strong>{last.name}</strong>
                 <small>The app you used last · <span className="mono">{appIdText(last.app)}</span>{lastRow && ` · ${shortName(lastRow)}`}</small>
               </span>
-              <button type="button" className="btn primary" onClick={() => pickApp(last)}>Choose {last.name}</button>
+              <button type="button" className="btn ink" onClick={() => pickApp(last)}>Choose {last.name}</button>
             </section>
           )}
           <h3>{last ? "Or search installed apps" : "Search installed apps"}</h3>
@@ -134,8 +134,8 @@ export default function AddRuleDialog({ platform, rows, lookupBundleNames, savin
       footer={<>
         <span className="ws-muted ar-applies">Applies within a second.{managing ? "" : " No window moves until management is on."}</span>
         <button type="button" className="btn" disabled={saving} onClick={() => setPicked(null)}>Back</button>
-        <button type="button" className="btn" disabled={saving} onClick={onClose}>Cancel</button>
-        <button type="button" className="btn primary" disabled={saving || !choice || !!bundleId} onClick={add}>{saving ? "Saving…" : "Add rule"}</button>
+        <button type="button" className="btn ghost" disabled={saving} onClick={onClose}>Cancel</button>
+        <button type="button" className="btn ink" disabled={saving || !choice || !!bundleId} onClick={add}>{saving ? "Saving…" : "Add rule"}</button>
       </>}>
       <div className="dlg-body ar-add">
         <p className="ws-muted mono">{picked.ids.map(ruleIdText).join(" · ")}</p>

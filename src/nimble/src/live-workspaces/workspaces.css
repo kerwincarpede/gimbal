@@ -19,7 +19,9 @@
 .ws-list-head h1 { margin-right: auto; }
 .ws-inspector-head h2 { overflow-wrap: anywhere; }
 .ws-inspector-head .ws-actions { margin-inline-start: auto; }
-.ws-actions { display: flex; align-items: center; gap: 6px; }
+.ws-actions { display: flex; align-items: flex-start; gap: 6px; }
+.ws-action { display: grid; justify-items: start; gap: 4px; }
+.ws-action small { max-width: 17ch; }
 .ws-list { display: grid; gap: 4px; border-radius: 8px; }
 .ws-row { width: 100%; box-sizing: border-box; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ink); text-align: start; cursor: pointer; }
 .ws-row[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent-edge); }
@@ -52,12 +54,10 @@
 .ws-links { margin: 0; padding-inline-start: 1.2em; }
 .ws-links:empty { display: none; }
 .ws-links li + li { margin-top: 5px; }
-.ws-notice { padding: 8px 16px; background: var(--warn-soft); color: var(--ink); overflow-wrap: anywhere; }
-.ws-notice .btn { margin-inline-start: 6px; }
-.ws-menu { position: relative; }
-.ws-menu summary { padding: 5px 8px; cursor: pointer; border-radius: 6px; border: 1px solid var(--line); color: var(--ink); }
-.ws-menu[open] { z-index: 2; }
-.ws-menu[open] > button { display: block; position: relative; width: 100%; margin-top: 3px; white-space: nowrap; background: var(--chrome); }
+.ws-page > .notice { flex: none; }
+.ws-page:not(.ws-loading) > .notice { margin: 6px 14px 0; }
+:is(.ws-page, .ws-form) .notice { overflow-wrap: anywhere; }
+:is(.ws-page, .ws-form) .notice > div { min-width: 0; }
 .ws-announcement { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 .ws-display-map { display: flex; gap: 10px; flex-wrap: wrap; }
 .ws-display-map .ws-card { flex: 1 1 170px; }
@@ -81,8 +81,6 @@
 .ws-act-result { display: inline-flex; align-items: center; gap: 4px; }
 .ws-act-result.bad { color: var(--bad); }
 .ws-act-result.ok { color: var(--ok); }
-.ws-act-menu { position: relative; width: fit-content; }
-.ws-act-pop { left: 0; right: auto; top: calc(100% + 4px); min-width: 196px; }
 .ws-act-adder { width: 100%; display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); }
 .ws-act-error { color: var(--bad); font-size: .9em; }
 .ws-act-note { font-size: .88em; }
