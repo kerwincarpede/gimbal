@@ -26,7 +26,7 @@ use core_graphics::geometry::{CGPoint, CGSize};
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 
-use super::animation::{AnimationConfig, Animator};
+use super::animation::{Action, AnimationConfig, Animator};
 use super::isolation::{Identity, IdentityError, Topology};
 use super::{Desktop, FocusedWindowApp, Move, Observed, Rect, WindowId};
 
@@ -246,16 +246,18 @@ pub(super) struct AxDesktop {
 const SLOW_WRITE: Duration = Duration::from_millis(40);
 /// One animation frame: up to 60 a second.
 const FRAME: Duration = Duration::from_millis(16);
-/// How far a window may sit from where it was last written before the user
-/// is taken to have hold of it, in points.
-const GRABBED: i32 = 12;
 
-/// Windows in flight, and the thread that writes their frames.
+type Shared = std::sync::Arc<std::sync::Mutex<Glide>>;
+
+/// Windows in flight, and the thread that writes their frames. The mutex is
+/// the guard every write to a gliding window takes, the glide thread's and
+/// `place`'s alike, so no frame lands after an exact placement.
 #[derive(Default)]
 struct Glide {
-    animator: Animator,
+    /// Every decision about the glide; this type only writes.
+    machine: Animator,
     config: AnimationConfig,
-    /// Each flying window's app and element, with the frame last written.
+    /// Each flying window's app and element.
     windows: HashMap<WindowId, Flying>,
     running: bool,
 }
@@ -263,7 +265,6 @@ struct Glide {
 struct Flying {
     pid: i32,
     element: CFType,
-    written: Rect,
 }
 
 // SAFETY: Accessibility elements are CF objects that may be used from any
@@ -280,40 +281,36 @@ impl Glide {
         to: Rect,
         now: Instant,
     ) {
-        self.animator.retarget(id, live, to, &self.config, now);
-        if self.animator.target(id).is_some() {
-            self.windows
-                .entry(id)
-                .and_modify(|flying| flying.element = element.clone())
-                .or_insert(Flying {
-                    pid,
-                    element,
-                    written: live,
-                });
+        if self
+            .machine
+            .retarget(id, live, to, &self.config, now)
+            .is_some()
+        {
+            self.windows.insert(id, Flying { pid, element });
         } else {
             self.windows.remove(&id);
         }
     }
 
+    /// An exact placement is about to end the window's glide.
     fn stop(&mut self, id: WindowId) {
-        self.animator.cancel(id);
+        self.machine.stop(id);
         self.windows.remove(&id);
     }
 
     /// Starts the thread that writes frames, unless it is running.
-    fn run(glide: &std::sync::Arc<std::sync::Mutex<Glide>>) {
+    fn run(glide: &Shared) {
         {
             let Ok(mut now) = glide.lock() else { return };
-            if now.running || now.animator.is_empty() {
+            if now.running || now.machine.is_empty() {
                 return;
             }
             now.running = true;
         }
-        let glide = std::sync::Arc::clone(glide);
         let spawned = std::thread::Builder::new()
             .name("nimble-retile-glide".into())
             .spawn({
-                let glide = std::sync::Arc::clone(&glide);
+                let glide = std::sync::Arc::clone(glide);
                 move || Glide::fly(&glide)
             });
         if spawned.is_err()
@@ -324,69 +321,56 @@ impl Glide {
     }
 
     /// Writes frames until every window has arrived, at most 60 a second.
-    fn fly(glide: &std::sync::Arc<std::sync::Mutex<Glide>>) {
+    fn fly(glide: &Shared) {
         loop {
             let started = Instant::now();
-            let work = {
+            // Read before taking the guard: it is the mouse, not a window.
+            let grabbed = super::watch::button_down();
+            let steps = {
                 let Ok(mut now) = glide.lock() else { return };
                 let config = now.config.clone();
-                let targets: HashMap<WindowId, Rect> = now
-                    .windows
-                    .keys()
-                    .filter_map(|id| Some((*id, now.animator.target(*id)?)))
-                    .collect();
-                let frames = now.animator.tick(&config, started);
-                if frames.is_empty() {
+                let (steps, stopped) = now.machine.tick(&config, started, grabbed);
+                for id in stopped {
+                    now.windows.remove(&id);
+                }
+                if steps.is_empty() && now.machine.is_empty() {
                     now.running = false;
                     return;
                 }
-                frames
-                    .into_iter()
-                    .filter_map(|frame| {
-                        let flying = now.windows.get(&frame.id)?;
-                        let target = targets.get(&frame.id).copied().unwrap_or(frame.frame);
-                        Some((
-                            frame,
-                            target,
-                            flying.pid,
-                            flying.element.clone(),
-                            flying.written,
-                        ))
-                    })
-                    .collect::<Vec<_>>()
+                steps
             };
-            for (frame, target, pid, element, written) in work {
-                let mut release = frame.done;
-                if !frame.done {
-                    // A window that has moved since the last write is in the
-                    // user's hand: leave it where they put it.
-                    if let Ok(Some(live)) = geometry::<CGPoint>(&element, "AXPosition", POSITION)
-                        && ((live.x - f64::from(written.x)).abs() > f64::from(GRABBED)
-                            || (live.y - f64::from(written.y)).abs() > f64::from(GRABBED))
-                    {
-                        if let Ok(mut now) = glide.lock() {
-                            now.stop(frame.id);
-                        }
-                        continue;
-                    }
-                    let wrote = Instant::now();
-                    write_frame(&element, frame.frame);
-                    // An app too slow to follow jumps to its tile.
-                    if wrote.elapsed() > SLOW_WRITE {
-                        release = true;
-                    }
+            for step in steps {
+                // Each write holds the guard and first checks its tween is
+                // still the window's current one.
+                let Ok(mut now) = glide.lock() else { return };
+                if !now.machine.current(step.id, step.generation) {
+                    continue;
                 }
-                if release {
-                    // The last write is the full placement, so the glide ends
-                    // on exactly the frame an instant retile would have set.
-                    let _ = place_window(pid, &element, target);
-                    if let Ok(mut now) = glide.lock() {
-                        now.stop(frame.id);
+                let Some((pid, element)) = now
+                    .windows
+                    .get(&step.id)
+                    .map(|flying| (flying.pid, flying.element.clone()))
+                else {
+                    continue;
+                };
+                match step.action {
+                    Action::Write(frame) => {
+                        let wrote = Instant::now();
+                        write_frame(&element, frame);
+                        // An app too slow to follow jumps to its tile.
+                        if wrote.elapsed() > SLOW_WRITE {
+                            now.machine.jump(step.id, step.generation);
+                        }
                     }
-                } else if let Ok(mut now) = glide.lock()
-                    && let Some(flying) = now.windows.get_mut(&frame.id)
-                {
-                    flying.written = frame.frame;
+                    Action::Finish(target) => {
+                        // The full placement an instant retile would make. A
+                        // refusal is the tiler's to retry and learn from once
+                        // the window stops gliding.
+                        let _ = place_window(pid, &element, target);
+                        if now.machine.complete(step.id, step.generation) {
+                            now.windows.remove(&step.id);
+                        }
+                    }
                 }
             }
             std::thread::sleep(FRAME.saturating_sub(started.elapsed()));
@@ -1031,16 +1015,17 @@ impl Desktop for AxDesktop {
         }
         self.last = last;
         self.complete_snapshot = complete;
-        // A window gliding to its tile reads as already there, so the tiler
-        // does not mistake the animation for a hand move.
-        if let Ok(glide) = self.glide.lock() {
-            for window in &mut out {
-                if let Some(target) = glide.animator.target(window.id) {
-                    window.frame = target;
-                }
-            }
-        }
         Ok(out)
+    }
+
+    fn gliding(&self) -> std::collections::BTreeSet<WindowId> {
+        // Reported as they are, not as where they are headed: the tiler waits
+        // for these windows instead of reading the glide as a hand move or
+        // settling a window on a frame it has not reached.
+        self.glide
+            .lock()
+            .map(|glide| glide.windows.keys().copied().collect())
+            .unwrap_or_default()
     }
 
     fn stale(&self) -> std::collections::BTreeSet<WindowId> {
@@ -1185,9 +1170,6 @@ impl Desktop for AxDesktop {
         self.known.iter().find(|k| k.id == id)?.number
     }
     fn live_frame(&self, id: WindowId) -> Result<Rect, String> {
-        if let Some(target) = self.glide.lock().ok().and_then(|g| g.animator.target(id)) {
-            return Ok(target);
-        }
         let known = self
             .known
             .iter()
@@ -1234,11 +1216,15 @@ impl Desktop for AxDesktop {
     fn place(&mut self, moves: &[Move]) -> Result<(), String> {
         let mut error = None;
         for m in moves {
-            // An exact placement ends any glide of the window.
-            self.glide.lock().map(|mut glide| glide.stop(m.id)).ok();
             let Some(known) = self.known.iter().find(|known| known.id == m.id) else {
                 continue;
             };
+            // An exact placement ends any glide of the window, and no glide
+            // frame may land after it: hold the glide's guard while writing.
+            let mut guard = self.glide.lock().ok();
+            if let Some(glide) = guard.as_mut() {
+                glide.stop(m.id);
+            }
             if let Some(declined) = place_window(known.pid, &known.element, m.frame)? {
                 error = Some(declined);
             }

@@ -137,6 +137,12 @@ struct Tracked {
     /// Whether the size this window refused its current tile at has been
     /// recorded, so later hand changes never count as a minimum.
     learned: bool,
+    /// Whether the previous step found the window gliding.
+    glided: bool,
+    /// Whether a glide ended under the user's hand, so the window rests
+    /// part way to its tile. It goes back to its tile when released, unless
+    /// a drop was recorded; it is never read as a hand resize.
+    grabbed: bool,
 }
 
 /// How many times a tile is asked for again when a window comes to rest
@@ -204,6 +210,10 @@ pub struct Engine {
     /// Whether the left mouse button was down when the desktop was read. A
     /// window away from its tile is left alone until it is up.
     button: bool,
+    /// Windows gliding to their tiles, from the desktop. Their frames are
+    /// somewhere along the way: they are never settled, never read as a hand
+    /// move or resize, and never taught as a minimum.
+    gliding: BTreeSet<WindowId>,
     /// Whether the button was down at the previous step. The watcher
     /// records a drop a few milliseconds after release, so a step that sees
     /// the button just come up before then waits one more step.
@@ -472,6 +482,8 @@ impl Engine {
                 retries: 0,
                 float_moved: false,
                 learned: false,
+                glided: false,
+                grabbed: false,
             });
             let still = std::mem::replace(&mut tracked.last, window.frame) == window.frame;
             let current = tracked.tree.clone();
@@ -578,8 +590,20 @@ impl Engine {
                 dirty.insert(key);
                 continue;
             };
+            if self.gliding.contains(&id) {
+                // On its way to its tile: wait for it to arrive. Whatever
+                // frame it is read at proves nothing yet.
+                tracked.glided = true;
+                tracked.settled = false;
+                continue;
+            }
+            if std::mem::take(&mut tracked.glided) && self.button {
+                // The glide ended under the user's hand, part way there.
+                tracked.grabbed = true;
+            }
             if window.frame.near(target, TOLERANCE) {
                 tracked.settled = true;
+                tracked.grabbed = false;
             } else if self.button {
                 // Held by hand, even at rest: neither tiled back nor learned
                 // from. It is handled once the button is up.
@@ -596,6 +620,28 @@ impl Engine {
                 // Moved by hand and just let go, but the drop is not recorded
                 // yet: the watcher records it moments after release, and its
                 // wake places the window from it.
+            } else if tracked.grabbed
+                && released
+                && !self
+                    .dropped
+                    .as_ref()
+                    .is_some_and(|(dragged, _, _)| *dragged == id)
+            {
+                // Let go part way along its glide: the watcher records a drop
+                // moments after release, so wait one more step for it.
+            } else if tracked.grabbed {
+                tracked.grabbed = false;
+                tracked.settled = false;
+                tracked.target = None;
+                if self.fullscreen.get(&key) != Some(&id)
+                    && let Some(hit) = self.take_drop(id)
+                {
+                    let moved = self.drop_on(screens, config, id, &key, hit);
+                    dirty.extend(moved);
+                    continue;
+                }
+                // Not dropped anywhere: back to its tile, never a resize.
+                dirty.insert(key);
             } else if tracked.settled {
                 // Moved by hand after it was placed and now at rest: a window
                 // dropped on another display joins the desk shown there, then
@@ -1198,6 +1244,10 @@ pub trait Desktop: Send {
         self.apply(moves);
         Ok(())
     }
+    /// Windows gliding to their tiles now.
+    fn gliding(&self) -> BTreeSet<WindowId> {
+        BTreeSet::new()
+    }
     /// Applies moves without raising or focusing any window.
     fn apply(&mut self, moves: &[Move]);
     /// Applies the moves of a retile, gliding the windows there when
@@ -1459,6 +1509,7 @@ impl Tiler {
         };
         let windows = self.desktop.windows()?;
         let windows = self.logical_windows(windows)?;
+        self.engine.gliding = self.desktop.gliding();
         let moves = self.engine.step(screens, &windows, &config);
         self.desktop.apply(&moves);
         self.tiled_now = moves.iter().map(|m| m.id).collect();
@@ -1766,6 +1817,7 @@ impl Tiler {
             return Err("The overlay always follows focus.".into());
         }
         self.engine.focus = Some(id);
+        self.engine.gliding = self.desktop.gliding();
         let moves = self.engine.step(screens, &observed, config);
         self.desktop.apply_animated(&moves, &config.animation);
         let tree = self.engine.windows[&id].tree.clone();
@@ -1874,6 +1926,7 @@ impl Tiler {
                 self.engine.areas.remove(&key);
             }
         }
+        self.engine.gliding = self.desktop.gliding();
         let moves = self.engine.step(screens, &observed, config);
         self.desktop.apply_animated(&moves, &config.animation);
         for m in &moves {
@@ -1978,6 +2031,7 @@ impl Tiler {
                 let windows = self.logical_windows(windows)?;
                 self.engine.focus = self.desktop.focused().ok();
                 self.engine.button = self.desktop.button_down();
+                self.engine.gliding = self.desktop.gliding();
                 let moves = self.engine.step(screens, &windows, config);
                 self.desktop.apply_animated(&moves, &config.animation);
                 self.tiled_now = moves.iter().map(|m| m.id).collect();
@@ -3979,6 +4033,148 @@ mod tests {
             id: 2,
             frame: rect(550, 0, 450, 500)
         }));
+    }
+
+    /// The moves of each animated write, and whether animation was asked for.
+    type Glided = Arc<Mutex<Vec<(Vec<Move>, bool)>>>;
+
+    /// A desktop that keeps what each kind of write was given.
+    struct Gliding {
+        windows: Vec<Observed>,
+        instant: Arc<Mutex<Vec<Move>>>,
+        glided: Glided,
+        gliding: Arc<Mutex<BTreeSet<WindowId>>>,
+    }
+
+    impl Desktop for Gliding {
+        fn windows(&mut self) -> Result<Vec<Observed>, String> {
+            Ok(self.windows.clone())
+        }
+        fn focused(&self) -> Result<WindowId, String> {
+            Ok(1)
+        }
+        fn gliding(&self) -> BTreeSet<WindowId> {
+            self.gliding.lock().unwrap().clone()
+        }
+        fn apply(&mut self, moves: &[Move]) {
+            self.instant.lock().unwrap().extend_from_slice(moves);
+        }
+        fn apply_animated(&mut self, moves: &[Move], animation: &animation::AnimationConfig) {
+            self.glided
+                .lock()
+                .unwrap()
+                .push((moves.to_vec(), animation.enabled()));
+        }
+    }
+
+    #[test]
+    fn the_tick_and_command_paths_hand_retiles_to_the_animation() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let instant = Arc::new(Mutex::new(Vec::new()));
+        let glided = Arc::new(Mutex::new(Vec::new()));
+        let mut tiler = Tiler::new(Box::new(Gliding {
+            windows: vec![
+                window(1, "Editor", rect(5, 5, 50, 50)),
+                window(2, "Notes", rect(60, 5, 50, 50)),
+            ],
+            instant: instant.clone(),
+            glided: glided.clone(),
+            gliding: Arc::default(),
+        }));
+        let mut config = no_gaps();
+        config.animation.retile = true;
+        tiler
+            .run(Command::Tick { active: true }, &screens, &config)
+            .unwrap();
+        assert_eq!(glided.lock().unwrap().len(), 1);
+        assert!(glided.lock().unwrap()[0].1, "the tick passes the setting");
+        assert!(instant.lock().unwrap().is_empty());
+        tiler
+            .action(actions::Action::Fullscreen, &screens, &config)
+            .unwrap();
+        let glided = glided.lock().unwrap();
+        assert!(glided.len() >= 2, "the command retiled");
+        assert!(
+            glided.iter().all(|(_, enabled)| *enabled),
+            "commands pass the setting"
+        );
+        assert!(instant.lock().unwrap().is_empty());
+    }
+
+    /// The moves two refusing tiles ask for once the glide has ended and
+    /// window 2 rests at the size it refused, with `before` steps read while
+    /// it glides.
+    fn refused_after_glide(glide: bool) -> (Engine, Vec<Move>) {
+        let (mut engine, screens, mut windows, config) = refusing();
+        if glide {
+            // Both windows read exactly at their tiles while gliding.
+            windows[0].frame = rect(0, 0, 500, 500);
+            windows[1].frame = rect(500, 0, 500, 500);
+            engine.gliding = [1, 2].into();
+            for _ in 0..3 {
+                assert!(engine.step(&screens, &windows, &config).is_empty());
+            }
+            engine.gliding.clear();
+            windows[1].frame = rect(400, 0, 600, 500);
+        }
+        let mut moves = Vec::new();
+        for _ in 0..6 {
+            moves.extend(engine.step(&screens, &windows, &config));
+        }
+        (engine, moves)
+    }
+
+    #[test]
+    fn a_refused_final_frame_after_a_glide_learns_like_animation_off() {
+        let (plain, plain_moves) = refused_after_glide(false);
+        let (glided, glided_moves) = refused_after_glide(true);
+        assert_eq!(glided.minimums.get(&2), Some(&(600, 0)));
+        assert_eq!(glided.minimums, plain.minimums);
+        // The same retries and the same neighbour giving way: the reading at
+        // the target during the glide never became a hand resize.
+        assert_eq!(glided_moves, plain_moves);
+    }
+
+    #[test]
+    fn a_gliding_window_is_never_settled_or_read_as_a_hand_move() {
+        let (mut engine, screens, mut windows, config) = two_tiles();
+        // A new layout sends window 2 somewhere; it glides, read part way.
+        engine.gliding = [2].into();
+        windows[1].frame = rect(700, 0, 300, 500);
+        for _ in 0..4 {
+            assert!(engine.step(&screens, &windows, &config).is_empty());
+        }
+        assert!(!engine.windows[&2].settled);
+        assert!(engine.minimums.is_empty());
+        // Not held by anything: still gliding after the steps.
+        assert!(engine.gliding.contains(&2));
+    }
+
+    #[test]
+    fn a_glide_ended_by_a_grab_goes_back_to_its_tile_without_resizing_anything() {
+        let (mut engine, screens, mut windows, config) = two_tiles();
+        engine.gliding = [2].into();
+        windows[1].frame = rect(650, 0, 350, 500);
+        engine.step(&screens, &windows, &config);
+        // The button goes down and the glide stops where it is.
+        engine.gliding.clear();
+        engine.button = true;
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        // Released: two steps for the watcher's record, then back to the tile.
+        engine.button = false;
+        let mut moves = Vec::new();
+        for _ in 0..4 {
+            moves.extend(engine.step(&screens, &windows, &config));
+        }
+        assert!(moves.contains(&Move {
+            id: 2,
+            frame: rect(500, 0, 500, 500)
+        }));
+        assert!(
+            !moves.iter().any(|m| m.id == 1 && m.frame.width != 500),
+            "{moves:?}"
+        );
     }
 
     #[test]

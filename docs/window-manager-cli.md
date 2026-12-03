@@ -195,7 +195,8 @@ desktopId = "org.example.GrabIt"
 With `[animation] retile = true`, windows glide to their new tiles when you change the layout (a window opens or closes, a layout command, a hand resize or drop), at up to 60 frames a second. A window that moves again mid-glide turns from where it is, without jumping.
 
 - **Same result.** The last frame of every glide is exactly the frame an instant retile sets, so the final layout matches animation off. Focus and keys never wait for a glide.
-- **No glide.** Nimble skips it, and the window jumps to its tile, when an app is too slow to follow, when you take hold of the window, and while macOS has **Reduce motion** on. Switching Workspaces, hiding and recovery never animate.
+- **No glide.** The window jumps to its tile when an app is too slow to follow, and nothing glides while macOS has **Reduce motion** on. Switching Workspaces, hiding and recovery never animate.
+- **Taking hold.** Pressing the mouse button stops every glide where it is, with no final placement. The window then follows the normal drag rules: it goes back to its tile on release unless you dropped it on another tile. A glide that ends on its tile, or is refused there, goes through the usual retry and minimum-size handling.
 - **Limits.** `duration` stays within 0 to 500 ms. The default is 180 ms with `ease-out`.
 
 **Workspaces → Setup → Layout and animation** has an **Animation** card with the same three settings. Animation only affects macOS, the one platform that tiles.
