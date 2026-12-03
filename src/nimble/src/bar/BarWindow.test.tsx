@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it } from "vitest";
 import { mockCommands } from "../test/mockCommands";
 import BarWindow from "./BarWindow";
-import { BAR_STATE_EVENT, type BarLayout, type BarState, type BarWidgetSetting } from "./api";
+import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, type BarLayout, type BarState, type BarWidgetSetting } from "./api";
 
 function displayState(
   count: number,
@@ -120,5 +120,102 @@ describe("Workspace bar", () => {
     expect(await screen.findByRole("main")).toHaveClass("bar-full");
     expect(screen.queryByRole("navigation", { name: "Workspaces" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open Workspaces" })).toBeInTheDocument();
+  });
+
+  it("takes the keyboard on bar-focus, moves a white outline with the arrows and activates with Return", async () => {
+    const calls = mockCommands({
+      bar_state: () => displayState(4),
+      bar_release: () => null,
+      live_workspace_request: () => null,
+    });
+    render(<BarWindow />);
+    const bar = await screen.findByRole("main");
+    expect(bar).not.toHaveAttribute("data-keyboard");
+    await act(() => emit(BAR_FOCUS_EVENT));
+    await waitFor(() => expect(bar).toHaveAttribute("data-keyboard", "true"));
+    // Focus starts on the current Workspace and selection stays where it was.
+    const current = screen.getByRole("button", { name: "Workspace Code" });
+    expect(current).toHaveFocus();
+    fireEvent.keyDown(current, { key: "ArrowRight" });
+    expect(screen.getByRole("button", { name: "Workspace 1" })).toHaveFocus();
+    expect(current).toHaveAttribute("aria-current", "true");
+    fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey: true });
+    expect(current).toHaveFocus();
+    fireEvent.keyDown(current, { key: "ArrowLeft" });
+    fireEvent.keyDown(document.activeElement as Element, { key: "Enter" });
+    await waitFor(() => expect(calls).toContainEqual({
+      cmd: "live_workspace_request",
+      payload: { request: { kind: "manage", action: { switch: "3" } } },
+    }));
+    fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+    await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_release" })));
+    expect(bar).not.toHaveAttribute("data-keyboard");
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("ignores keys until bar-focus gives it the keyboard", async () => {
+    mockCommands({ bar_state: () => displayState(3), bar_release: () => null });
+    render(<BarWindow />);
+    const first = await screen.findByRole("button", { name: "Workspace 1" });
+    first.focus();
+    fireEvent.keyDown(first, { key: "ArrowRight" });
+    expect(first).toHaveFocus();
+  });
+
+  it("activates with Space, reaches +N with End and opens Workspaces, and leaves on blur", async () => {
+    const calls = mockCommands({
+      bar_state: () => displayState(12),
+      bar_release: () => null,
+      bar_open_workspaces: () => null,
+      live_workspace_request: () => null,
+    });
+    render(<BarWindow />);
+    const bar = await screen.findByRole("main");
+    await act(() => emit(BAR_FOCUS_EVENT));
+    await waitFor(() => expect(bar).toHaveAttribute("data-keyboard", "true"));
+    fireEvent.keyDown(document.activeElement as Element, { key: "Home" });
+    const first = document.activeElement as HTMLElement;
+    fireEvent.keyDown(first, { key: " " });
+    await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "live_workspace_request" })));
+    // Activating gives the keyboard back.
+    await waitFor(() => expect(bar).not.toHaveAttribute("data-keyboard"));
+    await act(() => emit(BAR_FOCUS_EVENT));
+    await waitFor(() => expect(bar).toHaveAttribute("data-keyboard", "true"));
+    fireEvent.keyDown(document.activeElement as Element, { key: "End" });
+    expect(screen.getByRole("button", { name: "3 more Workspaces" })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement as Element, { key: "Enter" });
+    await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_open_workspaces" })));
+    await act(() => emit(BAR_FOCUS_EVENT));
+    await waitFor(() => expect(bar).toHaveAttribute("data-keyboard", "true"));
+    fireEvent(window, new Event("blur"));
+    await waitFor(() => expect(bar).not.toHaveAttribute("data-keyboard"));
+    expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_release" }));
+    expect(document.activeElement?.classList.contains("bar-slot")).toBe(false);
+  });
+
+  it("leaves with Escape when no slot has focus", async () => {
+    const calls = mockCommands({
+      bar_state: () => ({ ...displayState(3), workspaces: { managing: false, rows: [] } }),
+      bar_release: () => null,
+    });
+    render(<BarWindow />);
+    const bar = await screen.findByRole("main");
+    await act(() => emit(BAR_FOCUS_EVENT));
+    await waitFor(() => expect(bar).toHaveAttribute("data-keyboard", "true"));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_release" })));
+    expect(bar).not.toHaveAttribute("data-keyboard");
+  });
+
+  it("leaves keyboard mode without calling back when the panel resigns key", async () => {
+    const calls = mockCommands({ bar_state: () => displayState(3), bar_release: () => null });
+    render(<BarWindow />);
+    const bar = await screen.findByRole("main");
+    await act(() => emit(BAR_FOCUS_EVENT));
+    await waitFor(() => expect(bar).toHaveAttribute("data-keyboard", "true"));
+    await act(() => emit(BAR_RESIGNED_EVENT));
+    await waitFor(() => expect(bar).not.toHaveAttribute("data-keyboard"));
+    expect(document.activeElement?.classList.contains("bar-slot")).toBe(false);
+    expect(calls.some((call) => call.cmd === "bar_release")).toBe(false);
   });
 });

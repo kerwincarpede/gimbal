@@ -27,6 +27,7 @@ const WINDOW_NAMES: Record<WindowCommand, string> = {
   previous: "Previous window", next: "Next window", "resize shrink": "Shrink", "resize grow": "Grow",
   balance: "Even out sizes", "toggle-layout": "Tiles or Accordion", "toggle-float": "Float or tile",
   "toggle-fullscreen": "Fill the display", flatten: "Flatten the layout", "close-others": "Close other windows",
+  "bar-focus": "Focus the Workspace bar",
 };
 
 /** What each single window key does, under its name. */
@@ -34,12 +35,13 @@ const WINDOW_HINTS: Partial<Record<WindowCommand, string>> = {
   previous: "In layout order", next: "In layout order", "resize shrink": "By 50 points", "resize grow": "By 50 points",
   "toggle-layout": "For the focused window’s group", "toggle-float": "Takes it out of the layout, or puts it back",
   "toggle-fullscreen": "Inside the edge gaps; press again to go back", flatten: "Puts every window back in one row",
+  "bar-focus": "Arrows move, Return switches, Esc leaves",
 };
 
 const DIRECTIONS = ["left", "down", "up", "right"] as const;
 const DIRECTION_NAMES = { left: "Left", down: "Down", up: "Up", right: "Right" } as const;
 const GRID_VERBS = [["focus", "Focus", "Move focus to the neighbouring window"], ["move", "Move", "Swap the window with its neighbour"], ["join", "Join", "Group the window with its neighbour"]] as const;
-const SINGLE_COMMANDS: WindowCommand[] = ["previous", "next", "resize shrink", "resize grow", "balance", "toggle-layout", "toggle-float", "toggle-fullscreen", "flatten", "close-others"];
+const SINGLE_COMMANDS: WindowCommand[] = ["previous", "next", "resize shrink", "resize grow", "balance", "toggle-layout", "toggle-float", "toggle-fullscreen", "flatten", "close-others", "bar-focus"];
 
 function cellName(cell: KeyCell): string {
   switch (cell.kind) {

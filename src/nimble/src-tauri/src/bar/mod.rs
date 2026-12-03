@@ -97,6 +97,46 @@ pub(crate) fn available_area(id: &str, visible: crate::tiling::Rect) -> crate::t
     visible
 }
 
+/// Sent to a bar's webview when `bar-focus` gives it the keyboard.
+#[cfg(target_os = "macos")]
+const FOCUS_EVENT: &str = "bar://focus";
+
+/// Sent to a bar's webview when its panel lost the keyboard.
+#[cfg(target_os = "macos")]
+const RESIGNED_EVENT: &str = "bar://resigned";
+
+/// Makes the bar on the focused display take the keyboard without activating
+/// Nimble, for the `bar-focus` command.
+pub(crate) fn focus(app: &AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return macos::focus(app);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Err("The Workspace bar is only available on macOS.".into())
+    }
+}
+
+/// Gives the keyboard back to the app in front before a command runs. Does
+/// nothing when no bar has it.
+pub(crate) fn release_keyboard() {
+    #[cfg(target_os = "macos")]
+    macos::release_keyboard();
+}
+
+/// Gives the keyboard back to the app in front.
+#[tauri::command]
+pub(crate) fn bar_release(window: WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if macos::snapshot(window.app_handle(), window.label()).is_some() {
+        macos::release(window.app_handle(), window.label());
+        return Ok(());
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
+    Err("This window has no Workspace bar.".into())
+}
+
 /// Gives a bar its own display when the page first mounts.
 #[tauri::command]
 pub(crate) fn bar_state(window: WebviewWindow) -> Result<Snapshot, String> {

@@ -87,6 +87,7 @@ pub fn run() {
             bar::settings::bar_settings,
             bar::bar_state,
             bar::bar_close,
+            bar::bar_release,
             bar::bar_open_workspaces,
             appearance::text_scale,
             appearance::set_text_scale,

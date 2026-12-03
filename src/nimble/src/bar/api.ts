@@ -46,6 +46,17 @@ export interface BarState {
 /** Sent to the display's webview when its layout or Workspaces change. */
 export const BAR_STATE_EVENT = "bar://state-changed";
 
+/** Sent to this display's bar when `bar-focus` gives it the keyboard. */
+export const BAR_FOCUS_EVENT = "bar://focus";
+
+/** Sent to this display's bar when its panel lost the keyboard to another app. */
+export const BAR_RESIGNED_EVENT = "bar://resigned";
+
+/** Gives the keyboard back to the app in front. */
+export function barRelease(): Promise<void> {
+  return invoke("bar_release");
+}
+
 /** Gets the initial state of this display's bar. */
 export function barState(): Promise<BarState> {
   return invoke("bar_state");

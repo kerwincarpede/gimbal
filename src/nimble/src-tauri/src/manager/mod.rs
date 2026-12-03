@@ -2208,6 +2208,7 @@ fn run_loop(
             Some(Binding::Window(action)) => action,
             // A key queued just before a pause does nothing once paused.
             Some(Binding::Desk(desk)) => {
+                crate::bar::release_keyboard();
                 manager.complete_desk_key(&desk);
                 continue;
             }
@@ -2220,7 +2221,18 @@ fn run_loop(
             }
             Some(Binding::Escape) | None => continue,
         };
-        let result = key_loop.window_binding(manager, action, &mut config, &settings);
+        let result = if action == Action::BarFocus {
+            // The bar is a window of this app, so no tiling is needed.
+            if manager.state.lock().unwrap().tiling() {
+                crate::bar::focus(app)
+            } else {
+                Err("Enable and resume the window manager first.".into())
+            }
+        } else {
+            // A window command acts on the app in front, not on the bar.
+            crate::bar::release_keyboard();
+            key_loop.window_binding(manager, action, &mut config, &settings)
+        };
         if action == Action::Reload && result.is_ok() {
             tick = Instant::now();
         }

@@ -167,6 +167,18 @@ describe("window keys", () => {
     const plan = suggestions(settings, ["Code"], [], "macos", "window");
     expect(plan.find((step) => step.chord === "Alt+J")).toBeUndefined();
     expect(plan[0]).toEqual({ cell: { kind: "window", command: "focus left" }, chord: "Alt+H", skipped: "Already switches to Code." });
-    expect(applyPlan(settings, plan, true).shortcuts?.direct).toMatchObject({ "Alt+L": "focus right", "Alt+Shift+H": "move left", "Alt+Slash": "toggle-layout" });
+    expect(applyPlan(settings, plan, true).shortcuts?.direct).toMatchObject({ "Alt+L": "focus right", "Alt+Shift+H": "move left", "Alt+Slash": "toggle-layout", "Alt+B": "bar-focus" });
+  });
+
+  it("suggests Alt+B for bar-focus and keeps a key the user already bound", () => {
+    const empty = suggestions(keys({}), ["Code"], [], "macos", "window");
+    expect(empty).toContainEqual({ cell: { kind: "window", command: "bar-focus" }, chord: "Alt+B" });
+    expect(describeBinding("bar-focus")).toBe("moves the keyboard to the Workspace bar");
+    const bound = keys({ "Alt+Shift+B": "bar-focus", "Alt+B": "workspace-switch Code" });
+    expect(suggestions(bound, ["Code"], [], "macos", "window").some((step) => step.chord === "Alt+B")).toBe(false);
+    const taken = keys({ "Alt+B": "workspace-switch Code" });
+    expect(suggestions(taken, ["Code"], [], "macos", "window")).toContainEqual({
+      cell: { kind: "window", command: "bar-focus" }, chord: "Alt+B", skipped: "Already switches to Code.",
+    });
   });
 });
