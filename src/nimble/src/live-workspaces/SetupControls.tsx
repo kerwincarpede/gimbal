@@ -11,7 +11,7 @@ export const SAVE_AFTER_MS = 600;
  * where clicking them doesn't focus the field. Empty means "inherit" when
  * `optional`.
  */
-export function NumberField({ label, accessibleName, value, placeholder, onCommit, disabled, optional = false, unit = "pt", hideLabel = false, bold = false }: {
+export function NumberField({ label, accessibleName, value, placeholder, onCommit, disabled, optional = false, unit = "pt", hideLabel = false, bold = false, max = 5000 }: {
   label: string;
   /** A fuller name for assistive tech when the visible label is short, such as "HISENSE Top". */
   accessibleName?: string;
@@ -23,6 +23,8 @@ export function NumberField({ label, accessibleName, value, placeholder, onCommi
   unit?: string;
   hideLabel?: boolean;
   bold?: boolean;
+  /** The largest whole number it accepts. */
+  max?: number;
 }) {
   const shown = value === undefined ? "" : String(value);
   const [draft, setDraft] = useState(shown);
@@ -48,7 +50,7 @@ export function NumberField({ label, accessibleName, value, placeholder, onCommi
     window.clearTimeout(timer.current);
     const text = input.value.trim();
     const number = text ? Number(text) : null;
-    if (input.validity.badInput || (number === null ? !optional : !Number.isInteger(number) || number < 0 || number > 5000)) {
+    if (input.validity.badInput || (number === null ? !optional : !Number.isInteger(number) || number < 0 || number > max)) {
       // A half-typed value waits for Enter or leaving the field to be called out.
       if (!quietly) setInvalid(true);
       return;
@@ -62,7 +64,7 @@ export function NumberField({ label, accessibleName, value, placeholder, onCommi
   return (
     <span className={`ws-number${bold ? " own" : ""}`}>
       <label htmlFor={id} className={hideLabel ? "ws-hidden" : undefined}>{label}</label>
-      <input id={id} aria-label={accessibleName} type="number" inputMode="numeric" min={0} max={5000} step={1} value={draft} disabled={disabled}
+      <input id={id} aria-label={accessibleName} type="number" inputMode="numeric" min={0} max={max} step={1} value={draft} disabled={disabled}
         placeholder={placeholder === undefined ? undefined : String(placeholder)}
         aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined}
         onChange={(event) => {
@@ -82,7 +84,7 @@ export function NumberField({ label, accessibleName, value, placeholder, onCommi
           }
         }} />
       {unit && <span className="ws-unit" aria-hidden="true">{unit}</span>}
-      {invalid && <small className="ws-number-error" id={errorId} role="alert">Enter a whole number from 0 to 5000.</small>}
+      {invalid && <small className="ws-number-error" id={errorId} role="alert">Enter a whole number from 0 to {max}.</small>}
     </span>
   );
 }

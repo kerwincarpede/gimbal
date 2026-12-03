@@ -8,6 +8,7 @@
 //! minimum size can never cause a move loop. Automatic ticks preserve focus.
 
 pub mod actions;
+pub mod animation;
 pub mod dropzone;
 #[cfg(unix)]
 pub(crate) mod isolation;
@@ -1199,6 +1200,12 @@ pub trait Desktop: Send {
     }
     /// Applies moves without raising or focusing any window.
     fn apply(&mut self, moves: &[Move]);
+    /// Applies the moves of a retile, gliding the windows there when
+    /// `animation` asks. Never blocks the caller, and every window ends on
+    /// the exact frame `apply` would have set.
+    fn apply_animated(&mut self, moves: &[Move], _animation: &animation::AnimationConfig) {
+        self.apply(moves);
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1760,7 +1767,7 @@ impl Tiler {
         }
         self.engine.focus = Some(id);
         let moves = self.engine.step(screens, &observed, config);
-        self.desktop.apply(&moves);
+        self.desktop.apply_animated(&moves, &config.animation);
         let tree = self.engine.windows[&id].tree.clone();
         if action == Float {
             let want_float = tree.is_some();
@@ -1868,7 +1875,7 @@ impl Tiler {
             }
         }
         let moves = self.engine.step(screens, &observed, config);
-        self.desktop.apply(&moves);
+        self.desktop.apply_animated(&moves, &config.animation);
         for m in &moves {
             if let Some(w) = observed.iter_mut().find(|w| w.id == m.id) {
                 w.frame = m.frame;
@@ -1972,7 +1979,7 @@ impl Tiler {
                 self.engine.focus = self.desktop.focused().ok();
                 self.engine.button = self.desktop.button_down();
                 let moves = self.engine.step(screens, &windows, config);
-                self.desktop.apply(&moves);
+                self.desktop.apply_animated(&moves, &config.animation);
                 self.tiled_now = moves.iter().map(|m| m.id).collect();
                 self.observed = windows;
                 Ok(self.engine.tiled())

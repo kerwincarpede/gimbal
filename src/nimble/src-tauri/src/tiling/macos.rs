@@ -26,6 +26,7 @@ use core_graphics::geometry::{CGPoint, CGSize};
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 
+use super::animation::{AnimationConfig, Animator};
 use super::isolation::{Identity, IdentityError, Topology};
 use super::{Desktop, FocusedWindowApp, Move, Observed, Rect, WindowId};
 
@@ -237,6 +238,175 @@ pub(super) struct AxDesktop {
     /// Windows the latest read served from `last` because their app was slow.
     stale: std::collections::BTreeSet<WindowId>,
     complete_snapshot: bool,
+    /// Windows gliding to their tiles on the animation thread.
+    glide: std::sync::Arc<std::sync::Mutex<Glide>>,
+}
+
+/// The longest one frame write may take before its window jumps instead.
+const SLOW_WRITE: Duration = Duration::from_millis(40);
+/// One animation frame: up to 60 a second.
+const FRAME: Duration = Duration::from_millis(16);
+/// How far a window may sit from where it was last written before the user
+/// is taken to have hold of it, in points.
+const GRABBED: i32 = 12;
+
+/// Windows in flight, and the thread that writes their frames.
+#[derive(Default)]
+struct Glide {
+    animator: Animator,
+    config: AnimationConfig,
+    /// Each flying window's app and element, with the frame last written.
+    windows: HashMap<WindowId, Flying>,
+    running: bool,
+}
+
+struct Flying {
+    pid: i32,
+    element: CFType,
+    written: Rect,
+}
+
+// SAFETY: Accessibility elements are CF objects that may be used from any
+// thread; the glide is only touched under its mutex.
+unsafe impl Send for Glide {}
+
+impl Glide {
+    fn begin(
+        &mut self,
+        id: WindowId,
+        pid: i32,
+        element: CFType,
+        live: Rect,
+        to: Rect,
+        now: Instant,
+    ) {
+        self.animator.retarget(id, live, to, &self.config, now);
+        if self.animator.target(id).is_some() {
+            self.windows
+                .entry(id)
+                .and_modify(|flying| flying.element = element.clone())
+                .or_insert(Flying {
+                    pid,
+                    element,
+                    written: live,
+                });
+        } else {
+            self.windows.remove(&id);
+        }
+    }
+
+    fn stop(&mut self, id: WindowId) {
+        self.animator.cancel(id);
+        self.windows.remove(&id);
+    }
+
+    /// Starts the thread that writes frames, unless it is running.
+    fn run(glide: &std::sync::Arc<std::sync::Mutex<Glide>>) {
+        {
+            let Ok(mut now) = glide.lock() else { return };
+            if now.running || now.animator.is_empty() {
+                return;
+            }
+            now.running = true;
+        }
+        let glide = std::sync::Arc::clone(glide);
+        let spawned = std::thread::Builder::new()
+            .name("nimble-retile-glide".into())
+            .spawn({
+                let glide = std::sync::Arc::clone(&glide);
+                move || Glide::fly(&glide)
+            });
+        if spawned.is_err()
+            && let Ok(mut now) = glide.lock()
+        {
+            now.running = false;
+        }
+    }
+
+    /// Writes frames until every window has arrived, at most 60 a second.
+    fn fly(glide: &std::sync::Arc<std::sync::Mutex<Glide>>) {
+        loop {
+            let started = Instant::now();
+            let work = {
+                let Ok(mut now) = glide.lock() else { return };
+                let config = now.config.clone();
+                let targets: HashMap<WindowId, Rect> = now
+                    .windows
+                    .keys()
+                    .filter_map(|id| Some((*id, now.animator.target(*id)?)))
+                    .collect();
+                let frames = now.animator.tick(&config, started);
+                if frames.is_empty() {
+                    now.running = false;
+                    return;
+                }
+                frames
+                    .into_iter()
+                    .filter_map(|frame| {
+                        let flying = now.windows.get(&frame.id)?;
+                        let target = targets.get(&frame.id).copied().unwrap_or(frame.frame);
+                        Some((
+                            frame,
+                            target,
+                            flying.pid,
+                            flying.element.clone(),
+                            flying.written,
+                        ))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            for (frame, target, pid, element, written) in work {
+                let mut release = frame.done;
+                if !frame.done {
+                    // A window that has moved since the last write is in the
+                    // user's hand: leave it where they put it.
+                    if let Ok(Some(live)) = geometry::<CGPoint>(&element, "AXPosition", POSITION)
+                        && ((live.x - f64::from(written.x)).abs() > f64::from(GRABBED)
+                            || (live.y - f64::from(written.y)).abs() > f64::from(GRABBED))
+                    {
+                        if let Ok(mut now) = glide.lock() {
+                            now.stop(frame.id);
+                        }
+                        continue;
+                    }
+                    let wrote = Instant::now();
+                    write_frame(&element, frame.frame);
+                    // An app too slow to follow jumps to its tile.
+                    if wrote.elapsed() > SLOW_WRITE {
+                        release = true;
+                    }
+                }
+                if release {
+                    // The last write is the full placement, so the glide ends
+                    // on exactly the frame an instant retile would have set.
+                    let _ = place_window(pid, &element, target);
+                    if let Ok(mut now) = glide.lock() {
+                        now.stop(frame.id);
+                    }
+                } else if let Ok(mut now) = glide.lock()
+                    && let Some(flying) = now.windows.get_mut(&frame.id)
+                {
+                    flying.written = frame.frame;
+                }
+            }
+            std::thread::sleep(FRAME.saturating_sub(started.elapsed()));
+        }
+    }
+}
+
+/// One light frame write: size and position, with none of the retries.
+fn write_frame(element: &CFType, frame: Rect) {
+    let position = CGPoint::new(f64::from(frame.x), f64::from(frame.y));
+    let size = CGSize::new(f64::from(frame.width), f64::from(frame.height));
+    set_geometry(element, "AXPosition", POSITION, &position);
+    if settable(element, "AXSize") {
+        set_geometry(element, "AXSize", SIZE, &size);
+    }
+}
+
+/// Whether the user asked macOS to reduce motion.
+fn reduce_motion() -> bool {
+    autoreleasepool(|_| NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion())
 }
 
 // SAFETY: Accessibility elements are CF objects that may be used from any
@@ -861,6 +1031,15 @@ impl Desktop for AxDesktop {
         }
         self.last = last;
         self.complete_snapshot = complete;
+        // A window gliding to its tile reads as already there, so the tiler
+        // does not mistake the animation for a hand move.
+        if let Ok(glide) = self.glide.lock() {
+            for window in &mut out {
+                if let Some(target) = glide.animator.target(window.id) {
+                    window.frame = target;
+                }
+            }
+        }
         Ok(out)
     }
 
@@ -1006,6 +1185,9 @@ impl Desktop for AxDesktop {
         self.known.iter().find(|k| k.id == id)?.number
     }
     fn live_frame(&self, id: WindowId) -> Result<Rect, String> {
+        if let Some(target) = self.glide.lock().ok().and_then(|g| g.animator.target(id)) {
+            return Ok(target);
+        }
         let known = self
             .known
             .iter()
@@ -1052,81 +1234,122 @@ impl Desktop for AxDesktop {
     fn place(&mut self, moves: &[Move]) -> Result<(), String> {
         let mut error = None;
         for m in moves {
+            // An exact placement ends any glide of the window.
+            self.glide.lock().map(|mut glide| glide.stop(m.id)).ok();
             let Some(known) = self.known.iter().find(|known| known.id == m.id) else {
                 continue;
             };
-            let position = CGPoint::new(f64::from(m.frame.x), f64::from(m.frame.y));
-            let size = CGSize::new(f64::from(m.frame.width), f64::from(m.frame.height));
-            // An app with enhanced user interface on animates frame changes
-            // and drops writes made while it animates, such as a resize right
-            // after a move to another display. Turn it off for the writes.
-            // SAFETY: The PID is live; the create returns an owned element.
-            let app = unsafe {
-                let app = AXUIElementCreateApplication(known.pid);
-                (!app.is_null()).then(|| {
-                    let app = CFType::wrap_under_create_rule(app);
-                    AXUIElementSetMessagingTimeout(app.as_CFTypeRef(), APP_TIMEOUT);
-                    app
-                })
-            };
-            let enhanced = app
-                .as_ref()
-                .filter(|app| flag(app, "AXEnhancedUserInterface").unwrap_or(false));
-            let enhance = |on: bool| {
-                if let Some(app) = enhanced {
-                    // SAFETY: The app element and CF values live for the call.
-                    unsafe {
-                        AXUIElementSetAttributeValue(
-                            app.as_CFTypeRef(),
-                            CFString::new("AXEnhancedUserInterface").as_concrete_TypeRef(),
-                            CFBoolean::from(on).as_CFTypeRef(),
-                        );
-                    }
-                }
-            };
-            enhance(false);
-            // Size, then position, then size again: sizing before the move
-            // lets a window crossing displays arrive at its tile's size.
-            let resizable = settable(&known.element, "AXSize");
-            let resize = |size: &CGSize| {
-                if resizable {
-                    set_geometry(&known.element, "AXSize", SIZE, size)
-                } else {
-                    0
-                }
-            };
-            resize(&size);
-            let mut reposition = set_geometry(&known.element, "AXPosition", POSITION, &position);
-            let mut resized = resize(&size);
-            // A window that reached a display while taller than its visible
-            // area, such as TextEdit moved onto a laptop screen, ignores size
-            // writes until its height shrinks well inside it. Probed on
-            // macOS: a write of half the tile's height frees it, and the tile
-            // then lands. Only a window left taller than its tile is freed,
-            // so one held wider by its minimum size does not flicker.
-            if resizable
-                && let Ok(Some(now)) = geometry::<CGSize>(&known.element, "AXSize", SIZE)
-                && now.height > size.height + 2.0
-            {
-                resize(&CGSize::new(now.width, (size.height / 2.0).round()));
-                resized = resize(&size);
-                reposition = set_geometry(&known.element, "AXPosition", POSITION, &position);
-            }
-            enhance(true);
-            for code in [resized, reposition] {
-                match code {
-                    0 | INVALID_ELEMENT => {}
-                    API_DISABLED => return Err(ACCESSIBILITY.into()),
-                    _ => {
-                        error = Some(format!(
-                            "An application declined window placement (AX {code})."
-                        ))
-                    }
-                }
+            if let Some(declined) = place_window(known.pid, &known.element, m.frame)? {
+                error = Some(declined);
             }
         }
         error.map_or(Ok(()), Err)
     }
+
+    fn apply_animated(&mut self, moves: &[Move], animation: &AnimationConfig) {
+        if !animation.enabled() || reduce_motion() {
+            self.apply(moves);
+            return;
+        }
+        let now = Instant::now();
+        let mut instant = Vec::new();
+        for m in moves {
+            let Some(known) = self.known.iter().find(|known| known.id == m.id) else {
+                continue;
+            };
+            let Ok(Some(live)) = eligible(&known.element, false) else {
+                instant.push(*m);
+                continue;
+            };
+            let Ok(mut glide) = self.glide.lock() else {
+                instant.push(*m);
+                continue;
+            };
+            // A window already in flight restarts from where it is.
+            glide.config = animation.clone();
+            glide.begin(m.id, known.pid, known.element.clone(), live, m.frame, now);
+        }
+        if !instant.is_empty() {
+            self.apply(&instant);
+        }
+        Glide::run(&self.glide);
+    }
+}
+
+/// Writes one window's frame, retrying the quirks of apps that clamp or drop
+/// writes. Returns an app's refusal, or an error when Accessibility is off.
+fn place_window(pid: i32, element: &CFType, frame: Rect) -> Result<Option<String>, String> {
+    let mut error = None;
+    let position = CGPoint::new(f64::from(frame.x), f64::from(frame.y));
+    let size = CGSize::new(f64::from(frame.width), f64::from(frame.height));
+    // An app with enhanced user interface on animates frame changes
+    // and drops writes made while it animates, such as a resize right
+    // after a move to another display. Turn it off for the writes.
+    // SAFETY: The PID is live; the create returns an owned element.
+    let app = unsafe {
+        let app = AXUIElementCreateApplication(pid);
+        (!app.is_null()).then(|| {
+            let app = CFType::wrap_under_create_rule(app);
+            AXUIElementSetMessagingTimeout(app.as_CFTypeRef(), APP_TIMEOUT);
+            app
+        })
+    };
+    let enhanced = app
+        .as_ref()
+        .filter(|app| flag(app, "AXEnhancedUserInterface").unwrap_or(false));
+    let enhance = |on: bool| {
+        if let Some(app) = enhanced {
+            // SAFETY: The app element and CF values live for the call.
+            unsafe {
+                AXUIElementSetAttributeValue(
+                    app.as_CFTypeRef(),
+                    CFString::new("AXEnhancedUserInterface").as_concrete_TypeRef(),
+                    CFBoolean::from(on).as_CFTypeRef(),
+                );
+            }
+        }
+    };
+    enhance(false);
+    // Size, then position, then size again: sizing before the move
+    // lets a window crossing displays arrive at its tile's size.
+    let resizable = settable(element, "AXSize");
+    let resize = |size: &CGSize| {
+        if resizable {
+            set_geometry(element, "AXSize", SIZE, size)
+        } else {
+            0
+        }
+    };
+    resize(&size);
+    let mut reposition = set_geometry(element, "AXPosition", POSITION, &position);
+    let mut resized = resize(&size);
+    // A window that reached a display while taller than its visible
+    // area, such as TextEdit moved onto a laptop screen, ignores size
+    // writes until its height shrinks well inside it. Probed on
+    // macOS: a write of half the tile's height frees it, and the tile
+    // then lands. Only a window left taller than its tile is freed,
+    // so one held wider by its minimum size does not flicker.
+    if resizable
+        && let Ok(Some(now)) = geometry::<CGSize>(element, "AXSize", SIZE)
+        && now.height > size.height + 2.0
+    {
+        resize(&CGSize::new(now.width, (size.height / 2.0).round()));
+        resized = resize(&size);
+        reposition = set_geometry(element, "AXPosition", POSITION, &position);
+    }
+    enhance(true);
+    for code in [resized, reposition] {
+        match code {
+            0 | INVALID_ELEMENT => {}
+            API_DISABLED => return Err(ACCESSIBILITY.into()),
+            _ => {
+                error = Some(format!(
+                    "An application declined window placement (AX {code})."
+                ))
+            }
+        }
+    }
+    Ok(error)
 }
 
 /// The pointer in desktop points, top-left origin as Accessibility reports.

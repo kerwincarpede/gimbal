@@ -329,7 +329,7 @@ export default function WorkspacesPage({ start = null }: {
   const ruleCount = rules.rules ? ruleRows(rules.rules, platform, installed).length : null;
   const setupEntries: { page: SetupPage; icon: "display" | "config" | "key" | "exclude" | "blank" | "play"; title: string; summary: string }[] = [
     { page: "displays", icon: "display", title: "Displays", summary: `${snapshot.status.displays.length} connected` },
-    { page: "layout", icon: "config", title: "Layout", summary: tiling?.layout === "accordion" ? "Accordion" : "Tiles" },
+    { page: "layout", icon: "config", title: "Layout and animation", summary: `${tiling?.layout === "accordion" ? "Accordion" : "Tiles"}${tiling?.animation?.retile ? " · Animated" : ""}` },
     { page: "keys", icon: "key", title: "Keys", summary: keyCount ? `${keyCount} set` : "None set" },
     { page: "rules", icon: "exclude", title: "App rules", summary: ruleCount === null ? `${SHORT_RULE_NAMES.float} and ${SHORT_RULE_NAMES.exclude}` : ruleCount === 0 ? "No rules" : `${ruleCount} ${ruleCount === 1 ? "rule" : "rules"}` },
     { page: "spacing", icon: "blank", title: "Spacing", summary: `${linked(tiling?.inner) ? "Same both ways" : "Separate gaps"}${tiling?.displays?.length ? ` · ${tiling.displays.length} ${tiling.displays.length === 1 ? "display" : "displays"}` : ""}` },

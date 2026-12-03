@@ -137,6 +137,11 @@ outer = 10
 layout = "tiles"
 accordionPadding = 30
 
+[animation]
+retile = true
+duration = 180
+easing = "ease-out"
+
 [[displays]]
 name = "HISENSE"
 inner = { vertical = 16 }
@@ -179,10 +184,21 @@ desktopId = "org.example.GrabIt"
 | `outer` | Gap between tiles and the edge of the visible area: one number, or `top`, `bottom`, `left` and `right`. | `10` |
 | `layout` | `tiles` or `accordion` for each Workspace's root. | `tiles` |
 | `accordionPadding` | Offset between overlapping accordion windows. Tile groups inside an accordion use the inner gaps. | `30` |
+| `animation` | The `[animation]` table: `retile` glides windows to their tiles on macOS when the layout changes, `duration` is the glide in milliseconds (0 to 500; 0 turns it off), and `easing` is `ease-out`, `ease-in-out` or `linear`. Off by default. See [Retile animation](#retile-animation). | `retile = false`, `duration = 180`, `easing = "ease-out"` |
 | `displays` | Per-display `inner` gaps and `outer` edges. A rule with `id` matches the display UUID that `nimble snapshot` reports. A rule without `id` matches the display `name`, ignoring case, or a part of the name that exactly one connected display contains. An `id` match wins. Each omitted axis or edge uses the corresponding global value. | None |
 | `float` | Apps whose windows float on their Workspace instead of tiling (**Float on its Workspace**). Rules match one platform by exact identity: `bundleId` or `appName` (ignoring case) on macOS, `exe` (full path or bare `.exe` name) or `aumid` on Windows, or `desktopId` / `wmClass` on Linux X11, with optional `platform` (`macos`, `windows`, `linux`). | None |
 | `exclude` | Apps excluded from automatic placement (**Exclude from management**), including tiling, Capture and Benches, using the same single-platform exact identities as `float`. `[[exclude]]` wins over `[[float]]`, `[workspaces].overlay` and `toggle-float`. Removing a rule restores the default (**Use Workspace layout**). A rule that can't be read, has no ID or an empty ID, or uses fields from more than one platform matches nothing; the other rules and settings keep working. | None |
 | `label` | In a `float` or `exclude` rule, the name **App rules** shows for the app. Rules with the same label and table show as one app with several IDs, such as an app and its helper. It never matches windows. | The installed app's name, or the ID |
+
+### Retile animation
+
+With `[animation] retile = true`, windows glide to their new tiles when you change the layout (a window opens or closes, a layout command, a hand resize or drop), at up to 60 frames a second. A window that moves again mid-glide turns from where it is, without jumping.
+
+- **Same result.** The last frame of every glide is exactly the frame an instant retile sets, so the final layout matches animation off. Focus and keys never wait for a glide.
+- **No glide.** Nimble skips it, and the window jumps to its tile, when an app is too slow to follow, when you take hold of the window, and while macOS has **Reduce motion** on. Switching Workspaces, hiding and recovery never animate.
+- **Limits.** `duration` stays within 0 to 500 ms. The default is 180 ms with `ease-out`.
+
+**Workspaces → Setup → Layout and animation** has an **Animation** card with the same three settings. Animation only affects macOS, the one platform that tiles.
 
 ### App rules
 
@@ -206,7 +222,7 @@ If `tiling.toml` can't be read, Nimble keeps the rules it last read from the fil
 
 `inner = 8` gives both axes an 8-point gap. Ordinary settings saves keep the existing numeric or table form unless you change it.
 
-**Workspaces → Setup → Spacing** edits these settings with a preview of the display you choose, drawn in the current layout: three tiles, or three overlapping Accordion windows offset by the accordion offset. In Accordion the gaps between windows apply only to tile groups inside it, and the screen says so. A value saves when you press Enter, leave the field, or stop changing it for 0.6 seconds, so the stepper arrows save too. **Same both ways** and **Same on every side** write one number; turn them off to set each axis or edge. **Each display** lists the connected displays with the spacing in effect on each. Turn on **Own spacing** for a display to add its `[[displays]]` rule, then fill only the values it changes, saved as inline tables such as `inner = { vertical = 16 }`; an empty value shows the shared value in grey and follows it. Turning it off removes the rule. A rule for a display that isn't connected is listed as **Not connected · kept for when it is**, with **Remove**. Nimble's own window isn't tiled, so it doesn't move when the gaps change. **Layout and switching** sets `layout` and `accordionPadding`.
+**Workspaces → Setup → Spacing** edits these settings with a preview of the display you choose, drawn in the current layout: three tiles, or three overlapping Accordion windows offset by the accordion offset. In Accordion the gaps between windows apply only to tile groups inside it, and the screen says so. A value saves when you press Enter, leave the field, or stop changing it for 0.6 seconds, so the stepper arrows save too. **Same both ways** and **Same on every side** write one number; turn them off to set each axis or edge. **Each display** lists the connected displays with the spacing in effect on each. Turn on **Own spacing** for a display to add its `[[displays]]` rule, then fill only the values it changes, saved as inline tables such as `inner = { vertical = 16 }`; an empty value shows the shared value in grey and follows it. Turning it off removes the rule. A rule for a display that isn't connected is listed as **Not connected · kept for when it is**, with **Remove**. Nimble's own window isn't tiled, so it doesn't move when the gaps change. **Layout and animation** sets `layout` and `[animation]`.
 
 The visible area excludes the menu bar and Dock. Outer gaps on one axis never take more than half of it, so large overrides shrink in proportion on a small display. If Nimble cannot read the tiling settings, it reports the error in `tilingError`. Tiling, commands and shortcuts keep using the last readable settings until the file is fixed. On first start they use the defaults.
 

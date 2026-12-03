@@ -74,7 +74,7 @@ foreign-types = "0.5"
 core-foundation = "0.10"
 # Bundle IDs of running and installed applications.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphics", "NSPanel", "NSResponder", "NSRunningApplication", "NSScreen", "NSWindow", "NSWorkspace", "libc"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSGraphics", "NSPanel", "NSResponder", "NSRunningApplication", "NSScreen", "NSWindow", "NSWorkspace", "libc"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSString", "NSArray", "NSDictionary", "NSURL", "NSValue"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
