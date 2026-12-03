@@ -269,56 +269,54 @@ impl Edges {
     }
 }
 
+/// A hand resize to apply to a tree.
+pub struct Resize<'a> {
+    /// The area the tree is laid out in, its inner gaps and accordion padding.
+    pub area: Rect,
+    pub inner: InnerGaps,
+    pub padding: i32,
+    /// The window resized, its tile and the frame it now fills.
+    pub id: WindowId,
+    pub from: Rect,
+    pub to: Rect,
+    /// The least width and height an app accepts.
+    pub minimum: &'a dyn Fn(WindowId) -> (i32, i32),
+}
+
 impl Container {
-    /// Applies a hand resize of window `id`, whose tile was `from` and which
-    /// now fills `to`: each moved edge shared with a neighbour shifts the
-    /// weights of the two tiles either side of it, in the group owning that
-    /// edge. Edges on the outside of the layout, and edges along an
-    /// accordion, change nothing. `minimum` is the least width and height an
-    /// app accepts; a neighbour never shrinks below it, so the edge stops
-    /// where the neighbour has nothing left to give. Returns whether any
-    /// weight changed.
-    pub fn resize(
-        &mut self,
-        area: Rect,
-        inner: InnerGaps,
-        padding: i32,
-        id: WindowId,
-        from: Rect,
-        to: Rect,
-        minimum: &dyn Fn(WindowId) -> (i32, i32),
-    ) -> bool {
+    /// Applies a hand resize of a window: each moved edge shared with a
+    /// neighbour shifts the weights of the two tiles either side of it, in
+    /// the group owning that edge. Edges on the outside of the layout, and
+    /// every edge of a window inside an accordion, change nothing. A
+    /// neighbour never shrinks below the minimum size its app accepts, so
+    /// the edge stops where the neighbour has nothing left to give. Returns
+    /// whether any weight changed.
+    pub fn resize(&mut self, request: &Resize) -> bool {
         let orientation = self
             .orientation
-            .unwrap_or_else(|| Orientation::automatic(area));
+            .unwrap_or_else(|| Orientation::automatic(request.area));
         let mut changed = false;
         resize_in(
             self,
             orientation,
-            area,
-            inner,
-            padding,
-            id,
-            Edges::between(from, to),
-            minimum,
+            request.area,
+            request,
+            Edges::between(request.from, request.to),
             &mut changed,
         );
         changed
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resize_in(
     container: &mut Container,
     orientation: Orientation,
     area: Rect,
-    inner: InnerGaps,
-    padding: i32,
-    id: WindowId,
+    request: &Resize,
     mut edges: Edges,
-    minimum: &dyn Fn(WindowId) -> (i32, i32),
     changed: &mut bool,
 ) -> Edges {
+    let id = request.id;
     let Some(index) = container
         .children
         .iter()
@@ -329,31 +327,26 @@ fn resize_in(
     else {
         return edges;
     };
-    let parts = child_areas(container, orientation, area, inner, padding, None);
+    let parts = child_areas(
+        container,
+        orientation,
+        area,
+        request.inner,
+        request.padding,
+        None,
+    );
     if let Node::Container(group) = &mut container.children[index].node {
         let next = group.orientation.unwrap_or(orientation.opposite());
-        edges = resize_in(
-            group,
-            next,
-            parts[index],
-            inner,
-            padding,
-            id,
-            edges,
-            minimum,
-            changed,
-        );
+        edges = resize_in(group, next, parts[index], request, edges, changed);
+    }
+    if container.mode == Mode::Accordion {
+        // The edges of an accordion's windows are offsets, not splits.
+        return Edges::default();
     }
     let (lo, hi) = match orientation {
         Orientation::Horizontal => (&mut edges.left, &mut edges.right),
         Orientation::Vertical => (&mut edges.top, &mut edges.bottom),
     };
-    if container.mode == Mode::Accordion {
-        // The offsets between accordion windows are not edges to drag.
-        *lo = 0;
-        *hi = 0;
-        return edges;
-    }
     if *lo != 0 && index > 0 {
         shift(
             container,
@@ -361,13 +354,13 @@ fn resize_in(
             &parts,
             index - 1,
             *lo,
-            minimum,
+            request,
             changed,
         );
         *lo = 0;
     }
     if *hi != 0 && index + 1 < container.children.len() {
-        shift(container, orientation, &parts, index, *hi, minimum, changed);
+        shift(container, orientation, &parts, index, *hi, request, changed);
         *hi = 0;
     }
     edges
@@ -381,9 +374,10 @@ fn shift(
     parts: &[Rect],
     first: usize,
     delta: i32,
-    minimum: &dyn Fn(WindowId) -> (i32, i32),
+    request: &Resize,
     changed: &mut bool,
 ) {
+    let minimum = request.minimum;
     let length = |rect: Rect| match orientation {
         Orientation::Horizontal => rect.width,
         Orientation::Vertical => rect.height,
@@ -879,6 +873,25 @@ mod tests {
         (0, 0)
     }
 
+    fn resize(
+        tree: &mut Container,
+        padding: i32,
+        id: WindowId,
+        from: Rect,
+        to: Rect,
+        minimum: &dyn Fn(WindowId) -> (i32, i32),
+    ) -> bool {
+        tree.resize(&Resize {
+            area: area(1000, 600),
+            inner: InnerGaps::all(0),
+            padding,
+            id,
+            from,
+            to,
+            minimum,
+        })
+    }
+
     #[test]
     fn a_shared_edge_moves_the_weights_of_the_group_owning_it() {
         let mut tree = nested();
@@ -892,7 +905,7 @@ mod tests {
             height: 400,
             ..from
         };
-        assert!(tree.resize(area(1000, 600), InnerGaps::all(0), 0, 2, from, to, &none));
+        assert!(resize(&mut tree, 0, 2, from, to, &none));
         let frames = frames_of(&tree);
         assert_eq!(frames[1].1.height, 400);
         assert_eq!(
@@ -912,7 +925,7 @@ mod tests {
             width: 600,
             ..from
         };
-        assert!(tree.resize(area(1000, 600), InnerGaps::all(0), 0, 2, from, to, &none));
+        assert!(resize(&mut tree, 0, 2, from, to, &none));
         let frames = frames_of(&tree);
         assert_eq!(frames[0].1.width, 400);
         assert_eq!(frames[1].1.x, 400);
@@ -934,7 +947,7 @@ mod tests {
             width: 600,
             height: 400,
         };
-        assert!(tree.resize(area(1000, 600), InnerGaps::all(0), 0, 2, from, to, &none));
+        assert!(resize(&mut tree, 0, 2, from, to, &none));
         let frames = frames_of(&tree);
         assert_eq!(frames[0].1.width, 400);
         assert_eq!(frames[1].1.height, 400);
@@ -955,7 +968,7 @@ mod tests {
             width: 700,
             height: 300,
         };
-        assert!(!tree.resize(area(1000, 600), InnerGaps::all(0), 0, 2, from, to, &none));
+        assert!(!resize(&mut tree, 0, 2, from, to, &none));
         assert_eq!(tree, nested());
 
         let mut accordion = Container {
@@ -970,7 +983,7 @@ mod tests {
             height: 600,
         };
         let to = Rect { width: 700, ..from };
-        assert!(!accordion.resize(area(1000, 600), InnerGaps::all(0), 30, 1, from, to, &none));
+        assert!(!resize(&mut accordion, 30, 1, from, to, &none));
     }
 
     #[test]
@@ -988,11 +1001,46 @@ mod tests {
             ..from
         };
         let minimum = |id: WindowId| if id == 1 { (450, 0) } else { (0, 0) };
-        assert!(tree.resize(area(1000, 600), InnerGaps::all(0), 0, 2, from, to, &minimum));
+        assert!(resize(&mut tree, 0, 2, from, to, &minimum));
         assert_eq!(frames_of(&tree)[0].1.width, 450);
         // Already at its smallest: nothing to give.
         let mut tree = nested();
         let tight = |id: WindowId| if id == 1 { (500, 0) } else { (0, 0) };
-        assert!(!tree.resize(area(1000, 600), InnerGaps::all(0), 0, 2, from, to, &tight));
+        assert!(!resize(&mut tree, 0, 2, from, to, &tight));
+    }
+
+    #[test]
+    fn every_edge_of_an_accordion_member_tiles_back() {
+        // A tile beside a vertical accordion: dragging the accordion's
+        // outer edge must not move the split.
+        let mut tree = Container {
+            orientation: Some(Orientation::Horizontal),
+            mode: Mode::Tiles,
+            children: vec![
+                window(1, 1.0),
+                Child {
+                    node: Node::Container(Container {
+                        orientation: Some(Orientation::Vertical),
+                        mode: Mode::Accordion,
+                        children: vec![window(2, 1.0), window(3, 1.0)],
+                    }),
+                    weight: 1.0,
+                },
+            ],
+        };
+        let before = tree.clone();
+        let from = Rect {
+            x: 500,
+            y: 0,
+            width: 500,
+            height: 570,
+        };
+        let to = Rect {
+            x: 400,
+            width: 600,
+            ..from
+        };
+        assert!(!resize(&mut tree, 30, 2, from, to, &none));
+        assert_eq!(tree, before);
     }
 }

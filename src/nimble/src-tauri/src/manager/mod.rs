@@ -1748,6 +1748,8 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
     let marked_for_login = crate::background::has_login_item_marker(args);
     #[cfg(not(target_os = "macos"))]
     let _ = args;
+    #[cfg(target_os = "macos")]
+    crate::tiling::watch::start();
     #[cfg(unix)]
     std::thread::spawn(move || {
         #[cfg(target_os = "macos")]

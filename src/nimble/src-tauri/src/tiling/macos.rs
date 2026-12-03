@@ -414,6 +414,11 @@ struct App {
     overlay: bool,
 }
 
+/// The processes of the regular apps that are running, other than Nimble.
+pub(super) fn app_pids() -> Vec<i32> {
+    running_apps("").into_iter().map(|app| app.pid).collect()
+}
+
 /// Regular apps that are running, other than Nimble.
 fn running_apps(overlay: &str) -> Vec<App> {
     autoreleasepool(|_| {
