@@ -41,6 +41,60 @@ export interface BarState {
   revision: number;
   display: BarDisplay;
   workspaces: BarWorkspaces;
+  panel: BarPanel | null;
+}
+
+/** Mirrors `PanelId` in src-tauri/src/bar/panels.rs. */
+export type BarPanelId = "overview";
+
+/** Mirrors `OpenPanel` in src-tauri/src/bar/panels.rs. Sizes are in AppKit points. */
+export interface BarPanel {
+  id: BarPanelId;
+  session: number;
+  width: number;
+  height: number;
+  inset: number;
+  lastStart: number;
+  overview: BarOverview | null;
+}
+
+/** Mirrors `Overview` in src-tauri/src/bar/overview.rs. */
+export interface BarOverview {
+  displays: BarOverviewDisplay[];
+}
+
+/** Mirrors `OverviewDisplay` in src-tauri/src/bar/overview.rs. */
+export interface BarOverviewDisplay {
+  id: string | null;
+  name: string;
+  workspaces: BarOverviewWorkspace[];
+}
+
+/** Mirrors `OverviewWorkspace` in src-tauri/src/bar/overview.rs. */
+export interface BarOverviewWorkspace {
+  name: string;
+  showing: boolean;
+  windows: number;
+  chord: string | null;
+  tiles: BarOverviewTile[];
+}
+
+/** Mirrors `Tile` in src-tauri/src/bar/overview.rs. Coordinates are fractions of the display. */
+export interface BarOverviewTile {
+  id: number;
+  app: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export function barPanelOpen(id: BarPanelId): Promise<void> {
+  return invoke("bar_panel_open", { id });
+}
+
+export function barPanelClose(): Promise<void> {
+  return invoke("bar_panel_close");
 }
 
 /** Sent to the display's webview when its layout or Workspaces change. */

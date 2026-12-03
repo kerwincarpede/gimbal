@@ -543,6 +543,60 @@ impl Manager {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn bar_overview(&self) -> crate::bar::overview::Overview {
+        use crate::bar::overview::{Overview, OverviewDisplay, OverviewWorkspace};
+        use crate::tiling::{actions::DeskCommand, rules::ShortcutValue};
+        let state = self.state.lock().unwrap();
+        if state.ownership() != "manager" {
+            return Overview::default();
+        }
+        let screens = crate::tiling::screens(&state.observation.displays);
+        let tiler = self.tiler.lock().unwrap();
+        let config = &state.tiling_config;
+        let mut keys = std::collections::BTreeMap::new();
+        for (chord, binding) in &config.shortcuts.direct {
+            if let ShortcutValue::Command(text) = binding
+                && let Some(command) = DeskCommand::parse(text)
+                && command.command == "desk-switch"
+                && let Some(name) = command.desk
+            {
+                keys.entry(name).or_insert(chord);
+            }
+        }
+        let mut displays = Vec::<OverviewDisplay>::new();
+        for row in state.desks.bar_rows(&screens) {
+            let screen = screens
+                .iter()
+                .find(|screen| Some(&screen.id) == row.display_id.as_ref());
+            let display = match displays
+                .iter()
+                .position(|display| display.id == row.display_id)
+            {
+                Some(index) => &mut displays[index],
+                None => {
+                    displays.push(OverviewDisplay {
+                        id: row.display_id,
+                        name: screen
+                            .map_or_else(|| "Unassigned".into(), |screen| screen.name.clone()),
+                        workspaces: Vec::new(),
+                    });
+                    displays.last_mut().unwrap()
+                }
+            };
+            display.workspaces.push(OverviewWorkspace {
+                chord: keys.get(&row.name).map(|chord| (*chord).clone()),
+                tiles: screen.map_or_else(Vec::new, |screen| {
+                    tiler.overview_tiles(&row.name, screen, config)
+                }),
+                name: row.name,
+                showing: row.showing,
+                windows: row.windows,
+            });
+        }
+        Overview { displays }
+    }
+
     fn wake(&self) {
         if let Some(tx) = self.events.get() {
             let _ = tx.send(Event::Wake);
@@ -2144,6 +2198,8 @@ fn run_loop(
     let mut tick = Instant::now();
     #[cfg(target_os = "macos")]
     let mut bar_workspaces = None;
+    #[cfg(target_os = "macos")]
+    let mut bar_overview = None;
     loop {
         let now = Instant::now();
         if now >= tick {
@@ -2168,6 +2224,25 @@ fn run_loop(
             }
         } else {
             bar_workspaces = None;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let id = crate::bar::panels::PanelId::Overview;
+            let sessions =
+                if crate::bar::has_visible_panels() && crate::bar::panels::is_open(app, id) {
+                    crate::bar::open_sessions(app, id)
+                } else {
+                    Vec::new()
+                };
+            if sessions.is_empty() {
+                bar_overview = None;
+            } else {
+                let next = (sessions, manager.bar_overview());
+                if bar_overview.as_ref() != Some(&next) {
+                    crate::bar::publish_overview(app, next.0.clone(), next.1.clone());
+                    bar_overview = Some(next);
+                }
+            }
         }
         manager.poll_actions(Instant::now());
         let active = manager.state.lock().unwrap().keys_active(Instant::now());

@@ -4,7 +4,8 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import { Icon } from "../app/icons";
 import { liveWorkspaces } from "../live-workspaces/api";
-import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, barClose, barOpenWorkspaces, barRelease, barState, type BarState } from "./api";
+import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, barClose, barOpenWorkspaces, barPanelClose, barPanelOpen, barRelease, barState, type BarState } from "./api";
+import { PanelHost } from "./panels/PanelHost";
 import { moveFocus } from "./keyboard";
 import { WorkspaceButton } from "./WorkspaceButtons";
 import { limitSlots, splitSlots, workspaceSlots } from "./workspaces";
@@ -18,12 +19,34 @@ export default function BarWindow() {
   // Set while `bar-focus` has the keyboard, so the white outline shows only then.
   const [keyboard, setKeyboard] = useState(false);
   const bar = useRef<HTMLElement>(null);
+  const [overviewTrigger, setOverviewTrigger] = useState<HTMLButtonElement | null>(null);
+  const panel = state?.panel;
+  const changingPanel = useRef(false);
   const run = (action: Promise<unknown>) => {
     setFailure(null);
     void action.catch((error: unknown) => setFailure(String(error)));
   };
   const openWorkspaces = () => run(barOpenWorkspaces());
+  const changePanel = (action: () => Promise<unknown>) => {
+    if (changingPanel.current) return;
+    changingPanel.current = true;
+    run(action().finally(() => { changingPanel.current = false; }));
+  };
+  const closeOverview = () => changePanel(barPanelClose);
+  const toggleOverview = (trigger: HTMLButtonElement) => {
+    if (panel) {
+      closeOverview();
+    } else {
+      setOverviewTrigger(trigger);
+      changePanel(() => barPanelOpen("overview"));
+    }
+  };
   const switchTo = (name: string) => run(liveWorkspaces({ kind: "manage", action: { switch: name } }));
+
+  const switchFromOverview = (name: string) => changePanel(async () => {
+    await barPanelClose();
+    await liveWorkspaces({ kind: "manage", action: { switch: name } });
+  });
 
   const stops = () => Array.from(bar.current?.querySelectorAll<HTMLButtonElement>("nav .bar-slot") ?? []);
   const leave = () => {
@@ -35,16 +58,18 @@ export default function BarWindow() {
   const onKeyDown = (event: globalThis.KeyboardEvent) => {
     if (event.key === "Escape") {
       event.preventDefault();
-      leave();
+      if (panel) closeOverview();
+      else leave();
       return;
     }
+    if (panel) return;
     const buttons = stops();
     const index = buttons.findIndex((button) => button === document.activeElement);
     if (event.key === "Enter" || event.key === " ") {
       if (index >= 0) {
         event.preventDefault();
         buttons[index].click();
-        leave();
+        if (!buttons[index].hasAttribute("data-panel-trigger")) leave();
       }
       return;
     }
@@ -56,10 +81,21 @@ export default function BarWindow() {
   };
 
   useEffect(() => {
-    if (!keyboard) return;
+    if (!keyboard && !panel) return;
     // Keys go to the document, so Escape works even when no slot has focus.
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
+  });
+
+  useEffect(() => {
+    if (!panel) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Element && !event.target.closest(".bar-panel, [data-panel-trigger]")) {
+        closeOverview();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
   });
 
   useEffect(() => {
@@ -81,6 +117,7 @@ export default function BarWindow() {
     const focus = getCurrentWindow().listen(BAR_FOCUS_EVENT, () => {
       if (disposed) return;
       setKeyboard(true);
+      if (document.activeElement?.closest(".bar-panel")) return;
       const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("nav .bar-slot"));
       (buttons.find((button) => button.hasAttribute("aria-current")) ?? buttons[0])?.focus();
     });
@@ -88,7 +125,9 @@ export default function BarWindow() {
     const resigned = getCurrentWindow().listen(BAR_RESIGNED_EVENT, () => {
       if (disposed) return;
       setKeyboard(false);
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      if (document.activeElement instanceof HTMLElement && document.activeElement.matches(".bar-slot")) {
+        document.activeElement.blur();
+      }
     });
     void subscription.then(() => disposed ? undefined : barState().then(update)).catch(() => {});
     return () => {
@@ -107,17 +146,26 @@ export default function BarWindow() {
   const visible = limitSlots(slots);
   const overflow = slots.length - visible.length;
   const buttons = visible.map((slot) => (
-    <WorkspaceButton key={`workspace:${slot.workspace.name}`} slot={slot} onSwitch={switchTo} />
+    <WorkspaceButton
+      key={`workspace:${slot.workspace.name}`}
+      slot={slot}
+      onSwitch={switchTo}
+      onOverview={toggleOverview}
+      overviewOpen={Boolean(panel)}
+    />
   ));
   if (overflow) {
     buttons.push(
-      <button key="overflow" type="button" className="bar-slot bar-overflow" aria-label={`${overflow} more Workspaces`} onClick={openWorkspaces}>
+      <button key="overflow" type="button" className="bar-slot bar-overflow"
+        aria-label={`${overflow} more Workspaces`} aria-haspopup="dialog" aria-expanded={Boolean(panel)}
+        data-panel-trigger onClick={(event) => toggleOverview(event.currentTarget)}>
         +{overflow}
       </button>,
     );
   }
   const [left, right] = splitSlots(buttons, notched);
   const geometry = {
+    "--bar-height": `${Math.max(32, display.notchHeight)}px`,
     "--bar-camera-width": `${display.notchWidth}px`,
     "--bar-camera-offset": `${display.notchOffset}px`,
   } as CSSProperties;
@@ -126,7 +174,7 @@ export default function BarWindow() {
   const widget = (id: string) => {
     if (id !== "workspaces") return null;
     return (
-      <nav key={id} aria-label="Workspaces" className={`bar-centre${notched ? " bar-split" : ""}`}>
+      <nav key={id} data-panel-owner aria-label="Workspaces" className={`bar-centre${notched ? " bar-split" : ""}`}>
         <div className="bar-workspace-row">
           {workspaces.managing ? left : <span className="bar-status">{rail ? "Off" : "Window management is off"}</span>}
         </div>
@@ -149,35 +197,48 @@ export default function BarWindow() {
   );
   const className = `workspace-bar bar-${display.layout}${rail ? " bar-rail" : ""}${display.narrow ? " bar-narrow" : ""}`;
 
+  const detail = panel && workspaces.managing && (
+    <PanelHost
+      key={panel.session}
+      panel={panel}
+      displayId={display.id}
+      layout={display.layout}
+      trigger={overviewTrigger}
+      onSwitch={switchFromOverview}
+    />
+  );
+
   if (rail) {
     return (
       <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}>
-        <div className="bar-rail-top">
+        <div className="bar-rail-top" data-panel-owner>
           {open}
           {groups.left.map(widget)}
         </div>
         <hr className="bar-divider" />
         <div className="bar-rail-middle">{groups.centre.map(widget)}</div>
-        <div className="bar-rail-bottom">
+        <div className="bar-rail-bottom" data-panel-owner>
           {problem}
           {groups.right.map(widget)}
           {close}
         </div>
+        {detail}
       </main>
     );
   }
   return (
     <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}>
-      <div className="bar-leading">
+      <div className="bar-leading" data-panel-owner>
         {open}
         {groups.left.map(widget)}
         {problem}
       </div>
       {groups.centre.map(widget)}
-      <div className="bar-trailing">
+      <div className="bar-trailing" data-panel-owner>
         {groups.right.map(widget)}
         {close}
       </div>
+      {detail}
     </main>
   );
 }

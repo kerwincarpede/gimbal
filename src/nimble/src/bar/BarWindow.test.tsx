@@ -1,10 +1,10 @@
 import { emit } from "@tauri-apps/api/event";
 import { mockWindows } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockCommands } from "../test/mockCommands";
 import BarWindow from "./BarWindow";
-import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, type BarLayout, type BarState, type BarWidgetSetting } from "./api";
+import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, type BarLayout, type BarPanel, type BarState, type BarWidgetSetting } from "./api";
 
 function displayState(
   count: number,
@@ -14,6 +14,7 @@ function displayState(
 ): BarState {
   return {
     revision: 1,
+    panel: null,
     display: { id: "local", notchWidth: notched ? 160 : 0, notchHeight: notched ? 32 : 0, notchOffset: 0, layout, narrow: false, widgets },
     workspaces: {
       managing: true,
@@ -55,7 +56,7 @@ describe("Workspace bar", () => {
     const state = displayState(12);
     const calls = mockCommands({
       bar_state: () => state,
-      bar_open_workspaces: () => null,
+      bar_panel_open: () => null,
       bar_close: () => null,
     });
     render(<BarWindow />);
@@ -68,7 +69,7 @@ describe("Workspace bar", () => {
     fireEvent.click(overflow);
     fireEvent.click(screen.getByRole("button", { name: "Close Workspace bar" }));
     await waitFor(() => {
-      expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_open_workspaces" }));
+      expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_panel_open" }));
       expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_close" }));
     });
   });
@@ -162,11 +163,11 @@ describe("Workspace bar", () => {
     expect(first).toHaveFocus();
   });
 
-  it("activates with Space, reaches +N with End and opens Workspaces, and leaves on blur", async () => {
+  it("activates with Space, reaches +N with End and opens the overview, and leaves on blur", async () => {
     const calls = mockCommands({
       bar_state: () => displayState(12),
       bar_release: () => null,
-      bar_open_workspaces: () => null,
+      bar_panel_open: () => null,
       live_workspace_request: () => null,
     });
     render(<BarWindow />);
@@ -184,7 +185,7 @@ describe("Workspace bar", () => {
     fireEvent.keyDown(document.activeElement as Element, { key: "End" });
     expect(screen.getByRole("button", { name: "3 more Workspaces" })).toHaveFocus();
     fireEvent.keyDown(document.activeElement as Element, { key: "Enter" });
-    await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_open_workspaces" })));
+    await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_panel_open" })));
     await act(() => emit(BAR_FOCUS_EVENT));
     await waitFor(() => expect(bar).toHaveAttribute("data-keyboard", "true"));
     fireEvent(window, new Event("blur"));
@@ -217,5 +218,136 @@ describe("Workspace bar", () => {
     await waitFor(() => expect(bar).not.toHaveAttribute("data-keyboard"));
     expect(document.activeElement?.classList.contains("bar-slot")).toBe(false);
     expect(calls.some((call) => call.cmd === "bar_release")).toBe(false);
+  });
+});
+
+
+const longName = "A Workspace with a name too long to fit on one card";
+
+const openPanel: BarPanel = {
+  id: "overview",
+  session: 2,
+  width: 600,
+  height: 420,
+  inset: 0,
+  lastStart: 400,
+  overview: {
+    displays: [
+      { id: "external", name: "Studio Display", workspaces: [
+        { name: "Showing elsewhere", showing: true, windows: 2, chord: null, tiles: [] },
+      ] },
+      { id: "local", name: "MacBook Display", workspaces: [
+        { name: longName, showing: true, windows: 1, chord: "Alt+1",
+          tiles: [{ id: 42, app: "Terminal", x: 0.25, y: 0, width: 0.75, height: 1 }] },
+        { name: "Empty desk", showing: false, windows: 0, chord: null, tiles: [] },
+        ...Array.from({ length: 12 }, (_, index) => ({
+          name: `Other Workspace ${index + 1}`, showing: false, windows: 0, chord: null, tiles: [],
+        })),
+      ] },
+    ],
+  },
+};
+
+describe("Workspaces overview", () => {
+  beforeEach(() => mockWindows("bar-local"));
+
+  function mockOverview(layout: BarLayout = "wings") {
+    const state = displayState(12, layout === "wings", layout);
+    let revision = state.revision;
+    const push = (panel: BarPanel | null) => emit(BAR_STATE_EVENT, { ...state, revision: ++revision, panel });
+    const calls = mockCommands({
+      bar_state: () => state,
+      bar_panel_open: async () => { await push(openPanel); return null; },
+      bar_panel_close: async () => { await push(null); return null; },
+      live_workspace_request: () => null,
+    });
+    render(<BarWindow />);
+    return { calls, push };
+  }
+
+  it("opens from the current Workspace and lays out cards in display rows", async () => {
+    const { calls } = mockOverview();
+    const current = await screen.findByRole("button", { name: "Workspace Code" });
+    fireEvent.click(current);
+    const overview = await screen.findByRole("dialog", { name: "Workspaces overview" });
+    expect(current).toHaveAttribute("aria-expanded", "true");
+    expect(calls).toContainEqual({ cmd: "bar_panel_open", payload: { id: "overview" } });
+    expect(within(overview).getAllByRole("region").map((row) => row.getAttribute("aria-label")))
+      .toEqual(["MacBook Display", "Studio Display"]);
+    const card = within(overview).getByRole("button", { name: longName });
+    expect(card).toHaveFocus();
+    expect(card).toHaveAccessibleDescription("1 window Current ⌥1");
+    expect(within(card).getByTitle(longName)).toHaveClass("bar-overview-name");
+    expect(within(card).getByTitle("Terminal")).toHaveStyle({ left: "25%", width: "75%" });
+    const empty = within(overview).getByRole("button", { name: "Empty desk" });
+    expect(empty).toHaveAccessibleDescription("0 windows Empty");
+    expect(empty).toHaveAttribute("data-empty", "true");
+    expect(within(overview).getByRole("button", { name: "Showing elsewhere" }))
+      .toHaveAccessibleDescription("2 windows Showing");
+    expect(within(within(overview).getByRole("region", { name: "MacBook Display" })).getAllByRole("button")).toHaveLength(14);
+
+    fireEvent.click(current);
+    await waitFor(() => expect(overview).not.toBeInTheDocument());
+  });
+
+  it("moves along and between rows, reveals the card, and switches with Enter", async () => {
+    const { calls } = mockOverview("rail-right");
+    fireEvent.click(await screen.findByRole("button", { name: "3 more Workspaces" }));
+    const overview = await screen.findByRole("dialog");
+    const currentCard = within(overview).getByRole("button", { name: longName });
+    const empty = within(overview).getByRole("button", { name: "Empty desk" });
+    const showing = within(overview).getByRole("button", { name: "Showing elsewhere" });
+    const scroll = vi.fn();
+    showing.scrollIntoView = scroll;
+    fireEvent.keyDown(currentCard, { key: "ArrowRight" });
+    expect(empty).toHaveFocus();
+    fireEvent.keyDown(empty, { key: "ArrowDown" });
+    expect(showing).toHaveFocus();
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+    fireEvent.keyDown(showing, { key: "ArrowUp" });
+    expect(currentCard).toHaveFocus();
+    fireEvent.keyDown(currentCard, { key: "Enter" });
+    await waitFor(() => expect(calls).toContainEqual({
+      cmd: "live_workspace_request", payload: { request: { kind: "manage", action: { switch: longName } } },
+    }));
+    expect(overview).not.toBeInTheDocument();
+    expect(calls.findIndex(({ cmd }) => cmd === "bar_panel_close")).toBeLessThan(
+      calls.findIndex(({ cmd }) => cmd === "live_workspace_request"),
+    );
+  });
+
+  it("dismisses with Escape and an outside click, and switches by card click", async () => {
+    const { calls } = mockOverview("full");
+    const trigger = await screen.findByRole("button", { name: "3 more Workspaces" });
+    fireEvent.click(trigger);
+    let overview = await screen.findByRole("dialog");
+    fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+    await waitFor(() => expect(overview).not.toBeInTheDocument());
+
+    fireEvent.click(trigger);
+    overview = await screen.findByRole("dialog");
+    fireEvent.pointerDown(document.body);
+    await waitFor(() => expect(overview).not.toBeInTheDocument());
+
+    fireEvent.click(trigger);
+    overview = await screen.findByRole("dialog");
+    fireEvent.click(within(overview).getByRole("button", { name: "Empty desk" }));
+    await waitFor(() => expect(calls).toContainEqual({
+      cmd: "live_workspace_request", payload: { request: { kind: "manage", action: { switch: "Empty desk" } } },
+    }));
+    expect(overview).not.toBeInTheDocument();
+  });
+
+  it("waits for pushed detail and ignores older snapshots", async () => {
+    const { push } = mockOverview("rail-left");
+    await screen.findByRole("main");
+    await act(() => push({ ...openPanel, overview: null }));
+    expect(screen.getByRole("status")).toHaveTextContent("Loading Workspaces");
+    await act(() => push(openPanel));
+    expect(screen.getByRole("button", { name: longName })).toHaveFocus();
+    await act(() => emit(BAR_STATE_EVENT, { ...displayState(12), panel: null }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await act(() => push({ ...openPanel, overview: { displays: [] } }));
+    expect(screen.getByText("No Workspaces")).toBeInTheDocument();
   });
 });

@@ -4,6 +4,9 @@
 mod layout;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) mod overview;
+pub(crate) mod panels;
 pub(crate) mod settings;
 #[cfg(target_os = "macos")]
 mod spaces;
@@ -57,10 +60,12 @@ pub(crate) struct Snapshot {
     display: Display,
     #[cfg(target_os = "macos")]
     workspaces: Workspaces,
+    #[cfg(target_os = "macos")]
+    panel: Option<panels::OpenPanel>,
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{has_visible_panels, publish};
+pub(crate) use macos::{has_visible_panels, open_sessions, publish, publish_overview};
 
 /// Connected displays as id, name and whether they have a camera notch.
 #[cfg(target_os = "macos")]

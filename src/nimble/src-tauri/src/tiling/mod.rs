@@ -1302,6 +1302,37 @@ impl Tiler {
         }
     }
 
+    /// Projects a Workspace tree on its display without moving windows or
+    /// sampling Accessibility. Parked windows keep their places in the tree.
+    #[cfg(any(test, target_os = "macos"))]
+    pub(crate) fn overview_tiles(
+        &self,
+        desk: &str,
+        screen: &Screen,
+        config: &TilingConfig,
+    ) -> Vec<crate::bar::overview::Tile> {
+        let engine = &self.engine;
+        let Some(tree) = engine.trees.get(desk) else {
+            return Vec::new();
+        };
+        let area = config.tiling_area(&screen.id, &screen.name, screen.work_area);
+        let inner = config.inner_for(&screen.id, &screen.name);
+        let focus = engine
+            .tree_focus
+            .get(desk)
+            .copied()
+            .filter(|id| tree.holds(*id));
+        let fullscreen = engine.fullscreen.get(desk);
+        tree.frames(area, inner, config.accordion_padding, focus)
+            .into_iter()
+            .filter_map(|(id, frame)| {
+                let app = &engine.apps.get(&id)?.1;
+                let frame = if fullscreen == Some(&id) { area } else { frame };
+                crate::bar::overview::Tile::new(id, app.clone(), frame, screen.work_area)
+            })
+            .collect()
+    }
+
     /// Resolves a bench window through the same AX identity table as tiling.
     #[cfg(target_os = "macos")]
     pub(crate) fn identify(
@@ -2834,6 +2865,46 @@ mod tests {
         assert_eq!(tiler.capture_order(), [(3, "2".into(), 0)]);
         tiler.observed.clear();
         assert!(tiler.capture_order().is_empty());
+    }
+
+    #[test]
+    fn overview_projects_an_inactive_tree_without_observing_or_moving_windows() {
+        struct OverviewDesktop;
+        impl Desktop for OverviewDesktop {
+            fn windows(&mut self) -> Result<Vec<Observed>, String> {
+                panic!("the overview must use the existing tree")
+            }
+            fn apply(&mut self, _: &[Move]) {
+                panic!("the overview must not move windows")
+            }
+        }
+        let screens = [screen("A", "Built-in", rect(-1000, 0, 1000, 500), true)];
+        let mut tiler = Tiler::new(Box::new(OverviewDesktop));
+        tiler.engine.desks = desks(
+            &[(7, "Hidden")],
+            &[("Hidden", "A"), ("Shown", "A")],
+            &[("A", "Shown")],
+        );
+        let config = no_gaps();
+        let moves = tiler.engine.step(
+            &screens,
+            &[window(7, "Editor", rect(-990, 20, 100, 100))],
+            &config,
+        );
+        assert!(moves.is_empty());
+        let tiles = tiler.overview_tiles("Hidden", &screens[0], &config);
+        assert_eq!(tiles.len(), 1);
+        assert_eq!(tiles[0].id, 7);
+        assert_eq!(tiles[0].app, "Editor");
+        assert_eq!(
+            (tiles[0].x, tiles[0].y, tiles[0].width, tiles[0].height),
+            (0.0, 0.0, 1.0, 1.0)
+        );
+        assert!(
+            tiler
+                .overview_tiles("Shown", &screens[0], &config)
+                .is_empty()
+        );
     }
 
     #[test]

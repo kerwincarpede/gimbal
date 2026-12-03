@@ -1,7 +1,12 @@
 import { useId } from "react";
 import type { WorkspaceSlot } from "./workspaces";
 
-export function WorkspaceButton({ slot, onSwitch }: { slot: WorkspaceSlot; onSwitch: (name: string) => void }) {
+export function WorkspaceButton({ slot, onSwitch, onOverview, overviewOpen }: {
+  slot: WorkspaceSlot;
+  onSwitch: (name: string) => void;
+  onOverview: (trigger: HTMLButtonElement) => void;
+  overviewOpen: boolean;
+}) {
   const descriptionId = useId();
   const { current, showingElsewhere, workspace, number } = slot;
   const label = `Workspace ${workspace.name}`;
@@ -13,7 +18,10 @@ export function WorkspaceButton({ slot, onSwitch }: { slot: WorkspaceSlot; onSwi
     <button
       type="button"
       className="bar-slot"
-      onClick={() => onSwitch(workspace.name)}
+      onClick={(event) => current ? onOverview(event.currentTarget) : onSwitch(workspace.name)}
+      data-panel-trigger={current || undefined}
+      aria-haspopup={current ? "dialog" : undefined}
+      aria-expanded={current ? overviewOpen : undefined}
       aria-label={label}
       aria-describedby={descriptionId}
       aria-current={current || undefined}
