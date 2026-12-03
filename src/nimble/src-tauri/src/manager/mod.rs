@@ -143,6 +143,8 @@ struct State {
     isolation: Isolation,
     isolation_reason: Option<String>,
     isolation_visibility: Option<String>,
+    /// Displays skipped or hiding with a sliver, from the last admission.
+    isolation_note: Option<String>,
     observed_topology: Option<Topology>,
     isolation_recovery_error: Option<String>,
     pending_exclusion_releases: Vec<PendingExclusionRelease>,
@@ -269,6 +271,15 @@ struct Manager {
     command_log: Option<command_log::Log>,
 }
 
+/// The admission note and the visibility reason, together when both exist.
+#[cfg(unix)]
+fn join_reasons(note: &Option<String>, visibility: &Option<String>) -> Option<String> {
+    match (note, visibility) {
+        (Some(note), Some(visibility)) => Some(format!("{note} {visibility}")),
+        (note, visibility) => note.clone().or_else(|| visibility.clone()),
+    }
+}
+
 #[cfg(unix)]
 impl Manager {
     #[cfg(test)]
@@ -312,6 +323,7 @@ impl Manager {
                 isolation_visibility: Some(
                     "Waiting for a fresh Workspace visibility sample.".into(),
                 ),
+                isolation_note: None,
                 observed_topology: None,
                 isolation_recovery_error: None,
                 pending_exclusion_releases: Vec::new(),
@@ -745,6 +757,7 @@ impl Manager {
         if state.isolation.needs_recovery() {
             let _ = Self::recover_isolation(state, tiler, screens);
         }
+        state.isolation_note = None;
         let (topology, reason) = if !state.pending_exclusion_releases.is_empty() {
             (None, state.isolation_recovery_error.clone())
         } else {
@@ -754,13 +767,13 @@ impl Manager {
                     Some("Waiting for a fresh display arrangement.".into()),
                 ),
                 Some(Ok(topology)) => match state.isolation.admission(&topology, screens) {
-                    Ok(note) if tiler.ready_for_isolation() => (
-                        Some(topology),
-                        match (state.isolation_visibility.clone(), note) {
-                            (Some(visibility), Some(note)) => Some(format!("{note} {visibility}")),
-                            (visibility, note) => visibility.or(note),
-                        },
-                    ),
+                    Ok(note) if tiler.ready_for_isolation() => {
+                        state.isolation_note = note;
+                        (
+                            Some(topology),
+                            join_reasons(&state.isolation_note, &state.isolation_visibility),
+                        )
+                    }
                     Ok(_) => (
                         None,
                         Some("Waiting for the window manager's first placement sample.".into()),
@@ -803,9 +816,7 @@ impl Manager {
         } else {
             None
         };
-        state
-            .isolation_reason
-            .clone_from(&state.isolation_visibility);
+        state.isolation_reason = join_reasons(&state.isolation_note, &state.isolation_visibility);
     }
 
     fn refresh(&self) {

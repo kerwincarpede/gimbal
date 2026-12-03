@@ -24,7 +24,7 @@ Put the PATH line in your shell profile if needed. The link follows app upgrades
 | `nimble workspace-send NAME` | Sends the focused window to a Workspace and stays on the current Workspace, focusing its last-focused remaining window. |
 | `nimble workspace-send-and-follow NAME` | Sends the focused window to a Workspace and follows it. |
 | `nimble workspace-move-all-then-switch NAME` | Sends the current Workspace’s eligible windows together and switches to their destination. |
-| `nimble bring-all-back` | Recovers journalled windows and restores session frames, then releases ownership. Also, if no window has been hidden since Nimble started or since the last recovery, brings stranded eligible windows onto a connected display. |
+| `nimble bring-all-back` | Recovers journalled windows and restores session frames, then releases ownership. Also, only while Nimble hasn't hidden a window this session (a journal left from the previous run counts as hidden), brings stranded eligible windows onto a connected display. |
 | `nimble bench-switch NAME` | Warmly switches to a saved bench by exact name (case-insensitive, trimmed). |
 | `nimble bench-back` | Switches back to the previous bench active in this session. |
 | `nimble bench-reapply` | Reapplies the current bench's saved window placements, including Workspace targets on macOS. |
@@ -97,7 +97,7 @@ Run `nimble status` to see `workspaceMode` and any `workspaceFallbackReason`. `w
 
 Choose **Bring all windows back** from the menu bar or the **More** menu in **Workspaces**, or run `nimble bring-all-back`, to recover windows even with management off. Before it hides a window, Nimble saves the original frames in local app data. A restart, display change or return of Accessibility access lets Nimble retry a pending recovery. If the original display is gone, the restored frame fits on a connected display. Nimble confirms the window's identity and reads back its frame before removing it from the journal. If you revoked access, restore it in **System Settings → Privacy & Security → Accessibility**. Any outstanding error appears in `recoveryError`.
 
-Nimble also attempts recovery on normal quit. If no window has been hidden since Nimble started or since the last recovery, **Bring all windows back** can bring eligible windows whose centres lie outside all connected work areas back into view. The [prototype recovery results](desk-recovery.md) cover the disposable fixtures. Use the [macOS cutover test sheet](daily-driver-cutover.md) to verify recovery on an installed release.
+Nimble also attempts recovery on normal quit. Only while Nimble hasn't hidden a window this session (a journal left from the previous run counts as hidden), **Bring all windows back** can bring eligible windows whose centres lie outside all connected work areas back into view. The [prototype recovery results](desk-recovery.md) cover the disposable fixtures. Use the [macOS cutover test sheet](daily-driver-cutover.md) to verify recovery on an installed release.
 
 ## Bench Workspace targets
 

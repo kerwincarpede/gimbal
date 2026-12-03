@@ -505,7 +505,10 @@ mod tests {
         assert_eq!(enabled, response(&mut first));
         assert_eq!(enabled, response(&mut second));
         drop(first);
-        assert_eq!(enabled, response(&mut request(manager, 1, "subscribe")));
+        // A later tick may add a reason, so a new subscriber sees the latest.
+        let latest = response(&mut request(manager, 1, "subscribe"));
+        assert_eq!(latest["ownership"], "manager");
+        assert!(latest["revision"].as_u64() >= enabled["revision"].as_u64());
     }
     #[test]
     fn disable_releases_ownership_and_notifies_subscribers_once() {
@@ -518,7 +521,7 @@ mod tests {
         let disabled = response(&mut request(manager.clone(), 1, "disable"));
         assert_eq!(disabled["ownership"], "disabled");
         assert_eq!(disabled["enabled"], false);
-        assert_eq!(disabled["revision"], 2);
+        assert_eq!(disabled["revision"], 3);
         assert_eq!(response(&mut subscriber), disabled);
         assert_eq!(response(&mut request(manager, 1, "disable")), disabled);
     }
