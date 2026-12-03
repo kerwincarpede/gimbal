@@ -57,7 +57,7 @@ pub fn states_for(displays: &[(String, Rect)], zone: Option<(Rect, Zone)>) -> Ve
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use std::sync::Mutex;
+    use std::sync::{Mutex, OnceLock};
 
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSWindow, NSWindowOrderingMode};
@@ -70,16 +70,25 @@ mod macos {
     /// What is on screen now, so an unchanged zone is not sent again.
     static SHOWN: Mutex<Option<(Rect, Zone, Option<u64>)>> = Mutex::new(None);
 
-    /// A drag is under way, or just ended. While it is, the overlay follows
-    /// the pointer; when it ends the overlay clears. `below` is the dragged
-    /// window's number, which the overlay stays under.
-    pub fn follow<R: Runtime>(app: &AppHandle<R>, dragging: bool, below: Option<u64>) {
+    /// The app, kept so the watcher thread can show the overlay.
+    static APP: OnceLock<AppHandle<tauri::Wry>> = OnceLock::new();
+
+    pub fn install(app: AppHandle<tauri::Wry>) {
+        let _ = APP.set(app);
+    }
+
+    /// While the button is down on a dragged window the overlay follows the
+    /// pointer; when the drag ends it clears.
+    pub fn follow(dragging: bool) {
+        let Some(app) = APP.get() else {
+            return;
+        };
         let zone = if dragging {
             crate::manager::drop_zone_now()
         } else {
             None
         };
-        let next = zone.map(|(rect, zone)| (rect, zone, below));
+        let next = zone.map(|(rect, zone, below)| (rect, zone, below.map(u64::from)));
         {
             let mut shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
             if *shown == next {
@@ -88,6 +97,8 @@ mod macos {
             *shown = next;
         }
         let handle = app.clone();
+        let zone = zone.map(|(rect, zone, _)| (rect, zone));
+        let below = next.and_then(|(_, _, below)| below);
         let _ = app.run_on_main_thread(move || show(&handle, zone, below));
     }
 
@@ -102,6 +113,7 @@ mod macos {
             Vec::new()
         };
         let mut displays = Vec::new();
+        let mut fresh = false;
         for (index, monitor) in monitors.iter().enumerate() {
             let scale = monitor.scale_factor().max(f64::MIN_POSITIVE);
             let (position, size) = (monitor.position(), monitor.size());
@@ -113,9 +125,10 @@ mod macos {
                 height: (f64::from(size.height) / scale).round() as i32,
             };
             let label = format!("{LABEL_PREFIX}{index}");
-            let window = app
-                .get_webview_window(&label)
-                .or_else(|| crate::highlight::create_panel(app, &label, "dropzone"));
+            let window = app.get_webview_window(&label).or_else(|| {
+                fresh = true;
+                crate::highlight::create_panel(app, &label, "dropzone")
+            });
             if let Some(window) = window {
                 let _ = window.set_position(tauri::LogicalPosition::new(area.x, area.y));
                 let _ = window.set_size(tauri::LogicalSize::new(area.width, area.height));
@@ -127,6 +140,9 @@ mod macos {
         } else {
             Vec::new()
         };
+        if fresh {
+            resend_soon();
+        }
         // Every overlay already made is told, so a hidden one clears.
         for (label, window) in app.webview_windows() {
             if !label.starts_with(LABEL_PREFIX) {
@@ -142,6 +158,17 @@ mod macos {
             let _ = window.emit_to(label.as_str(), STATE_EVENT, &payload);
             order(mtm, &window, visible, below);
         }
+    }
+
+    /// A new overlay's page has not loaded yet, so it misses the first state:
+    /// forget what was shown, and the next look sends it again.
+    fn resend_soon() {
+        let _ = std::thread::Builder::new()
+            .name("nimble-dropzone-resend".into())
+            .spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            });
     }
 
     /// Shows the overlay just under the dragged window, which is above the
@@ -174,10 +201,16 @@ mod macos {
     }
 }
 
-/// A drag started, moved or ended: shows or clears the drop zone.
+/// Keeps the app, so the window watcher can show the overlay.
 #[cfg(target_os = "macos")]
-pub fn follow<R: tauri::Runtime>(app: &tauri::AppHandle<R>, dragging: bool, below: Option<u64>) {
-    macos::follow(app, dragging, below);
+pub fn install(app: tauri::AppHandle<tauri::Wry>) {
+    macos::install(app);
+}
+
+/// A drag is under way or ended: shows or clears the drop zone.
+#[cfg(target_os = "macos")]
+pub fn follow(dragging: bool) {
+    macos::follow(dragging);
 }
 
 #[cfg(test)]

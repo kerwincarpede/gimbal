@@ -1871,6 +1871,7 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
         }
         #[cfg(target_os = "macos")]
         {
+            crate::dropzone::install(app.clone());
             let watched = manager.clone();
             // Only while Nimble places windows; a busy manager is.
             crate::tiling::watch::start(move || {
@@ -2202,13 +2203,26 @@ pub(crate) fn window_settled() {
 }
 
 /// What dropping the window being dragged now would do: the part of a tile
-/// to light up and whether it swaps or inserts. Never waits on a busy
-/// manager; `None` then means "no zone for now".
+/// to light up, whether it swaps or inserts, and the dragged window's
+/// number. Never waits on a busy manager; `None` then means "no zone for now".
 #[cfg(target_os = "macos")]
-pub(crate) fn drop_zone_now() -> Option<(crate::tiling::Rect, crate::tiling::dropzone::Zone)> {
+pub(crate) fn drop_zone_now() -> Option<(
+    crate::tiling::Rect,
+    crate::tiling::dropzone::Zone,
+    Option<u32>,
+)> {
     let manager = MANAGER.get()?;
     let tiler = manager.tiler.try_lock().ok()?;
     tiler.drop_zone_now()
+}
+
+/// The mouse went up after a drag: remembers where the window was dropped,
+/// for the step that sees it at rest.
+#[cfg(target_os = "macos")]
+pub(crate) fn record_drop() {
+    if let Some(manager) = MANAGER.get() {
+        manager.tiler.lock().unwrap().record_drop();
+    }
 }
 
 /// What the focus highlight needs to know about `window`: whether tiling

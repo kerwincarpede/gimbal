@@ -999,6 +999,9 @@ impl Desktop for AxDesktop {
     fn pointer(&self) -> Option<(i32, i32)> {
         pointer_position()
     }
+    fn window_number(&self, id: WindowId) -> Option<u32> {
+        self.known.iter().find(|k| k.id == id)?.number
+    }
     fn live_frame(&self, id: WindowId) -> Result<Rect, String> {
         let known = self
             .known

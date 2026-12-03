@@ -179,8 +179,7 @@ fn place(c: &mut Container, own: Orientation, target: WindowId, id: WindowId, ed
         .position(|child| child.node == Node::Window(target))
     {
         if c.mode == Mode::Accordion || own == edge.axis() {
-            let weight =
-                c.children.iter().map(|x| x.weight).sum::<f64>() / c.children.len() as f64;
+            let weight = c.children.iter().map(|x| x.weight).sum::<f64>() / c.children.len() as f64;
             c.children.insert(
                 pos + usize::from(edge.after()),
                 Child {

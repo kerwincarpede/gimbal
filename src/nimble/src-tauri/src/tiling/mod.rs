@@ -144,6 +144,9 @@ struct Tracked {
 /// then left where it settled, so it never causes a move loop.
 const RETRIES: u8 = 2;
 
+/// How long a recorded drop waits for its window to come to rest.
+const DROP_LIFE: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// The tiling state for one session: a tree per desk, or per display when
 /// desks are off, and what Nimble last asked of each window.
 #[derive(Default)]
@@ -186,10 +189,10 @@ pub struct Engine {
     /// when it stopped larger than its tile, so a hand resize leaves its
     /// neighbour only what is left.
     minimums: BTreeMap<WindowId, (i32, i32)>,
-    /// Where the pointer is, in desktop points, when the desktop can say. A
-    /// window dropped on a tile is placed by it; without it, by the
-    /// window's centre.
-    pointer: Option<(i32, i32)>,
+    /// Where the drag that just ended dropped its window: the window, what
+    /// the overlay showed under the pointer at mouse-up, and when. Only this
+    /// places a dropped window, so a move nobody dragged tiles back.
+    dropped: Option<(WindowId, dropzone::Hit, std::time::Instant)>,
 }
 
 /// A floated window's tree and the window it sat after, or before when it
@@ -591,9 +594,9 @@ impl Engine {
                     dirty.insert(key);
                     continue;
                 }
-                let point = self.pointer.unwrap_or_else(|| window.frame.centre());
+                let hit = self.take_drop(id);
                 if self.fullscreen.get(&key) != Some(&id)
-                    && let Some(hit) = self.drop_hit(id, point.0, point.1)
+                    && let Some(hit) = hit
                 {
                     let moved = self.drop_on(screens, config, id, &key, hit);
                     dirty.extend(moved);
@@ -795,6 +798,22 @@ impl Engine {
                 })
             })
             .collect()
+    }
+
+    /// The recorded drop of `id`, if it was recorded just now. Taking it
+    /// uses it up, whether or not it still applies.
+    fn take_drop(&mut self, id: WindowId) -> Option<dropzone::Hit> {
+        let (_, hit, at) = self.dropped.take_if(|(dragged, _, _)| *dragged == id)?;
+        (at.elapsed() < DROP_LIFE).then_some(hit)
+    }
+
+    /// Records what dropping `dragged`, now at `frame`, with the pointer at
+    /// `(x, y)` does: called at mouse-up of an observed drag. Anything under
+    /// the pointer that is not a tile records nothing.
+    pub fn record_drop(&mut self, dragged: WindowId, frame: Rect, x: i32, y: i32) {
+        self.dropped = self
+            .drop_zone(dragged, frame, x, y)
+            .map(|hit| (dragged, hit, std::time::Instant::now()));
     }
 
     /// What dropping `dragged` with the pointer at `(x, y)` would do.
@@ -1063,6 +1082,10 @@ pub trait Desktop: Send {
     /// Read the live eligible frame without using a previous observation.
     /// Where the pointer is in desktop points, when it can be read.
     fn pointer(&self) -> Option<(i32, i32)> {
+        None
+    }
+    /// The window server's number for a window, to stack an overlay by it.
+    fn window_number(&self, _: WindowId) -> Option<u32> {
         None
     }
     fn live_frame(&self, _: WindowId) -> Result<Rect, String> {
@@ -1464,20 +1487,38 @@ impl Tiler {
             .filter(|window| config.excludes_macos(window.bundle_id.as_deref(), &window.app_name))
     }
 
-    #[cfg(unix)]
     /// What dropping the focused window with the pointer where it is now
-    /// would do: the part of a tile to light up, and what happens. `None`
+    /// would do: the part of a tile to light up, what happens, the window
+    /// server's number of the dragged window, and the hit itself. `None`
     /// when no tiled window is being moved over another tile.
     #[cfg(unix)]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(crate) fn drop_zone_now(&self) -> Option<(Rect, dropzone::Zone)> {
+    pub(crate) fn drop_zone_now(&self) -> Option<(Rect, dropzone::Zone, Option<u32>)> {
         let (x, y) = self.desktop.pointer()?;
         let dragged = self.desktop.focused().ok()?;
         let frame = self.desktop.live_frame(dragged).ok()?;
         let hit = self.engine.drop_zone(dragged, frame, x, y)?;
-        Some((hit.rect, hit.zone))
+        Some((hit.rect, hit.zone, self.desktop.window_number(dragged)))
     }
 
+    /// The mouse went up after a drag: remembers where the focused window
+    /// was dropped, for the step that sees it at rest.
+    #[cfg(unix)]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn record_drop(&mut self) {
+        let dropped = (|| {
+            let (x, y) = self.desktop.pointer()?;
+            let dragged = self.desktop.focused().ok()?;
+            let frame = self.desktop.live_frame(dragged).ok()?;
+            Some((dragged, frame, x, y))
+        })();
+        match dropped {
+            Some((dragged, frame, x, y)) => self.engine.record_drop(dragged, frame, x, y),
+            None => self.engine.dropped = None,
+        }
+    }
+
+    #[cfg(unix)]
     pub(crate) fn focus(&self, id: WindowId) -> Result<(), String> {
         self.desktop.focus(id)
     }
@@ -1891,7 +1932,6 @@ impl Tiler {
                     .inspect_err(|_| self.active = false)?;
                 let windows = self.logical_windows(windows)?;
                 self.engine.focus = self.desktop.focused().ok();
-                self.engine.pointer = self.desktop.pointer();
                 let moves = self.engine.step(screens, &windows, config);
                 self.desktop.apply(&moves);
                 self.tiled_now = moves.iter().map(|m| m.id).collect();
@@ -2268,9 +2308,8 @@ mod tests {
         let moves = engine.step(&screens, &windows, &config);
         settle(&mut windows, &moves);
         assert!(engine.step(&screens, &windows, &config).is_empty());
-        // Window 1 is dragged to B, with the pointer off every tile, and
-        // joins the end of its layout.
-        engine.pointer = Some((1600, 900));
+        // Window 1 is dragged to B, with no drop recorded, and joins the
+        // end of its layout.
         windows[0].frame = rect(1500, 100, 200, 200);
         engine.step(&screens, &windows, &config);
         let moves = engine.step(&screens, &windows, &config);
@@ -2825,8 +2864,6 @@ mod tests {
         let moves = engine.step(&screens, &windows, &config);
         settle(&mut windows, &moves);
         assert!(engine.step(&screens, &windows, &config).is_empty());
-        // The pointer is off every tile, so the drop swaps nothing.
-        engine.pointer = Some((1500, 900));
         windows[1].frame = rect(1300, 50, 400, 300);
         assert!(engine.step(&screens, &windows, &config).is_empty());
         assert_eq!(
@@ -4060,8 +4097,8 @@ mod tests {
         }));
     }
 
-    #[test]
-    fn dropping_a_window_on_the_middle_of_a_tile_swaps_them() {
+    /// Two 500-wide tiles on one 1000-wide display, placed and settled.
+    fn pair() -> (Engine, [Screen; 1], Vec<Observed>, TilingConfig) {
         let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
         let mut windows = vec![
             window(1, "Editor", rect(0, 0, 100, 100)),
@@ -4072,7 +4109,16 @@ mod tests {
         let moves = engine.step(&screens, &windows, &config);
         settle(&mut windows, &moves);
         assert!(engine.step(&screens, &windows, &config).is_empty());
-        windows[0].frame = rect(600, 100, 300, 200);
+        (engine, screens, windows, config)
+    }
+
+    #[test]
+    fn a_drop_recorded_at_release_swaps_whatever_the_pointer_does_next() {
+        let (mut engine, screens, mut windows, config) = pair();
+        // Released over the middle of window 2's tile, then the pointer moves
+        // on: the step uses what was recorded, not where the pointer is now.
+        windows[0].frame = rect(600, 100, 500, 500);
+        engine.record_drop(1, windows[0].frame, 750, 250);
         assert!(engine.step(&screens, &windows, &config).is_empty());
         assert_eq!(
             engine.step(&screens, &windows, &config),
@@ -4090,19 +4136,25 @@ mod tests {
     }
 
     #[test]
-    fn dropping_a_window_on_an_edge_inserts_it_above_and_a_float_is_never_a_target() {
-        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
-        let mut windows = vec![
-            window(1, "Editor", rect(0, 0, 100, 100)),
-            window(2, "Mail", rect(0, 0, 100, 100)),
-        ];
-        let config = no_gaps();
-        let mut engine = Engine::default();
-        let moves = engine.step(&screens, &windows, &config);
-        settle(&mut windows, &moves);
+    fn a_move_nobody_dragged_tiles_back_even_over_another_tile() {
+        let (mut engine, screens, mut windows, config) = pair();
+        windows[0].frame = rect(600, 100, 500, 500);
         assert!(engine.step(&screens, &windows, &config).is_empty());
-        engine.pointer = Some((750, 20));
-        windows[0].frame = rect(600, 0, 300, 200);
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![Move {
+                id: 1,
+                frame: rect(0, 0, 500, 500)
+            }]
+        );
+        assert!(engine.dropped.is_none());
+    }
+
+    #[test]
+    fn a_drop_on_an_edge_inserts_above_and_the_dropped_window_keeps_focus() {
+        let (mut engine, screens, mut windows, config) = pair();
+        windows[0].frame = rect(600, 0, 500, 500);
+        engine.record_drop(1, windows[0].frame, 750, 20);
         assert!(engine.step(&screens, &windows, &config).is_empty());
         assert_eq!(
             engine.step(&screens, &windows, &config),
@@ -4117,36 +4169,44 @@ mod tests {
                 },
             ]
         );
-        // A floating window has no tile to drop on.
-        let mut floating = config.clone();
-        floating.float.push(AppRule {
-            app_name: Some("Mail".into()),
-            ..AppRule::default()
-        });
-        let mut engine = Engine::default();
-        windows[0].frame = rect(0, 0, 100, 100);
-        windows[1].frame = rect(0, 0, 100, 100);
-        engine.step(&screens, &windows, &floating);
-        assert!(engine.tiles().iter().all(|(id, _)| *id == 1));
+        assert_eq!(engine.tree_focus.get("A"), Some(&1));
     }
 
     #[test]
-    fn a_window_dropped_on_a_tile_on_another_display_swaps_across() {
-        let screens = [
-            screen("A", "Built-in", rect(0, 0, 1000, 500), true),
-            screen("B", "HISENSE", rect(1000, 0, 1000, 500), false),
-        ];
+    fn a_drop_on_a_floating_window_records_nothing_and_tiles_back() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 2000, 500), true)];
+        let mut config = no_gaps();
+        config.float.push(AppRule {
+            app_name: Some("Mail".into()),
+            ..AppRule::default()
+        });
         let mut windows = vec![
             window(1, "Editor", rect(0, 0, 100, 100)),
-            window(2, "Editor", rect(0, 0, 100, 100)),
-            window(3, "Mail", rect(1100, 0, 100, 100)),
+            window(2, "Mail", rect(1200, 0, 300, 300)),
         ];
-        let config = no_gaps();
         let mut engine = Engine::default();
         let moves = engine.step(&screens, &windows, &config);
         settle(&mut windows, &moves);
         assert!(engine.step(&screens, &windows, &config).is_empty());
-        windows[1].frame = rect(1300, 50, 400, 300);
+        assert_eq!(engine.tiles().len(), 1);
+        windows[0].frame = rect(300, 0, 2000, 500);
+        engine.record_drop(1, windows[0].frame, 1300, 100);
+        assert!(engine.dropped.is_none());
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![Move {
+                id: 1,
+                frame: rect(0, 0, 2000, 500)
+            }]
+        );
+    }
+
+    #[test]
+    fn a_window_dropped_on_a_tile_on_another_display_swaps_across() {
+        let (mut engine, screens, mut windows, config) = three();
+        windows[1].frame = rect(1300, 50, 500, 500);
+        engine.record_drop(2, windows[1].frame, 1500, 250);
         assert!(engine.step(&screens, &windows, &config).is_empty());
         assert_eq!(
             engine.step(&screens, &windows, &config),
@@ -4161,6 +4221,52 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_window_dropped_on_a_tile_s_edge_on_another_display_inserts_there() {
+        let (mut engine, screens, mut windows, config) = three();
+        windows[1].frame = rect(1300, 50, 500, 500);
+        engine.record_drop(2, windows[1].frame, 1010, 250);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![
+                Move {
+                    id: 1,
+                    frame: rect(0, 0, 1000, 500)
+                },
+                Move {
+                    id: 2,
+                    frame: rect(1000, 0, 500, 500)
+                },
+                Move {
+                    id: 3,
+                    frame: rect(1500, 0, 500, 500)
+                },
+            ]
+        );
+        assert_eq!(engine.tree_focus.get("B"), Some(&2));
+        assert_eq!(engine.tiled(), 3);
+    }
+
+    /// Windows 1 and 2 on display A, window 3 on display B, placed and settled.
+    fn three() -> (Engine, [Screen; 2], Vec<Observed>, TilingConfig) {
+        let screens = [
+            screen("A", "Built-in", rect(0, 0, 1000, 500), true),
+            screen("B", "HISENSE", rect(1000, 0, 1000, 500), false),
+        ];
+        let mut windows = vec![
+            window(1, "Editor", rect(0, 0, 100, 100)),
+            window(2, "Editor", rect(0, 0, 100, 100)),
+            window(3, "Mail", rect(1100, 0, 100, 100)),
+        ];
+        let config = no_gaps();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        (engine, screens, windows, config)
     }
 
     #[test]

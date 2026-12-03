@@ -171,12 +171,17 @@ fn run(wanted: &dyn Fn() -> bool) {
     let mut refreshed: Option<Instant> = None;
     let mut last_heard: Option<Instant> = None;
     let mut second_wake: Option<Instant> = None;
+    // A window is being dragged: it moved while the button was down.
+    let mut dragging = false;
     loop {
         if !wanted() {
             watches.clear();
             refreshed = None;
             last_heard = None;
             second_wake = None;
+            if std::mem::take(&mut dragging) {
+                crate::dropzone::follow(false);
+            }
             HEARD.with(|heard| heard.set(false));
             std::thread::sleep(IDLE);
             continue;
@@ -200,15 +205,26 @@ fn run(wanted: &dyn Fn() -> bool) {
         }
         // SAFETY: Runs this thread's own run loop for one short slice.
         unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode as *const c_void, SLICE, 0) };
+        let down = button_down();
         if HEARD.with(|heard| heard.replace(false)) {
             last_heard = Some(Instant::now());
             second_wake = None;
+            dragging |= down;
+        }
+        if dragging && down {
+            // Show where the window would go, following the pointer.
+            crate::dropzone::follow(true);
+        } else if std::mem::take(&mut dragging) {
+            // Released: the drop is where the pointer was now, whatever it
+            // does next.
+            crate::manager::record_drop();
+            crate::dropzone::follow(false);
         }
         // A pause with the button still down is not a release: keep the
         // gesture pending and look again until the button is up.
         if let Some(at) = last_heard
             && at.elapsed() >= QUIET
-            && !button_down()
+            && !down
         {
             last_heard = None;
             crate::manager::window_settled();
