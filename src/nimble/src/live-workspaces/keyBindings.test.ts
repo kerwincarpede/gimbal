@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyPlan, assess, bind, chordId, chordsFor, clearAll, commandPrefix, describe as describeBinding, digitsOutOfOrder,
-  parseDesk, refusedChords, renumber, reservedBy, setWrap, shortChord, suggestions, unbind, wrapState,
+  parseDesk, refusedChords, renumber, reservedBy, setWrap, shortChord, suggestions, unbind, wrapState, windowCells, type KeyCell,
 } from "./keyBindings";
 import type { TilingSettings } from "./tiling";
 
@@ -145,5 +145,28 @@ describe("suggested keys and digits", () => {
       .toEqual([chordId("Alt+7"), chordId("Alt+Shift+7")]);
     expect(refusedChords("Unknown window command: x")).toEqual([]);
     expect(refusedChords(null)).toEqual([]);
+  });
+});
+
+describe("window keys", () => {
+  it("finds, binds and clears a window command without touching Workspace keys", () => {
+    const settings = keys({ "Alt+J": "focus  left", "Alt+1": "workspace-switch Code" });
+    const left: KeyCell = { kind: "window", command: "focus left" };
+    expect(chordsFor(settings, left)).toEqual(["Alt+J"]);
+    expect(windowCells()).toContainEqual({ kind: "window", command: "toggle-layout" });
+    expect(assess(settings, left, "Alt+J", [], "macos")).toEqual({ kind: "same" });
+    expect(assess(settings, left, "Alt+1", [], "macos")).toEqual({ kind: "clash", chord: "Alt+1", does: "switches to Code" });
+    expect(bind(settings, left, "Alt+H").shortcuts?.direct).toEqual({ "Alt+1": "workspace-switch Code", "Alt+H": "focus left" });
+    expect(unbind(settings, left).shortcuts?.direct).toEqual({ "Alt+1": "workspace-switch Code" });
+    // Clearing Workspace keys keeps window keys.
+    expect(clearAll(settings, ["Code"]).shortcuts?.direct).toEqual({ "Alt+J": "focus  left" });
+  });
+
+  it("suggests window keys for empty cells only", () => {
+    const settings = keys({ "Alt+J": "focus down", "Alt+H": "workspace-switch Code" });
+    const plan = suggestions(settings, ["Code"], [], "macos", "window");
+    expect(plan.find((step) => step.chord === "Alt+J")).toBeUndefined();
+    expect(plan[0]).toEqual({ cell: { kind: "window", command: "focus left" }, chord: "Alt+H", skipped: "Already switches to Code." });
+    expect(applyPlan(settings, plan, true).shortcuts?.direct).toMatchObject({ "Alt+L": "focus right", "Alt+Shift+H": "move left", "Alt+Slash": "toggle-layout" });
   });
 });

@@ -134,6 +134,32 @@ impl Container {
         });
     }
 
+    /// Adds a window next to `anchor`, in the group that holds it, before it
+    /// or `after` it, with that group's average weight. Returns false, adding
+    /// nothing, when `anchor` isn't in the tree.
+    pub fn insert_beside(&mut self, anchor: WindowId, id: WindowId, after: bool) -> bool {
+        if let Some(index) = self
+            .children
+            .iter()
+            .position(|c| c.node == Node::Window(anchor))
+        {
+            let weight =
+                self.children.iter().map(|c| c.weight).sum::<f64>() / self.children.len() as f64;
+            self.children.insert(
+                index + usize::from(after),
+                Child {
+                    node: Node::Window(id),
+                    weight,
+                },
+            );
+            return true;
+        }
+        self.children.iter_mut().any(|child| match &mut child.node {
+            Node::Container(inner) => inner.insert_beside(anchor, id, after),
+            Node::Window(_) => false,
+        })
+    }
+
     /// Removes a window and normalises the tree for a root laid out
     /// `orientation`. Returns whether it was here.
     pub fn remove(&mut self, id: WindowId, orientation: Orientation) -> bool {
@@ -182,14 +208,39 @@ impl Container {
     }
 
     /// Each window's frame inside `area`, with axis-specific gaps between tiles
-    /// and `padding` points of offset between accordion windows.
-    pub fn frames(&self, area: Rect, inner: InnerGaps, padding: i32) -> Vec<(WindowId, Rect)> {
+    /// and `padding` points of offset between accordion windows. An accordion
+    /// lays out around the child holding `focus`, as AeroSpace does: the
+    /// windows either side of it peek out by twice the padding.
+    pub fn frames(
+        &self,
+        area: Rect,
+        inner: InnerGaps,
+        padding: i32,
+        focus: Option<WindowId>,
+    ) -> Vec<(WindowId, Rect)> {
         let mut out = Vec::new();
         let orientation = self
             .orientation
             .unwrap_or_else(|| Orientation::automatic(area));
-        lay_out(self, orientation, area, inner, padding, &mut out);
+        lay_out(self, orientation, area, inner, padding, focus, &mut out);
         out
+    }
+
+    /// Whether `id` is anywhere in this container.
+    pub fn holds(&self, id: WindowId) -> bool {
+        self.children.iter().any(|child| match &child.node {
+            Node::Window(window) => *window == id,
+            Node::Container(inner) => inner.holds(id),
+        })
+    }
+
+    /// Whether this container or any group inside it is an accordion.
+    pub fn has_accordion(&self) -> bool {
+        self.mode == Mode::Accordion
+            || self.children.iter().any(|child| match &child.node {
+                Node::Container(inner) => inner.has_accordion(),
+                Node::Window(_) => false,
+            })
     }
 }
 
@@ -253,9 +304,19 @@ fn lay_out(
     area: Rect,
     inner: InnerGaps,
     padding: i32,
+    focus: Option<WindowId>,
     out: &mut Vec<(WindowId, Rect)>,
 ) {
     let count = container.children.len();
+    let focused = focus.and_then(|focus| {
+        container
+            .children
+            .iter()
+            .position(|child| match &child.node {
+                Node::Window(id) => *id == focus,
+                Node::Container(inner) => inner.holds(focus),
+            })
+    });
     let parts: Vec<Rect> = match container.mode {
         Mode::Tiles => {
             let weights: Vec<f64> = container.children.iter().map(|c| c.weight).collect();
@@ -286,8 +347,15 @@ fn lay_out(
                 };
                 // Keep at least half the length for the window itself.
                 let padding = padding.clamp(0, length / 4);
-                let before = if index == 0 { 0 } else { padding };
-                let after = if index + 1 == count { 0 } else { padding };
+                let (before, after) = match index {
+                    _ if count == 1 => (0, 0),
+                    0 => (0, padding),
+                    _ if index + 1 == count => (padding, 0),
+                    // The windows next to the focused one peek out further.
+                    _ if Some(index + 1) == focused => (0, 2 * padding),
+                    _ if Some(index - 1) == focused => (2 * padding, 0),
+                    _ => (padding, padding),
+                };
                 match orientation {
                     Orientation::Horizontal => Rect {
                         x: area.x + before,
@@ -310,7 +378,7 @@ fn lay_out(
                 let next = inner_container
                     .orientation
                     .unwrap_or(orientation.opposite());
-                lay_out(inner_container, next, part, inner, padding, out);
+                lay_out(inner_container, next, part, inner, padding, focus, out);
             }
         }
     }
@@ -358,7 +426,7 @@ mod tests {
             horizontal: 10,
             vertical: 20,
         };
-        let wide = root.frames(area(1000, 500), gaps, 0);
+        let wide = root.frames(area(1000, 500), gaps, 0, None);
         assert_eq!(
             wide[0].1,
             Rect {
@@ -377,7 +445,7 @@ mod tests {
                 height: 500
             }
         );
-        let tall = root.frames(area(500, 1000), gaps, 0);
+        let tall = root.frames(area(500, 1000), gaps, 0, None);
         assert_eq!(
             tall[1].1,
             Rect {
@@ -386,6 +454,58 @@ mod tests {
                 width: 500,
                 height: 490
             }
+        );
+    }
+
+    #[test]
+    fn a_window_goes_back_beside_its_neighbour_in_its_own_group() {
+        let mut root = Container::default();
+        root.insert(1);
+        root.insert(2);
+        let mut group = Container {
+            orientation: Some(Orientation::Vertical),
+            ..Default::default()
+        };
+        group.insert(3);
+        group.insert(4);
+        root.children.push(Child {
+            node: Node::Container(group),
+            weight: 1.0,
+        });
+        assert!(root.insert_beside(1, 9, true));
+        assert_eq!(root.windows(), [1, 9, 2, 3, 4]);
+        assert!(root.insert_beside(4, 8, false));
+        assert_eq!(root.windows(), [1, 9, 2, 3, 8, 4]);
+        let Node::Container(group) = &root.children[3].node else {
+            panic!("the group stays a group");
+        };
+        assert_eq!(group.children.len(), 3);
+        assert!(!root.insert_beside(7, 6, true));
+        assert_eq!(root.windows().len(), 6);
+    }
+
+    #[test]
+    fn an_accordion_lays_out_around_the_focused_window() {
+        let root = Container {
+            mode: Mode::Accordion,
+            children: (1..=5).map(|id| window(id, 1.0)).collect(),
+            ..Default::default()
+        };
+        let spans = |focus| {
+            root.frames(area(1000, 500), InnerGaps::all(0), 30, focus)
+                .into_iter()
+                .map(|(_, r)| (r.x, r.x + r.width))
+                .collect::<Vec<_>>()
+        };
+        // Focus on the middle window: its neighbours peek out by 60.
+        assert_eq!(
+            spans(Some(3)),
+            [(0, 970), (0, 940), (30, 970), (60, 1000), (30, 1000)]
+        );
+        // No focus keeps the plain offsets.
+        assert_eq!(
+            spans(None),
+            [(0, 970), (30, 970), (30, 970), (30, 970), (30, 1000)]
         );
     }
 
@@ -400,7 +520,7 @@ mod tests {
             horizontal: 8,
             vertical: 12,
         };
-        let frames = root.frames(area(1000, 500), gaps, 30);
+        let frames = root.frames(area(1000, 500), gaps, 30, None);
         assert_eq!(
             frames[0].1,
             Rect {
@@ -451,12 +571,12 @@ mod tests {
             vertical: 12,
         };
 
-        let wide = root.frames(area(1000, 500), gaps, 30);
+        let wide = root.frames(area(1000, 500), gaps, 30, None);
         assert_eq!(wide[1].1.x, 30);
         assert_eq!(wide[2].1.x, 30);
         assert_eq!(wide[2].1.y - wide[1].1.height, 12);
 
-        let tall = root.frames(area(500, 1000), gaps, 30);
+        let tall = root.frames(area(500, 1000), gaps, 30, None);
         assert_eq!(tall[1].1.y, 30);
         assert_eq!(tall[2].1.y, 30);
         assert_eq!(tall[2].1.x - tall[1].1.width, 8);
@@ -518,7 +638,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let frames = root.frames(area(1000, 600), InnerGaps::all(0), 0);
+        let frames = root.frames(area(1000, 600), InnerGaps::all(0), 0, None);
         assert_eq!(
             frames[1].1,
             Rect {

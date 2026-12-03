@@ -39,7 +39,7 @@ export const HOLD_RANGE = { min: 100, max: 1000, step: 50 } as const;
 export const HINT_RANGE = { min: 500, max: 5000, step: 100 } as const;
 
 /** The physical key names shared by the shortcut and native backends. */
-export function recordedKey(event: KeyboardEvent, mode: TriggerMode): string | null {
+export function recordedKey(event: Pick<KeyboardEvent, "code" | "key" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">, mode: TriggerMode): string | null {
   if (mode !== "shortcut") {
     const ownControl = event.code === "ControlRight" || (event.code === "AltRight" && event.key === "AltGraph");
     const bare = (!event.ctrlKey || ownControl) && (!event.altKey || event.code === "AltRight")

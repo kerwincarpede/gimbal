@@ -13,7 +13,7 @@ import AppRulesPanel from "./AppRules";
 import { SHORT_RULE_NAMES, ruleRows } from "./ruleModel";
 import { liveWorkspaces, saveTiling, type Management, type WorkspaceEdit, type WorkspaceSnapshot } from "./api";
 import EventsSetup from "./EventsSetup";
-import { chordsFor } from "./keyBindings";
+import { chordsFor, windowCells } from "./keyBindings";
 import KeysSetup from "./KeysSetup";
 import LayoutSetup from "./LayoutSetup";
 import ManagementStrip from "./ManagementStrip";
@@ -326,7 +326,8 @@ export default function WorkspacesPage({ start = null }: {
   const tiling = snapshot.tiling;
   const keyCount = rows.reduce((count, row) => count + chordsFor(tiling, { kind: "switch", workspace: row.name }).length
     + chordsFor(tiling, { kind: "send", workspace: row.name }).length, 0)
-    + (["previous", "next", "back"] as const).reduce((count, kind) => count + chordsFor(tiling, { kind }).length, 0);
+    + (["previous", "next", "back"] as const).reduce((count, kind) => count + chordsFor(tiling, { kind }).length, 0)
+    + windowCells().reduce((count, cell) => count + chordsFor(tiling, cell).length, 0);
   const hookCount = [tiling?.hooks?.deskChanged, tiling?.hooks?.focusChanged].filter((hook) => hook?.trim()).length;
   const failedHooks = Object.values(snapshot.status.hooks ?? {}).filter((result) => result && !result.ok).length;
   const ruleCount = rules.rules ? ruleRows(rules.rules, platform, installed).length : null;

@@ -1,13 +1,20 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { WorkspaceSnapshot } from "./api";
 import type { TilingSettings } from "./tiling";
 
+/** How long a field waits after the last change before it saves. */
+export const SAVE_AFTER_MS = 600;
+
 /**
- * A whole number of points that saves when you press Enter or leave the
- * field, never on each keystroke. Empty means "inherit" when `optional`.
+ * A whole number of points that saves when you press Enter, leave the
+ * field, or stop changing it for a moment, so the stepper arrows save too
+ * where clicking them doesn't focus the field. Empty means "inherit" when
+ * `optional`.
  */
-export function NumberField({ label, value, placeholder, onCommit, disabled, optional = false, unit = "pt", hideLabel = false, bold = false }: {
+export function NumberField({ label, accessibleName, value, placeholder, onCommit, disabled, optional = false, unit = "pt", hideLabel = false, bold = false }: {
   label: string;
+  /** A fuller name for assistive tech when the visible label is short, such as "HISENSE Top". */
+  accessibleName?: string;
   value: number | undefined;
   placeholder?: number;
   onCommit: (value: number | null) => void;
@@ -21,6 +28,9 @@ export function NumberField({ label, value, placeholder, onCommit, disabled, opt
   const [draft, setDraft] = useState(shown);
   const [base, setBase] = useState(shown);
   const [invalid, setInvalid] = useState(false);
+  // The text last sent while showing a value, so leaving the field after
+  // Enter or a pause doesn't save it twice.
+  const sent = useRef<{ text: string; from: string } | null>(null);
   if (base !== shown) {
     setBase(shown);
     setDraft(shown);
@@ -28,27 +38,45 @@ export function NumberField({ label, value, placeholder, onCommit, disabled, opt
   }
   const id = useId();
   const errorId = `${id}-error`;
-  const commit = (input: HTMLInputElement) => {
+  const timer = useRef<number | undefined>(undefined);
+  const latest = useRef({ shown, onCommit });
+  useEffect(() => {
+    latest.current = { shown, onCommit };
+  });
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const commit = (input: HTMLInputElement, quietly = false) => {
+    window.clearTimeout(timer.current);
     const text = input.value.trim();
     const number = text ? Number(text) : null;
     if (input.validity.badInput || (number === null ? !optional : !Number.isInteger(number) || number < 0 || number > 5000)) {
-      setInvalid(true);
+      // A half-typed value waits for Enter or leaving the field to be called out.
+      if (!quietly) setInvalid(true);
       return;
     }
     setInvalid(false);
-    if (text !== shown) onCommit(number);
+    const from = latest.current.shown;
+    if (text === from || (sent.current?.text === text && sent.current.from === from)) return;
+    sent.current = { text, from };
+    latest.current.onCommit(number);
   };
   return (
     <span className={`ws-number${bold ? " own" : ""}`}>
       <label htmlFor={id} className={hideLabel ? "ws-hidden" : undefined}>{label}</label>
-      <input id={id} type="number" inputMode="numeric" min={0} max={5000} step={1} value={draft} disabled={disabled}
+      <input id={id} aria-label={accessibleName} type="number" inputMode="numeric" min={0} max={5000} step={1} value={draft} disabled={disabled}
         placeholder={placeholder === undefined ? undefined : String(placeholder)}
         aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined}
-        onChange={(event) => { setDraft(event.currentTarget.value); setInvalid(false); }}
+        onChange={(event) => {
+          const input = event.currentTarget;
+          setDraft(input.value);
+          setInvalid(false);
+          window.clearTimeout(timer.current);
+          timer.current = window.setTimeout(() => commit(input, true), SAVE_AFTER_MS);
+        }}
         onBlur={(event) => commit(event.currentTarget)}
         onKeyDown={(event) => {
           if (event.key === "Enter") commit(event.currentTarget);
           if (event.key === "Escape") {
+            window.clearTimeout(timer.current);
             setDraft(shown);
             setInvalid(false);
           }

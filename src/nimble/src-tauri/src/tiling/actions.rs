@@ -207,6 +207,46 @@ impl Container {
                 Node::Container(c) => c.parent_of(id, orientation.opposite()),
             })
     }
+    /// In an accordion, the windows overlap, so direction follows the
+    /// group's order along its axis, as in AeroSpace: the window before or
+    /// after this one. None at either end or across the axis, where the
+    /// spatial search applies.
+    fn accordion_sibling(
+        &mut self,
+        id: WindowId,
+        dir: Direction,
+        inherited: Orientation,
+    ) -> Option<WindowId> {
+        let (parent, index, axis) = self.parent_of(id, inherited)?;
+        if parent.mode != Mode::Accordion {
+            return None;
+        }
+        let forward = match (axis, dir) {
+            (Orientation::Horizontal, Direction::Right)
+            | (Orientation::Vertical, Direction::Down) => true,
+            (Orientation::Horizontal, Direction::Left) | (Orientation::Vertical, Direction::Up) => {
+                false
+            }
+            _ => return None,
+        };
+        let sibling = if forward {
+            parent.children.get(index + 1)?
+        } else {
+            parent.children.get(index.checked_sub(1)?)?
+        };
+        match &sibling.node {
+            Node::Window(other) => Some(*other),
+            Node::Container(group) => {
+                let windows = group.windows();
+                if forward {
+                    windows.first().copied()
+                } else {
+                    windows.last().copied()
+                }
+            }
+        }
+    }
+
     fn balance(&mut self) {
         for child in &mut self.children {
             child.weight = 1.0;
@@ -226,7 +266,7 @@ impl Container {
     ) -> Result<Option<WindowId>, String> {
         use Action::*;
         let orientation = Orientation::automatic(area);
-        let frames = self.frames(area, gap, padding);
+        let frames = self.frames(area, gap, padding, Some(id));
         let ids = self.windows();
         let index = ids
             .iter()
@@ -242,8 +282,10 @@ impl Container {
                 return Ok(Some(ids[next]));
             }
             Focus(dir) | Move(dir) | Join(dir) => {
-                let other =
-                    neighbour(&frames, id, dir).ok_or("No tiled window in that direction.")?;
+                let other = self
+                    .accordion_sibling(id, dir, orientation)
+                    .or_else(|| neighbour(&frames, id, dir))
+                    .ok_or("No tiled window in that direction.")?;
                 match action {
                     Focus(_) => return Ok(Some(other)),
                     Move(_) => {
@@ -365,6 +407,33 @@ mod tests {
         tree.edit(Flatten, 2, AREA, NO_GAPS, 0).unwrap();
         assert_eq!(tree.children.len(), 3);
     }
+    #[test]
+    fn accordion_directions_follow_its_order_not_its_overlapping_frames() {
+        let mut tree = Container {
+            mode: Mode::Accordion,
+            ..Default::default()
+        };
+        for id in 1..=4 {
+            tree.insert(id);
+        }
+        // Frames overlap almost entirely, so centres alone would skip 3.
+        assert_eq!(
+            tree.edit(Focus(Direction::Left), 4, AREA, NO_GAPS, 30),
+            Ok(Some(3))
+        );
+        assert_eq!(
+            tree.edit(Focus(Direction::Right), 2, AREA, NO_GAPS, 30),
+            Ok(Some(3))
+        );
+        assert!(
+            tree.edit(Focus(Direction::Left), 1, AREA, NO_GAPS, 30)
+                .is_err()
+        );
+        tree.edit(Move(Direction::Left), 4, AREA, NO_GAPS, 30)
+            .unwrap();
+        assert_eq!(tree.windows(), vec![1, 2, 4, 3]);
+    }
+
     #[test]
     fn desk_commands_take_a_desk_name_only_when_they_need_one() {
         let parse = DeskCommand::parse;
@@ -521,7 +590,7 @@ mod tests {
         let mut tree = tree();
         tree.edit(Grow, 1, AREA, NO_GAPS, 0).unwrap();
         let widths = |tree: &Container| {
-            tree.frames(AREA, NO_GAPS, 0)
+            tree.frames(AREA, NO_GAPS, 0, None)
                 .into_iter()
                 .map(|(_, r)| r.width)
                 .collect::<Vec<_>>()
