@@ -9,11 +9,13 @@
 .ws-mode.warn { background: var(--warn-soft); color: var(--ink); }
 .ws-mode s { color: var(--ink-3); }
 
-.ws-number { display: inline-flex; align-items: center; gap: 6px; }
+.ws-number { display: inline-grid; grid-template-columns: repeat(3, max-content); justify-items: start; align-items: center; gap: 4px 6px; }
 .ws-number > label { font-weight: 600; color: var(--ink-2); }
-.ws-number input { width: 72px; padding: 5px 7px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface); color: var(--ink-3); font: inherit; font-family: var(--mono); }
-.ws-number.own input, .ws-number input:focus { color: var(--ink); font-weight: 600; }
+.ws-number input { width: 72px; padding: 5px 7px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; font-family: var(--mono); }
+.ws-number.own input { font-weight: 600; }
 .ws-number input::placeholder { color: var(--ink-3); font-weight: 400; }
+.ws-number input[aria-invalid="true"] { border-color: var(--bad); }
+.ws-number-error { grid-column: 1 / -1; max-width: 18ch; color: var(--bad); }
 .ws-unit { color: var(--ink-3); font-family: var(--mono); font-size: .9em; }
 
 .ws-choices { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; border: 0; padding: 0; margin: 0; min-width: 0; }
@@ -52,18 +54,25 @@
 .ws-edge.left { grid-area: left; }
 .ws-edge.right { grid-area: right; }
 .ws-edge.screen { grid-area: screen; width: 90px; height: 56px; display: grid; place-items: center; border: 1px dashed var(--line-2); border-radius: 6px; color: var(--ink-3); }
-.ws-edge .ws-number { flex-direction: column; gap: 2px; }
+.ws-edge .ws-number { grid-template-columns: max-content; justify-items: center; gap: 2px; }
 
 .ws-preview-card { width: 100%; box-sizing: border-box; }
-.ws-preview { width: min(100%, 460px); height: auto; }
-.ws-preview-screen { fill: var(--sunk); stroke: var(--line-2); }
-.ws-preview-tile { fill: var(--surface); stroke: var(--line); }
-.ws-gap-label { fill: var(--accent); font-family: var(--mono); font-weight: 600; }
+.ws-preview { width: min(100%, 460px); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: ". top ." "left screen right" ". bottom ."; place-items: center; gap: 5px 8px; }
+.ws-preview svg { grid-area: screen; display: block; width: 100%; height: auto; }
+.ws-preview-edge { color: var(--ink); font: 12px var(--mono); }
+.ws-preview-edge.top { grid-area: top; }
+.ws-preview-edge.bottom { grid-area: bottom; }
+.ws-preview-edge.left { grid-area: left; }
+.ws-preview-edge.right { grid-area: right; }
+.ws-preview-screen { fill: var(--sunk); stroke: var(--line-2); vector-effect: non-scaling-stroke; }
+.ws-preview-tile { fill: var(--surface-2); stroke: var(--ink-3); vector-effect: non-scaling-stroke; }
+.ws-gap-label { fill: var(--ink); stroke: var(--sunk); stroke-width: .3em; stroke-linejoin: round; paint-order: stroke; font-family: var(--mono); font-weight: 600; }
 .ws-display-table .ws-number input { width: 56px; }
 
 .ws-hook { width: 100%; box-sizing: border-box; }
 .ws-hook-head { width: 100%; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
-.ws-command { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface); color: var(--ink); font-family: var(--mono); font-size: 12.5px; resize: vertical; }
+.ws-command { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface); color: var(--ink); font-family: var(--mono); font-size: 12.5px; resize: vertical; overflow-x: hidden; overflow-wrap: anywhere; }
+.ws-command:placeholder-shown { overflow-y: hidden; }
 .ws-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .ws-chip { padding: 2px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface-2); color: var(--ink-2); font-family: var(--mono); font-size: 11.5px; cursor: pointer; }
 .ws-chip:hover { border-color: var(--accent); color: var(--ink); }

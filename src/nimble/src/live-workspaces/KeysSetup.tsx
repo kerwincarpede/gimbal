@@ -105,6 +105,8 @@ export default function KeysSetup({ snapshot, disabled, save }: SetupProps) {
   const wrap = wrapState(tiling);
   const [stopPreference, setStopPreference] = useState(true);
   const stop = wrap === null || wrap === "mixed" ? stopPreference : wrap === "stop";
+  const wrapDisabled = wrap === null ? "Set a Previous or Next key first."
+    : disabled ? "Fix tiling.toml first." : undefined;
   const refused = refusedChords(snapshot.status.shortcutError);
   const mac = platform === "macos";
 
@@ -258,12 +260,15 @@ export default function KeysSetup({ snapshot, disabled, save }: SetupProps) {
           <Segmented<"stop" | "wrap"> label="At the ends" size="sm" value={stop ? "stop" : "wrap"}
             onChange={(value) => {
               setStopPreference(value === "stop");
-              if (wrap !== null) void apply((current) => setWrap(current, value === "stop"));
+              void apply((current) => setWrap(current, value === "stop"));
             }}
-            options={[{ value: "stop", label: "Stop", disabled: disabled ? "Fix tiling.toml first" : undefined }, { value: "wrap", label: "Wrap around", disabled: disabled ? "Fix tiling.toml first" : undefined }]} />
+            options={[
+              { value: "stop", label: "Stop", disabled: wrapDisabled },
+              { value: "wrap", label: "Wrap around", disabled: wrapDisabled },
+            ]} />
           {wrap === "mixed" && <small className="ws-warn"><Icon name="warn" /> Previous and next keys differ. Choose one for both.</small>}
           <small className="ws-muted">
-            {stop
+            {wrap === null ? wrapDisabled : stop
               ? `Stop · ${nextKey ? keyLabel(nextKey, platform) : "Next"} on ${lastName ?? "the last Workspace"} does nothing`
               : `Wrap around · ${nextKey ? keyLabel(nextKey, platform) : "Next"} on ${lastName ?? "the last Workspace"} goes to ${names[0] ?? "the first"}`}
           </small>

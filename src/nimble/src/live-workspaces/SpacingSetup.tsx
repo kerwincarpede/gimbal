@@ -27,17 +27,20 @@ export function SpacingPreview({ display, gaps }: { display: DisplayInfo | undef
   const label = (x: number, y: number, text: string) => (
     <text x={x} y={y} className="ws-gap-label" textAnchor="middle" dominantBaseline="middle" fontSize={Math.max(width, height) / 32}>{text}</text>
   );
+  const edges = { top, bottom, left, right };
   return (
-    <svg className="ws-preview" viewBox={`0 0 ${width} ${height}`} role="img"
+    <div className="ws-preview" role="img"
       aria-label={`${display?.name ?? "Display"} with gaps: ${gaps.horizontal} side by side, ${gaps.vertical} stacked, ${top} top, ${bottom} bottom, ${left} left, ${right} right`}>
-      <rect className="ws-preview-screen" x={0} y={0} width={width} height={height} rx={width / 80} />
-      <rect className="ws-preview-tile" x={area.x} y={area.y} width={column} height={area.height} rx={width / 160} />
-      <rect className="ws-preview-tile" x={area.x + column + gaps.horizontal} y={area.y} width={column} height={row} rx={width / 160} />
-      <rect className="ws-preview-tile" x={area.x + column + gaps.horizontal} y={area.y + row + gaps.vertical} width={column} height={row} rx={width / 160} />
-      {label(width / 2, Math.max(top / 2, height / 40), `${top} top`)}
-      {label(area.x + column + gaps.horizontal / 2, area.y + area.height / 2, String(gaps.horizontal))}
-      {label(area.x + column + gaps.horizontal + column / 2, area.y + row + gaps.vertical / 2, String(gaps.vertical))}
-    </svg>
+      {SIDES.map((side) => <span key={side} className={`ws-preview-edge ${side}`}>{edges[side]} {side}</span>)}
+      <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+        <rect className="ws-preview-screen" x={0} y={0} width={width} height={height} rx={width / 80} />
+        <rect className="ws-preview-tile" x={area.x} y={area.y} width={column} height={area.height} rx={width / 160} />
+        <rect className="ws-preview-tile" x={area.x + column + gaps.horizontal} y={area.y} width={column} height={row} rx={width / 160} />
+        <rect className="ws-preview-tile" x={area.x + column + gaps.horizontal} y={area.y + row + gaps.vertical} width={column} height={row} rx={width / 160} />
+        {label(area.x + column + gaps.horizontal / 2, area.y + area.height / 2, String(gaps.horizontal))}
+        {label(area.x + column + gaps.horizontal + column / 2, area.y + row + gaps.vertical / 2, String(gaps.vertical))}
+      </svg>
+    </div>
   );
 }
 

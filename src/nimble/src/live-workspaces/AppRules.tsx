@@ -161,7 +161,7 @@ function OverlayCard({ overlay, platform, apps, disabled, onChange }: {
         <button type="button" className="btn sm" disabled={disabled} aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>{overlay ? "Change app" : "Choose app"}</button>
         {overlay && <button type="button" className="btn sm" disabled={disabled} onClick={() => onChange("")}>Turn off</button>}
       </span>
-      {choosing && (
+      {choosing && !disabled && (
         <div className="ar-overlay-pick">
           {platform === "macos" && <AppPicker platform={platform} title="Choose the overlay app" manualEntry={false} onClose={() => setChoosing(false)}
             onPick={(_, app) => choose(app.kind === "bundleId" ? app.id : overlay)} />}
@@ -268,7 +268,7 @@ export default function AppRulesPanel({ state, platform, overlay, status, editab
           <button type="button" className="ws-link" onClick={onCode}>Open tiling.toml</button>
         </div>
       )}
-      <OverlayCard overlay={overlay} platform={platform} apps={apps} disabled={!editable || busy} onChange={onOverlay} />
+      <OverlayCard overlay={overlay} platform={platform} apps={apps} disabled={!editable} onChange={onOverlay} />
       {!rules && !error && <p role="status">Loading app rules…</p>}
       {rules && (
         <>

@@ -97,7 +97,10 @@ function backend(workspaces: NamedWorkspace[] = [], overrides: Partial<Workspace
       return [];
     },
   });
-  return { calls, edits, reject: (error: string) => { fail = error; } };
+  return {
+    calls, edits, reject: (error: string) => { fail = error; },
+    replaceWorkspaces: (workspaces: NamedWorkspace[]) => { value = { ...value, workspaces }; },
+  };
 }
 
 const button = (name: string) => screen.getByRole("button", { name });
@@ -166,6 +169,34 @@ describe("Workspaces", () => {
     fireEvent.click(screen.getByRole("button", { name: /Displays/ }));
     expect(screen.getByRole("table")).toBeVisible();
     expect(screen.getByText("HISENSE is disconnected")).toBeVisible();
+  });
+
+  it("selects only the Setup row while its page is open", async () => {
+    backend([first, second]);
+    render(<WorkspacesPage />);
+    expect(await screen.findByRole("option", { name: /Code/, selected: true })).toBeInTheDocument();
+
+    const spacing = screen.getByRole("button", { name: /^Spacing/ });
+    fireEvent.click(spacing);
+
+    expect(spacing).toHaveAttribute("aria-current", "page");
+    expect(within(list()).queryByRole("option", { selected: true })).toBeNull();
+  });
+
+  it("selects the nearest Workspace after a reload removes the selection", async () => {
+    const third = { ...second, name: "Web" };
+    const { replaceWorkspaces } = backend([first, second, third]);
+    render(<WorkspacesPage />);
+    fireEvent.click(await screen.findByRole("option", { name: /Mail/ }));
+
+    replaceWorkspaces([first, third]);
+    fireEvent(window, new Event("focus"));
+    expect(await screen.findByRole("option", { name: /Web/, selected: true })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rename Web" })).toBeInTheDocument();
+
+    replaceWorkspaces([first]);
+    fireEvent(window, new Event("focus"));
+    expect(await screen.findByRole("option", { name: /Code/, selected: true })).toBeInTheDocument();
   });
 
   it("guards duplicate names and previews rename links before any save", async () => {
@@ -396,21 +427,28 @@ describe("Workspaces", () => {
     }));
   });
 
-  it("shows actions without letting you change them on Windows and Linux", async () => {
+  it.each(["windows", "linux"] as const)("edits Workspace actions on %s for a Mac", async (platform) => {
     const mail: NamedWorkspace = { ...second, enter: [{ command: "echo hi" }] };
-    backend([mail]);
+    const { edits } = backend([mail]);
     render(
-      <HostContext.Provider value={{ platform: "linux", wayland: false }}>
+      <HostContext.Provider value={{ platform, wayland: false }}>
         <WorkspacesPage />
       </HostContext.Provider>,
     );
-    const enterSec = await screen.findByRole("region", { name: "When you switch to Mail" });
-    const leaveSec = screen.getByRole("region", { name: "When you leave Mail" });
+    const enter = within(await screen.findByRole("region", { name: "When you switch to Mail" }));
     expect(screen.getByText("Workspace actions run on macOS.")).toBeVisible();
-    expect(within(enterSec).getByText("echo hi")).toBeVisible();
-    expect(within(enterSec).getByRole("button", { name: "Add action" })).toBeDisabled();
-    expect(within(enterSec).getByRole("button", { name: "Remove Run a command" })).toBeDisabled();
-    expect(within(leaveSec).getByRole("button", { name: "Add action" })).toBeDisabled();
-    expect(screen.queryByText(/after focus settles/)).toBeNull();
+    fireEvent.click(enter.getByRole("button", { name: "Remove Run a command" }));
+    await waitFor(() => expect(enter.queryByText("echo hi")).toBeNull());
+
+    fireEvent.click(enter.getByRole("button", { name: "Add action" }));
+    fireEvent.click(enter.getByRole("menuitem", { name: "Open an app" }));
+    fireEvent.change(enter.getByRole("textbox", { name: "The app’s name or bundle ID on your Mac" }), {
+      target: { value: "com.apple.Safari" },
+    });
+    fireEvent.click(enter.getByRole("button", { name: "Add" }));
+    expect(await enter.findByText("Open com.apple.Safari")).toBeVisible();
+    expect(edits).toHaveBeenLastCalledWith({
+      kind: "addAction", name: "Mail", trigger: "enter", action: { app: "com.apple.Safari" },
+    });
   });
 });
