@@ -55,6 +55,27 @@ pub fn states_for(displays: &[(String, Rect)], zone: Option<(Rect, Zone)>) -> Ve
         .collect()
 }
 
+/// What each overlay draws now, so a page that has just loaded can ask
+/// instead of relying on an event it may have missed.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+static CURRENT: std::sync::Mutex<Vec<ZoneState>> = std::sync::Mutex::new(Vec::new());
+
+/// The state of the overlay `label`: what it should draw now.
+#[tauri::command]
+pub fn dropzone_state(label: String) -> ZoneState {
+    CURRENT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|state| state.label == label)
+        .cloned()
+        .unwrap_or(ZoneState {
+            label,
+            rect: None,
+            swap: false,
+        })
+}
+
 #[cfg(target_os = "macos")]
 mod macos {
     use std::sync::{Mutex, OnceLock};
@@ -84,7 +105,11 @@ mod macos {
             return;
         };
         let zone = if dragging {
-            crate::manager::drop_zone_now()
+            match crate::manager::drop_zone_now() {
+                Ok(zone) => zone,
+                // A busy manager is mid-step: keep what is shown.
+                Err(crate::manager::Busy) => return,
+            }
         } else {
             None
         };
@@ -113,7 +138,6 @@ mod macos {
             Vec::new()
         };
         let mut displays = Vec::new();
-        let mut fresh = false;
         for (index, monitor) in monitors.iter().enumerate() {
             let scale = monitor.scale_factor().max(f64::MIN_POSITIVE);
             let (position, size) = (monitor.position(), monitor.size());
@@ -125,10 +149,9 @@ mod macos {
                 height: (f64::from(size.height) / scale).round() as i32,
             };
             let label = format!("{LABEL_PREFIX}{index}");
-            let window = app.get_webview_window(&label).or_else(|| {
-                fresh = true;
-                crate::highlight::create_panel(app, &label, "dropzone")
-            });
+            let window = app
+                .get_webview_window(&label)
+                .or_else(|| crate::highlight::create_panel(app, &label, "dropzone"));
             if let Some(window) = window {
                 let _ = window.set_position(tauri::LogicalPosition::new(area.x, area.y));
                 let _ = window.set_size(tauri::LogicalSize::new(area.width, area.height));
@@ -140,9 +163,7 @@ mod macos {
         } else {
             Vec::new()
         };
-        if fresh {
-            resend_soon();
-        }
+        *super::CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = states.clone();
         // Every overlay already made is told, so a hidden one clears.
         for (label, window) in app.webview_windows() {
             if !label.starts_with(LABEL_PREFIX) {
@@ -158,17 +179,6 @@ mod macos {
             let _ = window.emit_to(label.as_str(), STATE_EVENT, &payload);
             order(mtm, &window, visible, below);
         }
-    }
-
-    /// A new overlay's page has not loaded yet, so it misses the first state:
-    /// forget what was shown, and the next look sends it again.
-    fn resend_soon() {
-        let _ = std::thread::Builder::new()
-            .name("nimble-dropzone-resend".into())
-            .spawn(|| {
-                std::thread::sleep(std::time::Duration::from_millis(400));
-                *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            });
     }
 
     /// Shows the overlay just under the dragged window, which is above the

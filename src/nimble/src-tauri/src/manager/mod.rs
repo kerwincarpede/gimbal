@@ -2202,18 +2202,28 @@ pub(crate) fn window_settled() {
     }
 }
 
+/// The manager is busy with a step or command.
+#[cfg(target_os = "macos")]
+pub(crate) struct Busy;
+
 /// What dropping the window being dragged now would do: the part of a tile
 /// to light up, whether it swaps or inserts, and the dragged window's
-/// number. Never waits on a busy manager; `None` then means "no zone for now".
+/// number; `None` when there is no zone. Never waits on a busy manager; it
+/// answers `Busy` then, so the caller keeps what it shows.
 #[cfg(target_os = "macos")]
-pub(crate) fn drop_zone_now() -> Option<(
-    crate::tiling::Rect,
-    crate::tiling::dropzone::Zone,
-    Option<u32>,
-)> {
-    let manager = MANAGER.get()?;
-    let tiler = manager.tiler.try_lock().ok()?;
-    tiler.drop_zone_now()
+pub(crate) fn drop_zone_now() -> Result<
+    Option<(
+        crate::tiling::Rect,
+        crate::tiling::dropzone::Zone,
+        Option<u32>,
+    )>,
+    Busy,
+> {
+    let Some(manager) = MANAGER.get() else {
+        return Ok(None);
+    };
+    let tiler = manager.tiler.try_lock().map_err(|_| Busy)?;
+    Ok(tiler.drop_zone_now())
 }
 
 /// The mouse went up after a drag: remembers where the window was dropped,

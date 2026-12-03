@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 import { reducedMotion } from "../app/motion";
@@ -34,11 +35,19 @@ export default function DropZoneWindow() {
 
   useEffect(() => {
     const label = ownLabel();
+    let live = false;
     const stop = listen<DropZoneState>(DROPZONE_STATE_EVENT, (event) => {
       // Every overlay hears every overlay's state: keep only this window's.
       if (label && event.payload.label && event.payload.label !== label) return;
+      live = true;
       setState(event.payload);
     });
+    // The zone may have been sent before this page was listening: ask for it.
+    invoke<DropZoneState>("dropzone_state", { label: label ?? "" })
+      .then((current) => {
+        if (!live) setState(current);
+      })
+      .catch(() => {});
     return () => {
       void stop.then((unlisten) => unlisten()).catch(() => {});
     };

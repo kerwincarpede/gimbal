@@ -31,6 +31,15 @@ describe("DropZoneWindow", () => {
     await waitFor(() => expect(zone()).toBeNull());
   });
 
+  it("asks for the current zone when it loads, in case it missed the event", async () => {
+    window.history.replaceState(null, "", "/?window=dropzone&label=dropzone-0");
+    const calls = mockCommands({ dropzone_state: () => ({ label: "dropzone-0", rect: RECT, swap: false }) });
+    render(<DropZoneWindow />);
+    await waitFor(() => expect(zone()).not.toBeNull());
+    expect(calls.find((call) => call.cmd === "dropzone_state")?.payload).toEqual({ label: "dropzone-0" });
+    expect(zone()).toHaveAttribute("data-kind", "insert");
+  });
+
   it("does not fade when reduced motion is on", async () => {
     vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true }));
     mockCommands({});
