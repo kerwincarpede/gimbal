@@ -126,8 +126,10 @@ function HookCard({ hook, field, title, placeholder, tiling, disabled, save, res
             onClick={() => insert(variable)} aria-label={`Insert $${variable}`}>${variable}</button>
         ))}
       </div>
-      {last && !last.ok && last.message && <pre className="ws-hook-error">{last.message}</pre>}
-      {error && <p className="ws-warn" role="alert">{error}</p>}
+      {last && !last.ok && last.message && <div className="notice bad">
+        <Icon name="warn" /><pre className="ws-hook-error">{last.message}</pre>
+      </div>}
+      {error && <p className="notice bad" role="alert"><Icon name="warn" /><span>{error}</span></p>}
       <div className="ws-actions">
         <button type="button" className="btn ghost" disabled={disabled || (!draft && !saved)} onClick={() => { setDraft(""); void commit(""); }}>Clear</button>
         <button type="button" className="btn" disabled={disabled || running || !draft.trim() || !canRun} onClick={() => void runNow()}

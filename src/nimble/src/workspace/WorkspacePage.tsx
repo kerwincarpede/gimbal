@@ -163,7 +163,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
           <h2>Open a whole project in one go</h2>
           <p>A bench opens the apps, folders, websites and commands a project needs, then puts each window where it belongs.</p>
           <div className="row">
-            <button type="button" className="btn signal" onClick={() => setCreating("capture")}><Icon name="capture" />From what's open now</button>
+            <button type="button" className="btn ink" onClick={() => setCreating("capture")}><Icon name="capture" />From what's open now</button>
             <button type="button" className="btn" onClick={() => setCreating("blank")}><Icon name="blank" />Start blank</button>
             {editAsCode}
           </div>
@@ -181,7 +181,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
           <h1>Benches</h1>
           <div className="row">
             {editAsCode}
-            <button type="button" className="btn signal sm" onClick={() => setCreating("start")}><Icon name="plus" />New</button>
+            <button type="button" className="btn ink sm" onClick={() => setCreating("start")}><Icon name="plus" />New</button>
           </div>
         </div>
         {codeNotice}
@@ -272,7 +272,7 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
         <Dialog title={current.name} eyebrow="Arrange windows" onClose={() => setAdjusting(false)} footer={
           <>
             <span className="why"><Icon name="info" />Changes save as you go.</span>
-            <button type="button" className="btn signal" onClick={() => setAdjusting(false)}>Done</button>
+            <button type="button" className="btn ink" onClick={() => setAdjusting(false)}>Done</button>
           </>
         }>
           <div className="dlg-body">

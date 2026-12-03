@@ -42,7 +42,7 @@ export default function RunProgress({ activation, busy, onCancel, onDone }: Prop
               <span className="spin" />
               {activation.state === "cancelling" ? "Finishing this step…" : restore ? `Rearranging ${activation.profileName}…` : switching ? `Switching to ${activation.profileName}…` : `Launching ${activation.profileName}…`}
             </p>
-            <button type="button" className="btn sm" disabled={busy || activation.state === "cancelling"} onClick={onCancel}>
+            <button type="button" className="btn sm ghost" disabled={busy || activation.state === "cancelling"} onClick={onCancel}>
               {activation.state === "cancelling" ? "Finishing this step…" : "Cancel"}
             </button>
           </>

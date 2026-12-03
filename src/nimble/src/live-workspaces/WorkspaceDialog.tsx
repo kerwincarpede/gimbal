@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import Dialog from "../app/Dialog";
+import { Icon } from "../app/icons";
 import type { NamedWorkspace, WorkspaceEdit, WorkspaceSnapshot } from "./api";
 import { ColourPicker, DisplayPicker, WorkspaceLinks } from "./WorkspaceInspector";
 
@@ -41,8 +42,8 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
   return (
     <Dialog title={title} className="ws-dialogue" onClose={() => { if (!saving) onClose(); }} scrimCloses={!saving}
       footer={<>
-        <button type="button" className="btn" disabled={saving} onClick={onClose}>Cancel</button>
-        <button ref={primaryButton} type="submit" form={formId} className="btn primary" disabled={!allowed || stale}>{saving ? "Saving…" : primary}</button>
+        <button type="button" className="btn ghost" disabled={saving} onClick={onClose}>Cancel</button>
+        <button ref={primaryButton} type="submit" form={formId} className="btn ink" disabled={!allowed || stale}>{saving ? "Saving…" : primary}</button>
       </>}>
       <form id={formId} className="dlg-body ws-form" onSubmit={(event) => {
         event.preventDefault();
@@ -77,10 +78,13 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
           <h3>{row.name} → {trimmed}</h3>
           <p>Workspace links, display overrides and window history move to the new name together.</p>
           <WorkspaceLinks row={row} state={state} />
-          {row.commands.length > 0 && <div className="ws-notice">
-            <strong>Commands that mention {row.name}</strong>
-            <ul>{row.commands.map((command) => <li key={command}>{command}</li>)}</ul>
-            <p>Review these commands by hand after renaming.</p>
+          {row.commands.length > 0 && <div className="notice warn">
+            <Icon name="warn" />
+            <div>
+              <strong>Commands that mention {row.name}</strong>
+              <ul className="ws-links">{row.commands.map((command) => <li key={command}>{command}</li>)}</ul>
+              <p>Review these commands by hand after renaming.</p>
+            </div>
           </div>}
         </>}
         {kind === "remove" && row && <>
@@ -96,11 +100,14 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
           </ol>
           <WorkspaceLinks row={row} state={state} />
         </>}
-        {error && <div className="ws-notice" role="alert">
-          {error}
-          {stale && <button type="button" className="btn" onClick={onReload}>Reload</button>}
-          {!stale && kind === "remove" && snapshot.status.ownership !== "unsupported"
-            && <button type="button" className="btn" onClick={onRecover} disabled={saving}>Bring all windows back</button>}
+        {error && <div className="notice bad" role="alert">
+          <Icon name="warn" />
+          <div>
+            {error}{" "}
+            {stale && <button type="button" className="btn" onClick={onReload}>Reload</button>}
+            {!stale && kind === "remove" && snapshot.status.ownership !== "unsupported"
+              && <button type="button" className="btn" onClick={onRecover} disabled={saving}>Bring all windows back</button>}
+          </div>
         </div>}
       </form>
     </Dialog>

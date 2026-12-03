@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { Grip, Icon, type IconName } from "../app/icons";
+import Menu from "../app/Menu";
 import { useHost } from "../app/platform";
 import { AppPicker } from "../runtime/TargetFields";
 import type { AppId } from "../runtime/types";
@@ -228,8 +229,8 @@ function ActionAdder({ kind, benches, disabled, onAdd, onClose }: {
       )}
       {problem && <p className="ws-act-error" role="alert">{problem}</p>}
       <div className="ws-actions">
-        <button type="submit" className="btn primary sm" disabled={disabled}>Add</button>
-        <button type="button" className="btn sm" disabled={disabled} onClick={onClose}>Cancel</button>
+        <button type="submit" className="btn ink sm" disabled={disabled}>Add</button>
+        <button type="button" className="btn sm ghost" disabled={disabled} onClick={onClose}>Cancel</button>
       </div>
     </form>
   );
@@ -336,20 +337,9 @@ function ActionSection({ heading, workspace, trigger, actions, results, benches,
   disabled: boolean;
   edit: (edit: WorkspaceEdit) => void;
 }) {
-  const [menuOpen, setMenuOpen] = useState(false);
   const [adding, setAdding] = useState<ActionKind | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const dragFrom = useRef<number | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDown = (event: MouseEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [menuOpen]);
 
   const reorder = (from: number, to: number) => {
     if (!disabled && from !== to && from >= 0 && to >= 0 && from < actions.length && to < actions.length) {
@@ -400,46 +390,13 @@ function ActionSection({ heading, workspace, trigger, actions, results, benches,
           }}
         />
       ) : (
-        <div
-          className="ws-act-menu"
-          ref={menuRef}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && menuOpen) {
-              event.stopPropagation();
-              setMenuOpen(false);
-            }
-          }}
-        >
-          <button
-            type="button"
-            className="btn sm"
-            disabled={disabled}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((open) => !open)}
-          >
-            <Icon name="plus" />
-            Add action
-          </button>
-          {menuOpen && (
-            <div className="pop ws-act-pop" role="menu">
-              {MENU_ITEMS.map((item) => (
-                <button
-                  key={item.kind}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setAdding(item.kind);
-                  }}
-                >
-                  <Icon name={item.icon} />
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <Menu label="Add action" className="btn sm" disabled={disabled} items={MENU_ITEMS.map(({ kind, label, icon }) => ({
+          label,
+          icon,
+          onSelect: () => setAdding(kind),
+        }))}>
+          <Icon name="plus" /> Add action
+        </Menu>
       )}
     </section>
   );

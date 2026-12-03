@@ -287,7 +287,7 @@ export default function FirstRun({ existing, onDone }: Props) {
             <button type="button" className="btn" disabled={!chosen.key} onClick={() => void keep().then((id) => {
               if (id) void request({ kind: "open", leaderId: id }).catch(() => {});
             })}>Try it now</button>
-            <button type="button" className="btn signal" disabled={closing} onClick={() => void finish("workspaces")}>Go to Benches</button>
+            <button type="button" className="btn ink" disabled={closing} onClick={() => void finish("workspaces")}>Go to Benches</button>
           </div>
         </div>
       );
@@ -333,7 +333,7 @@ export default function FirstRun({ existing, onDone }: Props) {
             {index > 0 && !last && <button type="button" className="btn" onClick={() => go(steps[index - 1].id)}>Back</button>}
             {current === "workspace" && <button type="button" className="btn ghost" onClick={() => advance()}>Not now</button>}
             {index < at("workspace") && (
-              <button type="button" className="btn signal" data-autofocus={index === 0 ? true : undefined} disabled={current === "leader" && !chosen.key} onClick={() => {
+              <button type="button" className="btn ink" data-autofocus={index === 0 ? true : undefined} disabled={current === "leader" && !chosen.key} onClick={() => {
                 if (current === "leader") {
                   void keep().then((id) => {
                     if (id) advance();

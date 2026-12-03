@@ -150,6 +150,15 @@ describe("Workspaces", () => {
     expect(within(list()).getAllByRole("option")[1]).toHaveTextContent("⌥1");
   });
 
+  it("explains why switching is unavailable while management is paused", async () => {
+    backend([first], { status: { ...initial.status, ownership: "manager", enabled: true, paused: true } });
+    render(<WorkspacesPage />);
+    const change = await screen.findByRole("button", { name: "Switch to" });
+    expect(change).toBeDisabled();
+    expect(change).toHaveAccessibleDescription("Resume window management to switch.");
+    expect(screen.getByText("Resume window management to switch.")).toBeVisible();
+  });
+
   it("lists fallback and live state with words and lets you clear an override", async () => {
     const { edits } = backend([first, second], { status: {
       ...initial.status, ownership: "manager",
@@ -231,7 +240,7 @@ describe("Workspaces", () => {
     render(<WorkspacesPage />);
     const remove = async (name: string) => {
       fireEvent.click(await screen.findByLabelText(`More actions for ${name}`));
-      fireEvent.click(button("Remove…"));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Remove…" }));
     };
     await remove("Code");
     expect(screen.getByRole("combobox", { name: "Move its windows and Bench targets to" })).toHaveValue("Mail");
@@ -296,7 +305,8 @@ describe("Workspaces", () => {
   it("remembers that the upgrade notice was dismissed", async () => {
     backend([first], { upgraded: true });
     const { unmount } = render(<WorkspacesPage />);
-    expect(await screen.findByText(/previous built-in Workspaces were saved/)).toBeVisible();
+    const notice = await screen.findByText(/previous built-in Workspaces were saved/);
+    expect(notice.closest(".notice")).toHaveClass("info");
     fireEvent.click(button("Dismiss"));
     expect(screen.queryByText(/previous built-in Workspaces/)).toBeNull();
     expect(localStorage.getItem("nimble.workspaces.upgradeNoticeDismissed")).toBe("true");

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import FileText from "../app/FileText";
 import { Icon } from "../app/icons";
+import Menu from "../app/Menu";
 import { useHost } from "../app/platform";
 import { useToast } from "../app/toast";
 import type { LeaderFocus } from "../leader/LeaderPage";
@@ -64,7 +65,6 @@ export default function Inspector(props: Props) {
   const toast = useToast();
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(profile.name);
-  const [menu, setMenu] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [adding, setAdding] = useState<AddKind | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
@@ -145,28 +145,10 @@ export default function Inspector(props: Props) {
             Rearrange windows
           </button>
         )}
-        <button type="button" className="icon-btn" aria-haspopup="menu" aria-expanded={menu} aria-label={`More for ${profile.name}`} onClick={() => setMenu(!menu)}>
-          <Icon name="more" />
-        </button>
-        {menu && (
-          <div className="pop" role="menu" onKeyDown={(e) => e.key === "Escape" && setMenu(false)}>
-            <button type="button" role="menuitem" onClick={() => {
-              setMenu(false);
-              props.onDuplicate();
-            }}>
-              <Icon name="copy" />
-              Duplicate
-            </button>
-            <hr />
-            <button type="button" role="menuitem" className="danger" onClick={() => {
-              setMenu(false);
-              setDeleting(true);
-            }}>
-              <Icon name="trash" />
-              Delete…
-            </button>
-          </div>
-        )}
+        <Menu label={`More for ${profile.name}`} className="icon-btn" items={[
+          { label: "Duplicate", icon: "copy", onSelect: props.onDuplicate },
+          { label: "Delete…", icon: "trash", danger: true, separatorBefore: true, onSelect: () => setDeleting(true) },
+        ]}><Icon name="more" /></Menu>
       </div>
       {deleting && (
         <div className="confirm" role="alert">
