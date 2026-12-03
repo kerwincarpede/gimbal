@@ -160,4 +160,42 @@ describe("Workspace bar", () => {
     fireEvent.keyDown(first, { key: "ArrowRight" });
     expect(first).toHaveFocus();
   });
+
+  it("activates with Space, reaches +N with End and opens Workspaces, and leaves on blur", async () => {
+    const calls = mockCommands({
+      bar_state: () => displayState(12),
+      bar_release: () => null,
+      bar_open_workspaces: () => null,
+      live_workspace_request: () => null,
+    });
+    render(<BarWindow />);
+    const bar = await screen.findByRole("main");
+    await act(() => emit(BAR_FOCUS_EVENT));
+    await waitFor(() => expect(bar).toHaveAttribute("data-keyboard", "true"));
+    fireEvent.keyDown(document.activeElement as Element, { key: "Home" });
+    const first = document.activeElement as HTMLElement;
+    fireEvent.keyDown(first, { key: " " });
+    await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "live_workspace_request" })));
+    fireEvent.keyDown(first, { key: "End" });
+    expect(screen.getByRole("button", { name: "3 more Workspaces" })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement as Element, { key: "Enter" });
+    await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_open_workspaces" })));
+    fireEvent(window, new Event("blur"));
+    await waitFor(() => expect(bar).not.toHaveAttribute("data-keyboard"));
+    expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_release" }));
+  });
+
+  it("leaves with Escape when no slot has focus", async () => {
+    const calls = mockCommands({
+      bar_state: () => ({ ...displayState(3), workspaces: { managing: false, rows: [] } }),
+      bar_release: () => null,
+    });
+    render(<BarWindow />);
+    const bar = await screen.findByRole("main");
+    await act(() => emit(BAR_FOCUS_EVENT));
+    await waitFor(() => expect(bar).toHaveAttribute("data-keyboard", "true"));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_release" })));
+    expect(bar).not.toHaveAttribute("data-keyboard");
+  });
 });

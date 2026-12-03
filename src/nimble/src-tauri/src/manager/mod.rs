@@ -2222,7 +2222,11 @@ fn run_loop(
         };
         let result = if action == Action::BarFocus {
             // The bar is a window of this app, so no tiling is needed.
-            crate::bar::focus(app)
+            if manager.state.lock().unwrap().tiling() {
+                crate::bar::focus(app)
+            } else {
+                Err("Enable and resume the window manager first.".into())
+            }
         } else {
             key_loop.window_binding(manager, action, &mut config, &settings)
         };

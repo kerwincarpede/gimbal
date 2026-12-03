@@ -533,6 +533,8 @@ pub(super) fn focus(app: &AppHandle) -> Result<(), String> {
             let window = native(&panel.window)?;
             KEYABLE.store(true, Ordering::Relaxed);
             window.makeKeyWindow();
+            // Only this call may make a bar key: once it is, nothing else can.
+            KEYABLE.store(false, Ordering::Relaxed);
             Some(panel.window.label().to_owned())
         })
     })?;

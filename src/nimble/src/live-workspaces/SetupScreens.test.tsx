@@ -93,7 +93,7 @@ describe("Keys", () => {
     const dialog = screen.getByRole("dialog", { name: "Suggested keys" });
     expect(within(within(dialog).getByRole("region", { name: "Workspaces" })).getAllByRole("row")).toHaveLength(9);
     expect(within(within(dialog).getByRole("region", { name: "Windows" })).getByRole("rowheader", { name: "Focus left" })).toBeVisible();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Add 25 keys" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add 26 keys" }));
     await waitFor(() => expect(saves).toHaveLength(1));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(saves[0].shortcuts?.direct).toMatchObject({
@@ -103,7 +103,7 @@ describe("Keys", () => {
       "Alt+Comma": "workspace-previous --no-wrap", "Alt+Period": "workspace-next --no-wrap", "Alt+Tab": "workspace-back",
       "Alt+H": "focus left", "Alt+Shift+L": "move right", "Alt+Slash": "toggle-layout", "Alt+Minus": "resize shrink",
     });
-    expect(Object.keys(saves[0].shortcuts?.direct ?? {})).toHaveLength(25);
+    expect(Object.keys(saves[0].shortcuts?.direct ?? {})).toHaveLength(26);
     expect(await screen.findByRole("button", { name: "Switch to Mail: ⌥3. Press to record a new key." })).toBeVisible();
 
     // Record a new key for Web, then reload the page from what was saved.

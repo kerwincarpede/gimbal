@@ -1,5 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import { Icon } from "../app/icons";
@@ -30,8 +30,7 @@ export default function BarWindow() {
     setKeyboard(false);
     void barRelease().catch(() => {});
   };
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (!keyboard) return;
+  const onKeyDown = (event: globalThis.KeyboardEvent) => {
     if (event.key === "Escape") {
       event.preventDefault();
       leave();
@@ -52,6 +51,13 @@ export default function BarWindow() {
       buttons[next].focus();
     }
   };
+
+  useEffect(() => {
+    if (!keyboard) return;
+    // Keys go to the document, so Escape works even when no slot has focus.
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  });
 
   useEffect(() => {
     if (!keyboard) return;
@@ -139,7 +145,7 @@ export default function BarWindow() {
 
   if (rail) {
     return (
-      <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined} onKeyDown={onKeyDown}>
+      <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}>
         <div className="bar-rail-top">
           {open}
           {groups.left.map(widget)}
@@ -155,7 +161,7 @@ export default function BarWindow() {
     );
   }
   return (
-    <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined} onKeyDown={onKeyDown}>
+    <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}>
       <div className="bar-leading">
         {open}
         {groups.left.map(widget)}
