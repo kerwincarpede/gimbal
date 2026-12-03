@@ -13,13 +13,13 @@ Open [index.html](index.html) in a browser to start, or [index.dark.html](index.
 | [03 Editing](workspace-edit.html) | New, name, colour, drag and keyboard reorder | #106 |
 | [04 Rename and remove](rename-remove.html) | What a rename carries, removal destination, the last Workspace, blocked and stale saves | #106, #102 |
 | [05 Displays](displays.html) | Preferred, per-Mac and actual display; HISENSE unplugged and back; SketchyBar | #106, #109, #110 |
-| [06 Layout and switching](layout-switching.html) | Tiles or Accordion, floating as a behaviour, focus only or isolated as in effect | #107, #104 |
+| [06 Layout](layout-switching.html) | Tiles or Accordion and floating as a behaviour | #107, #104 |
 | [07 Keys](keys.html) | Recording, conflicts, reserved keys, stop or wrap at the ends | #107, #103 |
-| [08 App rules](app-rules.html) | Use Workspace layout, Float, Exclude, the overlay app, releasing parked windows | #108, #105 |
+| [08 App rules](app-rules.html) | Use Workspace layout, Float, Exclude, the overlay app, releasing hidden windows | #108, #105 |
 | [09 Add a rule](add-rule.html) | Last-used app, installed-app search, manual ID, what each rule means | #108 |
 | [10 Settings](settings.html) | Login opt-in and its reason, permission wording, file names, menu bar | #107, #102, #110 |
 | [11 Management states](manager-states.html) | Every strip state, no Workspaces, competing tiler, Windows and Linux | #107, #110 |
-| [12 Behaviours](window-behaviours.html) | Rider float, OpenWhispr following focus, excluding a parked app | #104, #105, #108 |
+| [12 Behaviours](window-behaviours.html) | Rider float, OpenWhispr following focus, excluding a hidden app | #104, #105, #108 |
 | [13 Benches](bench-exclusion.html) | An excluded app in Launch, Arrange, Capture and the run result | #105, #108 |
 | [14 Compact and keyboard](compact-access.html) | Narrow window, focus order, status cues that don't rely on colour | #106, #107, #108 |
 | 15 Dark theme | Every page's `.dark.html` copy | all |
@@ -33,7 +33,7 @@ Open [index.html](index.html) in a browser to start, or [index.dark.html](index.
 The owner made these while reviewing the design. Where they change an issue's original wording, the issue has been updated.
 
 - **No shipped Workspaces for new installs.** A fresh install starts with an empty list; you add the Workspaces you need. The seven in the examples are what one person might set up.
-- **Upgrades keep today's seven.** Nimble currently has seven built-in Workspaces when `tiling.toml` has none. An install that relied on them gets them written into `tiling.toml` once, with their displays and the overlay, so keys, Bench targets and parked windows keep working (#106).
+- **Upgrades keep today's seven.** Nimble currently has seven built-in Workspaces when `tiling.toml` has none. An install that relied on them gets them written into `tiling.toml` once, with their displays and the overlay, so keys, Bench targets and hidden windows keep working (#106).
 - **Management works with no Workspaces.** Each display then tiles its windows as one group, as Nimble does for a display without Workspaces today. **Turn on** is available on first run, and removing the last Workspace leaves management running that way.
 - **A rename carries keys, Bench targets, per-computer displays, membership and recovery records.** Leader Cuts and command keys run shell commands, so a rename lists any that mention the old name and never rewrites them.
 - **The list is a Leader Cuts panel row.** Drag the divider to resize it, or fold it to a rail. This adds a first-panel fold to `PanelRow`, with its own stored width and fold.

@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<title>Layout and switching (dark)</title>
+<title>Layout (dark)</title>
 <link rel="stylesheet" href="nimble.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
 <style>
@@ -28,21 +28,21 @@ body{margin:0;background:#050607}
 <div class="board">
   <div class="bhead">
     <div>
-      <p class="eyebrow">06 · Workspaces page · Layout and switching</p>
+      <p class="eyebrow">06 · Workspaces page · Layout</p>
       <h1>Two layouts, one window behaviour, two ways to switch</h1>
-      <p class="lede">Tiles and Accordion are layouts. Floating is something a window does inside its Workspace. Focus only and Isolated decide what happens to other Workspaces’ windows, and the panel always shows which one is really in effect.</p>
+      <p class="lede">Tiles and Accordion are layouts. Floating is something a window does inside its Workspace. Other Workspaces’ windows are always hidden; there is no switching choice</p>
     </div>
     <div class="issues"><span class="issue">#107</span><span class="issue">#104</span></div>
   </div>
 
   <div class="surf">
     <div class="mgr warn" style="position: relative">
-      <div class="mgr-state"><span class="live warn"></span><b>Managing windows</b><span class="mode"><s>Isolated</s><span class="ic ic-arrow sm"></span>Focus only</span><span class="why">Other displays touch both bottom corners of HISENSE</span></div>
+      <div class="mgr-state"><span class="live warn"></span><b>Managing windows</b><span class="why">Other displays touch both bottom corners of HISENSE, so a sliver of a hidden window may show</span></div>
       <div class="mgr-acts"><button type="button" class="btn sm">Details</button><button type="button" class="btn sm"><span class="ic ic-pause sm"></span>Pause</button></div>
       <span class="ann at" style="left: 6px; top: -10px">5</span>
     </div>
     <div style="padding: 22px 28px 26px; display: grid; gap: 16px; max-width: 900px; margin: 0 auto">
-      <div><p class="crumb">Workspaces <span class="ic ic-right sm"></span> Setup</p><h2 style="font-size: 24px; font-weight: 600; letter-spacing: -0.025em; font-stretch: 86%">Layout and switching</h2></div>
+      <div><p class="crumb">Workspaces <span class="ic ic-right sm"></span> Setup</p><h2 style="font-size: 24px; font-weight: 600; letter-spacing: -0.025em; font-stretch: 86%">Layout</h2></div>
 
       <section class="wi-sec" aria-label="Layout">
         <div class="wi-sec-head"><h3>Layout</h3><span class="sub">The default for every Workspace</span></div>
@@ -61,20 +61,6 @@ body{margin:0;background:#050607}
         <span class="ann at" style="right: -10px; top: 12px">2</span>
       </section>
 
-      <section class="wi-sec" aria-label="Switching">
-        <div class="wi-sec-head"><h3>Switching</h3><span class="sub">What happens to other Workspaces on the same display</span></div>
-        <div class="choices cols2" role="radiogroup" aria-label="Switching">
-          <button type="button" class="choice" role="radio" aria-checked="false"><span class="radio"></span><b>Focus only</b><p>Its windows come to the front. Other Workspaces’ windows stay visible behind them.</p><div class="pic"><div class="w" style="flex: 1; opacity: .55"></div><div class="w" style="flex: 1.4; margin-left: -60px; z-index: 1"></div></div></button>
-          <button type="button" class="choice" role="radio" aria-checked="true"><span class="radio"></span><b>Isolated</b><p>Other Workspaces’ windows are parked at a bottom corner and come back when you switch to them.</p><div class="pic park" style="overflow: hidden"><div class="w" style="flex: 1"></div><div class="w" style="flex: 1"></div><div class="w off"></div></div></button>
-        </div>
-        <div class="eff" role="status">
-          <span>You chose</span><span>Isolated</span>
-          <span>In effect</span><span class="row" style="gap: 8px"><span class="tag warn"><span class="ic ic-warn sm"></span>Focus only</span><span class="small">Other displays touch both bottom corners of HISENSE, so there is nowhere safe to park.</span></span>
-          <span>Changes back</span><span class="small faint">On its own when a free corner appears. Nothing to do.</span>
-        </div>
-        <span class="ann at" style="right: -10px; top: 12px">3</span>
-        <span class="ann at" style="right: -10px; bottom: 60px">4</span>
-      </section>
     </div>
   </div>
 
@@ -82,8 +68,7 @@ body{margin:0;background:#050607}
     <h2>Notes</h2>
     <div class="note"><span class="ann">1</span><b>Layout choices</b><p>Only Tiles and Accordion; zones come later. Accordion reveals its offset (30 pt) as a field. The live ⌥ T toggle is described, never saved.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">2</span><b>Floating is not a layout</b><p>No third card. Floating windows belong to their Workspace and hide with it; only the overlay app follows you. Links to App rules for apps that always float.</p><span class="st changed">changed behaviour #104</span></div>
-    <div class="note"><span class="ann">3</span><b>Plain switching names</b><p>Focus only and Isolated, each with a picture. Isolated says what it does to windows in the first sentence, because parking is the surprise.</p><span class="st new">new</span></div>
-    <div class="note"><span class="ann">4</span><b>Requested vs in effect</b><p>When Nimble falls back, the panel shows both, the reason in words and whether anything is needed. Recovery pending appears here too (11).</p><span class="st new">new</span></div>
+        <div class="note"><span class="ann">4</span><b>Reported per display or window</b><p>When one display or window can’t hide, the strip names it. Other Workspaces’ windows are never all shown. Recovery pending appears here too (11).</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">5</span><b>Strip echoes it</b><p>Struck-through request, arrow, effective mode. The warn tint is backed by the icon and words.</p><span class="st new">new</span></div>
   </aside>
 </div>

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager as _};
 
 use super::desk_config::{
-    ActionTrigger, Config, MAX_ACTIONS, Mode, Named, WorkspaceAction, is_hex_color,
+    ActionTrigger, Config, MAX_ACTIONS, Named, WorkspaceAction, is_hex_color,
 };
 use crate::{
     runtime::{
@@ -198,10 +198,6 @@ pub(crate) enum Edit {
         trigger: ActionTrigger,
         index: usize,
     },
-    /// How switching presents the selected Workspace: focus only or isolated.
-    Mode {
-        mode: Mode,
-    },
     /// Chooses the overlay app, by name or bundle ID, or turns it off with
     /// an empty one.
     Overlay {
@@ -220,7 +216,7 @@ impl Edit {
 
     fn name(&self) -> Option<&str> {
         match self {
-            Self::Create { .. } | Self::Mode { .. } | Self::Overlay { .. } => None,
+            Self::Create { .. } | Self::Overlay { .. } => None,
             Self::Rename { name, .. }
             | Self::Remove { name, .. }
             | Self::Reorder { name, .. }
@@ -400,17 +396,7 @@ fn edit_file(namespaces: &mut BTreeMap<String, Value>, edit: &Edit) -> Result<Co
                     row.remove(field);
                 }
             }
-            Edit::Override { .. }
-            | Edit::Create { .. }
-            | Edit::Mode { .. }
-            | Edit::Overlay { .. } => {}
-        }
-    }
-    if let Edit::Mode { mode } = edit {
-        // Focus only is the default: leave the file alone unless it names a mode.
-        let table = object(desks)?;
-        if *mode != Mode::Focus || table.contains_key("mode") {
-            table.insert("mode".into(), json!(mode));
+            Edit::Override { .. } | Edit::Create { .. } | Edit::Overlay { .. } => {}
         }
     }
     if let Edit::Overlay { app } = edit {
@@ -895,7 +881,6 @@ fn snapshot(app: &AppHandle, runtime: &RuntimeState) -> Result<Value, String> {
         "benches": benches,
         "upgradeError": seed_error.filter(|_| pending),
         "workspaces": config.named.iter().map(|desk| describe(desk, &config.named, values, overrides)).collect::<Vec<_>>(),
-        "mode": config.mode,
         "overlay": config.overlay,
         // The setup screens edit these through the namespace save.
         "tiling": values.get("tiling"),
@@ -1779,26 +1764,6 @@ display = \"built-in\"
         assert_eq!(final_cfg.named[0].name, "Code");
         assert!(final_cfg.named[0].enter.is_empty());
         assert!(final_cfg.named[0].leave.is_empty());
-    }
-
-    #[test]
-    fn switching_mode_keeps_the_file_spelling_and_only_names_a_mode_when_needed() {
-        let root = tempfile::tempdir().unwrap();
-        let local = root.path().join("local");
-        let store = ConfigStore::new(root.path().join("config"));
-        fs::create_dir_all(store.folder()).unwrap();
-        let text = "version = 1\n\n[workspaces] # mine\nnamed = [{ name = 'Code' }]\n";
-        fs::write(store.file("tiling"), text).unwrap();
-        let mode = |mode| apply(&store, &local, Edit::Mode { mode });
-        mode(Mode::Focus).unwrap();
-        assert_eq!(fs::read_to_string(store.file("tiling")).unwrap(), text);
-        mode(Mode::Isolated).unwrap();
-        let isolated = fs::read_to_string(store.file("tiling")).unwrap();
-        assert!(isolated.starts_with(text), "{isolated}");
-        assert!(isolated.contains("mode = \"isolated\""), "{isolated}");
-        mode(Mode::Focus).unwrap();
-        let focus = fs::read_to_string(store.file("tiling")).unwrap();
-        assert_eq!(focus, isolated.replace("isolated", "focus"));
     }
 
     #[test]

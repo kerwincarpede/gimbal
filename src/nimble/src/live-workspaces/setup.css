@@ -6,8 +6,6 @@
 .ws-wrap { flex-wrap: wrap; }
 
 .ws-strip.attention { background: var(--warn-soft); }
-.ws-mode.warn { background: var(--warn-soft); color: var(--ink); }
-.ws-mode s { color: var(--ink-3); }
 
 .ws-number { display: inline-grid; grid-template-columns: repeat(3, max-content); justify-items: start; align-items: center; gap: 4px 6px; }
 .ws-number > label { font-weight: 600; color: var(--ink-2); }
@@ -26,13 +24,6 @@
 .ws-choice small { color: var(--ink-2); }
 .ws-choice input { accent-color: var(--accent); margin-top: 3px; }
 
-.ws-effect { width: 100%; box-sizing: border-box; margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--sunk); display: grid; gap: 8px; }
-.ws-effect.warn { background: var(--warn-soft); }
-.ws-effect p { margin: 0; }
-.ws-effect dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; }
-.ws-effect dt { color: var(--ink-2); font-weight: 600; }
-.ws-effect dd { margin: 0; }
-.ws-effect .btn { justify-self: start; }
 
 .ws-key-table { width: 100%; box-sizing: border-box; overflow-x: auto; }
 .ws-key-table table { border-collapse: collapse; width: 100%; }

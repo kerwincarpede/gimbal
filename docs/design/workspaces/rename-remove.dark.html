@@ -43,7 +43,7 @@ body{margin:0;background:#050607}
             <li><span class="ic ic-key"></span><span>2 keys<br><small>⌥ 2 and ⌥ ⇧ 2</small></span><span class="ic ic-check sm" style="color: var(--ok)"></span></li>
             <li><span class="ic ic-bench"></span><span>Bench Morning<br><small>Lands here · 1 app placed here</small></span><span class="ic ic-check sm" style="color: var(--ok)"></span></li>
             <li><span class="ic ic-laptop"></span><span>Display on this Mac<br><small>Override: SAMSUNG</small></span><span class="ic ic-check sm" style="color: var(--ok)"></span></li>
-            <li><span class="ic ic-display"></span><span>3 open windows<br><small>Stay where they are, 1 parked stays safe</small></span><span class="ic ic-check sm" style="color: var(--ok)"></span></li>
+            <li><span class="ic ic-display"></span><span>3 open windows<br><small>Stay where they are, 1 hidden stays safe</small></span><span class="ic ic-check sm" style="color: var(--ok)"></span></li>
           </ul>
           <div class="notice warn"><span class="ic ic-warn"></span><span><b>2 commands mention “Web”</b><p>The command key <code>⌥ ⇧ W</code> and the Leader Cut <code>⇪ W 2</code> run shell commands. Nimble doesn’t edit commands; change them yourself if needed.</p></span></div>
         </div>
@@ -61,7 +61,7 @@ body{margin:0;background:#050607}
         <div class="dlg-body">
           <div class="field"><label>Move its windows and links to</label><button type="button" class="selectish"><span class="row" style="gap: 8px"><span class="plate xs c2">2</span>Web</span><span class="ic ic-down sm faint"></span></button></div>
           <ul class="impact">
-            <li><span class="ic ic-back"></span><span>2 parked windows come back first<br><small>Removal waits until both are in view</small></span><span class="faint small">Step 1</span></li>
+            <li><span class="ic ic-back"></span><span>2 hidden windows come back first<br><small>Removal waits until both are in view</small></span><span class="faint small">Step 1</span></li>
             <li><span class="ic ic-display"></span><span>5 windows join Web<br><small>At the end of its layout, on HISENSE</small></span><span class="faint small">Step 2</span></li>
             <li><span class="ic ic-bench"></span><span>Bench Standup targets Web</span><span class="faint small">Step 2</span></li>
             <li><span class="ic ic-key"></span><span>⌥ 3 and ⌥ ⇧ 3 are unbound</span><span class="faint small">Step 2</span></li>
@@ -81,7 +81,7 @@ body{margin:0;background:#050607}
         <div class="dlg" style="position: relative">
           <div class="dlg-head"><div><p class="eyebrow">Remove Workspace</p><h2>Chat is still here</h2></div></div>
           <div class="dlg-body">
-            <div class="notice bad"><span class="ic ic-warn"></span><span><b>1 window didn’t come back</b><p>Slack · “Team” stayed parked. Nothing was moved or unbound.</p></span></div>
+            <div class="notice bad"><span class="ic ic-warn"></span><span><b>1 window didn’t come back</b><p>Slack · “Team” stayed hidden. Nothing was moved or unbound.</p></span></div>
           </div>
           <div class="dlg-foot"><button type="button" class="btn ghost">Close</button><button type="button" class="btn">Bring all windows back</button><button type="button" class="btn signal">Try again</button></div>
           <span class="ann at" style="right: -10px; top: 18px">5</span>
@@ -97,12 +97,12 @@ body{margin:0;background:#050607}
 
   <aside class="notes" aria-label="Notes">
     <h2>Notes</h2>
-    <div class="note"><span class="ann">1</span><b>All or nothing</b><p>Keys, Bench targets and landing, per-computer overrides, membership and parked-window records move in one checked save. A crash mid-save restarts with either all old or all new names.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">1</span><b>All or nothing</b><p>Keys, Bench targets and landing, per-computer overrides, membership and hidden-window records move in one checked save. A crash mid-save restarts with either all old or all new names.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">2</span><b>Commands are left alone</b><p>Shell commands, Leader Cuts and hooks run shell commands, so they are never rewritten. Any that mention the old name are listed so you can check them.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">3</span><b>Destination first</b><p>Required, and defaults to the Workspace above in the order. The list below updates to name it.</p><span class="st new">new</span></div>
-    <div class="note"><span class="ann">4</span><b>Two steps</b><p>Parked windows are brought back before anything else changes. The dialog shows progress per step and can be cancelled before step 2.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">4</span><b>Two steps</b><p>Hidden windows are brought back before anything else changes. The dialog shows progress per step and can be cancelled before step 2.</p><span class="st new">new</span></div>
     <div class="note"><span class="ann">5</span><b>Blocked removal</b><p>Failed recovery keeps the Workspace and everything pointing at it. The next action is always offered.</p><span class="st new">new</span></div>
-    <div class="note"><span class="ann">6</span><b>Guards</b><p>Nimble ships no Workspaces, so the last one can be removed: no destination is asked for, parked windows still come back first, and the list returns to its empty first-run state. If management is on it keeps running, with each display tiling as one group (11). A stale save is refused rather than overwriting an outside edit.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">6</span><b>Guards</b><p>Nimble ships no Workspaces, so the last one can be removed: no destination is asked for, hidden windows still come back first, and the list returns to its empty first-run state. If management is on it keeps running, with each display tiling as one group (11). A stale save is refused rather than overwriting an outside edit.</p><span class="st new">new</span></div>
   </aside>
 </div>
 </div>

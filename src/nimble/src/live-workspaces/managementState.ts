@@ -1,8 +1,6 @@
 /** The management strip's state, read from the manager status. */
 import type { ManagementStatus } from "./api";
 
-export const MODE_NAMES = { focus: "Focus only", isolated: "Isolated" } as const;
-
 /** What the strip says: a light shape, a heading, a reason and what to do next. */
 export interface StripState {
   shape: "on" | "off" | "paused" | "working" | "attention";
@@ -45,13 +43,13 @@ export function stripState(status: ManagementStatus, empty: boolean): StripState
   if (managing && status.paused) {
     return {
       shape: "paused", heading: "Paused", primary: "resume",
-      reason: "Parked windows are back and windows stay where you put them. Workspace and window keys are released until you resume; events keep running.",
+      reason: "Hidden windows are back and windows stay where you put them. Workspace and window keys are released until you resume; events keep running.",
     };
   }
   if (managing) {
-    const parked = (status.workspaces ?? []).reduce((count, workspace) => count + workspace.parked, 0);
+    const hidden = (status.workspaces ?? []).reduce((count, workspace) => count + workspace.parked, 0);
     const reason = empty ? "Each display tiles its windows as one group. Add Workspaces to switch between groups."
-      : status.workspaceMode === "isolated" && parked ? `${parked} ${parked === 1 ? "window" : "windows"} parked on other Workspaces`
+      : status.workspaceMode === "isolated" && hidden ? `${hidden} ${hidden === 1 ? "window" : "windows"} hidden on other Workspaces`
         : `${status.displays.length} ${status.displays.length === 1 ? "display" : "displays"} · ${status.tiledWindows ?? 0} windows tiled`;
     return { shape: "on", heading: "Managing windows", reason };
   }
@@ -59,25 +57,4 @@ export function stripState(status: ManagementStatus, empty: boolean): StripState
     shape: "off", heading: "Window management is off", primary: "enable",
     reason: empty ? "With no Workspaces, each display tiles as one group." : "Nothing moves until you turn it on.",
   };
-}
-
-/**
- * Fallback reasons Nimble clears by itself, from `check_isolation` and
- * `report_desk_visibility` in src-tauri/src/manager/mod.rs: samples it
- * waits for, and a display arrangement with no free corner.
- */
-const SELF_HEALING = [/^Waiting for /, /Accessibility sample is incomplete/, /both bottom corners/, /display arrangement does not match/];
-
-/**
- * What brings the chosen mode back after a fallback: `null` when it comes
- * back on its own, otherwise the step to take and the action that does it.
- */
-export function modeComeback(status: ManagementStatus): { step: string; action?: "recover" } | null {
-  const reason = status.workspaceFallbackReason?.trim();
-  if (!reason || SELF_HEALING.some((pattern) => pattern.test(reason))) return null;
-  if (/valid Workspace settings/.test(reason)) {
-    return { step: status.workspaceError ? `Fix the Workspace settings: ${status.workspaceError}` : "Fix the Workspace settings in tiling.toml." };
-  }
-  if (/Restore the pending Workspace windows/.test(reason)) return { step: reason, action: "recover" };
-  return { step: reason };
 }

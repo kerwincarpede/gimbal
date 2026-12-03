@@ -22,7 +22,7 @@ function backend({ tiling = null, status = {}, problem = null, saveError = null,
 } = {}) {
   let value: WorkspaceSnapshot = {
     folder: "/test/nimble", revision: "r1", upgraded: false, upgradeError: null, problem, notice: null, benches: [],
-    workspaces: [row("Code"), row("Web"), row("Mail")], mode: "focus", overlay: "OpenWhispr", tiling,
+    workspaces: [row("Code"), row("Web"), row("Mail")], overlay: "OpenWhispr", tiling,
     leaderKeys: [{ name: "Main", key: "Control+Alt+Space" }],
     status: { ownership: "manager", enabled: true, permission: true, workspaceMode: "focus", displays: [hisense, builtIn], ...status },
   };
@@ -38,7 +38,6 @@ function backend({ tiling = null, status = {}, problem = null, saveError = null,
         case "edit": {
           expect(request.basedOn).toBe(value.revision);
           const { edit } = request;
-          if (edit.kind === "mode") value = { ...value, mode: edit.mode };
           if (edit.kind === "overlay") value = { ...value, overlay: edit.app };
           if (edit.kind === "reorder") {
             await reorderWait;
@@ -459,17 +458,18 @@ describe("Events", () => {
   });
 });
 
-describe("Layout and switching", () => {
-  it("saves the layout and mode and shows the mode in effect with its reason", async () => {
-    const { saves, calls } = backend({
+describe("Layout", () => {
+  it("saves the layout and has no switching choice", async () => {
+    const { saves } = backend({
       tiling: { shortcuts: { direct: { "Alt+T": "toggle-layout", "Alt+X": "toggle-float" } }, float: [{ appName: "Rider" }] },
-      status: { workspaceMode: "focus", workspaceRequestedMode: "isolated", workspaceFallbackReason: "Other displays touch both bottom corners of HISENSE." },
     });
     page();
-    await open(/^Layout and switching/);
+    await open(/^Layout/);
     expect(screen.getByText(/switches the focused group between the two until management restarts/)).toBeVisible();
     expect(screen.getByText("Floats · 1")).toBeVisible();
     expect(screen.getByText("OpenWhispr follows focus instead")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Switching" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: /Isolated/ })).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: /Accordion/ }));
     await waitFor(() => expect(saves).toHaveLength(1));
     expect(saves[0].layout).toBe("accordion");
@@ -481,46 +481,13 @@ describe("Layout and switching", () => {
     fireEvent.blur(offset);
     await waitFor(() => expect(saves).toHaveLength(2));
     expect(saves[1]).toMatchObject({ layout: "accordion", accordionPadding: 40 });
-    await open(/^Layout and switching/);
+    await open(/^Layout/);
     expect(screen.getByText(/Accordion offset · 40 pt/)).toBeVisible();
-
-    fireEvent.click(screen.getByRole("radio", { name: /Isolated/ }));
-    await waitFor(() => expect(calls.some((call) => JSON.stringify(call.payload).includes('"mode":"isolated"'))).toBe(true));
-    const effect = screen.getAllByText(/Other displays touch both bottom corners of HISENSE/);
-    expect(effect.length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("You chose")).toBeVisible();
-    expect(screen.getByText(/Nothing to do/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Floats · 1" }));
     await waitFor(() => expect(screen.getByRole("heading", { name: "App rules" })).toHaveFocus());
   });
 
-  it("names the step that brings Isolated back, or Resume while paused", async () => {
-    const isolated = { workspaceMode: "focus", workspaceRequestedMode: "isolated" } as const;
-    backend({ status: { ...isolated, workspaceFallbackReason: "An inactive Workspace has a visible window. Switch to its Workspace to reconcile." } });
-    const visible = page();
-    await open(/^Layout and switching/);
-    const card = () => within(screen.getByRole("region", { name: "Switching" }));
-    expect(card().getByText("To change back")).toBeVisible();
-    expect(card().getByText(/Switch to its Workspace to reconcile/)).toBeVisible();
-    expect(card().queryByText(/Nothing to do/)).toBeNull();
-    visible.unmount();
-
-    backend({ status: { ...isolated, workspaceError: "Workspace “Mail” names no display.", workspaceFallbackReason: "Isolated Workspaces need active placement ownership and valid Workspace settings." } });
-    const settings = page();
-    await open(/^Layout and switching/);
-    expect(card().getByText("Fix the Workspace settings: Workspace “Mail” names no display.")).toBeVisible();
-    settings.unmount();
-
-    const { manages } = backend({ status: { ...isolated, paused: true } });
-    page();
-    await open(/^Layout and switching/);
-    expect(card().getByText(/Isolated comes back when you resume/)).toBeVisible();
-    expect(card().queryByText("You chose")).toBeNull();
-    fireEvent.click(card().getByRole("button", { name: "Resume" }));
-    await waitFor(() => expect(manages).toEqual([JSON.stringify("resume")]));
-  });
-
-  it("applies queued Switching and overlay changes after a Workspace reorder", async () => {
+  it("applies queued overlay changes after a Workspace reorder", async () => {
     let finishReorder = () => {};
     const reorderWait = new Promise<void>((resolve) => { finishReorder = resolve; });
     const { calls, snapshot } = backend({ reorderWait });
@@ -530,8 +497,6 @@ describe("Layout and switching", () => {
     fireEvent.keyDown(list, { key: "ArrowDown", altKey: true });
     await waitFor(() => expect(edits()).toHaveLength(1));
 
-    await open(/^Layout and switching/);
-    fireEvent.click(screen.getByRole("radio", { name: /Isolated/ }));
     await open(/^App rules/);
     const overlay = within(screen.getByRole("region", { name: "Overlay app" }));
     fireEvent.click(overlay.getByRole("button", { name: "Turn off" }));
@@ -539,19 +504,8 @@ describe("Layout and switching", () => {
 
     finishReorder();
     expect(await screen.findByText("No overlay app")).toBeInTheDocument();
-    expect(snapshot()).toMatchObject({ mode: "isolated", overlay: "", revision: "r4" });
+    expect(snapshot()).toMatchObject({ overlay: "", revision: "r3" });
     expect(screen.queryByRole("option", { selected: true })).toBeNull();
-  });
-
-  it("waits for a mode change before the next setting saves", async () => {
-    const { saves, snapshot } = backend();
-    page();
-    await open(/^Layout and switching/);
-    fireEvent.click(screen.getByRole("radio", { name: /Isolated/ }));
-    fireEvent.click(screen.getByRole("radio", { name: /Accordion/ }));
-    await waitFor(() => expect(saves).toHaveLength(1));
-    expect(snapshot().mode).toBe("isolated");
-    expect(screen.queryByText(/changed/)).toBeNull();
   });
 });
 
@@ -614,10 +568,9 @@ describe("Management strip", () => {
     expect(screen.getByRole("button", { name: "Check again" })).toBeVisible();
     conflict.unmount();
 
-    backend({ status: { workspaceMode: "focus", workspaceRequestedMode: "isolated", workspaceFallbackReason: "A window on an inactive Workspace came back into view." } });
+    backend({ status: { workspaceMode: "focus", workspaceFallbackReason: "A window on an inactive Workspace came back into view." } });
     const fallback = page();
     expect(await screen.findByText("A window on an inactive Workspace came back into view.")).toBeVisible();
-    expect(screen.getByText("Isolated").tagName).toBe("S");
     fallback.unmount();
 
     backend({ status: { shortcutError: "Cannot register alt+Digit7: taken" } });

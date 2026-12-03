@@ -225,7 +225,7 @@ export default function WorkspacesPage({ start = null }: {
     return queue(task, writesConfig).finally(() => setPendingEdits((count) => count - 1));
   };
   const save = (edit: WorkspaceEdit) => {
-    const setup = edit.kind === "mode" || edit.kind === "overlay";
+    const setup = edit.kind === "overlay";
     if (!setup && saving) return;
     const dialogueBase = setup ? null : dialogue?.base;
     return queueEdit(() => saveEdit(edit, dialogueBase ?? latest.current));
@@ -236,10 +236,6 @@ export default function WorkspacesPage({ start = null }: {
     try {
       const next = await liveWorkspaces({ kind: "edit", edit, folder: base.folder, basedOn: base.revision });
       accept(next);
-      if (edit.kind === "mode") {
-        setAnnouncement(`Switching set to ${edit.mode === "isolated" ? "Isolated" : "Focus only"}.`);
-        return;
-      }
       if (edit.kind === "overlay") {
         setAnnouncement(edit.app ? "Overlay app saved." : "Overlay app turned off.");
         return;
@@ -333,7 +329,7 @@ export default function WorkspacesPage({ start = null }: {
   const ruleCount = rules.rules ? ruleRows(rules.rules, platform, installed).length : null;
   const setupEntries: { page: SetupPage; icon: "display" | "config" | "key" | "exclude" | "blank" | "play"; title: string; summary: string }[] = [
     { page: "displays", icon: "display", title: "Displays", summary: `${snapshot.status.displays.length} connected` },
-    { page: "layout", icon: "config", title: "Layout and switching", summary: `${tiling?.layout === "accordion" ? "Accordion" : "Tiles"} · ${snapshot.mode === "isolated" ? "Isolated" : "Focus only"}` },
+    { page: "layout", icon: "config", title: "Layout", summary: tiling?.layout === "accordion" ? "Accordion" : "Tiles" },
     { page: "keys", icon: "key", title: "Keys", summary: keyCount ? `${keyCount} set` : "None set" },
     { page: "rules", icon: "exclude", title: "App rules", summary: ruleCount === null ? `${SHORT_RULE_NAMES.float} and ${SHORT_RULE_NAMES.exclude}` : ruleCount === 0 ? "No rules" : `${ruleCount} ${ruleCount === 1 ? "rule" : "rules"}` },
     { page: "spacing", icon: "blank", title: "Spacing", summary: `${linked(tiling?.inner) ? "Same both ways" : "Separate gaps"}${tiling?.displays?.length ? ` · ${tiling.displays.length} ${tiling.displays.length === 1 ? "display" : "displays"}` : ""}` },
@@ -351,7 +347,7 @@ export default function WorkspacesPage({ start = null }: {
   const setupPage = (page: SetupPage) => {
     switch (page) {
       case "displays": return <DisplaysInspector snapshot={snapshot} saveStatus={saveStatus} />;
-      case "layout": return <LayoutSetup {...setupProps} edit={(edit) => void save(edit)} manage={(action) => void manage(action)}
+      case "layout": return <LayoutSetup {...setupProps}
         openSpacing={() => showSetup("spacing", "ws-accordion-title")} openAppRules={() => showSetup("rules", "ws-rules-title")} />;
       case "keys": return <KeysSetup {...setupProps} />;
       case "rules": return <AppRulesPanel state={rules} platform={platform} overlay={snapshot.overlay} status={snapshot.status} saveStatus={saveStatus}

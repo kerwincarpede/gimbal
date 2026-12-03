@@ -34,7 +34,7 @@ body{margin:0;background:#050607}
 <div class="board">
   <div class="bhead">
     <div>
-      <p class="eyebrow">12 · Behaviours · isolated switching on HISENSE</p>
+      <p class="eyebrow">12 · Behaviours · switching on HISENSE</p>
       <h1>Floats stay home, the overlay follows, excluded apps come back first</h1>
       <p class="lede">Three short stories the implementation must reproduce. Each frame is a display; blue outlines are floating windows, dashed outlines are excluded ones.</p>
     </div>
@@ -64,9 +64,9 @@ body{margin:0;background:#050607}
     </div>
 
     <div class="lane" style="position: relative">
-      <h3>Excluding a parked app<small>Grab-it, parked on Chat</small></h3>
+      <h3>Excluding a hidden app<small>Grab-it, hidden on Chat</small></h3>
       <div class="frames">
-        <div class="frame"><h4><span class="step">1</span>Parked</h4><div class="scr"><span class="lbl">HISENSE · Code</span><div class="w" style="left: 6px; top: 20px; width: 92%; height: 98px">Ghostty</div><div class="w park" style="right: -38px; bottom: -40px; width: 60px; height: 52px"></div></div><p>Grab-it is on Chat, which isn’t showing, so it’s parked at the corner.</p></div>
+        <div class="frame"><h4><span class="step">1</span>Hidden</h4><div class="scr"><span class="lbl">HISENSE · Code</span><div class="w" style="left: 6px; top: 20px; width: 92%; height: 98px">Ghostty</div><div class="w park" style="right: -38px; bottom: -40px; width: 60px; height: 52px"></div></div><p>Grab-it is on Chat, which isn’t showing, so it’s hidden at the corner.</p></div>
         <div class="frame"><h4><span class="step">2</span>Exclude it</h4><div class="scr"><span class="lbl">HISENSE · Code</span><div class="w" style="left: 6px; top: 20px; width: 92%; height: 98px">Ghostty</div><div class="ghostw" style="right: -38px; bottom: -40px; width: 60px; height: 52px"></div><div class="w ex" style="left: 46%; top: 30px; width: 38%; height: 54px">Grab-it</div></div><p class="say"><span class="spin" style="width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--warn); border-right-color: transparent; display: inline-block"></span>Releasing · coming back into view</p></div>
         <div class="frame"><h4><span class="step">3</span>Released</h4><div class="scr"><span class="lbl">HISENSE · Code</span><div class="w" style="left: 6px; top: 20px; width: 92%; height: 98px">Ghostty</div><div class="w ex" style="left: 46%; top: 30px; width: 38%; height: 54px">Grab-it</div></div><p class="say" style="color: var(--ok)"><span class="ic ic-check sm"></span>Excluded. Nimble leaves it where it is.</p></div>
         <div class="frame"><h4><span class="step">4</span>Click Grab-it</h4><div class="scr"><span class="lbl">HISENSE · Code</span><div class="w" style="left: 6px; top: 20px; width: 92%; height: 98px">Ghostty</div><div class="w ex" style="left: 46%; top: 30px; width: 38%; height: 54px; outline-color: var(--ink)">Grab-it</div></div><div class="sbar"><span class="sb-ws on">1</span><span class="sb-ws">2</span><span class="sb-ws">3</span><span class="sb-app">Grab-it</span></div><p>Focus moves; the Workspace doesn’t. ⌥ ⇧ 3 is refused: “Grab-it is excluded.”</p></div>
@@ -77,9 +77,9 @@ body{margin:0;background:#050607}
 
   <aside class="notes" aria-label="Notes">
     <h2>Notes</h2>
-    <div class="note"><span class="ann">1</span><b>Floats belong to a Workspace</b><p>They park and return with it in Isolated mode, and stay behind in Focus only. Their last hand-moved frame is kept, including secondary windows. Sending keeps size and fits the destination. Release notes must flag the change from globally visible floats.</p><span class="st changed">changed #104</span></div>
+    <div class="note"><span class="ann">1</span><b>Floats belong to a Workspace</b><p>They hide and return with it. Their last hand-moved frame is kept, including secondary windows. Sending keeps size and fits the destination. Release notes must flag the change from globally visible floats.</p><span class="st changed">changed #104</span></div>
     <div class="note"><span class="ann">2</span><b>The one exception</b><p>Only the overlay app follows the focused Workspace across displays, and it never takes focus. Configured in App rules.</p><span class="st existing">existing</span></div>
-    <div class="note"><span class="ann">3</span><b>Release before exclude</b><p>A parked window is brought back and checked before Nimble stops managing it. While releasing, the rule row says so. Afterwards Nimble never moves, raises or closes it, and sends refuse with a message instead of acting on a neighbour.</p><span class="st new">new #105</span></div>
+    <div class="note"><span class="ann">3</span><b>Release before exclude</b><p>A hidden window is brought back and checked before Nimble stops managing it. While releasing, the rule row says so. Afterwards Nimble never moves, raises or closes it, and sends refuse with a message instead of acting on a neighbour.</p><span class="st new">new #105</span></div>
     <div class="note"><b>Bar and excluded focus</b><p>SketchyBar still gets the focused app’s name; the highlighted Workspace stays the one you were on.</p><span class="st new">new #109</span></div>
   </aside>
 </div>

@@ -53,7 +53,7 @@ function backend({ float = [], exclude = [], pending = [], problem = null, probl
     : { ownership: "disabled", permission: true, displays: [builtin] };
   let snapshot: WorkspaceSnapshot = {
     folder: "/test/nimble", revision: "r1", upgraded: false, upgradeError: null, problem: null, notice: null, benches: [],
-    overlay: "OpenWhispr", workspaces: [], status, mode: "isolated", tiling: null, leaderKeys: [],
+    overlay: "OpenWhispr", workspaces: [], status, tiling: null, leaderKeys: [],
   };
   const changes: RuleChange[] = [];
   const edits: WorkspaceEdit[] = [];

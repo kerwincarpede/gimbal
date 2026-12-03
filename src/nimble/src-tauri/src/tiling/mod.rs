@@ -870,7 +870,7 @@ pub trait Desktop: Send {
     /// Native full display bounds and IDs, in AX coordinates.
     #[cfg(unix)]
     fn isolation_topology(&self) -> Result<isolation::Topology, String> {
-        Err("Isolated desks are unavailable on this system.".into())
+        Err("Hiding Workspaces is unavailable on this system.".into())
     }
     /// Full bounds of drawable desktops, including the display sharing a
     /// desktop with a mirrored group. Recovery can use a visible display
