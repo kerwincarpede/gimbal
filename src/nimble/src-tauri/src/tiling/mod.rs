@@ -164,11 +164,27 @@ pub struct Engine {
     /// joins a desk, and is never parked.
     overlay: String,
     fullscreen: BTreeMap<String, WindowId>,
+    /// Where a window toggled to float sat in its tree, so tiling it again
+    /// puts it back beside the same neighbour instead of at the end.
+    float_slots: BTreeMap<WindowId, FloatSlot>,
+    /// The focused window as the tiler last read it, and each tree's last
+    /// focused window, which an accordion lays out around.
+    focus: Option<WindowId>,
+    tree_focus: BTreeMap<String, WindowId>,
     desks: DeskView,
     /// Windows the engine put on another desk, such as one dropped on
     /// another display, for the desk manager to record.
     reassigned: BTreeMap<WindowId, String>,
     parked: BTreeSet<WindowId>,
+}
+
+/// A floated window's tree and the window it sat after, or before when it
+/// was first.
+#[derive(Clone, Debug, PartialEq)]
+struct FloatSlot {
+    tree: String,
+    anchor: WindowId,
+    after: bool,
 }
 
 fn join(trees: &mut BTreeMap<String, Container>, key: &str, id: WindowId, layout: tree::Mode) {
@@ -225,6 +241,7 @@ impl Engine {
         self.reassigned.remove(&id);
         self.desks.members.remove(&id);
         self.fullscreen.retain(|_, window| *window != id);
+        self.float_slots.remove(&id);
         if let Some(Tracked {
             tree: Some(key), ..
         }) = self.windows.remove(&id)
@@ -477,7 +494,15 @@ impl Engine {
             }
             let Some(key) = current else {
                 let key = self.desks.tree_for(member.as_ref(), &here);
-                join(&mut self.trees, &key, id, config.layout);
+                let slot = self.float_slots.remove(&id).filter(|slot| slot.tree == key);
+                let beside = slot.is_some_and(|slot| {
+                    self.trees
+                        .get_mut(&key)
+                        .is_some_and(|tree| tree.insert_beside(slot.anchor, id, slot.after))
+                });
+                if !beside {
+                    join(&mut self.trees, &key, id, config.layout);
+                }
                 let member = self.enrol(id, &key, member.as_ref(), false);
                 let tracked = self.windows.get_mut(&id).expect("tracked above");
                 tracked.tree = Some(key.clone());
@@ -548,6 +573,15 @@ impl Engine {
         for (_, id, next) in merges {
             join(&mut self.trees, &next, id, config.layout);
         }
+        // An accordion follows focus, so its tree is laid out again when the
+        // focused window inside it changes.
+        if let Some(focus) = self.focus
+            && let Some(key) = self.windows.get(&focus).and_then(|t| t.tree.clone())
+            && self.tree_focus.insert(key.clone(), focus) != Some(focus)
+            && self.trees.get(&key).is_some_and(Container::has_accordion)
+        {
+            dirty.insert(key);
+        }
 
         // Only the trees their displays show are laid out. The windows of
         // other desks keep their frames and their place in their tree, and
@@ -587,21 +621,25 @@ impl Engine {
             let Some(tree) = self.trees.get(&key) else {
                 continue;
             };
-            let Some((display, area, inner)) = self.areas.get(&key) else {
+            let Some((_, area, inner)) = self.areas.get(&key) else {
                 continue;
             };
-            for (id, frame) in tree.frames(*area, *inner, config.accordion_padding) {
+            let focus = self
+                .tree_focus
+                .get(&key)
+                .copied()
+                .filter(|id| tree.holds(*id));
+            for (id, frame) in tree.frames(*area, *inner, config.accordion_padding, focus) {
                 if self.parked.contains(&id) {
                     continue;
                 }
                 let Some(tracked) = self.windows.get_mut(&id) else {
                     continue;
                 };
+                // Fullscreen fills the tiling area, keeping the edge gaps,
+                // as AeroSpace's `fullscreen` does without `--no-outer-gaps`.
                 let frame = if self.fullscreen.get(&key) == Some(&id) {
-                    screens
-                        .iter()
-                        .find(|s| &s.id == display)
-                        .map_or(frame, |s| s.work_area)
+                    *area
                 } else {
                     frame
                 };
@@ -624,6 +662,8 @@ impl Engine {
         moves.extend(again);
         self.trees.retain(|_, tree| !tree.children.is_empty());
         self.areas.retain(|key, _| self.trees.contains_key(key));
+        self.tree_focus
+            .retain(|key, _| self.trees.contains_key(key));
         moves.sort_by_key(|m| m.id);
         moves
     }
@@ -1400,6 +1440,7 @@ impl Tiler {
         if action == Float && self.engine.is_overlay(&focused_window, config) {
             return Err("The overlay always follows focus.".into());
         }
+        self.engine.focus = Some(id);
         let moves = self.engine.step(screens, &observed, config);
         self.desktop.apply(&moves);
         let tree = self.engine.windows[&id].tree.clone();
@@ -1417,6 +1458,24 @@ impl Tiler {
             if let Some(tree) = tree {
                 if self.engine.fullscreen.get(&tree) == Some(&id) {
                     self.engine.fullscreen.remove(&tree);
+                }
+                if let Some(order) = self.engine.trees.get(&tree).map(Container::windows)
+                    && let Some(index) = order.iter().position(|w| *w == id)
+                {
+                    let slot = match index {
+                        0 => order.get(1).map(|&anchor| (anchor, false)),
+                        _ => Some((order[index - 1], true)),
+                    };
+                    if let Some((anchor, after)) = slot {
+                        self.engine.float_slots.insert(
+                            id,
+                            FloatSlot {
+                                tree: tree.clone(),
+                                anchor,
+                                after,
+                            },
+                        );
+                    }
                 }
                 let display = self.engine.desks.display(&tree).to_owned();
                 if let Some(&frame) = self
@@ -1475,11 +1534,20 @@ impl Tiler {
                     if let Some(target) =
                         tree.edit(action, id, area, gap, config.accordion_padding)?
                     {
-                        return self.desktop.focus(target);
+                        self.desktop.focus(target)?;
+                        // Only an accordion moves when focus does.
+                        self.engine.focus = Some(target);
+                        if !tree.has_accordion() {
+                            return Ok(());
+                        }
+                    } else {
+                        self.engine.areas.remove(&key);
                     }
                 }
             }
-            self.engine.areas.remove(&key);
+            if action == Fullscreen {
+                self.engine.areas.remove(&key);
+            }
         }
         let moves = self.engine.step(screens, &observed, config);
         self.desktop.apply(&moves);
@@ -1583,6 +1651,7 @@ impl Tiler {
                     .windows()
                     .inspect_err(|_| self.active = false)?;
                 let windows = self.logical_windows(windows)?;
+                self.engine.focus = self.desktop.focused().ok();
                 let moves = self.engine.step(screens, &windows, config);
                 self.desktop.apply(&moves);
                 self.tiled_now = moves.iter().map(|m| m.id).collect();
@@ -1643,6 +1712,44 @@ mod tests {
                 w.frame = m.frame;
             }
         }
+    }
+
+    #[test]
+    fn an_accordion_follows_focus_and_tiles_ignore_it() {
+        let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
+        let mut windows: Vec<Observed> = (1..=4)
+            .map(|id| window(id, "Editor", rect(10 * id as i32, 10, 300, 300)))
+            .collect();
+        let config: TilingConfig = serde_json::from_value(
+            serde_json::json!({"inner": 0, "outer": 0, "layout": "accordion", "accordionPadding": 30}),
+        )
+        .unwrap();
+        let mut engine = Engine::default();
+        let spans = |moves: &[Move]| {
+            moves
+                .iter()
+                .map(|m| (m.id, m.frame.x, m.frame.x + m.frame.width))
+                .collect::<Vec<_>>()
+        };
+        engine.focus = Some(1);
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        // Focusing window 3 moves only the window before it, which now
+        // peeks out on the left; the last window already sits on the right.
+        engine.focus = Some(3);
+        let moves = engine.step(&screens, &windows, &config);
+        assert_eq!(spans(&moves), [(2, 0, 940)]);
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+
+        // In tiles, focus never moves anything.
+        let tiles = no_gaps();
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &tiles);
+        settle(&mut windows, &moves);
+        engine.focus = Some(2);
+        assert!(engine.step(&screens, &windows, &tiles).is_empty());
     }
 
     #[test]
@@ -2241,13 +2348,16 @@ mod tests {
             .unwrap();
         let tiled = frame();
         tiler.action(Action::Fullscreen, &screens, &config).unwrap();
-        assert_eq!(frame(), screens[0].work_area);
+        // It fills the display inside the default 10-point edge gaps.
+        assert_eq!(frame(), rect(10, 30, 980, 580));
         tiler.action(Action::Fullscreen, &screens, &config).unwrap();
         assert_eq!(frame(), tiled);
         tiler.action(Action::Float, &screens, &config).unwrap();
         assert_eq!(frame(), initial);
         tiler.action(Action::Float, &screens, &config).unwrap();
         assert_eq!(tiler.engine.tiled(), 3);
+        // Tiling it again puts it back in its old slot, not at the end.
+        assert_eq!(frame(), tiled);
         tiler
             .action(Action::CloseOthers, &screens, &config)
             .unwrap();

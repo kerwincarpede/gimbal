@@ -13,10 +13,17 @@ const COLUMNS: [keyof Gaps, string][] = [
 ];
 
 /**
- * The chosen display drawn with the gaps in effect on it: three tiles, one
- * full height beside two stacked, inside the edge gaps.
+ * The chosen display drawn with the gaps in effect on it. Tiles show three
+ * windows, one full height beside two stacked; Accordion shows three
+ * overlapping windows, each offset by the accordion offset, as the manager
+ * lays them out.
  */
-export function SpacingPreview({ display, gaps }: { display: DisplayInfo | undefined; gaps: Gaps }) {
+export function SpacingPreview({ display, gaps, layout = "tiles", accordion = DEFAULT_ACCORDION }: {
+  display: DisplayInfo | undefined;
+  gaps: Gaps;
+  layout?: "tiles" | "accordion";
+  accordion?: number;
+}) {
   const width = display?.workArea?.width || 1600;
   const height = display?.workArea?.height || 900;
   const [top, bottom] = bounded(gaps.top, gaps.bottom, height);
@@ -24,24 +31,44 @@ export function SpacingPreview({ display, gaps }: { display: DisplayInfo | undef
   const area = { x: left, y: top, width: Math.max(0, width - left - right), height: Math.max(0, height - top - bottom) };
   const column = Math.max(0, (area.width - gaps.horizontal) / 2);
   const row = Math.max(0, (area.height - gaps.vertical) / 2);
+  const radius = width / 160;
   const label = (x: number, y: number, text: string) => (
     <text x={x} y={y} className="ws-gap-label" textAnchor="middle" dominantBaseline="middle" fontSize={Math.max(width, height) / 32}>{text}</text>
   );
   const edges = { top, bottom, left, right };
+  // Drawn wider than life when small, so a 30-point offset still shows; the label keeps the real value.
+  const offset = accordion > 0 ? Math.min(Math.max(accordion, area.width / 16), area.width / 6) : 0;
+  const described = layout === "accordion"
+    ? `${display?.name ?? "Display"} with gaps: Accordion, ${accordion} offset, ${top} top, ${bottom} bottom, ${left} left, ${right} right`
+    : `${display?.name ?? "Display"} with gaps: ${gaps.horizontal} side by side, ${gaps.vertical} stacked, ${top} top, ${bottom} bottom, ${left} left, ${right} right`;
   return (
-    <div className="ws-preview" role="img"
-      aria-label={`${display?.name ?? "Display"} with gaps: ${gaps.horizontal} side by side, ${gaps.vertical} stacked, ${top} top, ${bottom} bottom, ${left} left, ${right} right`}>
+    <div className="ws-preview" role="img" aria-label={described}>
       {SIDES.map((side) => <span key={side} className={`ws-preview-edge ${side}`}>{edges[side]} {side}</span>)}
       <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
         <rect className="ws-preview-screen" x={0} y={0} width={width} height={height} rx={width / 80} />
-        <rect className="ws-preview-tile" x={area.x} y={area.y} width={column} height={area.height} rx={width / 160} />
-        <rect className="ws-preview-tile" x={area.x + column + gaps.horizontal} y={area.y} width={column} height={row} rx={width / 160} />
-        <rect className="ws-preview-tile" x={area.x + column + gaps.horizontal} y={area.y + row + gaps.vertical} width={column} height={row} rx={width / 160} />
-        {label(area.x + column + gaps.horizontal / 2, area.y + area.height / 2, String(gaps.horizontal))}
-        {label(area.x + column + gaps.horizontal + column / 2, area.y + row + gaps.vertical / 2, String(gaps.vertical))}
+        {layout === "accordion" ? <>
+          {/* First window keeps the left edge, the last the right; the focused one sits on top in the middle. */}
+          <rect className="ws-preview-tile back" x={area.x} y={area.y} width={Math.max(0, area.width - offset)} height={area.height} rx={radius} />
+          <rect className="ws-preview-tile back" x={area.x + offset} y={area.y} width={Math.max(0, area.width - offset)} height={area.height} rx={radius} />
+          <rect className="ws-preview-tile" x={area.x + offset} y={area.y} width={Math.max(0, area.width - 2 * offset)} height={area.height} rx={radius} />
+          {label(area.x + offset / 2, area.y + area.height / 2, String(accordion))}
+        </> : <>
+          <rect className="ws-preview-tile" x={area.x} y={area.y} width={column} height={area.height} rx={radius} />
+          <rect className="ws-preview-tile" x={area.x + column + gaps.horizontal} y={area.y} width={column} height={row} rx={radius} />
+          <rect className="ws-preview-tile" x={area.x + column + gaps.horizontal} y={area.y + row + gaps.vertical} width={column} height={row} rx={radius} />
+          {label(area.x + column + gaps.horizontal / 2, area.y + area.height / 2, String(gaps.horizontal))}
+          {label(area.x + column + gaps.horizontal + column / 2, area.y + row + gaps.vertical / 2, String(gaps.vertical))}
+        </>}
       </svg>
     </div>
   );
+}
+
+/** "8 between · 40 top · 16 bottom · 16 left · 16 right", or "8 side by side · 12 stacked · …". */
+function summary(gaps: Gaps): string {
+  const between = gaps.horizontal === gaps.vertical ? `${gaps.horizontal} between` : `${gaps.horizontal} side by side · ${gaps.vertical} stacked`;
+  const edges = SIDES.every((side) => gaps[side] === gaps.top) ? `${gaps.top} around the edge` : SIDES.map((side) => `${gaps[side]} ${side}`).join(" · ");
+  return `${between} · ${edges}`;
 }
 
 /** Gaps between windows and around the edge, globally and per display. */
@@ -60,7 +87,18 @@ export default function SpacingSetup({ snapshot, disabled, save, saveStatus }: S
   const shownRule = shown ? ruleFor(rules, shown, displays) : -1;
   const setGlobal = (field: keyof Gaps) => (value: number | null) => value !== null && void save((current) => setGap(current, field, value));
   const setRules = (change: (rules: DisplayRule[]) => DisplayRule[]) => void save((current) => ({ ...current, displays: change(current.displays ?? []) }));
-  const unruled = displays.filter((display) => ruleFor(rules, display, displays) < 0);
+  const accordion = tiling.layout === "accordion";
+  const shared = effectiveGaps({ ...tiling, displays: [] }, undefined, displays);
+  const away = rules.map((rule, index) => ({ rule, index })).filter(({ index }) => !displayOf(rules, index, displays));
+  const setRule = (rule: DisplayRule, index: number, field: keyof Gaps) => (value: number | null) => setRules((now) => {
+    // A queued save may have moved the row, so find it again.
+    const at = findRule(now, rule, index);
+    return now.map((old, place) => (place === at ? setRuleValue(old, field, value) : old));
+  });
+  const removeRule = (rule: DisplayRule, index: number) => setRules((now) => {
+    const at = findRule(now, rule, index);
+    return now.filter((_, place) => place !== at);
+  });
 
   return (
     <>
@@ -77,13 +115,17 @@ export default function SpacingSetup({ snapshot, disabled, save, saveStatus }: S
             {!displays.length && <option value="">No displays reported</option>}
           </select>
         </div>
-        <SpacingPreview display={shown} gaps={gaps} />
+        <SpacingPreview display={shown} gaps={gaps} layout={accordion ? "accordion" : "tiles"} accordion={tiling.accordionPadding ?? DEFAULT_ACCORDION} />
         <p className="ws-muted">
-          {shownRule >= 0 ? `${shown?.name} uses its own values where it sets them.` : "Labels show the gaps in effect, after any display override."}
+          {shownRule >= 0 ? `${shown?.name} has its own spacing. ` : "Every display uses the shared spacing. "}
+          {accordion
+            ? "Your layout is Accordion: windows overlap, so the gaps between windows apply only to tiles grouped inside it."
+            : "Nimble’s own window isn’t tiled, so it doesn’t move."}
         </p>
       </section>
       <section className="ws-card" aria-labelledby="ws-between-title">
         <h3 id="ws-between-title">Between windows</h3>
+        {accordion && <p className="ws-muted">Used by Tiles. Accordion overlaps windows by the offset below instead.</p>}
         <div className="ws-toggle"><Switch label="Same both ways" checked={innerLinked} disabled={disabled} onChange={(on) => void save((current) => linkInner(current, on))} /> <span aria-hidden="true">Same both ways</span></div>
         <div className="ws-gap-row">
           {innerLinked
@@ -112,52 +154,52 @@ export default function SpacingSetup({ snapshot, disabled, save, saveStatus }: S
           onCommit={(value) => value !== null && void save((current) => ({ ...current, accordionPadding: value }))} />
       </section>
       <section className="ws-card" aria-labelledby="ws-per-display-title">
-        <header className="ws-card-head">
-          <h3 id="ws-per-display-title">Per display</h3>
-          {unruled.length > 0 && <label className="ws-field">
-            <span>Add a display</span>
-            <select value="" disabled={disabled} onChange={(event) => {
-              const display = displays.find((candidate) => candidate.id === event.currentTarget.value);
-              if (display) setRules((now) => [...now, newRule(display, displays)]);
-            }}>
-              <option value="">Choose a display</option>
-              {unruled.map((display) => <option key={display.id} value={display.id}>{display.name}</option>)}
-            </select>
-          </label>}
-        </header>
-        {rules.length > 0 && <div className="ws-display-table">
-          <table>
-            <thead><tr><th scope="col">Display</th>{COLUMNS.map(([field, name]) => <th key={field} scope="col">{name}</th>)}<th scope="col"><span className="ws-hidden">Remove</span></th></tr></thead>
-            <tbody>{rules.map((rule, index) => {
-              const display = displayOf(rules, index, displays);
-              const name = rule.name ?? (rule.id ? `ID ${rule.id}` : `Rule ${index + 1}`);
-              const own = ownValues(rule);
-              const inherited = effectiveGaps({ ...tiling, displays: [] }, undefined, displays);
-              return (
-                <tr key={`${rule.id ?? ""}|${rule.name ?? ""}|${index}`}>
-                  <th scope="row">{name}<small>{display ? (rule.id ? `${display.name} · by ID` : rule.name !== display.name ? display.name : "Connected") : "Not connected · kept"}</small></th>
-                  {COLUMNS.map(([field, column]) => (
-                    <td key={field}>
-                      <NumberField label={`${name} ${column}`} hideLabel unit="" optional bold={own[field] !== undefined}
-                        value={own[field]} placeholder={inherited[field]} disabled={disabled}
-                        onCommit={(value) => setRules((now) => {
-                          // A queued save may have moved the row, so find it again.
-                          const at = findRule(now, rule, index);
-                          return now.map((old, place) => (place === at ? setRuleValue(old, field, value) : old));
-                        })} />
-                    </td>
-                  ))}
-                  <td><button type="button" className="btn ghost" disabled={disabled} aria-label={`Remove ${name} override`}
-                    onClick={() => setRules((now) => {
-                      const at = findRule(now, rule, index);
-                      return now.filter((_, place) => place !== at);
-                    })}>Remove</button></td>
-                </tr>
-              );
-            })}</tbody>
-          </table>
-        </div>}
-        <p className="ws-muted">Bold values apply to this display. Clear a value to use the default shown in grey.</p>
+        <h3 id="ws-per-display-title">Each display</h3>
+        <p className="ws-muted">Displays use the shared spacing above. Give one its own values, such as room for a bar along the top.</p>
+        <ul className="ws-displays">
+          {displays.map((display) => {
+            const index = ruleFor(rules, display, displays);
+            const rule = rules[index];
+            const own = rule ? ownValues(rule) : {};
+            const effective = effectiveGaps(tiling, display, displays);
+            return (
+              <li key={display.id} className="ws-display">
+                <div className="ws-display-head">
+                  <span><strong>{display.name}</strong><small className="ws-muted">{display.primary ? "Main · " : ""}{rule ? "Own spacing" : "Shared spacing"}</small></span>
+                  <Switch label={`Own spacing for ${display.name}`} checked={!!rule} disabled={disabled}
+                    onChange={(on) => on
+                      ? setRules((now) => [...now, newRule(display, displays)])
+                      : rule && removeRule(rule, index)} />
+                </div>
+                {rule
+                  ? <div className="ws-display-fields">
+                    {COLUMNS.map(([field, column]) => (
+                      <NumberField key={field} label={column} accessibleName={`${display.name} ${column}`} unit="" optional bold={own[field] !== undefined}
+                        value={own[field]} placeholder={shared[field]} disabled={disabled}
+                        onCommit={setRule(rule, index, field)} />
+                    ))}
+                    <small className="ws-muted">Empty fields use the shared value, shown in grey.</small>
+                  </div>
+                  : <small className="ws-muted">{summary(effective)}</small>}
+              </li>
+            );
+          })}
+          {away.map(({ rule, index }) => {
+            const name = rule.name ?? (rule.id ? `ID ${rule.id}` : `Rule ${index + 1}`);
+            const own = ownValues(rule);
+            const set = COLUMNS.filter(([field]) => own[field] !== undefined).map(([field, column]) => `${own[field]} ${column.toLowerCase()}`);
+            return (
+              <li key={`${rule.id ?? ""}|${rule.name ?? ""}|${index}`} className="ws-display away">
+                <div className="ws-display-head">
+                  <span><strong>{name}</strong><small className="ws-muted">Not connected · kept for when it is</small></span>
+                  <button type="button" className="btn ghost" disabled={disabled} aria-label={`Remove ${name} spacing`}
+                    onClick={() => removeRule(rule, index)}>Remove</button>
+                </div>
+                <small className="ws-muted">{set.length ? set.join(" · ") : "Uses the shared spacing"}</small>
+              </li>
+            );
+          })}
+        </ul>
       </section>
     </>
   );

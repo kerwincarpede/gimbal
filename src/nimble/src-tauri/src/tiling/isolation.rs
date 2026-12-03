@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// A window server number and corroborating AX identifier within one surviving app.
+/// A window server number within one surviving app, with its AX identifier
+/// as corroboration. Apps that give windows no identifier record it empty,
+/// and the window must still have none when it is found again.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Identity {
     pub pid: i32,
@@ -129,7 +131,6 @@ fn read(path: &Path) -> Result<Journal, String> {
         id.pid > 0
             && id.number > 0
             && !id.bundle_id.is_empty()
-            && !id.identifier.is_empty()
             && !entry.display.is_empty()
             && valid_frame(entry.original)
             && valid_frame(entry.activation)

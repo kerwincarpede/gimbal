@@ -6,6 +6,7 @@ import { mockCommands } from "../test/mockCommands";
 import WorkspacesPage from "./WorkspacesPage";
 import type { HookResult, ManagementStatus, NamedWorkspace, WorkspaceSnapshot } from "./api";
 import type { TilingSettings } from "./tiling";
+import { SAVE_AFTER_MS } from "./SetupControls";
 
 const row = (name: string): NamedWorkspace => ({ name, color: null, display: "", computerDisplay: null, keys: [], benches: [], commands: [], enter: [], leave: [] });
 const hisense = { id: "H-1", name: "HISENSE", primary: true, workArea: { x: 0, y: 0, width: 3840, height: 2160 } };
@@ -89,16 +90,21 @@ describe("Keys", () => {
     const { unmount } = page();
     await open(/^Keys/);
     expect(screen.getByRole("heading", { name: "Keys" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Use the suggested keys" }));
-    expect(screen.getByText("Add 9 keys to empty cells:")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Add keys" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use the suggested keys…" }));
+    const dialog = screen.getByRole("dialog", { name: "Suggested keys" });
+    expect(within(within(dialog).getByRole("region", { name: "Workspaces" })).getAllByRole("row")).toHaveLength(9);
+    expect(within(within(dialog).getByRole("region", { name: "Windows" })).getByRole("rowheader", { name: "Focus left" })).toBeVisible();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add 25 keys" }));
     await waitFor(() => expect(saves).toHaveLength(1));
-    expect(saves[0].shortcuts?.direct).toEqual({
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(saves[0].shortcuts?.direct).toMatchObject({
       "Alt+1": "workspace-switch Code", "Alt+Shift+1": "workspace-send-and-follow Code",
       "Alt+2": "workspace-switch Web", "Alt+Shift+2": "workspace-send-and-follow Web",
       "Alt+3": "workspace-switch Mail", "Alt+Shift+3": "workspace-send-and-follow Mail",
       "Alt+Comma": "workspace-previous --no-wrap", "Alt+Period": "workspace-next --no-wrap", "Alt+Tab": "workspace-back",
+      "Alt+H": "focus left", "Alt+Shift+L": "move right", "Alt+Slash": "toggle-layout", "Alt+Minus": "resize shrink",
     });
+    expect(Object.keys(saves[0].shortcuts?.direct ?? {})).toHaveLength(25);
     expect(await screen.findByRole("button", { name: "Switch to Mail: ⌥3. Press to record a new key." })).toBeVisible();
 
     // Record a new key for Web, then reload the page from what was saved.
@@ -224,6 +230,25 @@ describe("Keys", () => {
     expect(saves[0].shortcuts?.direct).toEqual({ "Alt+1": "workspace-switch Code", "Alt+3": "workspace-switch Mail" });
   });
 
+  it("records a key from anywhere in the window, as WebKit doesn't focus a clicked button", async () => {
+    const { saves } = backend();
+    page();
+    await open(/^Keys/);
+    fireEvent.click(key("Focus left"));
+    expect(key("Focus left")).toHaveTextContent("Press keys…");
+    fireEvent.keyDown(window, { key: "y", code: "KeyY", altKey: true });
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0].shortcuts?.direct).toEqual({ "Alt+Y": "focus left" });
+    expect(await screen.findByRole("button", { name: "Focus left: ⌥Y. Press to record a new key." })).toBeVisible();
+
+    // A click elsewhere stops listening without saving.
+    fireEvent.click(key("Tiles or Accordion"));
+    fireEvent.pointerDown(document.body);
+    expect(key("Tiles or Accordion")).toHaveTextContent("—");
+    fireEvent.keyDown(window, { key: "t", code: "KeyT", altKey: true });
+    expect(saves).toHaveLength(1);
+  });
+
   it("says keys are kept for the Mac elsewhere", async () => {
     backend({ status: { ownership: "unsupported" } });
     page("windows");
@@ -242,7 +267,9 @@ describe("Spacing", () => {
     for (const edge of ["top", "bottom", "left", "right"]) {
       expect(within(preview).getByText(`10 ${edge}`)).toBeVisible();
     }
-    expect(screen.getByText("Not connected · kept")).toBeVisible();
+    expect(screen.getByText("Not connected · kept for when it is")).toBeVisible();
+    expect(screen.getByText("680 top")).toBeVisible();
+    expect(screen.getAllByText("8 between · 10 around the edge")).toHaveLength(2);
 
     fireEvent.click(screen.getByRole("switch", { name: "Same both ways" }));
     await waitFor(() => expect(saves).toHaveLength(1));
@@ -253,7 +280,7 @@ describe("Spacing", () => {
     await waitFor(() => expect(saves).toHaveLength(2));
     expect(saves[1].inner).toEqual({ horizontal: 8, vertical: 12 });
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Add a display" }), { target: { value: "H-1" } });
+    fireEvent.click(screen.getByRole("switch", { name: "Own spacing for HISENSE" }));
     await waitFor(() => expect(saves).toHaveLength(3));
     expect(saves[2].displays).toEqual([{ name: "SAMSUNG", outer: { top: 680 } }, { name: "HISENSE" }]);
     const top = await screen.findByLabelText("HISENSE Top");
@@ -270,9 +297,44 @@ describe("Spacing", () => {
     fireEvent.blur(cleared);
     await waitFor(() => expect(saves).toHaveLength(5));
     expect(saves[4].displays?.[1]).toEqual({ name: "HISENSE" });
-    fireEvent.click(screen.getByRole("button", { name: "Remove SAMSUNG override" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove SAMSUNG spacing" }));
     await waitFor(() => expect(saves).toHaveLength(6));
     expect(saves[5].displays).toEqual([{ name: "HISENSE" }]);
+    // Turning a display's own spacing off goes back to the shared values.
+    fireEvent.click(screen.getByRole("switch", { name: "Own spacing for HISENSE" }));
+    await waitFor(() => expect(saves).toHaveLength(7));
+    expect(saves[6].displays).toEqual([]);
+  });
+
+  it("saves a value the stepper changed without leaving the field", async () => {
+    const { saves } = backend({ tiling: { outer: { top: 40, bottom: 16, left: 16, right: 16 } } });
+    page();
+    await open(/^Spacing/);
+    vi.useFakeTimers();
+    try {
+      const left = screen.getByLabelText("Left");
+      fireEvent.change(left, { target: { value: "17" } });
+      fireEvent.change(left, { target: { value: "18" } });
+      act(() => vi.advanceTimersByTime(SAVE_AFTER_MS - 1));
+      expect(saves).toHaveLength(0);
+      act(() => vi.advanceTimersByTime(1));
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0].outer).toEqual({ top: 40, bottom: 16, left: 18, right: 16 });
+    // Leaving the field afterwards doesn't save it again.
+    fireEvent.blur(screen.getByLabelText("Left"));
+    expect(saves).toHaveLength(1);
+  });
+
+  it("previews Accordion as overlapping windows and says the gaps between windows don't apply", async () => {
+    backend({ tiling: { layout: "accordion", accordionPadding: 30, outer: 16 } });
+    page();
+    await open(/^Spacing/);
+    expect(screen.getByRole("img", { name: /HISENSE with gaps: Accordion, 30 offset, 16 top/ })).toBeVisible();
+    expect(screen.getByText(/Your layout is Accordion: windows overlap/)).toBeVisible();
+    expect(screen.getByText("Used by Tiles. Accordion overlaps windows by the offset below instead.")).toBeVisible();
   });
 
   it("explains rejected numbers and clears the error when corrected", async () => {

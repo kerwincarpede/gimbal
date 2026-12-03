@@ -586,7 +586,7 @@ fn match_number<T>(
     for window in windows {
         let (element, number, identifier) = window?;
         if number == Some(identity.number) {
-            conflict |= identifier.as_deref() != Some(identity.identifier.as_str());
+            conflict |= identifier.as_deref().unwrap_or_default() != identity.identifier;
             conflict |= found.replace(element).is_some();
         } else if number.is_none() {
             conflict = true;
@@ -777,10 +777,12 @@ impl Desktop for AxDesktop {
             .ok_or_else(|| unavailable(None))?;
         let unavailable = || unavailable(known.number);
         let started = process_start(known.pid)?.ok_or_else(unavailable)?;
+        // Chromium, Electron and many other apps give windows no identifier.
+        // The window number, checked against the original process, is the
+        // identity; an identifier, when there is one, must still agree.
         let identifier = string(&known.element, "AXIdentifier")
             .map_err(|code| format!("Could not read the Accessibility identifier ({code})."))?
-            .filter(|identifier| !identifier.is_empty())
-            .ok_or_else(unavailable)?;
+            .unwrap_or_default();
         let bundle_id = autoreleasepool(|_| {
             objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(known.pid)
                 .and_then(|app| app.bundleIdentifier())
@@ -1173,6 +1175,30 @@ mod tests {
             ),
             Err(IdentityError::Read(_))
         ));
+    }
+
+    #[test]
+    fn a_window_without_an_identifier_matches_by_number_alone() {
+        let key = key("");
+        let rows = |identifiers: [Option<&str>; 2]| {
+            [41, 42]
+                .into_iter()
+                .zip(identifiers)
+                .map(|(n, id)| Ok((n, Some(n), id.map(String::from))))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            match_number(&key, rows([None, None]).into_iter(), |_| unreachable!()).unwrap(),
+            Some(42)
+        );
+        assert_eq!(
+            match_number(&key, rows([None, Some("")]).into_iter(), |_| unreachable!()).unwrap(),
+            Some(42)
+        );
+        // A window that gained an identifier is not the one recorded.
+        assert!(
+            match_number(&key, rows([None, Some("Main")]).into_iter(), |_| Some(true)).is_err()
+        );
     }
 
     #[test]

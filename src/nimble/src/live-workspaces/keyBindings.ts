@@ -9,7 +9,21 @@ import type { ShortcutValue, TilingSettings } from "./tiling";
 /** A row and column of the Keys screen. */
 export type KeyCell =
   | { kind: "switch" | "send"; workspace: string }
-  | { kind: "previous" | "next" | "back" };
+  | { kind: "previous" | "next" | "back" }
+  | { kind: "window"; command: WindowCommand };
+
+/**
+ * The window commands the Keys screen binds, spelled as `Action::parse` in
+ * src-tauri/src/tiling/actions.rs reads them.
+ */
+export const WINDOW_COMMANDS = [
+  "focus left", "focus down", "focus up", "focus right",
+  "move left", "move down", "move up", "move right",
+  "join left", "join down", "join up", "join right",
+  "previous", "next", "resize shrink", "resize grow", "balance",
+  "toggle-layout", "toggle-float", "toggle-fullscreen", "flatten", "close-others",
+] as const;
+export type WindowCommand = typeof WINDOW_COMMANDS[number];
 
 /** A Workspace command, read as `DeskCommand::parse` in src-tauri/src/tiling/actions.rs reads it. */
 export interface DeskBinding {
@@ -112,7 +126,7 @@ function directKeys(settings: TilingSettings | null): Record<string, ShortcutVal
   return settings?.shortcuts?.direct ?? {};
 }
 
-function fits(cell: KeyCell, binding: DeskBinding): boolean {
+function fits(cell: Exclude<KeyCell, { kind: "window" }>, binding: DeskBinding): boolean {
   switch (cell.kind) {
     case "switch":
       return binding.verb === "switch" && binding.workspace === cell.workspace;
@@ -123,13 +137,18 @@ function fits(cell: KeyCell, binding: DeskBinding): boolean {
   }
 }
 
+/** Whether a key's value is what `cell` does. */
+function holds(cell: KeyCell, value: ShortcutValue): boolean {
+  if (typeof value !== "string") return false;
+  if (cell.kind === "window") return value.trim().replace(/\s+/g, " ") === cell.command;
+  const binding = parseDesk(value);
+  return !!binding && fits(cell, binding);
+}
+
 /** The chords bound to a cell, as the file spells them. */
 export function chordsFor(settings: TilingSettings | null, cell: KeyCell): string[] {
   return Object.entries(directKeys(settings))
-    .filter(([, value]) => {
-      const binding = typeof value === "string" ? parseDesk(value) : null;
-      return !!binding && fits(cell, binding);
-    })
+    .filter(([, value]) => holds(cell, value))
     .map(([chord]) => chord);
 }
 
@@ -155,6 +174,8 @@ export function wrapState(settings: TilingSettings | null): "stop" | "wrap" | "m
 
 function command(cell: KeyCell, prefix: DeskBinding["prefix"], stop: boolean): string {
   switch (cell.kind) {
+    case "window":
+      return cell.command;
     case "switch":
       return `${prefix}switch ${cell.workspace}`;
     case "send":
@@ -213,7 +234,7 @@ export function assess(
   leaderKeys: { name: string; key: string }[],
   platform: Platform,
 ): Assessment {
-  if (!hasModifier(chord)) return { kind: "refused", message: "Workspace keys need a modifier, such as ⌥ or Ctrl." };
+  if (!hasModifier(chord)) return { kind: "refused", message: "Keys need a modifier, such as ⌥ or Ctrl." };
   const reserved = reservedBy(chord, platform);
   if (reserved) return { kind: "refused", message: reserved };
   const id = chordId(chord);
@@ -221,8 +242,7 @@ export function assess(
   if (leader) return { kind: "refused", message: `The ${leader.name} Leader Cut opens with this key. Pick another.` };
   const held = Object.entries(directKeys(settings)).find(([existing]) => chordId(existing) === id);
   if (!held) return { kind: "ok" };
-  const binding = typeof held[1] === "string" ? parseDesk(held[1]) : null;
-  if (binding && fits(cell, binding)) return { kind: "same" };
+  if (holds(cell, held[1])) return { kind: "same" };
   return { kind: "clash", chord: held[0], does: describe(held[1]) };
 }
 
@@ -274,7 +294,7 @@ export function setWrap(settings: TilingSettings | null, stop: boolean): TilingS
   })));
 }
 
-/** Every cell of the Keys screen for these Workspaces, in reading order. */
+/** Every Workspace cell of the Keys screen for these Workspaces, in reading order. */
 export function cells(workspaces: string[]): KeyCell[] {
   return [
     ...workspaces.flatMap((workspace): KeyCell[] => [{ kind: "switch", workspace }, { kind: "send", workspace }]),
@@ -282,7 +302,12 @@ export function cells(workspaces: string[]): KeyCell[] {
   ];
 }
 
-/** Removes every chord the Keys screen shows. */
+/** Every window cell of the Keys screen, in reading order. */
+export function windowCells(): KeyCell[] {
+  return WINDOW_COMMANDS.map((command) => ({ kind: "window", command }));
+}
+
+/** Removes every Workspace chord the Keys screen shows; window keys stay. */
 export function clearAll(settings: TilingSettings | null, workspaces: string[]): TilingSettings {
   return cells(workspaces).reduce<TilingSettings | null>((next, cell) => unbind(next, cell), settings) ?? {};
 }
@@ -295,26 +320,43 @@ export interface Planned {
 }
 
 /**
- * The suggested keys for empty cells: ⌥ and ⌥ ⇧ with each of the first
- * nine Workspaces' numbers, and ⌥ , ⌥ . ⌥ Tab to step and go back. A
- * suggestion that is already taken, reserved or a Leader Cut's is skipped
- * with its reason; nothing is replaced.
+ * The suggested window keys, after AeroSpace's defaults: ⌥ H J K L to focus,
+ * with ⇧ to move, ⌥ [ ] to step through windows, ⌥ - = to resize and a few
+ * layout keys.
+ */
+const WINDOW_SUGGESTIONS: [WindowCommand, string][] = [
+  ["focus left", "Alt+H"], ["focus down", "Alt+J"], ["focus up", "Alt+K"], ["focus right", "Alt+L"],
+  ["move left", "Alt+Shift+H"], ["move down", "Alt+Shift+J"], ["move up", "Alt+Shift+K"], ["move right", "Alt+Shift+L"],
+  ["previous", "Alt+BracketLeft"], ["next", "Alt+BracketRight"],
+  ["resize shrink", "Alt+Minus"], ["resize grow", "Alt+Equal"], ["balance", "Alt+Shift+Equal"],
+  ["toggle-layout", "Alt+Slash"], ["toggle-float", "Alt+Shift+Space"], ["toggle-fullscreen", "Alt+Shift+F"],
+];
+
+/**
+ * The suggested keys for empty cells. Workspaces get ⌥ and ⌥ ⇧ with each of
+ * the first nine Workspaces' numbers, and ⌥ , ⌥ . ⌥ Tab to step and go
+ * back; `window` gets the window keys instead. A suggestion that is already
+ * taken, reserved or a Leader Cut's is skipped with its reason; nothing is
+ * replaced.
  */
 export function suggestions(
   settings: TilingSettings | null,
   workspaces: string[],
   leaderKeys: { name: string; key: string }[],
   platform: Platform,
+  group: "workspace" | "window" = "workspace",
 ): Planned[] {
-  const wanted: [KeyCell, string][] = [
-    ...workspaces.slice(0, 9).flatMap((workspace, index): [KeyCell, string][] => [
-      [{ kind: "switch", workspace }, `Alt+${index + 1}`],
-      [{ kind: "send", workspace }, `Alt+Shift+${index + 1}`],
-    ]),
-    [{ kind: "previous" }, "Alt+Comma"],
-    [{ kind: "next" }, "Alt+Period"],
-    [{ kind: "back" }, "Alt+Tab"],
-  ];
+  const wanted: [KeyCell, string][] = group === "window"
+    ? WINDOW_SUGGESTIONS.map(([command, chord]) => [{ kind: "window", command }, chord])
+    : [
+      ...workspaces.slice(0, 9).flatMap((workspace, index): [KeyCell, string][] => [
+        [{ kind: "switch", workspace }, `Alt+${index + 1}`],
+        [{ kind: "send", workspace }, `Alt+Shift+${index + 1}`],
+      ]),
+      [{ kind: "previous" }, "Alt+Comma"],
+      [{ kind: "next" }, "Alt+Period"],
+      [{ kind: "back" }, "Alt+Tab"],
+    ];
   return wanted
     .filter(([cell]) => !chordsFor(settings, cell).length)
     .map(([cell, chord]) => {
