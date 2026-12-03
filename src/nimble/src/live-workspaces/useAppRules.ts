@@ -20,7 +20,7 @@ export function useAppRules({ queue = now, revision, saved }: {
   saved?: () => Promise<void>;
 } = {}) {
   const [rules, setRules] = useState<AppRulesSnapshot | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; kind: "load" | "save" } | null>(null);
   const [saving, setSaving] = useState(false);
   // A newer read or a save makes older reads stale.
   const generation = useRef(0);
@@ -37,7 +37,7 @@ export function useAppRules({ queue = now, revision, saved }: {
         setError(null);
       }
     } catch (failure) {
-      if (current === generation.current) setError(String(failure));
+      if (current === generation.current) setError({ message: String(failure), kind: "load" });
     }
   }, []);
   useEffect(() => {
@@ -70,14 +70,14 @@ export function useAppRules({ queue = now, revision, saved }: {
         await saved?.().catch(() => {});
         return true;
       } catch (failure) {
-        setError(String(failure));
+        setError({ message: String(failure), kind: "save" });
         return false;
       } finally {
         setSaving(false);
       }
     });
   }, [queue, revision, saved]);
-  return { rules, error, saving, reload, save };
+  return { rules, error: error?.message ?? null, saveFailed: error?.kind === "save", saving, reload, save };
 }
 
 export type AppRulesState = ReturnType<typeof useAppRules>;

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HostContext } from "../app/platform";
+import { ToastProvider } from "../app/toasts";
 import { mockCommands } from "../test/mockCommands";
 import WorkspacesPage from "./WorkspacesPage";
 import type { NamedWorkspace, WorkspaceEdit, WorkspaceSnapshot } from "./api";
@@ -111,7 +112,7 @@ describe("Workspaces", () => {
 
   it("starts empty, can turn on management with zero Workspaces, and creates through a keyboard form", async () => {
     const { calls, edits } = backend();
-    render(<WorkspacesPage />);
+    render(<ToastProvider><WorkspacesPage /></ToastProvider>);
     expect(await screen.findByText("No Workspaces yet")).toBeVisible();
     expect(screen.getByText("With no Workspaces, each display tiles as one group.")).toBeVisible();
     fireEvent.click(button("Turn on"));
@@ -131,6 +132,7 @@ describe("Workspaces", () => {
     fireEvent.change(screen.getByLabelText("Preferred display"), { target: { value: "built-in" } });
     fireEvent.submit(name.closest("form")!);
     expect(await screen.findByRole("option", { name: /Design/ })).toBeVisible();
+    expect(screen.getByText("Created Design")).toBeVisible();
     expect(edits).toHaveBeenCalledWith({ kind: "create", name: "Design", display: "built-in", color: null, position: 0 });
     expect(calls).toContainEqual({ cmd: "live_workspace_request", payload: { request: { kind: "manage", action: "enable" } } });
   });
@@ -139,6 +141,7 @@ describe("Workspaces", () => {
     const { edits } = backend([first, second]);
     render(<WorkspacesPage />);
     expect(await screen.findByRole("listbox")).toHaveAttribute("tabindex", "0");
+    expect(list()).toHaveAccessibleDescription("Reorder with ⌥ ↑ or ⌥ ↓.");
     expect(within(list()).getAllByRole("option").every((option) => !option.hasAttribute("tabindex"))).toBe(true);
     fireEvent.keyDown(list(), { key: "ArrowDown" });
     fireEvent.keyDown(list(), { key: "Enter" });
@@ -172,7 +175,9 @@ describe("Workspaces", () => {
     expect(screen.getByText("HISENSE is disconnected. This Workspace falls back to Built-in.")).toBeVisible();
     fireEvent.click(screen.getByRole("option", { name: /Mail/ }));
     expect(screen.getByLabelText("On this Mac")).toHaveValue("DELL");
+    expect(screen.getByText("Changes save as you go.")).toBeVisible();
     fireEvent.click(button("Clear this display override"));
+    expect(screen.getByText("Saving…")).toBeVisible();
     await waitFor(() => expect(screen.getByLabelText("On this Mac")).toHaveValue(""));
     expect(edits).toHaveBeenCalledWith({ kind: "override", name: "Mail", display: null });
     fireEvent.click(screen.getByRole("button", { name: /Displays/ }));
@@ -210,7 +215,7 @@ describe("Workspaces", () => {
 
   it("guards duplicate names and previews rename links before any save", async () => {
     const { edits, calls } = backend([first, second]);
-    render(<WorkspacesPage />);
+    render(<ToastProvider><WorkspacesPage /></ToastProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Rename Code" }));
     const name = screen.getByRole("textbox", { name: "Name" });
     fireEvent.change(name, { target: { value: " mAIL " } });
@@ -229,6 +234,7 @@ describe("Workspaces", () => {
     fireEvent.click(button("Continue"));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Rename" }));
     expect(await screen.findByRole("button", { name: "Rename Review" })).toBeVisible();
+    expect(screen.getByText("Renamed Code to Review")).toBeVisible();
     expect(calls).toContainEqual({
       cmd: "live_workspace_request",
       payload: { request: { kind: "edit", folder: "/test/nimble", basedOn: "r1", edit: { kind: "rename", name: "Code", target: "Review" } } },
@@ -237,7 +243,7 @@ describe("Workspaces", () => {
 
   it("requires a destination, reports a stale removal, and returns to first run after the last removal", async () => {
     const { edits, reject } = backend([first, second]);
-    render(<WorkspacesPage />);
+    render(<ToastProvider><WorkspacesPage /></ToastProvider>);
     const remove = async (name: string) => {
       fireEvent.click(await screen.findByLabelText(`More actions for ${name}`));
       fireEvent.click(screen.getByRole("menuitem", { name: "Remove…" }));
@@ -245,7 +251,7 @@ describe("Workspaces", () => {
     await remove("Code");
     expect(screen.getByRole("combobox", { name: "Move its windows and Bench targets to" })).toHaveValue("Mail");
     fireEvent.click(button("Remove Code"));
-    expect(await screen.findByText("Removed Code.")).toBeInTheDocument();
+    expect(await screen.findByText("Removed Code")).toBeVisible();
     expect(edits).toHaveBeenCalledWith({ kind: "remove", name: "Code", target: "Mail" });
     await remove("Mail");
     expect(screen.getByText("Windows stay on their displays.", { exact: false })).toBeVisible();
@@ -253,6 +259,7 @@ describe("Workspaces", () => {
     fireEvent.click(button("Remove Mail"));
     expect(await screen.findByRole("alert")).toHaveTextContent("changed outside");
     expect(button("Remove Mail")).toBeDisabled();
+    expect(screen.queryByText("Removed Mail")).not.toBeInTheDocument();
     fireEvent.click(button("Reload"));
     reject("");
     await remove("Mail");
@@ -368,6 +375,10 @@ describe("Workspaces", () => {
     expect(within(enterSec).getByText('shortcuts run "Focus: Mail"')).toBeVisible();
     expect(within(enterSec).getByText(/Failed · Spotify isn’t installed\./)).toBeVisible();
     expect(within(leaveSec).getByText("Ran · exit 0")).toBeVisible();
+    expect(screen.queryByText("4 Workspace actions")).not.toBeInTheDocument();
+
+    expect(within(enterSec).getByRole("list")).toHaveAccessibleDescription("Reorder with ⌥ ↑ or ⌥ ↓.");
+    expect(within(enterSec).getAllByTitle("Reorder with ⌥ ↑ or ⌥ ↓.")).toHaveLength(3);
 
     // Keyboard reorder with Alt+ArrowUp on the second enter action.
     const secondItem = within(enterSec).getByLabelText(/Run a command, action 2 of 3/);
@@ -435,6 +446,15 @@ describe("Workspaces", () => {
     await waitFor(() => expect(edits).toHaveBeenCalledWith({
       kind: "addAction", name: "Mail", trigger: "leave", action: { command: "echo bye" },
     }));
+  });
+
+  it("explains why a Bench action is unavailable when there are no Benches", async () => {
+    backend([first], { benches: [] });
+    render(<WorkspacesPage />);
+    const enter = within(await screen.findByRole("region", { name: "When you switch to Code" }));
+    fireEvent.click(enter.getByRole("button", { name: "Add action" }));
+    expect(enter.getByRole("menuitem", { name: /Switch to a Bench.*Make a Bench first/ })).toBeDisabled();
+    expect(enter.getByRole("menuitem", { name: "Run a command" })).toBeEnabled();
   });
 
   it.each(["windows", "linux"] as const)("edits Workspace actions on %s for a Mac", async (platform) => {

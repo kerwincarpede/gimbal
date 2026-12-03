@@ -5,6 +5,7 @@ import { useHost } from "../app/platform";
 import { AppPicker } from "../runtime/TargetFields";
 import type { AppId } from "../runtime/types";
 import { actionUrlProblem } from "./actionUrl";
+import { reorderHint } from "./presentation";
 import type {
   ActionResult,
   ActionTrigger,
@@ -58,7 +59,8 @@ function ActionAdder({ kind, benches, disabled, onAdd, onClose }: {
   const { platform } = useHost();
   const ids = useId();
   const [command, setCommand] = useState("");
-  const [bench, setBench] = useState(benches[0] ?? "");
+  const [pickedBench, setBench] = useState("");
+  const bench = benches.includes(pickedBench) ? pickedBench : benches[0] ?? "";
   const [url, setUrl] = useState("");
   const [app, setApp] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -90,12 +92,7 @@ function ActionAdder({ kind, benches, disabled, onAdd, onClose }: {
       return;
     }
     if (kind === "bench") {
-      const value = bench.trim();
-      if (!value) {
-        setProblem("Choose a Bench to switch to.");
-        return;
-      }
-      onAdd({ bench: value });
+      if (bench) onAdd({ bench });
       return;
     }
     if (kind === "app") {
@@ -152,41 +149,20 @@ function ActionAdder({ kind, benches, disabled, onAdd, onClose }: {
       {kind === "bench" && (
         <div className="ws-field">
           <label htmlFor={`${ids}-bench`}>Bench</label>
-          {benches.length > 0 ? (
-            <select
-              id={`${ids}-bench`}
-              value={bench}
-              aria-describedby={`${ids}-bench-help`}
-              autoFocus
-              disabled={disabled}
-              onChange={(event) => {
-                setBench(event.currentTarget.value);
-                setProblem(null);
-              }}
-            >
-              {benches.map((name) => (
-                <option key={name} value={name}>{name}</option>
-              ))}
-            </select>
-          ) : (
-            <input
-              id={`${ids}-bench`}
-              type="text"
-              value={bench}
-              placeholder="Inbox zero"
-              aria-describedby={`${ids}-bench-help`}
-              autoFocus
-              disabled={disabled}
-              onChange={(event) => {
-                setBench(event.currentTarget.value);
-                setProblem(null);
-              }}
-            />
-          )}
+          <select
+            id={`${ids}-bench`}
+            value={bench}
+            aria-describedby={`${ids}-bench-help`}
+            autoFocus
+            disabled={disabled || !bench}
+            onChange={(event) => setBench(event.currentTarget.value)}
+          >
+            {benches.map((name) => (
+              <option key={name} value={name}>{name}</option>
+            ))}
+          </select>
           <small id={`${ids}-bench-help`} className="ws-muted">
-            {benches.length > 0
-              ? "Opens anything missing; leaves open windows where they are."
-              : "No Benches saved yet. Enter a Bench name or create one on Benches."}
+            {bench ? "Opens anything missing; leaves open windows where they are." : "Make a Bench first"}
           </small>
         </div>
       )}
@@ -229,20 +205,21 @@ function ActionAdder({ kind, benches, disabled, onAdd, onClose }: {
       )}
       {problem && <p className="ws-act-error" role="alert">{problem}</p>}
       <div className="ws-actions">
-        <button type="submit" className="btn ink sm" disabled={disabled}>Add</button>
+        <button type="submit" className="btn ink sm" disabled={disabled || (kind === "bench" && !bench)}>Add</button>
         <button type="button" className="btn sm ghost" disabled={disabled} onClick={onClose}>Cancel</button>
       </div>
     </form>
   );
 }
 
-function ActionRow({ action, index, total, result, disabled, dropping, onDragStart, onDragOver, onDrop, onDragEnd, onMove, onRemove }: {
+function ActionRow({ action, index, total, result, disabled, dropping, hint, onDragStart, onDragOver, onDrop, onDragEnd, onMove, onRemove }: {
   action: WorkspaceAction;
   index: number;
   total: number;
   result: ActionResult | null;
   disabled: boolean;
   dropping: boolean;
+  hint?: string;
   onDragStart: () => void;
   onDragOver: () => void;
   onDrop: () => void;
@@ -292,7 +269,7 @@ function ActionRow({ action, index, total, result, disabled, dropping, onDragSta
       }}
       onDragEnd={onDragEnd}
     >
-      <span className="ws-act-grip" aria-hidden="true"><Grip /></span>
+      <span className="ws-act-grip" title={hint} aria-hidden="true"><Grip /></span>
       <span className="ws-act-icon" aria-hidden="true"><Icon name={actionIcon(action)} /></span>
       <span className="ws-act-body">
         <strong>{title}</strong>
@@ -340,6 +317,8 @@ function ActionSection({ heading, workspace, trigger, actions, results, benches,
   const [adding, setAdding] = useState<ActionKind | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const dragFrom = useRef<number | null>(null);
+  const { platform } = useHost();
+  const hint = actions.length > 1 ? reorderHint(platform) : undefined;
 
   const reorder = (from: number, to: number) => {
     if (!disabled && from !== to && from >= 0 && to >= 0 && from < actions.length && to < actions.length) {
@@ -349,9 +328,24 @@ function ActionSection({ heading, workspace, trigger, actions, results, benches,
 
   return (
     <section className="ws-card ws-act-sec" aria-label={heading}>
-      <h3>{heading}</h3>
+      <header className="ws-card-head">
+        <h3>{heading}</h3>
+        {!adding && (
+          <Menu label="Add action" className="btn ink sm" align="end" disabled={disabled} items={MENU_ITEMS.map(({ kind, label, icon }) => {
+            const needsBench = kind === "bench" && benches.length === 0;
+            return {
+              label: needsBench ? `${label} · Make a Bench first` : label,
+              icon,
+              disabled: needsBench,
+              onSelect: () => setAdding(kind),
+            };
+          })}>
+            <Icon name="plus" /> Add action
+          </Menu>
+        )}
+      </header>
       {actions.length > 0 && (
-        <ol className="ws-act-list">
+        <ol className="ws-act-list" aria-description={hint}>
           {actions.map((action, index) => (
             <ActionRow
               key={actionKey(action, index)}
@@ -361,6 +355,7 @@ function ActionSection({ heading, workspace, trigger, actions, results, benches,
               result={results[index] ?? null}
               disabled={disabled}
               dropping={dropIndex === index}
+              hint={hint}
               onDragStart={() => { dragFrom.current = index; }}
               onDragOver={() => { if (dragFrom.current !== null) setDropIndex(index); }}
               onDrop={() => {
@@ -378,7 +373,7 @@ function ActionSection({ heading, workspace, trigger, actions, results, benches,
           ))}
         </ol>
       )}
-      {adding ? (
+      {adding && (
         <ActionAdder
           kind={adding}
           benches={benches}
@@ -389,14 +384,6 @@ function ActionSection({ heading, workspace, trigger, actions, results, benches,
             setAdding(null);
           }}
         />
-      ) : (
-        <Menu label="Add action" className="btn sm" disabled={disabled} items={MENU_ITEMS.map(({ kind, label, icon }) => ({
-          label,
-          icon,
-          onSelect: () => setAdding(kind),
-        }))}>
-          <Icon name="plus" /> Add action
-        </Menu>
       )}
     </section>
   );

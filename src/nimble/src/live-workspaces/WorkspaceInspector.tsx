@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { keyLabel } from "../app/keys";
 import Menu from "../app/Menu";
 import { hereName, useHost } from "../app/platform";
@@ -66,7 +66,7 @@ export function DisplayPicker({ label, value, displays, automatic, onChange, dis
   );
 }
 
-export function WorkspaceLinks({ row, state }: { row: NamedWorkspace; state?: WorkspaceState }) {
+export function WorkspaceLinks({ row, state, includeActionCount = false }: { row: NamedWorkspace; state?: WorkspaceState; includeActionCount?: boolean }) {
   const { platform } = useHost();
   const here = hereName(platform);
   const actionsCount = row.enter.length + row.leave.length;
@@ -75,18 +75,19 @@ export function WorkspaceLinks({ row, state }: { row: NamedWorkspace; state?: Wo
       {row.keys.map((key) => <li key={`${key.scope} ${key.chord}`}><kbd className="kc xs">{keyLabel(key.chord, platform)}</kbd> {key.scope === "service" ? "Service" : "Direct"} · {key.command}</li>)}
       {row.benches.map((bench, index) => <li key={index}>Bench <strong>{bench.name}</strong>{bench.landing ? " · Lands here" : ""}{bench.placements ? ` · ${bench.placements} placements` : ""}</li>)}
       {row.computerDisplay && <li>Display on {here} · {row.computerDisplay}</li>}
-      {actionsCount > 0 && <li>{actionsCount} {actionsCount === 1 ? "Workspace action" : "Workspace actions"}</li>}
+      {includeActionCount && actionsCount > 0 && <li>{actionsCount} {actionsCount === 1 ? "Workspace action" : "Workspace actions"}</li>}
       {!!state?.members && <li>{state.members} {state.members === 1 ? "window" : "windows"}{state.parked > 0 ? ` · ${state.parked} parked` : ""}</li>}
     </ul>
   );
 }
 
-export default function WorkspaceInspector({ row, index, total, status, benches, editBlockedReason, edit, rename, remove, switchTo }: {
+export default function WorkspaceInspector({ row, index, total, status, benches, saveStatus, editBlockedReason, edit, rename, remove, switchTo }: {
   row: NamedWorkspace;
   index: number;
   total: number;
   status: ManagementStatus;
   benches: string[];
+  saveStatus: ReactNode;
   editBlockedReason?: string;
   edit: (edit: WorkspaceEdit) => void;
   rename: () => void;
@@ -107,6 +108,7 @@ export default function WorkspaceInspector({ row, index, total, status, benches,
         <span className="ws-plate large" style={plateStyle(row.color, index)}>{index + 1}</span>
         <div>
           <h2><button type="button" className="ws-title-button" aria-label={`Rename ${row.name}`} disabled={disabled} onClick={rename}>{row.name}</button></h2>
+          {saveStatus}
           <div className="ws-muted">Workspace {index + 1} of {total}{state?.focused ? " · Focused" : state?.active ? " · Active" : ""}</div>
         </div>
         <div className="ws-actions">
@@ -144,7 +146,7 @@ export default function WorkspaceInspector({ row, index, total, status, benches,
         <h3>Keys and links</h3>
         <WorkspaceLinks row={row} />
         {row.commands.length > 0 && <ul className="ws-links">{row.commands.map((command) => <li key={command}>{command} · Edit by hand</li>)}</ul>}
-        {!row.keys.length && !row.benches.length && !row.commands.length && !row.enter.length && !row.leave.length && <p className="ws-muted">No keys or links yet</p>}
+        {!row.keys.length && !row.benches.length && !row.commands.length && !row.computerDisplay && <p className="ws-muted">No keys or links yet</p>}
       </section>
     </>
   );

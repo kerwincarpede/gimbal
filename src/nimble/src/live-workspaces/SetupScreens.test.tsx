@@ -391,6 +391,7 @@ describe("Events", () => {
     expect(screen.getAllByRole("button", { name: "Run now" })[0]).toBeDisabled();
     fireEvent.keyDown(command, { key: "Enter" });
     expect(await screen.findByText(/changed on disk/)).toBeVisible();
+    expect(screen.getByText("Changes not saved.")).toBeVisible();
   });
 });
 
@@ -408,11 +409,15 @@ describe("Layout and switching", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Accordion/ }));
     await waitFor(() => expect(saves).toHaveLength(1));
     expect(saves[0].layout).toBe("accordion");
-    const offset = await screen.findByLabelText("Accordion offset");
+    expect(screen.queryByRole("spinbutton", { name: "Accordion offset" })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit in Spacing" }));
+    const offset = await screen.findByRole("spinbutton", { name: "Accordion offset" });
     fireEvent.change(offset, { target: { value: "40" } });
     fireEvent.blur(offset);
     await waitFor(() => expect(saves).toHaveLength(2));
     expect(saves[1]).toMatchObject({ layout: "accordion", accordionPadding: 40 });
+    await open(/^Layout and switching/);
+    expect(screen.getByText(/Accordion offset · 40 pt/)).toBeVisible();
 
     fireEvent.click(screen.getByRole("radio", { name: /Isolated/ }));
     await waitFor(() => expect(calls.some((call) => JSON.stringify(call.payload).includes('"mode":"isolated"'))).toBe(true));
@@ -420,6 +425,8 @@ describe("Layout and switching", () => {
     expect(effect.length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("You chose")).toBeVisible();
     expect(screen.getByText(/Nothing to do/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "1 app always floats" }));
+    expect(await screen.findByRole("heading", { name: "App rules" })).toBeVisible();
   });
 
   it("names the step that brings Isolated back, or Resume while paused", async () => {

@@ -204,7 +204,9 @@ describe("App rules", () => {
   it("offers the app used last, then adds Float with plain consequences", async () => {
     const fake = backend();
     await openRules();
-    expect(await screen.findByText("No app rules yet. Every app uses its Workspace’s layout.")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "No app rules yet" })).toBeVisible();
+    expect(screen.queryByRole("searchbox", { name: "Filter rules" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "All 0" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
     const dialog = await screen.findByRole("dialog", { name: "Add rule" });
     fireEvent.click(await within(dialog).findByRole("button", { name: "Choose Rider" }));
@@ -314,7 +316,7 @@ describe("App rules", () => {
     fireEvent.click(ruleButton("Rider"));
     fireEvent.click(screen.getByRole("radio", { name: /Use Workspace layout/ }));
     fireEvent.click(screen.getByRole("button", { name: "Remove rule" }));
-    await waitFor(() => expect(screen.getByText("No app rules yet. Every app uses its Workspace’s layout.")).toBeInTheDocument());
+    expect(await screen.findByRole("heading", { name: "No app rules yet" })).toBeVisible();
     expect(fake.changes).toEqual([{ label: "Rider", apps: [{ bundleId: "com.jetbrains.rider" }], rule: "useWorkspaceLayout" }]);
     await waitFor(() => expect(screen.getByRole("button", { name: "Add rule" })).toHaveFocus());
     expect(screen.getByText("Removed the rule for Rider. It uses the Workspace layout.")).toBeInTheDocument();

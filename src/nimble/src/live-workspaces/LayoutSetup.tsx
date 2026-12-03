@@ -2,7 +2,7 @@ import { keyLabel } from "../app/keys";
 import { useHost } from "../app/platform";
 import type { Management, ManagementStatus, WorkspaceEdit } from "./api";
 import { MODE_NAMES, modeComeback } from "./managementState";
-import { ChoiceCards, NumberField, type SetupProps } from "./SetupControls";
+import { ChoiceCards, type SetupProps } from "./SetupControls";
 import { DEFAULT_ACCORDION } from "./tiling";
 
 /**
@@ -59,9 +59,11 @@ function commandKey(direct: Record<string, unknown>, command: string) {
 }
 
 /** Layout, floating and switching: the defaults every Workspace uses. */
-export default function LayoutSetup({ snapshot, disabled, save, edit, manage }: SetupProps & {
+export default function LayoutSetup({ snapshot, disabled, save, saveStatus, edit, manage, openSpacing, openAppRules }: SetupProps & {
   edit: (edit: WorkspaceEdit) => void;
   manage: (action: Management) => void;
+  openSpacing: () => void;
+  openAppRules: () => void;
 }) {
   const { platform } = useHost();
   const tiling = snapshot.tiling ?? {};
@@ -72,7 +74,10 @@ export default function LayoutSetup({ snapshot, disabled, save, edit, manage }: 
   const floats = tiling.float?.length ?? 0;
   return (
     <>
-      <h2>Layout and switching</h2>
+      <header>
+        <h2>Layout and switching</h2>
+        {saveStatus}
+      </header>
       <section className="ws-card" aria-labelledby="ws-layout-title">
         <h3 id="ws-layout-title">Layout</h3>
         <p className="ws-muted">The default for every Workspace</p>
@@ -82,8 +87,10 @@ export default function LayoutSetup({ snapshot, disabled, save, edit, manage }: 
             { value: "tiles", title: "Tiles", text: "Windows share the display side by side, splitting again as more open." },
             { value: "accordion", title: "Accordion", text: "Windows overlap, each offset so its edge stays in reach." },
           ]} />
-        {layout === "accordion" && <NumberField label="Accordion offset" value={tiling.accordionPadding ?? DEFAULT_ACCORDION} disabled={disabled}
-          onCommit={(value) => value !== null && void save((current) => ({ ...current, accordionPadding: value }))} />}
+        {layout === "accordion" && <p className="ws-muted">
+          Accordion offset · {tiling.accordionPadding ?? DEFAULT_ACCORDION} pt{" "}
+          <button type="button" className="ws-link" onClick={openSpacing}>Edit in Spacing</button>
+        </p>}
         <p className="ws-muted">
           {toggleKey
             ? <><kbd className="kc xs">{keyLabel(toggleKey, platform)}</kbd> switches the focused group between the two until management restarts. It doesn’t change this setting.</>
@@ -95,7 +102,9 @@ export default function LayoutSetup({ snapshot, disabled, save, edit, manage }: 
         <p>A floating window stays in its Workspace, above the tiles, where you put it. It hides and returns with its Workspace like any other window.</p>
         <ul className="ws-links">
           {floatKey && <li><kbd className="kc xs">{keyLabel(floatKey, platform)}</kbd> floats or tiles the focused window</li>}
-          <li>{floats === 0 ? "No apps always float" : `${floats} ${floats === 1 ? "app always floats" : "apps always float"}`}</li>
+          <li><button type="button" className="ws-link" title="Open App rules" onClick={openAppRules}>
+            {floats === 0 ? "No apps always float" : `${floats} ${floats === 1 ? "app always floats" : "apps always float"}`}
+          </button></li>
           {snapshot.overlay && <li>{snapshot.overlay} follows focus instead</li>}
         </ul>
       </section>

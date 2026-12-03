@@ -92,7 +92,7 @@ function ChordButton({ cell, chords, platform, recording, refused, disabled, onS
 const RECORD_FOR_MS = 14_000;
 
 /** Switch and send-and-follow keys for each Workspace, and stepping between them. */
-export default function KeysSetup({ snapshot, disabled, save }: SetupProps) {
+export default function KeysSetup({ snapshot, disabled, save, saveStatus }: SetupProps) {
   const { platform } = useHost();
   const tiling = snapshot.tiling;
   const names = snapshot.workspaces.map((row) => row.name);
@@ -193,7 +193,10 @@ export default function KeysSetup({ snapshot, disabled, save }: SetupProps) {
 
   return (
     <>
-      <h2>Keys</h2>
+      <header>
+        <h2>Keys</h2>
+        {saveStatus}
+      </header>
       <p className="ws-muted">{mac ? "These work anywhere while Nimble manages windows." : "Saved here and used on your Mac, where Nimble manages windows."}{" "}
         Window keys such as focus and move stay in tiling.toml, untouched.</p>
       <div className="ws-actions ws-wrap">
@@ -206,14 +209,17 @@ export default function KeysSetup({ snapshot, disabled, save }: SetupProps) {
       </div>
       {snapshot.status.shortcutError && <p className="ws-clash" role="alert"><Icon name="warn" /> {snapshot.status.shortcutError}</p>}
       {plan && <section className="ws-card" aria-label="Suggested keys">
+        <header className="ws-card-head">
+          <h3>Suggested keys</h3>
+          <div className="ws-actions">
+            {plan.some((step) => !step.skipped) && <button type="button" className="btn ink" disabled={disabled} onClick={() => { void apply((current) => applyPlan(current, plan, stop)); setPlan(null); }}>Add keys</button>}
+            <button type="button" className="btn ghost" onClick={() => setPlan(null)}>Cancel</button>
+          </div>
+        </header>
         {plan.some((step) => !step.skipped) ? <p>Add {plan.filter((step) => !step.skipped).length} keys to empty cells:</p> : <p>There’s nothing to add: every suggested key is set or taken.</p>}
         <ul className="ws-links">
           {plan.map((step) => <li key={cellId(step.cell)}>{cellName(step.cell)} · <kbd className="kc xs">{keyLabel(step.chord, platform)}</kbd>{step.skipped && <> · Skipped. {step.skipped}</>}</li>)}
         </ul>
-        <div className="ws-actions">
-          {plan.some((step) => !step.skipped) && <button type="button" className="btn ink" disabled={disabled} onClick={() => { void apply((current) => applyPlan(current, plan, stop)); setPlan(null); }}>Add keys</button>}
-          <button type="button" className="btn ghost" onClick={() => setPlan(null)}>Cancel</button>
-        </div>
       </section>}
       {clearing && <section className="ws-card" role="alert">
         <p>Remove all {bound} Workspace keys? Window keys stay.</p>
