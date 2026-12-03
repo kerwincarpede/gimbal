@@ -360,6 +360,40 @@ mod tests {
     }
 
     #[test]
+    fn cli_desk_and_queued_window_failures_only_reach_the_caller() {
+        let manager = manager();
+        manager.state.lock().unwrap().key_action_error = Some("Earlier key refusal.".into());
+        manager.state.lock().unwrap().shortcut_error = Some("Cannot register Alt+1: held".into());
+        let direct = response(&mut request(manager.clone(), 1, "workspace-next"));
+        assert_eq!(direct["error"], "disabled");
+        assert_eq!(direct["keyActionError"], "Earlier key refusal.");
+        assert_eq!(direct["shortcutError"], "Cannot register Alt+1: held");
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert!(manager.events.set(tx).is_ok());
+        let mut client = request(manager.clone(), 1, "toggle-float");
+        let super::super::Event::Command(action, reply) =
+            rx.recv_timeout(Duration::from_secs(2)).unwrap()
+        else {
+            panic!("expected a window command");
+        };
+        let result = manager.window_action(action, &Default::default());
+        manager.complete_command(result, Some(reply));
+        let queued = response(&mut client);
+        assert_eq!(
+            queued["error"],
+            "Enable and resume the window manager first."
+        );
+        assert_eq!(queued["keyActionError"], direct["keyActionError"]);
+        assert_eq!(queued["shortcutError"], direct["shortcutError"]);
+        assert!(
+            response(&mut request(manager, 1, "status"))
+                .get("error")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn subscribers_start_with_a_snapshot_and_reconnect_at_the_current_revision() {
         let manager = manager();
         let mut first = request(manager.clone(), 1, "subscribe");

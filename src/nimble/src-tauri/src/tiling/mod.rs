@@ -1188,20 +1188,6 @@ impl Tiler {
             .filter(|id| !self.engine.parked.contains(id))
     }
 
-    /// The focused window when it is not parked and not excluded.
-    #[cfg(unix)]
-    pub(crate) fn focused_managed(&self, config: &TilingConfig) -> Option<WindowId> {
-        let id = self.focused()?;
-        let excluded = self
-            .observed
-            .iter()
-            .find(|window| window.id == id)
-            .is_some_and(|window| {
-                config.excludes_macos(window.bundle_id.as_deref(), &window.app_name)
-            });
-        (!excluded).then_some(id)
-    }
-
     /// The focused window when it is excluded from management (for bar hooks).
     #[cfg(unix)]
     pub(crate) fn focused_excluded(&self, config: &TilingConfig) -> Option<&Observed> {

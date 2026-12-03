@@ -64,6 +64,7 @@ pub(super) struct Desks {
     /// Each desk's recently focused windows, most recent first.
     last: BTreeMap<String, Vec<WindowId>>,
     observed_focus: Option<WindowId>,
+    excluded: BTreeSet<WindowId>,
     /// Windows a topology change left to rehome, with the moves tried so far.
     /// A window stays here while minimised or refusing a move, so a later
     /// tick still brings it to its desk's display.
@@ -156,32 +157,26 @@ impl Desks {
         }
     }
 
-    /// Removes excluded windows from desk membership, focus history and
-    /// pending hotplug rehome queues.
-    pub fn forget_windows(&mut self, ids: &BTreeSet<WindowId>) {
-        if ids.is_empty() {
-            return;
-        }
-        self.members.retain(|id, _| !ids.contains(id));
-        for history in self.last.values_mut() {
-            history.retain(|id| !ids.contains(id));
-        }
-        self.last.retain(|_, history| !history.is_empty());
-        self.pending.retain(|id, _| !ids.contains(id));
-        if self.observed_focus.is_some_and(|id| ids.contains(&id)) {
-            self.observed_focus = None;
-        }
+    /// Exclusions take precedence over the sticky overlay, but keep Workspace membership.
+    pub fn update_exclusions(
+        &mut self,
+        windows: &[Observed],
+        config: &crate::tiling::TilingConfig,
+    ) {
+        self.excluded = windows
+            .iter()
+            .filter(|w| config.excludes_macos(w.bundle_id.as_deref(), &w.app_name))
+            .map(|w| w.id)
+            .collect();
     }
 
-    /// Removes one released window from desk membership, focus history and
-    /// pending rehome queues.
-    pub fn drop_window(&mut self, id: WindowId) {
-        self.members.remove(&id);
-        self.forget(id);
-        self.pending.remove(&id);
-        if self.observed_focus == Some(id) {
-            self.observed_focus = None;
-        }
+    /// Whether the latest sample matched an automatic placement exclusion.
+    pub fn is_excluded(&self, id: WindowId) -> bool {
+        self.excluded.contains(&id)
+    }
+
+    fn overlay(&self, window: &Observed) -> bool {
+        !self.is_excluded(window.id) && self.config.overlay(window)
     }
 
     #[cfg(test)]
@@ -206,7 +201,7 @@ impl Desks {
             return;
         }
         for w in windows {
-            if self.config.overlay(w) {
+            if self.overlay(w) {
                 self.members.remove(&w.id);
             } else if !self.members.contains_key(&w.id) {
                 let screen = screen_for(screens, w.frame);
@@ -476,7 +471,7 @@ impl Desks {
                     self.remember(&name, w.id);
                 }
             }
-            if (transfer || (!stay && self.config.overlay(w)))
+            if (transfer || (!stay && self.overlay(w)))
                 && let Some(m) = move_to(w, screen, screens)
             {
                 moves.push(m);
@@ -577,7 +572,7 @@ impl Desks {
         }
         let mut moves = Vec::new();
         for w in windows {
-            let overlay = self.config.overlay(w);
+            let overlay = self.overlay(w);
             let Some(name) = (if overlay {
                 Some(self.current())
             } else if self.pending.contains_key(&w.id) {
@@ -653,6 +648,44 @@ mod tests {
                 height: 50,
             },
         }
+    }
+
+    #[test]
+    fn a_new_excluded_window_joins_its_display_and_takes_focus() {
+        let screens = screens();
+        let mut desks = Desks {
+            config: Config::legacy(),
+            ..Desks::default()
+        };
+        desks
+            .switch("desk-switch", Some("7"), false, &[], None, &screens)
+            .unwrap();
+        desks
+            .switch("desk-switch", Some("1"), false, &[], None, &screens)
+            .unwrap();
+
+        // Exclusion wins even when the same app is configured as the overlay.
+        let windows = [window(9, "OpenWhispr", 1100)];
+        let config = crate::tiling::TilingConfig::from_namespace(Some(&json!({
+            "exclude":[{"appName":"OpenWhispr"}]
+        })))
+        .unwrap();
+        desks.update_exclusions(&windows, &config);
+        desks.observe_with_mode(&windows, Some(9), &screens, true);
+        assert_eq!(desks.view(&screens).members[&9], "7");
+        assert_eq!(desks.focus(), ("7", Some(9)));
+        assert_eq!(desks.snapshot(&screens)[6]["lastFocusedWindow"], 9);
+
+        let switched = desks
+            .switch("desk-switch", Some("1"), false, &windows, Some(9), &screens)
+            .unwrap()
+            .unwrap();
+        assert!(switched.moves.is_empty());
+        let switched = desks
+            .switch("desk-switch", Some("7"), false, &windows, None, &screens)
+            .unwrap()
+            .unwrap();
+        assert_eq!(switched.focus, Some(9));
     }
 
     #[test]

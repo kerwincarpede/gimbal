@@ -55,7 +55,7 @@ export const RULE_NAMES: Record<RuleChoice, string> = {
 export const RULE_HINTS: Record<RuleChoice, string> = {
   layout: "Tiles or Accordion, like any app. Same as no rule.",
   float: "Stays where you put it, hides with its Workspace.",
-  exclude: "Never moved, sized or hidden. Benches can still open it.",
+  exclude: "Skips automatic placement. On macOS, you can still send its windows to another Workspace.",
 };
 
 export const PLACEMENT: Record<RuleChoice, AppPlacementRule> = {

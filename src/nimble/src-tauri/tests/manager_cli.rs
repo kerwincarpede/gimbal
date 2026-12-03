@@ -97,3 +97,50 @@ fn desk_commands_check_their_desk_name_before_reaching_nimble() {
         assert!(String::from_utf8_lossy(&output.stderr).contains("stopped"));
     }
 }
+
+#[test]
+fn cli_prints_command_refusals_and_exits_with_status_one() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::unix::{fs::DirBuilderExt, net::UnixListener},
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let private = home.path().join(".nimble-ipc");
+    fs::DirBuilder::new().mode(0o700).create(&private).unwrap();
+    let listener = UnixListener::bind(private.join("v1.sock")).unwrap();
+    let host = std::thread::spawn(move || {
+        for (command, error) in [
+            ("desk-switch", "Unknown Workspace."),
+            ("toggle-float", "Editor is excluded."),
+        ] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["command"], command);
+            writeln!(
+                stream,
+                "{}",
+                serde_json::json!({"version": 1, "error": error})
+            )
+            .unwrap();
+        }
+    });
+
+    let binary = Path::new(env!("CARGO_BIN_EXE_nimble"));
+    for (args, error) in [
+        (&["workspace-switch", "Missing"][..], "Unknown Workspace."),
+        (&["toggle-float"], "Editor is excluded."),
+    ] {
+        let output = Command::new(binary)
+            .args(args)
+            .env("HOME", home.path())
+            .env_remove("APPIMAGE")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains(error));
+    }
+    host.join().unwrap();
+}

@@ -122,7 +122,7 @@ describe("App rules", () => {
     expect(ruleButton("Rider")).toHaveTextContent("Float on its Workspace");
     expect(ruleButton("Grab-it")).toHaveTextContent("Exclude from management");
     expect(screen.getByText(/1 rule here is for another computer/)).toBeInTheDocument();
-    expect(screen.getByText("Never moved, sized or hidden. Benches can still open it.")).toBeInTheDocument();
+    expect(screen.getByText("Skips automatic placement. On macOS, you can still send its windows to another Workspace.")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "All 3" })).toBeChecked();
     expect(screen.getByRole("button", { name: /App rules.*3 rules/ })).toBeInTheDocument();
   });
