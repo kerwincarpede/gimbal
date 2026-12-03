@@ -413,6 +413,7 @@ describe("Layout and switching", () => {
     expect(saves[0].layout).toBe("accordion");
     expect(screen.queryByRole("spinbutton", { name: "Accordion offset" })).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Edit in Spacing" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Accordion offset" })).toHaveFocus());
     const offset = await screen.findByRole("spinbutton", { name: "Accordion offset" });
     fireEvent.change(offset, { target: { value: "40" } });
     fireEvent.blur(offset);
@@ -428,7 +429,7 @@ describe("Layout and switching", () => {
     expect(screen.getByText("You chose")).toBeVisible();
     expect(screen.getByText(/Nothing to do/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "1 app always floats" }));
-    expect(await screen.findByRole("heading", { name: "App rules" })).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("heading", { name: "App rules" })).toHaveFocus());
   });
 
   it("names the step that brings Isolated back, or Resume while paused", async () => {
