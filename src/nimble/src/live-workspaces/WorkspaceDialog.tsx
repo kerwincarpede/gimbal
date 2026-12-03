@@ -39,12 +39,12 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
   const title = kind === "create" ? "New Workspace" : kind === "rename" ? "Rename Workspace" : "Remove Workspace";
   const primary = kind === "create" ? "Create" : kind === "rename" ? (confirm ? "Rename" : "Continue") : `Remove ${row?.name}`;
   return (
-    <Dialog title={title} onClose={() => { if (!saving) onClose(); }} scrimCloses={!saving}
+    <Dialog title={title} className="ws-dialogue" onClose={() => { if (!saving) onClose(); }} scrimCloses={!saving}
       footer={<>
         <button type="button" className="btn" disabled={saving} onClick={onClose}>Cancel</button>
         <button ref={primaryButton} type="submit" form={formId} className="btn primary" disabled={!allowed || stale}>{saving ? "Saving…" : primary}</button>
       </>}>
-      <form id={formId} className="ws-form" onSubmit={(event) => {
+      <form id={formId} className="dlg-body ws-form" onSubmit={(event) => {
         event.preventDefault();
         if (!allowed || stale) return;
         if (kind === "create") onSave({ kind, name: trimmed, color, display, position });

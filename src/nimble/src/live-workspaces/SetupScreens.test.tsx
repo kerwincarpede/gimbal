@@ -11,11 +11,12 @@ const row = (name: string): NamedWorkspace => ({ name, color: null, display: "",
 const hisense = { id: "H-1", name: "HISENSE", primary: true, workArea: { x: 0, y: 0, width: 3840, height: 2160 } };
 const builtIn = { id: "B-1", name: "Built-in", primary: false, builtIn: true, workArea: { x: 0, y: 0, width: 1512, height: 945 } };
 
-function backend({ tiling = null, status = {}, problem = null, saveError = null }: {
+function backend({ tiling = null, status = {}, problem = null, saveError = null, reorderWait }: {
   tiling?: TilingSettings | null;
   status?: Partial<ManagementStatus>;
   problem?: string | null;
   saveError?: string | null;
+  reorderWait?: Promise<void>;
 } = {}) {
   let value: WorkspaceSnapshot = {
     folder: "/test/nimble", revision: "r1", upgraded: false, upgradeError: null, problem, notice: null, benches: [],
@@ -28,13 +29,25 @@ function backend({ tiling = null, status = {}, problem = null, saveError = null 
   const manages: string[] = [];
   const hookRuns = vi.fn((): HookResult => ({ at: Date.now(), ok: false, code: 127, message: "sh: sketchybr: command not found" }));
   const calls = mockCommands({
-    live_workspace_request: ({ request }) => {
+    live_workspace_request: async ({ request }) => {
       switch (request.kind) {
         case "load": return value;
         case "status": return value.status;
-        case "edit":
-          if (request.edit.kind === "mode") value = { ...value, mode: request.edit.mode, revision: `r${++revision}` };
+        case "edit": {
+          expect(request.basedOn).toBe(value.revision);
+          const { edit } = request;
+          if (edit.kind === "mode") value = { ...value, mode: edit.mode };
+          if (edit.kind === "overlay") value = { ...value, overlay: edit.app };
+          if (edit.kind === "reorder") {
+            await reorderWait;
+            const workspaces = [...value.workspaces];
+            const from = workspaces.findIndex((workspace) => workspace.name === edit.name);
+            workspaces.splice(edit.position, 0, workspaces.splice(from, 1)[0]);
+            value = { ...value, workspaces };
+          }
+          value = { ...value, revision: `r${++revision}` };
           return value;
+        }
         case "manage":
           value = { ...value, status: { ...value.status, paused: request.action === "pause" } };
           manages.push(JSON.stringify(request.action));
@@ -167,6 +180,24 @@ describe("Keys", () => {
     expect(recordKeys()).toEqual([true, true, false, true, false]);
   });
 
+  it("enables At the ends once Previous or Next has a key", async () => {
+    const { saves } = backend({ tiling: { shortcuts: { direct: { "Alt+B": "workspace-back" } } } });
+    page();
+    await open(/^Keys/);
+    const wrap = screen.getByRole("radio", { name: "Wrap around" });
+    expect(wrap).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Stop" })).toBeDisabled();
+    expect(screen.getByText("Set a Previous or Next key first.")).toBeVisible();
+    fireEvent.click(wrap);
+    expect(saves).toHaveLength(0);
+
+    const previous = key("Previous Workspace");
+    fireEvent.click(previous);
+    fireEvent.keyDown(previous, { key: "p", code: "KeyP", altKey: true });
+    await waitFor(() => expect(wrap).toBeEnabled());
+    expect(saves[0].shortcuts?.direct?.["Alt+P"]).toBe("workspace-previous --no-wrap");
+  });
+
   it("switches previous and next between stopping and wrapping, and shows an OS refusal", async () => {
     const { saves } = backend({
       tiling: { shortcuts: { direct: { "Alt+Period": "workspace-next --no-wrap", "Alt+7": "workspace-switch Mail" } } },
@@ -205,7 +236,10 @@ describe("Spacing", () => {
     const { saves } = backend({ tiling: { inner: 8, outer: 10, displays: [{ name: "SAMSUNG", outer: { top: 680 } }] } });
     page();
     await open(/^Spacing/);
-    expect(screen.getByRole("img", { name: /HISENSE with gaps: 8 side by side, 8 stacked, 10 top/ })).toBeVisible();
+    const preview = screen.getByRole("img", { name: /HISENSE with gaps: 8 side by side, 8 stacked, 10 top/ });
+    for (const edge of ["top", "bottom", "left", "right"]) {
+      expect(within(preview).getByText(`10 ${edge}`)).toBeVisible();
+    }
     expect(screen.getByText("Not connected · kept")).toBeVisible();
 
     fireEvent.click(screen.getByRole("switch", { name: "Same both ways" }));
@@ -239,6 +273,29 @@ describe("Spacing", () => {
     expect(saves[5].displays).toEqual([{ name: "HISENSE" }]);
   });
 
+  it("explains rejected numbers and clears the error when corrected", async () => {
+    const { saves } = backend();
+    page();
+    await open(/^Spacing/);
+    const offset = screen.getByRole("spinbutton", { name: "Accordion offset" });
+    fireEvent.change(offset, { target: { value: "12.5" } });
+    fireEvent.keyDown(offset, { key: "Enter" });
+    expect(offset).toHaveAttribute("aria-invalid", "true");
+    expect(offset).toHaveAccessibleDescription("Enter a whole number from 0 to 5000.");
+    expect(saves).toHaveLength(0);
+
+    fireEvent.change(offset, { target: { value: "5001" } });
+    fireEvent.blur(offset);
+    expect(screen.getByText("Enter a whole number from 0 to 5000.")).toBeVisible();
+    expect(saves).toHaveLength(0);
+
+    fireEvent.change(offset, { target: { value: "12" } });
+    fireEvent.blur(offset);
+    await waitFor(() => expect(saves[0]).toMatchObject({ accordionPadding: 12 }));
+    expect(offset).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByText("Enter a whole number from 0 to 5000.")).toBeNull();
+  });
+
   it("edits each edge and is read-only while tiling.toml has a problem", async () => {
     const { saves } = backend({ tiling: { outer: { top: 50, bottom: 10, left: 10, right: 10 } } });
     const { unmount } = page();
@@ -258,6 +315,16 @@ describe("Spacing", () => {
 });
 
 describe("Events", () => {
+  it("shows a different example for each empty Event command", async () => {
+    backend();
+    page();
+    await open(/^Events/);
+    const workspace = within(screen.getByRole("region", { name: "When the focused Workspace changes" }));
+    const focus = within(screen.getByRole("region", { name: "When another window takes focus" }));
+    expect(workspace.getByRole("textbox", { name: "Command" })).toHaveAttribute("placeholder", "sketchybar --trigger nimble_workspace_change");
+    expect(focus.getByRole("textbox", { name: "Command" })).toHaveAttribute("placeholder", "sketchybar --trigger nimble_front_app_change");
+  });
+
   it("saves a hook on Enter, inserts variables, runs it now and shows a failure", async () => {
     const { saves, hookRuns, calls } = backend({
       tiling: { hooks: { focusChanged: "sketchybr --trigger front_app_switched" } },
@@ -377,6 +444,29 @@ describe("Layout and switching", () => {
     expect(card().queryByText("You chose")).toBeNull();
     fireEvent.click(card().getByRole("button", { name: "Resume" }));
     await waitFor(() => expect(manages).toEqual([JSON.stringify("resume")]));
+  });
+
+  it("applies queued Switching and overlay changes after a Workspace reorder", async () => {
+    let finishReorder = () => {};
+    const reorderWait = new Promise<void>((resolve) => { finishReorder = resolve; });
+    const { calls, snapshot } = backend({ reorderWait });
+    page();
+    const list = await screen.findByRole("listbox", { name: "Workspaces" });
+    const edits = () => calls.filter((call) => JSON.stringify(call.payload).includes('"kind":"edit"'));
+    fireEvent.keyDown(list, { key: "ArrowDown", altKey: true });
+    await waitFor(() => expect(edits()).toHaveLength(1));
+
+    await open(/^Layout and switching/);
+    fireEvent.click(screen.getByRole("radio", { name: /Isolated/ }));
+    await open(/^App rules/);
+    const overlay = within(screen.getByRole("region", { name: "Overlay app" }));
+    fireEvent.click(overlay.getByRole("button", { name: "Turn off" }));
+    expect(edits()).toHaveLength(1);
+
+    finishReorder();
+    expect(await screen.findByText("No overlay app")).toBeInTheDocument();
+    expect(snapshot()).toMatchObject({ mode: "isolated", overlay: "", revision: "r4" });
+    expect(screen.queryByRole("option", { selected: true })).toBeNull();
   });
 
   it("waits for a mode change before the next setting saves", async () => {

@@ -6,10 +6,10 @@ import type { SetupProps } from "./SetupControls";
 import { ago, HOOK_VARIABLES } from "./events";
 import type { TilingSettings } from "./tiling";
 
-const EVENTS: { hook: HookName; field: "deskChanged" | "focusChanged"; title: string }[] = [
-  { hook: "workspaceChanged", field: "deskChanged", title: "When the focused Workspace changes" },
-  { hook: "focusChanged", field: "focusChanged", title: "When another window takes focus" },
-];
+const EVENTS = [
+  { hook: "workspaceChanged", field: "deskChanged", title: "When the focused Workspace changes", placeholder: "sketchybar --trigger nimble_workspace_change" },
+  { hook: "focusChanged", field: "focusChanged", title: "When another window takes focus", placeholder: "sketchybar --trigger nimble_front_app_change" },
+] as const satisfies { hook: HookName; field: keyof NonNullable<TilingSettings["hooks"]>; title: string; placeholder: string }[];
 
 /** How recent a save must be for Run now to report the run it started, as `JUST_SAVED` in hooks.rs. */
 const JUST_SAVED_MS = 10_000;
@@ -27,10 +27,11 @@ function LastResult({ result }: { result: HookResult | undefined }) {
 }
 
 /** One event's card: its command, the variables it gets, Run now and the last result. */
-function HookCard({ hook, field, title, tiling, disabled, save, result, canRun }: {
+function HookCard({ hook, field, title, placeholder, tiling, disabled, save, result, canRun }: {
   hook: HookName;
   field: "deskChanged" | "focusChanged";
   title: string;
+  placeholder: string;
   tiling: TilingSettings;
   disabled: boolean;
   save: SetupProps["save"];
@@ -109,7 +110,7 @@ function HookCard({ hook, field, title, tiling, disabled, save, result, canRun }
       </header>
       <label className="ws-field" htmlFor={`${id}-command`}><span>Command</span></label>
       <textarea id={`${id}-command`} ref={input} className="ws-command" rows={2} spellCheck={false} value={draft} disabled={disabled}
-        placeholder="sketchybar --trigger nimble_workspace_change"
+        placeholder={placeholder}
         onChange={(event) => setDraft(event.currentTarget.value)}
         onBlur={() => void commit()}
         onKeyDown={(event) => {

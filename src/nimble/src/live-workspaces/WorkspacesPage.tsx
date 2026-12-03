@@ -28,7 +28,7 @@ import "./workspaces.css";
 import "./setup.css";
 
 type SetupPage = "displays" | "layout" | "keys" | "rules" | "spacing" | "events";
-type Selection = { workspace: string } | { setup: SetupPage } | null;
+type Selection = { workspace: string; index: number } | { setup: SetupPage } | null;
 
 /** Set once the upgrade notice is dismissed on this computer. */
 const UPGRADE_DISMISSED_KEY = "nimble.workspaces.upgradeNoticeDismissed";
@@ -127,7 +127,8 @@ export default function WorkspacesPage({ start = null }: {
   const [selection, setSelection] = useState<Selection>(start ? { setup: start } : null);
   const [cursor, setCursor] = useState<number | null>(null);
   const [dialogue, setDialogue] = useState<{ value: WorkspaceDialogue; base: WorkspaceSnapshot } | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [pendingEdits, setPendingEdits] = useState(0);
+  const saving = pendingEdits > 0;
   const [failure, setFailure] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const toast = useToast();
@@ -176,9 +177,20 @@ export default function WorkspacesPage({ start = null }: {
   const rules = useAppRules({ queue, revision: rulesRevision, saved: rulesSaved });
 
   const rows = snapshot?.workspaces ?? [];
-  const selected = selection && "workspace" in selection
-    ? rows.findIndex((row) => row.name === selection.workspace)
-    : compact ? -1 : 0;
+  let selected = selection || compact ? -1 : 0;
+  if (selection && "workspace" in selection) {
+    selected = rows.findIndex((row) => row.name === selection.workspace);
+    if (selected < 0) {
+      // Keep the previous position when a reload removes this Workspace.
+      selected = Math.min(selection.index, rows.length - 1);
+      setSelection(selected >= 0 ? { workspace: rows[selected].name, index: selected } : null);
+      setCursor(selected >= 0 ? selected : null);
+      if (selected < 0) setDetail(false);
+    } else if (selected !== selection.index) {
+      setSelection({ ...selection, index: selected });
+      if (cursor === selection.index) setCursor(selected);
+    }
+  }
   const active = Math.min(cursor ?? Math.max(selected, 0), rows.length - 1);
   const back = () => {
     setDetail(false);
@@ -188,7 +200,7 @@ export default function WorkspacesPage({ start = null }: {
   };
   const open = (index: number) => {
     setCursor(index);
-    setSelection({ workspace: rows[index].name });
+    setSelection({ workspace: rows[index].name, index });
     setDetail(true);
   };
   const openDialog = (value: WorkspaceDialogue) => {
@@ -201,21 +213,23 @@ export default function WorkspacesPage({ start = null }: {
     setDetail(true);
   };
 
-  const save = (edit: WorkspaceEdit) => {
-    // Switching mode and the overlay app are setup saves too, so they wait
-    // for the ones before them.
-    if (edit.kind !== "mode" && edit.kind !== "overlay") return saveEdit(edit);
-    return queue(() => saveEdit(edit));
+  // Keep the Workspace controls busy until their queued operations finish.
+  const queueEdit = (task: () => Promise<void>) => {
+    setPendingEdits((count) => count + 1);
+    return queue(task).finally(() => setPendingEdits((count) => count - 1));
   };
-  const saveEdit = async (edit: WorkspaceEdit) => {
-    const base = edit.kind === "mode" || edit.kind === "overlay" ? latest.current : dialogue?.base ?? latest.current ?? snapshot;
-    if (!base || saving) return;
-    setSaving(true);
+  const save = (edit: WorkspaceEdit) => {
+    const setup = edit.kind === "mode" || edit.kind === "overlay";
+    if (!setup && saving) return;
+    const dialogueBase = setup ? null : dialogue?.base;
+    return queueEdit(() => saveEdit(edit, dialogueBase ?? latest.current));
+  };
+  const saveEdit = async (edit: WorkspaceEdit, base: WorkspaceSnapshot | null) => {
+    if (!base) return;
     setFailure(null);
     try {
       const next = await liveWorkspaces({ kind: "edit", edit, folder: base.folder, basedOn: base.revision });
       accept(next);
-      setDialogue(null);
       if (edit.kind === "mode") {
         setAnnouncement(`Switching set to ${edit.mode === "isolated" ? "Isolated" : "Focus only"}.`);
         return;
@@ -224,9 +238,13 @@ export default function WorkspacesPage({ start = null }: {
         setAnnouncement(edit.app ? "Overlay app saved." : "Overlay app turned off.");
         return;
       }
+      setDialogue(null);
       const name = edit.kind === "rename" ? edit.target : edit.kind === "remove" ? edit.target : edit.name;
       const index = next.workspaces.findIndex((row) => row.name === name);
-      setSelection(index >= 0 ? { workspace: next.workspaces[index].name } : null);
+      setSelection((current) => {
+        if (current && "setup" in current && edit.kind !== "create" && edit.kind !== "rename") return current;
+        return index >= 0 ? { workspace: next.workspaces[index].name, index } : null;
+      });
       setCursor(index >= 0 ? index : null);
       if (edit.kind === "create" || edit.kind === "rename") setDetail(true);
       if (edit.kind === "remove" && !next.workspaces.length) setDetail(false);
@@ -239,21 +257,16 @@ export default function WorkspacesPage({ start = null }: {
                   : "Workspace saved.");
     } catch (error) {
       setFailure(String(error));
-    } finally {
-      setSaving(false);
     }
   };
-  const manage = async (action: Management) => {
-    setSaving(true);
+  const manage = (action: Management) => queueEdit(async () => {
     setFailure(null);
     try {
       accept(await liveWorkspaces({ kind: "manage", action }));
     } catch (error) {
       setFailure(String(error));
-    } finally {
-      setSaving(false);
     }
-  };
+  });
   /** Saves the tiling namespace from the setup screens, one save at a time. */
   const saveSettings: SetupProps["save"] = (update) => queue(async () => {
     const base = latest.current;
