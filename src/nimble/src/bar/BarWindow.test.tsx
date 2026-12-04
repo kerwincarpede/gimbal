@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockCommands } from "../test/mockCommands";
 import BarWindow from "./BarWindow";
-import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, BAR_WING_FOLD_EVENT, type BarLayout, type BarPanel, type BarState, type BarWidgetSetting } from "./api";
+import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, BAR_WING_FOLD_EVENT, type BarLayout, type BarPanel, type BarPanelId, type BarState, type BarWidgetSetting } from "./api";
 import { systemReadingEvent, type SystemReading } from "./system/api";
 import * as workspaceButtons from "./WorkspaceButtons";
 
@@ -44,7 +44,9 @@ describe("Workspace bar", () => {
     expect(nav.children[1].children).toHaveLength(3);
     const code = screen.getByRole("button", { name: "Workspace Code" });
     expect(code).toHaveAttribute("aria-current", "true");
-    expect(code).toHaveTextContent("· Code");
+    // The current Workspace shows only its number; the name stays in the label and tooltip.
+    expect(code).toHaveTextContent(/^1$/);
+    expect(code).toHaveAttribute("title", expect.stringContaining("Workspace Code"));
     expect(code).toHaveAttribute("data-occupied", "true");
     expect(screen.getByRole("button", { name: "Workspace 2" })).toHaveAttribute("data-showing-elsewhere", "true");
     expect(screen.getByRole("button", { name: "Workspace 3" })).toHaveAccessibleDescription("0 windows");
@@ -245,7 +247,7 @@ describe("Workspace bar system readings", () => {
   it.each([
     { layout: "wings", slot: ".bar-trailing" },
     { layout: "rail-left", slot: ".bar-rail-bottom" },
-  ] as const)("shows CPU and memory in the right group on $layout, then hides memory when narrow", async ({ layout, slot }) => {
+  ] as const)("shows CPU and memory in the right group on $layout, then memory as an icon when narrow", async ({ layout, slot }) => {
     const state = displayState(3, layout === "wings", layout);
     mockCommands({ bar_state: () => state, system_reading: () => systemReading });
     render(<BarWindow />);
@@ -255,7 +257,9 @@ describe("Workspace bar system readings", () => {
 
     await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 2, display: { ...state.display, narrow: true } }));
     expect(cpu).toHaveAccessibleName("CPU: 18%");
-    expect(memory).not.toBeInTheDocument();
+    expect(memory).toHaveAccessibleName("Memory");
+    expect(memory).not.toHaveTextContent("%");
+    expect(cpu.nextElementSibling).toBe(memory);
   });
 
   it("uses the newest pushed readings even when the initial response arrives later", async () => {
@@ -330,7 +334,7 @@ describe("Workspace bar system readings", () => {
 });
 
 const systemPanel: BarPanel = {
-  id: "system",
+  id: "cpu",
   session: 2,
   width: 450,
   height: 580,
@@ -346,6 +350,11 @@ const systemDetail = {
   coreCounts: { performance: 2, efficiency: 1 },
   memory: breakdown,
   pressure: "normal",
+  swap: { usedBytes: gb(1), totalBytes: gb(2) },
+  largestApps: [
+    { pid: 11, name: "Ghostty", bytes: gb(4.2) },
+    { pid: 33, name: "Arc", bytes: gb(2.5) },
+  ],
   busiestApps: [
     { pid: 11, name: "Ghostty", cpuTenths: 124 },
     { pid: 22, name: "Zed", cpuTenths: 41 },
@@ -356,6 +365,7 @@ const detailedReading: SystemReading = {
   ...systemReading,
   revision: 2,
   cpuHistory: [10, 20, 41, 18],
+  memoryHistory: [58, 61],
   memory: {
     usedBytes: breakdown.appsBytes + breakdown.wiredBytes + breakdown.compressedBytes,
     totalBytes: gb(32),
@@ -372,7 +382,7 @@ describe("System panel", () => {
     const push = (panel: BarPanel | null) => emit(BAR_STATE_EVENT, { ...state, revision: ++revision, panel });
     const calls = mockCommands({
       bar_state: () => state,
-      bar_panel_open: async () => { await push(systemPanel); return null; },
+      bar_panel_open: async ({ id }: { id: BarPanelId }) => { await push({ ...systemPanel, id }); return null; },
       bar_panel_close: async () => { await push(null); return null; },
       system_reading: () => systemReading,
       open_activity_monitor: openActivity,
@@ -382,34 +392,28 @@ describe("System panel", () => {
   }
 
   it.each([
-    { layout: "wings", trigger: "Memory: 61%" },
-    { layout: "rail-right", trigger: "CPU: 18%" },
-  ] as const)("opens from $trigger on $layout and uses the same readings in both places", async ({ layout, trigger }) => {
+    { layout: "wings" },
+    { layout: "rail-right" },
+  ] as const)("opens CPU and Memory in their own panels on $layout with the bar's readings", async ({ layout }) => {
     const state = displayState(3, layout === "wings", layout);
     const calls = mockSystem(state);
-    fireEvent.click(await screen.findByRole("button", { name: trigger }));
-    const panel = await screen.findByRole("dialog", { name: "System" });
-    expect(calls).toContainEqual({ cmd: "bar_panel_open", payload: { id: "system" } });
+    fireEvent.click(await screen.findByRole("button", { name: "CPU: 18%" }));
+    const panel = await screen.findByRole("dialog", { name: "CPU" });
+    expect(calls).toContainEqual({ cmd: "bar_panel_open", payload: { id: "cpu" } });
+    expect(within(panel).queryByRole("region", { name: "Memory" })).not.toBeInTheDocument();
 
     await act(() => emit(systemReadingEvent("bar-local"), detailedReading));
     const cpu = within(panel).getByRole("region", { name: "CPU" });
-    const memory = within(panel).getByRole("region", { name: "Memory" });
     const cpuSummary = screen.getByRole("button", { name: "CPU: 18%" });
     expect(cpuSummary).toHaveAttribute("title", `CPU: ${within(cpu).getByText("18%").textContent}`);
+    expect(cpuSummary).toHaveAttribute("aria-expanded", "true");
+    expect(cpuSummary.querySelector(".bar-cpu-chip")).not.toBeNull();
     expect(within(cpu).getByRole("img", { name: "CPU use over the last minute" })).toBeInTheDocument();
     expect(within(cpu).getByText("average 22% · peak 41%")).toBeInTheDocument();
     expect(within(cpu).getByText("2 performance · 1 efficiency")).toBeInTheDocument();
     expect(within(cpu).getByRole("img", { name: "Core 1: 33%" })).toBeInTheDocument();
     expect(within(cpu).getByRole("img", { name: "Core 2: unavailable" })).toBeInTheDocument();
-    expect(within(memory).getByText("19.5")).toBeInTheDocument();
-    const memorySummary = screen.getByRole("button", { name: "Memory: 61%" });
-    expect(memorySummary).toHaveAttribute("title", "Memory: 61%");
-    expect(within(memory).getByText("of 32 GB · 61%")).toBeInTheDocument();
-    for (const label of ["Apps", "Wired", "Compressed", "Cached files", "12.6 GB", "3.6 GB", "3.3 GB", "6.1 GB"]) {
-      expect(within(memory).getByText(label)).toBeInTheDocument();
-    }
-    expect(within(memory).getByText("Normal pressure")).toBeInTheDocument();
-    const busiest = within(panel).getByRole("region", { name: "Busiest apps" });
+    const busiest = within(panel).getByRole("region", { name: "Top apps by CPU" });
     expect(within(busiest).getAllByRole("listitem").map((app) => app.textContent))
       .toEqual(["GhGhostty12.4%", "ZeZed4.1%", "ArArc3.0%"]);
 
@@ -427,6 +431,25 @@ describe("System panel", () => {
     fireEvent.keyDown(launch, { key: "Escape" });
     await waitFor(() => expect(panel).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "CPU: 25%" })).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: "Memory: 61%" }));
+    const memoryPanel = await screen.findByRole("dialog", { name: "Memory" });
+    expect(calls).toContainEqual({ cmd: "bar_panel_open", payload: { id: "memory" } });
+    expect(screen.getByRole("button", { name: "Memory: 61%" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "CPU: 25%" })).toHaveAttribute("aria-expanded", "false");
+    expect(within(memoryPanel).queryByRole("region", { name: "CPU" })).not.toBeInTheDocument();
+    const memory = within(memoryPanel).getByRole("region", { name: "Memory" });
+    expect(within(memory).getByText("19.5")).toBeInTheDocument();
+    expect(within(memory).getByText("of 32 GB · 61%")).toBeInTheDocument();
+    for (const label of ["Apps", "Wired", "Compressed", "Cached files", "12.6 GB", "3.6 GB", "3.3 GB", "6.1 GB"]) {
+      expect(within(memory).getByText(label)).toBeInTheDocument();
+    }
+    expect(within(memory).getByText("Normal pressure")).toBeInTheDocument();
+    expect(within(memory).getByRole("img", { name: "Memory use over the last minute" }).querySelector("polyline")).not.toBeNull();
+    expect(within(memory).getByText("Swap").nextElementSibling).toHaveTextContent("1.0 of 2 GB");
+    const largest = within(memoryPanel).getByRole("region", { name: "Top apps by memory" });
+    expect(within(largest).getAllByRole("listitem").map((app) => app.textContent)).toEqual(["GhGhostty4.2 GB", "ArArc2.5 GB"]);
+    expect(within(memoryPanel).getByRole("button", { name: "Open Activity Monitor" })).toBeInTheDocument();
     expect(calls.filter(({ cmd }) => cmd === "system_reading")).toHaveLength(1);
   });
 
@@ -436,32 +459,41 @@ describe("System panel", () => {
       ...state, display: { ...state.display, narrow: true }, workspaces: { managing: false, rows: [] },
     });
     await screen.findByRole("button", { name: "CPU: 18%" });
-    expect(screen.queryByRole("button", { name: /^Memory/ })).not.toBeInTheDocument();
+    // On narrow displays Memory sits icon-only beside CPU.
+    const memoryButton = screen.getByRole("button", { name: "Memory" });
+    expect(memoryButton).not.toHaveTextContent("%");
     await act(() => emit(BAR_FOCUS_EVENT));
     const cpu = screen.getByRole("button", { name: "CPU: 18%" });
     await waitFor(() => expect(cpu).toHaveFocus());
     fireEvent.keyDown(cpu, { key: "Enter" });
-    const panel = await screen.findByRole("dialog", { name: "System" });
-    expect(within(panel).getByRole("heading", { name: "System" })).toHaveFocus();
-    expect(within(panel).getByText("of 32 GB · 61%")).toBeInTheDocument();
+    const panel = await screen.findByRole("dialog", { name: "CPU" });
+    expect(within(panel).getByRole("heading", { name: "CPU" })).toHaveFocus();
+    expect(within(panel).getByRole("button", { name: "Open Activity Monitor" })).toBeInTheDocument();
     expect(calls.some(({ cmd }) => cmd === "bar_release")).toBe(false);
   });
 
-  it("leaves a System button when only Memory is enabled on a narrow display", async () => {
+  it("leaves an icon-only Memory button when only Memory is enabled on a narrow display", async () => {
     const state = displayState(3, true, "wings", [{ id: "cpu", enabled: false }]);
     mockSystem({ ...state, display: { ...state.display, narrow: true } });
-    const trigger = await screen.findByRole("button", { name: "Open System" });
+    const trigger = await screen.findByRole("button", { name: "Memory" });
     expect(trigger).not.toHaveTextContent("%");
     expect(screen.queryByRole("button", { name: /^CPU/ })).not.toBeInTheDocument();
     fireEvent.click(trigger);
-    expect(await screen.findByRole("dialog", { name: "System" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Memory" })).toBeInTheDocument();
   });
 
   it("follows pressure changes and shows empty and unavailable readings", async () => {
     mockSystem(displayState(3));
     fireEvent.click(await screen.findByRole("button", { name: "CPU: 18%" }));
-    const panel = await screen.findByRole("dialog", { name: "System" });
-    expect(within(panel).getByText("Measuring app CPU use…")).toBeInTheDocument();
+    const cpuPanel = await screen.findByRole("dialog", { name: "CPU" });
+    expect(within(cpuPanel).getByText("Measuring app CPU use…")).toBeInTheDocument();
+    await act(() => emit(systemReadingEvent("bar-local"), { ...detailedReading, detail: { ...systemDetail, busiestApps: [], largestApps: null, pressure: null } }));
+    expect(within(cpuPanel).getByText("No active apps")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "CPU: 18%" }));
+    await waitFor(() => expect(cpuPanel).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Memory: 61%" }));
+    const panel = await screen.findByRole("dialog", { name: "Memory" });
+    expect(within(panel).getByText("Measuring app memory…")).toBeInTheDocument();
     await act(() => emit(systemReadingEvent("bar-external"), detailedReading));
     expect(within(panel).getByText("Pressure unavailable")).toBeInTheDocument();
 
@@ -472,18 +504,20 @@ describe("System panel", () => {
     for (const [index, { pressure, label }] of levels.entries()) {
       await act(() => emit(systemReadingEvent("bar-local"), {
         ...detailedReading,
-        revision: 2 + index,
+        revision: 10 + index,
         detail: { ...systemDetail, pressure, busiestApps: [] },
       }));
       expect(within(panel).getByText(label)).toHaveAttribute("data-level", pressure);
     }
-    expect(within(panel).getByText("No active apps")).toBeInTheDocument();
+    await act(() => emit(systemReadingEvent("bar-local"), { ...detailedReading, revision: 20, detail: { ...systemDetail, largestApps: [], swap: null } }));
+    expect(within(panel).getByText("No apps using memory")).toBeInTheDocument();
+    expect(within(panel).getByText("Swap").nextElementSibling).toHaveTextContent("—");
   });
 
   it("shows an error in the panel if Activity Monitor cannot be opened", async () => {
     mockSystem(displayState(3), () => { throw new Error("Could not start open"); });
     fireEvent.click(await screen.findByRole("button", { name: "CPU: 18%" }));
-    const panel = await screen.findByRole("dialog", { name: "System" });
+    const panel = await screen.findByRole("dialog", { name: "CPU" });
     fireEvent.click(within(panel).getByRole("button", { name: "Open Activity Monitor" }));
     expect(await within(panel).findByRole("alert")).toHaveTextContent("Could not open Activity Monitor");
   });
@@ -603,7 +637,7 @@ describe("Centre wing", () => {
     expect(bar).toHaveClass("bar-centre-wing", "bar-narrow");
     expect(bar.querySelector("[data-panel-owner]")).not.toHaveAttribute("data-notched");
     expect(screen.getByRole("button", { name: "CPU unavailable" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Memory unavailable" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Memory" })).not.toHaveTextContent("%");
     await act(() => emit(BAR_STATE_EVENT, updated));
     const current = screen.getByRole("button", { name: "Workspace Code" });
     expect(current).toHaveAttribute("aria-current", "true");
@@ -623,6 +657,27 @@ describe("Centre wing", () => {
     const widget = await screen.findByRole("group", { name: "Front app" });
     expect(widget.querySelector(".bar-front-app-name")).toHaveClass("visually-hidden");
     expect(screen.getByRole("main").querySelector(".centre-wing-left")).toContainElement(widget);
+  });
+
+  it("packs the focused app and AI beside Workspaces 1-4 and Workspaces 5-7 beside the readings, with no menu", async () => {
+    const state = wingState(7, true);
+    state.display.widgets = [{ id: "ai", enabled: true }];
+    mockCommands({ bar_state: () => ({ ...state, frontApp: notes }), bar_wing_update: () => null, system_reading: () => systemReading });
+    render(<BarWindow />);
+    const widget = await screen.findByRole("group", { name: "Front app" });
+    const bar = screen.getByRole("main");
+    const [leftHalf, rightHalf] = Array.from(bar.querySelectorAll(".centre-wing-scroller"));
+    const left = within(leftHalf as HTMLElement);
+    const right = within(rightHalf as HTMLElement);
+    expect(leftHalf).toContainElement(widget);
+    expect(left.getByRole("button", { name: /^AI usage/ })).toBeInTheDocument();
+    expect(left.getAllByRole("button", { name: /^Workspace / }).map((slot) => slot.textContent)).toEqual(["1", "2", "3", "4"]);
+    expect(right.getAllByRole("button", { name: /^Workspace / }).map((slot) => slot.textContent)).toEqual(["5", "6", "7"]);
+    expect(right.getByRole("button", { name: "CPU: 18%" })).toBeInTheDocument();
+    // The focused app is not a menu and adds no tab stop.
+    expect(within(widget).queryByRole("button")).not.toBeInTheDocument();
+    expect(bar.querySelector("[aria-haspopup='menu']")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Apple/ })).not.toBeInTheDocument();
   });
 
   it("shows the wing and finishes its fold without animations under reduced motion", async () => {

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useState, type CSSProperties } from "react";
 import FileText from "./FileText";
-import BarSettingsSection from "../bar/BarSettingsSection";
 import { listen } from "@tauri-apps/api/event";
 import { CONFIG_CHANGED_EVENT, runtime } from "../runtime/api";
 import type { BackgroundStatus, ConfigFile, PermissionName, Permissions } from "../runtime/types";
@@ -29,7 +28,6 @@ const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "general", label: "General", icon: "gear" },
   { id: "appearance", label: "Appearance", icon: "palette" },
   { id: "leaderMenu", label: "Leader menu", icon: "menu" },
-  { id: "workspaceBar", label: "Workspace bar", icon: "tiles" },
   { id: "permissions", label: "Permissions", icon: "lock" },
   { id: "configuration", label: "Configuration", icon: "config" },
   { id: "updates", label: "Updates", icon: "update" },
@@ -55,7 +53,6 @@ interface Props {
 
 /** Nimble’s settings, with host-specific sections where needed. */
 export default function Settings({ section, onSection, onClose, updates, textSize }: Props) {
-  const { platform } = useHost();
   const [version, setVersion] = useState<string | null>(null);
   const [permissions, setPermissions] = useState<Permissions | null>(null);
 
@@ -73,7 +70,7 @@ export default function Settings({ section, onSection, onClose, updates, textSiz
     <Dialog title="Settings" onClose={onClose} className="set" top>
       <div className="set-grid">
         <nav className="set-nav" aria-label="Settings sections">
-          {SECTIONS.filter(({ id }) => id !== "workspaceBar" || platform === "macos").map(({ id, label, icon }) => (
+          {SECTIONS.map(({ id, label, icon }) => (
             <button key={id} type="button" className="sn" aria-current={id === section} onClick={() => onSection(id)}>
               <Icon name={icon} />
               {label}
@@ -85,7 +82,6 @@ export default function Settings({ section, onSection, onClose, updates, textSiz
           {section === "general" && <General />}
           {section === "appearance" && <Appearance textSize={textSize} />}
           {section === "leaderMenu" && <MenuSettingsSection />}
-          {section === "workspaceBar" && platform === "macos" && <BarSettingsSection />}
           {section === "permissions" && <PermissionsSection permissions={permissions} onChange={setPermissions} />}
           {section === "configuration" && <Configuration />}
           {section === "updates" && <UpdatesSection updates={updates} />}

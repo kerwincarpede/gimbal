@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
-use super::BusyApp;
+use super::{BusyApp, MemoryApp};
 
 pub(super) type Pid = i32;
 
@@ -11,6 +11,8 @@ pub(super) struct Process {
     pub parent: Pid,
     pub started: (u64, u64),
     pub cpu_time: u64,
+    /// Resident memory in bytes.
+    pub memory_bytes: u64,
 }
 
 pub(super) struct ProcessSample {
@@ -55,6 +57,28 @@ impl ProcessSample {
         )
     }
 
+    /// The three regular apps using the most memory, counting their helpers.
+    pub(super) fn largest(&self) -> Vec<MemoryApp> {
+        let mut app_bytes = HashMap::<Pid, u64>::new();
+        for (&pid, process) in &self.processes {
+            if let Some(app) = self.app_for(pid) {
+                let total = app_bytes.entry(app).or_default();
+                *total = total.saturating_add(process.memory_bytes);
+            }
+        }
+        let mut ranked: Vec<_> = app_bytes.into_iter().filter(|&(_, bytes)| bytes > 0).collect();
+        ranked.sort_unstable_by_key(|&(pid, bytes)| (Reverse(bytes), pid));
+        ranked
+            .into_iter()
+            .take(3)
+            .map(|(pid, bytes)| MemoryApp {
+                pid,
+                name: self.apps[&pid].clone(),
+                bytes,
+            })
+            .collect()
+    }
+
     fn app_for(&self, mut pid: Pid) -> Option<Pid> {
         // Bound the walk even if the process table changed during capture.
         for _ in 0..=self.processes.len() {
@@ -80,6 +104,7 @@ mod tests {
             parent,
             started: (1, 0),
             cpu_time,
+            memory_bytes: 0,
         }
     }
 
@@ -153,5 +178,52 @@ mod tests {
         assert_eq!(after.busiest(&before, 10), None);
         after.time = 20;
         assert_eq!(after.busiest(&before, 10), Some(Vec::new()));
+    }
+
+    #[test]
+    fn ranks_apps_by_memory_with_their_helpers() {
+        let memory = |parent, memory_bytes| Process {
+            memory_bytes,
+            ..process(parent, 0)
+        };
+        let sample = ProcessSample {
+            time: 0,
+            processes: [
+                (1, memory(0, 300)),
+                (2, memory(1, 400)),
+                (3, memory(0, 500)),
+                (4, memory(0, 900)),
+                (5, memory(0, 100)),
+                (6, memory(0, 0)),
+            ]
+            .into(),
+            apps: [
+                (1, "Browser".into()),
+                (3, "Editor".into()),
+                (5, "Mail".into()),
+                (6, "Idle".into()),
+            ]
+            .into(),
+        };
+        assert_eq!(
+            sample.largest(),
+            [
+                MemoryApp {
+                    pid: 1,
+                    name: "Browser".into(),
+                    bytes: 700
+                },
+                MemoryApp {
+                    pid: 3,
+                    name: "Editor".into(),
+                    bytes: 500
+                },
+                MemoryApp {
+                    pid: 5,
+                    name: "Mail".into(),
+                    bytes: 100
+                },
+            ]
+        );
     }
 }

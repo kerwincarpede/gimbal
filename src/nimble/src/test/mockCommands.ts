@@ -27,6 +27,7 @@ type Commands = {
   bar_wing_update: (args: { presentation: number; width?: number }) => null;
   bar_settings: (args: BarSettingsRequest) => BarSettingsStatus;
   bar_open_workspaces: () => null;
+  bar_open_page: () => null;
   bar_close: () => null;
   bar_panel_open: (args: { id: BarPanelId }) => null;
   bar_panel_close: () => null;

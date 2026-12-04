@@ -106,7 +106,7 @@
   white-space: nowrap;
 }
 
-.bar-slot[data-occupied] { color: var(--ink-2); }
+.bar-slot[data-occupied] { color: var(--bar-ink); }
 
 .bar-slot[data-occupied]::after {
   position: absolute;
@@ -124,13 +124,17 @@
   color: var(--bar-ink);
 }
 
+/* The current Workspace is a white pill with a bold black number and no dot. */
 .bar-slot[aria-current] {
-  border-color: var(--accent-edge);
-  background: var(--accent-soft);
-  color: var(--bar-ink);
+  border-color: #fff;
+  background: #fff;
+  color: #000;
+  font-weight: 750;
 }
 
-.bar-slot[aria-current]::after { background: var(--accent); }
+.bar-slot[aria-current]::after { content: none; }
+
+.bar-slot:not([data-occupied], [aria-current], [data-showing-elsewhere]) { opacity: 0.55; }
 
 .workspace-bar[data-keyboard] button:focus {
   z-index: 1;
@@ -138,14 +142,10 @@
   outline-offset: 1px;
 }
 
-.bar-workspace-name {
-  max-inline-size: min(14ch, 10vw);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 
 .workspace-bar[data-hover] .bar-slot:hover { background: var(--surface); }
-.workspace-bar[data-hover] .bar-slot[aria-current]:hover { background: var(--accent-soft); }
+.workspace-bar[data-hover] .bar-slot[aria-current]:hover { background: #fff; color: #000; }
+.workspace-bar[data-keyboard] .bar-slot[aria-current]:focus { outline-color: var(--accent); }
 
 .bar-overflow {
   border-color: var(--line-2);
@@ -164,8 +164,6 @@
   text-overflow: ellipsis;
   overflow: hidden;
 }
-
-.bar-narrow .bar-workspace-name { max-inline-size: 8ch; }
 
 /* Keep both side tracks equally wide at the camera. On compact screens the
    Workspace labels give up width before device controls can overlap them. */
@@ -187,7 +185,7 @@
    cup is only an icon, so its icon shrinks with theirs. */
 .bar-trailing :is(.bar-device-widget, .bar-device-cup) { flex: none; white-space: nowrap; }
 @container bar-trailing (max-width: 292px) {
-  .bar-trailing .bar-system-cpu .i { width: 18px; height: 12px; }
+  .bar-trailing .bar-system-cpu .i { width: 13px; height: 13px; }
   .bar-trailing .bar-device-date { display: none; }
   .bar-trailing .bar-device-widget { font-size: 11px; gap: 2px; }
 }
@@ -196,7 +194,7 @@
   .workspace-bar .bar-trailing-track .bar-trailing { padding-inline: 4px; }
   .bar-trailing .bar-slot { min-inline-size: 18px; padding-inline: 2px; border-width: 0; }
   .bar-trailing .bar-slot.bar-system-reading { gap: 2px; padding-inline: 2px; font-size: 11px; }
-  .bar-trailing .bar-system-cpu .i { width: 15px; height: 10px; }
+  .bar-trailing .bar-system-cpu .i { width: 11px; height: 11px; }
   .bar-trailing .bar-device-widget { gap: 1px; }
   .bar-trailing :is(.bar-device-widget, .bar-device-cup) .bar-device-icon { width: 11px; height: 11px; }
   .bar-trailing .bar-slot.bar-device-cup { margin-inline: 2px; }
@@ -217,7 +215,6 @@
 }
 
 @media (max-width: 960px) {
-  .bar-narrow:not(.bar-rail, .bar-centre-wing) .bar-workspace-name { display: none; }
   .bar-narrow:not(.bar-rail, .bar-centre-wing) .bar-workspace-row .bar-slot { min-inline-size: 0; }
 }
 
@@ -248,7 +245,6 @@
 
 .bar-rail-middle { flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .bar-rail .bar-slot { width: 36px; min-width: 0; padding-inline: 0; }
-.bar-rail .bar-workspace-name { display: none; }
 .bar-rail .bar-status { font-size: 11px; }
 
 .bar-divider {

@@ -207,6 +207,12 @@ describe("Settings", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("leaves the Workspace bar to its own page", () => {
+    backend();
+    settings({ platform: "macos" });
+    expect(within(nav()).queryByRole("button", { name: "Workspace bar" })).not.toBeInTheDocument();
+  });
+
   it("shows the version from the updates in About when the app's own is unknown", async () => {
     mockCommands({
       app_info: () => {

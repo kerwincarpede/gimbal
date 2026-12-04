@@ -29,6 +29,21 @@ pub struct AiUsageSettings {
     /// The shell command the AI usage panel's Refresh runs. Your own script
     /// writes `ai-usage.json`; Nimble never fetches quotas itself.
     pub refresh_command: Option<String>,
+    /// What the bar's AI usage widget shows. Lowest balance when unset.
+    pub display: Option<AiUsageDisplay>,
+}
+
+/// What the bar's AI usage widget shows. Mirrors `AiDisplay` in `src/bar/ai-usage/api.ts`.
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum AiUsageDisplay {
+    /// One ring with the lowest balance across providers.
+    #[default]
+    Lowest,
+    /// Each provider's mark and its own lowest balance.
+    ByProvider,
 }
 
 /// The widget's id in a display's widget list.
@@ -89,5 +104,11 @@ mod tests {
         let parsed: AiUsageSettings =
             serde_json::from_value(json!({"refreshCommand": "x"})).unwrap();
         assert_eq!(parsed.refresh_command.as_deref(), Some("x"));
+        assert_eq!(parsed.display, None);
+        let parsed: AiUsageSettings =
+            serde_json::from_value(json!({"display": "byProvider"})).unwrap();
+        assert_eq!(parsed.display, Some(AiUsageDisplay::ByProvider));
+        assert!(settings::check_settings(&json!({"aiUsage": {"display": "lowest"}})).is_ok());
+        assert!(settings::check_settings(&json!({"aiUsage": {"display": "each"}})).is_err());
     }
 }

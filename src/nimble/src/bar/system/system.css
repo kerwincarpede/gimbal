@@ -21,7 +21,6 @@
 }
 
 .bar-system-cpu .i {
-  width: 24px;
   color: color-mix(in oklab, var(--t2-fg) 80%, var(--on-float));
 }
 

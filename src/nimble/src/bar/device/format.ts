@@ -55,6 +55,53 @@ export function currentWeek(clock: DeviceClock) {
   };
 }
 
+const monthTitle = new Intl.DateTimeFormat(undefined, { timeZone, month: "long", year: "numeric" });
+const DAY_MS = 86_400_000;
+
+/** The ISO 8601 week number of a UTC civil date. */
+export function isoWeek(date: Date) {
+  const thursday = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  thursday.setUTCDate(thursday.getUTCDate() - ((thursday.getUTCDay() + 6) % 7) + 3);
+  const dayOfYear = (thursday.valueOf() - Date.UTC(thursday.getUTCFullYear(), 0, 1)) / DAY_MS;
+  return Math.floor(dayOfYear / 7) + 1;
+}
+
+/**
+ * The month `months` away from today, in whole weeks from the system's first
+ * weekday. Each week carries the ISO number of the Thursday it contains.
+ */
+export function monthCalendar(clock: DeviceClock, months = 0) {
+  const today = localDate(clock);
+  const first = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + months, 1, 12));
+  const month = first.getUTCMonth();
+  const start = new Date(first);
+  start.setUTCDate(1 - ((first.getUTCDay() - clock.firstWeekday + 7) % 7));
+  const weeks: { number: number; days: { key: number; label: string; day: string; inMonth: boolean; current: boolean }[] }[] = [];
+  for (let cursor = start; weeks.length === 0 || cursor.getUTCMonth() === month;) {
+    const days = Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(cursor);
+      date.setUTCDate(cursor.getUTCDate() + index);
+      return {
+        key: date.valueOf(),
+        label: fullDate.format(date),
+        day: dayOfMonth.format(date),
+        inMonth: date.getUTCMonth() === month,
+        current: date.getUTCFullYear() === today.getUTCFullYear() && date.getUTCMonth() === today.getUTCMonth() && date.getUTCDate() === today.getUTCDate(),
+      };
+    });
+    const thursday = new Date(cursor);
+    thursday.setUTCDate(cursor.getUTCDate() + ((4 - cursor.getUTCDay() + 7) % 7));
+    weeks.push({ number: isoWeek(thursday), days });
+    cursor = new Date(cursor);
+    cursor.setUTCDate(cursor.getUTCDate() + 7);
+  }
+  return {
+    title: monthTitle.format(first),
+    weekdays: weeks[0].days.map(({ key }) => weekday.format(new Date(key))),
+    weeks,
+  };
+}
+
 /**
  * A registered chord with its modifiers in Nimble's order. global-hotkey
  * writes `shift+control+alt+super+KeyC`; Keys shows control, alt, shift, super.

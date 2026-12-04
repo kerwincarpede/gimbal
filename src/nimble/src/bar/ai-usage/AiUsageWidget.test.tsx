@@ -66,3 +66,39 @@ it("ignores an older push", async () => {
   await act(() => emit(aiUsageEvent("bar-local"), usage({ revision: 4, summary: { ...usage().summary, percent: 12 } })));
   expect(screen.getByRole("button", { name: /64%/ })).toBeInTheDocument();
 });
+
+const balances = [
+  { id: "claude", name: "Claude", percent: 64, tone: "ok", stale: false, ageMinutes: null, limit: "Weekly" },
+  { id: "codex", name: "Codex", percent: null, tone: "ok", stale: false, ageMinutes: null, limit: null },
+  { id: "gemini", name: "Gemini", percent: 35, tone: "warn", stale: true, ageMinutes: 33, limit: "Daily" },
+  { id: "zed-ai", name: "zed", percent: 8, tone: "bad", stale: false, ageMinutes: null, limit: "Monthly" },
+] as const;
+
+it("shows each provider's mark and lowest balance in provider-id order By provider", async () => {
+  const onClick = vi.fn();
+  mockCommands({ ai_usage: () => usage({ display: "byProvider", summary: { ...usage().summary, balances: [...balances] } }) });
+  ring(onClick);
+  const button = await screen.findByRole("button", {
+    name: "AI usage: Claude: 64% left (Weekly); Codex: no reading; Gemini: 35% left (Daily), 33 min old; zed: 8% left (Monthly)",
+  });
+  expect(button).toHaveAttribute("title", button.getAttribute("aria-label"));
+  const items = Array.from(button.querySelectorAll<HTMLElement>(".bar-ai-provider-balance"));
+  expect(items.map((item) => item.dataset.provider)).toEqual(["claude", "codex", "gemini", "zed-ai"]);
+  expect(items.map((item) => item.querySelector(".bar-ai-value")?.textContent)).toEqual(["64%", "—", "35%", "8%"]);
+  expect(items.map((item) => item.dataset.state)).toEqual(["live", "none", "stale", "live"]);
+  expect(items[2]).toHaveTextContent("33 min");
+  expect(items[0].querySelector("svg.bar-ai-mark")).not.toBeNull();
+  // An unknown provider gets a monogram.
+  expect(items[3].querySelector(".bar-ai-monogram")).toHaveTextContent("Z");
+  expect(button.querySelector(".bar-ai-ring")).toBeNull();
+  fireEvent.click(button);
+  expect(onClick).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the lowest balance ring By provider until a provider is listed, and by default", async () => {
+  mockCommands({ ai_usage: () => usage({ display: "byProvider" }) });
+  ring();
+  expect(await screen.findByRole("button", { name: "AI usage: 64% left (Claude Weekly)" })).toBeInTheDocument();
+  await act(() => emit(aiUsageEvent("bar-local"), usage({ revision: 2, summary: { ...usage().summary, balances: [...balances] } })));
+  expect(screen.getByRole("button", { name: "AI usage: 64% left (Claude Weekly)" }).querySelector(".bar-ai-ring")).not.toBeNull();
+});

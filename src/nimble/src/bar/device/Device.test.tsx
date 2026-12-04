@@ -3,16 +3,17 @@ import { mockWindows } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { mockCommands } from "../../test/mockCommands";
-import { BAR_FOCUS_EVENT, BAR_STATE_EVENT, type BarLayout, type BarPanel, type BarState } from "../api";
+import { BAR_FOCUS_EVENT, BAR_STATE_EVENT, type BarLayout, type BarPanel, type BarPanelId, type BarState } from "../api";
 import BarWindow from "../BarWindow";
 import * as workspaceButtons from "../WorkspaceButtons";
 import { deviceReadingEvent, type DeviceAudio, type DeviceReading } from "./api";
-import { batteryStatus, clockDate, currentWeek } from "./format";
+import { batteryStatus, clockDate, currentWeek, isoWeek, monthCalendar } from "./format";
 
 const minuteMs = Date.UTC(2026, 11, 3, 10, 42);
 const audio = { outputId: 12, name: "MacBook Pro Speakers", volume: 45, volumeSettable: true, muted: false, muteSettable: true };
 const reading = { revision: 1, clock: { time: "10:42", minuteMs, offsetSeconds: 0, firstWeekday: 1 }, battery: { percent: 82, power: { kind: "discharging", minutes: 370 } }, audio, displayAwake: null } satisfies DeviceReading;
-const panel: BarPanel = { id: "device", session: 2, width: 440, height: 340, inset: 0, lastStart: 800, overview: null };
+const panel: BarPanel = { id: "volume", session: 2, width: 340, height: 280, inset: 0, lastStart: 800, overview: null };
+const panelFor = (id: BarPanelId): BarPanel => ({ ...panel, id });
 const state = (layout: BarLayout, narrow = false): BarState => ({
   display: { id: "local", layout, notchWidth: layout === "wings" ? 160 : 0, notchHeight: layout === "wings" ? 32 : 0, notchOffset: 0, narrow, widgets: [] },
   frontApp: null,
@@ -34,11 +35,11 @@ function pendingWrite() {
 beforeEach(() => mockWindows("bar-local"));
 
 it.each([
-  { layout: "wings", slot: ".bar-trailing", name: /^Clock:/ },
-  { layout: "full", slot: ".bar-trailing", name: /^Volume:/ },
-  { layout: "rail-left", slot: ".bar-rail-bottom", name: /^Battery:/ },
-  { layout: "rail-right", slot: ".bar-rail-bottom", name: /^Clock:/ },
-] as const)("opens Device from $name in the $layout layout", async ({ layout, slot, name }) => {
+  { layout: "wings", slot: ".bar-trailing", name: /^Clock:/, id: "clock", title: "Clock" },
+  { layout: "full", slot: ".bar-trailing", name: /^Volume:/, id: "volume", title: "Volume" },
+  { layout: "rail-left", slot: ".bar-rail-bottom", name: /^Battery:/, id: "battery", title: "Battery" },
+  { layout: "rail-right", slot: ".bar-rail-bottom", name: /^Clock:/, id: "clock", title: "Clock" },
+] as const)("opens the $title panel from its reading in the $layout layout", async ({ layout, slot, name, id, title }) => {
   const initial = state(layout);
   const calls = mockCommands({
     bar_state: () => initial,
@@ -52,15 +53,28 @@ it.each([
   expect(trigger.closest(slot)).toContainElement(screen.getByRole("button", { name: /^Volume:/ }));
   expect(trigger.closest(slot)).toContainElement(screen.getByRole("button", { name: /^Clock:/ }));
   fireEvent.click(trigger);
-  expect(calls).toContainEqual({ cmd: "bar_panel_open", payload: { id: "device" } });
-  await act(() => emit(BAR_STATE_EVENT, { ...initial, revision: 2, panel }));
-  const dialog = screen.getByRole("dialog", { name: "Device" });
-  const week = within(dialog).getByRole("group", { name: "This week" });
-  expect(week.children).toHaveLength(7);
-  expect(week.children[3]).toHaveAttribute("aria-current", "date");
-  expect(dialog).toHaveTextContent("about 6 h 10 min left");
-  expect(dialog).toHaveTextContent("Output · MacBook Pro Speakers");
+  expect(calls).toContainEqual({ cmd: "bar_panel_open", payload: { id } });
+  await act(() => emit(BAR_STATE_EVENT, { ...initial, revision: 2, panel: panelFor(id) }));
+  const dialog = screen.getByRole("dialog", { name: title });
+  expect(within(dialog).getByRole("heading", { name: title })).toBeVisible();
+  if (id === "clock") {
+    const calendar = within(dialog).getByRole("region", { name: "Calendar" });
+    expect(within(calendar).getByRole("heading")).toHaveTextContent(monthCalendar(reading.clock).title);
+    expect(within(calendar).getAllByRole("rowheader").map((week) => week.textContent)).toEqual(["49", "50", "51", "52", "53"]);
+    expect(within(calendar).getByRole("cell", { current: "date" })).toHaveTextContent("3");
+    expect(dialog).not.toHaveTextContent("Output");
+  } else if (id === "volume") {
+    expect(dialog).toHaveTextContent("Output · MacBook Pro Speakers");
+    expect(within(dialog).getByRole("slider", { name: "Volume" })).toHaveFocus();
+    expect(within(dialog).queryByRole("region", { name: "Battery" })).not.toBeInTheDocument();
+  } else {
+    expect(dialog).toHaveTextContent("about 6 h 10 min left");
+    expect(within(dialog).queryByRole("slider")).not.toBeInTheDocument();
+  }
   expect(trigger).toHaveAttribute("aria-expanded", "true");
+  for (const other of [/^Battery:/, /^Volume:/, /^Clock:/].filter((other) => !other.test(trigger.getAttribute("aria-label") ?? ""))) {
+    expect(screen.getByRole("button", { name: other })).toHaveAttribute("aria-expanded", "false");
+  }
   fireEvent.keyDown(dialog, { key: "Escape" });
   expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_panel_close" }));
 });
@@ -148,13 +162,13 @@ it("shows elapsed time and the current stop key only while the display is kept a
   // global-hotkey writes shift first; the panel shows Nimble's order.
   const displayAwake = { sinceMs: minuteMs - 500, stopChord: "shift+alt+KeyC" };
   const calls = mockCommands({
-    bar_state: () => ({ ...state("full"), panel }),
+    bar_state: () => ({ ...state("full"), panel: panelFor("battery") }),
     bar_panel_close: () => null,
     device_reading: () => ({ ...reading, displayAwake }),
     set_display_awake: () => null,
   });
   render(<BarWindow />);
-  const dialog = await screen.findByRole("dialog", { name: "Device" });
+  const dialog = await screen.findByRole("dialog", { name: "Battery" });
   const awake = (await within(dialog).findByText(/^Keeping the display awake/)).parentElement as HTMLElement;
   expect(awake).toHaveTextContent(/^Keeping the display awake for less than 1 min⌥⇧C stops$/);
   expect(within(awake).getByText("⌥⇧C")).toHaveClass("kc");
@@ -183,7 +197,7 @@ it("moves the date to the panel on a narrow display and omits a missing battery"
   expect(screen.queryByText(clockDate(reading.clock))).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /^Battery:/ })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Volume unavailable" })).toBeInTheDocument();
-  const dialog = screen.getByRole("dialog", { name: "Device" });
+  const dialog = screen.getByRole("dialog", { name: "Volume" });
   expect(within(dialog).queryByRole("region", { name: "Battery" })).not.toBeInTheDocument();
   expect(within(dialog).getByRole("slider", { name: "Volume" })).toBeDisabled();
   expect(within(dialog).getByRole("button", { name: "Mute" })).toBeDisabled();
@@ -223,7 +237,6 @@ it("shows the same pushed readings in the bar and panel even if an older reply a
   expect(slider).toHaveValue("61");
   expect(mute).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("button", { name: /Battery: 83%.*until full/ })).toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "Battery" })).toHaveTextContent("about 25 min until full");
   expect(calls.filter(({ cmd }) => cmd === "device_reading")).toHaveLength(1);
   expect(workspace).not.toHaveBeenCalled();
   workspace.mockRestore();
@@ -443,7 +456,7 @@ it("starts the week on the system's first day and describes unavailable estimate
 });
 
 it("keeps the bar and panel battery summaries together across power sources", async () => {
-  mockCommands({ bar_state: () => ({ ...state("rail-left"), panel }), device_reading: () => reading });
+  mockCommands({ bar_state: () => ({ ...state("rail-left"), panel: panelFor("battery") }), device_reading: () => reading });
   render(<BarWindow />);
   const card = await screen.findByRole("region", { name: "Battery" });
   const states = [
@@ -482,7 +495,7 @@ it("drops a hover the pointer left without a leave event once the panel closes",
 });
 
 it("keeps the panel's battery card class off the bar's battery widget", async () => {
-  mockCommands({ bar_state: () => ({ ...state("wings"), panel }), device_reading: () => reading });
+  mockCommands({ bar_state: () => ({ ...state("wings"), panel: panelFor("battery") }), device_reading: () => reading });
   render(<BarWindow />);
   const widget = await screen.findByRole("button", { name: /^Battery:/ });
   const card = screen.getByRole("region", { name: "Battery" });
@@ -491,4 +504,37 @@ it("keeps the panel's battery card class off the bar's battery widget", async ()
   expect(card).toHaveClass("bar-device-battery-card");
   expect(widget).not.toHaveClass("bar-device-battery-card");
   expect(card.querySelector(".bar-device-icon")).not.toBeNull();
+});
+
+it("shows unavailable readings in the Battery and Clock panels", async () => {
+  const initial = state("full");
+  mockCommands({ bar_state: () => ({ ...initial, panel: panelFor("battery") }), device_reading: () => ({ ...reading, battery: null, clock: null }) });
+  render(<BarWindow />);
+  expect(await within(await screen.findByRole("dialog", { name: "Battery" })).findByText("No battery")).toBeInTheDocument();
+  await act(() => emit(BAR_STATE_EVENT, { ...initial, revision: 2, panel: panelFor("clock") }));
+  expect(within(screen.getByRole("dialog", { name: "Clock" })).getByText("Clock unavailable")).toBeInTheDocument();
+});
+
+it("pages the Clock panel between months with ISO week numbers across the year", async () => {
+  mockCommands({ bar_state: () => ({ ...state("full"), panel: panelFor("clock") }), device_reading: () => reading });
+  render(<BarWindow />);
+  const calendar = within(await screen.findByRole("dialog", { name: "Clock" })).getByRole("region", { name: "Calendar" });
+  fireEvent.click(within(calendar).getByRole("button", { name: "Next month" }));
+  expect(within(calendar).getByRole("heading")).toHaveTextContent(monthCalendar(reading.clock, 1).title);
+  expect(within(calendar).getAllByRole("rowheader")[0]).toHaveTextContent("53");
+  expect(within(calendar).queryByRole("cell", { current: "date" })).not.toBeInTheDocument();
+  fireEvent.click(within(calendar).getByRole("button", { name: "Previous month" }));
+  fireEvent.click(within(calendar).getByRole("button", { name: "Previous month" }));
+  expect(within(calendar).getByRole("heading")).toHaveTextContent(monthCalendar(reading.clock, -1).title);
+  expect(within(calendar).getAllByRole("rowheader")[0]).toHaveTextContent("44");
+});
+
+it("numbers ISO weeks and starts the month grid on the system's first weekday", () => {
+  expect(isoWeek(new Date(Date.UTC(2021, 0, 3)))).toBe(53);
+  expect(isoWeek(new Date(Date.UTC(2021, 0, 4)))).toBe(1);
+  expect(isoWeek(new Date(Date.UTC(2024, 11, 30)))).toBe(1);
+  const sunday = monthCalendar({ ...reading.clock, firstWeekday: 0 });
+  expect(sunday.weeks[0].days[0].day).toBe("29");
+  expect(sunday.weeks[0].days[0].inMonth).toBe(false);
+  expect(sunday.weeks.at(-1)?.days.at(-1)?.day).toBe("2");
 });

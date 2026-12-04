@@ -1,9 +1,12 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createContext, useEffect, useState } from "react";
-import { aiUsage, aiUsageEvent, type AiSummary, type AiUsage } from "./api";
+import { aiUsage, aiUsageEvent, type AiDisplay, type AiSummary, type AiUsage } from "./api";
 
 /** The ring's summary, so the widget re-renders only when it changes. */
 export const AiSummaryContext = createContext<AiSummary | null>(null);
+
+/** What the widget shows: the lowest balance or each provider's. */
+export const AiDisplayContext = createContext<AiDisplay>("lowest");
 
 /** The whole state, consumed only by an open AI usage panel. */
 export const AiUsagePanelContext = createContext<AiUsage | null>(null);

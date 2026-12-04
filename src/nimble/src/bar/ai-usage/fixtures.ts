@@ -1,6 +1,6 @@
 import type { AiLimit, AiProvider, AiSummary, AiUsage } from "./api";
 
-export const noSummary: AiSummary = { percent: null, tone: "ok", stale: false, ageMinutes: null, provider: null, limit: null };
+export const noSummary: AiSummary = { percent: null, tone: "ok", stale: false, ageMinutes: null, provider: null, limit: null, balances: [] };
 
 export function limit(overrides: Partial<AiLimit> = {}): AiLimit {
   return {
@@ -37,6 +37,7 @@ export function usage(overrides: Partial<AiUsage> = {}): AiUsage {
     providers: null,
     path: "/Users/me/.config/nimble/widgets/ai-usage.json",
     refresh: { configured: true, running: false, error: null },
+    display: "lowest",
     ...overrides,
   };
 }

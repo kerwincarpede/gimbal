@@ -1,4 +1,5 @@
 import { useContext, useState } from "react";
+import { barOpenPage } from "../api";
 import { aiUsageRefresh, type AiLimit, type AiProvider, type AiSummary } from "./api";
 import { ageText, checkedText, resetsText, warningText } from "./format";
 import { AiUsagePanelContext } from "./useAiUsage";
@@ -76,6 +77,10 @@ function Footer() {
     setFailure(null);
     void aiUsageRefresh().catch((error: unknown) => setFailure(String(error)));
   };
+  const openPage = () => {
+    setFailure(null);
+    void barOpenPage().catch((error: unknown) => setFailure(String(error)));
+  };
   const configured = refresh?.configured ?? false;
   const problem = failure ?? refresh?.error ?? null;
   return (
@@ -85,7 +90,8 @@ function Footer() {
         <button type="button" className="bar-ai-refresh" disabled={!configured || refresh?.running}
           onClick={run}>{refresh?.running ? "Refreshing…" : "Refresh"}</button>
       </div>
-      {!configured && <p className="bar-ai-note">Set a refresh command in Settings.</p>}
+      {!configured && <p className="bar-ai-note">Set a refresh command on the{" "}
+        <button type="button" className="bar-ai-link" onClick={openPage}>Bar page</button>.</p>}
       {problem && <p className="bar-ai-error" role="alert">{problem}</p>}
     </footer>
   );

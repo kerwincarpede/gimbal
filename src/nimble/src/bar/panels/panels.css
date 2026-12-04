@@ -1,39 +1,45 @@
 .bar-panel {
+  /* Matches PANEL_GAP in src-tauri/src/bar/macos.rs. */
+  --panel-gap: 6px;
   --panel-duration: 260ms;
   --panel-ease: var(--ease);
   position: absolute;
   z-index: 2;
-  inset-block-start: 100%;
+  inset-block-start: calc(100% + var(--panel-gap));
   inset-inline-start: var(--panel-start, 0px);
   transform-origin: var(--panel-pivot, 50%) top;
   box-sizing: border-box;
   overflow: auto;
   padding: 14px;
-  border-radius: 0 0 var(--bar-radius) var(--bar-radius);
+  border-radius: var(--bar-radius);
   background: var(--bar-bg);
+  box-shadow: var(--lift);
   animation: bar-panel-grow var(--panel-duration) var(--panel-ease) both;
 }
 
 @keyframes bar-panel-grow {
-  from { transform: scale(0.75, 0.12); opacity: 0; }
+  from { transform: translateY(-4px); opacity: 0; }
 }
 
 .bar-rail .bar-panel {
   inset-block-start: var(--panel-start, 0px);
-  inset-inline-start: 100%;
-  border-radius: 0 var(--bar-radius) var(--bar-radius) 0;
+  inset-inline-start: calc(100% + var(--panel-gap));
   transform-origin: left var(--panel-pivot, 0px);
   animation-name: bar-rail-panel-grow;
 }
 
 .bar-rail-right .bar-panel {
-  inset-inline: auto 100%;
-  border-radius: var(--bar-radius) 0 0 var(--bar-radius);
+  inset-inline: auto calc(100% + var(--panel-gap));
   transform-origin: right var(--panel-pivot, 0px);
+  animation-name: bar-rail-right-panel-grow;
 }
 
 @keyframes bar-rail-panel-grow {
-  from { transform: scale(0.12, 0.75); opacity: 0; }
+  from { transform: translateX(-4px); opacity: 0; }
+}
+
+@keyframes bar-rail-right-panel-grow {
+  from { transform: translateX(4px); opacity: 0; }
 }
 
 .bar-panel-header {

@@ -17,4 +17,8 @@ describe("last-minute CPU history", () => {
     expect(plot?.stroke).toMatch(/^2,98 .* 118,/);
     expect(plot?.fill).toMatch(/^2,100 .* 118,100$/);
   });
+
+  it("keeps a fixed scale when given one", () => {
+    expect(cpuHistoryPlot([0, 50], 100)?.stroke).toBe("114,98 118,50");
+  });
 });

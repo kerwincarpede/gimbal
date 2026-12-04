@@ -100,6 +100,7 @@ pub fn run() {
             bar::bar_close,
             bar::bar_release,
             bar::bar_open_workspaces,
+            bar::bar_open_page,
             appearance::text_scale,
             appearance::set_text_scale,
             appearance::step_text_scale,

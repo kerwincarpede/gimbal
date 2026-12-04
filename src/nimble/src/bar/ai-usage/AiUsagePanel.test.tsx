@@ -87,13 +87,21 @@ it("runs Refresh only when asked, and shows why it could not start", async () =>
   expect(calls.filter(({ cmd }) => cmd === "ai_usage_refresh")).toHaveLength(1);
 });
 
-it("disables Refresh with a hint when no command is set", async () => {
-  mockCommands({
+it("disables Refresh with a hint that opens the Bar page when no command is set", async () => {
+  let fail = false;
+  const calls = mockCommands({
     ai_usage: () => usage({ providers: [provider()], refresh: { configured: false, running: false, error: null } }),
+    bar_open_page: () => { if (fail) throw "This window has no Workspace bar."; return null; },
   });
   panel();
   expect(await screen.findByRole("button", { name: "Refresh" })).toBeDisabled();
-  expect(screen.getByText("Set a refresh command in Settings.")).toBeInTheDocument();
+  const note = screen.getByText(/Set a refresh command on the/);
+  expect(note).toHaveTextContent("Set a refresh command on the Bar page.");
+  fireEvent.click(screen.getByRole("button", { name: "Bar page" }));
+  await waitFor(() => expect(calls.map(({ cmd }) => cmd)).toContain("bar_open_page"));
+  fail = true;
+  fireEvent.click(screen.getByRole("button", { name: "Bar page" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("This window has no Workspace bar.");
   expect(screen.getByText("/Users/me/.config/nimble/widgets/ai-usage.json")).toBeInTheDocument();
 });
 

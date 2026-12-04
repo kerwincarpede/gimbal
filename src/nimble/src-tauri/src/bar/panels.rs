@@ -26,9 +26,26 @@ pub(crate) fn is_open(app: &tauri::AppHandle, id: PanelId) -> bool {
 #[serde(rename_all = "camelCase")]
 pub(crate) enum PanelId {
     Overview,
-    System,
+    Cpu,
+    Memory,
     AiUsage,
-    Device,
+    Battery,
+    Volume,
+    Clock,
+}
+
+impl PanelId {
+    /// The CPU and Memory panels share the System sampler's detail.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn is_system(self) -> bool {
+        matches!(self, Self::Cpu | Self::Memory)
+    }
+
+    /// The Battery, Volume and Clock panels share the device reading.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn is_device(self) -> bool {
+        matches!(self, Self::Battery | Self::Volume | Self::Clock)
+    }
 }
 
 /// Mirrors `BarPanel` in `src/bar/api.ts`. The detail lives only as long as the panel.
@@ -65,6 +82,11 @@ impl Panels {
 
     pub fn is_open(&self, id: PanelId) -> bool {
         self.0.values().any(|panel| panel.id == id)
+    }
+
+    /// Whether any bar shows a panel that needs the System sampler's detail.
+    pub fn any_system(&self) -> bool {
+        self.0.values().any(|panel| panel.id.is_system())
     }
 
     pub fn sessions(&self, id: PanelId) -> Vec<(String, u64)> {
@@ -162,5 +184,39 @@ mod tests {
         panels.open("local", panel(3));
         assert!(!panels.update("local", 1, &overview));
         assert!(panels.update("local", 3, &overview));
+    }
+
+    #[test]
+    fn readings_each_have_a_panel_and_share_their_samplers() {
+        let ids: Vec<PanelId> = ["cpu", "memory", "battery", "volume", "clock"]
+            .iter()
+            .map(|id| serde_json::from_str(&format!("\"{id}\"")).unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                PanelId::Cpu,
+                PanelId::Memory,
+                PanelId::Battery,
+                PanelId::Volume,
+                PanelId::Clock
+            ]
+        );
+        assert!(ids[..2].iter().all(|id| id.is_system() && !id.is_device()));
+        assert!(ids[2..].iter().all(|id| id.is_device() && !id.is_system()));
+        assert!(!PanelId::Overview.is_system() && !PanelId::AiUsage.is_device());
+        assert!(serde_json::from_str::<PanelId>("\"system\"").is_err());
+
+        let mut panels = Panels::default();
+        assert!(!panels.any_system());
+        panels.open(
+            "local",
+            OpenPanel {
+                id: PanelId::Memory,
+                ..panel(1)
+            },
+        );
+        assert!(panels.any_system());
+        assert!(!panels.is_open(PanelId::Cpu));
     }
 }

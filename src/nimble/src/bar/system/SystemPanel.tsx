@@ -1,6 +1,6 @@
 import { useContext, useState } from "react";
 import { initials, tileTone } from "../../workspace/apps";
-import { openActivityMonitor, type SystemBusyApp, type SystemPressure, type SystemReading } from "./api";
+import { openActivityMonitor, type SystemBusyApp, type SystemMemoryApp, type SystemPressure, type SystemReading } from "./api";
 import { cpuHistoryPlot } from "./history";
 import { SystemPanelReading } from "./useSystemReading";
 import "./system-panel.css";
@@ -64,6 +64,9 @@ function MemoryCard({ reading }: { reading: SystemReading | null }) {
   const memory = reading?.memory;
   const breakdown = reading?.detail?.memory;
   const pressure = reading?.detail?.pressure;
+  const swap = reading?.detail?.swap;
+  // A fixed scale from nothing to all installed memory.
+  const plot = cpuHistoryPlot(reading?.memoryHistory ?? [], 100);
   return (
     <section className="bar-system-card" aria-label="Memory">
       <div className="bar-system-headline">
@@ -74,6 +77,13 @@ function MemoryCard({ reading }: { reading: SystemReading | null }) {
           {pressure ? pressureLabel[pressure] : "Pressure unavailable"}
         </span>
       </div>
+      <svg className="bar-system-chart" role="img" aria-label="Memory use over the last minute"
+        viewBox="0 0 120 100" preserveAspectRatio="none">
+        {plot && <>
+          <polygon points={plot.fill} />
+          <polyline points={plot.stroke} vectorEffect="non-scaling-stroke" />
+        </>}
+      </svg>
       <div className="bar-system-memory-track" aria-hidden="true">
         {memory && breakdown && memoryParts.map(({ key, tone }) => (
           <span key={key} data-part={tone} style={{ width: `${100 * breakdown[key] / memory.totalBytes}%` }} />
@@ -86,6 +96,10 @@ function MemoryCard({ reading }: { reading: SystemReading | null }) {
             <dd>{breakdown ? `${decimal.format(breakdown[key] / BYTES_PER_GB)} GB` : "—"}</dd>
           </div>
         ))}
+        <div>
+          <dt>Swap</dt>
+          <dd>{swap ? `${decimal.format(swap.usedBytes / BYTES_PER_GB)} of ${gb.format(swap.totalBytes / BYTES_PER_GB)} GB` : "—"}</dd>
+        </div>
       </dl>
     </section>
   );
@@ -93,8 +107,8 @@ function MemoryCard({ reading }: { reading: SystemReading | null }) {
 
 function BusiestApps({ apps }: { apps: SystemBusyApp[] | null }) {
   return (
-    <section className="bar-system-busiest" aria-label="Busiest apps">
-      <h3>Busiest apps</h3>
+    <section className="bar-system-busiest" aria-label="Top apps by CPU">
+      <h3>Top apps</h3>
       {apps?.length ? (
         <ol role="list">
           {apps.map(({ pid, name, cpuTenths }) => (
@@ -113,23 +127,62 @@ function BusiestApps({ apps }: { apps: SystemBusyApp[] | null }) {
   );
 }
 
-/** Shows the details carried alongside the bar's CPU and memory readings. */
-export function SystemPanel() {
-  const reading = useContext(SystemPanelReading);
+function ActivityMonitorFooter() {
   const [launchFailed, setLaunchFailed] = useState(false);
   const launch = () => {
     setLaunchFailed(false);
     void openActivityMonitor().catch(() => setLaunchFailed(true));
   };
   return (
+    <footer className="bar-system-footer">
+      {launchFailed && <span role="alert">Could not open Activity Monitor.</span>}
+      <button type="button" onClick={launch}>Open Activity Monitor <span aria-hidden="true">↗</span></button>
+    </footer>
+  );
+}
+
+/** The CPU chart, cores and the apps using the most CPU. */
+export function CpuPanel() {
+  const reading = useContext(SystemPanelReading);
+  return (
     <div className="bar-system-panel">
       <CpuCard reading={reading} />
-      <MemoryCard reading={reading} />
       <BusiestApps apps={reading?.detail?.busiestApps ?? null} />
-      <footer className="bar-system-footer">
-        {launchFailed && <span role="alert">Could not open Activity Monitor.</span>}
-        <button type="button" onClick={launch}>Open Activity Monitor <span aria-hidden="true">↗</span></button>
-      </footer>
+      <ActivityMonitorFooter />
+    </div>
+  );
+}
+
+function LargestApps({ apps, totalBytes }: { apps: SystemMemoryApp[] | null; totalBytes: number | null }) {
+  return (
+    <section className="bar-system-busiest" aria-label="Top apps by memory">
+      <h3>Top apps</h3>
+      {apps?.length ? (
+        <ol role="list">
+          {apps.map(({ pid, name, bytes }) => (
+            <li key={pid}>
+              <span className={`bar-system-app-tile t${tileTone(name)}`} aria-hidden="true">{initials(name)}</span>
+              <span className="bar-system-app-name" title={name}>{name}</span>
+              <span className="bar-system-app-track" aria-hidden="true">
+                <span style={{ width: totalBytes ? `${Math.min(100, 100 * bytes / totalBytes)}%` : "0%" }} />
+              </span>
+              <span className="bar-system-app-load">{decimal.format(bytes / BYTES_PER_GB)} GB</span>
+            </li>
+          ))}
+        </ol>
+      ) : <p>{apps === null ? "Measuring app memory…" : "No apps using memory"}</p>}
+    </section>
+  );
+}
+
+/** Used of total, pressure, history, the breakdown, swap and the apps using the most memory. */
+export function MemoryPanel() {
+  const reading = useContext(SystemPanelReading);
+  return (
+    <div className="bar-system-panel">
+      <MemoryCard reading={reading} />
+      <LargestApps apps={reading?.detail?.largestApps ?? null} totalBytes={reading?.memory?.totalBytes ?? null} />
+      <ActivityMonitorFooter />
     </div>
   );
 }

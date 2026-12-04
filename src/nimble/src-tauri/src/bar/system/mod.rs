@@ -25,6 +25,8 @@ pub(crate) struct Reading {
     cpu_percent: Option<u8>,
     cpu_history: VecDeque<u8>,
     memory: Option<MemoryReading>,
+    /// Memory in use as a percentage of installed memory, oldest first.
+    memory_history: VecDeque<u8>,
     detail: Option<Detail>,
 }
 
@@ -48,6 +50,27 @@ struct Detail {
     memory: Option<MemoryBreakdown>,
     pressure: Option<Pressure>,
     busiest_apps: Option<Vec<BusyApp>>,
+    largest_apps: Option<Vec<MemoryApp>>,
+    swap: Option<Swap>,
+}
+
+/// An app and the resident memory of it and its helpers. Mirrors
+/// `SystemMemoryApp` in `src/bar/system/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MemoryApp {
+    pid: i32,
+    name: String,
+    bytes: u64,
+}
+
+/// Swap in use. Mirrors `SystemSwap` in `src/bar/system/api.ts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+#[serde(rename_all = "camelCase")]
+struct Swap {
+    used_bytes: u64,
+    total_bytes: u64,
 }
 
 /// An app and its share of total Mac CPU capacity, in tenths of a percent.
@@ -233,7 +256,7 @@ pub(crate) async fn open_activity_monitor(window: tauri::WebviewWindow) -> Resul
         };
 
         if !super::macos::has_system_detail(window.app_handle(), window.label()) {
-            return Err("Open the System panel to launch Activity Monitor.".into());
+            return Err("Open the CPU or Memory panel to launch Activity Monitor.".into());
         }
         tauri::async_runtime::spawn_blocking(|| {
             let target = Target::App {

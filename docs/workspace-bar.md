@@ -1,16 +1,16 @@
 # Workspace bar
 
-On macOS, open **Nimble Settings → Workspace bar** and turn on **Show Workspace bar**. In System Settings, set **Automatically hide and show the menu bar** to **Always**. Nimble can open that setting for you. Move the pointer to the top edge to reveal the macOS menu bar: the bar on that display steps under it until you move the pointer back down. If the menu bar stays visible, the bar sits under it.
+On macOS, open the **Bar** page, after **Focus** in Nimble's toolbar, and turn on **Show Workspace bar**. In System Settings, set **Automatically hide and show the menu bar** to **Always**. Nimble can open that setting for you. Move the pointer to the top edge to reveal the macOS menu bar: the bar on that display steps under it until you move the pointer back down. If the menu bar stays visible, the bar sits under it.
 
 Each display has its own bar. The default is three wings on a display with a camera notch and a full-width bar elsewhere. Turn on window management from **Workspaces** to see your Workspaces in their configured order.
 
-Select a different Workspace in the bar to switch to it. The Workspace showing on this display has a filled button and shows its name. A ring marks a Workspace showing on another display. A dot marks a Workspace with windows, while empty Workspaces are dimmer. Select the current Workspace or **+N** to open the **Workspaces overview**.
+Select a different Workspace in the bar to switch to it. The Workspace showing on this display is a white pill with its number in bold black; its name is in the tooltip and read by screen readers. A ring marks a Workspace showing on another display. Workspaces with windows are bright, while empty Workspaces are dimmer. Select the current Workspace or **+N** to open the **Workspaces overview**.
 
 Nimble keeps tiled windows below the bar. The bar hides in a native full-screen Space and while the displays sleep. Use **Close Workspace bar** to give the space back on one display. Turn **Show Workspace bar** off and on to reopen it, or turn it off to close it on every display. To recover parked windows, choose **Bring all windows back** on the **Workspaces** page.
 
 ## Layouts and widgets
 
-In **Workspace bar** settings, each connected display lists its own choices. They are saved by the display's macOS UUID under `bar` in `settings.toml`, so they come back when you reconnect the display.
+On the **Bar** page, each connected display lists its own choices. They are saved by the display's macOS UUID under `bar` in `settings.toml`, so they come back when you reconnect the display.
 
 - **Three wings**: black wings hang from the top edge. The Workspaces split around the camera, with the extra one on the left.
 - **Centre wing**: one black wing holds the whole bar. It grows out from the camera notch, or from the middle of a display without a notch, and folds back when the bar hides. With **Reduce motion** on, it appears and hides at once. Panels open under the control without shifting the wing.
@@ -24,6 +24,16 @@ The **AI usage** widget sits in the left group and is off until you turn it on i
 
 A display narrower than about 1,500 points is flagged narrow, and the Front app widget shows only the app's icon there, as it does on a rail. Every Workspace stays reachable by keyboard. If a Centre wing runs out of room, scroll sideways within either half to reach its controls. When you have more than ten Workspaces, **+N** opens the full list.
 
+## Panels
+
+Select a reading on the right to open its panel. Each panel floats 6 points clear of its wing, bar or rail, with rounded corners. Press Escape or select the reading again to close it; focus goes back to the reading. Nimble reads a panel's details only while it is open.
+
+- **CPU**: a chip icon and the percentage. The panel shows the last minute of CPU use with its average and peak, the load on each core, the apps using the most CPU, and **Open Activity Monitor**.
+- **Memory**: the percentage in use. The panel shows used of total memory, memory pressure, the last minute of memory use on a scale up to all installed memory, how much goes to apps, wired memory, compressed memory and cached files, swap in use, the apps using the most memory, and **Open Activity Monitor**. On a narrow display Memory shows just its icon beside CPU.
+- **Battery**: the charge. The panel shows the charge, whether it is charging, the time left and, while the display is kept awake, for how long.
+- **Volume**: the output's volume. The panel shows the output's name, a volume slider, which has focus when the panel opens, and **Mute**.
+- **Clock**: the time, and the date on wider displays. The panel shows the time, the full date and a month calendar with ISO week numbers. Use the arrows to page between months.
+
 ## Front app
 
 The **Front app** widget, at the left end, shows the icon and name of the app in front. It follows the app as you switch, and macOS tells Nimble only when the app changes. Nimble itself never takes its place, so clicking the bar keeps showing the app you were using. If that app quits, the widget goes away until another app comes forward. An app with no icon gets a plain one.
@@ -34,7 +44,7 @@ The widget only shows the app. It opens no panel and does nothing when you click
 
 In **Workspaces → Setup → Keys**, bind **Keep the display awake**. **Use the suggested keys…** adds `⌥ C` if it is free. While Nimble manages windows, press the key to stop the display sleeping when idle, and press it again to let the display sleep. You can also run `nimble toggle-display-awake` with or without window management. Neither needs the bar to be showing.
 
-An amber cup appears just before the battery while the display is kept awake. Select the cup to let the display sleep again. Open **Device** from the clock, battery or volume to see how long the display has been kept awake and which key stops it, if one is available.
+An amber cup appears just before the battery while the display is kept awake. Select the cup to let the display sleep again. Open **Battery** to see how long the display has been kept awake and which key stops it, if one is available.
 
 This works like `caffeinate -d`. It does not override closing the lid or choosing **Sleep**. Quitting Nimble lets the display sleep again.
 

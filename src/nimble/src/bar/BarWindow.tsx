@@ -217,14 +217,13 @@ function Bar() {
     "--bar-camera-offset": `${display.notchOffset}px`,
   } as CSSProperties;
   const groups = widgetGroups(display.widgets);
-  // Keep a System entry point on narrow displays when only Memory is enabled.
-  const memoryIconOnly = display.narrow && !groups.right.includes("cpu");
   const widget = (id: string) => {
-    if (id === "cpu" || (id === "memory" && (!display.narrow || memoryIconOnly))) {
+    if (id === "cpu" || id === "memory") {
+      // On narrow displays Memory sits icon-only beside CPU.
       return (
         <SystemWidget key={id} kind={id}
-          iconOnly={id === "memory" && memoryIconOnly} expanded={panel?.id === "system"}
-          onClick={(event) => togglePanel("system", event.currentTarget)} />
+          iconOnly={id === "memory" && display.narrow} expanded={panel?.id === id}
+          onClick={(event) => togglePanel(id, event.currentTarget)} />
       );
     }
     if (id === "ai") {
@@ -235,7 +234,7 @@ function Bar() {
     }
     if (id === "battery" || id === "volume" || id === "clock") {
       return <DeviceWidget key={id} kind={id} showDate={!display.narrow && !rail}
-        expanded={panel?.id === "device"} onOpen={(trigger) => togglePanel("device", trigger)} />;
+        expanded={panel?.id === id} onOpen={(trigger) => togglePanel(id, trigger)} />;
     }
     if (id === "frontApp") {
       return state.frontApp && <FrontAppWidget key={id} app={state.frontApp} iconOnly={display.narrow || rail} />;

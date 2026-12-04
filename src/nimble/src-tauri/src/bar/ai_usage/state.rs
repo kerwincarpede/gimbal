@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 
+use super::AiUsageDisplay;
 use super::file::File;
 use super::view::{self, ProviderView, Summary, View};
 
@@ -25,6 +26,7 @@ pub(crate) struct Usage {
     providers: Option<Vec<ProviderView>>,
     path: Option<String>,
     refresh: Refresh,
+    display: AiUsageDisplay,
 }
 
 /// Which parts changed since the last time they were announced.
@@ -47,6 +49,7 @@ pub(super) struct State {
     file: Option<File>,
     path: Option<String>,
     refresh: Refresh,
+    display: AiUsageDisplay,
     view: View,
     revision: u64,
 }
@@ -86,6 +89,16 @@ impl State {
         })
     }
 
+    /// Changes what the bar's widget shows, which is part of the summary.
+    pub(super) fn set_display(&mut self, display: AiUsageDisplay) -> Changes {
+        let changed = self.display != display;
+        self.display = display;
+        self.bump(Changes {
+            summary: changed,
+            detail: false,
+        })
+    }
+
     pub(super) fn refresh(&self) -> &Refresh {
         &self.refresh
     }
@@ -105,6 +118,7 @@ impl State {
             providers: detail.then(|| self.view.providers.clone()),
             path: self.path.clone(),
             refresh: self.refresh.clone(),
+            display: self.display,
         }
     }
 }
@@ -201,5 +215,22 @@ mod tests {
         assert!(state.refresh().running);
         let same = state.set_refresh(state.refresh().clone());
         assert!(!same.any());
+    }
+
+    #[test]
+    fn a_display_change_reaches_every_ring() {
+        let mut state = State::new(None);
+        assert_eq!(state.usage(false).display, AiUsageDisplay::Lowest);
+        let revision = state.usage(false).revision;
+        assert_eq!(
+            state.set_display(AiUsageDisplay::ByProvider),
+            Changes {
+                summary: true,
+                detail: false
+            }
+        );
+        assert_eq!(state.usage(false).display, AiUsageDisplay::ByProvider);
+        assert!(state.usage(false).revision > revision);
+        assert!(!state.set_display(AiUsageDisplay::ByProvider).any());
     }
 }

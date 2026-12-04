@@ -97,3 +97,28 @@ it("saves the AI usage refresh command and keeps its other settings", async () =
     payload: { request: { kind: "setSetting", key: "aiUsage", value: {} } },
   }));
 });
+
+it("offers Lowest balance by default and saves By provider with the refresh command", async () => {
+  resetSettings({ aiUsage: { refreshCommand: "my --write" } });
+  const calls = mockCommands({
+    bar_settings: () => ({ enabled: true, menuBarAutoHide: true, displays: [] }),
+    runtime_request: () => ({ revision: "r1" }),
+  });
+  render(<BarSettingsSection />);
+  const group = await screen.findByRole("radiogroup", { name: "AI usage display" });
+  expect(within(group).getByRole("radio", { name: "Lowest balance" })).toHaveAttribute("aria-checked", "true");
+
+  fireEvent.click(within(group).getByRole("radio", { name: "By provider" }));
+  await waitFor(() => expect(calls).toContainEqual({
+    cmd: "runtime_request",
+    payload: { request: { kind: "setSetting", key: "aiUsage", value: { refreshCommand: "my --write", display: "byProvider" } } },
+  }));
+  expect(within(group).getByRole("radio", { name: "By provider" })).toHaveAttribute("aria-checked", "true");
+  expect(screen.getByText("Each provider's mark and its lowest remaining balance.")).toBeInTheDocument();
+
+  fireEvent.click(within(group).getByRole("radio", { name: "Lowest balance" }));
+  await waitFor(() => expect(calls).toContainEqual({
+    cmd: "runtime_request",
+    payload: { request: { kind: "setSetting", key: "aiUsage", value: { refreshCommand: "my --write" } } },
+  }));
+});
