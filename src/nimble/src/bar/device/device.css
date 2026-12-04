@@ -72,3 +72,13 @@
 .bar-device-awake { display: flex; align-items: center; gap: 6px; padding-inline: 4px; }
 .bar-device-awake svg { color: var(--signal); }
 .bar-device-awake-stop { display: flex; align-items: center; gap: 6px; flex: none; margin-inline-start: auto; }
+.bar-device-facts { display: grid; gap: 0; margin: 0; padding: 4px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+.bar-device-facts > div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 12px; }
+.bar-device-facts > div + div { border-top: 1px solid var(--line); }
+.bar-device-facts dt { color: var(--bar-ink-muted); }
+.bar-device-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.bar-device-facts dd[data-condition="serviceRecommended"] { color: var(--warn); }
+.bar-device-outputs ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.bar-device-output { display: flex; width: 100%; justify-content: flex-start; gap: 8px; color: var(--bar-ink); }
+.bar-device-output span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }
+.bar-device-output[aria-pressed="true"] { background: var(--surface-2); }

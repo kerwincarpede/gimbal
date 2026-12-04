@@ -536,5 +536,82 @@ it("numbers ISO weeks and starts the month grid on the system's first weekday", 
   const sunday = monthCalendar({ ...reading.clock, firstWeekday: 0 });
   expect(sunday.weeks[0].days[0].day).toBe("29");
   expect(sunday.weeks[0].days[0].inMonth).toBe(false);
-  expect(sunday.weeks.at(-1)?.days.at(-1)?.day).toBe("2");
+  const last = sunday.weeks[sunday.weeks.length - 1].days;
+  expect(last[last.length - 1].day).toBe("2");
+});
+
+it("reads battery health once when the Battery panel opens and shows the power source", async () => {
+  const charging = { ...reading, battery: { percent: 64, power: { kind: "charging", minutes: 40 } } } satisfies DeviceReading;
+  const calls = mockCommands({
+    bar_state: () => ({ ...state("full"), panel: panelFor("battery") }),
+    device_reading: () => charging,
+    battery_health: () => ({ cycleCount: 1312, maxCapacity: 88, condition: "serviceRecommended" }),
+  });
+  render(<BarWindow />);
+  const dialog = await screen.findByRole("dialog", { name: "Battery" });
+  const fact = (name: string) => within(dialog).getByText(name).nextElementSibling;
+  await waitFor(() => expect(fact("Cycle count")).toHaveTextContent(/^1,?312$/));
+  expect(fact("Power source")).toHaveTextContent("Power adapter");
+  expect(fact("Maximum capacity")).toHaveTextContent("88%");
+  expect(fact("Condition")).toHaveTextContent("Service recommended");
+  expect(fact("Condition")).toHaveAttribute("data-condition", "serviceRecommended");
+  expect(dialog).toHaveTextContent("Charging · about 40 min until full");
+  await act(() => emit(deviceReadingEvent("bar-local"), { ...charging, revision: 2, battery: { percent: 63, power: { kind: "discharging", minutes: 300 } } }));
+  expect(fact("Power source")).toHaveTextContent("Battery");
+  expect(calls.filter(({ cmd }) => cmd === "battery_health")).toHaveLength(1);
+});
+
+it("shows missing battery health as dashes", async () => {
+  mockCommands({
+    bar_state: () => ({ ...state("full"), panel: panelFor("battery") }),
+    device_reading: () => reading,
+    battery_health: () => ({ cycleCount: null, maxCapacity: null, condition: "normal" }),
+  });
+  render(<BarWindow />);
+  const dialog = await screen.findByRole("dialog", { name: "Battery" });
+  const fact = (name: string) => within(dialog).getByText(name).nextElementSibling;
+  await waitFor(() => expect(fact("Condition")).toHaveTextContent("Normal"));
+  expect(fact("Cycle count")).toHaveTextContent("—");
+  expect(fact("Maximum capacity")).toHaveTextContent("—");
+});
+
+it("switches between output devices from the Volume panel and follows the new default", async () => {
+  let fail = false;
+  const calls = mockCommands({
+    bar_state: () => ({ ...state("full"), panel }),
+    device_reading: () => reading,
+    audio_outputs: () => [{ id: 12, name: "MacBook Pro Speakers" }, { id: 25, name: "AirPods Pro" }],
+    set_audio_output: () => { if (fail) throw "There is no default sound output."; return null; },
+  });
+  render(<BarWindow />);
+  const outputs = await screen.findByRole("region", { name: "Output devices" });
+  const speakers = within(outputs).getByRole("button", { name: /MacBook Pro Speakers/ });
+  const airpods = within(outputs).getByRole("button", { name: /AirPods Pro/ });
+  expect(speakers).toHaveAttribute("aria-pressed", "true");
+  expect(airpods).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("slider", { name: "Volume" })).toHaveFocus();
+
+  fireEvent.click(speakers);
+  expect(calls.some(({ cmd }) => cmd === "set_audio_output")).toBe(false);
+  fireEvent.click(airpods);
+  await waitFor(() => expect(calls).toContainEqual({ cmd: "set_audio_output", payload: { outputId: 25 } }));
+  await act(() => emit(deviceReadingEvent("bar-local"), audioSample(2, { outputId: 25, name: "AirPods Pro", volume: 30 })));
+  expect(within(outputs).getByRole("button", { name: /AirPods Pro/ })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("slider", { name: "Volume" })).toHaveValue("30");
+
+  fail = true;
+  fireEvent.click(within(outputs).getByRole("button", { name: /MacBook Pro Speakers/ }));
+  expect(await within(outputs).findByRole("alert")).toHaveTextContent("There is no default sound output.");
+});
+
+it("hides the output picker with a single output", async () => {
+  mockCommands({
+    bar_state: () => ({ ...state("full"), panel }),
+    device_reading: () => reading,
+    audio_outputs: () => [{ id: 12, name: "MacBook Pro Speakers" }],
+  });
+  render(<BarWindow />);
+  await screen.findByRole("slider", { name: "Volume" });
+  await act(async () => {});
+  expect(screen.queryByRole("region", { name: "Output devices" })).not.toBeInTheDocument();
 });

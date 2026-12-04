@@ -18,6 +18,7 @@ const UNSUPPORTED: &str = "Sound controls are only available on macOS.";
 
 mod reading_types;
 pub(super) use reading_types::Snapshot;
+use reading_types::{BatteryHealth, OutputChoice};
 
 #[cfg(all(test, target_os = "macos"))]
 pub(super) use macos::deliver_current;
@@ -121,5 +122,45 @@ pub(crate) async fn set_muted(
     {
         let _ = (window, output_id, muted);
         Err(UNSUPPORTED.into())
+    }
+}
+
+/// Lists the sound outputs for the Volume panel's picker.
+#[tauri::command]
+pub(crate) fn audio_outputs(window: tauri::WebviewWindow) -> Result<Vec<OutputChoice>, String> {
+    #[cfg(target_os = "macos")]
+    return macos::with_bar(&window, |_| Ok(audio::outputs()));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        Err(UNSUPPORTED.into())
+    }
+}
+
+/// Makes another output the default. The new output's reading follows as an event.
+#[tauri::command]
+pub(crate) fn set_audio_output(window: tauri::WebviewWindow, output_id: u32) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return macos::with_bar(&window, |_| {
+        audio::set_default_output(output_id).map_err(|error| error.to_string())
+    });
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, output_id);
+        Err(UNSUPPORTED.into())
+    }
+}
+
+/// Reads the battery's cycle count, capacity and condition for an opening Battery panel.
+#[tauri::command]
+pub(crate) fn battery_health(
+    window: tauri::WebviewWindow,
+) -> Result<Option<BatteryHealth>, String> {
+    #[cfg(target_os = "macos")]
+    return macos::with_bar(&window, |_| Ok(power::battery_health()));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        Ok(None)
     }
 }

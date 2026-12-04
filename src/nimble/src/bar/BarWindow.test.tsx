@@ -45,7 +45,8 @@ describe("Workspace bar", () => {
     const code = screen.getByRole("button", { name: "Workspace Code" });
     expect(code).toHaveAttribute("aria-current", "true");
     // The current Workspace shows only its number; the name stays in the label and tooltip.
-    expect(code).toHaveTextContent(/^1$/);
+    expect(code.querySelector("span:not([hidden])")).toHaveTextContent(/^7$/);
+    expect(code.querySelectorAll("span:not([hidden])")).toHaveLength(1);
     expect(code).toHaveAttribute("title", expect.stringContaining("Workspace Code"));
     expect(code).toHaveAttribute("data-occupied", "true");
     expect(screen.getByRole("button", { name: "Workspace 2" })).toHaveAttribute("data-showing-elsewhere", "true");
@@ -467,7 +468,7 @@ describe("System panel", () => {
     await waitFor(() => expect(cpu).toHaveFocus());
     fireEvent.keyDown(cpu, { key: "Enter" });
     const panel = await screen.findByRole("dialog", { name: "CPU" });
-    expect(within(panel).getByRole("heading", { name: "CPU" })).toHaveFocus();
+    expect(within(panel).getByRole("heading", { name: "CPU", level: 2 })).toHaveFocus();
     expect(within(panel).getByRole("button", { name: "Open Activity Monitor" })).toBeInTheDocument();
     expect(calls.some(({ cmd }) => cmd === "bar_release")).toBe(false);
   });
@@ -671,8 +672,9 @@ describe("Centre wing", () => {
     const right = within(rightHalf as HTMLElement);
     expect(leftHalf).toContainElement(widget);
     expect(left.getByRole("button", { name: /^AI usage/ })).toBeInTheDocument();
-    expect(left.getAllByRole("button", { name: /^Workspace / }).map((slot) => slot.textContent)).toEqual(["1", "2", "3", "4"]);
-    expect(right.getAllByRole("button", { name: /^Workspace / }).map((slot) => slot.textContent)).toEqual(["5", "6", "7"]);
+    const numbers = (slots: HTMLElement[]) => slots.map((slot) => slot.querySelector("span:not([hidden])")?.textContent);
+    expect(numbers(left.getAllByRole("button", { name: /^Workspace / }))).toEqual(["1", "2", "3", "4"]);
+    expect(numbers(right.getAllByRole("button", { name: /^Workspace / }))).toEqual(["5", "6", "7"]);
     expect(right.getByRole("button", { name: "CPU: 18%" })).toBeInTheDocument();
     // The focused app is not a menu and adds no tab stop.
     expect(within(widget).queryByRole("button")).not.toBeInTheDocument();

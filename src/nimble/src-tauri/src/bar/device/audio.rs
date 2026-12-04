@@ -11,10 +11,12 @@ use core_foundation::{
 };
 
 use super::reading::DeviceError;
-use super::reading_types::Audio;
+use super::reading_types::{Audio, OutputChoice};
 
 const SYSTEM_OBJECT: u32 = 1;
 const DEFAULT_OUTPUT: Address = Address::global(*b"dOut");
+const DEVICES: Address = Address::global(*b"dev#");
+const OUTPUT_STREAMS: Address = Address::output(*b"stm#");
 const NAME: Address = Address::global(*b"lnam");
 const VIRTUAL_VOLUME: Address = Address::output(*b"vmvc");
 const MAIN_VOLUME: Address = Address::output(*b"volm");
@@ -60,6 +62,13 @@ unsafe extern "C" {
         object: u32,
         address: *const Address,
         settable: *mut u8,
+    ) -> i32;
+    fn AudioObjectGetPropertyDataSize(
+        object: u32,
+        address: *const Address,
+        qualifier_size: u32,
+        qualifier: *const c_void,
+        size: *mut u32,
     ) -> i32;
     fn AudioObjectGetPropertyData(
         object: u32,
@@ -129,12 +138,7 @@ impl Output {
         let muted = get::<u32>(self.0, &MUTE).map(|value| value != 0);
         Audio {
             output_id: self.0,
-            name: get::<CFStringRef>(self.0, &NAME)
-                .filter(|name| !name.is_null())
-                .map(|name| {
-                    // SAFETY: kAudioObjectPropertyName returns an owned CFString.
-                    unsafe { CFString::wrap_under_create_rule(name) }.to_string()
-                }),
+            name: name(self.0),
             volume,
             volume_settable: volume.is_some()
                 && address.is_some_and(|address| settable(self.0, &address)),
@@ -161,6 +165,70 @@ impl Output {
             .filter_map(|address| Listener::new(self.0, address, callback))
             .collect()
     }
+}
+
+/// Every device that can play sound, for the Volume panel's picker.
+pub(super) fn outputs() -> Vec<OutputChoice> {
+    let mut size = 0;
+    // SAFETY: The address is valid and no qualifier is needed.
+    let status =
+        unsafe { AudioObjectGetPropertyDataSize(SYSTEM_OBJECT, &DEVICES, 0, null(), &mut size) };
+    if status != 0 {
+        return Vec::new();
+    }
+    let mut ids = vec![0_u32; size as usize / size_of::<u32>()];
+    let mut size = (ids.len() * size_of::<u32>()) as u32;
+    // SAFETY: The buffer holds `size` bytes of AudioObjectID storage.
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            SYSTEM_OBJECT,
+            &DEVICES,
+            0,
+            null(),
+            &mut size,
+            ids.as_mut_ptr().cast(),
+        )
+    };
+    if status != 0 {
+        return Vec::new();
+    }
+    // Devices may disappear between the two calls.
+    ids.truncate(size as usize / size_of::<u32>());
+    ids.into_iter()
+        .filter(|&id| has_output_streams(id))
+        .filter_map(|id| {
+            Some(OutputChoice {
+                id,
+                name: name(id)?,
+            })
+        })
+        .collect()
+}
+
+fn has_output_streams(device: u32) -> bool {
+    let mut size = 0;
+    // SAFETY: The address is valid and a vanished device reports an error.
+    let status =
+        unsafe { AudioObjectGetPropertyDataSize(device, &OUTPUT_STREAMS, 0, null(), &mut size) };
+    status == 0 && size > 0
+}
+
+/// Makes `id` the default output. CoreAudio then announces the change,
+/// which publishes the new output's reading to every bar.
+pub(super) fn set_default_output(id: u32) -> Result<(), DeviceError> {
+    if !outputs().iter().any(|output| output.id == id) {
+        return Err(DeviceError::NoOutput);
+    }
+    set(SYSTEM_OBJECT, &DEFAULT_OUTPUT, id, "output")
+}
+
+fn name(object: u32) -> Option<String> {
+    get::<CFStringRef>(object, &NAME)
+        .filter(|name| !name.is_null())
+        .map(|name| {
+            // SAFETY: kAudioObjectPropertyName returns an owned CFString.
+            unsafe { CFString::wrap_under_create_rule(name) }.to_string()
+        })
 }
 
 // The only callers use the CoreAudio-declared scalar or CF pointer type for the address.

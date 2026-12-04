@@ -1,6 +1,6 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { keyLabel } from "../../app/keys";
-import type { DeviceAudio } from "./api";
+import { audioOutputs, batteryHealth, setAudioOutput, type DeviceAudio, type DeviceBattery, type DeviceBatteryHealth, type DeviceOutputChoice } from "./api";
 import { BatteryIcon, SpeakerIcon } from "./DeviceWidget";
 import { CupIcon } from "./DisplayAwake";
 import { awakeDuration, batteryStatus, currentWeek, monthCalendar, orderedChord } from "./format";
@@ -52,7 +52,34 @@ export function ClockPanel() {
   );
 }
 
-/** The charge, its state and whether the display is kept awake. */
+const conditionLabel = { normal: "Normal", serviceRecommended: "Service recommended" } as const;
+
+/** Reads the battery's wear once each time the panel opens. */
+function useBatteryHealth() {
+  const [health, setHealth] = useState<DeviceBatteryHealth | null | undefined>(undefined);
+  useEffect(() => {
+    let current = true;
+    batteryHealth().then((next) => { if (current) setHealth(next); }, () => { if (current) setHealth(null); });
+    return () => { current = false; };
+  }, []);
+  return health;
+}
+
+function BatteryDetails({ battery }: { battery: DeviceBattery }) {
+  const health = useBatteryHealth();
+  const onPower = battery.power.kind !== "discharging";
+  const value = (text: string | null | undefined) => health === undefined ? "…" : text ?? "—";
+  return (
+    <dl className="bar-device-facts">
+      <div><dt>Power source</dt><dd>{onPower ? "Power adapter" : "Battery"}</dd></div>
+      <div><dt>Cycle count</dt><dd>{value(health?.cycleCount?.toLocaleString())}</dd></div>
+      <div><dt>Maximum capacity</dt><dd>{value(health?.maxCapacity == null ? null : `${health.maxCapacity}%`)}</dd></div>
+      <div><dt>Condition</dt><dd data-condition={health?.condition ?? undefined}>{value(health?.condition ? conditionLabel[health.condition] : null)}</dd></div>
+    </dl>
+  );
+}
+
+/** The charge, its state, its health and whether the display is kept awake. */
 export function BatteryPanel() {
   const reading = useDeviceReading();
   if (!reading) return null;
@@ -66,6 +93,7 @@ export function BatteryPanel() {
           <p className="bar-device-card-note">{batteryStatus(battery)}</p>
         </div>
       </section> : <p className="bar-device-card-note">No battery</p>}
+      {battery && <BatteryDetails battery={battery} />}
       {displayAwake && <div className="bar-device-awake">
         <CupIcon />
         <p className="bar-device-card-note">
@@ -79,7 +107,7 @@ export function BatteryPanel() {
   );
 }
 
-/** The current output, its volume and mute. */
+/** The current output, its volume and mute, and the other outputs to switch to. */
 export function VolumePanel() {
   const audio = useDeviceReading()?.audio ?? null;
   const root = useRef<HTMLDivElement>(null);
@@ -89,7 +117,40 @@ export function VolumePanel() {
   return (
     <div ref={root} className="bar-device-detail">
       <VolumeCard key={audio?.outputId ?? "no-output"} audio={audio} />
+      <OutputPicker current={audio?.outputId ?? null} />
     </div>
+  );
+}
+
+function OutputPicker({ current }: { current: number | null }) {
+  const [outputs, setOutputs] = useState<DeviceOutputChoice[] | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    audioOutputs().then((next) => { if (live) setOutputs(next); }, () => { if (live) setOutputs([]); });
+    return () => { live = false; };
+  }, []);
+  if (!outputs || outputs.length < 2) return null;
+  const choose = (id: number) => {
+    if (id === current) return;
+    setFailure(null);
+    setAudioOutput(id).catch((error: unknown) => setFailure(String(error)));
+  };
+  return (
+    <section className="bar-device-card bar-device-outputs" aria-label="Output devices">
+      <ul role="list">
+        {outputs.map(({ id, name }) => (
+          <li key={id}>
+            <button type="button" className="bar-slot bar-device-output" aria-pressed={id === current} onClick={() => choose(id)}>
+              <SpeakerIcon muted={false} />
+              <span>{name}</span>
+              {id === current && <span className="bar-device-output-check" aria-hidden="true">✓</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {failure && <p className="bar-device-error" role="alert">{failure}</p>}
+    </section>
   );
 }
 

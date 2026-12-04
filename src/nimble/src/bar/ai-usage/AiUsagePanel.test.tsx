@@ -59,7 +59,7 @@ it("warns when a limit is behind pace", async () => {
 it("dims a stale provider and shows its age, and says a provider has no reading", async () => {
   mockCommands({
     ai_usage: () => usage({
-      summary: { percent: 35, tone: "ok", stale: true, ageMinutes: 33, provider: "Gemini", limit: "Daily" },
+      summary: { percent: 35, tone: "ok", stale: true, ageMinutes: 33, provider: "Gemini", limit: "Daily", balances: [] },
       providers: [
         provider({ id: "gemini", name: "Gemini", status: "stale", ageMinutes: 33, limits: [limit({ name: "Daily", remaining: 35 })] }),
         provider({ id: "codex", name: "Codex", status: "none", ageMinutes: null, limits: [], message: "Signed out" }),

@@ -69,3 +69,105 @@ pub(super) struct Audio {
     pub muted: Option<bool>,
     pub mute_settable: bool,
 }
+
+/// A sound output the Volume panel can switch to, mirrored by `DeviceOutputChoice`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OutputChoice {
+    pub id: u32,
+    pub name: String,
+}
+
+/// The battery's wear, read only when the Battery panel opens. Mirrored by
+/// `DeviceBatteryHealth`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BatteryHealth {
+    pub cycle_count: Option<u32>,
+    /// Full charge capacity as a percentage of the design capacity.
+    pub max_capacity: Option<u8>,
+    pub condition: Option<Condition>,
+}
+
+/// What macOS says about the battery, mirrored by `DeviceBatteryCondition`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Condition {
+    Normal,
+    ServiceRecommended,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl BatteryHealth {
+    /// Works the panel's figures out from IOKit's raw values. `health` is
+    /// the power source's `BatteryHealth` and `health_condition` its
+    /// `BatteryHealthCondition`, which macOS sets only when service is due.
+    pub(super) fn from_readings(
+        cycle_count: Option<i64>,
+        full_mah: Option<i64>,
+        design_mah: Option<i64>,
+        health: Option<&str>,
+        health_condition: Option<&str>,
+    ) -> Option<Self> {
+        let cycle_count = cycle_count.and_then(|count| u32::try_from(count).ok());
+        let max_capacity = full_mah
+            .zip(design_mah.filter(|&design| design > 0))
+            .filter(|&(full, _)| full >= 0)
+            .map(|(full, design)| (100.0 * full as f64 / design as f64).round().min(100.0) as u8);
+        let condition = if health_condition.is_some_and(|text| !text.trim().is_empty()) {
+            Some(Condition::ServiceRecommended)
+        } else {
+            match health {
+                Some("Good") => Some(Condition::Normal),
+                Some(_) => Some(Condition::ServiceRecommended),
+                None => None,
+            }
+        };
+        (cycle_count.is_some() || max_capacity.is_some() || condition.is_some()).then_some(Self {
+            cycle_count,
+            max_capacity,
+            condition,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn battery_health_reads_cycles_capacity_and_condition() {
+        assert_eq!(
+            BatteryHealth::from_readings(Some(312), Some(4_380), Some(5_000), Some("Good"), None),
+            Some(BatteryHealth {
+                cycle_count: Some(312),
+                max_capacity: Some(88),
+                condition: Some(Condition::Normal),
+            })
+        );
+        let worn = BatteryHealth::from_readings(
+            Some(-1),
+            Some(5_200),
+            Some(5_000),
+            Some("Good"),
+            Some("Check Battery"),
+        )
+        .unwrap();
+        assert_eq!(worn.cycle_count, None);
+        assert_eq!(worn.max_capacity, Some(100));
+        assert_eq!(worn.condition, Some(Condition::ServiceRecommended));
+        assert_eq!(
+            BatteryHealth::from_readings(None, Some(10), Some(0), Some("Fair"), Some(" "))
+                .unwrap()
+                .condition,
+            Some(Condition::ServiceRecommended)
+        );
+        assert_eq!(
+            BatteryHealth::from_readings(None, None, Some(5_000), None, None),
+            None
+        );
+    }
+}

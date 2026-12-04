@@ -54,7 +54,7 @@ struct Detail {
     swap: Option<Swap>,
 }
 
-/// An app and the resident memory of it and its helpers. Mirrors
+/// An app and the memory footprint of it and its helpers. Mirrors
 /// `SystemMemoryApp` in `src/bar/system/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -11,7 +11,7 @@ pub(super) struct Process {
     pub parent: Pid,
     pub started: (u64, u64),
     pub cpu_time: u64,
-    /// Resident memory in bytes.
+    /// The memory footprint in bytes, as Activity Monitor shows it.
     pub memory_bytes: u64,
 }
 
@@ -66,7 +66,10 @@ impl ProcessSample {
                 *total = total.saturating_add(process.memory_bytes);
             }
         }
-        let mut ranked: Vec<_> = app_bytes.into_iter().filter(|&(_, bytes)| bytes > 0).collect();
+        let mut ranked: Vec<_> = app_bytes
+            .into_iter()
+            .filter(|&(_, bytes)| bytes > 0)
+            .collect();
         ranked.sort_unstable_by_key(|&(pid, bytes)| (Reverse(bytes), pid));
         ranked
             .into_iter()

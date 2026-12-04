@@ -10,9 +10,9 @@ use std::{ptr, slice};
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
 
-use super::{CoreCounts, Swap};
 use super::processes::{Pid, Process, ProcessSample};
 use super::sampler::{CpuTicks, DetailSample, MemoryPages, Sample, pressure_level};
+use super::{CoreCounts, Swap};
 
 /// Monotonic time that includes system sleep, so old readings expire on wake.
 pub(super) fn now() -> Duration {
@@ -208,8 +208,18 @@ fn process(pid: Pid) -> Option<Process> {
             .ptinfo
             .pti_total_user
             .saturating_add(info.ptinfo.pti_total_system),
-        memory_bytes: info.ptinfo.pti_resident_size,
+        memory_bytes: footprint(pid).unwrap_or(0),
     })
+}
+
+/// The memory footprint Activity Monitor shows for a process.
+fn footprint(pid: Pid) -> Option<u64> {
+    let mut usage = MaybeUninit::<libc::rusage_info_v2>::uninit();
+    // SAFETY: The buffer is sized for RUSAGE_INFO_V2, which libproc fills on success.
+    let result =
+        unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, usage.as_mut_ptr().cast()) };
+    // SAFETY: A successful call initialises the structure.
+    (result == 0).then(|| unsafe { usage.assume_init() }.ri_phys_footprint)
 }
 
 fn regular_apps() -> HashMap<Pid, String> {

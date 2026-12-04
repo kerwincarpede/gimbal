@@ -67,3 +67,35 @@ export function setMuted(outputId: number, muted: boolean): Promise<DeviceReadin
 export function stopDisplayAwake(): Promise<void> {
   return invoke("set_display_awake", { enabled: false });
 }
+
+/** Mirrors `OutputChoice` in src-tauri/src/bar/device/reading_types.rs. */
+export interface DeviceOutputChoice {
+  id: number;
+  name: string;
+}
+
+/** Mirrors `Condition` in src-tauri/src/bar/device/reading_types.rs. */
+export type DeviceBatteryCondition = "normal" | "serviceRecommended";
+
+/** Mirrors `BatteryHealth` in src-tauri/src/bar/device/reading_types.rs. */
+export interface DeviceBatteryHealth {
+  cycleCount: number | null;
+  /** Full charge capacity as a percentage of the design capacity. */
+  maxCapacity: number | null;
+  condition: DeviceBatteryCondition | null;
+}
+
+/** The outputs the Volume panel can switch to. Read when the panel opens. */
+export function audioOutputs(): Promise<DeviceOutputChoice[]> {
+  return invoke("audio_outputs");
+}
+
+/** Makes another output the default; its reading follows as an event. */
+export function setAudioOutput(outputId: number): Promise<void> {
+  return invoke("set_audio_output", { outputId });
+}
+
+/** Reads cycle count, capacity and condition when the Battery panel opens. */
+export function batteryHealth(): Promise<DeviceBatteryHealth | null> {
+  return invoke("battery_health");
+}
