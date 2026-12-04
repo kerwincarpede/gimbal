@@ -943,7 +943,28 @@ fn status(app: &AppHandle) -> Value {
             status["displays"] = crate::workspace::inspect_displays(app)["displays"].clone();
         }
     }
+    add_available_areas(&mut status["displays"], crate::bar::available_area);
     status
+}
+
+/// Give the Spacing preview the same area the tiler starts from, without
+/// changing the system work area used for display membership and recovery.
+fn add_available_areas(
+    displays: &mut Value,
+    available: impl Fn(&str, crate::tiling::Rect) -> crate::tiling::Rect,
+) {
+    for display in displays.as_array_mut().into_iter().flatten() {
+        let Some(id) = display["id"].as_str() else {
+            continue;
+        };
+        let Ok(work) = serde_json::from_value(display["workArea"].clone()) else {
+            continue;
+        };
+        let area = available(id, work);
+        if area != work {
+            display["availableArea"] = json!(area);
+        }
+    }
 }
 
 fn describe(
@@ -1096,6 +1117,27 @@ mod tests {
             },
             || Ok(None),
         )
+    }
+
+    #[test]
+    fn spacing_status_keeps_the_system_work_area_and_reports_bar_space_separately() {
+        let mut displays = json!([
+            {"id": "external", "workArea": {"x": -3200, "y": 0, "width": 3200, "height": 1800}},
+            {"id": "built-in", "workArea": {"x": 0, "y": 38, "width": 2056, "height": 1291}}
+        ]);
+        add_available_areas(&mut displays, |id, mut area| {
+            if id == "external" {
+                area.y += 32;
+                area.height -= 32;
+            }
+            area
+        });
+        assert_eq!(displays[0]["workArea"]["height"], 1800);
+        assert_eq!(
+            displays[0]["availableArea"],
+            json!({"x": -3200, "y": 32, "width": 3200, "height": 1768})
+        );
+        assert!(displays[1].get("availableArea").is_none());
     }
 
     #[test]

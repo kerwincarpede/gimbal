@@ -67,6 +67,7 @@ export interface DisplayInfo {
   primary?: boolean;
   builtIn?: boolean;
   workArea?: { x: number; y: number; width: number; height: number };
+  availableArea?: DisplayInfo["workArea"];
 }
 
 /** The gaps between windows, with each unset axis taken from `fallback`. */
