@@ -58,7 +58,7 @@ export function FrontAppPanel({ app, workspace, onRun }: {
             {windows.map((item) => (
               <button key={item.id} type="button" role="menuitem" className="bar-front-item"
                 data-minimized={item.minimized || undefined}
-                onClick={() => onRun({ kind: "focusWindow", window: item.id, workspace: item.workspace })}>
+                onClick={() => onRun({ kind: "focusWindow", pid: app.pid, window: item.id, workspace: item.workspace })}>
                 <span className="bar-front-window">{named(item)}</span>
                 {item.workspace && <span className="bar-front-badge" title={`Workspace ${item.workspace}`}>{item.workspace}</span>}
               </button>
@@ -80,15 +80,15 @@ export function FrontAppPanel({ app, workspace, onRun }: {
             ))}
           </div>
         )}
+        {detail && !detail.accessible && (
+          <div className="bar-front-hint-box" role="group" aria-label="Accessibility">
+            <span>Allow Nimble in Accessibility to list this app's windows.</span>
+            <button type="button" role="menuitem" className="bar-front-link" onClick={() => void runtime({ kind: "openPermission", which: "accessibility" }).catch(() => {})}>
+              Open Permissions
+            </button>
+          </div>
+        )}
       </div>
-      {detail && !detail.accessible && (
-        <div className="bar-front-hint-box" role="note">
-          <span>Allow Nimble in Accessibility to list this app's windows.</span>
-          <button type="button" className="bar-front-link" onClick={() => void runtime({ kind: "openPermission", which: "accessibility" }).catch(() => {})}>
-            Open Permissions
-          </button>
-        </div>
-      )}
       {failed && <div className="bar-front-hint-box" role="note">Could not read this app's windows.</div>}
     </div>
   );

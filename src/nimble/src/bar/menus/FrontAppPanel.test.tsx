@@ -65,8 +65,8 @@ it("sends each choice as its own request", async () => {
   fireEvent.click(screen.getByRole("menuitem", { name: /Hide/ }));
   fireEvent.click(screen.getByRole("menuitem", { name: /Quit/ }));
   expect(onRun.mock.calls.map(([request]) => request)).toEqual([
-    { kind: "focusWindow", window: 7, workspace: "Home" },
-    { kind: "focusWindow", window: 8, workspace: null },
+    { kind: "focusWindow", pid: 42, window: 7, workspace: "Home" },
+    { kind: "focusWindow", pid: 42, window: 8, workspace: null },
     { kind: "activateApp", bundleId: "com.apple.Safari" },
     { kind: "hideApp", pid: 42 },
     { kind: "quitApp", pid: 42 },
@@ -87,9 +87,32 @@ it("points to the Accessibility permission when the windows cannot be read", asy
     runtime_request: () => null,
   });
   render(<FrontAppPanel app={app} workspace="Code" onRun={() => {}} />);
-  expect(await screen.findByRole("note")).toHaveTextContent("Allow Nimble in Accessibility");
+  expect(await screen.findByText(/Allow Nimble in Accessibility/)).toBeInTheDocument();
   expect(screen.getByRole("menuitem", { name: /Hide/ })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Open Permissions" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open Permissions" }));
+  await waitFor(() => expect(calls).toContainEqual({
+    cmd: "runtime_request",
+    payload: { request: { kind: "openPermission", which: "accessibility" } },
+  }));
+});
+
+it("reaches the Accessibility link by keyboard and activates it", async () => {
+  const calls = mockCommands({
+    menus: () => ({ accessible: false, windows: [], others: [] }),
+    runtime_request: () => null,
+  });
+  render(<FrontAppPanel app={app} workspace="Code" onRun={() => {}} />);
+  const link = await screen.findByRole("menuitem", { name: "Open Permissions" });
+  const hide = screen.getByRole("menuitem", { name: /Hide/ });
+  expect(hide).toHaveFocus();
+  fireEvent.keyDown(hide, { key: "Tab" });
+  fireEvent.keyDown(document.activeElement as Element, { key: "Tab" });
+  expect(link).toHaveFocus();
+  fireEvent.keyDown(link, { key: "Tab" });
+  expect(hide).toHaveFocus();
+  fireEvent.keyDown(hide, { key: "Tab", shiftKey: true });
+  expect(link).toHaveFocus();
+  fireEvent.click(link);
   await waitFor(() => expect(calls).toContainEqual({
     cmd: "runtime_request",
     payload: { request: { kind: "openPermission", which: "accessibility" } },

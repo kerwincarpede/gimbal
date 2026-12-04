@@ -29,10 +29,10 @@ A display narrower than about 1,500 points is flagged narrow, and the Front app 
 The **Front app** widget, at the left end, shows the icon and name of the app in front. It follows the app as you switch, and macOS tells Nimble only when the app changes. Choose it to open a panel with:
 
 - **Hide** and **Quit**, which do what the app's own ⌘H and ⌘Q do. An app that asks to save first still does.
-- **Windows**: each window of the app, with the Workspace it is in. Choose one to switch to that Workspace and focus the window. Minimised windows are dimmer. While window management is off, the Workspace names are left out.
+- **Windows**: each window of the app, with the Workspace it is in. Choose one to switch to that Workspace and focus the window. Minimised windows are dimmer, and choosing one brings it back from the Dock first, so it joins the Workspace showing. While window management is off, the Workspace names are left out.
 - **Also in** the Workspace showing on this display: the other apps that have windows there, with how many. Choose one to bring it forward.
 
-Nimble reads the windows only while the panel is open. Listing them needs the Accessibility permission Nimble already asks for. Without it the panel still has Hide and Quit, and links to **Open Permissions**. Choose an item to close the panel and run it. Press Escape, click outside the panel or switch apps to close it without running anything.
+Nimble reads the windows only while the panel is open. Listing them needs the Accessibility permission Nimble already asks for. Without it the panel still has Hide and Quit, and an **Open Permissions** item that the same keys reach. Choose an item to close the panel and run it. Press Escape, click outside the panel or switch apps to close it without running anything.
 
 ## Keep the display awake
 

@@ -76,6 +76,12 @@ pub(super) fn count_apps(
     apps
 }
 
+/// Where in `located` the window with this ID is, so its Accessibility
+/// element can be found again.
+pub(super) fn position_of(located: &[(Option<u64>, Option<String>)], window: u64) -> Option<usize> {
+    located.iter().position(|(found, _)| *found == Some(window))
+}
+
 /// Each app's icon by bundle ID, read once. `None` is kept too, so an app
 /// without an icon is not asked again.
 static ICONS: Mutex<BTreeMap<String, Option<String>>> = Mutex::new(BTreeMap::new());
@@ -118,6 +124,18 @@ pub(super) fn data_url(png: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_is_found_again_by_its_id_among_the_located_ones() {
+        let located = [
+            (Some(4), Some("Code".to_owned())),
+            (None, None),
+            (Some(9), None),
+        ];
+        assert_eq!(position_of(&located, 9), Some(2));
+        assert_eq!(position_of(&located, 4), Some(0));
+        assert_eq!(position_of(&located, 5), None);
+    }
 
     fn window(bundle: Option<&str>, name: &str) -> (Option<String>, String) {
         (bundle.map(str::to_owned), name.to_owned())

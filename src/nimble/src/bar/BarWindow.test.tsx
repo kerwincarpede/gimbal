@@ -816,7 +816,7 @@ describe("front app panel", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: /Groceries/ }));
     await waitFor(() => expect(calls).toContainEqual({
       cmd: "menus",
-      payload: { request: { kind: "focusWindow", window: 7, workspace: "Home" } },
+      payload: { request: { kind: "focusWindow", pid: 42, window: 7, workspace: "Home" } },
     }));
     const commands = calls.map(({ cmd }) => cmd);
     expect(commands.indexOf("bar_panel_close")).toBeLessThan(commands.lastIndexOf("menus"));
@@ -826,12 +826,11 @@ describe("front app panel", () => {
     mockFront(withApp(displayState(3)));
     await screen.findByRole("main");
     await act(() => emit(BAR_FOCUS_EVENT));
-    fireEvent.keyDown(document.activeElement as Element, { key: "Home" });
-    fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey: true });
+    // With no current Workspace, the keyboard starts on the first stop, the front app.
     const front = screen.getByRole("button", { name: "Notes, front app" });
-    expect(front).toHaveFocus();
+    await waitFor(() => expect(front).toHaveFocus());
     fireEvent.keyDown(front, { key: "ArrowRight" });
-    expect(screen.getByRole("button", { name: /^Workspace / })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Workspace 1" })).toHaveFocus();
     fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey: true });
     expect(front).toHaveFocus();
     fireEvent.keyDown(front, { key: "Enter" });

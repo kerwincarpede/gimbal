@@ -18,6 +18,11 @@ unsafe extern "C" {
         attribute: CFStringRef,
         value: *mut CFTypeRef,
     ) -> i32;
+    fn AXUIElementSetAttributeValue(
+        element: CFTypeRef,
+        attribute: CFStringRef,
+        value: CFTypeRef,
+    ) -> i32;
 }
 
 /// The longest one app may take to answer one request.
@@ -50,6 +55,24 @@ fn text(element: &CFType, name: &str) -> Option<String> {
     attribute(element, name)?
         .downcast::<CFString>()
         .map(|value| value.to_string())
+}
+
+/// Brings a minimised window back from the Dock, which raising alone does not.
+pub(super) fn unminimize(element: &CFType) -> Result<(), String> {
+    let name = CFString::new("AXMinimized");
+    let value = CFBoolean::false_value();
+    // SAFETY: The element is a live Accessibility object and both other
+    // arguments are live CoreFoundation values for the call.
+    let result = unsafe {
+        AXUIElementSetAttributeValue(
+            element.as_CFTypeRef(),
+            name.as_concrete_TypeRef(),
+            value.as_CFTypeRef(),
+        )
+    };
+    (result == 0)
+        .then_some(())
+        .ok_or_else(|| "The window could not be restored.".into())
 }
 
 /// The app's standard windows, in Accessibility's order, with their titles.

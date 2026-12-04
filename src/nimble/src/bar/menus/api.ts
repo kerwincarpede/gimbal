@@ -30,7 +30,7 @@ export type AppRequest =
   | { kind: "hideApp"; pid: number }
   | { kind: "quitApp"; pid: number }
   | { kind: "activateApp"; bundleId: string }
-  | { kind: "focusWindow"; window: number; workspace: string | null };
+  | { kind: "focusWindow"; pid: number; window: number; workspace: string | null };
 
 /** Mirrors `MenusRequest` in src-tauri/src/bar/menus/mod.rs. */
 export type MenusRequest =

@@ -95,6 +95,12 @@ impl Desks {
         self.members.get(&id).map(String::as_str)
     }
 
+    /// Puts `id` in `desk`, as the manager does when it first sees a window.
+    #[cfg(all(test, target_os = "macos"))]
+    pub fn place(&mut self, id: WindowId, desk: &str) {
+        self.members.insert(id, desk.to_owned());
+    }
+
     /// The focused desk and the window last seen with focus, for the hooks.
     pub fn focus(&self) -> (&str, Option<WindowId>) {
         (self.current(), self.observed_focus)

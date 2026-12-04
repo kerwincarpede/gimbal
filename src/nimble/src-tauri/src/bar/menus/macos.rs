@@ -34,10 +34,28 @@ pub(super) fn handle(request: MenusRequest) -> Result<Value, String> {
                 .ok_or_else(|| "The app did not quit.".into())
         }
         MenusRequest::ActivateApp { bundle_id } => activate(&bundle_id).map(|()| Value::Null),
-        MenusRequest::FocusWindow { window, workspace } => {
-            crate::manager::focus_window(window, workspace.as_deref()).map(|()| Value::Null)
-        }
+        MenusRequest::FocusWindow {
+            pid,
+            window,
+            workspace,
+        } => focus_window(pid, window, workspace.as_deref()).map(|()| Value::Null),
     }
+}
+
+/// Focuses a window. A minimised one is restored first, because raising a
+/// window does not bring it back from the Dock.
+fn focus_window(pid: i32, window: u64, workspace: Option<&str>) -> Result<(), String> {
+    let reads = super::windows::read(pid);
+    let located = crate::manager::locate_windows(
+        pid,
+        reads.iter().map(|read| read.element.clone()).collect(),
+    );
+    if let Some(read) = front_app::position_of(&located, window).map(|index| &reads[index])
+        && read.minimized
+    {
+        super::windows::unminimize(&read.element)?;
+    }
+    crate::manager::focus_window(window, workspace)
 }
 
 /// How large an app's icon is drawn, in points. The bar shows it at 16 to 20.

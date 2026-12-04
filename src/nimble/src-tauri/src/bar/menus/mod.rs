@@ -34,8 +34,10 @@ pub(crate) enum MenusRequest {
     QuitApp { pid: i32 },
     /// Brings another app forward.
     ActivateApp { bundle_id: String },
-    /// Focuses a window, switching to its Workspace first when it has one.
+    /// Focuses a window of the app `pid`, switching to its Workspace first
+    /// when it has one, and restoring it first when it is minimised.
     FocusWindow {
+        pid: i32,
         window: u64,
         workspace: Option<String>,
     },
@@ -84,9 +86,9 @@ mod tests {
         ));
         assert!(matches!(
             serde_json::from_str::<MenusRequest>(
-                r#"{"kind":"focusWindow","window":3,"workspace":"Code"}"#
+                r#"{"kind":"focusWindow","pid":7,"window":3,"workspace":"Code"}"#
             ),
-            Ok(MenusRequest::FocusWindow { window: 3, workspace: Some(workspace) }) if workspace == "Code"
+            Ok(MenusRequest::FocusWindow { pid: 7, window: 3, workspace: Some(workspace) }) if workspace == "Code"
         ));
         assert!(matches!(
             serde_json::from_str::<MenusRequest>(r#"{"kind":"hideApp","pid":9}"#),
