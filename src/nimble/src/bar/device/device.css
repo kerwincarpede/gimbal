@@ -7,11 +7,12 @@
 
 .bar-rail .bar-device-widget { font-size: 10px; gap: 1px; }
 .bar-rail .bar-device-clock { font-size: 9px; }
-.bar-rail .bar-device-icon { width: 12px; height: 12px; }
+.bar-rail .bar-device-widget .bar-device-icon { width: 12px; height: 12px; }
 
-.bar-device-detail { display: grid; gap: 10px; }
+/* Sized from the panel, so every layout draws the same panel. */
+.bar-device-detail { display: grid; gap: 10px; container-type: inline-size; }
 .bar-device-today { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.bar-device-time { font-size: clamp(22px, 5vw, 44px); font-weight: 400; letter-spacing: -0.05em; }
+.bar-device-time { font-size: clamp(22px, 11cqi, 44px); font-weight: 400; letter-spacing: -0.05em; }
 .bar-device-today-date { display: grid; gap: 5px; text-align: end; }
 .bar-device-today-date span { color: var(--bar-ink-muted); font-size: 12px; }
 .bar-device-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
@@ -22,8 +23,10 @@
 
 .bar-device-card { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
 .bar-device-card-note { margin: 0; color: var(--bar-ink-muted); font-size: 12px; line-height: 1.25; overflow-wrap: anywhere; }
-.bar-device-charge { display: flex; align-items: center; gap: 6px; font-size: 18px; }
-.bar-device-charge svg { width: 27px; height: 18px; }
+.bar-device-battery { grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 14px; }
+.bar-device-battery .bar-device-icon { width: 42px; height: 28px; }
+.bar-device-charge { display: grid; gap: 4px; min-width: 0; }
+.bar-device-charge strong { font-size: 20px; font-weight: 500; }
 
 .bar-device-volume-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 4ch; align-items: center; gap: 9px; }
 .bar-device-volume-row strong { text-align: end; }

@@ -312,6 +312,48 @@ mod tests {
     }
 
     #[test]
+    fn a_power_source_change_at_the_same_charge_is_shown() {
+        let mut snapshot = Snapshot::default();
+        let mut reader = FakeReader::default();
+        let interests = Interests {
+            battery: true,
+            ..Interests::default()
+        };
+        let states = [
+            power_status(false, false, false, None, 3_600.0),
+            power_status(true, false, false, None, -2.0),
+            power_status(true, false, true, None, -2.0),
+            power_status(false, false, true, None, -1.0),
+        ];
+        assert_eq!(
+            states,
+            [
+                Power::Discharging { minutes: Some(60) },
+                Power::PluggedIn,
+                Power::Charged,
+                Power::Discharging { minutes: None },
+            ]
+        );
+        for power in states {
+            reader.battery = Some(Battery {
+                percent: 100,
+                power,
+            });
+            assert!(
+                snapshot
+                    .refresh(&reader, Refresh::Battery)
+                    .affects(interests, false)
+            );
+            assert_eq!(snapshot.sample.battery, reader.battery);
+        }
+        assert!(
+            !snapshot
+                .refresh(&reader, Refresh::Battery)
+                .affects(interests, false)
+        );
+    }
+
+    #[test]
     fn rejects_writes_intended_for_a_different_output() {
         assert_eq!(require_output(2, 2), Ok(()));
         assert_eq!(require_output(3, 2), Err(DeviceError::OutputChanged));

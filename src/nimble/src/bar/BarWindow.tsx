@@ -49,6 +49,14 @@ function Bar() {
   const bar = useRef<HTMLElement>(null);
   const [panelTrigger, setPanelTrigger] = useState<HTMLButtonElement | null>(null);
   const panel = state?.panel;
+  // A bar window never takes focus, so WebKit can miss the pointer leaving
+  // it. Hover shows only while the pointer has moved here since the panel
+  // last changed, so another display's click cannot leave a slot lit.
+  const panelSession = panel?.session ?? null;
+  const [pointerSession, setPointerSession] = useState<number | null | undefined>(undefined);
+  const hovering = pointerSession === panelSession;
+  const pointerMoved = () => { if (!hovering) setPointerSession(panelSession); };
+  const pointerLeft = () => setPointerSession(undefined);
   const changingPanel = useRef(false);
   const run = (action: Promise<unknown>) => {
     setFailure(null);
@@ -257,7 +265,8 @@ function Bar() {
 
   if (rail) {
     return (
-      <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}>
+      <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}
+        data-hover={hovering || undefined} onPointerMove={pointerMoved} onPointerLeave={pointerLeft}>
         <div className="bar-rail-top" data-panel-owner>
           {open}
           {groups.left.map(widget)}
@@ -274,7 +283,8 @@ function Bar() {
     );
   }
   return (
-    <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}>
+    <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}
+        data-hover={hovering || undefined} onPointerMove={pointerMoved} onPointerLeave={pointerLeft}>
       <div className="bar-leading" data-panel-owner>
         {open}
         {groups.left.map(widget)}

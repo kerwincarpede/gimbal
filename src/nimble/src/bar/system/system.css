@@ -9,7 +9,7 @@
   white-space: nowrap;
 }
 
-.bar-slot.bar-system-reading:hover,
+.workspace-bar[data-hover] .bar-slot.bar-system-reading:hover,
 .bar-slot.bar-system-reading[aria-expanded="true"] {
   background: color-mix(in oklab, var(--on-float) 10%, transparent);
 }

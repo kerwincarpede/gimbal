@@ -25,12 +25,12 @@ export function DevicePanel() {
           ))}
         </div>
       </>}
-      {battery && <section className="bar-device-card" aria-label="Battery">
+      {battery && <section className="bar-device-card bar-device-battery" aria-label="Battery">
+        <BatteryIcon percent={battery.percent} charging={battery.power.kind === "charging"} />
         <div className="bar-device-charge">
-          <BatteryIcon percent={battery.percent} charging={battery.power.kind === "charging"} />
           <strong>{battery.percent}%</strong>
+          <p className="bar-device-card-note">{batteryStatus(battery)}</p>
         </div>
-        <p className="bar-device-card-note">{batteryStatus(battery)}</p>
       </section>}
       <VolumeCard key={audio?.outputId ?? "no-output"} audio={audio} />
     </div>

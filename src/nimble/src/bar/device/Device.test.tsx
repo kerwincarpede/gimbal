@@ -327,3 +327,42 @@ it("starts the week on the system's first day and describes unavailable estimate
   expect(batteryStatus({ percent: 80, power: { kind: "pluggedIn" } })).toMatch(/not charging/);
   expect(batteryStatus({ percent: 80, power: { kind: "charging", minutes: 60 } })).toMatch(/1 h until full/);
 });
+
+it("keeps the bar and panel battery summaries together across power sources", async () => {
+  mockCommands({ bar_state: () => ({ ...state("rail-left"), panel }), device_reading: () => reading });
+  render(<BarWindow />);
+  const card = await screen.findByRole("region", { name: "Battery" });
+  const states = [
+    { revision: 2, battery: { percent: 100, power: { kind: "pluggedIn" } }, status: "On power · not charging" },
+    { revision: 3, battery: { percent: 100, power: { kind: "charged" } }, status: "Fully charged" },
+    { revision: 4, battery: { percent: 100, power: { kind: "discharging", minutes: 60 } }, status: "On battery · about 1 h left" },
+  ] satisfies { revision: number; battery: DeviceReading["battery"]; status: string }[];
+  for (const { revision, battery, status } of states) {
+    await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision, battery }));
+    expect(screen.getByRole("button", { name: `Battery: 100%. ${status}` })).toBeInTheDocument();
+    expect(card).toHaveTextContent(`100%${status}`);
+  }
+  expect(card.querySelector(".bar-device-icon")).not.toBeNull();
+});
+
+it("drops a hover the pointer left without a leave event once the panel closes", async () => {
+  const initial = state("wings");
+  mockCommands({ bar_state: () => initial, device_reading: () => reading, bar_panel_open: () => null });
+  render(<BarWindow />);
+  const clock = await screen.findByRole("button", { name: /^Clock:/ });
+  const bar = screen.getByRole("main");
+  expect(bar).not.toHaveAttribute("data-hover");
+  fireEvent.pointerMove(clock);
+  expect(bar).toHaveAttribute("data-hover");
+  fireEvent.click(clock);
+  await act(() => emit(BAR_STATE_EVENT, { ...initial, revision: 2, panel }));
+  expect(bar).not.toHaveAttribute("data-hover");
+  fireEvent.pointerMove(clock);
+  expect(bar).toHaveAttribute("data-hover");
+  // Another display's panel opened; this window never saw the pointer go.
+  await act(() => emit(BAR_STATE_EVENT, { ...initial, revision: 3 }));
+  expect(bar).not.toHaveAttribute("data-hover");
+  fireEvent.pointerMove(clock);
+  fireEvent.pointerLeave(bar);
+  expect(bar).not.toHaveAttribute("data-hover");
+});
