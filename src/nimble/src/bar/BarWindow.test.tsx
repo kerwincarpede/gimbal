@@ -246,7 +246,7 @@ describe("Workspace bar system readings", () => {
     expect(cpu.closest(slot)).toContainElement(memory);
 
     await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 2, display: { ...state.display, narrow: true } }));
-    expect(cpu).toHaveTextContent("18%");
+    expect(cpu).toHaveAccessibleName("CPU: 18%");
     expect(memory).not.toBeInTheDocument();
   });
 
@@ -258,7 +258,7 @@ describe("Workspace bar system readings", () => {
       system_reading: () => initial,
     });
     render(<BarWindow />);
-    expect(await screen.findByRole("img", { name: "CPU unavailable" })).toHaveTextContent("—");
+    expect(await screen.findByRole("img", { name: "CPU unavailable" })).toHaveAttribute("title", "CPU unavailable");
     await waitFor(() => expect(calls.some(({ cmd }) => cmd === "system_reading")).toBe(true));
 
     await act(() => emit(systemReadingEvent("bar-local"), {
@@ -271,8 +271,8 @@ describe("Workspace bar system readings", () => {
       deliverInitial(systemReading);
       await initial;
     });
-    expect(screen.getByRole("img", { name: "CPU: 30%" })).toHaveTextContent("30%");
-    expect(screen.getByRole("img", { name: "Memory: 70%" })).toHaveTextContent("70%");
+    expect(screen.getByRole("img", { name: "CPU: 30%" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Memory: 70%" })).toBeInTheDocument();
     expect(calls.filter(({ cmd }) => cmd === "system_reading")).toHaveLength(1);
   });
 

@@ -21,8 +21,39 @@
 }
 
 .bar-system-value {
-  min-inline-size: 4ch;
-  text-align: end;
+  display: flex;
+  flex: none;
+  /* Three tabular digits and a wider clip for either the percent sign or em dash. */
+  inline-size: calc(3ch + 1em);
+  block-size: 1em;
+  contain: strict;
+  overflow: clip;
+}
+
+.bar-system-glyph-clip {
+  position: relative;
+  flex: none;
+  inline-size: 1ch;
+  block-size: 1em;
+  overflow: hidden;
+}
+
+.bar-system-glyph-clip:last-child {
+  inline-size: 1em;
+}
+
+.bar-system-glyph-strip {
+  position: absolute;
+  inset: 0 0 auto;
+  transition: none;
+}
+
+.bar-system-glyph-strip > span {
+  display: block;
+  block-size: 1em;
+  line-height: 1em;
+  text-align: center;
+  white-space: pre;
 }
 
 .bar-rail .bar-system-reading {
@@ -32,8 +63,4 @@
   justify-content: center;
   padding: 0;
   font-size: 11px;
-}
-
-.bar-rail .bar-system-value {
-  text-align: center;
 }
