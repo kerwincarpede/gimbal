@@ -1464,6 +1464,36 @@ mod tests {
         assert_eq!(targets, vec![wide]);
     }
 
+    #[test]
+    fn a_visible_bar_catches_up_when_it_widens_to_show_memory() {
+        let (target, wide) = panel("a", true, 32);
+        let mut narrow = wide.clone();
+        narrow.display.narrow = true;
+        let mut registry = Registry {
+            panels: BTreeMap::from([(target.clone(), narrow)]),
+            ..Registry::default()
+        };
+        let mut received_memory = 20;
+        let current_memory = 35;
+        let changes = system::Changes {
+            cpu: false,
+            memory: true,
+        };
+        assert!(registry.system_reading_targets(changes).is_empty());
+        assert_eq!(received_memory, 20);
+
+        let previous = registry.panels.insert(target, wide.clone());
+        wide.notify_after_reconcile(
+            previous.as_ref(),
+            false,
+            false,
+            false,
+            || {},
+            || received_memory = current_memory,
+        );
+        assert_eq!(received_memory, current_memory);
+    }
+
     fn rect(x: f64, y: f64) -> NSRect {
         NSRect::new(NSPoint::new(x, y), NSSize::new(1512.0, layout::BAR_HEIGHT))
     }
