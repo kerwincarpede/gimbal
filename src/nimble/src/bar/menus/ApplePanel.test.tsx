@@ -19,6 +19,14 @@ it("lists every Apple menu item and the Nimble ones, under the Mac's name", asyn
   expect(screen.getByRole("menuitem", { name: "Force Quit…" })).toHaveAttribute("aria-keyshortcuts", "Alt+Meta+Escape");
 });
 
+it("shows Nimble's mark before the Nimble section and a laptop in the header", () => {
+  mockCommands({ menus: () => ({ model: "Mac", version: "" }) });
+  const { container } = render(<ApplePanel onRun={() => {}} />);
+  expect(container.querySelector(".bar-apple-label svg.mark")).not.toBeNull();
+  expect(container.querySelectorAll(".bar-apple-label")).toHaveLength(1);
+  expect(container.querySelector(".bar-apple-mark svg")).not.toBeNull();
+});
+
 it("asks macOS for the header once and works when it cannot answer", async () => {
   const calls = mockCommands({ menus: () => { throw new Error("no profile"); } });
   render(<ApplePanel onRun={() => {}} />);

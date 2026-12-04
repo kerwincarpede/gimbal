@@ -67,6 +67,9 @@
 }
 
 .bar-apple-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 6px 8px 3px;
   color: var(--apple-muted);
   font: 500 10px/1.2 var(--bar-mono);
@@ -103,4 +106,13 @@
 .bar-apple-hint {
   color: var(--apple-muted);
   font: 500 11px/1 var(--bar-mono);
+}
+
+/* The bar is black in every theme, so the mark takes the bar's light ink. */
+.bar-apple-label .mark-main {
+  fill: var(--on-float);
+}
+
+.bar-apple-label .mark-side {
+  fill: var(--on-float);
 }

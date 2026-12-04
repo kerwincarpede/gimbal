@@ -26,7 +26,7 @@ A display narrower than about 1,500 points is flagged narrow. Every Workspace an
 The bar hides the macOS menu bar, so the **Apple menu** widget at the left end opens a panel that does what the Apple menu does. Nimble cannot host the real menu, so each item runs the same action. The header names this Mac and its macOS version.
 
 - **About This Mac**, **System Settings…** and **App Store…** open those apps.
-- **Force Quit…** and **Lock Screen** press the keys macOS binds to them, ⌥⌘⎋ and ⌃⌘Q. They need Nimble to have the Accessibility permission, and say so when it does not.
+- **Force Quit…** and **Lock Screen** ask System Events to press the keys macOS binds to them, ⌥⌘⎋ and ⌃⌘Q, because macOS ignores keys that Nimble posts itself. The first time, macOS asks whether Nimble may control System Events; choose **OK**. If you decline, Nimble says so, and you can allow it later in **System Settings → Privacy & Security → Automation**. System Events may also need Nimble to have the Accessibility permission, which window management already asks for.
 - **Sleep** puts the Mac to sleep at once.
 - **Restart…**, **Shut Down…** and **Log Out…** show macOS's own confirmation first.
 - Under **Nimble**, **Nimble Settings…** opens Nimble and its Settings, and **Recover windows** brings every window back to where it was.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Icon } from "../../app/icons";
+import NimbleMark from "../../app/NimbleMark";
 import { menus, type AppleHeader, type AppleItem } from "./api";
 import "./menus.css";
 
@@ -14,6 +14,8 @@ interface MenuItem {
 
 interface MenuGroup {
   title?: string;
+  /** Puts Nimble's mark before the title. */
+  mark?: boolean;
   items: MenuItem[];
 }
 
@@ -41,6 +43,7 @@ const GROUPS: MenuGroup[] = [
   },
   {
     title: "Nimble",
+    mark: true,
     items: [
       { item: "nimbleSettings", label: "Nimble Settings…" },
       { item: "recoverWindows", label: "Recover windows" },
@@ -82,7 +85,12 @@ export function ApplePanel({ onRun }: { onRun: (item: AppleItem) => void }) {
   return (
     <div className="bar-apple-panel">
       <div className="bar-apple-header">
-        <span className="bar-apple-mark" aria-hidden="true"><Icon name="display" /></span>
+        <span className="bar-apple-mark" aria-hidden="true">
+          <svg className="i" viewBox="0 0 16 16">
+            <rect x="3" y="3.5" width="10" height="7" rx="1.2" />
+            <path d="M1.5 12.5h13" />
+          </svg>
+        </span>
         <div>
           <div className="bar-apple-model">{header?.model ?? "This Mac"}</div>
           {header?.version && <div className="bar-apple-version">macOS {header.version}</div>}
@@ -91,7 +99,12 @@ export function ApplePanel({ onRun }: { onRun: (item: AppleItem) => void }) {
       <div ref={list} role="menu" aria-label="Apple menu" className="bar-apple-menu" onKeyDown={onKeyDown}>
         {GROUPS.map((group, index) => (
           <div key={index} role="group" aria-label={group.title} className="bar-apple-group">
-            {group.title && <div className="bar-apple-label" aria-hidden="true">{group.title}</div>}
+            {group.title && (
+              <div className="bar-apple-label" aria-hidden="true">
+                {group.mark && <NimbleMark size={12} />}
+                {group.title}
+              </div>
+            )}
             {group.items.map(({ item, label, hint, keys }) => (
               <button key={item} type="button" role="menuitem" className="bar-apple-item"
                 aria-keyshortcuts={keys} onClick={() => onRun(item)}>
