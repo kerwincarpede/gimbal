@@ -44,10 +44,10 @@ it("saves each display's layout and widget choices on its own", async () => {
   expect(within(external).getByRole("radio", { name: "Left rail" })).toBeChecked();
   expect(within(screen.getByRole("region", { name: "Built-in Display bar" })).getByRole("radio", { name: "Default" })).toBeChecked();
 
-  fireEvent.click(within(external).getByRole("radio", { name: "Full bar" }));
+  fireEvent.click(within(external).getByRole("radio", { name: "Centre wing" }));
   await waitFor(() => expect(calls).toContainEqual({
     cmd: "bar_settings",
-    payload: { display: { id: "external", layout: "full" } },
+    payload: { display: { id: "external", layout: "centre-wing" } },
   }));
 
   fireEvent.click(screen.getByRole("switch", { name: "Show Workspaces on Studio Display" }));

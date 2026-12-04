@@ -24,6 +24,7 @@ type RequestCommand<Req extends { kind: string }, Res extends Record<Req["kind"]
 type Commands = {
   app_info: () => AppInfo;
   bar_state: () => BarState;
+  bar_wing_update: (args: { presentation: number; width?: number }) => null;
   bar_settings: (args: BarSettingsRequest) => BarSettingsStatus;
   bar_open_workspaces: () => null;
   bar_close: () => null;

@@ -12,6 +12,7 @@ type DisplayChange = NonNullable<BarSettingsRequest["display"]>;
 const LAYOUTS: SegmentOption<BarDisplayStatus["layout"]>[] = [
   { value: "auto", label: "Default" },
   { value: "wings", label: "Three wings" },
+  { value: "centre-wing", label: "Centre wing" },
   { value: "full", label: "Full bar" },
   { value: "rail-left", label: "Left rail" },
   { value: "rail-right", label: "Right rail" },

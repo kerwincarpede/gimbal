@@ -4,7 +4,8 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import { Icon } from "../app/icons";
 import { liveWorkspaces } from "../live-workspaces/api";
-import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, barClose, barOpenWorkspaces, barPanelClose, barPanelOpen, barRelease, barState, type BarPanelId, type BarState } from "./api";
+import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, BAR_WING_FOLD_EVENT, barClose, barOpenWorkspaces, barPanelClose, barPanelOpen, barRelease, barState, type BarPanelId, type BarState } from "./api";
+import { CentreWing } from "./centre-wing/CentreWing";
 import { stopDisplayAwake } from "./device/api";
 import { DeviceWidget } from "./device/DeviceWidget";
 import { DeviceReadings } from "./device/deviceReadings";
@@ -45,6 +46,7 @@ function DeviceProvider({ children }: { children: React.ReactNode }) {
 
 function Bar() {
   const [state, setState] = useState<BarState | null>(null);
+  const [fold, setFold] = useState<number | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   // Set while `bar-focus` has the keyboard, so the white outline shows only then.
   const [keyboard, setKeyboard] = useState(false);
@@ -168,12 +170,16 @@ function Bar() {
         document.activeElement.blur();
       }
     });
-    void subscription.then(() => disposed ? undefined : barState().then(update)).catch(() => {});
+    const folding = getCurrentWindow().listen<number>(BAR_WING_FOLD_EVENT, ({ payload }) => {
+      if (!disposed) setFold(payload);
+    });
+    void Promise.all([subscription, folding]).then(() => disposed ? undefined : barState().then(update)).catch(() => {});
     return () => {
       disposed = true;
       void subscription.then((unlisten) => unlisten()).catch(() => {});
       void focus.then((unlisten) => unlisten()).catch(() => {});
       void resigned.then((unlisten) => unlisten()).catch(() => {});
+      void folding.then((unlisten) => unlisten()).catch(() => {});
     };
   }, []);
 
@@ -202,7 +208,8 @@ function Bar() {
       </button>,
     );
   }
-  const [left, right] = splitSlots(buttons, notched);
+  const centreWing = display.layout === "centre-wing";
+  const [left, right] = splitSlots(buttons, notched || centreWing);
   const geometry = {
     "--bar-height": `${Math.max(32, display.notchHeight)}px`,
     "--bar-camera-width": `${display.notchWidth}px`,
@@ -274,6 +281,26 @@ function Bar() {
     />
   );
 
+  if (centreWing) {
+    return (
+      <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}
+        data-hover={hovering || undefined} onPointerMove={pointerMoved} onPointerLeave={pointerLeft}>
+        <CentreWing
+          leading={<div className="bar-leading">{open}{groups.left.map(widget)}{problem}</div>}
+          trailing={<div className="bar-trailing">{rightWidgets}{close}</div>}
+          workspaces={groups.centre.includes("workspaces") ? [
+            workspaces.managing ? left : <span className="bar-status">Window management is off</span>,
+            workspaces.managing && right,
+          ] : null}
+          notched={notched}
+          limit={display.wingLimit ?? 1}
+          presentation={state.wing}
+          fold={fold}
+        />
+        {detail}
+      </main>
+    );
+  }
   if (rail) {
     return (
       <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}

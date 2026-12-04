@@ -1,10 +1,10 @@
 import { emit } from "@tauri-apps/api/event";
 import { mockWindows } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockCommands } from "../test/mockCommands";
 import BarWindow from "./BarWindow";
-import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, type BarLayout, type BarPanel, type BarState, type BarWidgetSetting } from "./api";
+import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, BAR_WING_FOLD_EVENT, type BarLayout, type BarPanel, type BarState, type BarWidgetSetting } from "./api";
 import { systemReadingEvent, type SystemReading } from "./system/api";
 import * as workspaceButtons from "./WorkspaceButtons";
 
@@ -513,6 +513,119 @@ const openPanel: BarPanel = {
     ],
   },
 };
+
+describe("Centre wing", () => {
+  const originalAnimate = Element.prototype.animate;
+  const cancel = vi.fn();
+  const animate = vi.fn();
+  const reveal = { id: 17, appeared: true };
+
+  beforeEach(() => {
+    mockWindows("bar-local");
+    animate.mockReset().mockReturnValue({ cancel, finished: Promise.resolve() });
+    Element.prototype.animate = animate;
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  });
+
+  afterEach(() => {
+    Element.prototype.animate = originalAnimate;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function wingState(count: number, notched: boolean, narrow = false): BarState {
+    const state = displayState(count, notched, "centre-wing");
+    return { ...state, display: { ...state.display, narrow, wingLimit: narrow ? 520 : 1400 }, wing: reveal };
+  }
+
+  it("measures before growing from the camera, then folds on cue and waits for both halves", async () => {
+    const state = { ...wingState(7, true), wing: { ...reveal, appeared: false } };
+    let width = 622;
+    let resize: () => void = () => {};
+    const disconnect = vi.fn();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(report: () => void) { resize = report; }
+      observe() { /* Trigger changes explicitly. */ }
+      disconnect = disconnect;
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, width, 32));
+    const calls = mockCommands({ bar_state: () => state, bar_wing_update: () => null });
+    const { unmount } = render(<BarWindow />);
+    const bar = await screen.findByRole("main");
+    expect(bar.querySelector(".centre-wing")).toHaveAttribute("data-preparing");
+    expect(animate).not.toHaveBeenCalled();
+    await waitFor(() => expect(calls).toContainEqual({ cmd: "bar_wing_update", payload: { presentation: 17, width: 622 } }));
+
+    await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 2, wing: reveal }));
+    expect(within(screen.getByRole("navigation", { name: "Workspaces, left" })).getAllByRole("button")).toHaveLength(4);
+    expect(within(screen.getByRole("navigation", { name: "Workspaces, right" })).getAllByRole("button")).toHaveLength(3);
+    expect(animate.mock.calls.map(([frames]) => frames[0].transform)).toEqual(["translateX(100%)", "translateX(-100%)"]);
+    await act(() => { resize(); });
+    expect(calls.filter(({ cmd }) => cmd === "bar_wing_update")).toHaveLength(1);
+    width = 640;
+    await act(() => { resize(); });
+    expect(calls).toContainEqual({ cmd: "bar_wing_update", payload: { presentation: 17, width: 640 } });
+    expect(animate).toHaveBeenCalledTimes(2);
+
+    let finishFirst = () => {};
+    let finishSecond = () => {};
+    animate.mockReturnValueOnce({ cancel, finished: new Promise<void>((resolve) => { finishFirst = resolve; }) });
+    animate.mockReturnValueOnce({ cancel, finished: new Promise<void>((resolve) => { finishSecond = resolve; }) });
+    await act(() => emit(BAR_WING_FOLD_EVENT, 16));
+    expect(animate).toHaveBeenCalledTimes(2);
+    await act(() => emit(BAR_WING_FOLD_EVENT, 17));
+    expect(animate).toHaveBeenCalledTimes(4);
+    const updates = () => calls.filter(({ cmd }) => cmd === "bar_wing_update");
+    await act(() => { finishFirst(); });
+    expect(updates()).toHaveLength(2);
+    await act(() => { finishSecond(); });
+    expect(updates()[2]).toEqual({ cmd: "bar_wing_update", payload: { presentation: 17, width: undefined } });
+    await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 3, wing: { id: 18, appeared: true } }));
+    expect(animate).toHaveBeenCalledTimes(6);
+    unmount();
+    expect(disconnect).toHaveBeenCalled();
+  });
+
+  it("keeps narrow external Workspaces and the overflow panel reachable without replaying the grow-out", async () => {
+    const state = wingState(12, false, true);
+    const calls = mockCommands({
+      bar_state: () => state,
+      bar_wing_update: () => null,
+      bar_panel_open: async () => {
+        await emit(BAR_STATE_EVENT, { ...state, revision: 3, panel: { ...openPanel, width: 300, lastStart: 300, inset: 0 } });
+        return null;
+      },
+    });
+    render(<BarWindow />);
+    const bar = await screen.findByRole("main");
+    expect(bar).toHaveClass("bar-centre-wing", "bar-narrow");
+    expect(bar.querySelector("[data-panel-owner]")).not.toHaveAttribute("data-notched");
+    expect(screen.getByRole("button", { name: "CPU unavailable" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Memory unavailable" })).not.toBeInTheDocument();
+    await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 2, workspaces: { ...state.workspaces, rows: [...state.workspaces.rows].reverse() } }));
+    const current = screen.getByRole("button", { name: "Workspace Code" });
+    expect(current).toHaveAttribute("aria-current", "true");
+    const overflow = screen.getByRole("button", { name: "3 more Workspaces" });
+    vi.spyOn(overflow, "getBoundingClientRect").mockReturnValue(new DOMRect(200, 0, 30, 24));
+    fireEvent.click(overflow);
+    const detail = await screen.findByRole("dialog", { name: "Workspaces overview" });
+    expect(detail.style.getPropertyValue("--panel-start")).toBe("65px");
+    expect(overflow.closest("[data-panel-owner]")).toContainElement(current);
+    expect(calls).toContainEqual({ cmd: "bar_panel_open", payload: { id: "overview" } });
+    expect(animate).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the wing and finishes its fold without animations under reduced motion", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const state = wingState(4, true);
+    const calls = mockCommands({ bar_state: () => state, bar_wing_update: () => null });
+    render(<BarWindow />);
+    expect(await screen.findByRole("button", { name: "Close Workspace bar" })).toBeInTheDocument();
+    await act(() => emit(BAR_WING_FOLD_EVENT, 17));
+    expect(animate).not.toHaveBeenCalled();
+    expect(calls).toContainEqual({ cmd: "bar_wing_update", payload: { presentation: 17, width: undefined } });
+  });
+});
 
 describe("Workspaces overview", () => {
   beforeEach(() => mockWindows("bar-local"));

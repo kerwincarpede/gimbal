@@ -86,6 +86,7 @@ pub fn run() {
             app_info,
             bar::settings::bar_settings,
             bar::bar_state,
+            bar::bar_wing_update,
             bar::system::system_reading,
             bar::system::open_activity_monitor,
             bar::ai_usage::ai_usage,
