@@ -145,8 +145,9 @@ On Windows, Tauri embeds the Common Controls 6 manifest only in the app, so the 
 | Job | Runs on | What it does |
 | --- | --- | --- |
 | Checks | Ubuntu 24.04 | `npm run lint`, the CI script tests, `npm run test:coverage`, `npm run build`, `cargo fmt --check`, `cargo clippy` with warnings as errors, and the Rust tests under `cargo llvm-cov` |
-| Rust tests | Windows and macOS | `cargo test`, so code behind `#[cfg(windows)]` and `#[cfg(target_os = "macos")]` is tested as well as built |
-| Build | Ubuntu 24.04 (x86_64), Windows, macOS (Apple silicon) | Links the native app without bundling on pull requests; release runs call `installers.yml` instead |
+| Rust tests | Windows | `cargo test`, so code behind `#[cfg(windows)]` is tested as well as built |
+| Build | Ubuntu 24.04 (x86_64), Windows | Links the native app without bundling on pull requests; release runs call `installers.yml` instead |
+| macOS (Rust tests and build) | macOS (Apple silicon) | `cargo test`, so code behind `#[cfg(target_os = "macos")]` is tested as well as built, then links the app without bundling on pull requests. One job, so each run takes one of the five macOS runners GitHub allows an account at a time |
 
 Checks measures coverage while it runs the tests. `npm run test:coverage` fails below 90% of lines or 83% of branches. `cargo llvm-cov` (pinned in `ci.yml`) prints a line summary in the job log and fails below 59% of lines (1 point below the coverage measured when the floor was set, and never above 68%; raise it as Rust code gains tests). The HTML and lcov reports for both are uploaded as one `coverage` artifact, even when a test or a floor fails.
 
