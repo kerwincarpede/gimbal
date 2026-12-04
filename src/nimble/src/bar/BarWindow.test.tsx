@@ -142,7 +142,13 @@ describe("Workspace bar", () => {
     fireEvent.keyDown(current, { key: "ArrowRight" });
     expect(screen.getByRole("button", { name: "Workspace 1" })).toHaveFocus();
     expect(current).toHaveAttribute("aria-current", "true");
+    const memory = screen.getByRole("button", { name: "Memory unavailable" });
+    const cpu = screen.getByRole("button", { name: "CPU unavailable" });
     fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey: true });
+    expect(memory).toHaveFocus();
+    fireEvent.keyDown(memory, { key: "Tab", shiftKey: true });
+    expect(cpu).toHaveFocus();
+    fireEvent.keyDown(cpu, { key: "Tab", shiftKey: true });
     expect(current).toHaveFocus();
     fireEvent.keyDown(current, { key: "ArrowLeft" });
     fireEvent.keyDown(document.activeElement as Element, { key: "Enter" });
@@ -228,7 +234,8 @@ const systemReading = {
   revision: 1,
   cpuPercent: 18,
   cpuHistory: [15, 18],
-  memory: { usedBytes: 20_940_000_000, totalBytes: 34_360_000_000, usedPercent: 61 },
+  detail: null,
+  memory: { usedBytes: 20_940_000_000, totalBytes: 32 * 1024 ** 3, usedPercent: 61 },
 } satisfies SystemReading;
 
 describe("Workspace bar system readings", () => {
@@ -241,8 +248,8 @@ describe("Workspace bar system readings", () => {
     const state = displayState(3, layout === "wings", layout);
     mockCommands({ bar_state: () => state, system_reading: () => systemReading });
     render(<BarWindow />);
-    const cpu = await screen.findByRole("img", { name: "CPU: 18%" });
-    const memory = screen.getByRole("img", { name: "Memory: 61%" });
+    const cpu = await screen.findByRole("button", { name: "CPU: 18%" });
+    const memory = screen.getByRole("button", { name: "Memory: 61%" });
     expect(cpu.closest(slot)).toContainElement(memory);
 
     await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 2, display: { ...state.display, narrow: true } }));
@@ -258,7 +265,7 @@ describe("Workspace bar system readings", () => {
       system_reading: () => initial,
     });
     render(<BarWindow />);
-    expect(await screen.findByRole("img", { name: "CPU unavailable" })).toHaveAttribute("title", "CPU unavailable");
+    expect(await screen.findByRole("button", { name: "CPU unavailable" })).toHaveAttribute("title", "CPU unavailable");
     await waitFor(() => expect(calls.some(({ cmd }) => cmd === "system_reading")).toBe(true));
 
     await act(() => emit(systemReadingEvent("bar-local"), {
@@ -271,26 +278,26 @@ describe("Workspace bar system readings", () => {
       deliverInitial(systemReading);
       await initial;
     });
-    expect(screen.getByRole("img", { name: "CPU: 30%" })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Memory: 70%" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "CPU: 30%" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Memory: 70%" })).toBeInTheDocument();
     expect(calls.filter(({ cmd }) => cmd === "system_reading")).toHaveLength(1);
   });
 
   it("updates the visible display while the hidden display stays subscribed", async () => {
     mockCommands({ bar_state: () => displayState(3), system_reading: () => systemReading });
     const local = within(render(<BarWindow />).container);
-    await local.findByRole("img", { name: "CPU: 18%" });
+    await local.findByRole("button", { name: "CPU: 18%" });
     mockWindows("bar-external");
     const external = within(render(<BarWindow />).container);
-    await external.findByRole("img", { name: "CPU: 18%" });
+    await external.findByRole("button", { name: "CPU: 18%" });
 
-    await act(() => emit("bar://system-reading/bar-external", { ...systemReading, revision: 2, cpuPercent: 25 }));
-    expect(external.getByRole("img", { name: "CPU: 25%" })).toBeInTheDocument();
-    expect(local.getByRole("img", { name: "CPU: 18%" })).toBeInTheDocument();
+    await act(() => emit(systemReadingEvent("bar-external"), { ...systemReading, revision: 2, cpuPercent: 25 }));
+    expect(external.getByRole("button", { name: "CPU: 25%" })).toBeInTheDocument();
+    expect(local.getByRole("button", { name: "CPU: 18%" })).toBeInTheDocument();
 
-    await act(() => emit("bar://system-reading/bar-local", { ...systemReading, revision: 3, cpuPercent: 30 }));
-    expect(local.getByRole("img", { name: "CPU: 30%" })).toBeInTheDocument();
-    expect(external.getByRole("img", { name: "CPU: 25%" })).toBeInTheDocument();
+    await act(() => emit(systemReadingEvent("bar-local"), { ...systemReading, revision: 3, cpuPercent: 30 }));
+    expect(local.getByRole("button", { name: "CPU: 30%" })).toBeInTheDocument();
+    expect(external.getByRole("button", { name: "CPU: 25%" })).toBeInTheDocument();
   });
 
   it("updates CPU without re-rendering Workspace buttons", async () => {
@@ -298,12 +305,12 @@ describe("Workspace bar system readings", () => {
     try {
       mockCommands({ bar_state: () => displayState(3), system_reading: () => systemReading });
       render(<BarWindow />);
-      await screen.findByRole("img", { name: "CPU: 18%" });
+      await screen.findByRole("button", { name: "CPU: 18%" });
       expect(renderWorkspace).toHaveBeenCalled();
       renderWorkspace.mockClear();
 
       await act(() => emit(systemReadingEvent("bar-local"), { ...systemReading, revision: 2, cpuPercent: 30 }));
-      expect(screen.getByRole("img", { name: "CPU: 30%" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "CPU: 30%" })).toBeInTheDocument();
       expect(renderWorkspace).not.toHaveBeenCalled();
     } finally {
       renderWorkspace.mockRestore();
@@ -316,8 +323,168 @@ describe("Workspace bar system readings", () => {
       system_reading: () => systemReading,
     });
     render(<BarWindow />);
-    expect(await screen.findByRole("img", { name: "Memory: 61%" })).toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: /^CPU/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Memory: 61%" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^CPU/ })).not.toBeInTheDocument();
+  });
+});
+
+const systemPanel: BarPanel = {
+  id: "system",
+  session: 2,
+  width: 450,
+  height: 580,
+  inset: 0,
+  lastStart: 400,
+  overview: null,
+};
+
+const gb = (amount: number) => Math.round(amount * 1024 ** 3);
+const breakdown = { appsBytes: gb(12.6), wiredBytes: gb(3.6), compressedBytes: gb(3.3), cachedBytes: gb(6.1) };
+const systemDetail = {
+  coreLoad: [33, null, 2],
+  coreCounts: { performance: 2, efficiency: 1 },
+  memory: breakdown,
+  pressure: "normal",
+  busiestApps: [
+    { pid: 11, name: "Ghostty", cpuTenths: 124 },
+    { pid: 22, name: "Zed", cpuTenths: 41 },
+    { pid: 33, name: "Arc", cpuTenths: 30 },
+  ],
+} satisfies NonNullable<SystemReading["detail"]>;
+const detailedReading: SystemReading = {
+  ...systemReading,
+  revision: 2,
+  cpuHistory: [10, 20, 41, 18],
+  memory: {
+    usedBytes: breakdown.appsBytes + breakdown.wiredBytes + breakdown.compressedBytes,
+    totalBytes: gb(32),
+    usedPercent: 61,
+  },
+  detail: systemDetail,
+};
+
+describe("System panel", () => {
+  beforeEach(() => mockWindows("bar-local"));
+
+  function mockSystem(state: BarState, openActivity = () => null) {
+    let revision = state.revision;
+    const push = (panel: BarPanel | null) => emit(BAR_STATE_EVENT, { ...state, revision: ++revision, panel });
+    const calls = mockCommands({
+      bar_state: () => state,
+      bar_panel_open: async () => { await push(systemPanel); return null; },
+      bar_panel_close: async () => { await push(null); return null; },
+      system_reading: () => systemReading,
+      open_activity_monitor: openActivity,
+    });
+    render(<BarWindow />);
+    return calls;
+  }
+
+  it.each([
+    { layout: "wings", trigger: "Memory: 61%" },
+    { layout: "rail-right", trigger: "CPU: 18%" },
+  ] as const)("opens from $trigger on $layout and uses the same readings in both places", async ({ layout, trigger }) => {
+    const state = displayState(3, layout === "wings", layout);
+    const calls = mockSystem(state);
+    fireEvent.click(await screen.findByRole("button", { name: trigger }));
+    const panel = await screen.findByRole("dialog", { name: "System" });
+    expect(calls).toContainEqual({ cmd: "bar_panel_open", payload: { id: "system" } });
+
+    await act(() => emit(systemReadingEvent("bar-local"), detailedReading));
+    const cpu = within(panel).getByRole("region", { name: "CPU" });
+    const memory = within(panel).getByRole("region", { name: "Memory" });
+    const cpuSummary = screen.getByRole("button", { name: "CPU: 18%" });
+    expect(cpuSummary).toHaveAttribute("title", `CPU: ${within(cpu).getByText("18%").textContent}`);
+    expect(within(cpu).getByRole("img", { name: "CPU use over the last minute" })).toBeInTheDocument();
+    expect(within(cpu).getByText("average 22% · peak 41%")).toBeInTheDocument();
+    expect(within(cpu).getByText("2 performance · 1 efficiency")).toBeInTheDocument();
+    expect(within(cpu).getByRole("img", { name: "Core 1: 33%" })).toBeInTheDocument();
+    expect(within(cpu).getByRole("img", { name: "Core 2: unavailable" })).toBeInTheDocument();
+    expect(within(memory).getByText("19.5")).toBeInTheDocument();
+    const memorySummary = screen.getByRole("button", { name: "Memory: 61%" });
+    expect(memorySummary).toHaveAttribute("title", "Memory: 61%");
+    expect(within(memory).getByText("of 32 GB · 61%")).toBeInTheDocument();
+    for (const label of ["Apps", "Wired", "Compressed", "Cached files", "12.6 GB", "3.6 GB", "3.3 GB", "6.1 GB"]) {
+      expect(within(memory).getByText(label)).toBeInTheDocument();
+    }
+    expect(within(memory).getByText("Normal pressure")).toBeInTheDocument();
+    const busiest = within(panel).getByRole("region", { name: "Busiest apps" });
+    expect(within(busiest).getAllByRole("listitem").map((app) => app.textContent))
+      .toEqual(["GhGhostty12.4%", "ZeZed4.1%", "ArArc3.0%"]);
+
+    const launch = within(panel).getByRole("button", { name: "Open Activity Monitor" });
+    fireEvent.click(launch);
+    await waitFor(() => expect(calls.some(({ cmd }) => cmd === "open_activity_monitor")).toBe(true));
+
+    await act(() => emit(systemReadingEvent("bar-local"), {
+      ...detailedReading, revision: 3, cpuPercent: 25, cpuHistory: [10, 20, 41, 18, 25],
+    }));
+    expect(screen.getByRole("button", { name: "CPU: 25%" })).toBeInTheDocument();
+    expect(within(cpu).getByText("25%")).toBeInTheDocument();
+    expect(within(cpu).getByText("average 23% · peak 41%")).toBeInTheDocument();
+
+    fireEvent.keyDown(launch, { key: "Escape" });
+    await waitFor(() => expect(panel).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "CPU: 25%" })).toHaveAttribute("aria-expanded", "false");
+    expect(calls.filter(({ cmd }) => cmd === "system_reading")).toHaveLength(1);
+  });
+
+  it("keeps memory available on a narrow rail with window management off", async () => {
+    const state = displayState(0, false, "rail-left");
+    const calls = mockSystem({
+      ...state, display: { ...state.display, narrow: true }, workspaces: { managing: false, rows: [] },
+    });
+    await screen.findByRole("button", { name: "CPU: 18%" });
+    expect(screen.queryByRole("button", { name: /^Memory/ })).not.toBeInTheDocument();
+    await act(() => emit(BAR_FOCUS_EVENT));
+    const cpu = screen.getByRole("button", { name: "CPU: 18%" });
+    await waitFor(() => expect(cpu).toHaveFocus());
+    fireEvent.keyDown(cpu, { key: "Enter" });
+    const panel = await screen.findByRole("dialog", { name: "System" });
+    expect(within(panel).getByRole("heading", { name: "System" })).toHaveFocus();
+    expect(within(panel).getByText("of 32 GB · 61%")).toBeInTheDocument();
+    expect(calls.some(({ cmd }) => cmd === "bar_release")).toBe(false);
+  });
+
+  it("leaves a System button when only Memory is enabled on a narrow display", async () => {
+    const state = displayState(3, true, "wings", [{ id: "cpu", enabled: false }]);
+    mockSystem({ ...state, display: { ...state.display, narrow: true } });
+    const trigger = await screen.findByRole("button", { name: "Open System" });
+    expect(trigger).not.toHaveTextContent("%");
+    expect(screen.queryByRole("button", { name: /^CPU/ })).not.toBeInTheDocument();
+    fireEvent.click(trigger);
+    expect(await screen.findByRole("dialog", { name: "System" })).toBeInTheDocument();
+  });
+
+  it("follows pressure changes and shows empty and unavailable readings", async () => {
+    mockSystem(displayState(3));
+    fireEvent.click(await screen.findByRole("button", { name: "CPU: 18%" }));
+    const panel = await screen.findByRole("dialog", { name: "System" });
+    expect(within(panel).getByText("Measuring app CPU use…")).toBeInTheDocument();
+    await act(() => emit(systemReadingEvent("bar-external"), detailedReading));
+    expect(within(panel).getByText("Pressure unavailable")).toBeInTheDocument();
+
+    const levels = [
+      { pressure: "warning", label: "Pressure warning" },
+      { pressure: "critical", label: "Critical pressure" },
+    ] as const;
+    for (const [index, { pressure, label }] of levels.entries()) {
+      await act(() => emit(systemReadingEvent("bar-local"), {
+        ...detailedReading,
+        revision: 2 + index,
+        detail: { ...systemDetail, pressure, busiestApps: [] },
+      }));
+      expect(within(panel).getByText(label)).toHaveAttribute("data-level", pressure);
+    }
+    expect(within(panel).getByText("No active apps")).toBeInTheDocument();
+  });
+
+  it("shows an error in the panel if Activity Monitor cannot be opened", async () => {
+    mockSystem(displayState(3), () => { throw new Error("Could not start open"); });
+    fireEvent.click(await screen.findByRole("button", { name: "CPU: 18%" }));
+    const panel = await screen.findByRole("dialog", { name: "System" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Open Activity Monitor" }));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("Could not open Activity Monitor");
   });
 });
 

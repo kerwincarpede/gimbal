@@ -11,6 +11,7 @@ function reading(revision: number, cpuPercent: number | null, memoryPercent: num
     revision,
     cpuPercent,
     cpuHistory: [],
+    detail: null,
     memory: memoryPercent === null ? null : { usedBytes: memoryPercent, totalBytes: 100, usedPercent: memoryPercent },
   };
 }
@@ -18,7 +19,7 @@ function reading(revision: number, cpuPercent: number | null, memoryPercent: num
 function expectReading(label: string, glyphs: string) {
   const value = glyphs.trimStart();
   const description = value === "—" ? `${label} unavailable` : `${label}: ${value}`;
-  const widget = screen.getByRole("img", { name: description });
+  const widget = screen.getByRole("button", { name: description });
   expect(widget).toHaveAttribute("title", description);
   const display = widget.querySelector(".bar-system-value");
   expect(display).toHaveAttribute("aria-hidden", "true");
@@ -37,8 +38,13 @@ function expectReading(label: string, glyphs: string) {
 it("shows exact CPU and memory updates without rewriting the glyphs", async () => {
   mockWindows("bar-local");
   mockCommands({ system_reading: () => reading(1, 0, 7) });
-  render(<SystemReadings><SystemWidget kind="cpu" /><SystemWidget kind="memory" /></SystemReadings>);
-  await screen.findByRole("img", { name: "CPU: 0%" });
+  render(
+    <SystemReadings>
+      <SystemWidget kind="cpu" iconOnly={false} expanded={false} onClick={() => {}} />
+      <SystemWidget kind="memory" iconOnly={false} expanded={false} onClick={() => {}} />
+    </SystemReadings>,
+  );
+  await screen.findByRole("button", { name: "CPU: 0%" });
   const cpu = expectReading("CPU", "  0%");
   const memory = expectReading("Memory", "  7%");
 

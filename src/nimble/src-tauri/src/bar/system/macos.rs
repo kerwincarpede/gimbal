@@ -1,10 +1,18 @@
 //! The cheap CPU and VM counters used while the Workspace bar is visible.
 
+use std::cell::OnceCell;
+use std::collections::HashMap;
+use std::ffi::{CStr, CString};
 use std::mem::{MaybeUninit, offset_of, size_of};
 use std::time::Duration;
 use std::{ptr, slice};
 
-use super::sampler::{CpuTicks, MemoryPages, Sample};
+use objc2::rc::autoreleasepool;
+use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
+
+use super::CoreCounts;
+use super::processes::{Pid, Process, ProcessSample};
+use super::sampler::{CpuTicks, DetailSample, MemoryPages, Sample, pressure_level};
 
 /// Monotonic time that includes system sleep, so old readings expire on wake.
 pub(super) fn now() -> Duration {
@@ -18,14 +26,23 @@ pub(super) fn now() -> Duration {
 }
 
 #[derive(Default)]
-pub(super) struct Reader(Option<Host>);
+pub(super) struct Reader {
+    host: Option<Host>,
+    core_counts: OnceCell<Option<CoreCounts>>,
+}
 
 impl Reader {
-    pub(super) fn read(&mut self) -> Sample {
-        let host = self.0.get_or_insert_with(Host::new);
+    pub(super) fn read(&mut self, detail_open: bool) -> Sample {
+        let host = self.host.get_or_insert_with(Host::new);
         Sample {
             cpu: host.cpu_ticks(),
             memory: host.memory_pages(),
+            detail: detail_open.then(|| DetailSample {
+                core_counts: *self.core_counts.get_or_init(core_counts),
+                pressure: sysctl_u32(c"kern.memorystatus_vm_pressure_level")
+                    .and_then(pressure_level),
+                processes: process_sample(),
+            }),
         }
     }
 }
@@ -126,6 +143,7 @@ impl Host {
         (result == libc::KERN_SUCCESS && count as usize >= MIN_WORDS).then_some(MemoryPages {
             internal: stats.internal_page_count,
             purgeable: stats.purgeable_count,
+            external: stats.external_page_count,
             wired: stats.wire_count,
             compressed: stats.compressor_page_count,
             page_size: self.page_size,
@@ -134,19 +152,124 @@ impl Host {
     }
 }
 
+fn process_sample() -> Option<ProcessSample> {
+    // SAFETY: libproc accepts a null buffer to report the required PID count.
+    let count = unsafe { libc::proc_listallpids(ptr::null_mut(), 0) };
+    let count = usize::try_from(count).ok().filter(|&count| count > 0)?;
+    // New processes may appear between the two calls.
+    let mut pids = vec![0; count + 64];
+    let bytes = i32::try_from(pids.len() * size_of::<Pid>()).ok()?;
+    // SAFETY: The buffer holds exactly `bytes` bytes of pid_t storage.
+    let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+    let count = usize::try_from(count).ok().filter(|&count| count > 0)?;
+    pids.truncate(count);
+
+    // SAFETY: The clock takes no arguments. libproc task CPU times use the
+    // same absolute ticks, so the ratio needs no timebase conversion.
+    #[allow(deprecated)]
+    let time = unsafe { libc::mach_absolute_time() };
+    let processes = pids
+        .into_iter()
+        .filter_map(|pid| Some((pid, process(pid)?)))
+        .collect();
+    Some(ProcessSample {
+        time,
+        processes,
+        apps: regular_apps(),
+    })
+}
+
+fn process(pid: Pid) -> Option<Process> {
+    if pid <= 0 {
+        return None;
+    }
+    let mut info = MaybeUninit::<libc::proc_taskallinfo>::uninit();
+    let size = size_of::<libc::proc_taskallinfo>() as i32;
+    // SAFETY: The buffer is sized for PROC_PIDTASKALLINFO's output.
+    let count = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTASKALLINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if count != size {
+        return None;
+    }
+    // SAFETY: libproc filled the complete structure.
+    let info = unsafe { info.assume_init() };
+    Some(Process {
+        parent: info.pbsd.pbi_ppid as Pid,
+        started: (info.pbsd.pbi_start_tvsec, info.pbsd.pbi_start_tvusec),
+        cpu_time: info
+            .ptinfo
+            .pti_total_user
+            .saturating_add(info.ptinfo.pti_total_system),
+    })
+}
+
+fn regular_apps() -> HashMap<Pid, String> {
+    autoreleasepool(|_| {
+        NSWorkspace::sharedWorkspace()
+            .runningApplications()
+            .iter()
+            .filter(|app| {
+                !app.isTerminated()
+                    && app.activationPolicy() == NSApplicationActivationPolicy::Regular
+            })
+            .filter_map(|app| Some((app.processIdentifier(), app.localizedName()?.to_string())))
+            .collect()
+    })
+}
+
 fn total_memory() -> Option<u64> {
-    let mut bytes = 0u64;
-    let mut len = size_of::<u64>();
-    // SAFETY: The name is terminated and the read-only output buffer is `len`
+    let mut bytes = [0; size_of::<u64>()];
+    (sysctl(c"hw.memsize", &mut bytes)? == bytes.len())
+        .then(|| u64::from_ne_bytes(bytes))
+        .filter(|&bytes| bytes > 0)
+}
+
+fn core_counts() -> Option<CoreCounts> {
+    let levels = sysctl_u32(c"hw.nperflevels").filter(|&levels| levels > 0)?;
+    let mut counts = CoreCounts {
+        performance: 0,
+        efficiency: 0,
+    };
+    for level in 0..levels {
+        let name_key = CString::new(format!("hw.perflevel{level}.name")).ok()?;
+        let count_key = CString::new(format!("hw.perflevel{level}.logicalcpu")).ok()?;
+        let count = sysctl_u32(&count_key)?;
+        let mut name = [0; 64];
+        let len = sysctl(&name_key, &mut name)?;
+        let name = CStr::from_bytes_with_nul(&name[..len]).ok()?;
+        match name.to_bytes() {
+            b"Efficiency" => counts.efficiency += count,
+            b"Performance" | b"Super" => counts.performance += count,
+            _ => return None,
+        }
+    }
+    Some(counts)
+}
+
+fn sysctl_u32(name: &CStr) -> Option<u32> {
+    let mut value = [0; size_of::<u32>()];
+    (sysctl(name, &mut value)? == value.len()).then(|| u32::from_ne_bytes(value))
+}
+
+fn sysctl(name: &CStr, output: &mut [u8]) -> Option<usize> {
+    let mut len = output.len();
+    // SAFETY: The name is terminated and the writable buffer is `len`
     // bytes long. Nothing is written to the sysctl.
     let result = unsafe {
         libc::sysctlbyname(
-            c"hw.memsize".as_ptr(),
-            ptr::from_mut(&mut bytes).cast(),
+            name.as_ptr(),
+            output.as_mut_ptr().cast(),
             &mut len,
             ptr::null_mut(),
             0,
         )
     };
-    (result == 0 && len == size_of::<u64>() && bytes > 0).then_some(bytes)
+    (result == 0 && len <= output.len()).then_some(len)
 }

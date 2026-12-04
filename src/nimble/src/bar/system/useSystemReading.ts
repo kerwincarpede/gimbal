@@ -1,6 +1,9 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useEffect, useState } from "react";
+import { createContext, useEffect, useState } from "react";
 import { systemReading, systemReadingEvent, type SystemReading } from "./api";
+
+/** The full reading, consumed only by an open System panel. */
+export const SystemPanelReading = createContext<SystemReading | null>(null);
 
 /** A single subscription for both system widgets and their detail panel. */
 export function useSystemReading() {

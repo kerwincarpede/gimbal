@@ -1,5 +1,5 @@
-import { createContext, useContext, type ReactNode } from "react";
-import { useSystemReading } from "./useSystemReading";
+import { createContext, useContext, type MouseEventHandler, type ReactNode } from "react";
+import { SystemPanelReading, useSystemReading } from "./useSystemReading";
 import "./system.css";
 
 const CpuPercent = createContext<number | null>(null);
@@ -36,18 +36,26 @@ export function SystemReadings({ children }: { children: ReactNode }) {
   const reading = useSystemReading();
   return (
     <CpuPercent value={reading?.cpuPercent ?? null}>
-      <MemoryPercent value={reading?.memory?.usedPercent ?? null}>{children}</MemoryPercent>
+      <MemoryPercent value={reading?.memory?.usedPercent ?? null}>
+        <SystemPanelReading value={reading}>{children}</SystemPanelReading>
+      </MemoryPercent>
     </CpuPercent>
   );
 }
 
 /** A compact percentage with an icon that stays legible in the rail. */
-export function SystemWidget({ kind }: { kind: "cpu" | "memory" }) {
+export function SystemWidget({ kind, iconOnly, expanded, onClick }: {
+  kind: "cpu" | "memory";
+  iconOnly: boolean;
+  expanded: boolean;
+  onClick: MouseEventHandler<HTMLButtonElement>;
+}) {
   const percent = useContext(kind === "cpu" ? CpuPercent : MemoryPercent);
   const label = kind === "cpu" ? "CPU" : "Memory";
-  const description = percent === null ? `${label} unavailable` : `${label}: ${percent}%`;
+  const description = iconOnly ? "Open System" : percent === null ? `${label} unavailable` : `${label}: ${percent}%`;
   return (
-    <span className={`bar-system-reading bar-system-${kind}`} role="img" aria-label={description} title={description}>
+    <button type="button" className={`bar-slot bar-system-reading bar-system-${kind}`} aria-label={description}
+      title={description} aria-haspopup="dialog" aria-expanded={expanded} data-panel-trigger onClick={onClick}>
       {kind === "cpu" ? (
         <svg className="i" viewBox="0 0 24 16" aria-hidden="true">
           <path d="M1 11l3-2 3 1 4-4 4 2 4-4 3 2h1" />
@@ -58,7 +66,7 @@ export function SystemWidget({ kind }: { kind: "cpu" | "memory" }) {
           <path d="M5 1v2m3-2v2m3-2v2M5 13v2m3-2v2m3-2v2" />
         </svg>
       )}
-      <PercentGlyphs percent={percent} />
-    </span>
+      {!iconOnly && <PercentGlyphs percent={percent} />}
+    </button>
   );
 }

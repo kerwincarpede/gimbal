@@ -26,6 +26,7 @@ pub(crate) fn is_open(app: &tauri::AppHandle, id: PanelId) -> bool {
 #[serde(rename_all = "camelCase")]
 pub(crate) enum PanelId {
     Overview,
+    System,
 }
 
 /// Mirrors `BarPanel` in `src/bar/api.ts`. The detail lives only as long as the panel.

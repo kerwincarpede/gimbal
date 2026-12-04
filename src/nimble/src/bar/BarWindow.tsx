@@ -4,7 +4,7 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import { Icon } from "../app/icons";
 import { liveWorkspaces } from "../live-workspaces/api";
-import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, barClose, barOpenWorkspaces, barPanelClose, barPanelOpen, barRelease, barState, type BarState } from "./api";
+import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, barClose, barOpenWorkspaces, barPanelClose, barPanelOpen, barRelease, barState, type BarPanelId, type BarState } from "./api";
 import { PanelHost } from "./panels/PanelHost";
 import { moveFocus } from "./keyboard";
 import { SystemReadings, SystemWidget } from "./system/SystemWidget";
@@ -12,6 +12,8 @@ import { WorkspaceButton } from "./WorkspaceButtons";
 import { limitSlots, splitSlots, workspaceSlots } from "./workspaces";
 import { widgetGroups } from "./widgets";
 import "./bar.css";
+
+const SYSTEM_AND_WORKSPACE_STOPS = "nav .bar-slot, .bar-system-reading";
 
 /** A bar lives in its own webview and only updates when Rust sends new state. */
 export default function BarWindow() {
@@ -28,7 +30,7 @@ function Bar() {
   // Set while `bar-focus` has the keyboard, so the white outline shows only then.
   const [keyboard, setKeyboard] = useState(false);
   const bar = useRef<HTMLElement>(null);
-  const [overviewTrigger, setOverviewTrigger] = useState<HTMLButtonElement | null>(null);
+  const [panelTrigger, setPanelTrigger] = useState<HTMLButtonElement | null>(null);
   const panel = state?.panel;
   const changingPanel = useRef(false);
   const run = (action: Promise<unknown>) => {
@@ -41,15 +43,13 @@ function Bar() {
     changingPanel.current = true;
     run(action().finally(() => { changingPanel.current = false; }));
   };
-  const closeOverview = () => changePanel(barPanelClose);
-  const toggleOverview = (trigger: HTMLButtonElement) => {
-    if (panel) {
-      closeOverview();
-    } else {
-      setOverviewTrigger(trigger);
-      changePanel(() => barPanelOpen("overview"));
-    }
-  };
+  const closePanel = () => changePanel(barPanelClose);
+  const togglePanel = (id: BarPanelId, trigger: HTMLButtonElement) => changePanel(() => {
+    if (panel?.id === id) return barPanelClose();
+    setPanelTrigger(trigger);
+    return barPanelOpen(id);
+  });
+  const toggleOverview = (trigger: HTMLButtonElement) => togglePanel("overview", trigger);
   const switchTo = (name: string) => run(liveWorkspaces({ kind: "manage", action: { switch: name } }));
 
   const switchFromOverview = (name: string) => changePanel(async () => {
@@ -57,7 +57,9 @@ function Bar() {
     await liveWorkspaces({ kind: "manage", action: { switch: name } });
   });
 
-  const stops = () => Array.from(bar.current?.querySelectorAll<HTMLButtonElement>("nav .bar-slot") ?? []);
+  const stops = (includeSystem: boolean) => Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(
+    includeSystem ? SYSTEM_AND_WORKSPACE_STOPS : "nav .bar-slot",
+  ) ?? []);
   const leave = () => {
     setKeyboard(false);
     // The outline belongs to keyboard mode, so no slot keeps focus after it.
@@ -67,13 +69,14 @@ function Bar() {
   const onKeyDown = (event: globalThis.KeyboardEvent) => {
     if (event.key === "Escape") {
       event.preventDefault();
-      if (panel) closeOverview();
+      if (panel) closePanel();
       else leave();
       return;
     }
     if (panel) return;
-    const buttons = stops();
-    const index = buttons.findIndex((button) => button === document.activeElement);
+    const active = document.activeElement;
+    const buttons = stops(event.key === "Tab" || Boolean(active?.matches(".bar-system-reading")));
+    const index = buttons.findIndex((button) => button === active);
     if (event.key === "Enter" || event.key === " ") {
       if (index >= 0) {
         event.preventDefault();
@@ -100,7 +103,7 @@ function Bar() {
     if (!panel) return;
     const onPointerDown = (event: PointerEvent) => {
       if (event.target instanceof Element && !event.target.closest(".bar-panel, [data-panel-trigger]")) {
-        closeOverview();
+        closePanel();
       }
     };
     document.addEventListener("pointerdown", onPointerDown);
@@ -127,7 +130,7 @@ function Bar() {
       if (disposed) return;
       setKeyboard(true);
       if (document.activeElement?.closest(".bar-panel")) return;
-      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("nav .bar-slot"));
+      const buttons = Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(SYSTEM_AND_WORKSPACE_STOPS) ?? []);
       (buttons.find((button) => button.hasAttribute("aria-current")) ?? buttons[0])?.focus();
     });
     // Rust has already released the keyboard, so only the page's own state resets.
@@ -160,13 +163,13 @@ function Bar() {
       slot={slot}
       onSwitch={switchTo}
       onOverview={toggleOverview}
-      overviewOpen={Boolean(panel)}
+      overviewOpen={panel?.id === "overview"}
     />
   ));
   if (overflow) {
     buttons.push(
       <button key="overflow" type="button" className="bar-slot bar-overflow"
-        aria-label={`${overflow} more Workspaces`} aria-haspopup="dialog" aria-expanded={Boolean(panel)}
+        aria-label={`${overflow} more Workspaces`} aria-haspopup="dialog" aria-expanded={panel?.id === "overview"}
         data-panel-trigger onClick={(event) => toggleOverview(event.currentTarget)}>
         +{overflow}
       </button>,
@@ -179,9 +182,15 @@ function Bar() {
     "--bar-camera-offset": `${display.notchOffset}px`,
   } as CSSProperties;
   const groups = widgetGroups(display.widgets);
+  // Keep a System entry point on narrow displays when only Memory is enabled.
+  const memoryIconOnly = display.narrow && !groups.right.includes("cpu");
   const widget = (id: string) => {
-    if (id === "cpu" || (id === "memory" && !display.narrow)) {
-      return <SystemWidget key={id} kind={id} />;
+    if (id === "cpu" || (id === "memory" && (!display.narrow || memoryIconOnly))) {
+      return (
+        <SystemWidget key={id} kind={id}
+          iconOnly={id === "memory" && memoryIconOnly} expanded={panel?.id === "system"}
+          onClick={(event) => togglePanel("system", event.currentTarget)} />
+      );
     }
     if (id !== "workspaces") return null;
     return (
@@ -208,13 +217,13 @@ function Bar() {
   );
   const className = `workspace-bar bar-${display.layout}${rail ? " bar-rail" : ""}${display.narrow ? " bar-narrow" : ""}`;
 
-  const detail = panel && workspaces.managing && (
+  const detail = panel && (panel.id === "system" || workspaces.managing) && (
     <PanelHost
       key={panel.session}
       panel={panel}
       displayId={display.id}
       layout={display.layout}
-      trigger={overviewTrigger}
+      trigger={panelTrigger}
       onSwitch={switchFromOverview}
     />
   );
