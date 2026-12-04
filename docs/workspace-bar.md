@@ -26,7 +26,7 @@ A display narrower than about 1,500 points is flagged narrow, and the Front app 
 
 ## Front app
 
-The **Front app** widget, at the left end, shows the icon and name of the app in front. It follows the app as you switch, and macOS tells Nimble only when the app changes. Nimble itself never takes its place, so clicking the bar keeps showing the app you were using. Choose it to open a panel with:
+The **Front app** widget, at the left end, shows the icon and name of the app in front. It follows the app as you switch, and macOS tells Nimble only when the app changes. Nimble itself never takes its place, so clicking the bar keeps showing the app you were using. If that app quits, the widget goes away until another app comes forward. Choose it to open a panel with:
 
 - **Hide** and **Quit**, which do what the app's own ⌘H and ⌘Q do. An app that asks to save first still does.
 - **Windows**: each window of the app, with the Workspace it is in. Choose one to switch to that Workspace and focus the window. Minimised windows are dimmer, and choosing one brings it back from the Dock first, so it joins the Workspace showing. While window management is off, the Workspace names are left out.

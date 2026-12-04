@@ -617,6 +617,27 @@ describe("Centre wing", () => {
     expect(animate).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the front app in the wing's leading half, as an icon on a narrow display, and opens its panel", async () => {
+    const state = { ...wingState(4, true, true), frontApp: notes };
+    const calls = mockCommands({
+      bar_state: () => state,
+      bar_wing_update: () => null,
+      bar_panel_open: async () => {
+        await emit(BAR_STATE_EVENT, { ...state, revision: 2, panel: frontAppPanel });
+        return null;
+      },
+      menus: () => ({ accessible: true, windows: [], others: [] }),
+    });
+    render(<BarWindow />);
+    const widget = await screen.findByRole("button", { name: "Notes, front app" });
+    expect(widget).not.toHaveTextContent("Notes");
+    const bar = screen.getByRole("main");
+    expect(bar.querySelector(".centre-wing-left")).toContainElement(widget);
+    fireEvent.click(widget);
+    expect(await screen.findByRole("dialog", { name: "Front app" })).toBeInTheDocument();
+    expect(calls).toContainEqual({ cmd: "bar_panel_open", payload: { id: "frontApp" } });
+  });
+
   it("shows the wing and finishes its fold without animations under reduced motion", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     const state = wingState(4, true);

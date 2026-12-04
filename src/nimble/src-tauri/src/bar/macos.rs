@@ -20,7 +20,8 @@ use objc2_app_kit::{
     NSMainMenuWindowLevel, NSPanel, NSResponder, NSScreen, NSStatusWindowLevel, NSWindow,
     NSWindowCollectionBehavior, NSWindowLevel, NSWindowStyleMask, NSWorkspace,
     NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceDidActivateApplicationNotification,
-    NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
+    NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceScreensDidSleepNotification,
+    NSWorkspaceScreensDidWakeNotification,
 };
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSObjectProtocol, NSPoint, NSRect, NSSize,
@@ -577,6 +578,14 @@ fn observe(app: &AppHandle) {
             Some(NSWorkspaceDidActivateApplicationNotification),
             None,
         );
+        // The app kept in the bar while Nimble is in front can quit with no
+        // activation to follow.
+        workspace.addObserver_selector_name_object(
+            &observer,
+            sel!(barFrontAppChanged:),
+            Some(NSWorkspaceDidTerminateApplicationNotification),
+            None,
+        );
     }
     OBSERVER.with_borrow_mut(|slot| *slot = Some(observer));
 }
@@ -588,7 +597,12 @@ fn update_front_app(app: &AppHandle) {
     let state = app.state::<State>();
     let snapshots = {
         let mut registry = state.registry.lock().unwrap();
-        let next = menus::shown_after(&registry.front_app, current, std::process::id() as i32);
+        let next = menus::shown_after(
+            &registry.front_app,
+            current,
+            std::process::id() as i32,
+            menus::is_running,
+        );
         if registry.front_app == next {
             return;
         }

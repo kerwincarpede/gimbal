@@ -78,14 +78,17 @@ pub(super) fn count_apps(
 
 /// The app the bar shows after a change. Nimble itself never replaces it:
 /// opening a panel or clicking the bar can make Nimble the front app, and the
-/// panel is there to hide, quit and list the app that was in front before.
+/// panel is there to hide, quit and list the app that was in front before. The
+/// kept app is dropped once it is no longer running, so the bar never offers
+/// to hide or quit an app that has gone.
 pub(crate) fn shown_after(
     previous: &Option<FrontApp>,
     current: Option<FrontApp>,
     own_pid: i32,
+    running: impl Fn(i32) -> bool,
 ) -> Option<FrontApp> {
     match current {
-        Some(app) if app.pid == own_pid => previous.clone(),
+        Some(app) if app.pid == own_pid => previous.clone().filter(|app| running(app.pid)),
         other => other,
     }
 }
@@ -151,16 +154,30 @@ mod tests {
     #[test]
     fn nimble_never_replaces_the_app_that_was_in_front() {
         let calculator = Some(app(7, "Calculator"));
+        let alive = |_| true;
         assert_eq!(
-            shown_after(&calculator, Some(app(1, "Nimble")), 1),
+            shown_after(&calculator, Some(app(1, "Nimble")), 1, alive),
             calculator
         );
-        assert_eq!(shown_after(&None, Some(app(1, "Nimble")), 1), None);
+        assert_eq!(shown_after(&None, Some(app(1, "Nimble")), 1, alive), None);
         assert_eq!(
-            shown_after(&calculator, Some(app(9, "Notes")), 1),
+            shown_after(&calculator, Some(app(9, "Notes")), 1, alive),
             Some(app(9, "Notes"))
         );
-        assert_eq!(shown_after(&calculator, None, 1), None);
+        assert_eq!(shown_after(&calculator, None, 1, alive), None);
+    }
+
+    #[test]
+    fn the_kept_app_is_dropped_once_it_quits_while_nimble_is_in_front() {
+        let notes = Some(app(7, "Notes"));
+        let nimble = || Some(app(1, "Nimble"));
+        assert_eq!(shown_after(&notes, nimble(), 1, |pid| pid == 7), notes);
+        assert_eq!(shown_after(&notes, nimble(), 1, |_| false), None);
+        // An app that is in front is trusted, whatever the check says.
+        assert_eq!(
+            shown_after(&notes, Some(app(9, "Safari")), 1, |_| false),
+            Some(app(9, "Safari"))
+        );
     }
 
     #[test]

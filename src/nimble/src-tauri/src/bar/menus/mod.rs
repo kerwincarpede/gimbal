@@ -14,7 +14,7 @@ use tauri::WebviewWindow;
 #[cfg(target_os = "macos")]
 pub(crate) use front_app::{FrontApp, shown_after};
 #[cfg(target_os = "macos")]
-pub(super) use macos::current_front_app;
+pub(super) use macos::{current_front_app, is_running};
 
 /// Mirrors `MenusRequest` in `src/bar/menus/api.ts`. Later menus add variants.
 #[derive(Debug, Deserialize)]
