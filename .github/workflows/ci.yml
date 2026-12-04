@@ -105,15 +105,14 @@ jobs:
             src/nimble/src-tauri/target/llvm-cov/html/
             src/nimble/src-tauri/target/llvm-cov/lcov.info
 
-  # Runs the Rust tests on Windows and macOS, so code behind #[cfg(windows)]
-  # and #[cfg(target_os = "macos")] is tested as well as built. Checks runs
-  # them on Linux.
+  # Runs the Rust tests on Windows, so code behind #[cfg(windows)] is tested as
+  # well as built. Checks runs them on Linux, and the macos job on macOS.
   rust-tests:
     name: Rust tests (${{ matrix.platform }})
     strategy:
       fail-fast: false
       matrix:
-        platform: [windows-latest, macos-latest]
+        platform: [windows-latest]
     runs-on: ${{ matrix.platform }}
     defaults:
       run:
@@ -146,7 +145,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [ubuntu-24.04, windows-latest, macos-latest]
+        platform: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v7
@@ -157,7 +156,32 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_LTO: 'false'
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
-        run: npm run tauri -- build --no-bundle ${{ runner.os == 'macOS' && '--target aarch64-apple-darwin' || '' }}
+        run: npm run tauri -- build --no-bundle
+
+  # One job runs the Rust tests and links the app on macOS. GitHub runs at most
+  # five macOS jobs at a time per account, so each run takes one macOS runner
+  # rather than two. Releases skip the link, since installers.yml builds there.
+  macos:
+    name: macOS (Rust tests and build)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: src/nimble
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-native-build
+
+      # Produces dist/, which the Rust build embeds.
+      - run: npm run build
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Link native app without bundling
+        # Runs after failed tests too, so one run reports both.
+        if: ${{ !cancelled() && inputs.release_id == '' }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+        run: npm run tauri -- build --no-bundle --target aarch64-apple-darwin
 
   installers:
     if: inputs.release_id != ''

@@ -34,7 +34,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## CI
 
-`.github/workflows/ci.yml` runs Checks on Linux, the Rust tests on Windows and macOS, and links the app without bundling on three runners for every pull request.
+`.github/workflows/ci.yml` runs Checks on Linux, the Rust tests on Windows and macOS, and links the app without bundling on three runners for every pull request. macOS tests and links in one job, since GitHub runs at most five macOS jobs at a time per account.
 
 `.github/workflows/installers.yml` is the separate installer check. Pull requests do not run it automatically. Run it on your branch whenever a change touches packaging inputs (`src-tauri/` outside `src/` and `tests/`, a binary in `src-tauri/src/bin/`, `.github/scripts/`, `.github/actions/`, workflows, `package.json`, `package-lock.json`, `.cargo/` or `.gitattributes`) or needs downloadable installers:
 
