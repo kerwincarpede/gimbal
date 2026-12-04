@@ -25,8 +25,33 @@ export interface FrontAppDetail {
   others: OtherApp[];
 }
 
+/** One menu on the front app's menu bar. Mirrors `MenuTitle` in src-tauri/src/bar/menus/app_menu.rs. */
+export interface MenuTitle {
+  /** Its place on the menu bar, which names the menu in later requests. */
+  index: number;
+  title: string;
+}
+
+/** A mark beside a menu item. */
+export type MenuMark = "check" | "mixed";
+
+/** One row of an open menu. Mirrors `MenuEntry` in src-tauri/src/bar/menus/app_menu.rs. */
+export interface MenuEntry {
+  /** Its place in the menu, counting separators. */
+  index: number;
+  title: string;
+  separator: boolean;
+  enabled: boolean;
+  mark: MenuMark | null;
+  /** The shortcut as the app's menu shows it, such as ⇧⌘N. */
+  shortcut: string | null;
+  /** Whether choosing the row opens a submenu. */
+  submenu: boolean;
+}
+
 /** The requests that act on the front app or the apps around it. */
 export type AppRequest =
+  | { kind: "pressMenuItem"; pid: number; path: number[]; title: string }
   | { kind: "hideApp"; pid: number }
   | { kind: "quitApp"; pid: number }
   | { kind: "activateApp"; bundleId: string }
@@ -35,10 +60,15 @@ export type AppRequest =
 /** Mirrors `MenusRequest` in src-tauri/src/bar/menus/mod.rs. */
 export type MenusRequest =
   | { kind: "frontApp"; pid: number; workspace: string | null }
+  | { kind: "menuBar"; pid: number }
+  | { kind: "menuItems"; pid: number; path: number[] }
   | AppRequest;
 
 export type MenusResults = {
   frontApp: FrontAppDetail;
+  menuBar: MenuTitle[];
+  menuItems: MenuEntry[];
+  pressMenuItem: null;
   hideApp: null;
   quitApp: null;
   activateApp: null;

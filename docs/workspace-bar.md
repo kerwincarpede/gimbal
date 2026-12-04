@@ -28,11 +28,12 @@ A display narrower than about 1,500 points is flagged narrow, and the Front app 
 
 The **Front app** widget, at the left end, shows the icon and name of the app in front. It follows the app as you switch, and macOS tells Nimble only when the app changes. Nimble itself never takes its place, so clicking the bar keeps showing the app you were using. If that app quits, the widget goes away until another app comes forward. Choose it to open a panel with:
 
+- **The app's own menus**, as a row of chips above everything else. Choose a chip to open that menu, and an item with an arrow to open its submenu in place. Each item shows its shortcut, a check or dash when it is on, and is dimmer when the app has switched it off. Choosing an item closes the panel and presses it in the app, so it does what the same item in the native menu bar does. Nimble reads a menu only when you open it, and a submenu only when you open that.
 - **Hide** and **Quit**, which do what the app's own ⌘H and ⌘Q do. An app that asks to save first still does.
 - **Windows**: each window of the app, with the Workspace it is in. Choose one to switch to that Workspace and focus the window. Minimised windows are dimmer, and choosing one brings it back from the Dock first, so it joins the Workspace showing. While window management is off, the Workspace names are left out.
 - **Also in** the Workspace showing on this display: the other apps that have windows there, with how many. Choose one to bring it forward.
 
-Nimble reads the windows only while the panel is open. Listing them needs the Accessibility permission Nimble already asks for. Without it the panel still has Hide and Quit, and an **Open Permissions** item that the same keys reach. Choose an item to close the panel and run it. Press Escape, click outside the panel or switch apps to close it without running anything.
+Nimble reads the menus and windows only while the panel is open. Reading them, and pressing a menu item, needs the Accessibility permission Nimble already asks for. Without it the panel still has Hide and Quit, and an **Open Permissions** item that the same keys reach. An app with no menu bar shows no chips. If an app changes a menu between reading it and your choice, Nimble does not press the item and asks you to open the menu again. Choose an item to close the panel and run it. Press Escape, click outside the panel or switch apps to close it without running anything.
 
 ## Keep the display awake
 
@@ -61,7 +62,7 @@ Run `nimble bar-focus`, or press a key bound to it, to move the keyboard to the 
 - The arrow keys, Tab and Shift+Tab move it to every Workspace and the **+N** count, wrapping at the ends. Home and End jump to the first and last.
 - Return or Space switches to a different Workspace and gives the keyboard back to the app in front. On the current Workspace or **+N**, it opens the overview.
 - In the overview, use Left and Right to move within a display row, or Up and Down to move to another row. Press Return to switch to the focused Workspace.
-- Tab and Shift+Tab also reach the front app and the readings on the right. Return or Space on the front app opens its panel, with the keyboard on its first item. Use the arrow keys, Tab, Home and End to move between items, Return or Space to run one, and Escape to close the panel.
+- Tab and Shift+Tab also reach the front app and the readings on the right. Return or Space on the front app opens its panel, with the keyboard on its first item. Use the arrow keys, Tab, Home and End to move between items, Return or Space to run one, and Escape to close the panel. In the front app panel, Left and Right move between the menu chips, and Down opens the chosen menu with the keyboard on its first item. Inside a menu, Right opens a submenu and Left closes it, and Left or Right on the top level goes to the neighbouring menu.
 - Escape, or clicking another app, also gives the keyboard back. The outline goes away when the keyboard does.
 
 `bar-focus` reports an error when no bar is showing, for example while the display sleeps or Nimble has the bar off. It is only available on macOS.

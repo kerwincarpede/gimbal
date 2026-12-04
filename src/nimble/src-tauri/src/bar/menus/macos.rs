@@ -20,6 +20,16 @@ pub(super) fn handle(request: MenusRequest) -> Result<Value, String> {
             serde_json::to_value(front_app_detail(pid, workspace.as_deref()))
                 .map_err(|error| error.to_string())
         }
+        MenusRequest::MenuBar { pid } => {
+            serde_json::to_value(super::ax_menu::titles(pid)).map_err(|error| error.to_string())
+        }
+        MenusRequest::MenuItems { pid, path } => {
+            serde_json::to_value(super::ax_menu::items(pid, &path)?)
+                .map_err(|error| error.to_string())
+        }
+        MenusRequest::PressMenuItem { pid, path, title } => {
+            super::ax_menu::press(pid, &path, &title).map(|()| Value::Null)
+        }
         MenusRequest::HideApp { pid } => {
             let app = running(pid)?;
             // `hide` can answer false while the app still hides, for example

@@ -626,7 +626,7 @@ describe("Centre wing", () => {
         await emit(BAR_STATE_EVENT, { ...state, revision: 2, panel: frontAppPanel });
         return null;
       },
-      menus: () => ({ accessible: true, windows: [], others: [] }),
+      menus: ({ request }) => (request.kind === "menuBar" ? [] : { accessible: true, windows: [], others: [] }) as never,
     });
     render(<BarWindow />);
     const widget = await screen.findByRole("button", { name: "Notes, front app" });
@@ -784,7 +784,7 @@ describe("front app panel", () => {
       bar_state: () => state,
       bar_panel_open: async () => { await push(frontAppPanel); return null; },
       bar_panel_close: async () => { await push(null); return null; },
-      menus: ({ request }) => request.kind === "frontApp" ? detail : null,
+      menus: ({ request }) => request.kind === "frontApp" ? detail : request.kind === "menuBar" ? [] : null,
     });
     render(<BarWindow />);
     return calls;

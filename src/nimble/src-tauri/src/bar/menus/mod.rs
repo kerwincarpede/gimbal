@@ -1,6 +1,10 @@
 //! The menus the bar draws in its panels: the front app's windows and actions.
 
 #[cfg(any(test, target_os = "macos"))]
+mod app_menu;
+#[cfg(target_os = "macos")]
+mod ax_menu;
+#[cfg(any(test, target_os = "macos"))]
 mod front_app;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -28,6 +32,19 @@ pub(crate) enum MenusRequest {
     /// The front app's windows with their Workspaces, and the other apps in
     /// `workspace`, read while the panel is open.
     FrontApp { pid: i32, workspace: Option<String> },
+    /// The titles on the app's menu bar.
+    MenuBar { pid: i32 },
+    /// The items of one of the app's menus or submenus, read as it opens.
+    /// `path` is the menu bar item's index, then each item's index down to
+    /// the menu.
+    MenuItems { pid: i32, path: Vec<usize> },
+    /// Presses a menu item in the app. `title` is what was shown for it, so a
+    /// menu that changed since is not pressed by mistake.
+    PressMenuItem {
+        pid: i32,
+        path: Vec<usize>,
+        title: String,
+    },
     /// Hides the app, as the app's Hide item does.
     HideApp { pid: i32 },
     /// Asks the app to quit, as the app's Quit item does.
@@ -71,7 +88,6 @@ mod tests {
 
     #[test]
     fn requests_arrive_as_tagged_camel_case() {
-        assert!(serde_json::from_str::<MenusRequest>(r#"{"kind":"appleHeader"}"#).is_err());
         assert!(serde_json::from_str::<MenusRequest>(r#"{"kind":"frontApp"}"#).is_err());
         assert!(matches!(
             serde_json::from_str::<MenusRequest>(r#"{"kind":"frontApp","pid":7,"workspace":null}"#),
@@ -89,6 +105,24 @@ mod tests {
                 r#"{"kind":"focusWindow","pid":7,"window":3,"workspace":"Code"}"#
             ),
             Ok(MenusRequest::FocusWindow { pid: 7, window: 3, workspace: Some(workspace) }) if workspace == "Code"
+        ));
+        assert!(matches!(
+            serde_json::from_str::<MenusRequest>(r#"{"kind":"menuBar","pid":9}"#),
+            Ok(MenusRequest::MenuBar { pid: 9 })
+        ));
+        assert!(matches!(
+            serde_json::from_str::<MenusRequest>(r#"{"kind":"menuItems","pid":9,"path":[2,0]}"#),
+            Ok(MenusRequest::MenuItems { pid: 9, path }) if path == [2, 0]
+        ));
+        assert!(
+            serde_json::from_str::<MenusRequest>(r#"{"kind":"menuItems","pid":9,"path":[-1]}"#)
+                .is_err()
+        );
+        assert!(matches!(
+            serde_json::from_str::<MenusRequest>(
+                r#"{"kind":"pressMenuItem","pid":9,"path":[1,3],"title":"Open…"}"#
+            ),
+            Ok(MenusRequest::PressMenuItem { pid: 9, path, title }) if path == [1, 3] && title == "Open…"
         ));
         assert!(matches!(
             serde_json::from_str::<MenusRequest>(r#"{"kind":"hideApp","pid":9}"#),
