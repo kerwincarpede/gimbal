@@ -1,5 +1,7 @@
 //! The Workspace bar and its desktop integration.
 
+#[cfg(any(test, target_os = "macos"))]
+mod edge;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod layout;
 #[cfg(target_os = "macos")]
