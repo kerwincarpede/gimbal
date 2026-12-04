@@ -91,6 +91,7 @@ pub fn run() {
             bar::ai_usage::ai_usage,
             bar::ai_usage::ai_usage_refresh,
             bar::device::device_reading,
+            bar::device::set_display_awake,
             bar::device::set_volume,
             bar::device::set_muted,
             bar::panels::bar_panel_open,
@@ -127,8 +128,9 @@ pub fn run() {
                 tauri::RunEvent::ExitRequested { code, api, .. } => {
                     manager::recover_before_exit(app, code, &api);
                 }
-                // Give Caps Lock back before Nimble goes.
                 tauri::RunEvent::Exit => {
+                    bar::device::shutdown(app);
+                    // Give Caps Lock back before Nimble goes.
                     leader::hyper::restore(app);
                     // Give windows their own borders back.
                     highlight::stop();

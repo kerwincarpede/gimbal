@@ -22,6 +22,7 @@ export const WINDOW_COMMANDS = [
   "join left", "join down", "join up", "join right",
   "previous", "next", "resize shrink", "resize grow", "balance",
   "toggle-layout", "toggle-float", "toggle-fullscreen", "flatten", "close-others", "bar-focus",
+  "toggle-display-awake",
 ] as const;
 export type WindowCommand = typeof WINDOW_COMMANDS[number];
 
@@ -57,7 +58,8 @@ const MODIFIER_ALIASES: Record<string, string> = {
   control: "control", ctrl: "control", alt: "alt", option: "alt", shift: "shift",
   super: "super", meta: "super", cmd: "super", command: "super", cmdorctrl: "super", commandorcontrol: "super",
 };
-const MODIFIER_ORDER = ["control", "alt", "shift", "super"];
+/** The order Nimble writes a chord's modifiers in, everywhere it shows one. */
+export const MODIFIER_ORDER = ["control", "alt", "shift", "super"];
 const SHORT_KEYS: Record<string, string> = { comma: ",", period: ".", slash: "/", semicolon: ";", quote: "'", minus: "-", equal: "=", bracketleft: "[", bracketright: "]", backquote: "`" };
 
 /** The main key of a chord, the same however it is spelled: `KeyJ` and `j` are `j`. */
@@ -193,6 +195,7 @@ const WINDOW_WORDS: Record<string, string> = {
   "toggle-layout": "switches between Tiles and Accordion", "toggle-float": "floats or tiles the window",
   "toggle-fullscreen": "makes the window fill the display", "close-others": "closes the other windows",
   reload: "reloads tiling.toml", service: "starts service mode", "bar-focus": "moves the keyboard to the Workspace bar",
+  "toggle-display-awake": "keeps the display awake or lets it sleep",
 };
 const DIRECTION_WORDS: Record<string, string> = { left: "to the left", right: "to the right", up: "above", down: "below" };
 
@@ -330,7 +333,7 @@ const WINDOW_SUGGESTIONS: [WindowCommand, string][] = [
   ["previous", "Alt+BracketLeft"], ["next", "Alt+BracketRight"],
   ["resize shrink", "Alt+Minus"], ["resize grow", "Alt+Equal"], ["balance", "Alt+Shift+Equal"],
   ["toggle-layout", "Alt+Slash"], ["toggle-float", "Alt+Shift+Space"], ["toggle-fullscreen", "Alt+Shift+F"],
-  ["bar-focus", "Alt+B"],
+  ["bar-focus", "Alt+B"], ["toggle-display-awake", "Alt+C"],
 ];
 
 /**

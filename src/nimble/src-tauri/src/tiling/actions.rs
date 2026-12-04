@@ -29,6 +29,8 @@ pub enum Action {
     Service,
     /// Gives keyboard focus to this display's Workspace bar.
     BarFocus,
+    /// Starts or stops keeping the display awake, without editing a layout.
+    ToggleDisplayAwake,
 }
 
 impl Action {
@@ -49,6 +51,7 @@ impl Action {
             "reload" => Reload,
             "service" => Service,
             "bar-focus" => BarFocus,
+            "toggle-display-awake" => ToggleDisplayAwake,
             _ => {
                 let (verb, dir) = command.split_once(' ')?;
                 let dir = match dir {
@@ -592,6 +595,20 @@ mod tests {
     fn bar_focus_is_a_command_without_arguments() {
         assert_eq!(Action::parse("bar-focus"), Some(BarFocus));
         assert_eq!(Action::parse("bar-focus left"), None);
+    }
+
+    #[test]
+    fn display_awake_is_a_command_without_arguments_and_never_edits_the_tree() {
+        assert_eq!(
+            Action::parse("toggle-display-awake"),
+            Some(ToggleDisplayAwake)
+        );
+        assert_eq!(Action::parse("toggle-display-awake off"), None);
+        assert!(
+            tree()
+                .edit(ToggleDisplayAwake, 1, AREA, NO_GAPS, 0)
+                .is_err()
+        );
     }
 
     #[test]

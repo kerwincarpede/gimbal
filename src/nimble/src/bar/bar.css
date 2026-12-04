@@ -178,11 +178,14 @@
 /* Keep the same specificity as the trailing container overrides below. */
 .bar-narrow:where(:not(.bar-rail)) .bar-slot { min-inline-size: 23px; padding-inline: 3px; }
 .bar-narrow:where(:not(.bar-rail)) .bar-device-widget { font-size: 12px; gap: 3px; }
-.bar-narrow:where(:not(.bar-rail)) .bar-device-widget .bar-device-icon { width: 13px; }
+.bar-narrow:where(:not(.bar-rail)) :is(.bar-device-widget, .bar-device-cup) .bar-device-icon { width: 13px; }
+/* The battery only shrinks as the bar narrows: 19 px, then 16, 14 and 13. */
+.bar-narrow:where(:not(.bar-rail)) .bar-device-widget .bar-battery-icon { width: 16px; }
 
 /* The readings keep their text whole and their icons, which tell them apart:
-   the date goes first, then icons, type and padding shrink. */
-.bar-trailing .bar-device-widget { flex: none; white-space: nowrap; }
+   the date goes first, then icons, type and padding shrink. The display-awake
+   cup is only an icon, so its icon shrinks with theirs. */
+.bar-trailing :is(.bar-device-widget, .bar-device-cup) { flex: none; white-space: nowrap; }
 @container bar-trailing (max-width: 292px) {
   .bar-trailing .bar-system-cpu .i { width: 18px; height: 12px; }
   .bar-trailing .bar-device-date { display: none; }
@@ -195,7 +198,8 @@
   .bar-trailing .bar-slot.bar-system-reading { gap: 2px; padding-inline: 2px; font-size: 11px; }
   .bar-trailing .bar-system-cpu .i { width: 15px; height: 10px; }
   .bar-trailing .bar-device-widget { gap: 1px; }
-  .bar-trailing .bar-device-widget .bar-device-icon { width: 11px; height: 11px; }
+  .bar-trailing :is(.bar-device-widget, .bar-device-cup) .bar-device-icon { width: 11px; height: 11px; }
+  .bar-trailing .bar-slot.bar-device-cup { margin-inline: 2px; }
   .bar-trailing .bar-device-widget .bar-battery-icon { width: 14px; }
 }
 @container bar-trailing (max-width: 220px) {
@@ -204,7 +208,7 @@
   .bar-trailing .bar-device-unit { display: none; }
   .bar-trailing .bar-device-widget,
   .bar-trailing .bar-slot.bar-system-reading { font-size: 10px; }
-  .bar-trailing .bar-device-widget .bar-device-icon { width: 10px; height: 10px; }
+  .bar-trailing :is(.bar-device-widget, .bar-device-cup) .bar-device-icon { width: 10px; height: 10px; }
   .bar-trailing .bar-device-widget .bar-battery-icon { width: 13px; }
 }
 @container bar-trailing (max-width: 174px) {

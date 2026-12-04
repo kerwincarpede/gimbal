@@ -1,14 +1,16 @@
 import { useSyncExternalStore, type CSSProperties } from "react";
+import { keyLabel } from "../../app/keys";
 import type { DeviceAudio } from "./api";
 import { BatteryIcon, SpeakerIcon } from "./DeviceWidget";
-import { batteryStatus, currentWeek } from "./format";
+import { CupIcon } from "./DisplayAwake";
+import { awakeDuration, batteryStatus, currentWeek, orderedChord } from "./format";
 import { useDeviceReading, useDeviceReadings } from "./useDeviceReading";
 
 /** A week at a glance and the same battery and audio readings as the bar. */
 export function DevicePanel() {
   const reading = useDeviceReading();
   if (!reading) return null;
-  const { clock, battery, audio } = reading;
+  const { clock, battery, audio, displayAwake } = reading;
   const week = clock && currentWeek(clock);
   return (
     <div className="bar-device-detail">
@@ -33,6 +35,15 @@ export function DevicePanel() {
         </div>
       </section>}
       <VolumeCard key={audio?.outputId ?? "no-output"} audio={audio} />
+      {displayAwake && <div className="bar-device-awake">
+        <CupIcon />
+        <p className="bar-device-card-note">
+          Keeping the display awake{clock && ` for ${awakeDuration(displayAwake.sinceMs, clock.minuteMs)}`}
+        </p>
+        {displayAwake.stopChord && <p className="bar-device-card-note bar-device-awake-stop">
+          <kbd className="kc xs">{keyLabel(orderedChord(displayAwake.stopChord), "macos")}</kbd> stops
+        </p>}
+      </div>}
     </div>
   );
 }

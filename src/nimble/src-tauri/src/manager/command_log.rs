@@ -40,6 +40,7 @@ pub(super) enum Verb {
     Reload,
     Service,
     BarFocus,
+    ToggleDisplayAwake,
     WorkspaceSwitch,
     WorkspaceNext,
     WorkspacePrevious,
@@ -74,6 +75,7 @@ impl From<Action> for Verb {
             Action::Reload => Self::Reload,
             Action::Service => Self::Service,
             Action::BarFocus => Self::BarFocus,
+            Action::ToggleDisplayAwake => Self::ToggleDisplayAwake,
         }
     }
 }
@@ -209,6 +211,16 @@ mod tests {
     fn bar_focus_is_logged_by_its_own_name() {
         let verb = Verb::from_cli("bar-focus").unwrap();
         assert_eq!(serde_json::to_value(verb).unwrap(), json!("bar-focus"));
+    }
+
+    #[test]
+    fn display_awake_is_logged_by_its_own_name() {
+        let verb = Verb::from_cli("toggle-display-awake").unwrap();
+        assert_eq!(
+            serde_json::to_value(verb).unwrap(),
+            json!("toggle-display-awake")
+        );
+        assert!(Verb::from_cli("toggle-display-awake off").is_none());
     }
 
     #[test]

@@ -27,7 +27,7 @@ const WINDOW_NAMES: Record<WindowCommand, string> = {
   previous: "Previous window", next: "Next window", "resize shrink": "Shrink", "resize grow": "Grow",
   balance: "Even out sizes", "toggle-layout": "Tiles or Accordion", "toggle-float": "Float or tile",
   "toggle-fullscreen": "Fill the display", flatten: "Flatten the layout", "close-others": "Close other windows",
-  "bar-focus": "Focus the Workspace bar",
+  "bar-focus": "Focus the Workspace bar", "toggle-display-awake": "Keep the display awake",
 };
 
 /** What each single window key does, under its name. */
@@ -36,12 +36,13 @@ const WINDOW_HINTS: Partial<Record<WindowCommand, string>> = {
   "toggle-layout": "For the focused window’s group", "toggle-float": "Takes it out of the layout, or puts it back",
   "toggle-fullscreen": "Inside the edge gaps; press again to go back", flatten: "Puts every window back in one row",
   "bar-focus": "Arrows move, Return switches, Esc leaves",
+  "toggle-display-awake": "Press again to let the display sleep",
 };
 
 const DIRECTIONS = ["left", "down", "up", "right"] as const;
 const DIRECTION_NAMES = { left: "Left", down: "Down", up: "Up", right: "Right" } as const;
 const GRID_VERBS = [["focus", "Focus", "Move focus to the neighbouring window"], ["move", "Move", "Swap the window with its neighbour"], ["join", "Join", "Group the window with its neighbour"]] as const;
-const SINGLE_COMMANDS: WindowCommand[] = ["previous", "next", "resize shrink", "resize grow", "balance", "toggle-layout", "toggle-float", "toggle-fullscreen", "flatten", "close-others", "bar-focus"];
+const SINGLE_COMMANDS: WindowCommand[] = ["previous", "next", "resize shrink", "resize grow", "balance", "toggle-layout", "toggle-float", "toggle-fullscreen", "flatten", "close-others", "bar-focus", "toggle-display-awake"];
 
 function cellName(cell: KeyCell): string {
   switch (cell.kind) {
@@ -365,7 +366,7 @@ export default function KeysSetup({ snapshot, disabled, save, saveStatus }: Setu
       </section>
       <section className="ws-card" aria-labelledby="ws-window-keys-title">
         <h3 id="ws-window-keys-title">Windows</h3>
-        <p className="ws-muted">Act on the focused window in its Workspace’s layout.{windowBound ? "" : " None set yet."}</p>
+        <p className="ws-muted">Keys for windows, the Workspace bar and the display.{windowBound ? "" : " None set yet."}</p>
         <div className="ws-key-table ws-direction-table">
           <table>
             <thead><tr><th scope="col"><span className="ws-hidden">Action</span></th>{DIRECTIONS.map((direction) => <th key={direction} scope="col">{DIRECTION_NAMES[direction]}</th>)}</tr></thead>

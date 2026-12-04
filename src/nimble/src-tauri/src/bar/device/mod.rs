@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "macos")]
 mod audio;
+#[cfg(any(test, target_os = "macos"))]
+mod awake;
 #[cfg(target_os = "macos")]
 mod clock;
 #[cfg(target_os = "macos")]
@@ -23,6 +25,53 @@ pub(super) use macos::deliver_current;
 pub(super) use macos::{send_current, set_visible, start};
 #[cfg(target_os = "macos")]
 pub(super) use reading::{Changes, Interests};
+
+/// The CLI and key command have the same platform limitation as the bar.
+pub(crate) const DISPLAY_AWAKE_UNSUPPORTED: &str = "Keeping the display awake requires macOS.";
+
+/// Toggles display awake for keys and the CLI, even when the bar is off.
+#[cfg(unix)]
+pub(crate) fn toggle_display_awake(app: &tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return macos::toggle_display_awake(app).map_err(|error| error.to_string());
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Err(DISPLAY_AWAKE_UNSUPPORTED.into())
+    }
+}
+
+/// Updates the panel's stop hint as the manager registers or releases the key.
+#[cfg(target_os = "macos")]
+pub(crate) fn set_awake_stop_chord(app: &tauri::AppHandle, chord: Option<String>) {
+    macos::set_awake_stop_chord(app, chord);
+}
+
+/// Releases the display-sleep assertion when Nimble exits, even with no bars shown.
+pub(crate) fn shutdown(app: &tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    macos::shutdown(app);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+/// Lets someone click the cup to stop keeping the display awake. Starting
+/// display awake is reserved for the key and CLI command.
+#[tauri::command]
+pub(crate) fn set_display_awake(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
+    if enabled {
+        return Err("The Workspace bar can only turn display awake off.".into());
+    }
+    #[cfg(target_os = "macos")]
+    return macos::with_bar(&window, |app| {
+        macos::stop_display_awake(app).map_err(|error| error.to_string())
+    });
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        Err(DISPLAY_AWAKE_UNSUPPORTED.into())
+    }
+}
 
 /// Gives the bar its initial reading without sampling on demand.
 #[tauri::command]

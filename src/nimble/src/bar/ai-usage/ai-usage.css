@@ -20,7 +20,7 @@
 .bar-ai-reading[data-tone="warn"] { --ai-colour: var(--warn); }
 .bar-ai-reading[data-tone="bad"] { --ai-colour: var(--bad); }
 
-.bar-slot.bar-ai-reading:hover,
+.workspace-bar[data-hover] .bar-slot.bar-ai-reading:hover,
 .bar-slot.bar-ai-reading[aria-expanded="true"] {
   background: color-mix(in oklab, var(--on-float) 10%, transparent);
 }

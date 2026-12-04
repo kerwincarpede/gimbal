@@ -23,6 +23,14 @@ The **AI usage** widget sits in the left group and is off until you turn it on i
 
 A display narrower than about 1,500 points is flagged narrow. Every Workspace stays reachable by keyboard.
 
+## Keep the display awake
+
+In **Workspaces → Setup → Keys**, bind **Keep the display awake**. **Use the suggested keys…** adds `⌥ C` if it is free. While Nimble manages windows, press the key to stop the display sleeping when idle, and press it again to let the display sleep. You can also run `nimble toggle-display-awake` with or without window management. Neither needs the bar to be showing.
+
+An amber cup appears just before the battery while the display is kept awake. Select the cup to let the display sleep again. Open **Device** from the clock, battery or volume to see how long the display has been kept awake and which key stops it, if one is available.
+
+This works like `caffeinate -d`. It does not override closing the lid or choosing **Sleep**. Quitting Nimble lets the display sleep again.
+
 ## Workspaces overview
 
 The overview shows each display in its own row, starting with the display whose bar you opened. Scroll sideways to see more Workspaces. Each card shows a layout thumbnail, the window count and its shortcut if one is assigned. The current Workspace has an outline, a Workspace visible on another display is marked **Showing**, and empty Workspaces have dashed borders. Hover over a truncated name to read it in full.

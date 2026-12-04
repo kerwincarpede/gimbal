@@ -129,6 +129,17 @@ impl Shortcuts {
         !self.registered.is_empty()
     }
 
+    /// A currently registered direct key for the action, if there is one.
+    #[cfg(any(test, target_os = "macos"))]
+    pub(super) fn direct_chord(&self, action: Action) -> Option<Shortcut> {
+        if self.service {
+            return None;
+        }
+        self.registered
+            .values()
+            .find_map(|(key, binding)| (*binding == Binding::Window(action)).then_some(*key))
+    }
+
     pub fn service(&mut self) {
         self.service = true;
         self.repeat = None;
@@ -322,6 +333,40 @@ mod tests {
             None
         );
         assert!(fake.live.borrow().is_empty());
+    }
+
+    #[test]
+    fn reports_only_a_registered_direct_key_for_display_awake() {
+        let (tx, _rx) = mpsc::channel();
+        let fake = Fake::default();
+        let config = serde_json::from_value(serde_json::json!({
+            "direct": { "Alt+C": "toggle-display-awake" },
+            "service": { "C": "toggle-display-awake" },
+        }))
+        .unwrap();
+        let mut keys = Shortcuts::default();
+        let now = Instant::now();
+        let action = Action::ToggleDisplayAwake;
+        let chord = parse("Alt+C").unwrap();
+        fake.refused.borrow_mut().insert(chord.to_string());
+        keys.sync(&fake, &tx, &config, true, now).unwrap();
+        assert_eq!(keys.direct_chord(action), None);
+
+        fake.refused.borrow_mut().clear();
+        let later = now + RETRY_REFUSED;
+        keys.sync(&fake, &tx, &config, true, later).unwrap();
+        assert_eq!(keys.direct_chord(action), Some(chord));
+        assert_eq!(
+            keys.key(chord.id(), true, later),
+            Some(Binding::Window(action))
+        );
+        assert_eq!(keys.key(chord.id(), true, later), None);
+
+        keys.service();
+        keys.sync(&fake, &tx, &config, true, later).unwrap();
+        assert_eq!(keys.direct_chord(action), None);
+        keys.sync(&fake, &tx, &config, false, later).unwrap();
+        assert_eq!(keys.direct_chord(action), None);
     }
 
     #[test]
