@@ -12,7 +12,7 @@ use serde::Serialize;
 #[cfg(target_os = "macos")]
 use std::sync::Arc;
 #[cfg(target_os = "macos")]
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, EventTarget, Manager};
 
 /// The current sample and CPU history, oldest first. Mirrors `SystemReading`
 /// in `src/bar/system/api.ts`.
@@ -53,9 +53,20 @@ pub(super) fn start(app: &AppHandle) {
                 |reading, changes| {
                     let handle = app.clone();
                     let _ = app.run_on_main_thread(move || {
-                        for label in super::macos::system_reading_targets(&handle, changes) {
-                            let _ = handle.emit_to(label, READING_EVENT, &reading);
+                        let targets = super::macos::system_reading_targets(&handle, changes);
+                        if targets.is_empty() {
+                            return;
                         }
+                        // Each Tauri emission visits all subscribing webviews,
+                        // so use one emission even when several bars match.
+                        let _ =
+                            handle.emit_filter(READING_EVENT, &reading, |target| match target {
+                                EventTarget::Window { label }
+                                | EventTarget::Webview { label }
+                                | EventTarget::WebviewWindow { label }
+                                | EventTarget::AnyLabel { label } => targets.contains(label),
+                                _ => false,
+                            });
                     });
                 },
             );

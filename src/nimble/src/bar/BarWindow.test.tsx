@@ -6,6 +6,7 @@ import { mockCommands } from "../test/mockCommands";
 import BarWindow from "./BarWindow";
 import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, type BarLayout, type BarPanel, type BarState, type BarWidgetSetting } from "./api";
 import { SYSTEM_READING_EVENT, type SystemReading } from "./system/api";
+import * as workspaceButtons from "./WorkspaceButtons";
 
 function displayState(
   count: number,
@@ -273,6 +274,23 @@ describe("Workspace bar system readings", () => {
     expect(screen.getByRole("img", { name: "CPU: 30%" })).toHaveTextContent("30%");
     expect(screen.getByRole("img", { name: "Memory: 70%" })).toHaveTextContent("70%");
     expect(calls.filter(({ cmd }) => cmd === "system_reading")).toHaveLength(1);
+  });
+
+  it("updates CPU without re-rendering Workspace buttons", async () => {
+    const renderWorkspace = vi.spyOn(workspaceButtons, "WorkspaceButton");
+    try {
+      mockCommands({ bar_state: () => displayState(3), system_reading: () => systemReading });
+      render(<BarWindow />);
+      await screen.findByRole("img", { name: "CPU: 18%" });
+      expect(renderWorkspace).toHaveBeenCalled();
+      renderWorkspace.mockClear();
+
+      await act(() => emit(SYSTEM_READING_EVENT, { ...systemReading, revision: 2, cpuPercent: 30 }));
+      expect(screen.getByRole("img", { name: "CPU: 30%" })).toBeInTheDocument();
+      expect(renderWorkspace).not.toHaveBeenCalled();
+    } finally {
+      renderWorkspace.mockRestore();
+    }
   });
 
   it("honours saved widget visibility", async () => {

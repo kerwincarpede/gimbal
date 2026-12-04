@@ -1,7 +1,23 @@
+import { createContext, useContext, type ReactNode } from "react";
+import { useSystemReading } from "./useSystemReading";
 import "./system.css";
 
+const CpuPercent = createContext<number | null>(null);
+const MemoryPercent = createContext<number | null>(null);
+
+/** Shares one subscription without re-rendering the Workspace controls on each reading. */
+export function SystemReadings({ children }: { children: ReactNode }) {
+  const reading = useSystemReading();
+  return (
+    <CpuPercent value={reading?.cpuPercent ?? null}>
+      <MemoryPercent value={reading?.memory?.usedPercent ?? null}>{children}</MemoryPercent>
+    </CpuPercent>
+  );
+}
+
 /** A compact percentage with an icon that stays legible in the rail. */
-export function SystemWidget({ kind, percent }: { kind: "cpu" | "memory"; percent: number | null }) {
+export function SystemWidget({ kind }: { kind: "cpu" | "memory" }) {
+  const percent = useContext(kind === "cpu" ? CpuPercent : MemoryPercent);
   const label = kind === "cpu" ? "CPU" : "Memory";
   const value = percent === null ? "—" : `${percent}%`;
   const description = percent === null ? `${label} unavailable` : `${label}: ${value}`;
