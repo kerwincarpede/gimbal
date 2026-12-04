@@ -31,6 +31,19 @@ export interface SystemBusyApp {
   cpuTenths: number;
 }
 
+/** Mirrors `MemoryApp` in src-tauri/src/bar/system/mod.rs. */
+export interface SystemMemoryApp {
+  pid: number;
+  name: string;
+  bytes: number;
+}
+
+/** Mirrors `Swap` in src-tauri/src/bar/system/mod.rs. */
+export interface SystemSwap {
+  usedBytes: number;
+  totalBytes: number;
+}
+
 /** Mirrors `Detail` in src-tauri/src/bar/system/mod.rs. */
 export interface SystemDetail {
   coreLoad: (number | null)[];
@@ -38,6 +51,8 @@ export interface SystemDetail {
   memory: SystemMemoryBreakdown | null;
   pressure: SystemPressure | null;
   busiestApps: SystemBusyApp[] | null;
+  largestApps?: SystemMemoryApp[] | null;
+  swap?: SystemSwap | null;
 }
 
 /** Mirrors `Reading` in src-tauri/src/bar/system/mod.rs. */
@@ -46,6 +61,8 @@ export interface SystemReading {
   cpuPercent: number | null;
   cpuHistory: number[];
   memory: SystemMemoryReading | null;
+  /** Memory in use as a percentage of installed memory, oldest first. */
+  memoryHistory?: number[];
   detail: SystemDetail | null;
 }
 

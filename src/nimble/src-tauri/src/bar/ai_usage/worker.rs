@@ -57,12 +57,15 @@ fn read(path: Option<&Path>) -> Option<file::File> {
     file::parse(&std::fs::read(path?).ok()?)
 }
 
+fn ai_usage_settings(app: &AppHandle) -> AiUsageSettings {
+    app.state::<crate::runtime::RuntimeState>()
+        .setting("aiUsage")
+        .and_then(|value| serde_json::from_value::<AiUsageSettings>(value).ok())
+        .unwrap_or_default()
+}
+
 fn refresh_command(app: &AppHandle) -> Option<String> {
-    let value = app
-        .state::<crate::runtime::RuntimeState>()
-        .setting("aiUsage")?;
-    serde_json::from_value::<AiUsageSettings>(value)
-        .ok()?
+    ai_usage_settings(app)
         .refresh_command
         .map(|command| command.trim().to_owned())
         .filter(|command| !command.is_empty())
@@ -159,12 +162,18 @@ fn run(app: &AppHandle, shared: &Shared, inbox: &Receiver<Message>, path: Option
 
 fn settings_changes(app: &AppHandle, shared: &Shared) -> Changes {
     let configured = refresh_command(app).is_some();
+    let display = ai_usage_settings(app).display.unwrap_or_default();
     let mut state = shared.state.lock().unwrap();
     let refresh = Refresh {
         configured,
         ..state.refresh().clone()
     };
-    state.set_refresh(refresh)
+    let changes = state.set_refresh(refresh);
+    let shown = state.set_display(display);
+    Changes {
+        summary: changes.summary || shown.summary,
+        detail: changes.detail || shown.detail,
+    }
 }
 
 /// Watches the folder, not the file: scripts replace it by renaming. A

@@ -283,3 +283,26 @@
     transition: none;
   }
 }
+
+.bar-ai-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.bar-ai-providers { gap: 8px; }
+.bar-ai-provider-balance { display: inline-flex; align-items: center; gap: 3px; }
+.bar-ai-provider-balance[data-state="stale"],
+.bar-ai-provider-balance[data-state="none"] { opacity: 0.6; }
+.bar-ai-provider-balance[data-tone="warn"] .bar-ai-value { color: var(--warn); }
+.bar-ai-provider-balance[data-tone="bad"] .bar-ai-value { color: var(--bad); }
+.bar-ai-mark { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.bar-ai-monogram { display: inline-grid; place-items: center; border-radius: 3px; background: color-mix(in oklab, currentColor 18%, transparent); font-size: 9px; font-weight: 700; }
+/* On a rail, each provider stacks its mark over its value, so the button
+   grows with the providers instead of drawing over the next control. */
+.bar-rail .bar-slot.bar-ai-providers { height: auto; padding-block: 4px; gap: 4px; }
+.bar-rail .bar-ai-provider-balance { flex-direction: column; gap: 1px; font-size: 10px; }

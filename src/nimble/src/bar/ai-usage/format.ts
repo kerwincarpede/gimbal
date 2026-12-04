@@ -1,4 +1,4 @@
-import type { AiSummary, AiWarning } from "./api";
+import type { AiBalance, AiSummary, AiWarning } from "./api";
 
 /** "3 min", "2 h" or "4 d": the largest whole unit, since an age needs no more. */
 export function ageText(minutes: number): string {
@@ -53,4 +53,11 @@ export function summaryText(summary: AiSummary): string {
   const what = [summary.provider, summary.limit].filter(Boolean).join(" ");
   const age = summary.stale && summary.ageMinutes !== null ? `, ${ageText(summary.ageMinutes)} old` : summary.stale ? ", stale" : "";
   return `AI usage: ${summary.percent}% left${what ? ` (${what})` : ""}${age}`;
+}
+
+/** One provider's balance in words: "Claude: 64% left (Weekly), 33 min old". */
+export function balanceText(balance: AiBalance): string {
+  if (balance.percent === null) return `${balance.name}: no reading`;
+  const age = balance.stale && balance.ageMinutes !== null ? `, ${ageText(balance.ageMinutes)} old` : balance.stale ? ", stale" : "";
+  return `${balance.name}: ${balance.percent}% left${balance.limit ? ` (${balance.limit})` : ""}${age}`;
 }

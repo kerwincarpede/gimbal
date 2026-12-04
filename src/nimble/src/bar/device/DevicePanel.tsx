@@ -1,40 +1,101 @@
-import { useSyncExternalStore, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { keyLabel } from "../../app/keys";
-import type { DeviceAudio } from "./api";
+import { audioOutputs, batteryHealth, setAudioOutput, type DeviceAudio, type DeviceBattery, type DeviceBatteryHealth, type DeviceOutputChoice } from "./api";
 import { BatteryIcon, SpeakerIcon } from "./DeviceWidget";
 import { CupIcon } from "./DisplayAwake";
-import { awakeDuration, batteryStatus, currentWeek, orderedChord } from "./format";
+import { awakeDuration, batteryStatus, currentWeek, monthCalendar, orderedChord } from "./format";
 import { useDeviceReading, useDeviceReadings } from "./useDeviceReading";
 
-/** A week at a glance and the same battery and audio readings as the bar. */
-export function DevicePanel() {
+/** The time, the full date and a month calendar with ISO week numbers. */
+export function ClockPanel() {
   const reading = useDeviceReading();
+  const [months, setMonths] = useState(0);
   if (!reading) return null;
-  const { clock, battery, audio, displayAwake } = reading;
-  const week = clock && currentWeek(clock);
+  const { clock } = reading;
+  if (!clock) {
+    return <div className="bar-device-detail"><p className="bar-device-card-note">Clock unavailable</p></div>;
+  }
+  const week = currentWeek(clock);
+  const month = monthCalendar(clock, months);
   return (
     <div className="bar-device-detail">
-      {clock && week && <>
-        <div className="bar-device-today">
-          <time className="bar-device-time" dateTime={new Date(clock.minuteMs).toISOString()}>{clock.time}</time>
-          <div className="bar-device-today-date"><strong>{week.weekday}</strong><span>{week.date}</span></div>
+      <div className="bar-device-today">
+        <time className="bar-device-time" dateTime={new Date(clock.minuteMs).toISOString()}>{clock.time}</time>
+        <div className="bar-device-today-date"><strong>{week.weekday}</strong><span>{week.date}</span></div>
+      </div>
+      <section className="bar-device-month" aria-label="Calendar">
+        <div className="bar-device-month-header">
+          <button type="button" className="bar-slot" aria-label="Previous month" onClick={() => setMonths(months - 1)}>‹</button>
+          <h3 key={month.title} className="bar-device-month-fade" aria-live="polite">{month.title}</h3>
+          <button type="button" className="bar-slot bar-device-today-button" disabled={months === 0} onClick={() => setMonths(0)}>Today</button>
+          <button type="button" className="bar-slot" aria-label="Next month" onClick={() => setMonths(months + 1)}>›</button>
         </div>
-        <div className="bar-device-week" role="group" aria-label="This week">
-          {week.days.map(({ key, name, day, label, current }) => (
-            <time key={key} aria-label={label} aria-current={current ? "date" : undefined}>
-              <span>{name}</span><strong>{day}</strong>
-            </time>
-          ))}
-        </div>
-      </>}
-      {battery && <section className="bar-device-card bar-device-battery-card" aria-label="Battery">
+        {/* Remounting the grid crossfades the new month in, as the title does. */}
+        <table key={month.title} className="bar-device-month-grid bar-device-month-fade">
+          <thead>
+            <tr>
+              <th scope="col"><abbr title="ISO week">Wk</abbr></th>
+              {month.weekdays.map((name) => <th key={name} scope="col">{name}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {month.weeks.map(({ number, days }) => (
+              <tr key={days[0].key}>
+                <th scope="row" className="bar-device-week-number" aria-label={`Week ${number}`}>{number}</th>
+                {days.map(({ key, day, label, inMonth, current }) => (
+                  <td key={key} aria-label={label} aria-current={current ? "date" : undefined} data-outside={inMonth ? undefined : true}>{day}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    </div>
+  );
+}
+
+const conditionLabel = { normal: "Normal", serviceRecommended: "Service recommended" } as const;
+
+/** Reads the battery's wear once each time the panel opens. */
+function useBatteryHealth() {
+  const [health, setHealth] = useState<DeviceBatteryHealth | null | undefined>(undefined);
+  useEffect(() => {
+    let current = true;
+    batteryHealth().then((next) => { if (current) setHealth(next); }, () => { if (current) setHealth(null); });
+    return () => { current = false; };
+  }, []);
+  return health;
+}
+
+function BatteryDetails({ battery }: { battery: DeviceBattery }) {
+  const health = useBatteryHealth();
+  const onPower = battery.power.kind !== "discharging";
+  const value = (text: string | null | undefined) => health === undefined ? "…" : text ?? "—";
+  return (
+    <dl className="bar-device-facts">
+      <div><dt>Power source</dt><dd>{onPower ? "Power adapter" : "Battery"}</dd></div>
+      <div><dt>Cycle count</dt><dd>{value(health?.cycleCount?.toLocaleString())}</dd></div>
+      <div><dt>Maximum capacity</dt><dd>{value(health?.maxCapacity == null ? null : `${health.maxCapacity}%`)}</dd></div>
+      <div><dt>Condition</dt><dd data-condition={health?.condition ?? undefined}>{value(health?.condition ? conditionLabel[health.condition] : null)}</dd></div>
+    </dl>
+  );
+}
+
+/** The charge, its state, its health and whether the display is kept awake. */
+export function BatteryPanel() {
+  const reading = useDeviceReading();
+  if (!reading) return null;
+  const { battery, displayAwake, clock } = reading;
+  return (
+    <div className="bar-device-detail">
+      {battery ? <section className="bar-device-card bar-device-battery-card" aria-label="Battery">
         <BatteryIcon percent={battery.percent} charging={battery.power.kind === "charging"} />
         <div className="bar-device-charge">
           <strong>{battery.percent}%</strong>
           <p className="bar-device-card-note">{batteryStatus(battery)}</p>
         </div>
-      </section>}
-      <VolumeCard key={audio?.outputId ?? "no-output"} audio={audio} />
+      </section> : <p className="bar-device-card-note">No battery</p>}
+      {battery && <BatteryDetails battery={battery} />}
       {displayAwake && <div className="bar-device-awake">
         <CupIcon />
         <p className="bar-device-card-note">
@@ -45,6 +106,53 @@ export function DevicePanel() {
         </p>}
       </div>}
     </div>
+  );
+}
+
+/** The current output, its volume and mute, and the other outputs to switch to. */
+export function VolumePanel() {
+  const audio = useDeviceReading()?.audio ?? null;
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    root.current?.querySelector<HTMLInputElement>("input[type=range]")?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div ref={root} className="bar-device-detail">
+      <VolumeCard key={audio?.outputId ?? "no-output"} audio={audio} />
+      <OutputPicker current={audio?.outputId ?? null} />
+    </div>
+  );
+}
+
+function OutputPicker({ current }: { current: number | null }) {
+  const [outputs, setOutputs] = useState<DeviceOutputChoice[] | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    audioOutputs().then((next) => { if (live) setOutputs(next); }, () => { if (live) setOutputs([]); });
+    return () => { live = false; };
+  }, []);
+  if (!outputs || outputs.length < 2) return null;
+  const choose = (id: number) => {
+    if (id === current) return;
+    setFailure(null);
+    setAudioOutput(id).catch((error: unknown) => setFailure(String(error)));
+  };
+  return (
+    <section className="bar-device-card bar-device-outputs" aria-label="Output devices">
+      <ul role="list">
+        {outputs.map(({ id, name }) => (
+          <li key={id}>
+            <button type="button" className="bar-slot bar-device-output" aria-pressed={id === current} onClick={() => choose(id)}>
+              <SpeakerIcon muted={false} />
+              <span>{name}</span>
+              {id === current && <span className="bar-device-output-check" aria-hidden="true">✓</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {failure && <p className="bar-device-error" role="alert">{failure}</p>}
+    </section>
   );
 }
 

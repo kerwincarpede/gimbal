@@ -74,6 +74,13 @@ function Bar() {
     run(action().finally(() => { changingPanel.current = false; }));
   };
   const closePanel = () => changePanel(barPanelClose);
+  // Escape gives focus back to the reading that opened the panel.
+  const closePanelToTrigger = () => {
+    const trigger = panelTrigger;
+    changePanel(() => barPanelClose().then(() => {
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    }));
+  };
   const togglePanel = (id: BarPanelId, trigger: HTMLButtonElement) => changePanel(() => {
     if (panel?.id === id) return barPanelClose();
     setPanelTrigger(trigger);
@@ -99,7 +106,7 @@ function Bar() {
   const onKeyDown = (event: globalThis.KeyboardEvent) => {
     if (event.key === "Escape") {
       event.preventDefault();
-      if (panel) closePanel();
+      if (panel) closePanelToTrigger();
       else leave();
       return;
     }
@@ -217,14 +224,13 @@ function Bar() {
     "--bar-camera-offset": `${display.notchOffset}px`,
   } as CSSProperties;
   const groups = widgetGroups(display.widgets);
-  // Keep a System entry point on narrow displays when only Memory is enabled.
-  const memoryIconOnly = display.narrow && !groups.right.includes("cpu");
   const widget = (id: string) => {
-    if (id === "cpu" || (id === "memory" && (!display.narrow || memoryIconOnly))) {
+    if (id === "cpu" || id === "memory") {
+      // On narrow displays Memory sits icon-only beside CPU.
       return (
         <SystemWidget key={id} kind={id}
-          iconOnly={id === "memory" && memoryIconOnly} expanded={panel?.id === "system"}
-          onClick={(event) => togglePanel("system", event.currentTarget)} />
+          iconOnly={id === "memory" && display.narrow} expanded={panel?.id === id}
+          onClick={(event) => togglePanel(id, event.currentTarget)} />
       );
     }
     if (id === "ai") {
@@ -235,7 +241,7 @@ function Bar() {
     }
     if (id === "battery" || id === "volume" || id === "clock") {
       return <DeviceWidget key={id} kind={id} showDate={!display.narrow && !rail}
-        expanded={panel?.id === "device"} onOpen={(trigger) => togglePanel("device", trigger)} />;
+        expanded={panel?.id === id} onOpen={(trigger) => togglePanel(id, trigger)} />;
     }
     if (id === "frontApp") {
       return state.frontApp && <FrontAppWidget key={id} app={state.frontApp} iconOnly={display.narrow || rail} />;

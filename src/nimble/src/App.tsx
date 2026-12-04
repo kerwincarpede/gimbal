@@ -1,6 +1,7 @@
 import "./App.css";
 import { listen } from "@tauri-apps/api/event";
-import { BAR_OPEN_WORKSPACES_EVENT } from "./bar/api";
+import { BAR_OPEN_PAGE_EVENT, BAR_OPEN_WORKSPACES_EVENT } from "./bar/api";
+import BarPage from "./bar/BarPage";
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { HostContext, type Host } from "./app/platform";
 import { OpenAppRulesContext } from "./app/openAppRules";
@@ -28,9 +29,9 @@ import { WorkspacesContext, useWorkspaceStore } from "./workspace/useWorkspaces"
 import WorkspacePage from "./workspace/WorkspacePage";
 
 /** The toolbar's places, left to right; a view slides in from the side it sits on. */
-const ORDER: View[] = ["live-workspaces", "workspaces", "leaders", "focus"];
+const ORDER: View[] = ["live-workspaces", "workspaces", "leaders", "focus", "bar"];
 
-/** The main window: a toolbar, Benches, Leader Cuts or Focus, and Settings in a dialog. */
+/** The main window: a toolbar, Benches, Leader Cuts, Focus or the Bar, and Settings in a dialog. */
 function App() {
   const [host, setHost] = useState<Host>({ platform: "macos", wayland: false });
   const workspaces = useWorkspaceStore();
@@ -97,8 +98,17 @@ function App() {
       setSettings(null);
       go("live-workspaces");
     }, { target: "main" });
-    return () => void stop.then((unlisten) => unlisten()).catch(() => {});
+    const stopPage = listen(BAR_OPEN_PAGE_EVENT, () => {
+      setSettings(null);
+      go("bar");
+    }, { target: "main" });
+    return () => {
+      void stop.then((unlisten) => unlisten()).catch(() => {});
+      void stopPage.then((unlisten) => unlisten()).catch(() => {});
+    };
   }, [go, host.platform]);
+  // The Bar page exists only on macOS.
+  const shown: View = view === "bar" && host.platform !== "macos" ? "live-workspaces" : view;
 
   const openSettings = useCallback((section: SettingsSection = "general") => setSettings(section), []);
   // Each request opens App rules once, even when the Workspaces page is already showing.
@@ -123,10 +133,10 @@ function App() {
           <OpenAppRulesContext.Provider value={openAppRules}>
           <div className={`app${leaders.dirty ? " dirty" : ""}`}>
             <ToastProvider>
-              <Toolbar view={view} onView={go} onLeader={(leaderId) => showLeader({ leaderId })} onSettings={() => openSettings()} updates={updates} onUpdates={() => openSettings("updates")} landed={landed} />
+              <Toolbar view={shown} onView={go} onLeader={(leaderId) => showLeader({ leaderId })} onSettings={() => openSettings()} updates={updates} onUpdates={() => openSettings("updates")} landed={landed} />
               <main className="content">
-                <div key={view} className="view enter" style={{ "--from": `${from}px` } as CSSProperties}>
-                  {view === "live-workspaces" ? <WorkspacesPage key={rulesRequest} start={startRules ? "rules" : null} /> : view === "workspaces" ? <WorkspacePage onShowLeader={showLeader} /> : view === "focus" ? <FocusPage /> : <LeaderPage key={focusCount} focus={focus} />}
+                <div key={shown} className="view enter" style={{ "--from": `${from}px` } as CSSProperties}>
+                  {shown === "live-workspaces" ? <WorkspacesPage key={rulesRequest} start={startRules ? "rules" : null} /> : shown === "workspaces" ? <WorkspacePage onShowLeader={showLeader} /> : shown === "focus" ? <FocusPage /> : shown === "bar" ? <BarPage /> : <LeaderPage key={focusCount} focus={focus} />}
                 </div>
               </main>
               {setup && (

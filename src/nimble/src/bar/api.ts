@@ -64,7 +64,7 @@ export interface WingPresentation {
 }
 
 /** Mirrors `PanelId` in src-tauri/src/bar/panels.rs. */
-export type BarPanelId = "overview" | "system" | "aiUsage" | "device";
+export type BarPanelId = "overview" | "cpu" | "memory" | "aiUsage" | "battery" | "volume" | "clock";
 
 /** Mirrors `OpenPanel` in src-tauri/src/bar/panels.rs. Sizes are in AppKit points. */
 export interface BarPanel {
@@ -154,6 +154,14 @@ export const BAR_OPEN_WORKSPACES_EVENT = "bar://open-workspaces";
 /** Opens the main window on the Workspaces page. */
 export function barOpenWorkspaces(): Promise<void> {
   return invoke("bar_open_workspaces");
+}
+
+/** Tells Nimble's main window to show the Bar page after reopening. */
+export const BAR_OPEN_PAGE_EVENT = "bar://open-bar-page";
+
+/** Opens the main window on the Bar page. */
+export function barOpenPage(): Promise<void> {
+  return invoke("bar_open_page");
 }
 
 /** Mirrors `Status` in src-tauri/src/bar/settings.rs. */

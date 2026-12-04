@@ -2,11 +2,12 @@
 
 The Workspace bar can show how much of your AI quotas is left. Nimble reads a small file that your own script writes. It never asks a provider for your usage, and it makes no network request of its own for this.
 
-On macOS, open **Nimble Settings → Workspace bar**, then turn on **AI usage** under a display's widgets. It is off until you do.
+On macOS, open the **Bar** page in Nimble's toolbar, then turn on **AI usage** under a display's widgets. It is off until you do.
 
 ## What you see
 
 - **The bar** shows a ring and a percentage: the lowest balance across your providers. The ring is amber below 30% or when any limit is behind pace, and red below 10%. With no reading, it says **AI —**.
+- **By provider**: choose **Bar → AI usage display → By provider** to show each provider's mark and its own lowest balance instead, in provider-id order. A provider without a mark of its own shows its initial, one without a reading shows **—**, and a stale reading is dimmed with its age. The tooltip names each provider and its limiting window. **Lowest balance** is the default. The choice is saved as `aiUsage.display` in `settings.toml`.
 - **The panel** opens from the ring. It shows the lowest balance, then each provider with its limits, the balance left and when each resets. Opening it shows only what Nimble last read; it never looks anything up.
 - **A pace line** is a white mark on each limit's bar. It sits at the balance you would have left if you used the limit evenly until it resets. A bar left of its line turns amber, whatever the balance, and its provider shows a warning such as "Weekly is 18% behind pace. At this rate it runs out on Saturday." The warning names the weekday, or the time when that is today.
 - **A stale reading** dims and shows its age. A provider with no limits says **No reading**, followed by its `error` if it wrote one.
@@ -71,13 +72,13 @@ A limit without `resetsAt` or `windowSeconds` has no pace line and is never behi
 
 ## Refresh
 
-**Refresh** at the foot of the panel runs a command you set in **Nimble Settings → Workspace bar → AI usage refresh command**. It is saved as `aiUsage.refreshCommand` in `settings.toml`:
+**Refresh** at the foot of the panel runs a command you set in **Bar → AI usage refresh command**. It is saved as `aiUsage.refreshCommand` in `settings.toml`:
 
 ```toml
 [aiUsage]
 refreshCommand = "~/bin/ai-usage --write"
 ```
 
-The command runs through your shell, with the same time limit as a command key, only when you click Refresh. It never runs when the panel opens or on a schedule. Your script writes the file, and Nimble shows the new reading as soon as the file changes. The button is disabled with "Set a refresh command in Settings." until a command is set. If the command cannot start or fails, the panel footer shows why.
+The command runs through your shell, with the same time limit as a command key, only when you click Refresh. It never runs when the panel opens or on a schedule. Your script writes the file, and Nimble shows the new reading as soon as the file changes. The button is disabled with "Set a refresh command on the Bar page." until a command is set; select **Bar page** to open it. If the command cannot start or fails, the panel footer shows why.
 
 The command is yours: it may reach the network or not, exactly as any command you configure in Nimble.

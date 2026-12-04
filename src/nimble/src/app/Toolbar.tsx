@@ -9,7 +9,7 @@ import { capsLockTapStatusProblem, conflicts, triggerPhrase } from "../leader/tr
 import { progressPercent } from "./updates";
 import { channelName, type Updates } from "./useUpdates";
 
-export type View = "live-workspaces" | "workspaces" | "leaders" | "focus";
+export type View = "live-workspaces" | "workspaces" | "leaders" | "focus" | "bar";
 
 interface Props {
   view: View;
@@ -64,6 +64,7 @@ export default function Toolbar({ view, onView, onLeader, onSettings, updates, o
           { value: "workspaces", label: "Benches" },
           { value: "leaders", label: "Leader Cuts" },
           { value: "focus", label: "Focus" },
+          ...(platform === "macos" ? [{ value: "bar" as const, label: "Bar" }] : []),
         ]}
       />
       <div className="tb-right">

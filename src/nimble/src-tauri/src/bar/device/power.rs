@@ -15,7 +15,7 @@ use core_foundation::{
 use super::{
     awake::{Assertion, AwakeError},
     reading::power_status,
-    reading_types::Battery,
+    reading_types::{Battery, BatteryHealth},
 };
 
 #[link(name = "IOKit", kind = "framework")]
@@ -35,6 +35,15 @@ unsafe extern "C" {
         id: *mut u32,
     ) -> i32;
     fn IOPMAssertionRelease(id: u32) -> i32;
+    fn IOServiceMatching(name: *const std::ffi::c_char) -> *mut c_void;
+    fn IOServiceGetMatchingService(main_port: u32, matching: *mut c_void) -> u32;
+    fn IORegistryEntryCreateCFProperties(
+        entry: u32,
+        properties: *mut CFDictionaryRef,
+        allocator: *const c_void,
+        options: u32,
+    ) -> i32;
+    fn IOObjectRelease(object: u32) -> i32;
 }
 
 /// The IOKit assertion used by `caffeinate -d`, not a system-sleep assertion.
@@ -89,7 +98,55 @@ pub(super) fn notification_source(callback: extern "C" fn(*mut c_void)) -> Optio
     (!source.is_null()).then(|| unsafe { CFRunLoopSource::wrap_under_create_rule(source) })
 }
 
-pub(super) fn battery() -> Option<Battery> {
+/// Cycle count and capacity from the smart battery, and the condition macOS
+/// reports for the power source. Read only when the Battery panel opens.
+pub(super) fn battery_health() -> Option<BatteryHealth> {
+    let (health, health_condition) = internal_battery(|description| {
+        let text = |key| {
+            description
+                .find(CFString::new(key))
+                .and_then(|value| value.downcast::<CFString>())
+                .map(|text| text.to_string())
+        };
+        Some((text("BatteryHealth"), text("BatteryHealthCondition")))
+    })?;
+    let smart = smart_battery();
+    let number = |key: &str| {
+        smart
+            .as_ref()?
+            .find(CFString::new(key))
+            .and_then(|value| value.downcast::<CFNumber>())?
+            .to_i64()
+    };
+    BatteryHealth::from_readings(
+        number("CycleCount"),
+        number("NominalChargeCapacity").or_else(|| number("AppleRawMaxCapacity")),
+        number("DesignCapacity"),
+        health.as_deref(),
+        health_condition.as_deref(),
+    )
+}
+
+fn smart_battery() -> Option<CFDictionary<CFString, CFType>> {
+    // SAFETY: IOServiceMatching returns a dictionary that
+    // IOServiceGetMatchingService consumes. The service is released below.
+    let service =
+        unsafe { IOServiceGetMatchingService(0, IOServiceMatching(c"AppleSmartBattery".as_ptr())) };
+    if service == 0 {
+        return None;
+    }
+    let mut properties: CFDictionaryRef = std::ptr::null();
+    // SAFETY: `properties` is writable and receives an owned dictionary on success.
+    let status =
+        unsafe { IORegistryEntryCreateCFProperties(service, &mut properties, null_mut(), 0) };
+    // SAFETY: The service came from IOServiceGetMatchingService and is released once.
+    unsafe { IOObjectRelease(service) };
+    (status == 0 && !properties.is_null())
+        .then(|| unsafe { CFDictionary::wrap_under_create_rule(properties) })
+}
+
+/// Runs `read` on the internal battery's power source description.
+fn internal_battery<T>(read: impl Fn(&CFDictionary<CFString, CFType>) -> Option<T>) -> Option<T> {
     // SAFETY: Both Copy functions return owned CF objects or null. The info
     // and source stay alive while we look up the borrowed description.
     let info = unsafe { IOPSCopyPowerSourcesInfo() };
@@ -115,6 +172,28 @@ pub(super) fn battery() -> Option<Battery> {
                 .find(CFString::new(key))
                 .and_then(|value| value.downcast::<CFString>())
         };
+        let boolean = |key| {
+            description
+                .find(CFString::new(key))
+                .and_then(|value| value.downcast::<CFBoolean>())
+                .map(bool::from)
+        };
+        if text("Type").as_ref() != Some(&CFString::new("InternalBattery"))
+            || boolean("Is Present") == Some(false)
+        {
+            return None;
+        }
+        read(&description)
+    })
+}
+
+pub(super) fn battery() -> Option<Battery> {
+    internal_battery(|description| {
+        let text = |key| {
+            description
+                .find(CFString::new(key))
+                .and_then(|value| value.downcast::<CFString>())
+        };
         let number = |key| {
             description
                 .find(CFString::new(key))
@@ -127,11 +206,6 @@ pub(super) fn battery() -> Option<Battery> {
                 .and_then(|value| value.downcast::<CFBoolean>())
                 .map(bool::from)
         };
-        if text("Type").as_ref() != Some(&CFString::new("InternalBattery"))
-            || boolean("Is Present") == Some(false)
-        {
-            return None;
-        }
         let max = number("Max Capacity").filter(|max| *max > 0)?;
         let charge = number("Current Capacity")?.clamp(0, max);
         let percent = (100.0 * charge as f64 / max as f64).round() as u8;

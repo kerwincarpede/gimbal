@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ageText, checkedText, resetsText, runsOutText, summaryText, warningText } from "./format";
+import { ageText, balanceText, checkedText, resetsText, runsOutText, summaryText, warningText } from "./format";
 import { noSummary } from "./fixtures";
 
 describe("AI usage text", () => {
@@ -32,5 +32,15 @@ describe("AI usage text", () => {
     expect(summaryText({ ...noSummary, percent: 35, provider: "Gemini", limit: "Daily" })).toBe("AI usage: 35% left (Gemini Daily)");
     expect(summaryText({ ...noSummary, percent: 35, provider: "Gemini", limit: "Daily", stale: true, ageMinutes: 33 }))
       .toBe("AI usage: 35% left (Gemini Daily), 33 min old");
+  });
+});
+
+describe("balanceText", () => {
+  it("names the provider, its limiting window and a stale reading's age", () => {
+    const balance = { id: "claude", name: "Claude", percent: 64, tone: "ok", stale: false, ageMinutes: null, limit: "Weekly" } as const;
+    expect(balanceText(balance)).toBe("Claude: 64% left (Weekly)");
+    expect(balanceText({ ...balance, limit: null, stale: true })).toBe("Claude: 64% left, stale");
+    expect(balanceText({ ...balance, stale: true, ageMinutes: 120 })).toBe("Claude: 64% left (Weekly), 2 h old");
+    expect(balanceText({ ...balance, percent: null })).toBe("Claude: no reading");
   });
 });

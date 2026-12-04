@@ -5,7 +5,13 @@ import { Segmented, Switch, type SegmentOption } from "../app/controls";
 import { CONFIG_CHANGED_EVENT } from "../runtime/api";
 import { saveSetting, setting, subscribeSettings } from "../runtime/settingStore";
 import { barSettings, type BarDisplayStatus, type BarSettingsRequest, type BarSettingsStatus } from "./api";
+import type { AiDisplay } from "./ai-usage/api";
 import { arrangeWidgets, moveWidget, setWidgetEnabled } from "./widgets";
+
+const AI_DISPLAYS: SegmentOption<AiDisplay>[] = [
+  { value: "lowest", label: "Lowest balance" },
+  { value: "byProvider", label: "By provider" },
+];
 
 type DisplayChange = NonNullable<BarSettingsRequest["display"]>;
 
@@ -62,6 +68,7 @@ function RefreshCommandRow() {
   const stored = useSyncExternalStore(subscribeSettings, () => setting("aiUsage"));
   const saved = aiUsageSettings(stored).refreshCommand;
   const command = typeof saved === "string" ? saved : "";
+  const display: AiDisplay = aiUsageSettings(stored).display === "byProvider" ? "byProvider" : "lowest";
   const [draft, setDraft] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const commit = () => {
@@ -73,8 +80,20 @@ function RefreshCommandRow() {
     saveSetting("aiUsage", { ...aiUsageSettings(stored), refreshCommand: next || undefined })
       .catch((error: unknown) => setProblem(String(error)));
   };
+  const changeDisplay = (next: AiDisplay) => {
+    setProblem(null);
+    saveSetting("aiUsage", { ...aiUsageSettings(stored), display: next === "lowest" ? undefined : next })
+      .catch((error: unknown) => setProblem(String(error)));
+  };
   return (
     <section className="set-group" aria-label="AI usage">
+      <div className="set-row">
+        <div>
+          <b>AI usage display</b>
+          <p>{display === "byProvider" ? "Each provider's mark and its lowest remaining balance." : "One ring with the lowest balance across your providers."}</p>
+        </div>
+        <Segmented<AiDisplay> label="AI usage display" size="sm" options={AI_DISPLAYS} value={display} onChange={changeDisplay} />
+      </div>
       <div className="set-row">
         <div>
           <b><label htmlFor="ai-usage-refresh">AI usage refresh command</label></b>

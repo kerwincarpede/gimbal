@@ -139,7 +139,9 @@ impl Registry {
     }
 
     fn shows_system_detail(&self, label: &str) -> bool {
-        self.shows_detail(label, PanelId::System)
+        self.details
+            .get(label)
+            .is_some_and(|panel| panel.id.is_system())
     }
 
     /// The visible bars that show the AI usage ring or have its panel open,
@@ -166,7 +168,7 @@ impl Registry {
                         device::Interests::from_display(&panel.display),
                         self.details
                             .get(label)
-                            .is_some_and(|panel| panel.id == PanelId::Device),
+                            .is_some_and(|panel| panel.id.is_device()),
                     )
             })
             .map(|(label, _)| label.clone())
@@ -1350,7 +1352,7 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
         device::send_current(app, label)
     });
     refresh_system_detail(app);
-    if id == PanelId::System {
+    if id.is_system() {
         system::catch_up_panel(app, label);
     }
     if id == PanelId::AiUsage {
@@ -1368,13 +1370,22 @@ fn commit_detail(
     detail: OpenPanel,
     send_device: impl FnOnce(&str),
 ) {
-    let catch_up_device = detail.id == PanelId::Device;
+    let catch_up_device = detail.id.is_device();
     registry.lock().unwrap().details.open(label, detail);
     // Delivery happens after releasing the registry lock.
     if catch_up_device {
         send_device(label);
     }
 }
+
+/// The clear space between a bar's edge and its floating panel, in points.
+/// Matches `--panel-gap` in `src/bar/panels/panels.css`.
+const PANEL_GAP: f64 = 6.0;
+
+/// Room kept inside the native window beyond a panel's outer edges, so the
+/// panel's `--lift` shadow (up to 6pt down and 16pt of blur) is not clipped
+/// where the window ends on screen. Panel sizes and positions exclude it.
+const SHADOW_MARGIN: f64 = 24.0;
 
 /// Extends the native bar along its inner edge and supplies the usable
 /// extent of the detail to its page. The bar keeps its original reservation.
@@ -1389,7 +1400,8 @@ fn detail_frame(
     // Match the overview's web layout: panel title and padding, then space
     // for each display heading, cards (including wrapped badges), row gap
     // and a non-overlay horizontal scrollbar. Beyond two rows, scroll in
-    // the panel instead of extending the native window further.
+    // the panel instead of extending the native window further. The native
+    // window also covers the clear gap between the bar and the floating panel.
     const OVERVIEW_CHROME: f64 = 64.0;
     const OVERVIEW_ROW: f64 = 208.0;
     const MAX_DISPLAY_ROWS: usize = 2;
@@ -1402,9 +1414,12 @@ fn detail_frame(
             720.0,
             OVERVIEW_CHROME + rows.clamp(1, MAX_DISPLAY_ROWS) as f64 * OVERVIEW_ROW,
         ),
-        PanelId::System => (450.0, 580.0),
+        PanelId::Cpu => (400.0, 520.0),
+        PanelId::Memory => (400.0, 540.0),
         PanelId::AiUsage => (420.0, 520.0),
-        PanelId::Device => (440.0, 340.0),
+        PanelId::Battery => (340.0, 300.0),
+        PanelId::Volume => (340.0, 280.0),
+        PanelId::Clock => (340.0, 400.0),
     };
     let mut frame = closed;
     let (width, height, inset, last_start) = if layout.is_rail() {
@@ -1413,34 +1428,47 @@ fn detail_frame(
         } else {
             origin.x - visible.origin.x
         };
-        let width = available_width.clamp(0.0, max_width);
+        let width = (available_width - PANEL_GAP - SHADOW_MARGIN).clamp(0.0, max_width);
         let inset = (top - visible_top).max(0.0);
-        let height = desired_height.min((closed.size.height - inset).max(0.0));
-        frame.size.width += width;
+        let height = desired_height.min((closed.size.height - inset - SHADOW_MARGIN).max(0.0));
+        frame.size.width += width + PANEL_GAP + SHADOW_MARGIN;
         if layout == Layout::RailRight {
-            frame.origin.x -= width;
+            frame.origin.x -= width + PANEL_GAP + SHADOW_MARGIN;
         }
-        (width, height, inset, closed.size.height - height)
+        (
+            width,
+            height,
+            inset,
+            closed.size.height - height - SHADOW_MARGIN,
+        )
     } else {
-        let height = desired_height.min((origin.y - visible.origin.y).max(0.0));
+        let height =
+            desired_height.min((origin.y - visible.origin.y - PANEL_GAP - SHADOW_MARGIN).max(0.0));
+        // Wings and the full bar span the display, so only a Centre wing
+        // window can end beside the panel and needs room for its shadow.
+        let side = if layout == Layout::CentreWing {
+            SHADOW_MARGIN
+        } else {
+            0.0
+        };
         let width = if layout == Layout::CentreWing {
             let centre = origin.x + closed.size.width / 2.0;
             let room = 2.0 * (centre - visible.origin.x).min(visible_right - centre);
-            let width = max_width.min(room.max(0.0));
+            let width = max_width.min((room - 2.0 * side).max(0.0));
             // Enlarge both sides equally so the wing stays on the camera.
-            frame.size.width = closed.size.width.max(width);
+            frame.size.width = closed.size.width.max(width + 2.0 * side);
             frame.origin.x = centre - frame.size.width / 2.0;
             width
         } else {
             visible.size.width.min(closed.size.width).min(max_width)
         };
-        frame.origin.y -= height;
-        frame.size.height += height;
+        frame.origin.y -= height + PANEL_GAP + SHADOW_MARGIN;
+        frame.size.height += height + PANEL_GAP + SHADOW_MARGIN;
         (
             width,
             height,
-            (visible.origin.x - frame.origin.x).max(0.0),
-            (visible_right - frame.origin.x).min(frame.size.width) - width,
+            (visible.origin.x - frame.origin.x).max(side),
+            (visible_right - frame.origin.x).min(frame.size.width - side) - width,
         )
     };
     (
@@ -1473,7 +1501,14 @@ fn emit_snapshot(app: &AppHandle, label: &str) {
 }
 
 fn refresh_system_detail(app: &AppHandle) {
-    system::set_detail_open(app, super::panels::is_open(app, PanelId::System));
+    let open = app
+        .state::<State>()
+        .registry
+        .lock()
+        .unwrap()
+        .details
+        .any_system();
+    system::set_detail_open(app, open);
 }
 
 fn forget_detail(app: &AppHandle, label: &str) -> bool {
@@ -1877,7 +1912,7 @@ mod tests {
             &registry,
             &a,
             OpenPanel {
-                id: PanelId::Device,
+                id: PanelId::Clock,
                 session: 1,
                 width: 440.0,
                 height: 340.0,
@@ -1979,7 +2014,7 @@ mod tests {
             rect(0.0, 950.0),
             rect(0.0, 0.0),
             Layout::Full,
-            PanelId::System,
+            PanelId::Memory,
             1,
             0,
         );
@@ -2123,6 +2158,11 @@ mod tests {
         let top = rect(0.0, 950.0);
         let (frame, panel) = detail_frame(top, visible, Layout::Wings, PanelId::Overview, 1, 2);
         assert_eq!(frame.origin.y + frame.size.height, 982.0);
+        // The window reaches past the panel's bottom by the shadow's reach.
+        assert_eq!(
+            frame.size.height,
+            top.size.height + PANEL_GAP + panel.height + SHADOW_MARGIN
+        );
         assert_eq!(frame.size.width, top.size.width);
         assert_eq!(panel.inset, 80.0);
         assert_eq!(panel.last_start, 792.0);
@@ -2131,10 +2171,24 @@ mod tests {
         let right = NSRect::new(NSPoint::new(1464.0, 50.0), left.size);
         let (frame, panel) = detail_frame(left, visible, Layout::RailLeft, PanelId::Overview, 1, 2);
         assert_eq!(frame.origin, left.origin);
-        assert_eq!(frame.size.width, left.size.width + panel.width);
+        assert_eq!(
+            frame.size.width,
+            left.size.width + PANEL_GAP + panel.width + SHADOW_MARGIN
+        );
+        assert_eq!(panel.width, 720.0);
         assert_eq!(panel.inset, 32.0);
-        let (frame, _) = detail_frame(right, visible, Layout::RailRight, PanelId::Overview, 1, 2);
+        // A panel pinned to the rail's bottom still leaves room for its shadow.
+        assert_eq!(
+            panel.last_start + panel.height + SHADOW_MARGIN,
+            left.size.height
+        );
+        let (frame, panel) =
+            detail_frame(right, visible, Layout::RailRight, PanelId::Overview, 1, 2);
         assert_eq!(frame.origin.x + frame.size.width, 1512.0);
+        assert_eq!(
+            frame.origin.x,
+            right.origin.x - PANEL_GAP - panel.width - SHADOW_MARGIN
+        );
         assert_eq!(frame.size.height, right.size.height);
     }
 
@@ -2146,9 +2200,13 @@ mod tests {
             detail_frame(wing, visible, Layout::CentreWing, PanelId::Overview, 1, 2);
         assert_eq!(frame.origin, NSPoint::new(180.0, 520.0));
         assert_eq!(frame.size, NSSize::new(640.0, 462.0));
-        assert_eq!(panel.width, 640.0);
-        assert_eq!(panel.height, 430.0);
-        assert_eq!((panel.inset, panel.last_start), (0.0, 0.0));
+        assert_eq!(panel.width, 640.0 - 2.0 * SHADOW_MARGIN);
+        assert_eq!(panel.height, 430.0 - PANEL_GAP - SHADOW_MARGIN);
+        // The panel stays clear of both window sides by the shadow's reach.
+        assert_eq!(
+            (panel.inset, panel.last_start),
+            (SHADOW_MARGIN, SHADOW_MARGIN)
+        );
     }
 
     #[test]
@@ -2185,13 +2243,17 @@ mod tests {
             assert_eq!(one.height, 272.0);
             assert_eq!(two.height, 480.0);
             assert_eq!(many.height, two.height);
-            assert_eq!(constrained.height, 250.0);
             if layout.is_rail() {
+                assert_eq!(constrained.height, 250.0 - SHADOW_MARGIN);
                 assert_eq!(expanded.size.height, frame.size.height);
                 assert_eq!(constrained.inset, 32.0);
                 assert_eq!(constrained.last_start, constrained.inset);
             } else {
-                assert_eq!(expanded.size.height, layout::BAR_HEIGHT + two.height);
+                assert_eq!(constrained.height, 250.0 - PANEL_GAP - SHADOW_MARGIN);
+                assert_eq!(
+                    expanded.size.height,
+                    layout::BAR_HEIGHT + two.height + PANEL_GAP + SHADOW_MARGIN
+                );
                 assert_eq!(limited.origin.y, short.origin.y);
             }
         }

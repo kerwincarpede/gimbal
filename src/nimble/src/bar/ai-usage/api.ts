@@ -11,7 +11,23 @@ export interface AiSummary {
   ageMinutes: number | null;
   provider: string | null;
   limit: string | null;
+  /** Each provider's lowest balance, in provider-id order. */
+  balances: AiBalance[];
 }
+
+/** Mirrors `Balance` in src-tauri/src/bar/ai_usage/view.rs. `percent` is null without a reading. */
+export interface AiBalance {
+  id: string;
+  name: string;
+  percent: number | null;
+  tone: AiTone;
+  stale: boolean;
+  ageMinutes: number | null;
+  limit: string | null;
+}
+
+/** Mirrors `AiUsageDisplay` in src-tauri/src/bar/ai_usage/mod.rs. */
+export type AiDisplay = "lowest" | "byProvider";
 
 /** Mirrors `LimitView` in src-tauri/src/bar/ai_usage/view.rs. Times are Unix seconds. */
 export interface AiLimit {
@@ -60,6 +76,7 @@ export interface AiUsage {
   providers: AiProvider[] | null;
   path: string | null;
   refresh: AiRefresh;
+  display: AiDisplay;
 }
 
 /** The event for a single bar webview. */

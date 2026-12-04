@@ -25,6 +25,23 @@
 .bar-device-week time[aria-current] { background: var(--accent); color: var(--key-text, var(--bg)); }
 .bar-device-week time[aria-current] span { color: inherit; }
 
+.bar-device-month { display: grid; gap: 6px; }
+.bar-device-month-header { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 4px; }
+.bar-device-month-header h3 { margin: 0; font-size: 13px; font-weight: 600; text-align: center; }
+.bar-device-today-button { font-size: 11px; }
+.bar-device-today-button:disabled { opacity: 0.5; }
+.bar-device-month-fade { animation: bar-device-month-in 180ms var(--ease) both; }
+@keyframes bar-device-month-in { from { opacity: 0; } }
+.bar-device-month-grid { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; text-align: center; }
+.bar-device-month-grid th { padding-block: 4px; font: 500 10px/1 var(--bar-mono); text-transform: uppercase; color: var(--bar-ink-muted); }
+.bar-device-month-grid td { padding: 5px 0; border-radius: 6px; font-size: 12px; }
+.bar-device-month-grid td[data-outside] { color: var(--bar-ink-muted); opacity: 0.6; }
+.bar-device-month-grid td[aria-current] { background: var(--accent); color: var(--key-text, var(--bg)); font-weight: 650; }
+.bar-device-week-number { color: var(--bar-ink-muted); }
+@media (prefers-reduced-motion: reduce) {
+  .bar-device-month-fade { animation: none; }
+}
+
 .bar-device-card { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
 .bar-device-card-note { margin: 0; color: var(--bar-ink-muted); font-size: 12px; line-height: 1.25; overflow-wrap: anywhere; }
 /* Not `.bar-device-battery`: that is also the bar's battery widget. */
@@ -58,3 +75,13 @@
 .bar-device-awake { display: flex; align-items: center; gap: 6px; padding-inline: 4px; }
 .bar-device-awake svg { color: var(--signal); }
 .bar-device-awake-stop { display: flex; align-items: center; gap: 6px; flex: none; margin-inline-start: auto; }
+.bar-device-facts { display: grid; gap: 0; margin: 0; padding: 4px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+.bar-device-facts > div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 12px; }
+.bar-device-facts > div + div { border-top: 1px solid var(--line); }
+.bar-device-facts dt { color: var(--bar-ink-muted); }
+.bar-device-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.bar-device-facts dd[data-condition="serviceRecommended"] { color: var(--warn); }
+.bar-device-outputs ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.bar-device-output { display: flex; width: 100%; justify-content: flex-start; gap: 8px; color: var(--bar-ink); }
+.bar-device-output span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }
+.bar-device-output[aria-pressed="true"] { background: var(--surface-2); }

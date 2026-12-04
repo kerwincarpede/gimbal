@@ -52,18 +52,21 @@ export function SystemWidget({ kind, iconOnly, expanded, onClick }: {
 }) {
   const percent = useContext(kind === "cpu" ? CpuPercent : MemoryPercent);
   const label = kind === "cpu" ? "CPU" : "Memory";
-  const description = iconOnly ? "Open System" : percent === null ? `${label} unavailable` : `${label}: ${percent}%`;
+  // An icon-only reading gets no updates, so it names only its panel.
+  const description = iconOnly ? label : percent === null ? `${label} unavailable` : `${label}: ${percent}%`;
   return (
     <button type="button" className={`bar-slot bar-system-reading bar-system-${kind}`} aria-label={description}
       title={description} aria-haspopup="dialog" aria-expanded={expanded} data-panel-trigger onClick={onClick}>
       {kind === "cpu" ? (
-        <svg className="i" viewBox="0 0 24 16" aria-hidden="true">
-          <path d="M1 11l3-2 3 1 4-4 4 2 4-4 3 2h1" />
+        <svg className="i bar-cpu-chip" viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" />
+          <rect x="6" y="6" width="4" height="4" rx="0.5" />
+          <path d="M6 1.5v2m4-2v2M6 12.5v2m4-2v2M1.5 6h2m-2 4h2M12.5 6h2m-2 4h2" />
         </svg>
       ) : (
-        <svg className="i" viewBox="0 0 16 16" aria-hidden="true">
-          <rect x="3" y="3" width="10" height="10" rx="2" />
-          <path d="M5 1v2m3-2v2m3-2v2M5 13v2m3-2v2m3-2v2" />
+        <svg className="i bar-memory-stick" viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="1.5" y="4" width="13" height="6.5" rx="1" />
+          <path d="M4 6.5v1.5m2.67-1.5v1.5m2.66-1.5v1.5M12 6.5v1.5M3 10.5V12m2.5-1.5V12m5-1.5V12m2.5-1.5V12" />
         </svg>
       )}
       {!iconOnly && <PercentGlyphs percent={percent} />}

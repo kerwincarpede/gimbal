@@ -33,6 +33,43 @@ pub(super) struct Summary {
     pub age_minutes: Option<u64>,
     pub provider: Option<String>,
     pub limit: Option<String>,
+    /// Each provider's lowest balance, in provider-id order, for By provider.
+    pub balances: Vec<Balance>,
+}
+
+/// One provider's lowest balance. Mirrors `AiBalance` in `src/bar/ai-usage/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Balance {
+    pub id: String,
+    pub name: String,
+    /// `None` when the provider has no reading.
+    pub percent: Option<u8>,
+    pub tone: Tone,
+    pub stale: bool,
+    /// Whole minutes since the provider was checked, when stale.
+    pub age_minutes: Option<u64>,
+    /// The limiting window's name.
+    pub limit: Option<String>,
+}
+
+fn balance(provider: &ProviderView) -> Balance {
+    let lowest = provider.limits.iter().min_by_key(|limit| limit.remaining);
+    let stale = provider.status == "stale";
+    Balance {
+        id: provider.id.clone(),
+        name: provider.name.clone(),
+        percent: lowest.map(|limit| limit.remaining),
+        tone: provider
+            .limits
+            .iter()
+            .map(|limit| limit.tone)
+            .max()
+            .unwrap_or_default(),
+        stale,
+        age_minutes: stale.then_some(provider.age_minutes).flatten(),
+        limit: lowest.map(|limit| limit.name.clone()),
+    }
 }
 
 /// Mirrors `AiProvider` in `src/bar/ai-usage/api.ts`.
@@ -214,8 +251,12 @@ fn summary(providers: &[ProviderView]) -> Summary {
             }
         }
     }
+    let balances = providers.iter().map(balance).collect();
     let Some((provider, limit)) = lowest else {
-        return Summary::default();
+        return Summary {
+            balances,
+            ..Summary::default()
+        };
     };
     let stale = provider.status == "stale";
     Summary {
@@ -225,6 +266,7 @@ fn summary(providers: &[ProviderView]) -> Summary {
         age_minutes: stale.then_some(provider.age_minutes).flatten(),
         provider: Some(provider.name.clone()),
         limit: Some(limit.name.clone()),
+        balances,
     }
 }
 
@@ -413,6 +455,22 @@ mod tests {
             .map(|limit| limit.remaining)
             .min();
         assert_eq!(lowest, view.summary.percent);
+
+        // By provider: each provider's lowest balance in provider-id order.
+        let balances = &view.summary.balances;
+        assert_eq!(
+            balances
+                .iter()
+                .map(|balance| (balance.id.as_str(), balance.percent))
+                .collect::<Vec<_>>(),
+            [("claude", Some(64)), ("codex", None), ("gemini", Some(35))]
+        );
+        assert_eq!(balances[0].name, "Claude");
+        assert_eq!(balances[0].limit.as_deref(), Some("Weekly"));
+        assert!(!balances[0].stale);
+        assert_eq!(balances[1].limit, None);
+        assert!(balances[2].stale);
+        assert_eq!(balances[2].age_minutes, Some(33));
     }
 
     #[test]
@@ -437,5 +495,7 @@ mod tests {
         let view = build(Some(&file), NOW);
         assert_eq!(view.summary.percent, None);
         assert_eq!(view.providers.len(), 1);
+        assert_eq!(view.summary.balances.len(), 1);
+        assert_eq!(view.summary.balances[0].percent, None);
     }
 }

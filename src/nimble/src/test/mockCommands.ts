@@ -6,7 +6,7 @@ import type { Theme } from "../app/theme";
 import type { InstallProgress, UpdateChannel, UpdateInfo } from "../app/updates";
 import type { BarPanelId, BarSettingsRequest, BarSettingsStatus, BarState } from "../bar/api";
 import type { AiUsage } from "../bar/ai-usage/api";
-import type { DeviceReading } from "../bar/device/api";
+import type { DeviceBatteryHealth, DeviceOutputChoice, DeviceReading } from "../bar/device/api";
 import type { SystemReading } from "../bar/system/api";
 import type { DropZoneState } from "../dropzone/DropZoneWindow";
 import type { HighlightRequest, HighlightResults } from "../focus/api";
@@ -27,6 +27,7 @@ type Commands = {
   bar_wing_update: (args: { presentation: number; width?: number }) => null;
   bar_settings: (args: BarSettingsRequest) => BarSettingsStatus;
   bar_open_workspaces: () => null;
+  bar_open_page: () => null;
   bar_close: () => null;
   bar_panel_open: (args: { id: BarPanelId }) => null;
   bar_panel_close: () => null;
@@ -39,6 +40,9 @@ type Commands = {
   set_display_awake: (args: { enabled: boolean }) => null;
   set_volume: (args: { outputId: number; percent: number }) => DeviceReading;
   set_muted: (args: { outputId: number; muted: boolean }) => DeviceReading;
+  audio_outputs: () => DeviceOutputChoice[];
+  set_audio_output: (args: { outputId: number }) => null;
+  battery_health: () => DeviceBatteryHealth | null;
   text_scale: () => number;
   set_text_scale: (args: { scale: number }) => number;
   step_text_scale: (args: { step: TextSizeStep }) => number;

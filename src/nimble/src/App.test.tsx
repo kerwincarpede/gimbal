@@ -1,5 +1,5 @@
 import { emit } from "@tauri-apps/api/event";
-import { BAR_OPEN_WORKSPACES_EVENT } from "./bar/api";
+import { BAR_OPEN_PAGE_EVENT, BAR_OPEN_WORKSPACES_EVENT } from "./bar/api";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { resetSettings } from "./runtime/settingStore";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -152,6 +152,33 @@ it("opens Workspaces when the bar's overflow button reopens Nimble", async () =>
   expect(within(sections()).getByRole("button", { name: "Benches" })).toHaveAttribute("aria-current", "page");
 
   await act(() => emit(BAR_OPEN_WORKSPACES_EVENT));
+  expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
+});
+
+it("opens the Bar page after Focus on macOS, from the toolbar or a bar", async () => {
+  localStorage.clear();
+  backend({ platform: "macos" });
+  render(<App />);
+  await ready("⌘ ,");
+  const names = within(sections()).getAllByRole("button").map((button) => button.textContent);
+  expect(names.slice(-2)).toEqual(["Focus", "Bar"]);
+  fireEvent.click(within(sections()).getByRole("button", { name: "Bar" }));
+  expect(await screen.findByRole("heading", { name: "Workspace bar" })).toBeInTheDocument();
+  expect(within(sections()).getByRole("button", { name: "Bar" })).toHaveAttribute("aria-current", "page");
+
+  fireEvent.click(within(sections()).getByRole("button", { name: "Benches" }));
+  await act(() => emit(BAR_OPEN_PAGE_EVENT));
+  expect(within(sections()).getByRole("button", { name: "Bar" })).toHaveAttribute("aria-current", "page");
+});
+
+it("has no Bar page off macOS, even when one was remembered", async () => {
+  localStorage.clear();
+  backend({ platform: "linux" });
+  localStorage.setItem("nimble.view", "bar");
+  render(<App />);
+  await ready("Ctrl ,");
+  expect(within(sections()).queryByRole("button", { name: "Bar" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Workspace bar" })).not.toBeInTheDocument();
   expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
 });
 

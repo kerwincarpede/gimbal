@@ -1,8 +1,8 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import type { BarLayout, BarPanel, BarPanelId } from "../api";
 import { AiUsagePanel } from "../ai-usage/AiUsagePanel";
-import { DevicePanel } from "../device/DevicePanel";
-import { SystemPanel } from "../system/SystemPanel";
+import { BatteryPanel, ClockPanel, VolumePanel } from "../device/DevicePanel";
+import { CpuPanel, MemoryPanel } from "../system/SystemPanel";
 import { Overview } from "./Overview";
 import "./panels.css";
 
@@ -17,21 +17,37 @@ const panels: Record<BarPanelId, { title: string; subtitle?: string; content: (p
     title: "Workspaces overview",
     content: ({ panel, displayId, onSwitch }) => <Overview data={panel.overview} displayId={displayId} onSwitch={onSwitch} />,
   },
-  system: {
-    title: "System",
+  cpu: {
+    title: "CPU",
     subtitle: "Every 2 s · last minute",
-    content: () => <SystemPanel />,
+    content: () => <CpuPanel />,
+  },
+  memory: {
+    title: "Memory",
+    subtitle: "Every 2 s",
+    content: () => <MemoryPanel />,
   },
   aiUsage: {
     title: "AI usage",
     subtitle: "From your script's file",
     content: () => <AiUsagePanel />,
   },
-  device: {
-    title: "Device",
-    content: () => <DevicePanel />,
+  battery: {
+    title: "Battery",
+    content: () => <BatteryPanel />,
+  },
+  volume: {
+    title: "Volume",
+    content: () => <VolumePanel />,
+  },
+  clock: {
+    title: "Clock",
+    content: () => <ClockPanel />,
   },
 };
+
+/** Panels whose controls keep focus on the reading or move it themselves. */
+const keepsFocus = new Set<BarPanelId>(["overview", "volume", "clock", "battery"]);
 
 /** Anchors the registered detail to the control's owning wing, band or rail. */
 export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: ContentProps & {
@@ -65,9 +81,8 @@ export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: Conte
     host.style.setProperty("--panel-pivot", `${Math.max(0, Math.min(rail ? height : width, pivot - start))}px`);
   }, [trigger, layout, width, height, inset, lastStart]);
 
-  const isSystem = panel.id === "system";
-  // The Device panel keeps focus on the control that opened it.
-  const takesFocus = panel.id !== "overview" && panel.id !== "device";
+  const isSystem = panel.id === "cpu" || panel.id === "memory";
+  const takesFocus = !keepsFocus.has(panel.id);
   useLayoutEffect(() => {
     if (takesFocus) title.current?.focus({ preventScroll: true });
   }, [takesFocus]);
@@ -75,7 +90,7 @@ export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: Conte
   const className = isSystem ? "bar-panel bar-panel-system" : panel.id === "aiUsage" ? "bar-panel bar-panel-ai" : "bar-panel";
   return (
     <section ref={element} className={className} role="dialog" aria-labelledby={titleId} style={{ width, maxHeight: height }}>
-      <header className={panel.id === "device" ? "visually-hidden" : "bar-panel-header"}>
+      <header className="bar-panel-header">
         <h2 ref={title} id={titleId} className="bar-panel-title" tabIndex={takesFocus ? -1 : undefined}>{entry.title}</h2>
         {entry.subtitle && <span>{entry.subtitle}</span>}
       </header>

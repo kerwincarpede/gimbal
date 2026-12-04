@@ -211,16 +211,26 @@ pub(crate) async fn bar_close(window: WebviewWindow) -> Result<(), String> {
 /// Opens Nimble on the Workspaces page from a bar.
 #[tauri::command]
 pub(crate) fn bar_open_workspaces(window: WebviewWindow) -> Result<(), String> {
+    open_main_at(&window, "bar://open-workspaces")
+}
+
+/// Opens Nimble on the Bar page from a bar.
+#[tauri::command]
+pub(crate) fn bar_open_page(window: WebviewWindow) -> Result<(), String> {
+    open_main_at(&window, "bar://open-bar-page")
+}
+
+fn open_main_at(window: &WebviewWindow, event: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if macos::snapshot(window.app_handle(), window.label()).is_some() {
         use tauri::Emitter;
         let app = window.app_handle();
         crate::background::reopen(app);
         return app
-            .emit_to(crate::background::MAIN, "bar://open-workspaces", ())
+            .emit_to(crate::background::MAIN, event, ())
             .map_err(|error| error.to_string());
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = window;
+    let _ = (window, event);
     Err("This window has no Workspace bar.".into())
 }

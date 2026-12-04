@@ -5,7 +5,7 @@ use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 use super::processes::ProcessSample;
-use super::{CoreCounts, Detail, MemoryBreakdown, MemoryReading, Pressure, Reading};
+use super::{CoreCounts, Detail, MemoryBreakdown, MemoryReading, Pressure, Reading, Swap};
 
 const HISTORY_LENGTH: usize = 30;
 const INTERVAL: Duration = Duration::from_secs(2);
@@ -42,6 +42,7 @@ pub(super) struct DetailSample {
     pub core_counts: Option<CoreCounts>,
     pub pressure: Option<Pressure>,
     pub processes: Option<ProcessSample>,
+    pub swap: Option<Swap>,
 }
 
 /// Changed bar percentages and updates only shown in an open System panel.
@@ -66,6 +67,7 @@ struct State {
     cpu_percent: Option<u8>,
     memory: Option<(Duration, MemoryReading)>,
     cpu_history: VecDeque<(Duration, u8)>,
+    memory_history: VecDeque<(Duration, u8)>,
     detail: Option<Detail>,
     // Carry expiry notifications from a cache read forward to other bars.
     expired_on_read: Changes,
@@ -90,6 +92,13 @@ impl State {
             .is_some_and(|(at, _)| now.saturating_sub(*at) >= HISTORY_WINDOW)
         {
             self.cpu_history.pop_front();
+        }
+        while self
+            .memory_history
+            .front()
+            .is_some_and(|(at, _)| now.saturating_sub(*at) >= HISTORY_WINDOW)
+        {
+            self.memory_history.pop_front();
         }
         if self
             .cpu_history
@@ -124,6 +133,7 @@ impl State {
                 .as_ref()
                 .zip(self.previous_processes.as_ref())
                 .and_then(|(after, before)| after.busiest(before, cores));
+            let largest_apps = extra.processes.as_ref().map(ProcessSample::largest);
             self.previous_processes = extra.processes;
             Detail {
                 core_load: comparable_ticks
@@ -140,6 +150,8 @@ impl State {
                 memory: sample.memory.map(MemoryPages::breakdown),
                 pressure: extra.pressure,
                 busiest_apps,
+                largest_apps,
+                swap: extra.swap,
             }
         });
         self.previous_cpu = sample.cpu;
@@ -148,6 +160,12 @@ impl State {
             .memory
             .and_then(MemoryPages::reading)
             .map(|reading| (at, reading));
+        if let Some((_, reading)) = self.memory {
+            if self.memory_history.len() == HISTORY_LENGTH {
+                self.memory_history.pop_front();
+            }
+            self.memory_history.push_back((at, reading.used_percent));
+        }
         if let Some(percent) = cpu_percent {
             self.cpu_percent = Some(percent);
             if self.cpu_history.len() == HISTORY_LENGTH {
@@ -267,6 +285,11 @@ impl Sampler {
             cpu_percent: state.cpu_percent,
             cpu_history: state.history().collect(),
             memory: state.memory.map(|(_, reading)| reading),
+            memory_history: state
+                .memory_history
+                .iter()
+                .map(|(_, percent)| *percent)
+                .collect(),
             detail: state.detail.clone(),
         }
     }
@@ -746,5 +769,42 @@ mod tests {
         let changes = sampler.sample(at(10), |_| with_memory(45, 130)).unwrap();
         assert!(changes.cpu);
         assert_eq!(sampler.current(at(10)).cpu_percent, before.cpu_percent);
+    }
+
+    #[test]
+    fn keeps_a_minute_of_memory_history_and_carries_swap_into_the_panel() {
+        let sampler = Sampler::default();
+        sampler.set_visible(true);
+        sampler.set_detail_open(true);
+        let memory = |internal| MemoryPages {
+            internal,
+            purgeable: 0,
+            external: 0,
+            wired: 0,
+            compressed: 0,
+            page_size: 1,
+            total_bytes: 100,
+        };
+        let swap = Swap {
+            used_bytes: 1 << 30,
+            total_bytes: 2 << 30,
+        };
+        let read = |internal| {
+            move |_| Sample {
+                memory: Some(memory(internal)),
+                detail: Some(DetailSample {
+                    swap: Some(swap),
+                    ..DetailSample::default()
+                }),
+                ..Sample::default()
+            }
+        };
+        sampler.sample(at(0), read(40));
+        sampler.sample(at(2), read(55));
+        let reading = sampler.current(at(2));
+        assert_eq!(reading.memory_history, [40, 55]);
+        assert_eq!(reading.detail.unwrap().swap, Some(swap));
+        assert_eq!(sampler.current(at(61)).memory_history, [55]);
+        assert!(sampler.current(at(63)).memory_history.is_empty());
     }
 }
