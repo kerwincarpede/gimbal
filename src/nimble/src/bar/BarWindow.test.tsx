@@ -376,6 +376,30 @@ const detailedReading: SystemReading = {
   detail: systemDetail,
 };
 
+describe("Panel shape", () => {
+  beforeEach(() => mockWindows("bar-local"));
+
+  it.each([
+    { layout: "full", offset: "inset-block-start" },
+    { layout: "rail-left", offset: "inset-inline-start" },
+    { layout: "rail-right", offset: "inset-inline" },
+  ] as const)("floats the $layout panel clear of the bar with every corner rounded and one shadow", async ({ layout, offset }) => {
+    const removeCss = applyCss("src/bar/bar.css", "src/bar/panels/panels.css");
+    try {
+      const state = displayState(3, false, layout);
+      mockCommands({ bar_state: () => ({ ...state, panel: systemPanel }), system_reading: () => systemReading });
+      render(<BarWindow />);
+      const panel = getComputedStyle(await screen.findByRole("dialog", { name: "CPU" }));
+      expect(panel.getPropertyValue("--panel-gap")).toBe("6px");
+      expect(panel.getPropertyValue(offset)).toContain("calc(100% + var(--panel-gap))");
+      expect(panel.borderRadius).toBe("var(--bar-radius)");
+      expect(panel.boxShadow).toBe("var(--lift)");
+    } finally {
+      removeCss();
+    }
+  });
+});
+
 describe("System panel", () => {
   beforeEach(() => mockWindows("bar-local"));
 
@@ -750,6 +774,34 @@ describe("Centre wing", () => {
     expect(screen.queryByRole("button", { name: /Apple/ })).not.toBeInTheDocument();
   });
 
+  it("sizes each half to its contents against the camera with 2pt between groups", async () => {
+    const removeCss = applyCss("src/bar/bar.css", "src/bar/centre-wing/centre-wing.css");
+    try {
+      const state = wingState(7, true);
+      state.display.widgets = [{ id: "ai", enabled: true }];
+      mockCommands({ bar_state: () => ({ ...state, frontApp: notes }), bar_wing_update: () => null, system_reading: () => systemReading });
+      render(<BarWindow />);
+      await screen.findByRole("group", { name: "Front app" });
+      const bar = screen.getByRole("main");
+      const half = (side: string) => getComputedStyle(bar.querySelector(`.centre-wing-${side} .centre-wing-half`) as Element);
+      for (const side of ["left", "right"]) {
+        expect(half(side).getPropertyValue("inline-size")).toBe("max-content");
+        expect(half(side).getPropertyValue("max-inline-size")).toBe("100%");
+      }
+      // Each half hugs the camera; the shorter side gets no matching spacer.
+      expect(half("left").getPropertyValue("margin-inline-start")).toBe("auto");
+      expect(half("right").getPropertyValue("margin-inline-end")).toBe("auto");
+      for (const scroller of bar.querySelectorAll(".centre-wing-scroller")) {
+        expect(getComputedStyle(scroller).gap).toBe("2px");
+      }
+      const [leftRow] = Array.from(bar.querySelectorAll(".centre-wing .bar-workspace-row"));
+      expect(getComputedStyle(leftRow).getPropertyValue("margin-inline-start")).not.toBe("auto");
+      expect(getComputedStyle(bar.querySelector(".centre-wing-right .bar-trailing") as Element).getPropertyValue("margin-inline-start")).not.toBe("auto");
+    } finally {
+      removeCss();
+    }
+  });
+
   it("shows the wing and finishes its fold without animations under reduced motion", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     const state = wingState(4, true);
@@ -937,7 +989,7 @@ describe("Empty Workspace dimming", () => {
   let removeCss = () => {};
   afterEach(() => removeCss());
 
-  it("dims only empty Workspace slots, never readings, controls or panel buttons", async () => {
+  it("dims only empty Workspace slots, once, and brightens them on keyboard focus", async () => {
     removeCss = applyCss("src/bar/bar.css");
     const state = displayState(4, false, "full");
     mockCommands({
@@ -947,15 +999,40 @@ describe("Empty Workspace dimming", () => {
     });
     render(<BarWindow />);
     const empty = await screen.findByRole("button", { name: "Workspace 3" });
-    expect(getComputedStyle(empty).opacity).toBe("0.55");
-    expect(getComputedStyle(screen.getByRole("button", { name: "Workspace 1" })).opacity).not.toBe("0.55");
+    // One dimming method: the muted ink, with no extra opacity on top.
+    expect(getComputedStyle(empty).color).toBe("var(--bar-ink-muted)");
+    expect(getComputedStyle(empty).opacity).toBe("1");
+    expect(getComputedStyle(screen.getByRole("button", { name: "Workspace 1" })).color).toBe("var(--bar-ink)");
     for (const control of [
       await screen.findByRole("button", { name: "CPU: 18%" }),
       screen.getByRole("button", { name: "Close Workspace bar" }),
       await screen.findByRole("button", { name: "Mute" }),
     ]) {
-      expect(getComputedStyle(control).opacity).not.toBe("0.55");
+      expect(getComputedStyle(control).opacity).toBe("1");
     }
+
+    await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 2, panel: null }));
+    await act(() => emit(BAR_FOCUS_EVENT));
+    act(() => empty.focus());
+    expect(getComputedStyle(empty).color).toBe("var(--bar-ink)");
+  });
+
+  it("draws the current Workspace as a white pill with a bold black number and no dot", async () => {
+    removeCss = applyCss("src/bar/bar.css");
+    mockCommands({ bar_state: () => displayState(4, false, "full") });
+    render(<BarWindow />);
+    const current = await screen.findByRole("button", { name: "Workspace Code" });
+    const pill = getComputedStyle(current);
+    expect(pill.backgroundColor).toBe("rgb(255, 255, 255)");
+    expect(pill.color).toBe("rgb(0, 0, 0)");
+    // jsdom resolves neither the `font: inherit` shorthand against this
+    // weight nor pseudo-elements, so read the pill's own rules for those.
+    const rules = Array.from(document.styleSheets).flatMap((sheet) => Array.from(sheet.cssRules)) as CSSStyleRule[];
+    expect(rules.find((rule) => rule.selectorText === ".bar-slot[aria-current]")?.style.fontWeight).toBe("750");
+    expect(rules.find((rule) => rule.selectorText === ".bar-slot[aria-current]::after")?.style.content).toBe("none");
+    await act(() => emit(BAR_FOCUS_EVENT));
+    act(() => current.focus());
+    expect(getComputedStyle(current).color).toBe("rgb(0, 0, 0)");
   });
 });
 

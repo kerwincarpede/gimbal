@@ -134,8 +134,10 @@
 
 .bar-slot[aria-current]::after { content: none; }
 
-/* Only Workspace slots dim when empty; readings and controls share .bar-slot. */
-.bar-workspace:not([data-occupied], [aria-current], [data-showing-elsewhere]) { opacity: 0.55; }
+/* Empty Workspaces keep only the muted ink from .bar-slot, so they stay
+   legible, and brighten under the pointer or keyboard focus. */
+.workspace-bar[data-hover] .bar-workspace:not([aria-current]):hover,
+.workspace-bar[data-keyboard] .bar-workspace:not([aria-current]):focus { color: var(--bar-ink); }
 
 .workspace-bar[data-keyboard] button:focus {
   z-index: 1;
