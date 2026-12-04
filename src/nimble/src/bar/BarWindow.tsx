@@ -7,6 +7,8 @@ import { liveWorkspaces } from "../live-workspaces/api";
 import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, barClose, barOpenWorkspaces, barPanelClose, barPanelOpen, barRelease, barState, type BarState } from "./api";
 import { PanelHost } from "./panels/PanelHost";
 import { moveFocus } from "./keyboard";
+import { SystemWidget } from "./system/SystemWidget";
+import { useSystemReading } from "./system/useSystemReading";
 import { WorkspaceButton } from "./WorkspaceButtons";
 import { limitSlots, splitSlots, workspaceSlots } from "./workspaces";
 import { widgetGroups } from "./widgets";
@@ -15,6 +17,7 @@ import "./bar.css";
 /** A bar lives in its own webview and only updates when Rust sends new state. */
 export default function BarWindow() {
   const [state, setState] = useState<BarState | null>(null);
+  const system = useSystemReading();
   const [failure, setFailure] = useState<string | null>(null);
   // Set while `bar-focus` has the keyboard, so the white outline shows only then.
   const [keyboard, setKeyboard] = useState(false);
@@ -170,8 +173,11 @@ export default function BarWindow() {
     "--bar-camera-offset": `${display.notchOffset}px`,
   } as CSSProperties;
   const groups = widgetGroups(display.widgets);
-  // Each widget the registry knows draws here. Later widgets add their own case.
   const widget = (id: string) => {
+    if (id === "cpu") return <SystemWidget key={id} kind={id} percent={system?.cpuPercent ?? null} />;
+    if (id === "memory" && !display.narrow) {
+      return <SystemWidget key={id} kind={id} percent={system?.memory?.usedPercent ?? null} />;
+    }
     if (id !== "workspaces") return null;
     return (
       <nav key={id} data-panel-owner aria-label="Workspaces" className={`bar-centre${notched ? " bar-split" : ""}`}>

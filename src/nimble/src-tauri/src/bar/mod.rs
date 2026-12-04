@@ -12,6 +12,7 @@ pub(crate) mod panels;
 pub(crate) mod settings;
 #[cfg(target_os = "macos")]
 mod spaces;
+pub(crate) mod system;
 
 use serde::Serialize;
 #[cfg(target_os = "macos")]

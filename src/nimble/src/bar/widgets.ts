@@ -10,9 +10,11 @@ export interface WidgetDefinition {
   defaultEnabled: boolean;
 }
 
-/** Later sub-issues add their widgets here, in their default order. */
+/** The bar's widgets in default order. */
 export const WIDGETS: WidgetDefinition[] = [
   { id: "workspaces", label: "Workspaces", group: "centre", defaultEnabled: true },
+  { id: "cpu", label: "CPU", group: "right", defaultEnabled: true },
+  { id: "memory", label: "Memory", group: "right", defaultEnabled: true },
 ];
 
 export interface WidgetChoice extends WidgetDefinition {

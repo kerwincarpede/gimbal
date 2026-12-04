@@ -34,7 +34,7 @@ use super::layout::{self, Frame, Geometry, Layout, Reservation};
 use super::overview::Overview;
 use super::panels::{OpenPanel, PanelId, Panels};
 use super::settings::BarSettings;
-use super::{Display, Snapshot, Workspaces, settings};
+use super::{Display, Snapshot, Workspaces, settings, system};
 
 const STATE_CHANGED: &str = "bar://state-changed";
 static VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -405,6 +405,7 @@ define_class!(
 pub(super) fn start(app: &AppHandle) {
     let _ = APP.set(app.clone());
     app.manage(State::default());
+    system::start(app);
     observe(app);
     let handle = app.clone();
     app.listen_any(crate::runtime::CONFIG_CHANGED_EVENT, move |event| {
@@ -618,12 +619,13 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
                 shown,
                 reservation,
             };
-            let (changed, is_new) = {
+            let previous_state = {
                 let state = app.state::<State>();
                 let mut registry = state.registry.lock().unwrap();
-                let previous = registry.panels.insert(label.clone(), panel_state.clone());
-                (previous.as_ref() != Some(&panel_state), previous.is_none())
+                registry.panels.insert(label.clone(), panel_state.clone())
             };
+            let changed = previous_state.as_ref() != Some(&panel_state);
+            let is_new = previous_state.is_none();
             let mut reused = false;
             let panel = previous
                 .remove(&label)
@@ -653,6 +655,13 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             }
             if detail_closed || shown && (reused || (changed || geometry_changed) && !is_new) {
                 emit_snapshot(app, &label);
+            }
+            if shown && (reused || changed && !is_new) {
+                let before = previous_state
+                    .as_ref()
+                    .filter(|state| state.shown)
+                    .map(|state| &state.display);
+                system::catch_up(app, &label, before, &panel_state.display);
             }
             next.insert(label, panel);
         }
@@ -1223,6 +1232,7 @@ fn update_reservations(app: &AppHandle) {
         }
     }
     if VISIBLE.swap(visible, Ordering::Relaxed) != visible {
+        system::set_visible(app, visible);
         crate::manager::bar_changed();
     }
 }
@@ -1235,6 +1245,19 @@ pub(super) fn reservation(id: &str) -> Option<Reservation> {
 /// Whether there is a visible panel to receive Workspace updates.
 pub(crate) fn has_visible_panels() -> bool {
     VISIBLE.load(Ordering::Relaxed)
+}
+
+/// The visible bars that show at least one of the changed readings.
+pub(super) fn system_reading_targets(app: &AppHandle, changes: system::Changes) -> Vec<String> {
+    app.state::<State>()
+        .registry
+        .lock()
+        .unwrap()
+        .panels
+        .iter()
+        .filter(|(_, panel)| panel.shown && changes.affects(&panel.display))
+        .map(|(label, _)| label.clone())
+        .collect()
 }
 
 /// Sends the latest changed Workspace state to panels that are still visible.
