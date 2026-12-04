@@ -764,6 +764,22 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_detached_run_reports_how_it_ended() {
+        let wait = |script: &str| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            run_detached_reporting(script.to_owned(), move |result| {
+                let _ = tx.send(result);
+            })
+            .unwrap();
+            rx.recv_timeout(Duration::from_secs(10)).unwrap()
+        };
+        assert_eq!(wait("true"), Ok(()));
+        assert_eq!(wait("echo nope >&2; exit 3"), Err("nope".to_owned()));
+        assert_eq!(wait("exit 4"), Err("The command failed.".to_owned()));
+    }
+
     #[cfg(unix)]
     #[test]
     fn run_now_and_an_edit_run_a_just_saved_command_once() {

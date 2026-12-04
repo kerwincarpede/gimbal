@@ -73,7 +73,7 @@ describe("settingStore", () => {
       },
     });
     startSettings();
-    await waitFor(() => expect(requests(calls).filter((r) => r.kind === "setting")).toHaveLength(3));
+    await waitFor(() => expect(requests(calls).filter((r) => r.kind === "setting")).toHaveLength(4));
     const first = saveSetting("highlight", { width: 1 });
     await waitFor(() => expect(finish).toHaveLength(1));
     const saves = [first, ...[2, 3, 4].map((width) => saveSetting("highlight", { width }))];
