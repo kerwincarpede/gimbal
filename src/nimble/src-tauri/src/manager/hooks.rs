@@ -207,6 +207,30 @@ pub(super) fn run_detached(script: String) {
     });
 }
 
+/// Runs `script` off the calling thread, as Refresh does for AI usage, and
+/// reports how it ended: an error carries the message to show. Returns an
+/// error when the thread cannot start.
+#[cfg(target_os = "macos")]
+pub(crate) fn run_detached_reporting(
+    script: String,
+    done: impl FnOnce(Result<(), String>) + Send + 'static,
+) -> Result<(), String> {
+    std::thread::Builder::new()
+        .name("run-detached".into())
+        .spawn(move || {
+            let result = run(&shell(&script, Vec::new()));
+            done(if result.ok {
+                Ok(())
+            } else {
+                Err(result
+                    .message
+                    .unwrap_or_else(|| "The command failed.".into()))
+            });
+        })
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 /// The variables a hook runs with.
 fn variables(focus: &Focus, previous: &str) -> Vec<EnvVar> {
     [

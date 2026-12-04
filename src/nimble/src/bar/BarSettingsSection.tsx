@@ -1,8 +1,9 @@
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import FileText from "../app/FileText";
 import { Segmented, Switch, type SegmentOption } from "../app/controls";
 import { CONFIG_CHANGED_EVENT } from "../runtime/api";
+import { saveSetting, setting, subscribeSettings } from "../runtime/settingStore";
 import { barSettings, type BarDisplayStatus, type BarSettingsRequest, type BarSettingsStatus } from "./api";
 import { arrangeWidgets, moveWidget, setWidgetEnabled } from "./widgets";
 
@@ -46,6 +47,44 @@ function DisplayChoices({ display, disabled, onChange }: { display: BarDisplaySt
           </div>
         </div>
       ))}
+    </section>
+  );
+}
+
+/** The saved `aiUsage` table, kept whole so other keys in it survive a save. */
+function aiUsageSettings(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {};
+}
+
+/** The command the AI usage panel's Refresh runs. Your own script writes the usage file. */
+function RefreshCommandRow() {
+  const stored = useSyncExternalStore(subscribeSettings, () => setting("aiUsage"));
+  const saved = aiUsageSettings(stored).refreshCommand;
+  const command = typeof saved === "string" ? saved : "";
+  const [draft, setDraft] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const commit = () => {
+    if (draft === null) return;
+    const next = draft.trim();
+    setDraft(null);
+    if (next === command) return;
+    setProblem(null);
+    saveSetting("aiUsage", { ...aiUsageSettings(stored), refreshCommand: next || undefined })
+      .catch((error: unknown) => setProblem(String(error)));
+  };
+  return (
+    <section className="set-group" aria-label="AI usage">
+      <div className="set-row">
+        <div>
+          <b><label htmlFor="ai-usage-refresh">AI usage refresh command</label></b>
+          <p>Run by Refresh in the AI usage panel, through your shell. Your script writes <code>~/.config/nimble/widgets/ai-usage.json</code>; Nimble never fetches quotas itself.</p>
+        </div>
+        <input id="ai-usage-refresh" type="text" className="mono" value={draft ?? command} autoComplete="off" spellCheck={false}
+          placeholder="~/bin/ai-usage --write"
+          onChange={(event) => setDraft(event.currentTarget.value)} onBlur={commit}
+          onKeyDown={(event) => { if (event.key === "Enter") commit(); }} />
+      </div>
+      {problem && <p className="msg bad" role="alert"><FileText text={problem} /></p>}
     </section>
   );
 }
@@ -118,6 +157,7 @@ export default function BarSettingsSection() {
       {status?.enabled && status.displays.map((display) => (
         <DisplayChoices key={display.id} display={display} disabled={saving} onChange={(change) => save({ display: change })} />
       ))}
+      {status?.enabled && <RefreshCommandRow />}
       {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
     </>
   );

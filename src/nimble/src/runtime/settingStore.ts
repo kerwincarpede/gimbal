@@ -5,7 +5,7 @@ import { CONFIG_CHANGED_EVENT, runtime } from "./api";
  * Nimble's own settings the page keeps, read from settings.toml and kept in
  * step with outside edits.
  */
-const KEYS = ["autosave", "keyboard", "highlight"] as const;
+const KEYS = ["autosave", "keyboard", "highlight", "aiUsage"] as const;
 export type SettingKey = (typeof KEYS)[number];
 
 const values = new Map<SettingKey, unknown>();

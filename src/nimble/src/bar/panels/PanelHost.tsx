@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import type { BarLayout, BarPanel, BarPanelId } from "../api";
+import { AiUsagePanel } from "../ai-usage/AiUsagePanel";
 import { SystemPanel } from "../system/SystemPanel";
 import { Overview } from "./Overview";
 import "./panels.css";
@@ -19,6 +20,11 @@ const panels: Record<BarPanelId, { title: string; subtitle?: string; content: (p
     title: "System",
     subtitle: "Every 2 s · last minute",
     content: () => <SystemPanel />,
+  },
+  aiUsage: {
+    title: "AI usage",
+    subtitle: "From your script's file",
+    content: () => <AiUsagePanel />,
   },
 };
 
@@ -50,15 +56,16 @@ export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: Conte
   }, [trigger, layout, width, height, inset, lastStart]);
 
   const isSystem = panel.id === "system";
+  const takesFocus = panel.id !== "overview";
   useLayoutEffect(() => {
-    if (isSystem) title.current?.focus({ preventScroll: true });
-  }, [isSystem]);
+    if (takesFocus) title.current?.focus({ preventScroll: true });
+  }, [takesFocus]);
 
-  const className = isSystem ? "bar-panel bar-panel-system" : "bar-panel";
+  const className = isSystem ? "bar-panel bar-panel-system" : panel.id === "aiUsage" ? "bar-panel bar-panel-ai" : "bar-panel";
   return (
     <section ref={element} className={className} role="dialog" aria-labelledby={titleId} style={{ width, maxHeight: height }}>
       <header className="bar-panel-header">
-        <h2 ref={title} id={titleId} className="bar-panel-title" tabIndex={isSystem ? -1 : undefined}>{entry.title}</h2>
+        <h2 ref={title} id={titleId} className="bar-panel-title" tabIndex={takesFocus ? -1 : undefined}>{entry.title}</h2>
         {entry.subtitle && <span>{entry.subtitle}</span>}
       </header>
       {entry.content({ panel, displayId, onSwitch })}

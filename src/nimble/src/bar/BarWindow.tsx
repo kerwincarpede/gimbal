@@ -7,19 +7,22 @@ import { liveWorkspaces } from "../live-workspaces/api";
 import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, barClose, barOpenWorkspaces, barPanelClose, barPanelOpen, barRelease, barState, type BarPanelId, type BarState } from "./api";
 import { PanelHost } from "./panels/PanelHost";
 import { moveFocus } from "./keyboard";
+import { AiUsageReadings, AiUsageWidget } from "./ai-usage/AiUsageWidget";
 import { SystemReadings, SystemWidget } from "./system/SystemWidget";
 import { WorkspaceButton } from "./WorkspaceButtons";
 import { limitSlots, splitSlots, workspaceSlots } from "./workspaces";
 import { widgetGroups } from "./widgets";
 import "./bar.css";
 
-const SYSTEM_AND_WORKSPACE_STOPS = "nav .bar-slot, .bar-system-reading";
+const SYSTEM_AND_WORKSPACE_STOPS = "nav .bar-slot, .bar-system-reading, .bar-ai-reading";
 
 /** A bar lives in its own webview and only updates when Rust sends new state. */
 export default function BarWindow() {
   return (
     <SystemReadings>
-      <Bar />
+      <AiUsageReadings>
+        <Bar />
+      </AiUsageReadings>
     </SystemReadings>
   );
 }
@@ -75,7 +78,7 @@ function Bar() {
     }
     if (panel) return;
     const active = document.activeElement;
-    const buttons = stops(event.key === "Tab" || Boolean(active?.matches(".bar-system-reading")));
+    const buttons = stops(event.key === "Tab" || Boolean(active?.matches(".bar-system-reading, .bar-ai-reading")));
     const index = buttons.findIndex((button) => button === active);
     if (event.key === "Enter" || event.key === " ") {
       if (index >= 0) {
@@ -192,6 +195,12 @@ function Bar() {
           onClick={(event) => togglePanel("system", event.currentTarget)} />
       );
     }
+    if (id === "ai") {
+      return (
+        <AiUsageWidget key={id} expanded={panel?.id === "aiUsage"}
+          onClick={(event) => togglePanel("aiUsage", event.currentTarget)} />
+      );
+    }
     if (id !== "workspaces") return null;
     return (
       <nav key={id} data-panel-owner aria-label="Workspaces" className={`bar-centre${notched ? " bar-split" : ""}`}>
@@ -217,7 +226,7 @@ function Bar() {
   );
   const className = `workspace-bar bar-${display.layout}${rail ? " bar-rail" : ""}${display.narrow ? " bar-narrow" : ""}`;
 
-  const detail = panel && (panel.id === "system" || workspaces.managing) && (
+  const detail = panel && (panel.id !== "overview" || workspaces.managing) && (
     <PanelHost
       key={panel.session}
       panel={panel}

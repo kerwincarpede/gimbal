@@ -1,0 +1,78 @@
+import { invoke } from "@tauri-apps/api/core";
+
+/** Mirrors `Tone` in src-tauri/src/bar/ai_usage/view.rs. */
+export type AiTone = "ok" | "warn" | "bad";
+
+/** Mirrors `Summary` in src-tauri/src/bar/ai_usage/view.rs. `percent` is null when nothing has a reading. */
+export interface AiSummary {
+  percent: number | null;
+  tone: AiTone;
+  stale: boolean;
+  ageMinutes: number | null;
+  provider: string | null;
+  limit: string | null;
+}
+
+/** Mirrors `LimitView` in src-tauri/src/bar/ai_usage/view.rs. Times are Unix seconds. */
+export interface AiLimit {
+  name: string;
+  group: string | null;
+  remaining: number;
+  tone: AiTone;
+  resetsAt: number | null;
+  resetsInMinutes: number | null;
+  /** The balance left if used evenly until the reset. */
+  pace: number | null;
+  /** Points under the pace line, when under it. */
+  behind: number | null;
+}
+
+/** Mirrors `Warning` in src-tauri/src/bar/ai_usage/view.rs. */
+export interface AiWarning {
+  limit: string;
+  behind: number;
+  runsOutAt: number | null;
+}
+
+/** Mirrors `ProviderView` in src-tauri/src/bar/ai_usage/view.rs. */
+export interface AiProvider {
+  id: string;
+  name: string;
+  detail: string | null;
+  status: "fresh" | "stale" | "none";
+  ageMinutes: number | null;
+  message: string | null;
+  limits: AiLimit[];
+  warning: AiWarning | null;
+}
+
+/** Mirrors `Refresh` in src-tauri/src/bar/ai_usage/state.rs. */
+export interface AiRefresh {
+  configured: boolean;
+  running: boolean;
+  error: string | null;
+}
+
+/** Mirrors `Usage` in src-tauri/src/bar/ai_usage/state.rs. `providers` arrives only while the panel is open. */
+export interface AiUsage {
+  revision: number;
+  summary: AiSummary;
+  providers: AiProvider[] | null;
+  path: string | null;
+  refresh: AiRefresh;
+}
+
+/** The event for a single bar webview. */
+export function aiUsageEvent(label: string): string {
+  return `bar://ai-usage/${label}`;
+}
+
+/** Gives the cached state without reading the file or any account. */
+export function aiUsage(): Promise<AiUsage> {
+  return invoke("ai_usage");
+}
+
+/** Runs the configured Refresh command. Rejects with why it could not start. */
+export function aiUsageRefresh(): Promise<void> {
+  return invoke("ai_usage_refresh");
+}

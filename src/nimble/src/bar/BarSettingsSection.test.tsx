@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it } from "vitest";
+import { resetSettings } from "../runtime/settingStore";
 import { mockCommands } from "../test/mockCommands";
 import BarSettingsSection from "./BarSettingsSection";
 
@@ -59,9 +60,35 @@ it("saves each display's layout and widget choices on its own", async () => {
           { id: "workspaces", enabled: false },
           { id: "cpu", enabled: true },
           { id: "memory", enabled: true },
+          { id: "ai", enabled: false },
         ],
       },
     },
   }));
   expect(screen.getByRole("button", { name: "Move Workspaces earlier on Studio Display" })).toBeDisabled();
+});
+
+it("saves the AI usage refresh command and keeps its other settings", async () => {
+  resetSettings({ aiUsage: { refreshCommand: "old --write" } });
+  const calls = mockCommands({
+    bar_settings: () => ({ enabled: true, menuBarAutoHide: true, displays: [] }),
+    runtime_request: () => ({ revision: "r1" }),
+  });
+  render(<BarSettingsSection />);
+  const field = await screen.findByLabelText("AI usage refresh command");
+  expect(field).toHaveValue("old --write");
+
+  fireEvent.change(field, { target: { value: "  ~/bin/ai-usage  " } });
+  fireEvent.blur(field);
+  await waitFor(() => expect(calls).toContainEqual({
+    cmd: "runtime_request",
+    payload: { request: { kind: "setSetting", key: "aiUsage", value: { refreshCommand: "~/bin/ai-usage" } } },
+  }));
+
+  fireEvent.change(field, { target: { value: "" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() => expect(calls).toContainEqual({
+    cmd: "runtime_request",
+    payload: { request: { kind: "setSetting", key: "aiUsage", value: {} } },
+  }));
 });

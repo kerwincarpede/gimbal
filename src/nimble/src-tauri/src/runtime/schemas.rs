@@ -498,6 +498,7 @@ mod tests {
             "startAtLogin",
             "autosave",
             "keyboard",
+            "aiUsage",
             "workspaceDisplays",
             "deskDisplays",
         ] {
