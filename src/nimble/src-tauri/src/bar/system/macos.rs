@@ -1,9 +1,21 @@
 //! The cheap CPU and VM counters used while the Workspace bar is visible.
 
-use std::mem::{offset_of, size_of};
+use std::mem::{MaybeUninit, offset_of, size_of};
+use std::time::Duration;
 use std::{ptr, slice};
 
 use super::sampler::{CpuTicks, MemoryPages, Sample};
+
+/// Monotonic time that includes system sleep, so old readings expire on wake.
+pub(super) fn now() -> Duration {
+    let mut time = MaybeUninit::<libc::timespec>::uninit();
+    // SAFETY: CLOCK_MONOTONIC_RAW is a valid Darwin clock and time is writable.
+    let result = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC_RAW, time.as_mut_ptr()) };
+    assert_eq!(result, 0, "Could not read the monotonic clock");
+    // SAFETY: A successful call initialises the timespec.
+    let time = unsafe { time.assume_init() };
+    Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+}
 
 #[derive(Default)]
 pub(super) struct Reader(Option<Host>);

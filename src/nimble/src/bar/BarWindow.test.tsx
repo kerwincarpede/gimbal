@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockCommands } from "../test/mockCommands";
 import BarWindow from "./BarWindow";
 import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, type BarLayout, type BarPanel, type BarState, type BarWidgetSetting } from "./api";
-import { SYSTEM_READING_EVENT, type SystemReading } from "./system/api";
+import { systemReadingEvent, type SystemReading } from "./system/api";
 import * as workspaceButtons from "./WorkspaceButtons";
 
 function displayState(
@@ -261,7 +261,7 @@ describe("Workspace bar system readings", () => {
     expect(await screen.findByRole("img", { name: "CPU unavailable" })).toHaveTextContent("—");
     await waitFor(() => expect(calls.some(({ cmd }) => cmd === "system_reading")).toBe(true));
 
-    await act(() => emit(SYSTEM_READING_EVENT, {
+    await act(() => emit(systemReadingEvent("bar-local"), {
       ...systemReading,
       revision: 3,
       cpuPercent: 30,
@@ -276,6 +276,23 @@ describe("Workspace bar system readings", () => {
     expect(calls.filter(({ cmd }) => cmd === "system_reading")).toHaveLength(1);
   });
 
+  it("updates the visible display while the hidden display stays subscribed", async () => {
+    mockCommands({ bar_state: () => displayState(3), system_reading: () => systemReading });
+    const local = within(render(<BarWindow />).container);
+    await local.findByRole("img", { name: "CPU: 18%" });
+    mockWindows("bar-external");
+    const external = within(render(<BarWindow />).container);
+    await external.findByRole("img", { name: "CPU: 18%" });
+
+    await act(() => emit("bar://system-reading/bar-external", { ...systemReading, revision: 2, cpuPercent: 25 }));
+    expect(external.getByRole("img", { name: "CPU: 25%" })).toBeInTheDocument();
+    expect(local.getByRole("img", { name: "CPU: 18%" })).toBeInTheDocument();
+
+    await act(() => emit("bar://system-reading/bar-local", { ...systemReading, revision: 3, cpuPercent: 30 }));
+    expect(local.getByRole("img", { name: "CPU: 30%" })).toBeInTheDocument();
+    expect(external.getByRole("img", { name: "CPU: 25%" })).toBeInTheDocument();
+  });
+
   it("updates CPU without re-rendering Workspace buttons", async () => {
     const renderWorkspace = vi.spyOn(workspaceButtons, "WorkspaceButton");
     try {
@@ -285,7 +302,7 @@ describe("Workspace bar system readings", () => {
       expect(renderWorkspace).toHaveBeenCalled();
       renderWorkspace.mockClear();
 
-      await act(() => emit(SYSTEM_READING_EVENT, { ...systemReading, revision: 2, cpuPercent: 30 }));
+      await act(() => emit(systemReadingEvent("bar-local"), { ...systemReading, revision: 2, cpuPercent: 30 }));
       expect(screen.getByRole("img", { name: "CPU: 30%" })).toBeInTheDocument();
       expect(renderWorkspace).not.toHaveBeenCalled();
     } finally {

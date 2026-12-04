@@ -12,7 +12,7 @@ use serde::Serialize;
 #[cfg(target_os = "macos")]
 use std::sync::Arc;
 #[cfg(target_os = "macos")]
-use tauri::{AppHandle, Emitter, EventTarget, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// The current sample and CPU history, oldest first. Mirrors `SystemReading`
 /// in `src/bar/system/api.ts`.
@@ -35,9 +35,6 @@ struct MemoryReading {
     used_percent: u8,
 }
 
-#[cfg(target_os = "macos")]
-const READING_EVENT: &str = "bar://system-reading";
-
 /// Starts one worker for all displays. It sleeps until a bar is visible.
 #[cfg(target_os = "macos")]
 pub(super) fn start(app: &AppHandle) {
@@ -50,23 +47,17 @@ pub(super) fn start(app: &AppHandle) {
             let mut reader = macos::Reader::default();
             sampler.run(
                 || reader.read(),
-                |reading, changes| {
+                |changes| {
                     let handle = app.clone();
                     let _ = app.run_on_main_thread(move || {
                         let targets = super::macos::system_reading_targets(&handle, changes);
                         if targets.is_empty() {
                             return;
                         }
-                        // Each Tauri emission visits all subscribing webviews,
-                        // so use one emission even when several bars match.
-                        let _ =
-                            handle.emit_filter(READING_EVENT, &reading, |target| match target {
-                                EventTarget::Window { label }
-                                | EventTarget::Webview { label }
-                                | EventTarget::WebviewWindow { label }
-                                | EventTarget::AnyLabel { label } => targets.contains(label),
-                                _ => false,
-                            });
+                        let reading = current(&handle);
+                        for label in targets {
+                            send_reading(&handle, &label, &reading);
+                        }
                     });
                 },
             );
@@ -92,7 +83,15 @@ pub(super) fn needs_catch_up(before: Option<&super::Display>, after: &super::Dis
 /// Brings a reused webview or newly enabled widget up to date.
 #[cfg(target_os = "macos")]
 pub(super) fn send_current(app: &AppHandle, label: &str) {
-    let _ = app.emit_to(label, READING_EVENT, current(app));
+    send_reading(app, label, &current(app));
+}
+
+#[cfg(target_os = "macos")]
+fn send_reading(app: &AppHandle, label: &str, reading: &Reading) {
+    // Tauri skips webviews without a listener for this event name. Filtering
+    // listeners by label alone can still evaluate JavaScript in those webviews.
+    let event = format!("bar://system-reading/{label}");
+    let _ = app.emit_to(label, &event, reading);
 }
 
 #[cfg(target_os = "macos")]
@@ -125,7 +124,7 @@ fn shows_memory(display: &super::Display) -> bool {
 
 #[cfg(target_os = "macos")]
 fn current(app: &AppHandle) -> Reading {
-    app.state::<Arc<sampler::Sampler>>().current()
+    app.state::<Arc<sampler::Sampler>>().current(macos::now())
 }
 
 /// Gives a newly mounted bar its cached readings without sampling on demand.

@@ -15,8 +15,10 @@ export interface SystemReading {
   memory: SystemMemoryReading | null;
 }
 
-/** Sent to visible bars when a reading they display changes. */
-export const SYSTEM_READING_EVENT = "bar://system-reading";
+/** The reading event for a single bar webview. */
+export function systemReadingEvent(label: string): string {
+  return `bar://system-reading/${label}`;
+}
 
 /** Returns the shared sample and CPU history without starting a read. */
 export function systemReading(): Promise<SystemReading> {
