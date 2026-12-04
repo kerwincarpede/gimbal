@@ -1,0 +1,894 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nimble · Bar panels (#182)</title>
+<style>
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--foreground, CanvasText); font: 400 13px/1.4 var(--font-sans, "Geist Variable", Geist, system-ui, -apple-system, sans-serif); }
+button, input { font: inherit; color: inherit; }
+h2, h3, p, dl, dd, ol, figure { margin: 0; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* The bar's own theme: Nimble forces dark in the bar webview, so these never follow the host. */
+.studio {
+  --bar-bg: #000;
+  --on-float: #f1f2f5;
+  --muted: color-mix(in oklab, var(--on-float) 62%, transparent);
+  --faint: color-mix(in oklab, var(--on-float) 40%, transparent);
+  --hair: color-mix(in oklab, var(--on-float) 10%, transparent);
+  --track: color-mix(in oklab, var(--on-float) 9%, transparent);
+  --well: color-mix(in oklab, var(--on-float) 6%, transparent);
+  --hover: color-mix(in oklab, var(--on-float) 10%, transparent);
+  --accent: #8297ff; --accent-soft: rgb(130 151 255 / 14%); --on-accent: #0b0c10;
+  --ok: #3fcf8e; --ok-soft: rgb(63 207 142 / 12%);
+  --warn: #e29a50; --warn-soft: rgb(226 154 80 / 12%);
+  --bad: #ec7a80; --bad-soft: rgb(236 122 128 / 11%);
+  --signal: #f6b032; --signal-soft: rgb(246 176 50 / 14%);
+  --t1-bg: #22333d; --t1-fg: #a9cde3; --t2-bg: #1d3631; --t2-fg: #9fdcc9; --t3-bg: #2c3420; --t3-fg: #c4d79a;
+  --t4-bg: #3a2f18; --t4-fg: #efc77a; --t5-bg: #3d2621; --t5-fg: #f1ad9f; --t6-bg: #2f293b; --t6-fg: #cdbde6;
+  --cpu: color-mix(in oklab, var(--t2-fg) 78%, var(--on-float));
+  --mem: var(--accent);
+  --apps: var(--accent); --wired: var(--t6-fg); --compressed: var(--t5-fg); --cached: color-mix(in oklab, var(--on-float) 24%, transparent);
+  --lift: 0 1px 2px rgb(0 0 0 / 30%), 0 6px 16px rgb(0 0 0 / 28%);
+  --bar-radius: 11px;
+  --ease: cubic-bezier(.2, .8, .2, 1); --d1: 120ms; --d2: 180ms; --d3: 260ms;
+  --ui: "Geist Variable", Geist, system-ui, -apple-system, sans-serif;
+  --mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --wing-motion: var(--d3);
+  --wallpaper: linear-gradient(180deg, #3c3452 0%, #43395a 34%, #5e4766 62%, #8d6274 80%, #4a3a52 92%, #2c2638 100%);
+  max-width: 1560px; margin: 0 auto; padding: 16px; font-variant-numeric: tabular-nums;
+}
+.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Page chrome follows the host. */
+.chrome { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 16px; }
+.chrome .title strong { font-size: 14px; font-weight: 650; letter-spacing: -.02em; }
+.chrome .title span { margin-inline-start: 8px; font-size: 12px; opacity: .62; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 8px; }
+.seg button { padding: 5px 9px; border: 0; border-radius: 6px; background: none; font-size: 12px; font-weight: 500; line-height: 1.2; opacity: .68; cursor: pointer; }
+.seg button:hover { opacity: 1; background: color-mix(in srgb, currentColor 7%, transparent); }
+.seg button[aria-pressed="true"] { opacity: 1; font-weight: 620; background: color-mix(in srgb, currentColor 13%, transparent); }
+.studio[data-view="gallery"] .bar-only, .seg[hidden] { display: none; }
+.chrome :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* The stage: one whole display at its real size in points. "Fit" scales it down
+   uniformly, so proportions never change; "Actual size" shows it 1:1 and scrolls. */
+.stage { position: relative; height: calc(var(--sh) * var(--s, 1)); overflow: hidden; }
+.stage.actual { height: auto; overflow-x: auto; }
+.studio[data-view="gallery"] :is(.stage, .caption), .studio[data-view="bar"] .gallery { display: none; }
+.caption { margin-top: 10px; font-size: 12px; text-align: center; opacity: .62; }
+.screen { position: absolute; top: 0; left: 50%; width: var(--sw); height: var(--sh); overflow: hidden; border-radius: 14px 14px 6px 6px; background: var(--wallpaper); color: var(--on-float); transform: translateX(-50%) scale(var(--s, 1)); transform-origin: top center; }
+.stage.actual .screen { position: relative; left: 0; margin-inline: auto; transform: none; }
+
+/* The desktop under the bar: sample windows, kept clear of the bar and the camera row. */
+.win { position: absolute; display: flex; flex-direction: column; overflow: hidden; border-radius: 10px; background: #16171b; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 7%), 0 10px 28px rgb(0 0 0 / 32%); }
+.win.focus { box-shadow: inset 0 0 0 2px #8f9bff, 0 10px 28px rgb(0 0 0 / 32%); }
+.win header { position: relative; flex: none; height: 30px; border-bottom: 1px solid rgb(255 255 255 / 5%); color: #85878f; font: 400 12px/30px var(--ui); text-align: center; }
+.win header::before { position: absolute; top: 10px; left: 12px; width: 10px; height: 10px; border-radius: 50%; background: #3a3b41; box-shadow: 18px 0 #3a3b41, 36px 0 #3a3b41; content: ""; }
+.win .lines { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; overflow: hidden; }
+.win .lines i { flex: none; height: 5px; border-radius: 3px; }
+
+/* The camera housing is hardware: it sits over everything, so anything drawn under it is lost. */
+.notch { position: absolute; top: 0; left: calc(50% - var(--nw) / 2); z-index: 4; width: var(--nw); height: 32px; border-radius: 0 0 10px 10px; background: #000; pointer-events: none; }
+.notch::before, .notch::after { position: absolute; top: 0; width: 6px; height: 6px; content: ""; }
+.notch::before { right: 100%; background: radial-gradient(circle at bottom left, transparent 69%, #000 72%); }
+.notch::after { left: 100%; background: radial-gradient(circle at bottom right, transparent 69%, #000 72%); }
+.lens { position: absolute; top: 10px; left: calc(50% - 3.5px); width: 7px; height: 7px; border-radius: 50%; background: radial-gradient(circle at 38% 38%, #2b2f4a, #0c0d16 70%); box-shadow: 0 0 0 1px #15161f; }
+.screen.outline .notch { outline: 1px dashed rgb(255 255 255 / 45%); outline-offset: -1px; }
+
+.bar { position: absolute; inset: 0 0 auto; z-index: 3; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; height: 32px; color: var(--on-float); font: 500 13px/1 var(--ui); user-select: none; }
+.bar button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; z-index: 1; }
+.group { position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; padding-inline: 12px; }
+.lead { justify-self: start; }
+.trail { justify-self: end; }
+.centre { position: relative; justify-self: center; display: grid; grid-template-columns: minmax(0, 1fr) var(--cam) minmax(0, 1fr); align-items: center; padding-inline: 12px; }
+.row { display: flex; align-items: center; gap: 2px; }
+.centre .row:first-child { justify-content: flex-end; }
+.centre .row:last-child { grid-column: 3; }
+.bar[data-layout="band"] { background: var(--bar-bg); }
+
+/* Three wings: content-fitting, top-attached, flaring out where they meet the top edge. */
+.bar[data-layout="wings"] :is(.group, .centre) { background: var(--bar-bg); border-radius: 0 0 var(--bar-radius) var(--bar-radius); }
+.bar[data-layout="wings"] .lead { border-bottom-left-radius: 0; }
+.bar[data-layout="wings"] .trail { border-bottom-right-radius: 0; }
+.bar[data-layout="wings"] :is(.centre, .trail)::before, .bar[data-layout="wings"] :is(.centre, .lead)::after { position: absolute; top: 0; width: var(--bar-radius); height: var(--bar-radius); pointer-events: none; content: ""; }
+.bar[data-layout="wings"] :is(.centre, .trail)::before { right: 100%; background: radial-gradient(circle at bottom left, transparent 69%, var(--bar-bg) 72%); }
+.bar[data-layout="wings"] :is(.centre, .lead)::after { left: 100%; background: radial-gradient(circle at bottom right, transparent 69%, var(--bar-bg) 72%); }
+
+/* Anchor to the housing, not the visual midpoint of two unequal content groups. */
+.bar[data-layout="centre"] { display: block; }
+.cwing { position: absolute; top: 0; left: 50%; width: var(--cam); height: 100%; transform: translateX(-50%); }
+/* The shadow closes the hairline seam where fractional track edges meet. */
+.cwing .cam { position: absolute; inset: 0; background: var(--bar-bg); box-shadow: -2px 0 var(--bar-bg), 2px 0 var(--bar-bg); }
+.wtrack { position: absolute; inset-block: 0; width: max-content; max-width: calc((var(--sw) - var(--cam)) / 2 - 12px); overflow: hidden; }
+.wtrack.l { right: 100%; }
+.wtrack.r { left: 100%; }
+.half { position: relative; height: 100%; }
+.half::before, .half::after { position: absolute; pointer-events: none; content: ""; }
+.half::before { inset: 0; background: var(--bar-bg); }
+.wtrack.l .half::before { left: var(--bar-radius); border-bottom-left-radius: var(--bar-radius); }
+.wtrack.r .half::before { right: var(--bar-radius); border-bottom-right-radius: var(--bar-radius); }
+.half::after { top: 0; width: var(--bar-radius); height: var(--bar-radius); }
+.wtrack.l .half::after { left: 0; background: radial-gradient(circle at bottom left, transparent 69%, var(--bar-bg) 72%); }
+.wtrack.r .half::after { right: 0; background: radial-gradient(circle at bottom right, transparent 69%, var(--bar-bg) 72%); }
+.scroller { position: relative; display: flex; align-items: center; gap: 2px; height: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.scroller::-webkit-scrollbar { display: none; }
+.wtrack.l .scroller { padding-inline: calc(var(--bar-radius) + 3px) 3px; }
+.wtrack.r .scroller { padding-inline: 3px calc(var(--bar-radius) + 3px); }
+.scroller > * { flex: none; }
+.scroller .group { padding-inline: 0; }
+
+/* The left group. Its panels belong to other issues, so here these only show placement. */
+.ctl { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 24px; padding: 0 6px; white-space: nowrap; cursor: default; }
+.ctl .tile { width: 20px; height: 20px; border-radius: 5px; font-size: 9px; }
+.ctl .app { font-weight: 600; }
+.ctl.ai { gap: 5px; }
+.ctl.ai b { font-weight: 600; }
+.ring { width: 16px; height: 16px; transform: rotate(-90deg); }
+.muted { color: var(--muted); }
+.sep { flex: none; width: 1px; height: 16px; margin-inline: 6px; background: color-mix(in oklab, var(--on-float) 18%, transparent); }
+
+.slot, .reading { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 4px; height: 24px; padding: 0 7px; border: 1px solid transparent; border-radius: 7px; background: none; font: inherit; white-space: nowrap; cursor: pointer; }
+.slot { min-width: 29px; color: color-mix(in oklab, var(--on-float) 42%, transparent); }
+.slot[data-occupied] { color: color-mix(in oklab, var(--on-float) 80%, transparent); }
+.slot[data-occupied]::after { position: absolute; bottom: 1px; left: calc(50% - 1.5px); width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .7; content: ""; }
+.slot[data-elsewhere] { border-color: color-mix(in oklab, var(--on-float) 30%, transparent); color: var(--on-float); }
+.slot:hover { background: var(--hover); }
+.slot[aria-current] { border-color: transparent; background: #fff; color: #000; transition: background-color var(--d2) var(--ease); }
+.slot[aria-current] b { font-weight: 760; }
+.slot[aria-current]::after { display: none; }
+.slot b { font-weight: inherit; }
+.wsname::before { content: "· "; }
+.reading { padding: 0 6px; color: var(--on-float); }
+.reading:hover, .reading[aria-expanded="true"] { background: var(--hover); }
+.reading .i { color: color-mix(in oklab, var(--on-float) 72%, transparent); }
+.reading.r-cpu .i { color: var(--cpu); }
+.reading .i.batt { width: 21px; }
+.reading .date { color: var(--muted); margin-inline-end: 4px; }
+.reading .tm { font-weight: 600; }
+.cup, .reading.cup .i { color: var(--signal); }
+.cup { margin-inline: 3px; padding: 0 4px; }
+/* Below about 1,500 points the app name folds to its icon, and the date and the memory value move into their panels. */
+.screen.narrow :is(.ctl .app, .r-mem .v, .r-clock .date) { display: none; }
+
+.bar[data-layout="rail"] { inset: 0 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 48px; height: auto; padding-block: 8px; background: var(--bar-bg); }
+.bar[data-layout="rail"] :is(.group, .centre) { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0; }
+.bar[data-layout="rail"] .trail { margin-top: auto; }
+.bar[data-layout="rail"] :is(.slot, .reading, .ctl) { flex-direction: column; width: 38px; height: auto; min-height: 34px; padding: 0; gap: 2px; font-size: 10.5px; }
+.bar[data-layout="rail"] :is(.date, .sep, .ctl .app, .ctl.ai .muted) { display: none; }
+.bar[data-layout="rail"] .cup { margin: 2px 0; }
+.rdiv { flex: none; width: 24px; margin: 2px 0; border: 0; border-top: 1px solid color-mix(in oklab, var(--on-float) 18%, transparent); }
+
+/* The panel: one floating surface, rounded on every corner. */
+.panel { position: relative; width: 100%; padding: 16px; border-radius: var(--bar-radius); background: var(--bar-bg); color: var(--on-float); box-shadow: var(--lift), inset 0 0 0 1px var(--hair); font: 400 13px/1.35 var(--ui); text-align: start; }
+.screen .panel { position: absolute; z-index: 5; width: var(--w); max-width: calc(100% - 12px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.panel.arrive { animation: arrive var(--d3) var(--ease) both; }
+@keyframes arrive { from { opacity: 0; transform: translate(var(--from-x, 0), var(--from-y, -4px)); } }
+.panel :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ph { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.ph h2 { font: 650 15px/1.2 var(--ui); letter-spacing: -.015em; border-radius: 3px; }
+.ph h2:focus:not(:focus-visible) { outline: none; }
+.ph .meta { color: var(--muted); font-size: 12px; text-align: end; }
+.eyebrow, h3 { color: var(--muted); font: 500 10px/1.2 var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+.hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.hero.top { align-items: flex-start; }
+.num { display: flex; align-items: baseline; gap: 3px; margin-top: 6px; font: 600 34px/1 var(--ui); letter-spacing: -.045em; }
+.num small { color: var(--muted); font-size: 16px; font-weight: 500; letter-spacing: -.01em; }
+.under { margin-top: 6px; color: var(--muted); font-size: 12px; }
+.under.bad { color: var(--bad); }
+.stats { display: flex; gap: 18px; }
+.stats div { display: grid; gap: 5px; text-align: end; }
+.stats dt { color: var(--muted); font: 500 10px/1.2 var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+.stats dd { font-size: 15px; font-weight: 600; letter-spacing: -.02em; }
+
+.chart { position: relative; margin-top: 14px; border-radius: 4px; cursor: crosshair; touch-action: pan-y; }
+.chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.chart text { font: 500 9.5px var(--mono); fill: var(--faint); stroke: var(--bar-bg); stroke-width: 4px; stroke-linejoin: round; paint-order: stroke; }
+.axis { display: flex; justify-content: space-between; margin: 6px 46px 0 0; color: var(--faint); font: 500 9.5px/1 var(--mono); }
+.tip { position: absolute; z-index: 1; padding: 3px 6px; border-radius: 5px; background: #1c1e22; box-shadow: inset 0 0 0 1px var(--hair), 0 4px 10px rgb(0 0 0 / 40%); color: var(--on-float); font: 500 10.5px/1.2 var(--mono); white-space: nowrap; pointer-events: none; transform: translate(-50%, calc(-100% - 9px)); }
+
+.sec { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--hair); }
+.sec-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.sec-h > span { color: var(--muted); font-size: 11.5px; }
+.cores { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 3px; height: 30px; }
+.core { position: relative; overflow: hidden; border-radius: 3px; background: var(--track); }
+.core i { position: absolute; inset: auto 0 0; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--cpu); }
+.core.na { background: repeating-linear-gradient(135deg, var(--track) 0 3px, transparent 3px 6px); }
+.core.na i { display: none; }
+.apps { display: grid; gap: 9px; padding: 0; list-style: none; }
+.apps li { display: grid; grid-template-columns: 22px minmax(0, 1fr) 22% 6.5ch; align-items: center; gap: 10px; }
+.tile { display: grid; height: 22px; place-items: center; border-radius: 5px; font: 650 10px/1 var(--ui); }
+.t1 { background: var(--t1-bg); color: var(--t1-fg); } .t2 { background: var(--t2-bg); color: var(--t2-fg); } .t3 { background: var(--t3-bg); color: var(--t3-fg); }
+.t4 { background: var(--t4-bg); color: var(--t4-fg); } .t5 { background: var(--t5-bg); color: var(--t5-fg); } .t6 { background: var(--t6-bg); color: var(--t6-fg); }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track { display: block; height: 4px; overflow: hidden; border-radius: 2px; background: var(--track); }
+.track i { display: block; height: 100%; border-radius: inherit; }
+.val { font-size: 12px; font-weight: 600; text-align: end; }
+.pf { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--hair); }
+.pf .note { margin-inline-end: auto; color: var(--muted); font-size: 11.5px; }
+.act { min-height: 30px; padding: 0 11px; border: 1px solid var(--track); border-radius: 8px; background: color-mix(in oklab, var(--on-float) 12%, transparent); font-size: 12px; font-weight: 600; cursor: pointer; }
+.act:hover { background: color-mix(in oklab, var(--on-float) 18%, transparent); }
+.act span { margin-inline-start: 4px; }
+
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 7px; border-radius: 5px; background: var(--pill-bg, var(--track)); color: color-mix(in oklab, var(--pill, var(--muted)) 86%, var(--on-float)); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.pill[data-level]::before { width: 6px; height: 6px; border-radius: 50%; background: currentColor; content: ""; }
+.pill[data-level="normal"] { --pill: var(--ok); --pill-bg: var(--ok-soft); }
+.pill[data-level="warning"] { --pill: var(--warn); --pill-bg: var(--warn-soft); }
+.pill[data-level="critical"] { --pill: var(--bad); --pill-bg: var(--bad-soft); }
+.strip { display: flex; gap: 2px; height: 10px; overflow: hidden; border-radius: 5px; background: var(--track); }
+.legend { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 18px; margin-top: 11px; font-size: 12px; }
+.legend div, .rows div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.legend dt { display: flex; align-items: center; gap: 7px; color: var(--muted); }
+.legend dt::before { width: 8px; height: 8px; border-radius: 2px; background: var(--part); content: ""; }
+.legend dd, .rows dd { font-weight: 600; white-space: nowrap; }
+.swap { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--hair); font-size: 12px; }
+.swap > span:first-child { color: var(--muted); }
+
+.batt { display: flex; align-items: center; gap: 16px; }
+.gauge { flex: none; width: 82px; height: 40px; overflow: visible; }
+.rows { display: grid; gap: 9px; font-size: 12.5px; }
+.rows dt { color: var(--muted); }
+.rows dd { display: inline-flex; align-items: center; gap: 8px; }
+.meter { display: inline-block; width: 54px; height: 4px; overflow: hidden; border-radius: 2px; background: var(--track); }
+.meter i { display: block; height: 100%; border-radius: inherit; background: var(--on-float); }
+.cond::before { display: inline-block; width: 6px; height: 6px; margin-inline-end: 6px; border-radius: 50%; background: currentColor; vertical-align: 1px; content: ""; }
+.cond[data-tone="ok"] { color: var(--ok); } .cond[data-tone="warn"] { color: var(--warn); }
+.awake { display: flex; align-items: center; gap: 8px; margin-top: 14px; padding: 9px 10px; border-radius: 8px; background: var(--signal-soft); color: var(--signal); font-size: 12px; }
+.awake .stop { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; color: var(--muted); }
+.kc { display: inline-grid; min-width: 20px; height: 20px; place-items: center; padding: 0 5px; border: 1px solid #383b42; border-radius: 5px; background: #212328; box-shadow: 0 1.5px 0 #060708; color: var(--on-float); font: 500 10.5px/1 var(--mono); }
+
+.out-now { display: flex; align-items: center; gap: 11px; }
+.dev { display: grid; width: 36px; height: 36px; flex: none; place-items: center; border-radius: 9px; background: var(--well); box-shadow: inset 0 0 0 1px var(--hair); }
+.dev .i { width: 18px; height: 18px; }
+.out-now strong { display: block; margin-top: 4px; font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
+.vol { --fill: var(--accent); display: grid; grid-template-columns: 30px minmax(0, 1fr) 4.5ch; align-items: center; gap: 10px; margin-top: 14px; }
+.vol.is-muted { --fill: var(--faint); }
+.vol output { font-weight: 600; text-align: end; }
+.vol.is-muted output { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1px; }
+.mute { display: grid; width: 30px; height: 30px; place-items: center; border: 0; border-radius: 8px; background: var(--well); cursor: pointer; transition: background-color var(--d1) var(--ease), color var(--d1) var(--ease); }
+.mute:hover:not(:disabled) { background: var(--hover); }
+.mute[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.mute:disabled { color: var(--faint); cursor: default; }
+.vol input { width: 100%; height: 18px; margin: 0; background: none; cursor: pointer; appearance: none; -webkit-appearance: none; }
+.vol input:disabled { opacity: .35; cursor: default; }
+.vol input:disabled::-webkit-slider-thumb { visibility: hidden; }
+.vol input:disabled::-moz-range-thumb { visibility: hidden; }
+.vol input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(var(--fill), var(--fill)) 0 / var(--p) 100% no-repeat, var(--track); }
+.vol input::-webkit-slider-thumb { width: 16px; height: 16px; margin-top: -5px; border-radius: 50%; background: var(--on-float); box-shadow: 0 1px 3px rgb(0 0 0 / 55%); -webkit-appearance: none; }
+.vol input::-moz-range-track { height: 6px; border-radius: 3px; background: var(--track); }
+.vol input::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--fill); }
+.vol input::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--on-float); }
+.vol input:focus-visible { outline-offset: 4px; border-radius: 4px; }
+.fixed { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.outs { display: grid; gap: 2px; margin: 0 -6px; }
+.out { display: grid; grid-template-columns: 18px minmax(0, 1fr) 16px; align-items: center; gap: 10px; width: 100%; padding: 7px 8px; border: 0; border-radius: 7px; background: none; text-align: start; cursor: pointer; transition: background-color var(--d1) var(--ease); }
+.out:hover { background: var(--hover); }
+.out[aria-pressed="true"] { background: var(--accent-soft); }
+.out small { display: block; margin-top: 1px; color: var(--muted); font-size: 11.5px; }
+.out .check { color: var(--accent); }
+.err { margin-top: 8px; color: var(--bad); font-size: 12px; }
+
+.today { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.time { font: 500 40px/1 var(--ui); letter-spacing: -.05em; }
+.dateblock { display: grid; gap: 3px; text-align: end; }
+.dateblock strong { font-size: 13px; font-weight: 600; }
+.dateblock span { color: var(--muted); font-size: 12px; }
+.dateblock .wk { color: var(--faint); font: 500 10.5px/1.3 var(--mono); }
+.cal-nav { display: flex; align-items: center; gap: 4px; }
+.cal-nav strong { margin-inline-end: auto; font-size: 13px; font-weight: 600; }
+.navb { display: inline-grid; min-width: 26px; height: 26px; place-items: center; padding: 0 8px; border: 0; border-radius: 7px; background: var(--well); font-size: 12px; font-weight: 500; cursor: pointer; }
+.navb:hover:not(:disabled) { background: var(--hover); }
+.navb:disabled { opacity: .4; cursor: default; }
+.navb .i { width: 14px; height: 14px; }
+.cal { width: 100%; margin-top: 8px; border-collapse: separate; border-spacing: 0 2px; table-layout: fixed; text-align: center; }
+.cal th { color: var(--faint); font: 500 9.5px/1 var(--mono); letter-spacing: .04em; text-transform: uppercase; }
+.cal thead th { padding-bottom: 6px; }
+.cal .wkh { width: 30px; }
+.cal tbody th { border-inline-end: 1px solid var(--hair); font-size: 10px; letter-spacing: 0; }
+.cal tbody tr.now th { color: var(--accent); }
+.cal td { padding: 0; }
+.cal time { display: inline-grid; width: 28px; height: 28px; place-items: center; border-radius: 7px; font-size: 12.5px; }
+.cal .we time { color: var(--muted); }
+.cal .other time { color: var(--faint); opacity: .7; }
+.cal time[aria-current="date"] { background: var(--accent); color: var(--on-accent); font-weight: 700; opacity: 1; }
+
+.gallery { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: center; gap: 30px 24px; }
+.gallery figure { display: grid; gap: 10px; width: min(100%, var(--w)); }
+.gallery figcaption { display: grid; gap: 2px; padding-inline: 2px; font-size: 12px; }
+.gallery figcaption span { opacity: .62; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<main class="studio" data-view="bar">
+  <header class="chrome">
+    <div class="title"><strong>Bar panels</strong><span>#182 · design study · sample readings only</span></div>
+    <div class="controls">
+      <div class="seg" role="group" aria-label="View"><button type="button" data-set="view:bar">In the bar</button><button type="button" data-set="view:gallery">All five</button></div>
+      <div class="seg bar-only" role="group" aria-label="Bar layout"><button type="button" data-set="layout:wings">Three wings</button><button type="button" data-set="layout:centre">Centre wing</button><button type="button" data-set="layout:band">Full bar</button><button type="button" data-set="layout:rail">Right rail</button></div>
+      <div class="seg bar-only" role="group" aria-label="Display"><button type="button" data-set="display:pro">MacBook Pro 14″</button><button type="button" data-set="display:air">MacBook Air 13″ · narrow</button></div>
+      <div class="seg bar-only" role="group" aria-label="Preview size"><button type="button" data-set="size:fit">Fit</button><button type="button" data-set="size:actual">Actual size</button><button type="button" data-set="outline:toggle">Camera outline</button></div>
+      <div class="seg bar-only" role="group" aria-label="Centre wing motion" id="replay-group"><button type="button" data-set="replay:go">Replay grow-out</button></div>
+      <div class="seg" role="group" aria-label="Readings"><button type="button" data-set="scen:typical">Typical</button><button type="button" data-set="scen:edge">Edge cases</button></div>
+    </div>
+  </header>
+  <section class="stage" id="stage" aria-label="Workspace bar preview"></section>
+  <p class="caption" id="caption" aria-live="polite"></p>
+  <section class="gallery" id="gallery" aria-label="All five panels"></section>
+</main>
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+const DAY = 864e5;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const f1 = (v) => Number.isInteger(v) ? String(v) : v.toFixed(1);
+const size = (gb) => gb < 1 ? `${Math.round(gb * 1024)} MB` : `${f1(gb)} GB`;
+const dur = (m) => m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`;
+
+const ICON = {
+  chip: '<rect x="3.5" y="3.5" width="9" height="9" rx="2"/><rect x="6.2" y="6.2" width="3.6" height="3.6" rx=".7" fill="currentColor" stroke="none"/><path d="M6 1.5v2M8 1.5v2M10 1.5v2M6 12.5v2M8 12.5v2M10 12.5v2M1.5 6h2M1.5 8h2M1.5 10h2M12.5 6h2M12.5 8h2M12.5 10h2"/>',
+  ram: '<rect x="1.5" y="4" width="13" height="7" rx="1.3"/><path d="M3.5 11v2M5.5 11v2M7.5 11v2M10.5 11v2M12.5 11v2"/><rect x="3.6" y="6" width="2.2" height="3" rx=".4" fill="currentColor" stroke="none"/><rect x="6.9" y="6" width="2.2" height="3" rx=".4" fill="currentColor" stroke="none"/><rect x="10.2" y="6" width="2.2" height="3" rx=".4" fill="currentColor" stroke="none"/>',
+  speaker: '<path d="M2 6h2.5L8 3v10L4.5 10H2z"/><path d="M10.3 6a3 3 0 0 1 0 4M12.3 4a5.7 5.7 0 0 1 0 8"/>',
+  muted: '<path d="M2 6h2.5L8 3v10L4.5 10H2z"/><path d="m10.5 6 4 4m0-4-4 4"/>',
+  cup: '<path d="M2.5 6h9v3a4.5 4.5 0 0 1-9 0V6Zm9 1h1.3a1.7 1.7 0 0 1 0 3.4h-1.5M2 14.5h10M5.5 2v2M8.5 1.5V4"/>',
+  laptop: '<rect x="3" y="3" width="10" height="7.5" rx="1.2"/><path d="M1.5 12.5h13"/>',
+  display: '<rect x="1.5" y="2.5" width="13" height="8.5" rx="1.4"/><path d="M8 11v2.5M5.5 13.5h5"/>',
+  phones: '<path d="M2.5 10V8a5.5 5.5 0 0 1 11 0v2"/><rect x="2" y="9" width="3" height="4.5" rx="1.2"/><rect x="11" y="9" width="3" height="4.5" rx="1.2"/>',
+  check: '<path d="m3.5 8.5 3 3 6-7"/>',
+  prev: '<path d="m10 3.5-4.5 4.5 4.5 4.5"/>',
+  next: '<path d="m6 3.5 4.5 4.5-4.5 4.5"/>',
+};
+const icon = (k) => `<svg class="i" viewBox="0 0 16 16" aria-hidden="true">${ICON[k]}</svg>`;
+const battGlyph = (pct, charging) => `<svg class="i batt" viewBox="0 0 24 16" aria-hidden="true"><rect x="1" y="3" width="20" height="10" rx="2.5"/><path d="M23 6v4"/><rect x="3" y="5" width="${(16 * pct / 100).toFixed(1)}" height="6" rx="1" fill="currentColor" stroke="none" opacity="${charging ? .45 : 1}"/>${charging ? '<path d="M12 4 8.5 8.7H11L10 12l3.5-4.7H11z" fill="currentColor" stroke="none"/>' : ""}</svg>`;
+
+// Ports of initials() and tileTone() in src/nimble/src/workspace/apps.ts.
+function initials(name) {
+  const words = name.trim().split(/\s+/);
+  if (words.length > 1 && /^[A-Z]/.test(words[1])) return (words[0][0] + words[1][0]).toUpperCase();
+  return words[0].slice(0, 2).replace(/^./, (c) => c.toUpperCase());
+}
+function tone(name) {
+  let hash = 0;
+  for (const c of name.toLowerCase()) hash = (hash * 33 + c.charCodeAt(0)) >>> 0;
+  return (hash % 6) + 1;
+}
+
+const ease = (from, to, n, k) => Array.from({ length: n }, (_, i) => +(from + (to - from) * (1 - Math.exp(-i / k)) / (1 - Math.exp(-(n - 1) / k))).toFixed(1));
+const SCENARIOS = {
+  typical: {
+    cpu: { history: [14, 13, 16, 15, 18, 22, 19, 17, 28, 41, 63, 74, 58, 36, 27, 24, 22, 25, 21, 19, 23, 31, 28, 22, 20, 24, 26, 22, 25, 24],
+      cores: [18, 52, 34, 35, 28, 27, 20, 26, 14, 14, 9, 11], split: [8, 4],
+      apps: [["Xcode", 38.2], ["Safari", 12.6], ["Figma", 5.4], ["Slack", 2.1], ["Music", 0.9]] },
+    mem: { total: 32, pressure: "normal", parts: { apps: 13.2, wired: 3.4, compressed: 1.8, cached: 6.2 }, swap: [0.5, 2],
+      history: [16.1, 16.1, 16.2, 16.2, 16.2, 16.3, 16.3, 16.2, 16.3, 16.4, 16.4, 17.2, 17.6, 17.7, 17.7, 17.8, 17.8, 17.9, 17.9, 18, 18, 18.1, 18.1, 18.2, 18.2, 18.3, 18.3, 18.3, 18.4, 18.4],
+      apps: [["Xcode", 4.6], ["Safari", 3.1], ["Figma", 1.4], ["Slack", 0.9], ["Nimble", 0.2]] },
+    batt: { pct: 72, state: "charging", minutes: 42, source: "Power adapter · 96 W", capacity: 94, cycles: 186, condition: ["Normal", "ok"], awake: { minutes: 18 } },
+    audio: { current: 0, devices: [
+      { name: "MacBook Pro Speakers", kind: "laptop", via: "Built-in", vol: 42, muted: false },
+      { name: "Studio Display", kind: "display", via: "Thunderbolt", vol: 65, muted: false },
+      { name: "AirPods Pro", kind: "phones", via: "Bluetooth", vol: 28, muted: false }] },
+    clock: { y: 2026, m: 11, d: 4, time: "09:41", zone: "London" },
+    ai: { pct: 24, provider: "Claude" },
+  },
+  edge: {
+    cpu: { history: Array(21).fill(null).concat([40, 55, 71, 82, 88, 79, 74, 69, 63]),
+      cores: [96, 88, 91, 84, 72, 77, 69, 80, 31, 22, null, 18], split: [8, 4],
+      apps: [["Xcode", 412.6], ["Simulator", 96.3], ["Safari", 22.4], ["Slack", 3], ["Music", 1.1]] },
+    mem: { total: 32, pressure: "warning", parts: { apps: 20.1, wired: 4.2, compressed: 5.3, cached: 1.1 }, swap: [3.1, 4],
+      history: ease(24, 29.6, 30, 9),
+      apps: [["Xcode", 9.8], ["Simulator", 6.4], ["Safari", 3.3], ["Docker Desktop", 2.7], ["Slack", 1]] },
+    batt: { pct: 14, state: "battery", minutes: null, source: "Battery", capacity: 79, cycles: 1047, condition: ["Service recommended", "warn"], awake: null },
+    audio: { current: 0, devices: [
+      { name: "LG UltraFine", kind: "display", via: "DisplayPort · fixed level", vol: null, muted: false, fixed: true },
+      { name: "MacBook Pro Speakers", kind: "laptop", via: "Built-in", vol: 30, muted: false },
+      { name: "AirPods Pro", kind: "phones", via: "Bluetooth · not connected", vol: 50, muted: false, fails: true }] },
+    clock: { y: 2026, m: 11, d: 31, time: "16:20", zone: "London" },
+    ai: { pct: 6, provider: "Claude" },
+  },
+};
+for (const s of Object.values(SCENARIOS)) s.mem.used = +(s.mem.parts.apps + s.mem.parts.wired + s.mem.parts.compressed).toFixed(1);
+
+const WIDTH = { cpu: 360, mem: 360, batt: 320, vol: 320, clock: 320 };
+const TITLE = { cpu: "CPU", mem: "Memory", batt: "Battery", vol: "Volume", clock: "Clock" };
+const ASK = { cpu: "Is this a spike or sustained load?", mem: "Is memory tight, and where did it go?", batt: "How long, and in what condition?", vol: "What am I adjusting, and through what?", clock: "Where does today fall?" };
+const KINDS = Object.keys(WIDTH);
+// #153's daily-driver setup: seven Workspaces, 1–5 on HISENSE and 6–7 on this built-in display.
+// 6 is current here, 2 is showing on HISENSE, and 4 is empty. Names stay in labels and tooltips.
+const WORKSPACES = [["1", "Web", 1], ["2", "Chat", 1], ["3", "Code", 1], ["4", "Design", 0], ["5", "Notes", 1], ["6", "Mail", 1], ["7", "Music", 1]];
+const ELSEWHERE = 1;
+// Sizes in points. The camera housing is drawn from #153's three-wings image: 4 and 5 sit
+// about 207 points apart, which the bar sizes as the camera width plus 16.
+const DISPLAYS = {
+  pro: { name: "MacBook Pro 14″", w: 1512, h: 982, camera: 191, narrow: false },
+  air: { name: "MacBook Air 13″", w: 1470, h: 956, camera: 184, narrow: true },
+};
+const BAR_H = 32, GAP = 6, RAIL_W = 48, WING_MARGIN = 12;
+
+const S = { view: "bar", layout: "wings", display: "pro", size: "fit", outline: false, scale: 1, scen: "typical", open: null, ws: 5, month: 0, switchErr: null, data: null };
+const SCREEN = () => DISPLAYS[S.display];
+const D = () => S.data;
+function load() { S.data = structuredClone(SCENARIOS[S.scen]); S.month = 0; S.switchErr = null; }
+
+/* Readings in the bar */
+function readings() {
+  const d = D(), a = d.audio.devices[d.audio.current], t = new Date(Date.UTC(d.clock.y, d.clock.m, d.clock.d));
+  const memPct = Math.round(d.mem.used / d.mem.total * 100), cpuNow = d.cpu.history.at(-1);
+  const date = t.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).replace(",", "");
+  const r = (k, label, body) => `<button type="button" class="reading r-${k}" data-open="${k}" aria-haspopup="dialog" aria-expanded="${S.open === k}" aria-label="${label}" title="${label}">${body}</button>`;
+  return [
+    r("cpu", `CPU: ${cpuNow}%`, `${icon("chip")}<span class="v">${cpuNow}%</span>`),
+    r("mem", `Memory: ${memPct}%`, `${icon("ram")}<span class="v">${memPct}%</span>`),
+    SEP,
+    d.batt.awake ? `<button type="button" class="reading cup" aria-label="Let the display sleep" title="Display is kept awake. Click to let it sleep.">${icon("cup")}</button>` : "",
+    r("batt", `Battery: ${d.batt.pct}%`, `${battGlyph(d.batt.pct, d.batt.state === "charging")}<span>${d.batt.pct}%</span>`),
+    r("vol", a.vol == null ? "Volume unavailable" : `Volume: ${a.vol}%${a.muted ? ", muted" : ""}`, `${icon(a.muted ? "muted" : "speaker")}<span>${a.vol == null ? "—" : a.vol + "%"}</span>`),
+    SEP,
+    r("clock", `Clock: ${d.clock.time}, ${date}`, `<span class="date">${date}</span><span class="tm">${d.clock.time}</span>`),
+  ].join("");
+}
+const SEP = '<span class="sep" aria-hidden="true"></span>';
+
+/** The focused app is a reading, not a menu trigger. */
+function leftGroup() {
+  const ai = D().ai, c = 2 * Math.PI * 6, tone = ai.pct < 10 ? "var(--bad)" : ai.pct < 30 ? "var(--warn)" : "var(--accent)";
+  return `<span class="ctl front" title="Focused app: Ghostty"><span class="tile t1" aria-hidden="true">Gh</span><span class="app" aria-hidden="true">Ghostty</span><span class="vh">Focused app: Ghostty</span></span>`
+    + SEP
+    + `<span class="ctl ai" title="AI usage: ${ai.pct}% left on ${ai.provider}"><svg class="ring" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--track)" stroke-width="2"/><circle cx="8" cy="8" r="6" fill="none" stroke="${tone}" stroke-width="2" stroke-linecap="round" stroke-dasharray="${(c * ai.pct / 100).toFixed(2)} ${c.toFixed(2)}"/></svg><b>${ai.pct}%</b><span class="muted">${ai.provider}</span></span>`;
+}
+function slotHTML([n, name, occupied], i) {
+  const current = i === S.ws, elsewhere = !current && i === ELSEWHERE;
+  const label = `Workspace ${n}, ${name}${current ? ", current" : elsewhere ? ", showing on HISENSE" : occupied ? "" : ", empty"}`;
+  return `<button type="button" class="slot" data-ws="${i}" ${current ? 'aria-current="true"' : ""} ${elsewhere ? "data-elsewhere" : ""} ${occupied ? "data-occupied" : ""} aria-label="${label}" title="${label}"><b>${n}</b></button>`;
+}
+/** Splits the Workspaces at the camera with the extra one on the left, as splitSlots() does. */
+function splitWorkspaces() {
+  const slots = WORKSPACES.map(slotHTML), mid = Math.ceil(slots.length / 2);
+  return [slots.slice(0, mid).join(""), slots.slice(mid).join("")];
+}
+const LEAD = 'role="group" aria-label="Focused app and AI usage"';
+function barHTML() {
+  const [left, right] = splitWorkspaces(), lead = leftGroup(), trail = readings();
+  if (S.layout === "centre") {
+    // One wing holding the whole bar: the left group and 1–4, the camera, then 5–7 and the right group.
+    return `<div class="bar" data-layout="centre"><div class="cwing" data-owner>`
+      + `<div class="wtrack l"><div class="half"><div class="scroller"><div class="group lead" ${LEAD}>${lead}</div><nav class="row" aria-label="Workspaces, left of the camera">${left}</nav></div></div></div>`
+      + `<span class="cam" aria-hidden="true"></span>`
+      + `<div class="wtrack r"><div class="half"><div class="scroller"><nav class="row" aria-label="Workspaces, right of the camera">${right}</nav><div class="group trail" role="group" aria-label="Readings">${trail}</div></div></div></div>`
+      + `</div></div>`;
+  }
+  if (S.layout === "rail") {
+    return `<div class="bar" data-layout="rail" data-owner><div class="group lead" ${LEAD}>${lead}</div><hr class="rdiv"><nav class="centre" aria-label="Workspaces">${left}${right}</nav><div class="group trail" role="group" aria-label="Readings">${trail}</div></div>`;
+  }
+  // Three wings and the full bar share one grid: the left group, the Workspaces split around the camera, the right group.
+  return `<div class="bar" data-layout="${S.layout}"${S.layout === "band" ? " data-owner" : ""}>`
+    + `<div class="group lead" ${LEAD} data-owner>${lead}</div>`
+    + `<nav class="centre" aria-label="Workspaces" data-owner><div class="row">${left}</div><div class="row">${right}</div></nav>`
+    + `<div class="group trail" role="group" aria-label="Readings" data-owner>${trail}</div></div>`;
+}
+/** Sample windows tiled under the bar and clear of the camera row, so the desktop shows only where the bar leaves it. */
+function desktopHTML() {
+  const { w, h } = SCREEN(), top = BAR_H + GAP, left = GAP, right = w - GAP - (S.layout === "rail" ? RAIL_W : 0), bottom = h - GAP;
+  const split = Math.round(left + (right - left) * .58), mid = Math.round(top + (bottom - top) * .48);
+  const wins = [
+    [left, top, split - left - GAP / 2, bottom - top, "Zed — nimble", false, 7],
+    [split + GAP / 2, top, right - split - GAP / 2, mid - top - GAP / 2, "~/dev/nimble — zsh", true, 3],
+    [split + GAP / 2, mid + GAP / 2, right - split - GAP / 2, bottom - mid - GAP / 2, "Arc — Nimble docs", false, 11],
+  ];
+  const ink = ["#2c2e34", "#2c2e34", "#463e6c", "#21484a", "#4a3427", "#2c2e34"];
+  return wins.map(([x, y, ww, hh, title, focus, seed]) => {
+    let lines = "", s = seed;
+    for (let i = 0; i < Math.floor((hh - 66) / 17); i++) {
+      s = (s * 9301 + 49297) % 233280;
+      lines += `<i style="margin-left:${[0, 18, 18, 36][i % 4]}px;width:${Math.round(18 + s / 233280 * 46)}%;background:${ink[(seed + i) % ink.length]}"></i>`;
+    }
+    return `<div class="win${focus ? " focus" : ""}" style="left:${x}px;top:${y}px;width:${ww}px;height:${hh}px" aria-hidden="true"><header>${title}</header><div class="lines">${lines}</div></div>`;
+  }).join("");
+}
+
+/* Panels */
+const header = (k, p, meta) => `<header class="ph"><h2 id="${p}-${k}-t" tabindex="-1">${TITLE[k]}</h2><span class="meta">${meta}</span></header>`;
+const section = (title, aside, body) => `<section class="sec"><div class="sec-h"><h3>${title}</h3>${aside ? `<span>${aside}</span>` : ""}</div>${body}</section>`;
+const footer = () => `<footer class="pf"><span class="note" aria-live="polite"></span><button type="button" class="act" data-act="activity">Open Activity Monitor<span aria-hidden="true">↗</span></button></footer>`;
+const chart = (k, p, label) => `<div class="chart" data-chart="${k}" data-id="${p}${k}" tabindex="0" role="group" aria-label="${label} Use the arrow keys to read each sample."><svg aria-hidden="true"></svg><div class="tip" hidden></div><div class="axis" aria-hidden="true"><span>60 s ago</span><span>now</span></div><output class="vh" aria-live="polite"></output></div>`;
+function topApps(title, aside, rows, fmt, colour) {
+  const top = rows[0][1];
+  return section(title, aside, `<ol class="apps">${rows.map(([n, v]) => `<li><span class="tile t${tone(n)}" aria-hidden="true">${initials(n)}</span><span class="name" title="${n}">${n}</span><span class="track" aria-hidden="true"><i style="width:${(v / top * 100).toFixed(1)}%;background:var(--${colour})"></i></span><span class="val">${fmt(v)}</span></li>`).join("")}</ol>`);
+}
+const cpuStats = () => { const v = D().cpu.history.filter((x) => x != null); return { now: v.at(-1), avg: Math.round(v.reduce((a, b) => a + b) / v.length), peak: Math.max(...v), seconds: (v.length - 1) * 2 }; };
+
+const BODY = {
+  cpu(p) {
+    const c = D().cpu, s = cpuStats();
+    const cores = c.cores.map((v, i) => { const t = `Core ${i + 1}: ${v == null ? "unavailable" : v + "%"}`; return `<span class="core${v == null ? " na" : ""}" role="img" aria-label="${t}" title="${t}"><i style="height:${v ?? 0}%"></i></span>`; }).join("");
+    return header("cpu", p, "Every 2 s · last minute")
+      + `<div class="hero"><div><div class="eyebrow">Load now</div><div class="num">${s.now}<small>%</small></div></div><dl class="stats"><div><dt>Average</dt><dd>${s.avg}%</dd></div><div><dt>Peak</dt><dd>${s.peak}%</dd></div></dl></div>`
+      + chart("cpu", p, `CPU load over the last minute: now ${s.now}%, average ${s.avg}%, peak ${s.peak}%.`)
+      + section(`${c.cores.length} cores`, `${c.split[0]} performance · ${c.split[1]} efficiency`, `<div class="cores" role="group" aria-label="Load by core">${cores}</div>`)
+      + topApps("Top apps", "% of one core", c.apps, (v) => f1(v) + "%", "cpu")
+      + footer();
+  },
+  mem(p) {
+    const m = D().mem, pct = Math.round(m.used / m.total * 100), free = m.total - m.used - m.parts.cached;
+    const parts = [["apps", "Apps"], ["wired", "Wired"], ["compressed", "Compressed"], ["cached", "Cached files"]];
+    const press = { normal: "Normal pressure", warning: "Pressure warning", critical: "Critical pressure" };
+    return header("mem", p, "Every 2 s · last minute")
+      + `<div class="hero top"><div><div class="eyebrow">Used</div><div class="num">${f1(m.used)}<small>GB</small></div><div class="under">of ${m.total} GB installed · ${pct}%</div></div><span class="pill" ${m.pressure ? `data-level="${m.pressure}"` : ""}>${m.pressure ? press[m.pressure] : "Pressure unavailable"}</span></div>`
+      + chart("mem", p, `Memory used over the last minute, from ${f1(m.history.find((v) => v != null))} to ${f1(m.used)} GB of ${m.total} GB.`)
+      + section("Physical memory", `${f1(+free.toFixed(1))} GB free`,
+        `<div class="strip" aria-hidden="true">${parts.map(([k]) => `<span style="width:${m.parts[k] / m.total * 100}%;background:var(--${k})"></span>`).join("")}</div>`
+        + `<dl class="legend">${parts.map(([k, l]) => `<div><dt style="--part:var(--${k})">${l}</dt><dd>${f1(m.parts[k])} GB</dd></div>`).join("")}</dl>`
+        + `<div class="swap"><span>Swap</span><span class="track" aria-hidden="true"><i style="width:${m.swap[0] / m.swap[1] * 100}%;background:var(--compressed)"></i></span><strong>${size(m.swap[0])} <span style="color:var(--muted);font-weight:400">of ${size(m.swap[1])}</span></strong></div>`)
+      + topApps("Top apps", "Memory footprint", m.apps, (v) => size(v), "mem")
+      + footer();
+  },
+  batt(p) {
+    const b = D().batt, charging = b.state === "charging", low = b.state === "battery" && b.pct <= 20;
+    const fill = charging ? "var(--ok)" : low ? "var(--bad)" : "var(--on-float)";
+    const time = b.state === "charged" ? null : b.minutes == null ? "Estimating time" : `About ${dur(b.minutes)}`;
+    const status = b.state === "charged" ? "Fully charged" : charging ? `Charging · ${b.minutes == null ? "estimating time" : `about ${dur(b.minutes)} until full`}` : `${low ? "Low battery" : "On battery"} · ${b.minutes == null ? "estimating time" : `about ${dur(b.minutes)} left`}`;
+    const gauge = `<svg class="gauge" viewBox="0 0 82 40" aria-hidden="true"><rect x=".75" y=".75" width="73.5" height="38.5" rx="9" fill="none" stroke="var(--muted)" stroke-width="1.5"/><path d="M78.5 14v12" stroke="var(--muted)" stroke-width="3" stroke-linecap="round"/><rect x="5" y="5" width="${(65 * b.pct / 100).toFixed(1)}" height="30" rx="5" fill="${fill}"/>${charging ? '<path d="M41 7 31.5 21.5h6.5L35 33l9.5-14.5H38z" fill="var(--on-float)" stroke="#000" stroke-width="1.5" stroke-linejoin="round" paint-order="stroke"/>' : ""}</svg>`;
+    const awake = b.awake ? `<div class="awake">${icon("cup")}<span>Display awake · ${b.awake.minutes ? `${b.awake.minutes} min` : "just now"}</span><span class="stop"><kbd class="kc">⌥ C</kbd> stops</span></div>` : "";
+    return header("batt", p, b.source)
+      + `<div class="batt">${gauge}<div><div class="num">${b.pct}<small>%</small></div><div class="under${low ? " bad" : ""}">${status}</div></div></div>`
+      + section("Power", "", `<dl class="rows"><div><dt>Power source</dt><dd>${b.source}</dd></div>${time ? `<div><dt>${charging ? "Time until full" : "Time left"}</dt><dd>${time}</dd></div>` : ""}</dl>`)
+      + section("Battery health", "", `<dl class="rows"><div><dt>Maximum capacity</dt><dd><span class="meter" aria-hidden="true"><i style="width:${b.capacity}%"></i></span>${b.capacity}%</dd></div><div><dt>Cycle count</dt><dd>${b.cycles == null ? "—" : b.cycles.toLocaleString("en-GB")}</dd></div><div><dt>Condition</dt><dd><span class="cond" data-tone="${b.condition[1]}">${b.condition[0]}</span></dd></div></dl>`)
+      + awake;
+  },
+  vol(p) {
+    const a = D().audio, d = a.devices[a.current];
+    const outs = a.devices.map((x, i) => `<button type="button" class="out" data-act="device" data-i="${i}" data-focus="dev${i}" aria-pressed="${i === a.current}">${icon(x.kind)}<span>${x.name}<small>${x.via}</small></span><span class="check" aria-hidden="true">${i === a.current ? icon("check") : ""}</span></button>`).join("");
+    return header("vol", p, d.via.split(" · ")[0])
+      + `<div class="out-now"><span class="dev">${icon(d.kind)}</span><div><div class="eyebrow">Output</div><strong>${d.name}</strong></div></div>`
+      + `<div class="vol${d.muted ? " is-muted" : ""}"><button type="button" class="mute" data-act="mute" data-focus="mute" aria-label="Mute" aria-pressed="${d.muted}" title="${d.muted ? "Unmute" : "Mute"}" ${d.fixed ? "disabled" : ""}>${icon(d.muted ? "muted" : "speaker")}</button><input type="range" min="0" max="100" value="${d.vol ?? 0}" data-focus="slider" aria-label="Output volume" aria-valuetext="${d.vol == null ? "Unavailable" : d.vol + "%" + (d.muted ? ", muted" : "")}" style="--p:${d.vol ?? 0}%" ${d.fixed ? "disabled" : ""}><output>${d.vol == null ? "—" : d.vol + "%"}</output></div>`
+      + (d.fixed ? `<p class="fixed">This output has a fixed level. Use its own controls.</p>` : "")
+      + section("Output devices", "", `<div class="outs" role="group" aria-label="Output devices">${outs}</div>${S.switchErr ? `<p class="err" role="alert">${S.switchErr}</p>` : ""}`);
+  },
+  clock(p) {
+    const c = D().clock, today = Date.UTC(c.y, c.m, c.d), t = new Date(today);
+    const month = new Date(Date.UTC(c.y, c.m + S.month, 1)), first = month.valueOf() - ((month.getUTCDay() + 6) % 7) * DAY;
+    const fmt = (o) => t.toLocaleDateString("en-GB", { ...o, timeZone: "UTC" });
+    const doy = Math.round((today - Date.UTC(c.y, 0, 1)) / DAY) + 1;
+    const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    let rows = "";
+    for (let r = 0; r < 6; r++) {
+      const start = first + r * 7 * DAY, wk = isoWeek(start), here = today >= start && today < start + 7 * DAY;
+      rows += `<tr${here ? ' class="now"' : ""}><th scope="row" aria-label="Week ${wk}">${String(wk).padStart(2, "0")}</th>`;
+      for (let i = 0; i < 7; i++) {
+        const ms = start + i * DAY, d = new Date(ms), other = d.getUTCMonth() !== month.getUTCMonth();
+        rows += `<td class="${[other && "other", i > 4 && "we"].filter(Boolean).join(" ")}"><time datetime="${d.toISOString().slice(0, 10)}"${ms === today ? ' aria-current="date"' : ""}>${d.getUTCDate()}</time></td>`;
+      }
+      rows += "</tr>";
+    }
+    return header("clock", p, c.zone)
+      + `<div class="today"><time class="time" datetime="${t.toISOString().slice(0, 10)}T${c.time}">${c.time}</time><div class="dateblock"><strong>${fmt({ weekday: "long" })}</strong><span>${fmt({ day: "numeric", month: "long", year: "numeric" })}</span><span class="wk">Week ${isoWeek(today - ((t.getUTCDay() + 6) % 7) * DAY)} · day ${doy}</span></div></div>`
+      + `<section class="sec"><div class="cal-nav"><strong id="${p}-month" aria-live="polite">${month.toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })}</strong><button type="button" class="navb" data-act="today" data-focus="today" ${S.month ? "" : "disabled"}>Today</button><button type="button" class="navb" data-act="prev" data-focus="prev" aria-label="Previous month">${icon("prev")}</button><button type="button" class="navb" data-act="next" data-focus="next" aria-label="Next month">${icon("next")}</button></div>`
+      + `<table class="cal" aria-labelledby="${p}-month"><thead><tr><th class="wkh" scope="col" aria-label="ISO week">Wk</th>${days.map((n) => `<th scope="col" aria-label="${n}">${n.slice(0, 2)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></section>`;
+  },
+};
+/** ISO week of the week that starts on this Monday: the week its Thursday falls in. */
+function isoWeek(mondayMs) {
+  const thu = new Date(mondayMs + 3 * DAY);
+  return 1 + Math.floor((thu - Date.UTC(thu.getUTCFullYear(), 0, 1)) / DAY / 7);
+}
+
+/* Charts are drawn in pixels at their real width, so type and dots never stretch. */
+const resize = new ResizeObserver((entries) => entries.forEach((e) => draw(e.target)));
+function draw(fig) {
+  const W = Math.round(fig.clientWidth);
+  if (!W || fig._w === W) return;
+  fig._w = W;
+  const cpu = fig.dataset.chart === "cpu", d = D(), series = cpu ? d.cpu.history : d.mem.history, max = cpu ? 100 : d.mem.total;
+  const H = cpu ? 86 : 66, gutter = 46, pw = W - gutter, top = 6, bottom = H - 1, N = series.length;
+  const x = (i) => 1 + i * (pw - 2) / (N - 1), y = (v) => top + (1 - v / max) * (bottom - top);
+  const first = series.findIndex((v) => v != null), colour = cpu ? "var(--cpu)" : "var(--mem)", id = `g${fig.dataset.id}`;
+  const pts = series.map((v, i) => v == null ? null : [x(i), y(v)]).filter(Boolean);
+  const line = pts.map(([px, py], i) => `${i ? "L" : "M"}${px.toFixed(1)} ${py.toFixed(1)}`).join("");
+  const last = pts.at(-1), s = cpu ? cpuStats() : null;
+  const ticks = cpu ? [[100, "100%"], [50, "50"], [0, "0"]] : [[max, `${max} GB`], [max / 2, String(max / 2)], [0, "0"]];
+  let out = `<defs><linearGradient id="${id}" x2="0" y2="1"><stop offset="0" stop-color="${colour}" stop-opacity=".30"/><stop offset="1" stop-color="${colour}" stop-opacity=".02"/></linearGradient></defs>`;
+  for (const [v, label] of ticks) {
+    out += `<path d="M0 ${y(v)}H${pw}" stroke="${v ? "var(--hair)" : "var(--track)"}" ${v && v !== max ? 'stroke-dasharray="2 3"' : ""}/>`;
+    if (!s || Math.abs(y(v) - y(s.avg)) > 11) out += `<text x="${W}" y="${y(v) + 3.5}" text-anchor="end">${label}</text>`;
+  }
+  if (first > 0) out += `<text x="${x((first - 1) / 2)}" y="${(top + bottom) / 2 + 3}" text-anchor="middle">No samples yet</text>`;
+  out += `<path d="${line}L${last[0]} ${bottom}L${pts[0][0]} ${bottom}Z" fill="url(#${id})"/>`;
+  if (s) out += `<path d="M${x(first)} ${y(s.avg)}H${pw}" stroke="var(--on-float)" stroke-opacity=".45" stroke-dasharray="3 3"/><text x="${W}" y="${y(s.avg) + 3.5}" text-anchor="end" style="fill:var(--muted)">avg ${s.avg}</text>`;
+  out += `<path d="${line}" fill="none" stroke="${colour}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>`;
+  if (s && s.peak !== s.now) {
+    const pi = series.indexOf(s.peak), px = x(pi), py = y(s.peak);
+    out += `<circle cx="${px}" cy="${py}" r="2.5" fill="${colour}" stroke="#000" stroke-width="1.5"/><text x="${clamp(px, 14, pw - 14)}" y="${py - 7}" text-anchor="middle" style="fill:var(--on-float)">${s.peak}%</text>`;
+  }
+  out += `<circle cx="${last[0]}" cy="${last[1]}" r="6" fill="${colour}" opacity=".18"/><circle cx="${last[0]}" cy="${last[1]}" r="3" fill="${colour}" stroke="#000" stroke-width="1.5"/>`;
+  out += `<g class="cur" visibility="hidden"><path d="M0 ${top}V${bottom}" stroke="var(--on-float)" stroke-opacity=".35"/><circle r="3.5" fill="#000" stroke="${colour}" stroke-width="2"/></g>`;
+  const svg = $("svg", fig);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("height", H);
+  svg.innerHTML = out;
+  fig._g = { x, y, series, first, N, pw, cpu };
+  if (fig._i != null) inspect(fig, fig._i);
+}
+function inspect(fig, i) {
+  const g = fig._g;
+  if (!g) return;
+  i = clamp(i, g.first, g.N - 1);
+  fig._i = i;
+  const v = g.series[i], cx = g.x(i), cy = g.y(v), cur = $(".cur", fig), tip = $(".tip", fig);
+  cur.setAttribute("transform", `translate(${cx} 0)`);
+  cur.lastElementChild.setAttribute("cy", cy);
+  cur.setAttribute("visibility", "visible");
+  const text = `${i === g.N - 1 ? "now" : `−${(g.N - 1 - i) * 2} s`} · ${g.cpu ? v + "%" : f1(v) + " GB"}`;
+  tip.hidden = false;
+  tip.textContent = text;
+  tip.style.left = `${clamp(cx, 38, g.pw - 30)}px`;
+  tip.style.top = `${cy}px`;
+  $("output", fig).textContent = text;
+}
+function clearInspect(fig) {
+  if (document.activeElement === fig) return;
+  fig._i = null;
+  $(".cur", fig)?.setAttribute("visibility", "hidden");
+  $(".tip", fig).hidden = true;
+}
+function hydrate(root) {
+  for (const fig of $$(".chart", root)) {
+    fig.onpointermove = (e) => {
+      if (!fig._g) return;
+      const b = fig.getBoundingClientRect();
+      inspect(fig, Math.round(((e.clientX - b.left) * fig.clientWidth / b.width - 1) / (fig._g.pw - 2) * (fig._g.N - 1)));
+    };
+    fig.onpointerleave = () => clearInspect(fig);
+    fig.onfocus = () => inspect(fig, fig._i ?? Infinity);
+    fig.onblur = () => { fig._i = null; clearInspect(fig); };
+    fig.onkeydown = (e) => {
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      if (step || e.key === "Home" || e.key === "End") {
+        e.preventDefault();
+        inspect(fig, e.key === "Home" ? 0 : e.key === "End" ? Infinity : (fig._i ?? Infinity) + step);
+      }
+    };
+    resize.observe(fig);
+    draw(fig);
+  }
+}
+
+/* Rendering */
+function fill(el, k, p) { el.innerHTML = BODY[k](p); hydrate(el); }
+function renderGallery() {
+  $("#gallery").innerHTML = KINDS.map((k) => `<figure style="--w:${WIDTH[k]}px"><figcaption><b>${TITLE[k]}</b><span>${WIDTH[k]} px · ${ASK[k]}</span></figcaption><section class="panel" data-kind="${k}" aria-labelledby="g-${k}-t"></section></figure>`).join("");
+  for (const el of $$("#gallery .panel")) fill(el, el.dataset.kind, "g");
+}
+function renderStage() {
+  const st = $("#stage"), d = SCREEN();
+  st.style.setProperty("--sw", `${d.w}px`);
+  st.style.setProperty("--sh", `${d.h}px`);
+  st.style.setProperty("--nw", `${d.camera}px`);
+  st.style.setProperty("--cam", `${d.camera + 16}px`);
+  st.classList.toggle("actual", S.size === "actual");
+  st.innerHTML = `<div class="screen${d.narrow ? " narrow" : ""}${S.outline ? " outline" : ""}" id="screen" data-layout="${S.layout}">`
+    + desktopHTML() + barHTML()
+    + `<span class="notch" aria-hidden="true"><i class="lens"></i></span>`
+    + `<section class="panel" id="sp" role="dialog" hidden></section></div>`;
+  fit();
+  if (S.open) openPanel(S.open, false);
+}
+/** Scales the display uniformly to the page, never above 1:1, so proportions stay true. */
+function fit() {
+  const st = $("#stage"), d = SCREEN();
+  if (!st || S.view !== "bar") return;
+  S.scale = S.size === "fit" ? Math.min(1, st.clientWidth / d.w) : 1;
+  st.style.setProperty("--s", S.scale);
+  $("#caption").textContent = `${d.name} · ${d.w} × ${d.h} points${d.narrow ? " · narrow, under 1,500 points" : ""} · shown at ${Math.round(S.scale * 100)}% · Choose a reading in the bar. Esc closes its panel.`;
+}
+function renderBar() {
+  const bar = $("#stage .bar"), key = document.activeElement?.closest(".bar") && (document.activeElement.dataset.open || document.activeElement.dataset.ws);
+  if (!bar) return;
+  bar.outerHTML = barHTML();
+  if (key) $(`#stage [data-open="${key}"], #stage [data-ws="${key}"]`)?.focus();
+}
+function render() {
+  const studio = $(".studio");
+  studio.dataset.view = S.view;
+  for (const b of $$("[data-set]")) {
+    const [k, v] = b.dataset.set.split(":");
+    if (k !== "replay") b.setAttribute("aria-pressed", String(k === "outline" ? S.outline : S[k] === v));
+  }
+  $("#replay-group").hidden = S.layout !== "centre";
+  if (S.view === "bar") renderStage(); else renderGallery();
+}
+/**
+ * Centre wing (#161): the two halves slide out from behind the camera and fade in when the bar
+ * appears, then stay out. Before the bar hides they fold back the same way. Nothing else starts
+ * it; under reduced motion it appears and hides at once.
+ */
+function growWing(fold = false) {
+  const halves = $$("#stage .cwing .half"), panel = $("#sp");
+  if (!halves.length || reduce.matches) return Promise.resolve();
+  const duration = parseFloat(getComputedStyle($(".studio")).getPropertyValue("--wing-motion")) || 260;
+  // A panel kept open across a layout change waits for the wing, then drops from its control.
+  const waiting = !fold && panel && !panel.hidden;
+  if (waiting) panel.style.visibility = "hidden";
+  return Promise.all(halves.map((half, i) => {
+    const tucked = { transform: `translateX(${i ? "-100%" : "100%"})`, opacity: 0 }, out = { transform: "translateX(0)", opacity: 1 };
+    return half.animate(fold ? [out, tucked] : [tucked, out], { duration, easing: "cubic-bezier(.2,.8,.2,1)", fill: fold ? "forwards" : "none" }).finished;
+  })).catch(() => {}).finally(() => {
+    if (!waiting || !panel.isConnected) return;
+    panel.style.visibility = "";
+    place();
+    panel.classList.remove("arrive");
+    void panel.offsetWidth;
+    panel.classList.add("arrive");
+  });
+}
+async function replayWing() {
+  closePanel(false);
+  const wing = $("#stage .cwing");
+  if (!wing) return;
+  wing.inert = true;
+  await growWing(true);
+  for (const half of $$(".half", wing)) half.getAnimations().forEach((a) => a.cancel());
+  await growWing(false);
+  wing.inert = false;
+}
+/** Re-renders one panel wherever it shows, keeping focus on the same control. */
+function refresh(k) {
+  const active = document.activeElement, key = active?.dataset.focus, inst = active?.closest(".panel");
+  for (const el of $$(`#gallery .panel[data-kind="${k}"]`)) fill(el, k, "g");
+  if (S.open === k && $("#sp")) { fill($("#sp"), k, "s"); place(); }
+  renderBar();
+  if (key && inst) (inst.isConnected ? $(`[data-focus="${key}"]`, inst) : null)?.focus();
+}
+
+/* Opening and placing a panel in the bar */
+function openPanel(k, user) {
+  const el = $("#sp");
+  S.open = k;
+  el.hidden = false;
+  el.dataset.kind = k;
+  el.style.setProperty("--w", `${WIDTH[k]}px`);
+  el.setAttribute("aria-labelledby", `s-${k}-t`);
+  fill(el, k, "s");
+  for (const b of $$("#stage [data-open]")) b.setAttribute("aria-expanded", String(b.dataset.open === k));
+  place();
+  if (!user) return;
+  el.classList.remove("arrive");
+  if (!reduce.matches) { void el.offsetWidth; el.classList.add("arrive"); }
+  const slider = $("input[type=range]", el);
+  (k === "vol" ? (slider && !slider.disabled ? slider : $('.out[aria-pressed="true"]', el)) : $("h2", el)).focus({ preventScroll: true });
+}
+function closePanel(returnFocus) {
+  const k = S.open;
+  if (!k) return;
+  S.open = null;
+  $("#sp").hidden = true;
+  $("#sp").classList.remove("arrive");
+  for (const b of $$("#stage [data-open]")) b.setAttribute("aria-expanded", "false");
+  if (returnFocus) $(`#stage [data-open="${k}"]`)?.focus();
+}
+/** A box in display points, relative to the screen, whatever the preview scale. */
+function rel(el) {
+  const o = $("#screen").getBoundingClientRect(), r = el.getBoundingClientRect(), k = S.scale;
+  return { left: (r.left - o.left) / k, top: (r.top - o.top) / k, right: (r.right - o.left) / k, bottom: (r.bottom - o.top) / k, width: r.width / k };
+}
+/** 6 points clear of the wing, bar or rail that owns the reading, and 6 points inside the display. */
+function place() {
+  const el = $("#sp"), trigger = S.open && $(`#stage [data-open="${S.open}"]`);
+  if (!trigger || !el || el.hidden) return;
+  const { w: W, h: H } = SCREEN(), tr = rel(trigger), owner = rel(trigger.closest("[data-owner]")), w = Math.min(WIDTH[S.open], W - 2 * GAP);
+  el.style.width = `${w}px`;
+  if (S.layout === "rail") {
+    el.style.maxHeight = `${H - 2 * GAP}px`;
+    const h = el.offsetHeight;
+    el.style.left = `${owner.left - GAP - w}px`;
+    el.style.top = `${clamp(tr.top - 10, GAP, H - h - GAP)}px`;
+    el.style.setProperty("--from-x", "4px");
+    el.style.setProperty("--from-y", "0px");
+  } else {
+    const top = owner.bottom + GAP;
+    el.style.maxHeight = `${H - top - GAP}px`;
+    el.style.top = `${top}px`;
+    el.style.left = `${clamp(tr.left + tr.width / 2 - w / 2, GAP, W - w - GAP)}px`;
+    el.style.setProperty("--from-x", "0px");
+    el.style.setProperty("--from-y", "-4px");
+  }
+}
+new ResizeObserver(() => { fit(); place(); }).observe($("#stage"));
+
+/* Interaction */
+function settle(el, keyframes, duration) { if (el && !reduce.matches) el.animate(keyframes, { duration, easing: "cubic-bezier(.2,.8,.2,1)" }); }
+document.addEventListener("click", (e) => {
+  const set = e.target.closest("[data-set]");
+  if (set) {
+    const [k, v] = set.dataset.set.split(":");
+    if (k === "replay") { replayWing(); return; }
+    const appear = ["layout", "display", "view"].includes(k) && S[k] !== v;
+    if (k === "outline") S.outline = !S.outline;
+    else if (k === "scen") { if (S.scen !== v) { S.scen = v; load(); } }
+    else S[k] = v;
+    render();
+    // Choosing the layout, connecting a display or showing the bar is an appear, so the centre wing grows out.
+    if (appear && S.view === "bar") growWing();
+    return;
+  }
+  if (e.target.closest(".reading.cup")) {
+    D().batt.awake = null;
+    refresh("batt");
+    $('#stage [data-open="batt"]')?.focus({ preventScroll: true });
+    return;
+  }
+  const opener = e.target.closest("[data-open]");
+  if (opener) { S.open === opener.dataset.open ? closePanel(false) : openPanel(opener.dataset.open, true); return; }
+  const ws = e.target.closest("[data-ws]");
+  if (ws) { S.ws = +ws.dataset.ws; renderBar(); return; }
+  const act = e.target.closest("[data-act]");
+  if (!act) return;
+  const panel = act.closest(".panel"), a = D().audio, dev = a.devices[a.current];
+  switch (act.dataset.act) {
+    case "activity": $(".note", panel).textContent = "Preview only · nothing opened"; break;
+    case "mute": dev.muted = !dev.muted; refresh("vol"); break;
+    case "device": {
+      const i = +act.dataset.i, target = a.devices[i];
+      if (i === a.current) break;
+      if (target.fails) S.switchErr = `Couldn’t switch to ${target.name}. Still using ${dev.name}.`;
+      else { a.current = i; S.switchErr = null; }
+      refresh("vol");
+      const row = $$('.out[aria-pressed="true"]').find((r) => r.closest(".panel") === document.activeElement?.closest(".panel"));
+      if (row && !target.fails) settle(row, { backgroundColor: ["transparent", getComputedStyle(row).backgroundColor] }, 120);
+      break;
+    }
+    case "prev": case "next": case "today":
+      S.month = act.dataset.act === "today" ? 0 : S.month + (act.dataset.act === "next" ? 1 : -1);
+      refresh("clock");
+      for (const body of $$('.panel[data-kind="clock"] tbody')) settle(body, { opacity: [.4, 1] }, 180);
+      if (act.dataset.act === "today") $('[data-focus="next"]', document.activeElement?.closest(".panel") ?? document)?.focus();
+      break;
+  }
+});
+document.addEventListener("input", (e) => {
+  if (e.target.type !== "range") return;
+  const a = D().audio, dev = a.devices[a.current];
+  dev.vol = e.target.valueAsNumber;
+  dev.muted = false;
+  for (const panel of $$('.panel[data-kind="vol"]')) {
+    const row = $(".vol", panel), range = $("input", row), mute = $(".mute", row);
+    row.classList.remove("is-muted");
+    if (range !== e.target) range.value = dev.vol;
+    range.style.setProperty("--p", `${dev.vol}%`);
+    range.setAttribute("aria-valuetext", `${dev.vol}%`);
+    $("output", row).textContent = `${dev.vol}%`;
+    mute.setAttribute("aria-pressed", "false");
+    mute.innerHTML = icon("speaker");
+  }
+  renderBar();
+});
+document.addEventListener("keydown", (e) => {
+  // Option+C can produce “ç” on macOS, so use the physical key code.
+  if (e.code === "KeyC" && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    if (!e.repeat) {
+      const batt = D().batt;
+      batt.awake = batt.awake ? null : { minutes: 0 };
+      refresh("batt");
+    }
+    return;
+  }
+  if (e.key === "Escape" && S.open && S.view === "bar") { e.preventDefault(); closePanel(true); }
+});
+document.addEventListener("pointerdown", (e) => {
+  if (S.open && S.view === "bar" && !e.target.closest("#sp, [data-open], .reading.cup, .chrome")) closePanel(false);
+});
+
+load();
+S.open = "cpu";
+render();
+</script>
+</body>
+</html>
