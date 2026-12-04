@@ -124,6 +124,29 @@ it("keeps newer device events if the initial reply arrives late and shows setter
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not change mute");
 });
 
+it("does not treat an old matching value as confirmation of a queued write", async () => {
+  let resolveFirst: (value: null) => void = () => {};
+  const first = new Promise<null>((resolve) => { resolveFirst = resolve; });
+  const calls = mockCommands({
+    bar_state: () => ({ ...state("full"), panel }),
+    device_reading: () => reading,
+    set_volume: ({ percent }) => percent === 61 ? first : null,
+  });
+  render(<BarWindow />);
+  const slider = await screen.findByRole("slider", { name: "Volume" });
+  fireEvent.change(slider, { target: { value: "61" } });
+  fireEvent.change(slider, { target: { value: "45" } });
+  await act(async () => { resolveFirst(null); await first; });
+  expect(calls.filter(({ cmd }) => cmd === "set_volume")).toEqual([
+    { cmd: "set_volume", payload: { outputId: 12, percent: 61 } },
+    { cmd: "set_volume", payload: { outputId: 12, percent: 45 } },
+  ]);
+  await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 2, audio: { ...audio, volume: 61 } }));
+  expect(slider).toHaveValue("45");
+  await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 3 }));
+  expect(slider).toHaveValue("45");
+});
+
 it("drops a queued slider change when the default output changes", async () => {
   let resolveWrite: (value: null) => void = () => {};
   const pending = new Promise<null>((resolve) => { resolveWrite = resolve; });

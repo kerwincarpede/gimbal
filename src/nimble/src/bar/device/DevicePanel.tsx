@@ -39,7 +39,7 @@ export function DevicePanel() {
 
 function VolumeCard({ audio }: { audio: DeviceAudio | null }) {
   const [failure, setFailure] = useState<string | null>(null);
-  const [draft, setDraft] = useState<{ percent: number; written: boolean } | null>(null);
+  const [draft, setDraft] = useState<number | null>(null);
   const next = useRef<number | null>(null);
   const writing = useRef(false);
   const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -53,8 +53,7 @@ function VolumeCard({ audio }: { audio: DeviceAudio | null }) {
     };
   }, []);
   const volume = audio?.volume ?? null;
-  if (draft?.written && draft.percent === volume) setDraft(null);
-  const shown = audio?.volumeSettable ? draft?.percent ?? volume : volume;
+  const shown = audio?.volumeSettable ? draft ?? volume : volume;
   const muted = audio?.muted === true;
 
   // Keep the thumb under the pointer while the system replies. Coalesce fast
@@ -63,7 +62,7 @@ function VolumeCard({ audio }: { audio: DeviceAudio | null }) {
     if (!audio?.volumeSettable) return;
     clearTimeout(pending.current);
     next.current = percent;
-    setDraft({ percent, written: false });
+    setDraft(percent);
     if (writing.current) return;
     writing.current = true;
     setFailure(null);
@@ -74,10 +73,10 @@ function VolumeCard({ audio }: { audio: DeviceAudio | null }) {
         await setVolume(audio.outputId, requested);
       }
       if (!disposed.current) {
-        // CoreAudio can acknowledge an async write before its listener fires.
-        // Fall back to its last reading if the device quantises this value or
-        // never publishes a result; this one-shot timeout does not sample.
-        setDraft((value) => value && { ...value, written: true });
+        // CoreAudio acknowledges before the property changes and does not
+        // identify which write a notification reflects. A matching value could
+        // predate this drag. Let queued changes settle before trusting the
+        // latest native reading, including when the device rounds the value.
         pending.current = setTimeout(() => setDraft(null), 750);
       }
     } catch (error) {

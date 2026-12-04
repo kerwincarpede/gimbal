@@ -279,9 +279,11 @@ function Bar() {
         {problem}
       </div>
       {groups.centre.map(widget)}
-      <div className="bar-trailing" data-panel-owner>
-        {groups.right.map(widget)}
-        {close}
+      <div className="bar-trailing-track">
+        <div className="bar-trailing" data-panel-owner>
+          {groups.right.map(widget)}
+          {close}
+        </div>
       </div>
       {detail}
     </main>

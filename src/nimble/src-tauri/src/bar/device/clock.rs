@@ -6,7 +6,7 @@ use core_foundation::{
     base::{CFType, CFTypeRef, TCFType},
     date::CFDate,
     string::{CFString, CFStringRef},
-    timezone::CFTimeZone,
+    timezone::{CFTimeZone, CFTimeZoneResetSystem},
 };
 
 use super::reading_types::Clock;
@@ -47,6 +47,10 @@ pub(super) fn read(now: f64) -> Option<Clock> {
         )
     })?;
     let minute = (now / 60.0).floor() * 60.0;
+    // CopySystem caches the zone until explicitly reset. This runs only
+    // on the minute or on show, not on battery or sound notifications.
+    // SAFETY: Reset releases the cache, not references held by any callers.
+    unsafe { CFTimeZoneResetSystem() };
     let zone = CFTimeZone::system();
     // SAFETY: The format property expects a CFTimeZone and retains it. Use the
     // same zone for the UTC offset rather than relying on the webview's zone.

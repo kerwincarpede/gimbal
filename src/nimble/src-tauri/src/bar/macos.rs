@@ -67,6 +67,21 @@ struct PanelState {
 }
 
 impl PanelState {
+    fn catch_up_device(&self, previous: Option<&Self>, reused: bool, send: impl FnOnce()) {
+        if !self.shown || (!reused && previous.is_none()) {
+            return;
+        }
+        let interests = device::Interests::from_display(&self.display);
+        let before = previous
+            .filter(|panel| panel.shown)
+            .map_or_else(device::Interests::default, |panel| {
+                device::Interests::from_display(&panel.display)
+            });
+        if interests.newly_visible(before) {
+            send();
+        }
+    }
+
     fn notify_after_reconcile(
         &self,
         previous: Option<&Self>,
@@ -124,6 +139,28 @@ impl Registry {
                 let panel_changed = detail_open && (changes.detail || changes.summary);
                 (ring || panel_changed).then(|| (label.clone(), detail_open))
             })
+            .collect()
+    }
+
+    fn open_detail(&mut self, label: &str, detail: OpenPanel) -> bool {
+        let device = detail.id == PanelId::Device;
+        self.details.open(label, detail);
+        device
+    }
+
+    fn device_reading_targets(&self, changes: &device::Changes) -> Vec<String> {
+        self.panels
+            .iter()
+            .filter(|(label, panel)| {
+                panel.shown
+                    && changes.affects(
+                        device::Interests::from_display(&panel.display),
+                        self.details
+                            .get(label)
+                            .is_some_and(|panel| panel.id == PanelId::Device),
+                    )
+            })
+            .map(|(label, _)| label.clone())
             .collect()
     }
 
@@ -730,19 +767,9 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
                     ai_usage::send_current(app, &label);
                 },
             );
-            let interests = device::Interests::from_display(&panel_state.display);
-            let previous_interests = previous_state
-                .as_ref()
-                .filter(|previous| previous.shown)
-                .map_or_else(device::Interests::default, |previous| {
-                    device::Interests::from_display(&previous.display)
-                });
-            if shown
-                && (reused || previous_state.is_some())
-                && interests.newly_visible(previous_interests)
-            {
-                device::send_current(app, &label);
-            }
+            panel_state.catch_up_device(previous_state.as_ref(), reused, || {
+                device::send_current(app, &label)
+            });
             next.insert(label, panel);
         }
     }
@@ -1105,10 +1132,7 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
         })
         .ok_or("The Workspace bar could not take the keyboard.")?;
 
-    {
-        let mut registry = state.registry.lock().unwrap();
-        registry.details.open(label, detail);
-    }
+    let catch_up_device = state.registry.lock().unwrap().open_detail(label, detail);
     refresh_system_detail(app);
     if id == PanelId::System {
         system::catch_up_panel(app, label);
@@ -1117,7 +1141,7 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
         ai_usage::catch_up_panel(app, label);
     }
     start_monitor(label);
-    if id == PanelId::Device {
+    if catch_up_device {
         device::send_current(app, label);
     }
     emit_snapshot(app, label);
@@ -1375,23 +1399,11 @@ pub(super) fn ai_usage_targets(app: &AppHandle, changes: ai_usage::Changes) -> V
 
 /// The visible bar webviews with a widget or detail that shows these changes.
 pub(super) fn device_reading_targets(app: &AppHandle, changes: &device::Changes) -> Vec<String> {
-    let state = app.state::<State>();
-    let registry = state.registry.lock().unwrap();
-    registry
-        .panels
-        .iter()
-        .filter(|(label, panel)| {
-            panel.shown
-                && changes.affects(
-                    device::Interests::from_display(&panel.display),
-                    registry
-                        .details
-                        .get(label)
-                        .is_some_and(|panel| panel.id == PanelId::Device),
-                )
-        })
-        .map(|(label, _)| label.clone())
-        .collect()
+    app.state::<State>()
+        .registry
+        .lock()
+        .unwrap()
+        .device_reading_targets(changes)
 }
 
 /// Whether this bar has a System panel open.
@@ -1565,6 +1577,69 @@ mod tests {
             );
             assert_eq!(received[&a], current_cpu);
         }
+    }
+
+    #[test]
+    fn device_changes_skip_uninterested_bars_and_catch_up_on_demand() {
+        let (a, disabled_bar) = {
+            let (label, mut bar) = panel("a", true, 32);
+            bar.display.widgets.push(settings::WidgetSetting {
+                id: "battery".into(),
+                enabled: false,
+            });
+            (label, bar)
+        };
+        let (b, enabled_bar) = panel("b", true, 32);
+        let (hidden, hidden_bar) = panel("hidden", false, 32);
+        let mut registry = Registry {
+            panels: BTreeMap::from([
+                (a.clone(), disabled_bar.clone()),
+                (b.clone(), enabled_bar),
+                (hidden, hidden_bar),
+            ]),
+            ..Registry::default()
+        };
+        let changes = device::Changes::battery_only();
+        let cache = 77;
+        let mut received = BTreeMap::from([(a.clone(), 80), (b.clone(), 80)]);
+        for label in registry.device_reading_targets(&changes) {
+            received.insert(label, cache);
+        }
+        assert_eq!(received, BTreeMap::from([(a.clone(), 80), (b.clone(), 77)]));
+
+        if registry.open_detail(
+            &a,
+            OpenPanel {
+                id: PanelId::Device,
+                session: 1,
+                width: 440.0,
+                height: 340.0,
+                inset: 0.0,
+                last_start: 100.0,
+                overview: None,
+            },
+        ) {
+            received.insert(a.clone(), cache);
+        }
+        assert_eq!(received[&a], cache);
+        assert_eq!(
+            registry.device_reading_targets(&changes),
+            vec![a.clone(), b.clone()]
+        );
+        registry.details.close(&a);
+        assert_eq!(registry.device_reading_targets(&changes), vec![b.clone()]);
+
+        let mut enabled = disabled_bar.clone();
+        enabled.display.widgets[0].enabled = true;
+        enabled.catch_up_device(Some(&disabled_bar), false, || {
+            received.insert(a.clone(), 73);
+        });
+        assert_eq!(received[&a], 73);
+        enabled.catch_up_device(Some(&enabled), false, || {
+            panic!("unchanged widget visibility")
+        });
+        registry.panels.insert(a.clone(), enabled);
+        assert_eq!(registry.device_reading_targets(&changes), vec![a, b]);
     }
 
     #[test]

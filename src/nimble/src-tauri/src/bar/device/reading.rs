@@ -57,6 +57,15 @@ pub(in crate::bar) struct Changes {
 }
 
 impl Changes {
+    #[cfg(all(test, target_os = "macos"))]
+    pub fn battery_only() -> Self {
+        Self {
+            battery: true,
+            detail: true,
+            ..Self::default()
+        }
+    }
+
     pub fn any(&self) -> bool {
         self.clock || self.battery || self.volume || self.detail
     }
