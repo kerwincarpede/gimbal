@@ -128,6 +128,14 @@ h2, h3, p, dl, dd, ol, figure { margin: 0; }
 .ctl .app { font-weight: 600; }
 .ctl.ai { gap: 5px; }
 .ctl.ai b { font-weight: 600; }
+.ctl.provider { gap: 4px; padding-inline: 5px; }
+.provider-mark { width: 15px; height: 15px; display: grid; place-items: center; color: var(--on-float); }
+.provider-mark svg { width: 100%; height: 100%; }
+.provider-mark.monogram { background: var(--track); border-radius: 4px; font: 650 10px var(--mono); }
+.provider[data-tone="warn"] b { color: var(--warn); }
+.provider[data-tone="bad"] b { color: var(--bad); }
+.provider[data-stale] { opacity: .6; }
+.provider[data-stale] b { text-decoration: underline dotted; text-underline-offset: 2px; }
 .ring { width: 16px; height: 16px; transform: rotate(-90deg); }
 .muted { color: var(--muted); }
 .sep { flex: none; width: 1px; height: 16px; margin-inline: 6px; background: color-mix(in oklab, var(--on-float) 18%, transparent); }
@@ -314,6 +322,7 @@ h2, h3, p, dl, dd, ol, figure { margin: 0; }
     <div class="controls">
       <div class="seg" role="group" aria-label="View"><button type="button" data-set="view:bar">In the bar</button><button type="button" data-set="view:gallery">All five</button></div>
       <div class="seg bar-only" role="group" aria-label="Bar layout"><button type="button" data-set="layout:wings">Three wings</button><button type="button" data-set="layout:centre">Centre wing</button><button type="button" data-set="layout:band">Full bar</button><button type="button" data-set="layout:rail">Right rail</button></div>
+      <div class="seg bar-only" role="group" aria-label="AI usage display"><button type="button" data-set="usage:lowest">Lowest balance</button><button type="button" data-set="usage:providers">By provider</button></div>
       <div class="seg bar-only" role="group" aria-label="Display"><button type="button" data-set="display:pro">MacBook Pro 14″</button><button type="button" data-set="display:air">MacBook Air 13″ · narrow</button></div>
       <div class="seg bar-only" role="group" aria-label="Preview size"><button type="button" data-set="size:fit">Fit</button><button type="button" data-set="size:actual">Actual size</button><button type="button" data-set="outline:toggle">Camera outline</button></div>
       <div class="seg bar-only" role="group" aria-label="Centre wing motion" id="replay-group"><button type="button" data-set="replay:go">Replay grow-out</button></div>
@@ -377,7 +386,7 @@ const SCENARIOS = {
       { name: "Studio Display", kind: "display", via: "Thunderbolt", vol: 65, muted: false },
       { name: "AirPods Pro", kind: "phones", via: "Bluetooth", vol: 28, muted: false }] },
     clock: { y: 2026, m: 11, d: 4, time: "09:41", zone: "London" },
-    ai: { pct: 24, provider: "Claude" },
+    ai: [{ id: "claude", name: "Claude", limits: [["Session", 82], ["Weekly", 24]] }, { id: "codex", name: "Codex", limits: [["Session", 68], ["Weekly", 79]] }, { id: "gemini", name: "Gemini", limits: [["Daily", 93]] }],
   },
   edge: {
     cpu: { history: Array(21).fill(null).concat([40, 55, 71, 82, 88, 79, 74, 69, 63]),
@@ -392,7 +401,7 @@ const SCENARIOS = {
       { name: "MacBook Pro Speakers", kind: "laptop", via: "Built-in", vol: 30, muted: false },
       { name: "AirPods Pro", kind: "phones", via: "Bluetooth · not connected", vol: 50, muted: false, fails: true }] },
     clock: { y: 2026, m: 11, d: 31, time: "16:20", zone: "London" },
-    ai: { pct: 6, provider: "Claude" },
+    ai: [{ id: "claude", name: "Claude", limits: [["Weekly", 6]] }, { id: "codex", name: "Codex", limits: [["Weekly", 33]], age: "26 min ago" }, { id: "local", name: "Local", limits: [] }],
   },
 };
 for (const s of Object.values(SCENARIOS)) s.mem.used = +(s.mem.parts.apps + s.mem.parts.wired + s.mem.parts.compressed).toFixed(1);
@@ -413,7 +422,7 @@ const DISPLAYS = {
 };
 const BAR_H = 32, GAP = 6, RAIL_W = 48, WING_MARGIN = 12;
 
-const S = { view: "bar", layout: "wings", display: "pro", size: "fit", outline: false, scale: 1, scen: "typical", open: null, ws: 5, month: 0, switchErr: null, data: null };
+const S = { usage: "lowest", view: "bar", layout: "wings", display: "pro", size: "fit", outline: false, scale: 1, scen: "typical", open: null, ws: 5, month: 0, switchErr: null, data: null };
 const SCREEN = () => DISPLAYS[S.display];
 const D = () => S.data;
 function load() { S.data = structuredClone(SCENARIOS[S.scen]); S.month = 0; S.switchErr = null; }
@@ -439,10 +448,23 @@ const SEP = '<span class="sep" aria-hidden="true"></span>';
 
 /** The focused app is a reading, not a menu trigger. */
 function leftGroup() {
-  const ai = D().ai, c = 2 * Math.PI * 6, tone = ai.pct < 10 ? "var(--bad)" : ai.pct < 30 ? "var(--warn)" : "var(--accent)";
+  const providers = D().ai.map(p => ({ ...p, limit: p.limits.reduce((min, limit) => !min || limit[1] < min[1] ? limit : min, null) }));
+  const lowest = providers.filter(p => p.limit).sort((a,b) => a.limit[1] - b.limit[1])[0];
+  const pct = lowest?.limit[1] ?? 0, c = 2 * Math.PI * 6, tone = pct < 10 ? "var(--bad)" : pct < 30 ? "var(--warn)" : "var(--accent)";
   return `<span class="ctl front" title="Focused app: Ghostty"><span class="tile t1" aria-hidden="true">Gh</span><span class="app" aria-hidden="true">Ghostty</span><span class="vh">Focused app: Ghostty</span></span>`
     + SEP
-    + `<span class="ctl ai" title="AI usage: ${ai.pct}% left on ${ai.provider}"><svg class="ring" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--track)" stroke-width="2"/><circle cx="8" cy="8" r="6" fill="none" stroke="${tone}" stroke-width="2" stroke-linecap="round" stroke-dasharray="${(c * ai.pct / 100).toFixed(2)} ${c.toFixed(2)}"/></svg><b>${ai.pct}%</b><span class="muted">${ai.provider}</span></span>`;
+    + (S.usage === "providers" && providers.length ? providers.map(providerReading).join("") : !lowest ? '<span class="ctl ai">AI —</span>' : `<span class="ctl ai" title="AI usage: ${pct}% left on ${lowest.name}"><svg class="ring" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--track)" stroke-width="2"/><circle cx="8" cy="8" r="6" fill="none" stroke="${tone}" stroke-width="2" stroke-linecap="round" stroke-dasharray="${(c * pct / 100).toFixed(2)} ${c.toFixed(2)}"/></svg><b>${pct}%</b><span class="muted">${lowest.name}</span></span>`);
+}
+/** Bundled marks; unknown providers still have an identity without downloading a logo. */
+function providerReading({id, name, limit, age}) {
+  const marks = {
+    claude: `<g stroke="currentColor" stroke-width="1.8" stroke-linecap="round">${Array.from({length: 12}, (_, i) => `<path d="M8 7 7.5 ${i % 3 ? 1.5 : .6}" transform="rotate(${30*i} 8 8)"/>`).join("")}</g>`,
+    codex: '<rect x="1" y="2.5" width="14" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m4 5.8 2.3 2.1L4 10m4.5.3h3" fill="none" stroke="currentColor" stroke-width="1.4"/>',
+    gemini: '<path d="M8 0q1 7 8 8-7 1-8 8Q7 9 0 8q7-1 8-8Z" fill="currentColor"/>'
+  };
+  const label = limit ? `${name}: ${limit[0]}, ${limit[1]}% remaining${age ? ` · checked ${age}` : ""}` : `${name}: no reading`;
+  const mark = marks[id] ? `<svg viewBox="0 0 16 16">${marks[id]}</svg>` : name.slice(0,1).toUpperCase();
+  return `<span class="ctl ai provider" role="img" aria-label="${label}" title="${label}" data-tone="${!limit ? '' : limit[1] < 10 ? 'bad' : limit[1] < 30 ? 'warn' : ''}" ${age ? 'data-stale' : ''}><span class="provider-mark${marks[id] ? '' : ' monogram'}" aria-hidden="true">${mark}</span><b aria-hidden="true">${limit ? `${limit[1]}%` : '—'}</b></span>`;
 }
 function slotHTML([n, name, occupied], i) {
   const current = i === S.ws, elsewhere = !current && i === ELSEWHERE;
