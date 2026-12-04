@@ -6,7 +6,8 @@ import { Icon } from "../app/icons";
 import { liveWorkspaces } from "../live-workspaces/api";
 import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, barClose, barOpenWorkspaces, barPanelClose, barPanelOpen, barRelease, barState, type BarPanelId, type BarState } from "./api";
 import { DeviceWidget } from "./device/DeviceWidget";
-import { DeviceReadingContext, useDeviceSubscription } from "./device/useDeviceReading";
+import { DeviceReadingContext, VolumeWritesContext, useDeviceSubscription } from "./device/useDeviceReading";
+import { VolumeWrites } from "./device/volumeWrites";
 import { PanelHost } from "./panels/PanelHost";
 import { moveFocus } from "./keyboard";
 import { AiUsageReadings, AiUsageWidget } from "./ai-usage/AiUsageWidget";
@@ -35,8 +36,13 @@ export default function BarWindow() {
 }
 
 function DeviceReadings({ children }: { children: React.ReactNode }) {
-  const reading = useDeviceSubscription();
-  return <DeviceReadingContext.Provider value={reading}>{children}</DeviceReadingContext.Provider>;
+  const [volumeWrites] = useState(() => new VolumeWrites());
+  const reading = useDeviceSubscription(volumeWrites);
+  return (
+    <VolumeWritesContext.Provider value={volumeWrites}>
+      <DeviceReadingContext.Provider value={reading}>{children}</DeviceReadingContext.Provider>
+    </VolumeWritesContext.Provider>
+  );
 }
 
 function Bar() {

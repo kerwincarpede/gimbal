@@ -142,12 +142,6 @@ impl Registry {
             .collect()
     }
 
-    fn open_detail(&mut self, label: &str, detail: OpenPanel) -> bool {
-        let device = detail.id == PanelId::Device;
-        self.details.open(label, detail);
-        device
-    }
-
     fn device_reading_targets(&self, changes: &device::Changes) -> Vec<String> {
         self.panels
             .iter()
@@ -1132,7 +1126,9 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
         })
         .ok_or("The Workspace bar could not take the keyboard.")?;
 
-    let catch_up_device = state.registry.lock().unwrap().open_detail(label, detail);
+    commit_detail(&state.registry, label, detail, |label| {
+        device::send_current(app, label)
+    });
     refresh_system_detail(app);
     if id == PanelId::System {
         system::catch_up_panel(app, label);
@@ -1141,12 +1137,23 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
         ai_usage::catch_up_panel(app, label);
     }
     start_monitor(label);
-    if catch_up_device {
-        device::send_current(app, label);
-    }
     emit_snapshot(app, label);
     crate::manager::bar_changed();
     Ok(())
+}
+
+fn commit_detail(
+    registry: &Mutex<Registry>,
+    label: &str,
+    detail: OpenPanel,
+    send_device: impl FnOnce(&str),
+) {
+    let catch_up_device = detail.id == PanelId::Device;
+    registry.lock().unwrap().details.open(label, detail);
+    // Delivery happens after releasing the registry lock.
+    if catch_up_device {
+        send_device(label);
+    }
 }
 
 /// Extends the native bar along its inner edge and supplies the usable
@@ -1591,23 +1598,35 @@ mod tests {
         };
         let (b, enabled_bar) = panel("b", true, 32);
         let (hidden, hidden_bar) = panel("hidden", false, 32);
-        let mut registry = Registry {
+        let registry = Mutex::new(Registry {
             panels: BTreeMap::from([
                 (a.clone(), disabled_bar.clone()),
                 (b.clone(), enabled_bar),
                 (hidden, hidden_bar),
             ]),
             ..Registry::default()
-        };
+        });
         let changes = device::Changes::battery_only();
-        let cache = 77;
-        let mut received = BTreeMap::from([(a.clone(), 80), (b.clone(), 80)]);
-        for label in registry.device_reading_targets(&changes) {
-            received.insert(label, cache);
+        let mut cache = device::Snapshot::default();
+        cache.revision = 2;
+        let mut received = BTreeMap::from([(a.clone(), 1), (b.clone(), 1)]);
+        let deliver =
+            |label: &str, cache: &device::Snapshot, received: &mut BTreeMap<String, u64>| {
+                device::deliver_current(
+                    label,
+                    || cache.clone(),
+                    |label, reading| {
+                        received.insert(label.to_owned(), reading.revision);
+                    },
+                );
+            };
+        for label in registry.lock().unwrap().device_reading_targets(&changes) {
+            deliver(&label, &cache, &mut received);
         }
-        assert_eq!(received, BTreeMap::from([(a.clone(), 80), (b.clone(), 77)]));
+        assert_eq!(received, BTreeMap::from([(a.clone(), 1), (b.clone(), 2)]));
 
-        if registry.open_detail(
+        commit_detail(
+            &registry,
             &a,
             OpenPanel {
                 id: PanelId::Device,
@@ -1618,10 +1637,10 @@ mod tests {
                 last_start: 100.0,
                 overview: None,
             },
-        ) {
-            received.insert(a.clone(), cache);
-        }
-        assert_eq!(received[&a], cache);
+            |label| deliver(label, &cache, &mut received),
+        );
+        assert_eq!(received[&a], cache.revision);
+        let mut registry = registry.into_inner().unwrap();
         assert_eq!(
             registry.device_reading_targets(&changes),
             vec![a.clone(), b.clone()]
@@ -1629,12 +1648,13 @@ mod tests {
         registry.details.close(&a);
         assert_eq!(registry.device_reading_targets(&changes), vec![b.clone()]);
 
+        cache.revision = 3;
         let mut enabled = disabled_bar.clone();
         enabled.display.widgets[0].enabled = true;
         enabled.catch_up_device(Some(&disabled_bar), false, || {
-            received.insert(a.clone(), 73);
+            deliver(&a, &cache, &mut received)
         });
-        assert_eq!(received[&a], 73);
+        assert_eq!(received[&a], cache.revision);
         enabled.catch_up_device(Some(&enabled), false, || {
             panic!("unchanged widget visibility")
         });

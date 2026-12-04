@@ -34,6 +34,14 @@ unsafe extern "C" {
 }
 
 pub(super) fn read(now: f64) -> Option<Clock> {
+    // CopySystem caches the zone until explicitly reset. This runs only
+    // on the minute or on show, not on battery or sound notifications.
+    // SAFETY: Reset releases the cache, not references held by any callers.
+    unsafe { CFTimeZoneResetSystem() };
+    read_in_zone(now, &CFTimeZone::system())
+}
+
+fn read_in_zone(now: f64, zone: &CFTimeZone) -> Option<Clock> {
     // SAFETY: Both Copy calls return owned CF objects. A null locale selects the
     // current locale, including the system's 12-/24-hour override.
     let locale = owned(unsafe { CFLocaleCopyCurrent() });
@@ -47,11 +55,6 @@ pub(super) fn read(now: f64) -> Option<Clock> {
         )
     })?;
     let minute = (now / 60.0).floor() * 60.0;
-    // CopySystem caches the zone until explicitly reset. This runs only
-    // on the minute or on show, not on battery or sound notifications.
-    // SAFETY: Reset releases the cache, not references held by any callers.
-    unsafe { CFTimeZoneResetSystem() };
-    let zone = CFTimeZone::system();
     // SAFETY: The format property expects a CFTimeZone and retains it. Use the
     // same zone for the UTC offset rather than relying on the webview's zone.
     unsafe {
@@ -85,4 +88,24 @@ pub(super) fn read(now: f64) -> Option<Clock> {
 fn owned(value: CFTypeRef) -> Option<CFType> {
     // SAFETY: Only used for the owned results of CF Copy/Create calls above.
     (!value.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(value) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zone_change_moves_native_time_and_offset_together_across_midnight() {
+        // 23:30 UTC, with two successive local zones and no change to the instant.
+        let now = 23.5 * 3600.0;
+        let before = read_in_zone(now, &CFTimeZone::new(0.0)).unwrap();
+        let after = read_in_zone(now, &CFTimeZone::new(3600.0)).unwrap();
+        assert_ne!(before.time, after.time);
+        assert_eq!(before.minute_ms, after.minute_ms);
+        assert_eq!(before.offset_seconds, 0);
+        assert_eq!(after.offset_seconds, 3600);
+        let day =
+            |clock: Clock| (clock.minute_ms / 1000 + i64::from(clock.offset_seconds)) / 86_400;
+        assert_eq!(day(after), day(before) + 1);
+    }
 }

@@ -5,7 +5,7 @@ use serde::Serialize;
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Snapshot {
-    pub(super) revision: u64,
+    pub(in crate::bar) revision: u64,
     #[serde(flatten)]
     pub(super) sample: Sample,
 }

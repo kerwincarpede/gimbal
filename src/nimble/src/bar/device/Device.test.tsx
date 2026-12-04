@@ -121,7 +121,7 @@ it("keeps newer device events if the initial reply arrives late and shows setter
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not change volume");
   expect(slider).toHaveValue("80");
   fireEvent.click(screen.getByRole("button", { name: "Mute" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Could not change mute");
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Could not change mute"));
 });
 
 it("does not treat an old matching value as confirmation of a queued write", async () => {
@@ -136,15 +136,49 @@ it("does not treat an old matching value as confirmation of a queued write", asy
   const slider = await screen.findByRole("slider", { name: "Volume" });
   fireEvent.change(slider, { target: { value: "61" } });
   fireEvent.change(slider, { target: { value: "45" } });
-  await act(async () => { resolveFirst(null); await first; });
-  expect(calls.filter(({ cmd }) => cmd === "set_volume")).toEqual([
-    { cmd: "set_volume", payload: { outputId: 12, percent: 61 } },
-    { cmd: "set_volume", payload: { outputId: 12, percent: 45 } },
-  ]);
-  await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 2, audio: { ...audio, volume: 61 } }));
-  expect(slider).toHaveValue("45");
-  await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 3 }));
-  expect(slider).toHaveValue("45");
+  vi.useFakeTimers();
+  try {
+    await act(async () => { resolveFirst(null); await first; });
+    await act(() => vi.advanceTimersByTimeAsync(850));
+    expect(calls.filter(({ cmd }) => cmd === "set_volume")).toEqual([
+      { cmd: "set_volume", payload: { outputId: 12, percent: 61 } },
+    ]);
+    await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 2 }));
+    expect(slider).toHaveValue("45");
+    await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 3, audio: { ...audio, volume: 61 } }));
+    expect(slider).toHaveValue("45");
+    expect(calls.filter(({ cmd }) => cmd === "set_volume")).toEqual([
+      { cmd: "set_volume", payload: { outputId: 12, percent: 61 } },
+      { cmd: "set_volume", payload: { outputId: 12, percent: 45 } },
+    ]);
+    await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 4 }));
+    expect(slider).toHaveValue("45");
+    await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 5, audio: { ...audio, volume: 39 } }));
+    expect(slider).toHaveValue("39");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("still writes the final slider value when the panel closes mid-drag", async () => {
+  const initial = state("full");
+  const calls = mockCommands({
+    bar_state: () => ({ ...initial, panel }),
+    device_reading: () => reading,
+    bar_panel_close: () => null,
+    set_volume: () => null,
+  });
+  render(<BarWindow />);
+  const slider = await screen.findByRole("slider", { name: "Volume" });
+  fireEvent.change(slider, { target: { value: "68" } });
+  fireEvent.change(slider, { target: { value: "73" } });
+  fireEvent.keyDown(slider, { key: "Escape" });
+  await act(() => emit(BAR_STATE_EVENT, { ...initial, revision: 2 }));
+  expect(slider).not.toBeInTheDocument();
+  await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 2, audio: { ...audio, volume: 68 } }));
+  expect(calls).toContainEqual({ cmd: "set_volume", payload: { outputId: 12, percent: 73 } });
+  await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 3, audio: { ...audio, volume: 73 } }));
+  expect(screen.getByRole("button", { name: "Volume: 73%" })).toBeInTheDocument();
 });
 
 it("drops a queued slider change when the default output changes", async () => {

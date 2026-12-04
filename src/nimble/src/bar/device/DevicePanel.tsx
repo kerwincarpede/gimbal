@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { setMuted, setVolume, type DeviceAudio } from "./api";
+import { useContext, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { setMuted, type DeviceAudio } from "./api";
 import { BatteryIcon, SpeakerIcon } from "./DeviceWidget";
 import { batteryStatus, currentWeek } from "./format";
-import { useDeviceReading } from "./useDeviceReading";
+import { useDeviceReading, VolumeWritesContext } from "./useDeviceReading";
 
 /** A week at a glance and the same battery and audio readings as the bar. */
 export function DevicePanel() {
@@ -37,62 +37,29 @@ export function DevicePanel() {
   );
 }
 
+function useVolumeWrites() {
+  const writes = useContext(VolumeWritesContext);
+  if (!writes) throw new Error("The Device panel needs the bar's volume controls.");
+  return writes;
+}
+
 function VolumeCard({ audio }: { audio: DeviceAudio | null }) {
-  const [failure, setFailure] = useState<string | null>(null);
-  const [draft, setDraft] = useState<number | null>(null);
-  const next = useRef<number | null>(null);
-  const writing = useRef(false);
-  const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const disposed = useRef(false);
-  useEffect(() => {
-    disposed.current = false;
-    return () => {
-      disposed.current = true;
-      next.current = null;
-      clearTimeout(pending.current);
-    };
-  }, []);
-  const volume = audio?.volume ?? null;
-  const shown = audio?.volumeSettable ? draft ?? volume : volume;
+  const [muteFailure, setMuteFailure] = useState<string | null>(null);
+  const writes = useVolumeWrites();
+  const { draft, failure: volumeFailure } = useSyncExternalStore(writes.subscribe, writes.current);
+  const failure = muteFailure ?? volumeFailure;
+  const shown = audio?.volumeSettable && draft?.outputId === audio.outputId ? draft.percent : audio?.volume ?? null;
   const muted = audio?.muted === true;
 
-  // Keep the thumb under the pointer while the system replies. Coalesce fast
-  // drag events so only one native write is outstanding at a time.
-  const changeVolume = async (percent: number) => {
+  const changeVolume = (percent: number) => {
     if (!audio?.volumeSettable) return;
-    clearTimeout(pending.current);
-    next.current = percent;
-    setDraft(percent);
-    if (writing.current) return;
-    writing.current = true;
-    setFailure(null);
-    try {
-      while (next.current !== null) {
-        const requested = next.current;
-        next.current = null;
-        await setVolume(audio.outputId, requested);
-      }
-      if (!disposed.current) {
-        // CoreAudio acknowledges before the property changes and does not
-        // identify which write a notification reflects. A matching value could
-        // predate this drag. Let queued changes settle before trusting the
-        // latest native reading, including when the device rounds the value.
-        pending.current = setTimeout(() => setDraft(null), 750);
-      }
-    } catch (error) {
-      next.current = null;
-      if (!disposed.current) {
-        setDraft(null);
-        setFailure(String(error));
-      }
-    } finally {
-      writing.current = false;
-    }
+    setMuteFailure(null);
+    void writes.change(audio.outputId, percent);
   };
   const changeMute = () => {
     if (!audio?.muteSettable) return;
-    setFailure(null);
-    void setMuted(audio.outputId, !muted).catch((error: unknown) => setFailure(String(error)));
+    setMuteFailure(null);
+    void setMuted(audio.outputId, !muted).catch((error: unknown) => setMuteFailure(String(error)));
   };
 
   return (
@@ -105,7 +72,7 @@ function VolumeCard({ audio }: { audio: DeviceAudio | null }) {
         <input type="range" min={0} max={100} value={shown ?? 0} aria-label="Volume"
           aria-valuetext={shown === null ? "Unavailable" : `${shown}%`} disabled={!audio?.volumeSettable}
           style={{ "--p": `${shown ?? 0}%` } as CSSProperties}
-          onChange={(event) => void changeVolume(event.currentTarget.valueAsNumber)} />
+          onChange={(event) => changeVolume(event.currentTarget.valueAsNumber)} />
         <strong>{shown === null ? "—" : `${shown}%`}</strong>
       </div>
       <p className="bar-device-card-note">{audio?.name ? `Output · ${audio.name}` : audio ? "Output name unavailable" : "No sound output"}</p>

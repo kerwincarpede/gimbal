@@ -132,7 +132,19 @@ pub(super) fn with_bar<T>(
 
 /// Brings a reused webview up to date after changes on the other displays.
 pub(in crate::bar) fn send_current(app: &AppHandle, label: &str) {
-    send(app, label, &current(app));
+    deliver_current(
+        label,
+        || current(app),
+        |label, reading| send(app, label, reading),
+    );
+}
+
+pub(in crate::bar) fn deliver_current(
+    label: &str,
+    read: impl FnOnce() -> Snapshot,
+    send: impl FnOnce(&str, &Snapshot),
+) {
+    send(label, &read());
 }
 
 fn send(app: &AppHandle, label: &str, reading: &Snapshot) {

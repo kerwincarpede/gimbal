@@ -15,8 +15,10 @@ mod reading;
 const UNSUPPORTED: &str = "Sound controls are only available on macOS.";
 
 mod reading_types;
-use reading_types::Snapshot;
+pub(super) use reading_types::Snapshot;
 
+#[cfg(all(test, target_os = "macos"))]
+pub(super) use macos::deliver_current;
 #[cfg(target_os = "macos")]
 pub(super) use macos::{send_current, set_visible, start};
 #[cfg(target_os = "macos")]

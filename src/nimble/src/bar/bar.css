@@ -183,7 +183,7 @@
   .bar-trailing { padding-inline: 7px; }
   .bar-trailing .bar-slot { min-inline-size: 23px; padding-inline: 3px; }
 }
-@container bar-trailing (max-width: 221px) {
+@container bar-trailing (max-width: 266px) {
   .bar-trailing .bar-system-cpu .i { display: none; }
   .bar-trailing .bar-device-date { display: none; }
   .bar-trailing .bar-device-widget { font-size: 11px; gap: 2px; }
