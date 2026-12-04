@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { runtime } from "../../runtime/api";
 import type { BarFrontApp } from "../api";
 import { menus, type AppRequest, type AppWindow, type FrontAppDetail } from "./api";
+import { AppMenus } from "./AppMenus";
 import { AppIcon } from "./FrontAppWidget";
 import { focusFirstItem, moveMenuFocus } from "./menuKeys";
 import "./front-app.css";
 
-/** The front app's windows and the other apps in the current Workspace, with Hide and Quit. */
+/** The front app's menus, its windows and the other apps in the current Workspace, with Hide and Quit. */
 export function FrontAppPanel({ app, workspace, onRun }: {
   app: BarFrontApp;
   /** The Workspace showing on this display; null while window management is off. */
@@ -15,6 +16,7 @@ export function FrontAppPanel({ app, workspace, onRun }: {
 }) {
   const [detail, setDetail] = useState<FrontAppDetail | null>(null);
   const [failed, setFailed] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
 
   // Windows are read once, while the panel is open.
@@ -33,13 +35,13 @@ export function FrontAppPanel({ app, workspace, onRun }: {
   const others = detail?.others ?? [];
   const named = (item: AppWindow) => item.title || "Untitled";
   return (
-    <div className="bar-front-panel">
+    <div ref={root} className="bar-front-panel" onKeyDown={(event) => moveMenuFocus(root.current, event)}>
       <div className="bar-front-header">
         <AppIcon icon={app.icon} className="bar-front-icon" />
         <div className="bar-front-title">{app.name}</div>
       </div>
-      <div ref={list} role="menu" aria-label={`${app.name} menu`} className="bar-front-menu"
-        onKeyDown={(event) => moveMenuFocus(list.current, event)}>
+      <AppMenus pid={app.pid} onRun={onRun} />
+      <div ref={list} role="menu" aria-label={`${app.name} menu`} className="bar-front-menu">
         <div role="group" className="bar-front-group">
           <button type="button" role="menuitem" className="bar-front-item" aria-keyshortcuts="Meta+H"
             onClick={() => onRun({ kind: "hideApp", pid: app.pid })}>

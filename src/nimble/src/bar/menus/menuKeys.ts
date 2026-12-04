@@ -1,8 +1,9 @@
 import type { KeyboardEvent } from "react";
 
-const ITEMS = "[role=menuitem]";
+/** Every kind of menu item that can take focus. */
+const ITEMS = "[role^=menuitem]:not(:disabled)";
 
-/** The menu's items, in order. */
+/** The items that can take focus, in order. */
 export function menuItems(list: HTMLElement | null): HTMLButtonElement[] {
   return Array.from(list?.querySelectorAll<HTMLButtonElement>(ITEMS) ?? []);
 }
