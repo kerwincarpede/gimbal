@@ -1,0 +1,184 @@
+//! What the front app panel shows: the app in front, its windows with the
+//! Workspace each is in, and the other apps in the current Workspace.
+
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+use serde::Serialize;
+
+/// The app in front. Mirrors `BarFrontApp` in `src/bar/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FrontApp {
+    pub pid: i32,
+    pub name: String,
+    pub bundle_id: Option<String>,
+    /// A small PNG as a data URL.
+    pub icon: Option<String>,
+}
+
+/// One window of the front app. Mirrors `AppWindow` in `src/bar/menus/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AppWindow {
+    pub id: u64,
+    pub title: String,
+    /// The Workspace the window belongs to; `None` while management is off.
+    pub workspace: Option<String>,
+    pub minimized: bool,
+}
+
+/// Another app with windows in the current Workspace. Mirrors `OtherApp` in
+/// `src/bar/menus/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct OtherApp {
+    pub bundle_id: String,
+    pub name: String,
+    pub windows: usize,
+    pub icon: Option<String>,
+}
+
+/// What the panel reads while it is open. Mirrors `FrontAppDetail` in
+/// `src/bar/menus/api.ts`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Detail {
+    /// Whether Nimble may read other apps' windows.
+    pub accessible: bool,
+    pub windows: Vec<AppWindow>,
+    pub others: Vec<OtherApp>,
+}
+
+/// Counts windows per app, leaving out `except` and apps without a bundle ID,
+/// which cannot be brought forward. Sorted by name.
+pub(super) fn count_apps(
+    windows: impl IntoIterator<Item = (Option<String>, String)>,
+    except: Option<&str>,
+) -> Vec<(String, String, usize)> {
+    let mut apps = BTreeMap::<String, (String, usize)>::new();
+    for (bundle_id, name) in windows {
+        let Some(bundle_id) = bundle_id else {
+            continue;
+        };
+        if Some(bundle_id.as_str()) == except {
+            continue;
+        }
+        apps.entry(bundle_id).or_insert((name, 0)).1 += 1;
+    }
+    let mut apps: Vec<_> = apps
+        .into_iter()
+        .map(|(bundle_id, (name, count))| (bundle_id, name, count))
+        .collect();
+    apps.sort_by_key(|(bundle_id, name, _)| (name.to_lowercase(), bundle_id.clone()));
+    apps
+}
+
+/// Each app's icon by bundle ID, read once. `None` is kept too, so an app
+/// without an icon is not asked again.
+static ICONS: Mutex<BTreeMap<String, Option<String>>> = Mutex::new(BTreeMap::new());
+
+/// The app's icon as a data URL. `read` runs only the first time.
+pub(super) fn cached_icon(
+    bundle_id: &str,
+    read: impl FnOnce() -> Option<Vec<u8>>,
+) -> Option<String> {
+    if let Some(known) = ICONS.lock().unwrap().get(bundle_id) {
+        return known.clone();
+    }
+    let icon = read().map(|png| data_url(&png));
+    ICONS
+        .lock()
+        .unwrap()
+        .insert(bundle_id.to_owned(), icon.clone());
+    icon
+}
+
+/// A PNG as a `data:` URL the page can use as an image source.
+pub(super) fn data_url(png: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut url = String::from("data:image/png;base64,");
+    for chunk in png.chunks(3) {
+        let bits = chunk.iter().enumerate().fold(0u32, |bits, (index, byte)| {
+            bits | (u32::from(*byte) << (16 - 8 * index))
+        });
+        for place in 0..4 {
+            if place <= chunk.len() {
+                url.push(DIGITS[((bits >> (18 - 6 * place)) & 0x3f) as usize] as char);
+            } else {
+                url.push('=');
+            }
+        }
+    }
+    url
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(bundle: Option<&str>, name: &str) -> (Option<String>, String) {
+        (bundle.map(str::to_owned), name.to_owned())
+    }
+
+    #[test]
+    fn counts_each_other_app_once_with_its_windows_sorted_by_name() {
+        let windows = [
+            window(Some("com.zed"), "Zed"),
+            window(Some("com.apple.Safari"), "Safari"),
+            window(Some("com.front"), "Front"),
+            window(Some("com.zed"), "Zed"),
+            window(None, "Nameless"),
+            window(Some("com.apple.Notes"), "notes"),
+            window(Some("com.zed"), "Zed"),
+        ];
+        assert_eq!(
+            count_apps(windows, Some("com.front")),
+            vec![
+                ("com.apple.Notes".into(), "notes".into(), 1),
+                ("com.apple.Safari".into(), "Safari".into(), 1),
+                ("com.zed".into(), "Zed".into(), 3),
+            ]
+        );
+        assert!(count_apps([], None).is_empty());
+    }
+
+    #[test]
+    fn encodes_base64_with_and_without_padding() {
+        assert_eq!(data_url(b""), "data:image/png;base64,");
+        assert_eq!(data_url(b"f"), "data:image/png;base64,Zg==");
+        assert_eq!(data_url(b"fo"), "data:image/png;base64,Zm8=");
+        assert_eq!(data_url(b"foo"), "data:image/png;base64,Zm9v");
+        assert_eq!(data_url(b"foobar"), "data:image/png;base64,Zm9vYmFy");
+        assert_eq!(data_url(&[0xfb, 0xff]), "data:image/png;base64,+/8=");
+    }
+
+    #[test]
+    fn reads_an_icon_once_even_when_there_is_none() {
+        let mut reads = 0;
+        let mut read = |png: Option<&[u8]>| {
+            cached_icon("com.example.cached-once", || {
+                reads += 1;
+                png.map(<[u8]>::to_vec)
+            })
+        };
+        assert_eq!(
+            read(Some(b"foo")).as_deref(),
+            Some("data:image/png;base64,Zm9v")
+        );
+        assert_eq!(read(None).as_deref(), Some("data:image/png;base64,Zm9v"));
+        let mut none_reads = 0;
+        for _ in 0..2 {
+            assert_eq!(
+                cached_icon("com.example.no-icon", || {
+                    none_reads += 1;
+                    None
+                }),
+                None
+            );
+        }
+        assert_eq!((reads, none_reads), (1, 1));
+    }
+}

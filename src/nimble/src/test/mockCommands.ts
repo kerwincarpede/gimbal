@@ -7,6 +7,7 @@ import type { InstallProgress, UpdateChannel, UpdateInfo } from "../app/updates"
 import type { BarPanelId, BarSettingsRequest, BarSettingsStatus, BarState } from "../bar/api";
 import type { AiUsage } from "../bar/ai-usage/api";
 import type { DeviceReading } from "../bar/device/api";
+import type { MenusRequest, MenusResults } from "../bar/menus/api";
 import type { SystemReading } from "../bar/system/api";
 import type { DropZoneState } from "../dropzone/DropZoneWindow";
 import type { HighlightRequest, HighlightResults } from "../focus/api";
@@ -31,6 +32,7 @@ type Commands = {
   bar_panel_open: (args: { id: BarPanelId }) => null;
   bar_panel_close: () => null;
   bar_release: () => null;
+  menus: RequestCommand<MenusRequest, MenusResults>;
   system_reading: () => SystemReading;
   open_activity_monitor: () => null;
   ai_usage: () => AiUsage;

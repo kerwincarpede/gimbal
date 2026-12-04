@@ -38,11 +38,21 @@ export interface BarWorkspaces {
   rows: BarWorkspace[];
 }
 
+/** The app in front. Mirrors `FrontApp` in src-tauri/src/bar/menus/front_app.rs. */
+export interface BarFrontApp {
+  pid: number;
+  name: string;
+  bundleId: string | null;
+  /** A small PNG as a data URL. */
+  icon: string | null;
+}
+
 /** Mirrors `Snapshot` in src-tauri/src/bar/mod.rs. */
 export interface BarState {
   revision: number;
   display: BarDisplay;
   workspaces: BarWorkspaces;
+  frontApp: BarFrontApp | null;
   panel: BarPanel | null;
   wing?: WingPresentation;
 }
@@ -54,7 +64,7 @@ export interface WingPresentation {
 }
 
 /** Mirrors `PanelId` in src-tauri/src/bar/panels.rs. */
-export type BarPanelId = "overview" | "system" | "aiUsage" | "device";
+export type BarPanelId = "overview" | "system" | "aiUsage" | "device" | "frontApp";
 
 /** Mirrors `OpenPanel` in src-tauri/src/bar/panels.rs. Sizes are in AppKit points. */
 export interface BarPanel {

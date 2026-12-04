@@ -89,6 +89,12 @@ impl Desks {
         super::desk_config::desk_color(&self.config.named, position)
     }
 
+    /// The desk holding `id`, if any.
+    #[cfg(any(test, target_os = "macos"))]
+    pub fn desk_of(&self, id: WindowId) -> Option<&str> {
+        self.members.get(&id).map(String::as_str)
+    }
+
     /// The focused desk and the window last seen with focus, for the hooks.
     pub fn focus(&self) -> (&str, Option<WindowId>) {
         (self.current(), self.observed_focus)
@@ -862,6 +868,8 @@ mod tests {
         assert_eq!(all.focus, Some(1));
         assert_eq!(desks.members.get(&1).unwrap(), "7");
         assert_eq!(desks.members.get(&2).unwrap(), "7");
+        assert_eq!(desks.desk_of(1), Some("7"));
+        assert_eq!(desks.desk_of(99), None);
         assert!(
             desks
                 .switch("desk-switch", Some("1"), false, &windows, None, &screens)

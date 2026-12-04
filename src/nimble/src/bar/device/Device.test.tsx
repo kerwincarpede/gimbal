@@ -15,6 +15,7 @@ const reading = { revision: 1, clock: { time: "10:42", minuteMs, offsetSeconds: 
 const panel: BarPanel = { id: "device", session: 2, width: 440, height: 340, inset: 0, lastStart: 800, overview: null };
 const state = (layout: BarLayout, narrow = false): BarState => ({
   display: { id: "local", layout, notchWidth: layout === "wings" ? 160 : 0, notchHeight: layout === "wings" ? 32 : 0, notchOffset: 0, narrow, widgets: [] },
+  frontApp: null,
   panel: null,
   revision: 1,
   workspaces: { managing: true, rows: [{ name: "Code", displayId: "local", focused: true, showing: true, windows: 1 }] },

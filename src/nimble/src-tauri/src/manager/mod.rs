@@ -2598,6 +2598,66 @@ pub(crate) fn select_bench_desk(desk: &str) -> Result<(), String> {
     manager.desk_action("desk-switch", Some(desk), true, |_| Ok(None))
 }
 
+/// Resolves a front app's Accessibility windows to the manager's window IDs
+/// and the Workspace each is in. The Workspace is `None` while Nimble is not
+/// managing windows.
+#[cfg(target_os = "macos")]
+pub(crate) fn locate_windows(
+    pid: i32,
+    elements: Vec<core_foundation::base::CFType>,
+) -> Vec<(Option<crate::tiling::WindowId>, Option<String>)> {
+    let Some(manager) = MANAGER.get() else {
+        return elements.into_iter().map(|_| (None, None)).collect();
+    };
+    let state = manager.state.lock().unwrap();
+    let managing = state.ownership() == "manager";
+    let mut tiler = manager.tiler.lock().unwrap();
+    elements
+        .into_iter()
+        .map(|element| {
+            let id = tiler.identify(pid, element).ok();
+            let workspace = id
+                .filter(|_| managing)
+                .and_then(|id| state.desks.desk_of(id))
+                .map(str::to_owned);
+            (id, workspace)
+        })
+        .collect()
+}
+
+/// The bundle ID and name of the app behind each window in a Workspace. Empty
+/// while Nimble is not managing windows.
+#[cfg(target_os = "macos")]
+pub(crate) fn workspace_windows(workspace: &str) -> Vec<(Option<String>, String)> {
+    let Some(manager) = MANAGER.get() else {
+        return Vec::new();
+    };
+    let state = manager.state.lock().unwrap();
+    if state.ownership() != "manager" {
+        return Vec::new();
+    }
+    let tiler = manager.tiler.lock().unwrap();
+    tiler
+        .observed
+        .iter()
+        .filter(|window| state.desks.desk_of(window.id) == Some(workspace))
+        .map(|window| (window.bundle_id.clone(), window.app_name.clone()))
+        .collect()
+}
+
+/// Focuses a window, switching to its Workspace first when it has one.
+#[cfg(target_os = "macos")]
+pub(crate) fn focus_window(
+    id: crate::tiling::WindowId,
+    workspace: Option<&str>,
+) -> Result<(), String> {
+    let manager = MANAGER.get().ok_or("Window management is unavailable.")?;
+    if let Some(workspace) = workspace {
+        manager.desk_command("desk-switch", Some(workspace), false)?;
+    }
+    manager.tiler.lock().unwrap().focus(id)
+}
+
 /// Returns windows to their original visible frames while their AX identities are live.
 pub(crate) fn recover() -> Result<(), String> {
     #[cfg(unix)]
