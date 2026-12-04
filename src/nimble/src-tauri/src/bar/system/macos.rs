@@ -64,7 +64,9 @@ impl Host {
             // SAFETY: The successful call returned `count` initialised words.
             // Only the copied ticks survive releasing the Mach allocation.
             unsafe { slice::from_raw_parts(counters, len) }
-                .chunks_exact(STATES)
+                .as_chunks::<STATES>()
+                .0
+                .iter()
                 .map(|core| CpuTicks {
                     busy: (core[libc::CPU_STATE_USER as usize] as u32)
                         .wrapping_add(core[libc::CPU_STATE_SYSTEM as usize] as u32)

@@ -71,19 +71,17 @@ pub(super) fn set_visible(app: &AppHandle, visible: bool) {
     app.state::<Arc<sampler::Sampler>>().set_visible(visible);
 }
 
+/// Checks whether a returning bar has a reading to catch up on.
+#[cfg(target_os = "macos")]
+pub(super) fn needs_catch_up(before: Option<&super::Display>, after: &super::Display) -> bool {
+    (before.is_none_or(|display| !shows_cpu(display)) && shows_cpu(after))
+        || (before.is_none_or(|display| !shows_memory(display)) && shows_memory(after))
+}
+
 /// Brings a reused webview or newly enabled widget up to date.
 #[cfg(target_os = "macos")]
-pub(super) fn catch_up(
-    app: &AppHandle,
-    label: &str,
-    before: Option<&super::Display>,
-    after: &super::Display,
-) {
-    if (before.is_none_or(|display| !shows_cpu(display)) && shows_cpu(after))
-        || (before.is_none_or(|display| !shows_memory(display)) && shows_memory(after))
-    {
-        let _ = app.emit_to(label, READING_EVENT, current(app));
-    }
+pub(super) fn send_current(app: &AppHandle, label: &str) {
+    let _ = app.emit_to(label, READING_EVENT, current(app));
 }
 
 #[cfg(target_os = "macos")]

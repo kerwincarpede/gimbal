@@ -1,13 +1,11 @@
 //! Sample bookkeeping shared by the macOS worker and tests.
 
 use std::sync::{Condvar, Mutex};
-#[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
 
 use super::{MemoryReading, Reading};
 
 const HISTORY_LENGTH: usize = 30;
-#[cfg(target_os = "macos")]
 const INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy)]
@@ -44,11 +42,19 @@ struct State {
     visible: bool,
     /// Separates visible runs even if a hide and show happen during one read.
     session: u64,
+    next_sample: Option<Instant>,
     previous_cpu: Option<Vec<CpuTicks>>,
     reading: Reading,
 }
 
 impl State {
+    fn sample_delay(&self, now: Instant) -> Option<Duration> {
+        self.visible.then(|| {
+            self.next_sample
+                .map_or(Duration::ZERO, |next| next.saturating_duration_since(now))
+        })
+    }
+
     fn record(&mut self, sample: Sample) -> Changes {
         let cpu_percent = self
             .previous_cpu
@@ -133,6 +139,7 @@ impl Sampler {
         state.visible = visible;
         if !visible {
             state.session += 1;
+            state.next_sample = None;
             state.previous_cpu = None;
             state.reading = Reading {
                 revision: state.reading.revision + 1,
@@ -144,8 +151,10 @@ impl Sampler {
 
     fn sample(&self, read: impl FnOnce() -> Sample) -> Option<(Reading, Changes)> {
         let session = {
-            let state = self.state.lock().unwrap();
-            state.visible.then_some(state.session)?
+            let mut state = self.state.lock().unwrap();
+            let session = state.visible.then_some(state.session)?;
+            state.next_sample = Some(Instant::now() + INTERVAL);
+            session
         };
         // Keep the native read off the main thread and outside the state lock.
         let sample = read();
@@ -158,24 +167,21 @@ impl Sampler {
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn run(&self, mut read: impl FnMut() -> Sample, publish: impl Fn(Reading, Changes)) {
-        let mut next = Instant::now();
+    fn wait_until_due(&self) {
+        let mut state = self.state.lock().unwrap();
         loop {
-            let state = self
-                .wake
-                .wait_while(self.state.lock().unwrap(), |state| !state.visible)
-                .unwrap();
-            let remaining = next.saturating_duration_since(Instant::now());
-            let (state, _) = self
-                .wake
-                .wait_timeout_while(state, remaining, |state| state.visible)
-                .unwrap();
-            if !state.visible {
-                continue;
-            }
-            drop(state);
+            state = match state.sample_delay(Instant::now()) {
+                None => self.wake.wait(state).unwrap(),
+                Some(delay) if delay.is_zero() => return,
+                Some(delay) => self.wake.wait_timeout(state, delay).unwrap().0,
+            };
+        }
+    }
 
-            next = Instant::now() + INTERVAL;
+    #[cfg(target_os = "macos")]
+    pub(super) fn run(&self, mut read: impl FnMut() -> Sample, publish: impl Fn(Reading, Changes)) {
+        loop {
+            self.wait_until_due();
             if let Some((reading, changes)) = self.sample(&mut read) {
                 publish(reading, changes);
             }
@@ -349,5 +355,41 @@ mod tests {
         let (updated, _) = sampler.sample(|| cpu(vec![ticks(75, 215)])).unwrap();
         assert_eq!(updated.cpu_history, [50]);
         assert!(updated.revision > reading.revision);
+    }
+
+    #[test]
+    fn a_bar_reopened_before_the_next_tick_starts_a_baseline_immediately() {
+        let sampler = Sampler::default();
+        let read = |busy, idle| Sample {
+            cpu: Some(vec![ticks(busy, idle)]),
+            memory: Some(MemoryPages {
+                internal: 50,
+                purgeable: 0,
+                wired: 0,
+                compressed: 0,
+                page_size: 1,
+                total_bytes: 100,
+            }),
+        };
+        sampler.set_visible(true);
+        assert!(sampler.sample(|| read(10, 10)).is_some());
+        let reopened_at = sampler.state.lock().unwrap().next_sample.unwrap() - INTERVAL / 2;
+        let delay_at = |now| sampler.state.lock().unwrap().sample_delay(now);
+        assert_eq!(delay_at(reopened_at), Some(INTERVAL / 2));
+
+        sampler.set_visible(false);
+        assert_eq!(delay_at(reopened_at), None);
+        sampler.set_visible(true);
+        assert_eq!(delay_at(reopened_at), Some(Duration::ZERO));
+
+        let (baseline, changes) = sampler.sample(|| read(80, 120)).unwrap();
+        assert!(changes.memory);
+        assert_eq!(baseline.memory.unwrap().used_percent, 50);
+        assert_eq!(baseline.cpu_percent, None);
+        let next_tick = sampler.state.lock().unwrap().next_sample.unwrap();
+        assert_eq!(delay_at(next_tick - INTERVAL), Some(INTERVAL));
+        assert_eq!(delay_at(next_tick), Some(Duration::ZERO));
+        let (reading, _) = sampler.sample(|| read(100, 180)).unwrap();
+        assert_eq!(reading.cpu_history, [25]);
     }
 }

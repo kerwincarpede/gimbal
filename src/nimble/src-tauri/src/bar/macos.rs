@@ -66,6 +66,33 @@ struct PanelState {
     reservation: Reservation,
 }
 
+impl PanelState {
+    fn notify_after_reconcile(
+        &self,
+        previous: Option<&Self>,
+        reused: bool,
+        geometry_changed: bool,
+        detail_closed: bool,
+        send_snapshot: impl FnOnce(),
+        send_reading: impl FnOnce(),
+    ) {
+        let changed = previous != Some(self);
+        let existing = previous.is_some();
+        if detail_closed || self.shown && (reused || existing && (changed || geometry_changed)) {
+            send_snapshot();
+        }
+        let before = previous
+            .filter(|panel| panel.shown)
+            .map(|panel| &panel.display);
+        if self.shown
+            && (reused || existing && changed)
+            && system::needs_catch_up(before, &self.display)
+        {
+            send_reading();
+        }
+    }
+}
+
 impl Registry {
     fn snapshot(&self, label: &str, display: &Display) -> Snapshot {
         Snapshot {
@@ -74,6 +101,14 @@ impl Registry {
             workspaces: self.workspaces.clone(),
             panel: self.details.get(label).cloned(),
         }
+    }
+
+    fn system_reading_targets(&self, changes: system::Changes) -> Vec<String> {
+        self.panels
+            .iter()
+            .filter(|(_, panel)| panel.shown && changes.affects(&panel.display))
+            .map(|(label, _)| label.clone())
+            .collect()
     }
 }
 
@@ -625,7 +660,6 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
                 registry.panels.insert(label.clone(), panel_state.clone())
             };
             let changed = previous_state.as_ref() != Some(&panel_state);
-            let is_new = previous_state.is_none();
             let mut reused = false;
             let panel = previous
                 .remove(&label)
@@ -653,16 +687,14 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             if shown {
                 displays.push((label.clone(), to_frame(full)));
             }
-            if detail_closed || shown && (reused || (changed || geometry_changed) && !is_new) {
-                emit_snapshot(app, &label);
-            }
-            if shown && (reused || changed && !is_new) {
-                let before = previous_state
-                    .as_ref()
-                    .filter(|state| state.shown)
-                    .map(|state| &state.display);
-                system::catch_up(app, &label, before, &panel_state.display);
-            }
+            panel_state.notify_after_reconcile(
+                previous_state.as_ref(),
+                reused,
+                geometry_changed,
+                detail_closed,
+                || emit_snapshot(app, &label),
+                || system::send_current(app, &label),
+            );
             next.insert(label, panel);
         }
     }
@@ -1253,11 +1285,7 @@ pub(super) fn system_reading_targets(app: &AppHandle, changes: system::Changes) 
         .registry
         .lock()
         .unwrap()
-        .panels
-        .iter()
-        .filter(|(_, panel)| panel.shown && changes.affects(&panel.display))
-        .map(|(label, _)| label.clone())
-        .collect()
+        .system_reading_targets(changes)
 }
 
 /// Sends the latest changed Workspace state to panels that are still visible.
@@ -1360,6 +1388,54 @@ mod tests {
         assert!(!visible);
         panels.clear();
         assert_eq!(reservations(&panels), (BTreeMap::new(), false));
+    }
+
+    #[test]
+    fn a_returning_bar_gets_the_reading_it_missed_while_another_bar_stayed_visible() {
+        let (a, shown_a) = panel("a", true, 32);
+        let (b, shown_b) = panel("b", true, 40);
+        let cpu_changed = system::Changes {
+            cpu: true,
+            memory: false,
+        };
+        let unchanged = system::Changes {
+            cpu: false,
+            memory: false,
+        };
+
+        // A full-screen display keeps its hidden entry. A disconnected
+        // display removes the entry and parks the webview for reuse.
+        for reused in [false, true] {
+            let mut registry = Registry::default();
+            let mut received = BTreeMap::from([(a.clone(), 20), (b.clone(), 20)]);
+            registry.panels.insert(b.clone(), shown_b.clone());
+            if !reused {
+                registry.panels.extend([panel("a", false, 32)]);
+            }
+
+            let current_cpu = 35;
+            let targets = registry.system_reading_targets(cpu_changed);
+            assert_eq!(targets.as_slice(), std::slice::from_ref(&b));
+            for target in targets {
+                received.insert(target, current_cpu);
+            }
+            assert_eq!(received[&a], 20);
+            assert_eq!(received[&b], current_cpu);
+
+            let previous = registry.panels.insert(a.clone(), shown_a.clone());
+            assert!(registry.system_reading_targets(unchanged).is_empty());
+            shown_a.notify_after_reconcile(
+                previous.as_ref(),
+                reused,
+                false,
+                false,
+                || {},
+                || {
+                    received.insert(a.clone(), current_cpu);
+                },
+            );
+            assert_eq!(received[&a], current_cpu);
+        }
     }
 
     fn rect(x: f64, y: f64) -> NSRect {
