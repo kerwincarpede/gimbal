@@ -97,7 +97,7 @@ pub(super) fn load(app: &tauri::AppHandle) -> BarSettings {
 }
 
 #[cfg(target_os = "macos")]
-fn menu_bar_auto_hide() -> bool {
+pub(super) fn menu_bar_auto_hide() -> bool {
     use core_foundation::base::TCFType;
     use core_foundation::string::{CFString, CFStringRef};
 

@@ -1,6 +1,6 @@
 # Workspace bar
 
-On macOS, open **Nimble Settings → Workspace bar** and turn on **Show Workspace bar**. In System Settings, set **Automatically hide and show the menu bar** to **Always**. Nimble can open that setting for you. Moving the pointer to the top edge still reveals the macOS menu bar.
+On macOS, open **Nimble Settings → Workspace bar** and turn on **Show Workspace bar**. In System Settings, set **Automatically hide and show the menu bar** to **Always**. Nimble can open that setting for you. Move the pointer to the top edge to reveal the macOS menu bar: the bar on that display steps under it until you move the pointer back down. If the menu bar stays visible, the bar sits under it.
 
 Each display has its own bar. The default is three wings on a display with a camera notch and a full-width bar elsewhere. Turn on window management from **Workspaces** to see your Workspaces in their configured order.
 

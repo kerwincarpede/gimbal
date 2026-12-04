@@ -1,6 +1,6 @@
 //! One AppKit panel and webview per display. AppKit work stays on the main thread.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ptr::NonNull;
 use std::sync::{
@@ -17,10 +17,10 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSApplicationDidChangeScreenParametersNotification, NSEvent, NSEventMask,
-    NSMainMenuWindowLevel, NSPanel, NSResponder, NSScreen, NSWindow, NSWindowCollectionBehavior,
-    NSWindowStyleMask, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
-    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceScreensDidSleepNotification,
-    NSWorkspaceScreensDidWakeNotification,
+    NSMainMenuWindowLevel, NSPanel, NSResponder, NSScreen, NSStatusWindowLevel, NSWindow,
+    NSWindowCollectionBehavior, NSWindowLevel, NSWindowStyleMask, NSWorkspace,
+    NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceDidActivateApplicationNotification,
+    NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
 };
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSObjectProtocol, NSPoint, NSRect, NSSize,
@@ -29,6 +29,7 @@ use tauri::{
     AppHandle, Emitter, Listener, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
+use super::edge;
 use super::layout::{self, Frame, Geometry, Layout, Reservation};
 use super::overview::Overview;
 use super::panels::{OpenPanel, PanelId, Panels};
@@ -107,6 +108,27 @@ thread_local! {
     static LABELS: RefCell<Labels> = RefCell::default();
     /// The global mouse monitor that ends keyboard mode on a click in another app.
     static MONITOR: RefCell<Monitoring<Held>> = RefCell::default();
+    /// Each shown bar's label and its display's full frame, for `edge::aside`.
+    static DISPLAYS: RefCell<Vec<(String, Frame)>> = const { RefCell::new(Vec::new()) };
+    /// The bar under the macOS menu bar while the pointer reveals it.
+    static ASIDE: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Whether macOS hides the menu bar, so the bars sit above its window.
+    static MENU_BAR_HIDES: Cell<bool> = const { Cell::new(false) };
+    /// The pointer monitors that move a bar under a revealed menu bar.
+    static POINTER: RefCell<Option<Pointer>> = const { RefCell::new(None) };
+}
+
+/// Above the macOS menu bar's window, which macOS 27 keeps over the top of the
+/// display even while the menu bar is hidden, where it takes the bar's clicks.
+const ABOVE_MENU_BAR: NSWindowLevel = NSStatusWindowLevel + 1;
+/// Under the macOS menu bar, so it shows when visible or revealed.
+const UNDER_MENU_BAR: NSWindowLevel = NSMainMenuWindowLevel - 1;
+
+/// Global monitors see pointer moves bound for other apps and local ones those
+/// bound for Nimble, such as while a bar has the keyboard.
+struct Pointer {
+    global: Option<Retained<AnyObject>>,
+    local: Option<Retained<AnyObject>>,
 }
 
 /// The one monitor that may exist, and the bar that has the keyboard. Kept
@@ -461,6 +483,7 @@ fn label(id: &str) -> String {
 struct Screen {
     display: Display,
     name: String,
+    full: NSRect,
     frame: NSRect,
     visible: NSRect,
     reservation: Reservation,
@@ -496,12 +519,6 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
             };
             let choice = saved.displays.get(&id).cloned().unwrap_or_default();
             let layout = Layout::resolve(&choice.layout, notch_height > 0.0);
-            let to_frame = |rect: NSRect| Frame {
-                x: rect.origin.x,
-                y: rect.origin.y,
-                width: rect.size.width,
-                height: rect.size.height,
-            };
             let Geometry { frame, reservation } = layout::geometry(
                 layout,
                 to_frame(full),
@@ -527,6 +544,7 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
             Some(Screen {
                 display,
                 name,
+                full,
                 frame,
                 visible,
                 reservation,
@@ -578,9 +596,11 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
         });
 
     let mut next = BTreeMap::new();
+    let mut displays = Vec::new();
     if enabled {
         for Screen {
             display,
+            full,
             frame,
             visible,
             reservation,
@@ -628,6 +648,9 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
                 frame
             };
             update_panel(&mut panel, frame, shown);
+            if shown {
+                displays.push((label.clone(), to_frame(full)));
+            }
             if detail_closed || shown && (reused || (changed || geometry_changed) && !is_new) {
                 emit_snapshot(app, &label);
             }
@@ -646,7 +669,100 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
         desktop.panels = next;
         desktop.parked = parked;
     });
+    MENU_BAR_HIDES.set(settings::menu_bar_auto_hide());
+    watch_pointer(MENU_BAR_HIDES.get() && !displays.is_empty());
+    DISPLAYS.replace(displays);
+    set_levels();
     update_reservations(app);
+}
+
+fn to_frame(rect: NSRect) -> Frame {
+    Frame {
+        x: rect.origin.x,
+        y: rect.origin.y,
+        width: rect.size.width,
+        height: rect.size.height,
+    }
+}
+
+/// Starts or stops the pointer monitors that let a revealed menu bar show.
+fn watch_pointer(watch: bool) {
+    let watching = POINTER.with_borrow(Option::is_some);
+    if watch == watching {
+        return;
+    }
+    if !watch {
+        if let Some(pointer) = POINTER.take() {
+            for monitor in [pointer.global, pointer.local].into_iter().flatten() {
+                // SAFETY: The token came from `addGlobalMonitorForEventsMatchingMask:handler:`
+                // or its local counterpart, and is removed only once.
+                unsafe { NSEvent::removeMonitor(&monitor) };
+            }
+        }
+        ASIDE.replace(None);
+        return;
+    }
+    let mask = NSEventMask::MouseMoved
+        | NSEventMask::LeftMouseDragged
+        | NSEventMask::RightMouseDragged
+        | NSEventMask::OtherMouseDragged;
+    // AppKit copies the blocks and calls them on the main thread.
+    let global = RcBlock::new(|_event: NonNull<NSEvent>| pointer_moved());
+    let local = RcBlock::new(|event: NonNull<NSEvent>| {
+        pointer_moved();
+        event.as_ptr()
+    });
+    let global = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &global);
+    // SAFETY: The block returns the event it was given, which is valid.
+    let local = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &local) };
+    POINTER.replace(Some(Pointer { global, local }));
+}
+
+/// Moves the bar on the pointer's display under the menu bar while the
+/// pointer reveals it, and back above once it leaves.
+fn pointer_moved() {
+    let location = NSEvent::mouseLocation();
+    let Some(next) = DISPLAYS.with(|displays| {
+        let displays = displays.try_borrow().ok()?;
+        let current = ASIDE.with_borrow(Clone::clone);
+        let next = edge::aside(
+            current.as_deref(),
+            (location.x, location.y),
+            displays
+                .iter()
+                .map(|(label, frame)| (label.as_str(), *frame)),
+        )
+        .map(str::to_owned);
+        (next != current).then_some(next)
+    }) else {
+        return;
+    };
+    ASIDE.replace(next);
+    set_levels();
+}
+
+/// Puts each bar above the menu bar's window, or under it while macOS shows
+/// the menu bar or reveals it on that display.
+fn set_levels() {
+    let aside = ASIDE.with_borrow(Clone::clone);
+    let above = MENU_BAR_HIDES.get();
+    DESKTOP.with(|desktop| {
+        let Ok(desktop) = desktop.try_borrow() else {
+            return;
+        };
+        for (label, panel) in &desktop.panels {
+            let level = if above && aside.as_ref() != Some(label) {
+                ABOVE_MENU_BAR
+            } else {
+                UNDER_MENU_BAR
+            };
+            if let Some(window) = native(&panel.window)
+                && window.level() != level
+            {
+                window.setLevel(level);
+            }
+        }
+    });
 }
 
 fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
@@ -722,7 +838,7 @@ fn convert(window: &NSWindow) -> bool {
             | NSWindowCollectionBehavior::IgnoresCycle
             | NSWindowCollectionBehavior::FullScreenNone,
     );
-    window.setLevel(NSMainMenuWindowLevel - 1);
+    window.setLevel(UNDER_MENU_BAR);
     window.setHidesOnDeactivate(false);
     true
 }
