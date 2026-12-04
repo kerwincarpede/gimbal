@@ -1494,6 +1494,40 @@ mod tests {
         assert_eq!(received_memory, current_memory);
     }
 
+    #[test]
+    fn a_bar_that_already_shows_its_readings_gets_no_catch_up() {
+        let (_, shown) = panel("a", true, 32);
+        let mut moved = shown.clone();
+        moved.display.layout = "rail-right";
+        moved.reservation = top(40);
+        let mut narrowed = shown.clone();
+        narrowed.display.narrow = true;
+
+        let cases = [
+            // Unchanged, or changed only in geometry.
+            (Some(&shown), &shown, false, false),
+            (Some(&shown), &shown, false, true),
+            // Layout and reservation change, but CPU and memory stay shown.
+            (Some(&shown), &moved, false, false),
+            // Already showed both readings; it now shows only CPU.
+            (Some(&shown), &narrowed, false, false),
+            // A new, unreused webview fetches its reading when it mounts.
+            (None, &shown, false, false),
+        ];
+        for (previous, next, reused, geometry_changed) in cases {
+            let mut sent = false;
+            next.notify_after_reconcile(
+                previous,
+                reused,
+                geometry_changed,
+                false,
+                || {},
+                || sent = true,
+            );
+            assert!(!sent);
+        }
+    }
+
     fn rect(x: f64, y: f64) -> NSRect {
         NSRect::new(NSPoint::new(x, y), NSSize::new(1512.0, layout::BAR_HEIGHT))
     }
