@@ -41,6 +41,8 @@ pub struct SharedSettings {
     pub highlight: Option<crate::highlight::HighlightSettings>,
     /// Whether to show the Workspace bar.
     pub bar: Option<crate::bar::settings::BarSettings>,
+    /// The AI usage widget's Refresh command.
+    pub ai_usage: Option<crate::bar::ai_usage::AiUsageSettings>,
     /// The keyboard Leader Cuts draws.
     pub keyboard: Option<String>,
     /// The display each workspace prefers, by workspace name.
@@ -49,7 +51,7 @@ pub struct SharedSettings {
 }
 
 /// The keys of `settings.toml`, as Nimble reads them.
-const KEYS: [&str; 11] = [
+const KEYS: [&str; 12] = [
     "textScale",
     "theme",
     "menu",
@@ -59,6 +61,7 @@ const KEYS: [&str; 11] = [
     "autosave",
     "highlight",
     "bar",
+    "aiUsage",
     "keyboard",
     "deskDisplays",
 ];

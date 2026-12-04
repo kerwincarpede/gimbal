@@ -45,7 +45,7 @@ export interface BarState {
 }
 
 /** Mirrors `PanelId` in src-tauri/src/bar/panels.rs. */
-export type BarPanelId = "overview" | "system";
+export type BarPanelId = "overview" | "system" | "aiUsage";
 
 /** Mirrors `OpenPanel` in src-tauri/src/bar/panels.rs. Sizes are in AppKit points. */
 export interface BarPanel {

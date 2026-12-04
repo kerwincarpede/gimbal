@@ -34,7 +34,7 @@ use super::layout::{self, Frame, Geometry, Layout, Reservation};
 use super::overview::Overview;
 use super::panels::{OpenPanel, PanelId, Panels};
 use super::settings::BarSettings;
-use super::{Display, Snapshot, Workspaces, settings, system};
+use super::{Display, Snapshot, Workspaces, ai_usage, settings, system};
 
 const STATE_CHANGED: &str = "bar://state-changed";
 static VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -86,7 +86,8 @@ impl PanelState {
             .map(|panel| &panel.display);
         if self.shown
             && (reused || existing && changed)
-            && system::needs_catch_up(before, &self.display)
+            && (system::needs_catch_up(before, &self.display)
+                || ai_usage::needs_catch_up(before, &self.display))
         {
             send_reading();
         }
@@ -103,10 +104,27 @@ impl Registry {
         }
     }
 
+    fn shows_detail(&self, label: &str, id: PanelId) -> bool {
+        self.details.get(label).is_some_and(|panel| panel.id == id)
+    }
+
     fn shows_system_detail(&self, label: &str) -> bool {
-        self.details
-            .get(label)
-            .is_some_and(|panel| panel.id == PanelId::System)
+        self.shows_detail(label, PanelId::System)
+    }
+
+    /// The visible bars that show the AI usage ring or have its panel open,
+    /// and whether they need the providers.
+    fn ai_usage_targets(&self, changes: ai_usage::Changes) -> Vec<(String, bool)> {
+        self.panels
+            .iter()
+            .filter(|(_, panel)| panel.shown)
+            .filter_map(|(label, panel)| {
+                let detail_open = self.shows_detail(label, PanelId::AiUsage);
+                let ring = changes.summary && ai_usage::shows_widget(&panel.display);
+                let panel_changed = detail_open && (changes.detail || changes.summary);
+                (ring || panel_changed).then(|| (label.clone(), detail_open))
+            })
+            .collect()
     }
 
     fn system_reading_targets(&self, changes: system::Changes) -> Vec<(String, bool)> {
@@ -453,6 +471,7 @@ pub(super) fn start(app: &AppHandle) {
     let _ = APP.set(app.clone());
     app.manage(State::default());
     system::start(app);
+    ai_usage::start(app);
     observe(app);
     let handle = app.clone();
     app.listen_any(crate::runtime::CONFIG_CHANGED_EVENT, move |event| {
@@ -705,7 +724,10 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
                 geometry_changed,
                 detail_closed,
                 || emit_snapshot(app, &label),
-                || system::send_current(app, &label),
+                || {
+                    system::send_current(app, &label);
+                    ai_usage::send_current(app, &label);
+                },
             );
             next.insert(label, panel);
         }
@@ -1077,6 +1099,9 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
     if id == PanelId::System {
         system::catch_up_panel(app, label);
     }
+    if id == PanelId::AiUsage {
+        ai_usage::catch_up_panel(app, label);
+    }
     start_monitor(label);
     emit_snapshot(app, label);
     crate::manager::bar_changed();
@@ -1096,6 +1121,7 @@ fn detail_frame(
     let max_width: f64 = match id {
         PanelId::Overview => 720.0,
         PanelId::System => 450.0,
+        PanelId::AiUsage => 420.0,
     };
     // Match the overview's web layout: panel title and padding, then space
     // for each display heading, cards (including wrapped badges), row gap
@@ -1113,6 +1139,7 @@ fn detail_frame(
             OVERVIEW_CHROME + rows.clamp(1, MAX_DISPLAY_ROWS) as f64 * OVERVIEW_ROW
         }
         PanelId::System => 580.0,
+        PanelId::AiUsage => 520.0,
     };
     let mut frame = closed;
     let (width, height, inset, last_start) = if layout.is_rail() {
@@ -1298,6 +1325,7 @@ fn update_reservations(app: &AppHandle) {
     }
     if VISIBLE.swap(visible, Ordering::Relaxed) != visible {
         system::set_visible(app, visible);
+        ai_usage::set_visible(app, visible);
         crate::manager::bar_changed();
     }
 }
@@ -1310,6 +1338,24 @@ pub(super) fn reservation(id: &str) -> Option<Reservation> {
 /// Whether there is a visible panel to receive Workspace updates.
 pub(crate) fn has_visible_panels() -> bool {
     VISIBLE.load(Ordering::Relaxed)
+}
+
+/// Whether this bar has the panel `id` open.
+pub(super) fn has_detail(app: &AppHandle, label: &str, id: PanelId) -> bool {
+    app.state::<State>()
+        .registry
+        .lock()
+        .unwrap()
+        .shows_detail(label, id)
+}
+
+/// The visible bars that show a change to AI usage, and whether they need providers.
+pub(super) fn ai_usage_targets(app: &AppHandle, changes: ai_usage::Changes) -> Vec<(String, bool)> {
+    app.state::<State>()
+        .registry
+        .lock()
+        .unwrap()
+        .ai_usage_targets(changes)
 }
 
 /// Whether this bar has a System panel open.
@@ -1538,6 +1584,58 @@ mod tests {
             ..system::Changes::default()
         });
         assert_eq!(targets, [(open, true)]);
+    }
+
+    #[test]
+    fn ai_usage_goes_to_bars_that_show_the_ring_and_panels_that_are_open() {
+        let (ring, mut ring_bar) = panel("ring", true, 32);
+        ring_bar.display.widgets = vec![settings::WidgetSetting {
+            id: "ai".into(),
+            enabled: true,
+        }];
+        let (open, open_bar) = panel("open", true, 32);
+        let plain = panel("plain", true, 32);
+        let (hidden, mut hidden_bar) = panel("hidden", false, 32);
+        hidden_bar.display.widgets = ring_bar.display.widgets.clone();
+        let (_, detail) = detail_frame(
+            rect(0.0, 950.0),
+            rect(0.0, 0.0),
+            Layout::Full,
+            PanelId::AiUsage,
+            1,
+            0,
+        );
+        let mut registry = Registry {
+            panels: BTreeMap::from([
+                (ring.clone(), ring_bar),
+                (open.clone(), open_bar),
+                plain,
+                (hidden, hidden_bar),
+            ]),
+            ..Registry::default()
+        };
+        registry.details.open(&open, detail);
+
+        let summary = ai_usage::Changes {
+            summary: true,
+            detail: false,
+        };
+        // The ring is off by default, so a bar without it hears nothing about
+        // the summary, but one with its panel open does.
+        assert_eq!(
+            registry.ai_usage_targets(summary),
+            [(open.clone(), true), (ring, false)]
+        );
+        let detail_only = ai_usage::Changes {
+            summary: false,
+            detail: true,
+        };
+        assert_eq!(registry.ai_usage_targets(detail_only), [(open, true)]);
+        assert!(
+            registry
+                .ai_usage_targets(ai_usage::Changes::default())
+                .is_empty()
+        );
     }
 
     #[test]

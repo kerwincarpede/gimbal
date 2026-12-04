@@ -15,6 +15,7 @@ export const WIDGETS: WidgetDefinition[] = [
   { id: "workspaces", label: "Workspaces", group: "centre", defaultEnabled: true },
   { id: "cpu", label: "CPU", group: "right", defaultEnabled: true },
   { id: "memory", label: "Memory", group: "right", defaultEnabled: true },
+  { id: "ai", label: "AI usage", group: "left", defaultEnabled: false },
 ];
 
 export interface WidgetChoice extends WidgetDefinition {

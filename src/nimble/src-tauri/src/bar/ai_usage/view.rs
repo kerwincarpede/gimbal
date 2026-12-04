@@ -1,0 +1,441 @@
+//! What the bar and its panel show: balances, pace, age and warnings, worked
+//! out from the file and the time now.
+
+use serde::Serialize;
+
+use super::file::{File, Limit, Provider};
+
+/// A reading older than this many seconds is stale.
+pub(super) const STALE_AFTER: i64 = 900;
+
+/// How a balance or a pace is shown. Mirrors `AiTone` in `src/bar/ai-usage/api.ts`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Tone {
+    /// A healthy balance.
+    #[default]
+    Ok,
+    /// Below 30%, or behind pace.
+    Warn,
+    /// Below 10%.
+    Bad,
+}
+
+/// The bar's ring. Mirrors `AiSummary` in `src/bar/ai-usage/api.ts`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Summary {
+    /// The lowest balance across providers with a reading. `None` is no reading.
+    pub percent: Option<u8>,
+    pub tone: Tone,
+    pub stale: bool,
+    /// Whole minutes since the lowest balance's provider was checked, when stale.
+    pub age_minutes: Option<u64>,
+    pub provider: Option<String>,
+    pub limit: Option<String>,
+}
+
+/// Mirrors `AiProvider` in `src/bar/ai-usage/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ProviderView {
+    pub id: String,
+    pub name: String,
+    pub detail: Option<String>,
+    /// `fresh`, `stale` or `none` for a provider without a reading.
+    pub status: &'static str,
+    pub age_minutes: Option<u64>,
+    /// The provider's own error, if it reported one.
+    pub message: Option<String>,
+    pub limits: Vec<LimitView>,
+    /// The limit furthest behind pace.
+    pub warning: Option<Warning>,
+}
+
+/// Mirrors `AiLimit` in `src/bar/ai-usage/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct LimitView {
+    pub name: String,
+    pub group: Option<String>,
+    pub remaining: u8,
+    pub tone: Tone,
+    /// Unix seconds.
+    pub resets_at: Option<i64>,
+    pub resets_in_minutes: Option<u64>,
+    /// The balance left if used evenly until the reset.
+    pub pace: Option<u8>,
+    /// How far the balance is under the pace line, in points, when it is.
+    pub behind: Option<u8>,
+}
+
+/// Mirrors `AiWarning` in `src/bar/ai-usage/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Warning {
+    pub limit: String,
+    pub behind: u8,
+    /// Unix seconds, when the balance runs out at the rate used so far.
+    pub runs_out_at: Option<i64>,
+}
+
+/// Everything shown, at one moment.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct View {
+    pub summary: Summary,
+    pub providers: Vec<ProviderView>,
+}
+
+/// A limit with its pace worked out.
+struct Paced {
+    remaining: f64,
+    pace: Option<f64>,
+    behind: Option<f64>,
+    runs_out_at: Option<i64>,
+}
+
+fn pace(limit: &Limit, now: i64) -> Paced {
+    let (Some(resets_at), Some(window)) = (limit.resets_at, limit.window_seconds) else {
+        return Paced {
+            remaining: limit.remaining,
+            pace: None,
+            behind: None,
+            runs_out_at: None,
+        };
+    };
+    let left = (resets_at - now).clamp(0, window);
+    let pace = 100.0 * left as f64 / window as f64;
+    let behind = pace - limit.remaining;
+    // Only a limit under its line runs out early. What was used so far,
+    // spread over the time gone, projects the rest.
+    let elapsed = window - left;
+    let used = 100.0 - limit.remaining;
+    let runs_out_at = (behind >= 0.5 && elapsed > 0 && used > 0.0)
+        .then(|| now + (limit.remaining * elapsed as f64 / used) as i64)
+        .filter(|at| *at < resets_at);
+    Paced {
+        remaining: limit.remaining,
+        pace: Some(pace),
+        behind: (behind >= 0.5).then_some(behind),
+        runs_out_at,
+    }
+}
+
+fn tone(remaining: u8, behind: bool) -> Tone {
+    if remaining < 10 {
+        Tone::Bad
+    } else if remaining < 30 || behind {
+        Tone::Warn
+    } else {
+        Tone::Ok
+    }
+}
+
+fn percent(value: f64) -> u8 {
+    value.round().clamp(0.0, 100.0) as u8
+}
+
+fn age(checked_at: Option<i64>, now: i64) -> (bool, Option<u64>) {
+    match checked_at {
+        None => (true, None),
+        Some(at) => {
+            let seconds = (now - at).max(0);
+            (seconds > STALE_AFTER, Some(seconds as u64 / 60))
+        }
+    }
+}
+
+fn provider_view(id: &str, provider: &Provider, now: i64) -> ProviderView {
+    let (stale, age_minutes) = age(provider.checked_at, now);
+    let mut warning: Option<(f64, Warning)> = None;
+    let limits = provider
+        .limits
+        .iter()
+        .map(|limit| {
+            let paced = pace(limit, now);
+            let remaining = percent(paced.remaining);
+            let behind = paced.behind.map(percent).filter(|behind| *behind > 0);
+            if let Some(points) = behind
+                && warning
+                    .as_ref()
+                    .is_none_or(|(worst, _)| paced.behind.unwrap_or(0.0) > *worst)
+            {
+                warning = Some((
+                    paced.behind.unwrap_or(0.0),
+                    Warning {
+                        limit: limit.name.clone(),
+                        behind: points,
+                        runs_out_at: paced.runs_out_at,
+                    },
+                ));
+            }
+            LimitView {
+                name: limit.name.clone(),
+                group: limit.group.clone(),
+                remaining,
+                tone: tone(remaining, behind.is_some()),
+                resets_at: limit.resets_at,
+                resets_in_minutes: limit
+                    .resets_at
+                    .map(|at| (at - now).max(0) as u64)
+                    .map(|seconds| seconds.div_ceil(60)),
+                pace: paced.pace.map(percent),
+                behind,
+            }
+        })
+        .collect::<Vec<_>>();
+    let status = if limits.is_empty() {
+        "none"
+    } else if stale {
+        "stale"
+    } else {
+        "fresh"
+    };
+    ProviderView {
+        id: id.to_owned(),
+        name: provider.name.clone().unwrap_or_else(|| id.to_owned()),
+        detail: provider.detail.clone(),
+        status,
+        age_minutes: if limits.is_empty() { None } else { age_minutes },
+        message: provider.error.clone(),
+        limits,
+        warning: warning.map(|(_, warning)| warning),
+    }
+}
+
+fn summary(providers: &[ProviderView]) -> Summary {
+    let mut lowest: Option<(&ProviderView, &LimitView)> = None;
+    let mut tone = Tone::Ok;
+    for provider in providers {
+        for limit in &provider.limits {
+            tone = tone.max(limit.tone);
+            if lowest.is_none_or(|(_, best)| limit.remaining < best.remaining) {
+                lowest = Some((provider, limit));
+            }
+        }
+    }
+    let Some((provider, limit)) = lowest else {
+        return Summary::default();
+    };
+    let stale = provider.status == "stale";
+    Summary {
+        percent: Some(limit.remaining),
+        tone,
+        stale,
+        age_minutes: stale.then_some(provider.age_minutes).flatten(),
+        provider: Some(provider.name.clone()),
+        limit: Some(limit.name.clone()),
+    }
+}
+
+/// Works out the view of `file` at `now`, in Unix seconds. A missing file is
+/// no providers and no reading.
+pub(super) fn build(file: Option<&File>, now: i64) -> View {
+    let providers: Vec<ProviderView> = file
+        .into_iter()
+        .flatten()
+        .map(|(id, provider)| provider_view(id, provider, now))
+        .collect();
+    View {
+        summary: summary(&providers),
+        providers,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WEEK: i64 = 604_800;
+    const NOW: i64 = 1_000_000;
+
+    fn limit(name: &str, remaining: f64, resets_in: Option<i64>) -> Limit {
+        Limit {
+            name: name.into(),
+            group: None,
+            remaining,
+            resets_at: resets_in.map(|left| NOW + left),
+            window_seconds: resets_in.map(|_| WEEK),
+        }
+    }
+
+    fn provider(checked_ago: i64, limits: Vec<Limit>) -> Provider {
+        Provider {
+            checked_at: Some(NOW - checked_ago),
+            limits,
+            ..Provider::default()
+        }
+    }
+
+    fn one(limit: Limit) -> ProviderView {
+        provider_view("p", &provider(0, vec![limit]), NOW)
+    }
+
+    #[test]
+    fn pace_is_the_balance_left_if_used_evenly() {
+        // Half the week left, so an even pace has half the balance left.
+        let on_pace = one(limit("Weekly", 50.0, Some(WEEK / 2)));
+        assert_eq!(on_pace.limits[0].pace, Some(50));
+        assert_eq!(on_pace.limits[0].behind, None);
+        assert_eq!(on_pace.limits[0].tone, Tone::Ok);
+        assert!(on_pace.warning.is_none());
+        // Ahead of the line: more left than an even pace.
+        assert_eq!(
+            one(limit("Weekly", 70.0, Some(WEEK / 2))).limits[0].behind,
+            None
+        );
+    }
+
+    #[test]
+    fn a_limit_under_its_line_is_behind_and_projects_its_run_out() {
+        // 40% left with half the week gone: 18 points behind a 58% line.
+        let left = WEEK * 58 / 100;
+        let view = one(limit("Weekly", 40.0, Some(left)));
+        let limit = &view.limits[0];
+        assert_eq!(limit.pace, Some(58));
+        assert_eq!(limit.behind, Some(18));
+        assert_eq!(limit.tone, Tone::Warn);
+        let warning = view.warning.unwrap();
+        assert_eq!(warning.limit, "Weekly");
+        assert_eq!(warning.behind, 18);
+        // 60% used in 42% of the week: 40% more lasts 28% of the week.
+        let elapsed = WEEK - left;
+        let expected = NOW + (40.0 * elapsed as f64 / 60.0) as i64;
+        assert_eq!(warning.runs_out_at, Some(expected));
+        assert!(expected < NOW + left);
+    }
+
+    #[test]
+    fn a_limit_without_a_reset_or_window_has_no_pace_line() {
+        let view = one(limit("Daily", 12.0, None));
+        let limit = &view.limits[0];
+        assert_eq!(
+            (limit.pace, limit.behind, limit.resets_at),
+            (None, None, None)
+        );
+        assert!(view.warning.is_none());
+        let mut no_window = limit_with_reset_only();
+        no_window.window_seconds = None;
+        assert_eq!(one(no_window).limits[0].pace, None);
+    }
+
+    fn limit_with_reset_only() -> Limit {
+        limit("Daily", 50.0, Some(3600))
+    }
+
+    #[test]
+    fn tones_follow_the_thresholds() {
+        assert_eq!(tone(80, false), Tone::Ok);
+        assert_eq!(tone(80, true), Tone::Warn);
+        assert_eq!(tone(29, false), Tone::Warn);
+        assert_eq!(tone(30, false), Tone::Ok);
+        assert_eq!(tone(9, true), Tone::Bad);
+        assert_eq!(tone(10, false), Tone::Warn);
+    }
+
+    #[test]
+    fn a_window_that_has_reset_is_not_behind() {
+        let view = one(limit("Weekly", 5.0, Some(-100)));
+        assert_eq!(view.limits[0].pace, Some(0));
+        assert_eq!(view.limits[0].behind, None);
+        assert_eq!(view.limits[0].resets_in_minutes, Some(0));
+    }
+
+    #[test]
+    fn a_reading_is_stale_after_fifteen_minutes() {
+        let limits = vec![limit("Weekly", 60.0, Some(WEEK / 2))];
+        let fresh = provider_view("p", &provider(900, limits.clone()), NOW);
+        assert_eq!(fresh.status, "fresh");
+        let stale = provider_view("p", &provider(901, limits.clone()), NOW);
+        assert_eq!(stale.status, "stale");
+        assert_eq!(stale.age_minutes, Some(15));
+        let unknown = provider_view(
+            "p",
+            &Provider {
+                checked_at: None,
+                limits,
+                ..Provider::default()
+            },
+            NOW,
+        );
+        assert_eq!((unknown.status, unknown.age_minutes), ("stale", None));
+    }
+
+    #[test]
+    fn a_provider_without_limits_has_no_reading_and_shows_its_error() {
+        let view = provider_view(
+            "codex",
+            &Provider {
+                error: Some("Signed out".into()),
+                checked_at: Some(NOW),
+                ..Provider::default()
+            },
+            NOW,
+        );
+        assert_eq!(view.status, "none");
+        assert_eq!(view.name, "codex");
+        assert_eq!(view.message.as_deref(), Some("Signed out"));
+        assert_eq!(view.age_minutes, None);
+    }
+
+    #[test]
+    fn the_ring_shows_the_lowest_balance_and_matches_the_panel() {
+        let mut file = File::new();
+        file.insert(
+            "claude".into(),
+            Provider {
+                name: Some("Claude".into()),
+                ..provider(
+                    60,
+                    vec![
+                        limit("Weekly", 64.0, Some(WEEK / 2)),
+                        limit("Session", 80.0, None),
+                    ],
+                )
+            },
+        );
+        file.insert(
+            "gemini".into(),
+            provider(2000, vec![limit("Daily", 35.0, None)]),
+        );
+        file.insert("codex".into(), Provider::default());
+        let view = build(Some(&file), NOW);
+        assert_eq!(view.summary.percent, Some(35));
+        assert_eq!(view.summary.provider.as_deref(), Some("gemini"));
+        assert_eq!(view.summary.limit.as_deref(), Some("Daily"));
+        // The lowest reading is stale, so the ring dims and shows its age.
+        assert!(view.summary.stale);
+        assert_eq!(view.summary.age_minutes, Some(33));
+        let lowest = view
+            .providers
+            .iter()
+            .flat_map(|provider| &provider.limits)
+            .map(|limit| limit.remaining)
+            .min();
+        assert_eq!(lowest, view.summary.percent);
+    }
+
+    #[test]
+    fn the_ring_is_amber_when_any_limit_is_behind_pace_and_red_below_ten() {
+        let mut file = File::new();
+        file.insert(
+            "a".into(),
+            provider(0, vec![limit("Weekly", 60.0, Some(WEEK * 90 / 100))]),
+        );
+        let view = build(Some(&file), NOW);
+        assert_eq!(view.summary.percent, Some(60));
+        assert_eq!(view.summary.tone, Tone::Warn);
+        file.insert("b".into(), provider(0, vec![limit("Daily", 8.0, None)]));
+        assert_eq!(build(Some(&file), NOW).summary.tone, Tone::Bad);
+    }
+
+    #[test]
+    fn no_file_or_no_limits_is_no_reading() {
+        assert_eq!(build(None, NOW), View::default());
+        let mut file = File::new();
+        file.insert("a".into(), Provider::default());
+        let view = build(Some(&file), NOW);
+        assert_eq!(view.summary.percent, None);
+        assert_eq!(view.providers.len(), 1);
+    }
+}

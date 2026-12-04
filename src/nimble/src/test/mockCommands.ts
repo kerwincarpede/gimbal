@@ -5,6 +5,7 @@ import type { TextSizeStep } from "../app/textSize";
 import type { Theme } from "../app/theme";
 import type { InstallProgress, UpdateChannel, UpdateInfo } from "../app/updates";
 import type { BarPanelId, BarSettingsRequest, BarSettingsStatus, BarState } from "../bar/api";
+import type { AiUsage } from "../bar/ai-usage/api";
 import type { SystemReading } from "../bar/system/api";
 import type { DropZoneState } from "../dropzone/DropZoneWindow";
 import type { HighlightRequest, HighlightResults } from "../focus/api";
@@ -30,6 +31,8 @@ type Commands = {
   bar_release: () => null;
   system_reading: () => SystemReading;
   open_activity_monitor: () => null;
+  ai_usage: () => AiUsage;
+  ai_usage_refresh: () => null;
   text_scale: () => number;
   set_text_scale: (args: { scale: number }) => number;
   step_text_scale: (args: { step: TextSizeStep }) => number;

@@ -91,6 +91,8 @@ mod endpoint;
 mod focus;
 #[cfg(unix)]
 mod hooks;
+#[cfg(target_os = "macos")]
+pub(crate) use hooks::run_detached_reporting;
 #[cfg(unix)]
 mod install;
 #[cfg(unix)]

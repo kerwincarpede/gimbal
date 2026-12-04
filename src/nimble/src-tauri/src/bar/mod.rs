@@ -1,5 +1,6 @@
 //! The Workspace bar and its desktop integration.
 
+pub(crate) mod ai_usage;
 #[cfg(any(test, target_os = "macos"))]
 mod edge;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

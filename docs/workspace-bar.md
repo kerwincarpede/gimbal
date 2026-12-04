@@ -19,6 +19,8 @@ In **Workspace bar** settings, each connected display lists its own choices. The
 
 Widgets sit in three groups: left, centre and right. The Workspaces widget is in the centre. For each widget you can turn it off or move it earlier or later; the order is saved with the display. Widgets that later releases add appear in the same list.
 
+The **AI usage** widget sits in the left group and is off until you turn it on in a display's widgets. It shows the lowest balance across your AI providers as a ring and opens a panel with each provider's limits. It reads a file your own script writes and runs your **AI usage refresh command** only when you choose Refresh; see [AI usage](ai-usage.md). The command is saved as `aiUsage.refreshCommand` in `settings.toml`.
+
 A display narrower than about 1,500 points is flagged narrow. Every Workspace stays reachable by keyboard.
 
 ## Workspaces overview

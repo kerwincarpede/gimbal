@@ -1,0 +1,285 @@
+/* Motion lives in named tokens so the ring and its meters move together. */
+.workspace-bar {
+  --ai-motion: 300ms;
+  --ai-ease: var(--ease);
+  --ai-stale-opacity: 0.5;
+}
+
+.bar-slot.bar-ai-reading {
+  --ai-colour: var(--on-float);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  color: var(--on-float);
+  white-space: nowrap;
+}
+
+.bar-ai-reading[data-tone="warn"] { --ai-colour: var(--warn); }
+.bar-ai-reading[data-tone="bad"] { --ai-colour: var(--bad); }
+
+.bar-slot.bar-ai-reading:hover,
+.bar-slot.bar-ai-reading[aria-expanded="true"] {
+  background: color-mix(in oklab, var(--on-float) 10%, transparent);
+}
+
+.bar-ai-ring {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke-width: 2;
+  transform: rotate(-90deg);
+}
+
+.bar-ai-track {
+  stroke: color-mix(in oklab, var(--on-float) 20%, transparent);
+}
+
+.bar-ai-arc {
+  stroke: var(--ai-colour);
+  stroke-linecap: round;
+  transition: stroke-dasharray var(--ai-motion) var(--ai-ease), stroke var(--ai-motion) var(--ai-ease);
+}
+
+.bar-ai-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-ai-age {
+  color: color-mix(in oklab, var(--on-float) 65%, transparent);
+  font-size: 11px;
+}
+
+/* A stale ring dims and dashes. */
+.bar-ai-reading[data-state="stale"] {
+  opacity: var(--ai-stale-opacity);
+}
+
+.bar-ai-reading[data-state="stale"] .bar-ai-arc {
+  stroke-dasharray: 3 2 !important;
+}
+
+.bar-ai-reading[data-state="none"] .bar-ai-value {
+  color: color-mix(in oklab, var(--on-float) 65%, transparent);
+}
+
+.bar-rail .bar-slot.bar-ai-reading {
+  width: 36px;
+  min-height: 36px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 0;
+  font-size: 11px;
+}
+
+.bar-rail .bar-ai-age {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar-ai-arc {
+    transition: none;
+  }
+}
+
+/* The panel. */
+.bar-panel-ai {
+  padding: 16px;
+  color: var(--on-float);
+}
+
+.bar-panel-ai .bar-panel-header > span {
+  color: color-mix(in oklab, var(--on-float) 60%, transparent);
+  font-size: 12px;
+}
+
+.bar-ai-panel {
+  --ai-muted: color-mix(in oklab, var(--on-float) 65%, transparent);
+  --ai-track: color-mix(in oklab, var(--on-float) 12%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.bar-ai-panel h3 {
+  margin: 0;
+  font: 650 13px/1.2 var(--bar-ui);
+}
+
+.bar-ai-lowest {
+  --ai-colour: var(--on-float);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--on-float) 7%, transparent);
+}
+
+.bar-ai-lowest[data-tone="warn"] { --ai-colour: var(--warn); }
+.bar-ai-lowest[data-tone="bad"] { --ai-colour: var(--bad); }
+.bar-ai-lowest[data-state="stale"] { opacity: var(--ai-stale-opacity); }
+
+.bar-ai-lowest h3 {
+  flex-basis: 100%;
+  color: var(--ai-muted);
+  font-weight: 500;
+}
+
+.bar-ai-lowest strong {
+  color: var(--ai-colour);
+  font: 650 24px/1 var(--bar-mono);
+}
+
+.bar-ai-lowest span,
+.bar-ai-provider-head span,
+.bar-ai-reset,
+.bar-ai-note,
+.bar-ai-empty {
+  color: var(--ai-muted);
+}
+
+.bar-ai-provider {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bar-ai-provider-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.bar-ai-provider[data-status="stale"] .bar-ai-limits {
+  opacity: var(--ai-stale-opacity);
+}
+
+.bar-ai-stale {
+  margin-inline-start: auto;
+}
+
+.bar-ai-limits {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bar-ai-limit {
+  --ai-colour: color-mix(in oklab, var(--t2-fg) 78%, var(--on-float));
+}
+
+.bar-ai-limit[data-tone="warn"] { --ai-colour: var(--warn); }
+.bar-ai-limit[data-tone="bad"] { --ai-colour: var(--bad); }
+
+.bar-ai-limit-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-block-end: 5px;
+}
+
+.bar-ai-limit-head strong {
+  font: 600 12px/1 var(--bar-mono);
+}
+
+.bar-ai-reset {
+  margin-inline-start: auto;
+}
+
+.bar-ai-meter {
+  position: relative;
+  block-size: 6px;
+  border-radius: 3px;
+  background: var(--ai-track);
+}
+
+.bar-ai-fill {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  border-radius: 3px;
+  background: var(--ai-colour);
+  transition: inline-size var(--ai-motion) var(--ai-ease);
+}
+
+/* The balance you would have left if you used it evenly until the reset. */
+.bar-ai-pace {
+  position: absolute;
+  inset-block: -2px;
+  inline-size: 2px;
+  margin-inline-start: -1px;
+  border-radius: 1px;
+  background: #fff;
+}
+
+.bar-ai-warning {
+  margin: 0;
+  color: var(--warn);
+}
+
+.bar-ai-note,
+.bar-ai-empty,
+.bar-ai-error {
+  margin: 0;
+}
+
+.bar-ai-error {
+  color: var(--bad);
+}
+
+.bar-ai-footer {
+  display: grid;
+  gap: 6px;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--ai-track);
+}
+
+.bar-ai-path {
+  overflow: hidden;
+  color: var(--ai-muted);
+  font: 11px/1.3 var(--bar-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-ai-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.bar-ai-refresh {
+  padding: 5px 12px;
+  border: 1px solid var(--ai-track);
+  border-radius: 7px;
+  background: color-mix(in oklab, var(--on-float) 8%, transparent);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.bar-ai-refresh:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--on-float) 16%, transparent);
+}
+
+.bar-ai-refresh:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar-ai-fill {
+    transition: none;
+  }
+}
