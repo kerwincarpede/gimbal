@@ -47,13 +47,13 @@ export function DeviceWidget({ kind, showDate, expanded, onOpen }: {
     case "battery": {
       if (!battery) return null;
       title = `Battery: ${battery.percent}%. ${batteryStatus(battery)}`;
-      content = <><BatteryIcon percent={battery.percent} charging={battery.power.kind === "charging"} />{battery.percent}%</>;
+      content = <><BatteryIcon percent={battery.percent} charging={battery.power.kind === "charging"} /><span>{battery.percent}<span className="bar-device-unit">%</span></span></>;
       break;
     }
     case "volume": {
       const volume = audio?.volume;
       title = `${volume == null ? "Volume unavailable" : `Volume: ${volume}%`}${audio?.muted ? ", muted" : ""}`;
-      content = <><SpeakerIcon muted={audio?.muted === true} />{volume == null ? "—" : `${volume}%`}</>;
+      content = <><SpeakerIcon muted={audio?.muted === true} /><span>{volume == null ? "—" : <>{volume}<span className="bar-device-unit">%</span></>}</span></>;
       break;
     }
   }

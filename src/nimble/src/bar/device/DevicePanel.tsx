@@ -25,7 +25,7 @@ export function DevicePanel() {
           ))}
         </div>
       </>}
-      {battery && <section className="bar-device-card bar-device-battery" aria-label="Battery">
+      {battery && <section className="bar-device-card bar-device-battery-card" aria-label="Battery">
         <BatteryIcon percent={battery.percent} charging={battery.power.kind === "charging"} />
         <div className="bar-device-charge">
           <strong>{battery.percent}%</strong>

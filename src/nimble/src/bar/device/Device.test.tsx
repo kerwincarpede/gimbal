@@ -366,3 +366,15 @@ it("drops a hover the pointer left without a leave event once the panel closes",
   fireEvent.pointerLeave(bar);
   expect(bar).not.toHaveAttribute("data-hover");
 });
+
+it("keeps the panel's battery card class off the bar's battery widget", async () => {
+  mockCommands({ bar_state: () => ({ ...state("wings"), panel }), device_reading: () => reading });
+  render(<BarWindow />);
+  const widget = await screen.findByRole("button", { name: /^Battery:/ });
+  const card = screen.getByRole("region", { name: "Battery" });
+  // device.css sizes the large glyph under the card's own class only; Vitest
+  // loads no CSS, so this guards the class the rule depends on.
+  expect(card).toHaveClass("bar-device-battery-card");
+  expect(widget).not.toHaveClass("bar-device-battery-card");
+  expect(card.querySelector(".bar-device-icon")).not.toBeNull();
+});

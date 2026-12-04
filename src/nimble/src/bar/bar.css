@@ -178,24 +178,34 @@
 /* Keep the same specificity as the trailing container overrides below. */
 .bar-narrow:where(:not(.bar-rail)) .bar-slot { min-inline-size: 23px; padding-inline: 3px; }
 .bar-narrow:where(:not(.bar-rail)) .bar-device-widget { font-size: 12px; gap: 3px; }
-.bar-narrow:not(.bar-rail) .bar-device-widget .bar-device-icon { width: 13px; }
+.bar-narrow:where(:not(.bar-rail)) .bar-device-widget .bar-device-icon { width: 13px; }
 
-@container bar-trailing (max-width: 254px) {
-  .bar-trailing { padding-inline: 7px; }
-  .bar-trailing .bar-slot { min-inline-size: 23px; padding-inline: 3px; }
-}
+/* The readings keep their text whole and their icons, which tell them apart:
+   the date goes first, then icons, type and padding shrink. */
+.bar-trailing .bar-device-widget { flex: none; white-space: nowrap; }
 @container bar-trailing (max-width: 292px) {
-  .bar-trailing .bar-system-cpu .i { display: none; }
+  .bar-trailing .bar-system-cpu .i { width: 18px; height: 12px; }
   .bar-trailing .bar-device-date { display: none; }
   .bar-trailing .bar-device-widget { font-size: 11px; gap: 2px; }
 }
-/* The readings keep their text whole: icons go first, then padding. */
-.bar-trailing .bar-device-widget { flex: none; white-space: nowrap; }
-@container bar-trailing (max-width: 236px) {
-  .bar-trailing .bar-device-widget .bar-device-icon { display: none; }
+@container bar-trailing (max-width: 256px) {
+  /* Outranks the narrow bar's padding above. */
+  .workspace-bar .bar-trailing-track .bar-trailing { padding-inline: 4px; }
+  .bar-trailing .bar-slot { min-inline-size: 18px; padding-inline: 2px; border-width: 0; }
+  .bar-trailing .bar-slot.bar-system-reading { gap: 2px; padding-inline: 2px; font-size: 11px; }
+  .bar-trailing .bar-system-cpu .i { width: 15px; height: 10px; }
+  .bar-trailing .bar-device-widget { gap: 1px; }
+  .bar-trailing .bar-device-widget .bar-device-icon { width: 11px; height: 11px; }
+  .bar-trailing .bar-device-widget .bar-battery-icon { width: 14px; }
 }
-@container bar-trailing (max-width: 212px) {
-  .bar-trailing .bar-device-widget { padding-inline: 2px; font-size: 10px; }
+@container bar-trailing (max-width: 220px) {
+  /* The icons still name the readings once their percent signs go. */
+  .bar-trailing .bar-device-widget { gap: 0; }
+  .bar-trailing .bar-device-unit { display: none; }
+  .bar-trailing .bar-device-widget,
+  .bar-trailing .bar-slot.bar-system-reading { font-size: 10px; }
+  .bar-trailing .bar-device-widget .bar-device-icon { width: 10px; height: 10px; }
+  .bar-trailing .bar-device-widget .bar-battery-icon { width: 13px; }
 }
 @container bar-trailing (max-width: 174px) {
   .bar-trailing .bar-slot { padding-inline: 1px; }

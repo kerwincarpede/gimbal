@@ -23,8 +23,9 @@
 
 .bar-device-card { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
 .bar-device-card-note { margin: 0; color: var(--bar-ink-muted); font-size: 12px; line-height: 1.25; overflow-wrap: anywhere; }
-.bar-device-battery { grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 14px; }
-.bar-device-battery .bar-device-icon { width: 42px; height: 28px; }
+/* Not `.bar-device-battery`: that is also the bar's battery widget. */
+.bar-device-battery-card { grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 14px; }
+.bar-device-battery-card .bar-device-icon { width: 42px; height: 28px; }
 .bar-device-charge { display: grid; gap: 4px; min-width: 0; }
 .bar-device-charge strong { font-size: 20px; font-weight: 500; }
 
@@ -32,6 +33,10 @@
 .bar-device-volume-row strong { text-align: end; }
 .bar-device-volume-row .bar-device-mute { color: var(--bar-ink); background: var(--surface-2); }
 .bar-device-mute:disabled { color: var(--bar-ink-muted); }
+/* One step up from the resting tile, which sits on the card's --surface. */
+.workspace-bar[data-hover] .bar-device-volume-row .bar-device-mute:hover:not(:disabled) {
+  background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-2);
+}
 .bar-device-volume-row input[type="range"]::-webkit-slider-runnable-track {
   background: linear-gradient(var(--accent), var(--accent)) 0 / var(--p) 100% no-repeat, var(--sunk);
 }
