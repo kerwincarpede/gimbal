@@ -161,6 +161,24 @@
 
 .bar-narrow .bar-workspace-name { max-inline-size: 8ch; }
 
+/* Keep both side tracks equally wide at the camera. On compact screens the
+   Workspace labels give up width before device controls can overlap them. */
+.bar-narrow:not(.bar-rail) {
+  --bar-side-room: min(252px, 27vw);
+  grid-template-columns: minmax(var(--bar-side-room), 1fr) minmax(0, max-content) minmax(var(--bar-side-room), 1fr);
+}
+.bar-narrow:not(.bar-rail) :is(.bar-trailing, .bar-centre) { box-sizing: border-box; max-inline-size: 100%; padding-inline: 7px; }
+.bar-narrow:not(.bar-rail) .bar-workspace-row { min-inline-size: 0; }
+.bar-narrow:not(.bar-rail) .bar-slot { min-inline-size: 23px; padding-inline: 3px; }
+.bar-narrow:not(.bar-rail) .bar-device-widget { font-size: 12px; gap: 3px; }
+.bar-narrow:not(.bar-rail) .bar-device-icon { width: 13px; }
+
+@media (max-width: 960px) {
+  .bar-narrow:not(.bar-rail) .bar-workspace-name { display: none; }
+  .bar-narrow:not(.bar-rail) .bar-workspace-row .bar-slot { min-inline-size: 0; }
+  .bar-narrow:not(.bar-rail) .bar-system-cpu .i { display: none; }
+}
+
 /* A rail is 48 points wide and full height. Labels stay upright. */
 .bar-rail {
   display: flex;

@@ -730,7 +730,17 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
                     ai_usage::send_current(app, &label);
                 },
             );
-            if shown && (reused || previous_state.is_some_and(|previous| !previous.shown)) {
+            let interests = device::Interests::from_display(&panel_state.display);
+            let previous_interests = previous_state
+                .as_ref()
+                .filter(|previous| previous.shown)
+                .map_or_else(device::Interests::default, |previous| {
+                    device::Interests::from_display(&previous.display)
+                });
+            if shown
+                && (reused || previous_state.is_some())
+                && interests.newly_visible(previous_interests)
+            {
                 device::send_current(app, &label);
             }
             next.insert(label, panel);
@@ -1107,6 +1117,9 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
         ai_usage::catch_up_panel(app, label);
     }
     start_monitor(label);
+    if id == PanelId::Device {
+        device::send_current(app, label);
+    }
     emit_snapshot(app, label);
     crate::manager::bar_changed();
     Ok(())
@@ -1360,15 +1373,23 @@ pub(super) fn ai_usage_targets(app: &AppHandle, changes: ai_usage::Changes) -> V
         .ai_usage_targets(changes)
 }
 
-/// The visible bar webviews that can receive the shared device reading.
-pub(super) fn visible_bar_labels(app: &AppHandle) -> Vec<String> {
-    app.state::<State>()
-        .registry
-        .lock()
-        .unwrap()
+/// The visible bar webviews with a widget or detail that shows these changes.
+pub(super) fn device_reading_targets(app: &AppHandle, changes: &device::Changes) -> Vec<String> {
+    let state = app.state::<State>();
+    let registry = state.registry.lock().unwrap();
+    registry
         .panels
         .iter()
-        .filter(|(_, panel)| panel.shown)
+        .filter(|(label, panel)| {
+            panel.shown
+                && changes.affects(
+                    device::Interests::from_display(&panel.display),
+                    registry
+                        .details
+                        .get(label)
+                        .is_some_and(|panel| panel.id == PanelId::Device),
+                )
+        })
         .map(|(label, _)| label.clone())
         .collect()
 }

@@ -24,6 +24,8 @@ pub(super) struct Sample {
 pub(super) struct Clock {
     pub time: String,
     pub minute_ms: i64,
+    /// UTC offset at this minute, used for all local calendar labels.
+    pub offset_seconds: i32,
     /// Sunday = 0, as in JavaScript's Date.
     pub first_weekday: u8,
 }
@@ -44,13 +46,14 @@ pub(super) enum Power {
     Discharging { minutes: Option<u32> },
     Charging { minutes: Option<u32> },
     Charged,
-    OnPower,
+    PluggedIn,
 }
 
 /// The default output device, mirrored by `DeviceAudio`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Audio {
+    pub output_id: u32,
     pub name: Option<String>,
     pub volume: Option<u8>,
     pub volume_settable: bool,

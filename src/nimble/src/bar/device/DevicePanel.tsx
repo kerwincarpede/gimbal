@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { setMuted, setVolume, type DeviceAudio } from "./api";
 import { BatteryIcon, SpeakerIcon } from "./DeviceWidget";
 import { batteryStatus, currentWeek } from "./format";
@@ -9,7 +9,7 @@ export function DevicePanel() {
   const reading = useDeviceReading();
   if (!reading) return null;
   const { clock, battery, audio } = reading;
-  const week = clock && currentWeek(clock.minuteMs, clock.firstWeekday);
+  const week = clock && currentWeek(clock);
   return (
     <div className="bar-device-detail">
       {clock && week && <>
@@ -32,25 +32,38 @@ export function DevicePanel() {
         </div>
         <p className="bar-device-card-note">{batteryStatus(battery)}</p>
       </section>}
-      <VolumeCard audio={audio} />
+      <VolumeCard key={audio?.outputId ?? "no-output"} audio={audio} />
     </div>
   );
 }
 
 function VolumeCard({ audio }: { audio: DeviceAudio | null }) {
   const [failure, setFailure] = useState<string | null>(null);
-  const [draft, setDraft] = useState<number | null>(null);
+  const [draft, setDraft] = useState<{ percent: number; written: boolean } | null>(null);
   const next = useRef<number | null>(null);
   const writing = useRef(false);
+  const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const disposed = useRef(false);
+  useEffect(() => {
+    disposed.current = false;
+    return () => {
+      disposed.current = true;
+      next.current = null;
+      clearTimeout(pending.current);
+    };
+  }, []);
   const volume = audio?.volume ?? null;
-  const shown = audio?.volumeSettable ? draft ?? volume : volume;
+  if (draft?.written && draft.percent === volume) setDraft(null);
+  const shown = audio?.volumeSettable ? draft?.percent ?? volume : volume;
   const muted = audio?.muted === true;
 
   // Keep the thumb under the pointer while the system replies. Coalesce fast
   // drag events so only one native write is outstanding at a time.
   const changeVolume = async (percent: number) => {
+    if (!audio?.volumeSettable) return;
+    clearTimeout(pending.current);
     next.current = percent;
-    setDraft(percent);
+    setDraft({ percent, written: false });
     if (writing.current) return;
     writing.current = true;
     setFailure(null);
@@ -58,19 +71,29 @@ function VolumeCard({ audio }: { audio: DeviceAudio | null }) {
       while (next.current !== null) {
         const requested = next.current;
         next.current = null;
-        await setVolume(requested);
+        await setVolume(audio.outputId, requested);
+      }
+      if (!disposed.current) {
+        // CoreAudio can acknowledge an async write before its listener fires.
+        // Fall back to its last reading if the device quantises this value or
+        // never publishes a result; this one-shot timeout does not sample.
+        setDraft((value) => value && { ...value, written: true });
+        pending.current = setTimeout(() => setDraft(null), 750);
       }
     } catch (error) {
       next.current = null;
-      setFailure(String(error));
+      if (!disposed.current) {
+        setDraft(null);
+        setFailure(String(error));
+      }
     } finally {
       writing.current = false;
-      setDraft(null);
     }
   };
   const changeMute = () => {
+    if (!audio?.muteSettable) return;
     setFailure(null);
-    void setMuted(!muted).catch((error: unknown) => setFailure(String(error)));
+    void setMuted(audio.outputId, !muted).catch((error: unknown) => setFailure(String(error)));
   };
 
   return (

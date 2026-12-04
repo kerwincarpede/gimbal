@@ -44,7 +44,9 @@ impl Address {
     }
 }
 
-type ListenerBlock = dyn Fn(u32, *const Address);
+// CoreAudio passes a pointer to the changed addresses. The callback only
+// uses the registration's identity, so it does not dereference the pointer.
+type ListenerBlock = dyn Fn(u32, *const c_void);
 
 unsafe extern "C" {
     // dispatch_get_main_queue() is an inline accessor for this static.
@@ -98,6 +100,12 @@ impl Output {
         (id != 0).then_some(Self(id))
     }
 
+    pub(super) fn matching(id: u32) -> Result<Self, DeviceError> {
+        let output = Self::current().ok_or(DeviceError::NoOutput)?;
+        super::reading::require_output(output.0, id)?;
+        Ok(output)
+    }
+
     fn volume_address(self) -> Option<Address> {
         // The virtual control keeps the balance of multi-channel devices. A
         // hardware main element is equivalent when no virtual one is exposed.
@@ -120,6 +128,7 @@ impl Output {
             .map(|value| (value.clamp(0.0, 1.0) * 100.0).round() as u8);
         let muted = get::<u32>(self.0, &MUTE).map(|value| value != 0);
         Audio {
+            output_id: self.0,
             name: get::<CFStringRef>(self.0, &NAME)
                 .filter(|name| !name.is_null())
                 .map(|name| {

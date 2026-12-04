@@ -4,6 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 export interface DeviceClock {
   time: string;
   minuteMs: number;
+  /** UTC offset at this minute, from the same clock that formats the time. */
+  offsetSeconds: number;
   /** Sunday is 0. */
   firstWeekday: number;
 }
@@ -11,7 +13,7 @@ export interface DeviceClock {
 /** Mirrors `Power` in src-tauri/src/bar/device/reading_types.rs. */
 export type DevicePower =
   | { kind: "discharging" | "charging"; minutes: number | null }
-  | { kind: "charged" | "onPower" };
+  | { kind: "charged" | "pluggedIn" };
 
 /** Mirrors `Battery` in src-tauri/src/bar/device/reading_types.rs. */
 export interface DeviceBattery {
@@ -21,6 +23,7 @@ export interface DeviceBattery {
 
 /** Mirrors `Audio` in src-tauri/src/bar/device/reading_types.rs. */
 export interface DeviceAudio {
+  outputId: number;
   name: string | null;
   volume: number | null;
   volumeSettable: boolean;
@@ -45,10 +48,10 @@ export function deviceReading(): Promise<DeviceReading> {
   return invoke("device_reading");
 }
 
-export function setVolume(percent: number): Promise<void> {
-  return invoke("set_volume", { percent });
+export function setVolume(outputId: number, percent: number): Promise<void> {
+  return invoke("set_volume", { outputId, percent });
 }
 
-export function setMuted(muted: boolean): Promise<void> {
-  return invoke("set_muted", { muted });
+export function setMuted(outputId: number, muted: boolean): Promise<void> {
+  return invoke("set_muted", { outputId, muted });
 }

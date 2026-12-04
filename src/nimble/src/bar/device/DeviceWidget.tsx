@@ -39,7 +39,7 @@ export function DeviceWidget({ kind, showDate, expanded, onOpen }: {
   switch (kind) {
     case "clock": {
       if (!clock) return null;
-      const date = clockDate(clock.minuteMs);
+      const date = clockDate(clock);
       title = `Clock: ${clock.time}, ${date}`;
       content = <>{showDate && <span className="bar-device-date">{date}</span>}<span>{clock.time}</span></>;
       break;

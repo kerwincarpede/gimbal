@@ -9,9 +9,9 @@ import * as workspaceButtons from "../WorkspaceButtons";
 import { deviceReadingEvent, type DeviceReading } from "./api";
 import { batteryStatus, clockDate, currentWeek } from "./format";
 
-const minuteMs = new Date(2026, 11, 3, 10, 42).valueOf();
-const audio = { name: "MacBook Pro Speakers", volume: 45, volumeSettable: true, muted: false, muteSettable: true };
-const reading = { revision: 1, clock: { time: "10:42", minuteMs, firstWeekday: 1 }, battery: { percent: 82, power: { kind: "discharging", minutes: 370 } }, audio } satisfies DeviceReading;
+const minuteMs = Date.UTC(2026, 11, 3, 10, 42);
+const audio = { outputId: 12, name: "MacBook Pro Speakers", volume: 45, volumeSettable: true, muted: false, muteSettable: true };
+const reading = { revision: 1, clock: { time: "10:42", minuteMs, offsetSeconds: 0, firstWeekday: 1 }, battery: { percent: 82, power: { kind: "discharging", minutes: 370 } }, audio } satisfies DeviceReading;
 const panel: BarPanel = { id: "device", session: 2, width: 440, height: 340, inset: 0, lastStart: 800, overview: null };
 const state = (layout: BarLayout, narrow = false): BarState => ({
   display: { id: "local", layout, notchWidth: layout === "wings" ? 160 : 0, notchHeight: layout === "wings" ? 32 : 0, notchOffset: 0, narrow, widgets: [] },
@@ -60,7 +60,7 @@ it("moves the date to the panel on a narrow display and omits a missing battery"
   render(<BarWindow />);
   const clock = await screen.findByRole("button", { name: /^Clock:/ });
   expect(clock).toHaveTextContent(/^10:42$/);
-  expect(screen.queryByText(clockDate(minuteMs))).not.toBeInTheDocument();
+  expect(screen.queryByText(clockDate(reading.clock))).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /^Battery:/ })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Volume unavailable" })).toBeInTheDocument();
   const dialog = screen.getByRole("dialog", { name: "Device" });
@@ -81,13 +81,16 @@ it("writes volume and mute, showing the same pushed results in the bar and panel
   const slider = await screen.findByRole("slider", { name: "Volume" });
   const mute = screen.getByRole("button", { name: "Mute" });
   const clock = screen.getByRole("button", { name: /^Clock:/ });
-  expect(clock).toHaveTextContent(clockDate(minuteMs));
+  expect(clock).toHaveTextContent(clockDate(reading.clock));
   expect(slider).toHaveValue("45");
   workspace.mockClear();
   fireEvent.change(slider, { target: { value: "61" } });
   fireEvent.click(mute);
-  expect(calls).toContainEqual({ cmd: "set_volume", payload: { percent: 61 } });
-  expect(calls).toContainEqual({ cmd: "set_muted", payload: { muted: true } });
+  expect(calls).toContainEqual({ cmd: "set_volume", payload: { outputId: 12, percent: 61 } });
+  expect(calls).toContainEqual({ cmd: "set_muted", payload: { outputId: 12, muted: true } });
+  await act(async () => {}); // The writes resolved but the native event has not arrived.
+  expect(slider).toHaveValue("61");
+  expect(screen.getByRole("button", { name: "Volume: 45%" })).toBeInTheDocument();
   await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 2, battery: { percent: 83, power: { kind: "charging", minutes: 25 } }, audio: { ...audio, volume: 61, muted: true } }));
   expect(screen.getByRole("button", { name: "Volume: 61%, muted" })).toBeInTheDocument();
   expect(slider).toHaveValue("61");
@@ -121,12 +124,59 @@ it("keeps newer device events if the initial reply arrives late and shows setter
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not change mute");
 });
 
+it("drops a queued slider change when the default output changes", async () => {
+  let resolveWrite: (value: null) => void = () => {};
+  const pending = new Promise<null>((resolve) => { resolveWrite = resolve; });
+  const calls = mockCommands({
+    bar_state: () => ({ ...state("full"), panel }),
+    device_reading: () => reading,
+    set_volume: () => pending,
+    set_muted: () => null,
+  });
+  render(<BarWindow />);
+  const slider = await screen.findByRole("slider", { name: "Volume" });
+  fireEvent.change(slider, { target: { value: "68" } });
+  fireEvent.change(slider, { target: { value: "73" } });
+  expect(slider).toHaveValue("73");
+  await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 2, audio: { ...audio, outputId: 25, name: "Headphones", volume: 32 } }));
+  await act(async () => { resolveWrite(null); await pending; });
+  expect(screen.getByRole("slider", { name: "Volume" })).toHaveValue("32");
+  expect(calls.filter(({ cmd }) => cmd === "set_volume")).toEqual([
+    { cmd: "set_volume", payload: { outputId: 12, percent: 68 } },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Mute" }));
+  expect(calls).toContainEqual({ cmd: "set_muted", payload: { outputId: 25, muted: true } });
+});
+
+it("keeps Device entry points in the compact group with a crowded notched bar", async () => {
+  const initial = state("wings", true);
+  mockCommands({
+    bar_state: () => ({ ...initial, workspaces: { managing: true, rows: Array.from({ length: 12 }, (_, i) => ({ name: `Workspace with a long name ${i}`, displayId: "local", showing: i === 11, focused: i === 11, windows: 1 })) } }),
+    device_reading: () => ({ ...reading, clock: { ...reading.clock, time: "10:42 AM" } }),
+  });
+  render(<BarWindow />);
+  const clock = await screen.findByRole("button", { name: /^Clock:/ });
+  expect(clock).toHaveTextContent(/^10:42 AM$/);
+  expect(clock.closest(".bar-trailing")).toContainElement(screen.getByRole("button", { name: "Close Workspace bar" }));
+  expect(screen.getByRole("navigation", { name: "Workspaces" })).toHaveClass("bar-split");
+  expect(screen.getByRole("button", { name: "3 more Workspaces" })).toBeInTheDocument();
+});
+
+it("moves the date and highlighted weekday together across a zone change", () => {
+  const clock = { ...reading.clock, minuteMs: Date.UTC(2026, 11, 3, 23, 30) };
+  const nextZone = { ...clock, offsetSeconds: 3600 };
+  expect(currentWeek(clock).days[3].current).toBe(true);
+  expect(currentWeek(nextZone).days[4].current).toBe(true);
+  expect(clockDate(nextZone)).toBe(clockDate({ ...clock, minuteMs: clock.minuteMs + 3600_000 }));
+  expect(clockDate(nextZone)).not.toBe(clockDate(clock));
+});
+
 it("starts the week on the system's first day and describes unavailable estimates", () => {
-  expect(currentWeek(minuteMs, 0).days[4].current).toBe(true);
-  expect(currentWeek(minuteMs, 6).days[5].current).toBe(true);
+  expect(currentWeek({ ...reading.clock, firstWeekday: 0 }).days[4].current).toBe(true);
+  expect(currentWeek({ ...reading.clock, firstWeekday: 6 }).days[5].current).toBe(true);
   expect(batteryStatus({ percent: 50, power: { kind: "discharging", minutes: null } })).toMatch(/estimating time/);
   expect(batteryStatus({ percent: 50, power: { kind: "charging", minutes: null } })).toMatch(/estimating time/);
   expect(batteryStatus({ percent: 100, power: { kind: "charged" } })).toBe("Fully charged");
-  expect(batteryStatus({ percent: 80, power: { kind: "onPower" } })).toMatch(/not charging/);
+  expect(batteryStatus({ percent: 80, power: { kind: "pluggedIn" } })).toMatch(/not charging/);
   expect(batteryStatus({ percent: 80, power: { kind: "charging", minutes: 60 } })).toMatch(/1 h until full/);
 });

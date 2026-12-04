@@ -16,9 +16,73 @@ pub(super) enum Refresh {
     Audio,
 }
 
+/// Visibility of the three summaries on a display, independent of its open detail.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::bar) struct Interests {
+    pub clock: bool,
+    pub battery: bool,
+    pub volume: bool,
+}
+
+#[cfg(target_os = "macos")]
+impl Interests {
+    pub fn from_display(display: &crate::bar::Display) -> Self {
+        let enabled = |id| {
+            display
+                .widgets
+                .iter()
+                .find(|widget| widget.id == id)
+                .is_none_or(|widget| widget.enabled)
+        };
+        Self {
+            clock: enabled("clock"),
+            battery: enabled("battery"),
+            volume: enabled("volume"),
+        }
+    }
+
+    pub fn newly_visible(self, previous: Self) -> bool {
+        (self.clock && !previous.clock)
+            || (self.battery && !previous.battery)
+            || (self.volume && !previous.volume)
+    }
+}
+
+#[derive(Default)]
+pub(in crate::bar) struct Changes {
+    clock: bool,
+    battery: bool,
+    volume: bool,
+    detail: bool,
+}
+
+impl Changes {
+    pub fn any(&self) -> bool {
+        self.clock || self.battery || self.volume || self.detail
+    }
+
+    pub fn affects(&self, interests: Interests, panel_open: bool) -> bool {
+        (panel_open && self.any())
+            || (interests.clock && self.clock)
+            || (interests.battery && self.battery)
+            || (interests.volume && self.volume)
+    }
+}
+
+fn clock_summary(clock: &Clock) -> (&str, i64, i32) {
+    (&clock.time, clock.minute_ms, clock.offset_seconds)
+}
+
+fn volume_summary(audio: Option<&Audio>) -> (Option<u8>, bool) {
+    (
+        audio.and_then(|audio| audio.volume),
+        audio.is_some_and(|audio| audio.muted == Some(true)),
+    )
+}
+
 impl Snapshot {
-    /// Advance the revision only when something the bar or panel can show changed.
-    pub(super) fn refresh(&mut self, reader: &impl Reader, change: Refresh) -> bool {
+    /// Advance the revision only when something a bar or panel could show changed.
+    pub(super) fn refresh(&mut self, reader: &impl Reader, change: Refresh) -> Changes {
         let mut next = self.sample.clone();
         if matches!(change, Refresh::All | Refresh::Clock) {
             next.clock = reader.clock();
@@ -29,12 +93,21 @@ impl Snapshot {
         if matches!(change, Refresh::All | Refresh::Audio) {
             next.audio = reader.audio();
         }
-        if self.sample == next {
-            return false;
+        let changes = Changes {
+            clock: self.sample.clock.as_ref().map(clock_summary)
+                != next.clock.as_ref().map(clock_summary),
+            battery: self.sample.battery != next.battery,
+            // The initial reading mounts the unavailable-volume trigger too.
+            volume: self.revision == 0 && next.clock.is_some()
+                || volume_summary(self.sample.audio.as_ref())
+                    != volume_summary(next.audio.as_ref()),
+            detail: self.sample != next,
+        };
+        if changes.any() {
+            self.sample = next;
+            self.revision += 1;
         }
-        self.sample = next;
-        self.revision += 1;
-        true
+        changes
     }
 }
 
@@ -59,14 +132,15 @@ pub(super) fn power_status(
     } else if charged {
         Power::Charged
     } else {
-        Power::OnPower
+        Power::PluggedIn
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DeviceError {
     InvalidVolume,
     NoOutput,
+    OutputChanged,
     NoControl(&'static str),
     WriteFailed(&'static str),
 }
@@ -76,11 +150,21 @@ impl std::fmt::Display for DeviceError {
         match self {
             Self::InvalidVolume => formatter.write_str("Volume must be between 0 and 100."),
             Self::NoOutput => formatter.write_str("There is no default sound output."),
+            Self::OutputChanged => formatter.write_str("The default sound output has changed."),
             Self::NoControl(name) => write!(formatter, "This output has no {name} control."),
             Self::WriteFailed(name) => {
                 write!(formatter, "Could not change {name} for this output.")
             }
         }
+    }
+}
+
+/// Prevents a queued command from being redirected to another output.
+pub(super) fn require_output(current: u32, expected: u32) -> Result<(), DeviceError> {
+    if current == expected {
+        Ok(())
+    } else {
+        Err(DeviceError::OutputChanged)
     }
 }
 
@@ -113,6 +197,7 @@ mod tests {
             Some(Clock {
                 time: "09:30".into(),
                 minute_ms: self.minute_ms,
+                offset_seconds: 0,
                 first_weekday: 1,
             })
         }
@@ -125,6 +210,7 @@ mod tests {
         fn audio(&self) -> Option<Audio> {
             self.calls.set(self.calls.get() | 4);
             Some(Audio {
+                output_id: 2,
                 name: Some("Speakers".into()),
                 volume: self.volume.get().map(|value| (value * 100.0).round() as u8),
                 volume_settable: true,
@@ -154,25 +240,40 @@ mod tests {
     fn refreshes_only_the_source_that_changed_and_skips_duplicates() {
         let mut snapshot = Snapshot::default();
         let mut reader = FakeReader::default();
-        assert!(snapshot.refresh(&reader, Refresh::All));
+        assert!(snapshot.refresh(&reader, Refresh::All).any());
         assert_eq!(reader.calls.replace(0), 7);
         assert_eq!(snapshot.sample.battery, None);
         assert_eq!(snapshot.revision, 1);
-        assert!(!snapshot.refresh(&reader, Refresh::Battery));
+        assert!(!snapshot.refresh(&reader, Refresh::Battery).any());
         assert_eq!(reader.calls.replace(0), 2);
         reader.battery = Some(Battery {
             percent: 99,
             power: Power::Charged,
         });
-        assert!(snapshot.refresh(&reader, Refresh::Battery));
+        let changes = snapshot.refresh(&reader, Refresh::Battery);
+        assert!(changes.affects(
+            Interests {
+                battery: true,
+                ..Interests::default()
+            },
+            false
+        ));
+        assert!(!changes.affects(
+            Interests {
+                volume: true,
+                ..Interests::default()
+            },
+            false
+        ));
+        assert!(changes.affects(Interests::default(), true));
         assert_eq!(reader.calls.replace(0), 2);
         reader.minute_ms = 60_000;
-        assert!(snapshot.refresh(&reader, Refresh::Clock));
+        assert!(snapshot.refresh(&reader, Refresh::Clock).any());
         assert_eq!(reader.calls.replace(0), 1);
         reader.muted.set(true);
-        assert!(snapshot.refresh(&reader, Refresh::Audio));
+        assert!(snapshot.refresh(&reader, Refresh::Audio).any());
         assert_eq!(reader.calls.replace(0), 4);
-        assert!(!snapshot.refresh(&reader, Refresh::Audio));
+        assert!(!snapshot.refresh(&reader, Refresh::Audio).any());
         assert_eq!(snapshot.revision, 4);
     }
 
@@ -195,7 +296,16 @@ mod tests {
             Power::Charging { minutes: None }
         );
         assert_eq!(power_status(true, false, true, None, -2.0), Power::Charged);
-        assert_eq!(power_status(true, false, false, None, -2.0), Power::OnPower);
+        assert_eq!(
+            power_status(true, false, false, None, -2.0),
+            Power::PluggedIn
+        );
+    }
+
+    #[test]
+    fn rejects_writes_intended_for_a_different_output() {
+        assert_eq!(require_output(2, 2), Ok(()));
+        assert_eq!(require_output(3, 2), Err(DeviceError::OutputChanged));
     }
 
     #[test]

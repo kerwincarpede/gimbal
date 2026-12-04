@@ -4,7 +4,9 @@ use std::ptr::null;
 
 use core_foundation::{
     base::{CFType, CFTypeRef, TCFType},
+    date::CFDate,
     string::{CFString, CFStringRef},
+    timezone::CFTimeZone,
 };
 
 use super::reading_types::Clock;
@@ -22,6 +24,8 @@ unsafe extern "C" {
         date_style: isize,
         time_style: isize,
     ) -> CFTypeRef;
+    static kCFDateFormatterTimeZone: CFStringRef;
+    fn CFDateFormatterSetProperty(formatter: CFTypeRef, key: CFStringRef, value: CFTypeRef);
     fn CFDateFormatterCreateStringWithAbsoluteTime(
         allocator: CFTypeRef,
         formatter: CFTypeRef,
@@ -43,6 +47,16 @@ pub(super) fn read(now: f64) -> Option<Clock> {
         )
     })?;
     let minute = (now / 60.0).floor() * 60.0;
+    let zone = CFTimeZone::system();
+    // SAFETY: The format property expects a CFTimeZone and retains it. Use the
+    // same zone for the UTC offset rather than relying on the webview's zone.
+    unsafe {
+        CFDateFormatterSetProperty(
+            formatter.as_CFTypeRef(),
+            kCFDateFormatterTimeZone,
+            zone.as_CFTypeRef(),
+        )
+    };
     // SAFETY: The formatter stays alive and the returned string is owned.
     let time = unsafe {
         CFDateFormatterCreateStringWithAbsoluteTime(null(), formatter.as_CFTypeRef(), minute)
@@ -59,6 +73,7 @@ pub(super) fn read(now: f64) -> Option<Clock> {
     Some(Clock {
         time,
         minute_ms: ((minute + UNIX_EPOCH_OFFSET) * 1000.0) as i64,
+        offset_seconds: zone.seconds_from_gmt(CFDate::new(minute)) as i32,
         first_weekday: (first_weekday - 1).rem_euclid(7) as u8,
     })
 }

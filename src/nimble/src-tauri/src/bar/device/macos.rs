@@ -154,9 +154,10 @@ fn refresh(change: Refresh, generation: Option<u64>) {
         return;
     };
     let mut reading = current(&app);
-    if reading.refresh(&reader, change) {
+    let changes = reading.refresh(&reader, change);
+    if changes.any() {
         *app.state::<State>().0.lock().unwrap() = reading.clone();
-        for label in super::super::macos::visible_bar_labels(&app) {
+        for label in super::super::macos::device_reading_targets(&app, &changes) {
             send(&app, &label, &reading);
         }
     }
