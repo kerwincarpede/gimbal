@@ -27,7 +27,7 @@ A display narrower than about 1,500 points is flagged narrow. Every Workspace st
 
 In **Workspaces → Setup → Keys**, bind **Keep the display awake**. **Use the suggested keys…** adds `⌥ C` if it is free. While Nimble manages windows, press the key to stop the display sleeping when idle, and press it again to let the display sleep. You can also run `nimble toggle-display-awake` with or without window management. Neither needs the bar to be showing.
 
-An amber cup appears beside the battery while the display is kept awake. Select the cup to let the display sleep again. Open **Device** from the clock, battery or volume to see how long the display has been kept awake and which key stops it, if one is available.
+An amber cup appears just before the battery while the display is kept awake. Select the cup to let the display sleep again. Open **Device** from the clock, battery or volume to see how long the display has been kept awake and which key stops it, if one is available.
 
 This works like `caffeinate -d`. It does not override closing the lid or choosing **Sleep**. Quitting Nimble lets the display sleep again.
 

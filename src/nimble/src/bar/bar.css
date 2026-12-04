@@ -179,6 +179,8 @@
 .bar-narrow:where(:not(.bar-rail)) .bar-slot { min-inline-size: 23px; padding-inline: 3px; }
 .bar-narrow:where(:not(.bar-rail)) .bar-device-widget { font-size: 12px; gap: 3px; }
 .bar-narrow:where(:not(.bar-rail)) :is(.bar-device-widget, .bar-device-cup) .bar-device-icon { width: 13px; }
+/* The battery only shrinks as the bar narrows: 19 px, then 16, 14 and 13. */
+.bar-narrow:where(:not(.bar-rail)) .bar-device-widget .bar-battery-icon { width: 16px; }
 
 /* The readings keep their text whole and their icons, which tell them apart:
    the date goes first, then icons, type and padding shrink. The display-awake
@@ -197,6 +199,7 @@
   .bar-trailing .bar-system-cpu .i { width: 15px; height: 10px; }
   .bar-trailing .bar-device-widget { gap: 1px; }
   .bar-trailing :is(.bar-device-widget, .bar-device-cup) .bar-device-icon { width: 11px; height: 11px; }
+  .bar-trailing .bar-slot.bar-device-cup { margin-inline: 2px; }
   .bar-trailing .bar-device-widget .bar-battery-icon { width: 14px; }
 }
 @container bar-trailing (max-width: 220px) {

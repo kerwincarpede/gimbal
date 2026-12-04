@@ -240,11 +240,14 @@ function Bar() {
     );
   };
   const cup = <DisplayAwakeCup key="display-awake" onStop={() => run(stopDisplayAwake())} />;
-  // Keep the cup by the battery wherever that widget is ordered, but don't
-  // hide a held assertion on a Mac with no battery or with the widget off.
-  const rightWidgets = groups.right.includes("battery")
-    ? groups.right.flatMap((id) => id === "battery" ? [widget(id), cup] : [widget(id)])
-    : [cup, ...groups.right.map(widget)];
+  // The cup leads the battery wherever that widget is ordered. With no
+  // battery widget it leads the other Device readings, so a held assertion
+  // still shows on a Mac with no battery or with the widget off.
+  const cupBefore = groups.right.includes("battery") ? "battery"
+    : groups.right.find((id) => id === "volume" || id === "clock");
+  const rightWidgets = cupBefore
+    ? groups.right.flatMap((id) => id === cupBefore ? [cup, widget(id)] : [widget(id)])
+    : [...groups.right.map(widget), cup];
   const open = (
     <button type="button" className="bar-slot bar-control" aria-label="Open Workspaces" title="Open Workspaces" onClick={openWorkspaces}>
       <Icon name="tiles" />

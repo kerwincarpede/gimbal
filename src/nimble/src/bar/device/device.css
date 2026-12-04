@@ -4,7 +4,10 @@
 .bar-device-clock { gap: 8px; }
 .bar-device-icon { flex: none; width: 16px; height: 16px; }
 .bar-battery-icon { width: 19px; }
-.bar-device-cup { color: var(--signal); }
+/* Outranks .bar-slot's muted ink in bar.css, which loads later. The cup sits
+   apart from the battery and volume it leads. */
+.bar-slot.bar-device-cup { color: var(--signal); margin-inline: 4px; }
+.bar-rail .bar-slot.bar-device-cup { margin: 4px 0; }
 
 .bar-rail .bar-device-widget { font-size: 10px; gap: 1px; }
 .bar-rail .bar-device-clock { font-size: 9px; }
@@ -52,6 +55,6 @@
 }
 .bar-device-error { margin: 0; color: var(--bad); line-height: 1.25; }
 
-.bar-device-awake { display: flex; align-items: center; gap: 6px; }
+.bar-device-awake { display: flex; align-items: center; gap: 6px; padding-inline: 4px; }
 .bar-device-awake svg { color: var(--signal); }
-.bar-device-awake kbd { color: var(--bar-ink); font: inherit; font-family: var(--bar-mono); }
+.bar-device-awake-stop { display: flex; align-items: center; gap: 6px; flex: none; margin-inline-start: auto; }

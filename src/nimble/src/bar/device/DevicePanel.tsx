@@ -38,9 +38,11 @@ export function DevicePanel() {
       {displayAwake && <div className="bar-device-awake">
         <CupIcon />
         <p className="bar-device-card-note">
-          Display kept awake{clock && ` · ${awakeDuration(displayAwake.sinceMs, clock.minuteMs)}`}
-          {displayAwake.stopChord && <> · Press <kbd>{keyLabel(displayAwake.stopChord, "macos")}</kbd> to stop</>}
+          Keeping the display awake{clock && ` for ${awakeDuration(displayAwake.sinceMs, clock.minuteMs)}`}
         </p>
+        {displayAwake.stopChord && <p className="bar-device-card-note bar-device-awake-stop">
+          <kbd className="kc xs">{keyLabel(displayAwake.stopChord, "macos")}</kbd> stops
+        </p>}
       </div>}
     </div>
   );

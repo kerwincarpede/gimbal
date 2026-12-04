@@ -64,7 +64,7 @@ it.each([
   expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_panel_close" }));
 });
 
-it.each(["wings", "full", "rail-left", "rail-right"] as const)("shows a stop-only cup by the battery in the %s layout", async (layout) => {
+it.each(["wings", "full", "rail-left", "rail-right"] as const)("shows a stop-only cup before the battery in the %s layout", async (layout) => {
   const calls = mockCommands({
     bar_state: () => state(layout),
     device_reading: () => reading,
@@ -76,7 +76,7 @@ it.each(["wings", "full", "rail-left", "rail-right"] as const)("shows a stop-onl
 
   await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 2, displayAwake: { sinceMs: minuteMs, stopChord: null } }));
   const cup = screen.getByRole("button", { name: "Let the display sleep" });
-  expect(battery.nextElementSibling).toBe(cup);
+  expect(battery.previousElementSibling).toBe(cup);
   fireEvent.click(cup);
   expect(calls).toContainEqual({ cmd: "set_display_awake", payload: { enabled: false } });
   expect(calls.some(({ cmd }) => cmd === "bar_panel_open")).toBe(false);
@@ -100,10 +100,11 @@ it("reaches the cup by keyboard without changing Workspace arrow navigation", as
   expect(current).toHaveFocus();
   fireEvent.keyDown(current, { key: "ArrowRight" });
   expect(current).toHaveFocus();
-  for (const name of ["CPU unavailable", "Memory unavailable", /^Battery:/, "Let the display sleep"]) {
+  for (const name of ["CPU unavailable", "Memory unavailable", "Let the display sleep", /^Battery:/]) {
     fireEvent.keyDown(document.activeElement as Element, { key: "Tab" });
     expect(screen.getByRole("button", { name })).toHaveFocus();
   }
+  cup.focus();
   fireEvent.keyDown(cup, { key: "Enter" });
   expect(calls).toContainEqual({ cmd: "set_display_awake", payload: { enabled: false } });
   expect(calls.some(({ cmd }) => cmd === "bar_release")).toBe(true);
@@ -120,7 +121,9 @@ it.each(["no battery", "battery widget off"] as const)("still shows the cup with
     }),
   });
   render(<BarWindow />);
-  expect(await screen.findByRole("button", { name: "Let the display sleep" })).toBeVisible();
+  const cup = await screen.findByRole("button", { name: "Let the display sleep" });
+  expect(cup).toBeVisible();
+  expect(cup.nextElementSibling).toBe(screen.getByRole("button", { name: /^Volume:/ }));
   expect(screen.queryByRole("button", { name: /^Battery:/ })).not.toBeInTheDocument();
 });
 
@@ -134,13 +137,15 @@ it("shows elapsed time and the current stop key only while the display is kept a
   });
   render(<BarWindow />);
   const dialog = await screen.findByRole("dialog", { name: "Device" });
-  expect(await within(dialog).findByText(/Display kept awake/)).toHaveTextContent("less than 1 min · Press ⌥C to stop");
+  const awake = (await within(dialog).findByText(/^Keeping the display awake/)).parentElement as HTMLElement;
+  expect(awake).toHaveTextContent(/^Keeping the display awake for less than 1 min⌥C stops$/);
+  expect(within(awake).getByText("⌥C")).toHaveClass("kc");
 
   const clock = { ...reading.clock, time: "11:47", minuteMs: minuteMs + 65 * 60_000 };
   await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 2, clock, displayAwake: { ...displayAwake, stopChord: null } }));
-  const line = within(dialog).getByText(/Display kept awake/);
-  expect(line).toHaveTextContent("Display kept awake · 1 h 5 min");
-  expect(line).not.toHaveTextContent("to stop");
+  const line = within(dialog).getByText(/^Keeping the display awake/);
+  expect(line).toHaveTextContent(/^Keeping the display awake for 1 h 5 min$/);
+  expect(awake).not.toHaveTextContent("stops");
 
   const cup = screen.getByRole("button", { name: "Let the display sleep" });
   fireEvent.pointerDown(cup);
@@ -187,7 +192,8 @@ it("shows the same pushed readings in the bar and panel even if an older reply a
   fireEvent.click(mute);
   expect(calls).toContainEqual({ cmd: "set_volume", payload: { outputId: 12, percent: 61 } });
   expect(calls).toContainEqual({ cmd: "set_muted", payload: { outputId: 12, muted: true } });
-  expect(slider).toHaveValue("61");
+  // The panel's store subscription can land a render after the event.
+  await waitFor(() => expect(slider).toHaveValue("61"));
   expect(screen.getByRole("button", { name: "Volume: 45%" })).toBeInTheDocument();
   const latest: DeviceReading = { ...audioSample(3, { volume: 61, muted: true }), battery: { percent: 83, power: { kind: "charging", minutes: 25 } } };
   await act(() => emit(deviceReadingEvent("bar-local"), latest));
@@ -305,9 +311,9 @@ it("reverses a pending mute on the second click without waiting for a pushed eve
   render(<BarWindow />);
   const button = await screen.findByRole("button", { name: "Mute" });
   fireEvent.click(button);
-  expect(button).toHaveAttribute("aria-pressed", "true");
+  await waitFor(() => expect(button).toHaveAttribute("aria-pressed", "true"));
   fireEvent.click(button);
-  expect(button).toHaveAttribute("aria-pressed", "false");
+  await waitFor(() => expect(button).toHaveAttribute("aria-pressed", "false"));
   await act(async () => first.resolve(muted));
   expect(button).toHaveAttribute("aria-pressed", "false");
   expect(calls.filter(({ cmd }) => cmd === "set_muted")).toEqual([
@@ -371,7 +377,7 @@ it("drops a queued slider change when the default output changes", async () => {
   const slider = await screen.findByRole("slider", { name: "Volume" });
   fireEvent.change(slider, { target: { value: "68" } });
   fireEvent.change(slider, { target: { value: "73" } });
-  expect(slider).toHaveValue("73");
+  await waitFor(() => expect(slider).toHaveValue("73"));
   await act(() => emit(deviceReadingEvent("bar-local"), audioSample(3, headphones)));
   await act(async () => pending.resolve(audioSample(2, { volume: 68 })));
   expect(screen.getByRole("slider", { name: "Volume" })).toHaveValue("32");
