@@ -284,3 +284,71 @@
 .bar-system-footer [role="alert"] {
   color: var(--bad);
 }
+
+/* A last-minute history: the y scale on the left, time along the bottom. */
+.bar-system-history {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "y chart" ". x" ". readout";
+  column-gap: 6px;
+  margin-block: 12px;
+}
+
+.bar-system-axis-y {
+  grid-area: y;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font: 500 9px/1 var(--bar-mono);
+  color: color-mix(in oklab, var(--on-float) 55%, transparent);
+  text-align: end;
+}
+
+.bar-system-axis-x {
+  grid-area: x;
+  display: flex;
+  justify-content: space-between;
+  margin-block-start: 3px;
+  font: 500 9px/1 var(--bar-mono);
+  color: color-mix(in oklab, var(--on-float) 55%, transparent);
+}
+
+.bar-system-chart-frame {
+  grid-area: chart;
+  position: relative;
+  border-block-end: 1px solid color-mix(in oklab, var(--on-float) 18%, transparent);
+  border-radius: 2px;
+  outline-offset: 2px;
+}
+
+.bar-system-chart-frame:focus-visible { outline: 2px solid var(--system-plot); }
+.bar-system-history .bar-system-chart { margin-block: 0; }
+
+.bar-system-average {
+  stroke: color-mix(in oklab, var(--on-float) 45%, transparent);
+  stroke-width: 1px;
+  stroke-dasharray: 3 3;
+}
+
+.bar-system-pick {
+  stroke: var(--on-float);
+  stroke-width: 1px;
+}
+
+.bar-system-peak {
+  position: absolute;
+  transform: translate(-50%, -120%);
+  font: 600 9px/1 var(--bar-mono);
+  color: var(--system-plot);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.bar-system-readout {
+  grid-area: readout;
+  min-block-size: 1.2em;
+  margin: 4px 0 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in oklab, var(--on-float) 75%, transparent);
+}

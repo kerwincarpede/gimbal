@@ -74,6 +74,13 @@ function Bar() {
     run(action().finally(() => { changingPanel.current = false; }));
   };
   const closePanel = () => changePanel(barPanelClose);
+  // Escape gives focus back to the reading that opened the panel.
+  const closePanelToTrigger = () => {
+    const trigger = panelTrigger;
+    changePanel(() => barPanelClose().then(() => {
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    }));
+  };
   const togglePanel = (id: BarPanelId, trigger: HTMLButtonElement) => changePanel(() => {
     if (panel?.id === id) return barPanelClose();
     setPanelTrigger(trigger);
@@ -99,7 +106,7 @@ function Bar() {
   const onKeyDown = (event: globalThis.KeyboardEvent) => {
     if (event.key === "Escape") {
       event.preventDefault();
-      if (panel) closePanel();
+      if (panel) closePanelToTrigger();
       else leave();
       return;
     }

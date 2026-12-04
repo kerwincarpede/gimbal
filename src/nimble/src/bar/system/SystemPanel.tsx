@@ -2,11 +2,13 @@ import { useContext, useState } from "react";
 import { initials, tileTone } from "../../workspace/apps";
 import { openActivityMonitor, type SystemBusyApp, type SystemMemoryApp, type SystemPressure, type SystemReading } from "./api";
 import { cpuHistoryPlot } from "./history";
+import { HistoryChart } from "./HistoryChart";
 import { SystemPanelReading } from "./useSystemReading";
 import "./system-panel.css";
 
 function CpuCard({ reading }: { reading: SystemReading | null }) {
-  const plot = cpuHistoryPlot(reading?.cpuHistory ?? []);
+  const history = reading?.cpuHistory ?? [];
+  const plot = cpuHistoryPlot(history, 100);
   const percent = reading?.cpuPercent ?? null;
   const coreLoad = reading?.detail?.coreLoad ?? [];
   const coreCounts = reading?.detail?.coreCounts;
@@ -18,13 +20,8 @@ function CpuCard({ reading }: { reading: SystemReading | null }) {
         <strong>{percent === null ? "—" : `${percent}%`}</strong>
         {plot && <span>average {plot.average}% · peak {plot.peak}%</span>}
       </div>
-      <svg className="bar-system-chart" role="img" aria-label="CPU use over the last minute"
-        viewBox="0 0 120 100" preserveAspectRatio="none">
-        {plot && <>
-          <polygon points={plot.fill} />
-          <polyline points={plot.stroke} vectorEffect="non-scaling-stroke" />
-        </>}
-      </svg>
+      <HistoryChart label="CPU use over the last minute" samples={history} scale={["100%", "0%"]}
+        describe={(value) => `${value}%`} marks />
       <div className="bar-system-core-caption">
         <span>{cores > 0 ? `${cores} ${cores === 1 ? "core" : "cores"}` : "Per-core load"}</span>
         {coreCounts && <span>{coreCounts.performance} performance · {coreCounts.efficiency} efficiency</span>}
@@ -65,8 +62,6 @@ function MemoryCard({ reading }: { reading: SystemReading | null }) {
   const breakdown = reading?.detail?.memory;
   const pressure = reading?.detail?.pressure;
   const swap = reading?.detail?.swap;
-  // A fixed scale from nothing to all installed memory.
-  const plot = cpuHistoryPlot(reading?.memoryHistory ?? [], 100);
   return (
     <section className="bar-system-card" aria-label="Memory">
       <div className="bar-system-headline">
@@ -77,13 +72,10 @@ function MemoryCard({ reading }: { reading: SystemReading | null }) {
           {pressure ? pressureLabel[pressure] : "Pressure unavailable"}
         </span>
       </div>
-      <svg className="bar-system-chart" role="img" aria-label="Memory use over the last minute"
-        viewBox="0 0 120 100" preserveAspectRatio="none">
-        {plot && <>
-          <polygon points={plot.fill} />
-          <polyline points={plot.stroke} vectorEffect="non-scaling-stroke" />
-        </>}
-      </svg>
+      {/* A fixed scale from nothing to all installed memory. */}
+      <HistoryChart label="Memory use over the last minute" samples={reading?.memoryHistory ?? []}
+        scale={[memory ? `${gb.format(memory.totalBytes / BYTES_PER_GB)} GB` : "100%", memory ? "0 GB" : "0%"]}
+        describe={(value) => memory ? `${decimal.format(value / 100 * memory.totalBytes / BYTES_PER_GB)} GB` : `${value}%`} />
       <div className="bar-system-memory-track" aria-hidden="true">
         {memory && breakdown && memoryParts.map(({ key, tone }) => (
           <span key={key} data-part={tone} style={{ width: `${100 * breakdown[key] / memory.totalBytes}%` }} />

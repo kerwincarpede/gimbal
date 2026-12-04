@@ -1,5 +1,6 @@
 // Match the sampler's two-second intervals over the last minute.
-const SAMPLES = 30;
+export const SAMPLES = 30;
+export const SAMPLE_SECONDS = 2;
 
 /**
  * Places the newest point at the right edge, including during the first
@@ -23,6 +24,9 @@ export function cpuHistoryPlot(history: number[], fixedCeiling?: number) {
   return {
     average,
     peak,
+    ceiling,
+    /** Each sample's position in the 120 × 100 view box, oldest first. */
+    points,
     stroke,
     fill: `${line[0][0]},100 ${stroke} ${lastX},100`,
   };

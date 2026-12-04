@@ -2,6 +2,7 @@ import { emit } from "@tauri-apps/api/event";
 import { mockWindows } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { applyCss } from "../../test/css";
 import { mockCommands } from "../../test/mockCommands";
 import { aiUsageEvent } from "./api";
 import { AiUsageReadings, AiUsageWidget } from "./AiUsageWidget";
@@ -101,4 +102,27 @@ it("keeps the lowest balance ring By provider until a provider is listed, and by
   expect(await screen.findByRole("button", { name: "AI usage: 64% left (Claude Weekly)" })).toBeInTheDocument();
   await act(() => emit(aiUsageEvent("bar-local"), usage({ revision: 2, summary: { ...usage().summary, balances: [...balances] } })));
   expect(screen.getByRole("button", { name: "AI usage: 64% left (Claude Weekly)" }).querySelector(".bar-ai-ring")).not.toBeNull();
+});
+
+it("lets By provider grow to fit its providers on a rail", async () => {
+  const removeCss = applyCss("src/bar/bar.css", "src/bar/ai-usage/ai-usage.css");
+  try {
+    mockCommands({ ai_usage: () => usage({ display: "byProvider", summary: { ...usage().summary, balances: [...balances] } }) });
+    render(
+      <main className="workspace-bar bar-rail bar-rail-left">
+        <AiUsageReadings>
+          <AiUsageWidget expanded={false} onClick={() => {}} />
+        </AiUsageReadings>
+      </main>,
+    );
+    const button = await screen.findByRole("button", { name: /^AI usage: Claude/ });
+    const shape = getComputedStyle(button);
+    // A fixed height would let three stacked providers draw over the next control.
+    expect(shape.height).toBe("auto");
+    expect(shape.flexDirection).toBe("column");
+    expect(button.querySelectorAll(".bar-ai-provider-balance")).toHaveLength(4);
+    expect(getComputedStyle(button.querySelector(".bar-ai-provider-balance") as Element).flexDirection).toBe("column");
+  } finally {
+    removeCss();
+  }
 });

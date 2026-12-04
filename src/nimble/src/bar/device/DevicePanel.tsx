@@ -26,10 +26,12 @@ export function ClockPanel() {
       <section className="bar-device-month" aria-label="Calendar">
         <div className="bar-device-month-header">
           <button type="button" className="bar-slot" aria-label="Previous month" onClick={() => setMonths(months - 1)}>‹</button>
-          <h3 key={month.title} aria-live="polite">{month.title}</h3>
+          <h3 key={month.title} className="bar-device-month-fade" aria-live="polite">{month.title}</h3>
+          <button type="button" className="bar-slot bar-device-today-button" disabled={months === 0} onClick={() => setMonths(0)}>Today</button>
           <button type="button" className="bar-slot" aria-label="Next month" onClick={() => setMonths(months + 1)}>›</button>
         </div>
-        <table className="bar-device-month-grid">
+        {/* Remounting the grid crossfades the new month in, as the title does. */}
+        <table key={month.title} className="bar-device-month-grid bar-device-month-fade">
           <thead>
             <tr>
               <th scope="col"><abbr title="ISO week">Wk</abbr></th>

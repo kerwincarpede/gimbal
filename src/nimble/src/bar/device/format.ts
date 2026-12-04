@@ -66,9 +66,12 @@ export function isoWeek(date: Date) {
   return Math.floor(dayOfYear / 7) + 1;
 }
 
+/** Every month shows six weeks, so the panel keeps its height as it pages. */
+const CALENDAR_WEEKS = 6;
+
 /**
- * The month `months` away from today, in whole weeks from the system's first
- * weekday. Each week carries the ISO number of the Thursday it contains.
+ * The month `months` away from today, in six whole weeks from the system's
+ * first weekday. Each week carries the ISO number of the Thursday it contains.
  */
 export function monthCalendar(clock: DeviceClock, months = 0) {
   const today = localDate(clock);
@@ -77,7 +80,7 @@ export function monthCalendar(clock: DeviceClock, months = 0) {
   const start = new Date(first);
   start.setUTCDate(1 - ((first.getUTCDay() - clock.firstWeekday + 7) % 7));
   const weeks: { number: number; days: { key: number; label: string; day: string; inMonth: boolean; current: boolean }[] }[] = [];
-  for (let cursor = start; weeks.length === 0 || cursor.getUTCMonth() === month;) {
+  for (let cursor = start; weeks.length < CALENDAR_WEEKS;) {
     const days = Array.from({ length: 7 }, (_, index) => {
       const date = new Date(cursor);
       date.setUTCDate(cursor.getUTCDate() + index);

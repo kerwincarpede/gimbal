@@ -28,11 +28,13 @@ A display narrower than about 1,500 points is flagged narrow, and the Front app 
 
 Select a reading on the right to open its panel. Each panel floats 6 points clear of its wing, bar or rail, with rounded corners. Press Escape or select the reading again to close it; focus goes back to the reading. Nimble reads a panel's details only while it is open.
 
-- **CPU**: a chip icon and the percentage. The panel shows the last minute of CPU use with its average and peak, the load on each core, the apps using the most CPU, and **Open Activity Monitor**.
+The CPU and Memory charts show the last minute on a fixed scale: 0 to 100% for CPU, and 0 to the installed memory for Memory. Point at a chart, or focus it and use the arrow keys, Home and End, to read a sample.
+
+- **CPU**: a chip icon and the percentage. The panel shows the last minute of CPU use with a dashed average line and its peak marked, the load on each core, the apps using the most CPU, and **Open Activity Monitor**.
 - **Memory**: the percentage in use. The panel shows used of total memory, memory pressure, the last minute of memory use on a scale up to all installed memory, how much goes to apps, wired memory, compressed memory and cached files, swap in use, the apps using the most memory, and **Open Activity Monitor**. On a narrow display Memory shows just its icon beside CPU.
 - **Battery**: the charge. The panel shows the charge, whether it is charging, the time left, the power source, and the cycle count, maximum capacity and condition that macOS reports, read each time the panel opens. While the display is kept awake, it also shows for how long.
 - **Volume**: the output's volume. The panel shows the output's name, a volume slider, which has focus when the panel opens, and **Mute**. With more than one output, choose another to make it the default; the slider follows it.
-- **Clock**: the time, and the date on wider displays. The panel shows the time, the full date and a month calendar with ISO week numbers. Use the arrows to page between months.
+- **Clock**: the time, and the date on wider displays. The panel shows the time, the full date and a month calendar with ISO week numbers. Use the arrows to page between months, and **Today** to come back. Every month shows six weeks, so the panel keeps its size.
 
 ## Front app
 

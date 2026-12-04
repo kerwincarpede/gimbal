@@ -17,7 +17,7 @@ export function WorkspaceButton({ slot, onSwitch, onOverview, overviewOpen }: {
   return (
     <button
       type="button"
-      className="bar-slot"
+      className="bar-slot bar-workspace"
       onClick={(event) => current ? onOverview(event.currentTarget) : onSwitch(workspace.name)}
       data-panel-trigger={current || undefined}
       aria-haspopup={current ? "dialog" : undefined}

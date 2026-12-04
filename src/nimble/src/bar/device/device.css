@@ -26,8 +26,11 @@
 .bar-device-week time[aria-current] span { color: inherit; }
 
 .bar-device-month { display: grid; gap: 6px; }
-.bar-device-month-header { display: grid; grid-template-columns: auto 1fr auto; align-items: center; }
-.bar-device-month-header h3 { margin: 0; font-size: 13px; font-weight: 600; text-align: center; animation: bar-device-month-in 160ms var(--ease) both; }
+.bar-device-month-header { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 4px; }
+.bar-device-month-header h3 { margin: 0; font-size: 13px; font-weight: 600; text-align: center; }
+.bar-device-today-button { font-size: 11px; }
+.bar-device-today-button:disabled { opacity: 0.5; }
+.bar-device-month-fade { animation: bar-device-month-in 180ms var(--ease) both; }
 @keyframes bar-device-month-in { from { opacity: 0; } }
 .bar-device-month-grid { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; text-align: center; }
 .bar-device-month-grid th { padding-block: 4px; font: 500 10px/1 var(--bar-mono); text-transform: uppercase; color: var(--bar-ink-muted); }
@@ -36,7 +39,7 @@
 .bar-device-month-grid td[aria-current] { background: var(--accent); color: var(--key-text, var(--bg)); font-weight: 650; }
 .bar-device-week-number { color: var(--bar-ink-muted); }
 @media (prefers-reduced-motion: reduce) {
-  .bar-device-month-header h3 { animation: none; }
+  .bar-device-month-fade { animation: none; }
 }
 
 .bar-device-card { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }

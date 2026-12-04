@@ -134,7 +134,8 @@
 
 .bar-slot[aria-current]::after { content: none; }
 
-.bar-slot:not([data-occupied], [aria-current], [data-showing-elsewhere]) { opacity: 0.55; }
+/* Only Workspace slots dim when empty; readings and controls share .bar-slot. */
+.bar-workspace:not([data-occupied], [aria-current], [data-showing-elsewhere]) { opacity: 0.55; }
 
 .workspace-bar[data-keyboard] button:focus {
   z-index: 1;

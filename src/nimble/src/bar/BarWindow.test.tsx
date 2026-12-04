@@ -2,6 +2,7 @@ import { emit } from "@tauri-apps/api/event";
 import { mockWindows } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyCss } from "../test/css";
 import { mockCommands } from "../test/mockCommands";
 import BarWindow from "./BarWindow";
 import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, BAR_WING_FOLD_EVENT, type BarLayout, type BarPanel, type BarPanelId, type BarState, type BarWidgetSetting } from "./api";
@@ -454,6 +455,73 @@ describe("System panel", () => {
     expect(calls.filter(({ cmd }) => cmd === "system_reading")).toHaveLength(1);
   });
 
+  it("charts CPU and memory on fixed, labelled scales that can be inspected by keyboard and pointer", async () => {
+    mockSystem(displayState(3));
+    fireEvent.click(await screen.findByRole("button", { name: "CPU: 18%" }));
+    const panel = await screen.findByRole("dialog", { name: "CPU" });
+    await act(() => emit(systemReadingEvent("bar-local"), detailedReading));
+    const cpu = within(panel).getByRole("region", { name: "CPU" });
+    const chart = within(cpu).getByRole("slider", { name: "Inspect CPU use over the last minute" });
+    const history = chart.parentElement as HTMLElement;
+    expect(within(history).getByText("100%")).toBeInTheDocument();
+    expect(within(history).getByText("0%")).toBeInTheDocument();
+    expect(within(history).getByText("60 s ago")).toBeInTheDocument();
+    expect(within(history).getByText("now")).toBeInTheDocument();
+    // The scale is fixed at 100%, not rounded up from the 41% peak.
+    expect(chart.querySelector("polyline")?.getAttribute("points")).toContain(`114,${98 - 96 * 41 / 100}`);
+    expect(chart.querySelector(".bar-system-average")).toHaveAttribute("y1", String(98 - 0.96 * 22));
+    expect(within(chart).getByText("peak 41%")).toBeInTheDocument();
+
+    act(() => chart.focus());
+    const readout = () => history.querySelector(".bar-system-readout");
+    expect(readout()).toHaveTextContent("now: 18%");
+    expect(chart).toHaveAttribute("aria-valuetext", "now: 18%");
+    fireEvent.keyDown(chart, { key: "ArrowLeft" });
+    expect(readout()).toHaveTextContent("2 s ago: 41%");
+    expect(chart.querySelector(".bar-system-pick")).toHaveAttribute("x1", "114");
+    fireEvent.keyDown(chart, { key: "Home" });
+    expect(readout()).toHaveTextContent("6 s ago: 10%");
+    fireEvent.keyDown(chart, { key: "ArrowLeft" });
+    expect(readout()).toHaveTextContent("6 s ago: 10%");
+    fireEvent.keyDown(chart, { key: "End" });
+    expect(readout()).toHaveTextContent("now: 18%");
+    fireEvent.keyDown(chart, { key: "ArrowUp" });
+    expect(readout()).toHaveTextContent("now: 18%");
+    fireEvent.keyDown(chart, { key: "a" });
+    act(() => chart.blur());
+    expect(readout()).toBeEmptyDOMElement();
+
+    vi.spyOn(chart, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 120, 62));
+    fireEvent.pointerMove(chart, { clientX: 110 });
+    expect(readout()).toHaveTextContent("4 s ago: 20%");
+    fireEvent.pointerLeave(chart);
+    expect(readout()).toBeEmptyDOMElement();
+
+    fireEvent.click(screen.getByRole("button", { name: "CPU: 18%" }));
+    await waitFor(() => expect(panel).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Memory: 61%" }));
+    const memoryPanel = await screen.findByRole("dialog", { name: "Memory" });
+    const memoryChart = within(memoryPanel).getByRole("slider", { name: "Inspect Memory use over the last minute" });
+    expect(within(memoryChart.parentElement as HTMLElement).getByText("32 GB")).toBeInTheDocument();
+    expect(within(memoryChart.parentElement as HTMLElement).getByText("0 GB")).toBeInTheDocument();
+    expect(memoryChart.querySelector(".bar-system-average")).toBeNull();
+    act(() => memoryChart.focus());
+    fireEvent.keyDown(memoryChart, { key: "ArrowDown" });
+    expect(memoryChart).toHaveAttribute("aria-valuetext", `2 s ago: ${(0.58 * 32).toFixed(1)} GB`);
+  });
+
+  it("leaves an empty chart blank and out of the tab order", async () => {
+    mockSystem(displayState(3));
+    fireEvent.click(await screen.findByRole("button", { name: "Memory: 61%" }));
+    const chart = await screen.findByRole("slider", { name: "Inspect Memory use over the last minute" });
+    expect(chart).toHaveAttribute("tabindex", "-1");
+    expect(chart).toHaveAttribute("aria-valuetext", "No samples yet");
+    expect(chart.querySelector("polyline")).toBeNull();
+    fireEvent.keyDown(chart, { key: "ArrowLeft" });
+    fireEvent.pointerMove(chart, { clientX: 10 });
+    expect(chart.parentElement?.querySelector(".bar-system-readout")).toBeEmptyDOMElement();
+  });
+
   it("keeps memory available on a narrow rail with window management off", async () => {
     const state = displayState(0, false, "rail-left");
     const calls = mockSystem({
@@ -861,5 +929,66 @@ describe("front app widget", () => {
     fireEvent.click(await screen.findByRole("group", { name: "Front app" }));
     expect(calls.map(({ cmd }) => cmd)).not.toContain("bar_panel_open");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("Empty Workspace dimming", () => {
+  beforeEach(() => mockWindows("bar-local"));
+  let removeCss = () => {};
+  afterEach(() => removeCss());
+
+  it("dims only empty Workspace slots, never readings, controls or panel buttons", async () => {
+    removeCss = applyCss("src/bar/bar.css");
+    const state = displayState(4, false, "full");
+    mockCommands({
+      bar_state: () => ({ ...state, panel: { id: "volume", session: 2, width: 340, height: 280, inset: 0, lastStart: 400, overview: null } }),
+      system_reading: () => systemReading,
+      device_reading: () => ({ revision: 1, clock: null, battery: null, audio: { outputId: 1, name: "Speakers", volume: 40, volumeSettable: true, muted: false, muteSettable: true }, displayAwake: null }),
+    });
+    render(<BarWindow />);
+    const empty = await screen.findByRole("button", { name: "Workspace 3" });
+    expect(getComputedStyle(empty).opacity).toBe("0.55");
+    expect(getComputedStyle(screen.getByRole("button", { name: "Workspace 1" })).opacity).not.toBe("0.55");
+    for (const control of [
+      await screen.findByRole("button", { name: "CPU: 18%" }),
+      screen.getByRole("button", { name: "Close Workspace bar" }),
+      await screen.findByRole("button", { name: "Mute" }),
+    ]) {
+      expect(getComputedStyle(control).opacity).not.toBe("0.55");
+    }
+  });
+});
+
+describe("Closing a panel with Escape", () => {
+  beforeEach(() => mockWindows("bar-local"));
+
+  it.each([
+    { name: "CPU: 18%", id: "cpu", inside: () => screen.getByRole("heading", { name: "CPU", level: 2 }) },
+    { name: /^Volume:/, id: "volume", inside: () => screen.getByRole("slider", { name: "Volume" }) },
+  ] as const)("returns focus to the $id reading", async ({ name, inside }) => {
+    const state = displayState(3, false, "full");
+    let revision = state.revision;
+    const push = (panel: BarPanel | null) => emit(BAR_STATE_EVENT, { ...state, revision: ++revision, panel });
+    mockCommands({
+      bar_state: () => state,
+      bar_release: () => null,
+      bar_panel_open: async ({ id }: { id: BarPanelId }) => { await push({ ...systemPanel, id }); return null; },
+      bar_panel_close: async () => { await push(null); return null; },
+      system_reading: () => systemReading,
+      device_reading: () => ({ revision: 1, clock: null, battery: null, audio: { outputId: 1, name: "Speakers", volume: 40, volumeSettable: true, muted: false, muteSettable: true }, displayAwake: null }),
+      audio_outputs: () => [],
+    });
+    render(<BarWindow />);
+    await act(() => emit(BAR_FOCUS_EVENT));
+    const reading = await screen.findByRole("button", { name });
+    reading.focus();
+    fireEvent.keyDown(reading, { key: "Enter" });
+    await screen.findByRole("dialog");
+    await waitFor(() => expect(inside()).toHaveFocus());
+    expect(reading).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(reading).toHaveFocus());
+    expect(reading).toHaveAttribute("aria-expanded", "false");
   });
 });

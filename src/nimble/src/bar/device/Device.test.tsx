@@ -60,7 +60,7 @@ it.each([
   if (id === "clock") {
     const calendar = within(dialog).getByRole("region", { name: "Calendar" });
     expect(within(calendar).getByRole("heading")).toHaveTextContent(monthCalendar(reading.clock).title);
-    expect(within(calendar).getAllByRole("rowheader").map((week) => week.textContent)).toEqual(["49", "50", "51", "52", "53"]);
+    expect(within(calendar).getAllByRole("rowheader").map((week) => week.textContent)).toEqual(["49", "50", "51", "52", "53", "1"]);
     expect(within(calendar).getByRole("cell", { current: "date" })).toHaveTextContent("3");
     expect(dialog).not.toHaveTextContent("Output");
   } else if (id === "volume") {
@@ -519,14 +519,34 @@ it("pages the Clock panel between months with ISO week numbers across the year",
   mockCommands({ bar_state: () => ({ ...state("full"), panel: panelFor("clock") }), device_reading: () => reading });
   render(<BarWindow />);
   const calendar = within(await screen.findByRole("dialog", { name: "Clock" })).getByRole("region", { name: "Calendar" });
+  const today = within(calendar).getByRole("button", { name: "Today" });
+  const rows = () => within(calendar).getAllByRole("rowheader");
+  const grid = () => within(calendar).getByRole("table");
+  expect(today).toBeDisabled();
+  expect(rows()).toHaveLength(6);
+  const december = grid();
+  expect(december).toHaveClass("bar-device-month-fade");
+
   fireEvent.click(within(calendar).getByRole("button", { name: "Next month" }));
   expect(within(calendar).getByRole("heading")).toHaveTextContent(monthCalendar(reading.clock, 1).title);
-  expect(within(calendar).getAllByRole("rowheader")[0]).toHaveTextContent("53");
+  expect(rows()[0]).toHaveTextContent("53");
+  expect(rows()).toHaveLength(6);
+  // The grid is replaced, so it crossfades in with the title.
+  expect(grid()).not.toBe(december);
+  expect(grid()).toHaveClass("bar-device-month-fade");
+  expect(within(calendar).getByRole("heading")).toHaveClass("bar-device-month-fade");
   expect(within(calendar).queryByRole("cell", { current: "date" })).not.toBeInTheDocument();
+  expect(today).toBeEnabled();
   fireEvent.click(within(calendar).getByRole("button", { name: "Previous month" }));
   fireEvent.click(within(calendar).getByRole("button", { name: "Previous month" }));
   expect(within(calendar).getByRole("heading")).toHaveTextContent(monthCalendar(reading.clock, -1).title);
-  expect(within(calendar).getAllByRole("rowheader")[0]).toHaveTextContent("44");
+  expect(rows()[0]).toHaveTextContent("44");
+  expect(rows()).toHaveLength(6);
+
+  fireEvent.click(today);
+  expect(within(calendar).getByRole("heading")).toHaveTextContent(monthCalendar(reading.clock).title);
+  expect(within(calendar).getByRole("cell", { current: "date" })).toHaveTextContent("3");
+  expect(today).toBeDisabled();
 });
 
 it("numbers ISO weeks and starts the month grid on the system's first weekday", () => {
@@ -537,7 +557,8 @@ it("numbers ISO weeks and starts the month grid on the system's first weekday", 
   expect(sunday.weeks[0].days[0].day).toBe("29");
   expect(sunday.weeks[0].days[0].inMonth).toBe(false);
   const last = sunday.weeks[sunday.weeks.length - 1].days;
-  expect(last[last.length - 1].day).toBe("2");
+  expect(sunday.weeks).toHaveLength(6);
+  expect(last[last.length - 1].day).toBe("9");
 });
 
 it("reads battery health once when the Battery panel opens and shows the power source", async () => {
