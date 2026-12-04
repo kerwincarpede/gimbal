@@ -52,7 +52,16 @@ it("saves each display's layout and widget choices on its own", async () => {
   fireEvent.click(screen.getByRole("switch", { name: "Show Workspaces on Studio Display" }));
   await waitFor(() => expect(calls).toContainEqual({
     cmd: "bar_settings",
-    payload: { display: { id: "external", widgets: [{ id: "workspaces", enabled: false }] } },
+    payload: {
+      display: {
+        id: "external",
+        widgets: [
+          { id: "workspaces", enabled: false },
+          { id: "cpu", enabled: true },
+          { id: "memory", enabled: true },
+        ],
+      },
+    },
   }));
   expect(screen.getByRole("button", { name: "Move Workspaces earlier on Studio Display" })).toBeDisabled();
 });

@@ -34,7 +34,7 @@ use super::layout::{self, Frame, Geometry, Layout, Reservation};
 use super::overview::Overview;
 use super::panels::{OpenPanel, PanelId, Panels};
 use super::settings::BarSettings;
-use super::{Display, Snapshot, Workspaces, settings};
+use super::{Display, Snapshot, Workspaces, settings, system};
 
 const STATE_CHANGED: &str = "bar://state-changed";
 static VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -66,6 +66,33 @@ struct PanelState {
     reservation: Reservation,
 }
 
+impl PanelState {
+    fn notify_after_reconcile(
+        &self,
+        previous: Option<&Self>,
+        reused: bool,
+        geometry_changed: bool,
+        detail_closed: bool,
+        send_snapshot: impl FnOnce(),
+        send_reading: impl FnOnce(),
+    ) {
+        let changed = previous != Some(self);
+        let existing = previous.is_some();
+        if detail_closed || self.shown && (reused || existing && (changed || geometry_changed)) {
+            send_snapshot();
+        }
+        let before = previous
+            .filter(|panel| panel.shown)
+            .map(|panel| &panel.display);
+        if self.shown
+            && (reused || existing && changed)
+            && system::needs_catch_up(before, &self.display)
+        {
+            send_reading();
+        }
+    }
+}
+
 impl Registry {
     fn snapshot(&self, label: &str, display: &Display) -> Snapshot {
         Snapshot {
@@ -74,6 +101,14 @@ impl Registry {
             workspaces: self.workspaces.clone(),
             panel: self.details.get(label).cloned(),
         }
+    }
+
+    fn system_reading_targets(&self, changes: system::Changes) -> Vec<String> {
+        self.panels
+            .iter()
+            .filter(|(_, panel)| panel.shown && changes.affects(&panel.display))
+            .map(|(label, _)| label.clone())
+            .collect()
     }
 }
 
@@ -405,6 +440,7 @@ define_class!(
 pub(super) fn start(app: &AppHandle) {
     let _ = APP.set(app.clone());
     app.manage(State::default());
+    system::start(app);
     observe(app);
     let handle = app.clone();
     app.listen_any(crate::runtime::CONFIG_CHANGED_EVENT, move |event| {
@@ -618,12 +654,12 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
                 shown,
                 reservation,
             };
-            let (changed, is_new) = {
+            let previous_state = {
                 let state = app.state::<State>();
                 let mut registry = state.registry.lock().unwrap();
-                let previous = registry.panels.insert(label.clone(), panel_state.clone());
-                (previous.as_ref() != Some(&panel_state), previous.is_none())
+                registry.panels.insert(label.clone(), panel_state.clone())
             };
+            let changed = previous_state.as_ref() != Some(&panel_state);
             let mut reused = false;
             let panel = previous
                 .remove(&label)
@@ -651,9 +687,14 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             if shown {
                 displays.push((label.clone(), to_frame(full)));
             }
-            if detail_closed || shown && (reused || (changed || geometry_changed) && !is_new) {
-                emit_snapshot(app, &label);
-            }
+            panel_state.notify_after_reconcile(
+                previous_state.as_ref(),
+                reused,
+                geometry_changed,
+                detail_closed,
+                || emit_snapshot(app, &label),
+                || system::send_current(app, &label),
+            );
             next.insert(label, panel);
         }
     }
@@ -1223,6 +1264,7 @@ fn update_reservations(app: &AppHandle) {
         }
     }
     if VISIBLE.swap(visible, Ordering::Relaxed) != visible {
+        system::set_visible(app, visible);
         crate::manager::bar_changed();
     }
 }
@@ -1235,6 +1277,15 @@ pub(super) fn reservation(id: &str) -> Option<Reservation> {
 /// Whether there is a visible panel to receive Workspace updates.
 pub(crate) fn has_visible_panels() -> bool {
     VISIBLE.load(Ordering::Relaxed)
+}
+
+/// The visible bars that show at least one of the changed readings.
+pub(super) fn system_reading_targets(app: &AppHandle, changes: system::Changes) -> Vec<String> {
+    app.state::<State>()
+        .registry
+        .lock()
+        .unwrap()
+        .system_reading_targets(changes)
 }
 
 /// Sends the latest changed Workspace state to panels that are still visible.
@@ -1337,6 +1388,144 @@ mod tests {
         assert!(!visible);
         panels.clear();
         assert_eq!(reservations(&panels), (BTreeMap::new(), false));
+    }
+
+    #[test]
+    fn a_returning_bar_gets_the_reading_it_missed_while_another_bar_stayed_visible() {
+        let (a, shown_a) = panel("a", true, 32);
+        let (b, shown_b) = panel("b", true, 40);
+        let cpu_changed = system::Changes {
+            cpu: true,
+            memory: false,
+        };
+        let unchanged = system::Changes {
+            cpu: false,
+            memory: false,
+        };
+
+        // A full-screen display keeps its hidden entry. A disconnected
+        // display removes the entry and parks the webview for reuse.
+        for reused in [false, true] {
+            let mut registry = Registry::default();
+            let mut received = BTreeMap::from([(a.clone(), 20), (b.clone(), 20)]);
+            registry.panels.insert(b.clone(), shown_b.clone());
+            if !reused {
+                registry.panels.extend([panel("a", false, 32)]);
+            }
+
+            let current_cpu = 35;
+            let targets = registry.system_reading_targets(cpu_changed);
+            assert_eq!(targets.as_slice(), std::slice::from_ref(&b));
+            for target in targets {
+                received.insert(target, current_cpu);
+            }
+            assert_eq!(received[&a], 20);
+            assert_eq!(received[&b], current_cpu);
+
+            let previous = registry.panels.insert(a.clone(), shown_a.clone());
+            assert!(registry.system_reading_targets(unchanged).is_empty());
+            shown_a.notify_after_reconcile(
+                previous.as_ref(),
+                reused,
+                false,
+                false,
+                || {},
+                || {
+                    received.insert(a.clone(), current_cpu);
+                },
+            );
+            assert_eq!(received[&a], current_cpu);
+        }
+    }
+
+    #[test]
+    fn memory_only_updates_go_to_bars_that_show_memory() {
+        let (wide, wide_bar) = panel("wide", true, 32);
+        let (narrow, mut narrow_bar) = panel("narrow", true, 32);
+        narrow_bar.display.narrow = true;
+        let (disabled, mut disabled_bar) = panel("disabled", true, 32);
+        disabled_bar.display.widgets.push(settings::WidgetSetting {
+            id: "memory".into(),
+            enabled: false,
+        });
+        let registry = Registry {
+            panels: BTreeMap::from([
+                (wide.clone(), wide_bar),
+                (narrow, narrow_bar),
+                (disabled, disabled_bar),
+            ]),
+            ..Registry::default()
+        };
+
+        let targets = registry.system_reading_targets(system::Changes {
+            cpu: false,
+            memory: true,
+        });
+        assert_eq!(targets, vec![wide]);
+    }
+
+    #[test]
+    fn a_visible_bar_catches_up_when_it_widens_to_show_memory() {
+        let (target, wide) = panel("a", true, 32);
+        let mut narrow = wide.clone();
+        narrow.display.narrow = true;
+        let mut registry = Registry {
+            panels: BTreeMap::from([(target.clone(), narrow)]),
+            ..Registry::default()
+        };
+        let mut received_memory = 20;
+        let current_memory = 35;
+        let changes = system::Changes {
+            cpu: false,
+            memory: true,
+        };
+        assert!(registry.system_reading_targets(changes).is_empty());
+        assert_eq!(received_memory, 20);
+
+        let previous = registry.panels.insert(target, wide.clone());
+        wide.notify_after_reconcile(
+            previous.as_ref(),
+            false,
+            false,
+            false,
+            || {},
+            || received_memory = current_memory,
+        );
+        assert_eq!(received_memory, current_memory);
+    }
+
+    #[test]
+    fn a_bar_that_already_shows_its_readings_gets_no_catch_up() {
+        let (_, shown) = panel("a", true, 32);
+        let mut moved = shown.clone();
+        moved.display.layout = "rail-right";
+        moved.reservation = top(40);
+        let mut narrowed = shown.clone();
+        narrowed.display.narrow = true;
+
+        let cases = [
+            // Unchanged, or changed only in geometry.
+            (Some(&shown), &shown, false, false),
+            (Some(&shown), &shown, false, true),
+            // Layout and reservation change, but CPU and memory stay shown.
+            (Some(&shown), &moved, false, false),
+            // Already showed both readings; it now shows only CPU.
+            (Some(&shown), &narrowed, false, false),
+            // A new, unreused webview fetches its reading when it mounts.
+            (None, &shown, false, false),
+        ];
+        for (previous, next, reused, geometry_changed) in cases {
+            let mut sent = false;
+            next.notify_after_reconcile(
+                previous,
+                reused,
+                geometry_changed,
+                false,
+                || {},
+                || sent = true,
+            );
+            assert!(!sent);
+        }
     }
 
     fn rect(x: f64, y: f64) -> NSRect {

@@ -1,0 +1,66 @@
+.bar-system-reading {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  color: var(--on-float);
+  white-space: nowrap;
+}
+
+.bar-system-reading .i {
+  width: 14px;
+  height: 14px;
+  color: color-mix(in oklab, var(--on-float) 70%, transparent);
+}
+
+.bar-system-cpu .i {
+  width: 24px;
+  color: color-mix(in oklab, var(--t2-fg) 80%, var(--on-float));
+}
+
+.bar-system-value {
+  display: flex;
+  flex: none;
+  /* Three tabular digits and a wider clip for either the percent sign or em dash. */
+  inline-size: calc(3ch + 1em);
+  block-size: 1em;
+  contain: strict;
+  overflow: clip;
+}
+
+.bar-system-glyph-clip {
+  position: relative;
+  flex: none;
+  inline-size: 1ch;
+  block-size: 1em;
+  overflow: hidden;
+}
+
+.bar-system-glyph-clip:last-child {
+  inline-size: 1em;
+}
+
+.bar-system-glyph-strip {
+  position: absolute;
+  inset: 0 0 auto;
+  transition: none;
+}
+
+.bar-system-glyph-strip > span {
+  display: block;
+  block-size: 1em;
+  line-height: 1em;
+  text-align: center;
+  white-space: pre;
+}
+
+.bar-rail .bar-system-reading {
+  width: 36px;
+  min-height: 36px;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0;
+  font-size: 11px;
+}

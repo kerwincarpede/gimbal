@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockCommands } from "../test/mockCommands";
 import BarWindow from "./BarWindow";
 import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, type BarLayout, type BarPanel, type BarState, type BarWidgetSetting } from "./api";
+import { systemReadingEvent, type SystemReading } from "./system/api";
+import * as workspaceButtons from "./WorkspaceButtons";
 
 function displayState(
   count: number,
@@ -221,6 +223,103 @@ describe("Workspace bar", () => {
   });
 });
 
+
+const systemReading = {
+  revision: 1,
+  cpuPercent: 18,
+  cpuHistory: [15, 18],
+  memory: { usedBytes: 20_940_000_000, totalBytes: 34_360_000_000, usedPercent: 61 },
+} satisfies SystemReading;
+
+describe("Workspace bar system readings", () => {
+  beforeEach(() => mockWindows("bar-local"));
+
+  it.each([
+    { layout: "wings", slot: ".bar-trailing" },
+    { layout: "rail-left", slot: ".bar-rail-bottom" },
+  ] as const)("shows CPU and memory in the right group on $layout, then hides memory when narrow", async ({ layout, slot }) => {
+    const state = displayState(3, layout === "wings", layout);
+    mockCommands({ bar_state: () => state, system_reading: () => systemReading });
+    render(<BarWindow />);
+    const cpu = await screen.findByRole("img", { name: "CPU: 18%" });
+    const memory = screen.getByRole("img", { name: "Memory: 61%" });
+    expect(cpu.closest(slot)).toContainElement(memory);
+
+    await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 2, display: { ...state.display, narrow: true } }));
+    expect(cpu).toHaveAccessibleName("CPU: 18%");
+    expect(memory).not.toBeInTheDocument();
+  });
+
+  it("uses the newest pushed readings even when the initial response arrives later", async () => {
+    let deliverInitial: (reading: SystemReading) => void = () => {};
+    const initial = new Promise<SystemReading>((resolve) => { deliverInitial = resolve; });
+    const calls = mockCommands({
+      bar_state: () => displayState(3),
+      system_reading: () => initial,
+    });
+    render(<BarWindow />);
+    expect(await screen.findByRole("img", { name: "CPU unavailable" })).toHaveAttribute("title", "CPU unavailable");
+    await waitFor(() => expect(calls.some(({ cmd }) => cmd === "system_reading")).toBe(true));
+
+    await act(() => emit(systemReadingEvent("bar-local"), {
+      ...systemReading,
+      revision: 3,
+      cpuPercent: 30,
+      memory: { ...systemReading.memory, usedBytes: 24_052_000_000, usedPercent: 70 },
+    }));
+    await act(async () => {
+      deliverInitial(systemReading);
+      await initial;
+    });
+    expect(screen.getByRole("img", { name: "CPU: 30%" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Memory: 70%" })).toBeInTheDocument();
+    expect(calls.filter(({ cmd }) => cmd === "system_reading")).toHaveLength(1);
+  });
+
+  it("updates the visible display while the hidden display stays subscribed", async () => {
+    mockCommands({ bar_state: () => displayState(3), system_reading: () => systemReading });
+    const local = within(render(<BarWindow />).container);
+    await local.findByRole("img", { name: "CPU: 18%" });
+    mockWindows("bar-external");
+    const external = within(render(<BarWindow />).container);
+    await external.findByRole("img", { name: "CPU: 18%" });
+
+    await act(() => emit("bar://system-reading/bar-external", { ...systemReading, revision: 2, cpuPercent: 25 }));
+    expect(external.getByRole("img", { name: "CPU: 25%" })).toBeInTheDocument();
+    expect(local.getByRole("img", { name: "CPU: 18%" })).toBeInTheDocument();
+
+    await act(() => emit("bar://system-reading/bar-local", { ...systemReading, revision: 3, cpuPercent: 30 }));
+    expect(local.getByRole("img", { name: "CPU: 30%" })).toBeInTheDocument();
+    expect(external.getByRole("img", { name: "CPU: 25%" })).toBeInTheDocument();
+  });
+
+  it("updates CPU without re-rendering Workspace buttons", async () => {
+    const renderWorkspace = vi.spyOn(workspaceButtons, "WorkspaceButton");
+    try {
+      mockCommands({ bar_state: () => displayState(3), system_reading: () => systemReading });
+      render(<BarWindow />);
+      await screen.findByRole("img", { name: "CPU: 18%" });
+      expect(renderWorkspace).toHaveBeenCalled();
+      renderWorkspace.mockClear();
+
+      await act(() => emit(systemReadingEvent("bar-local"), { ...systemReading, revision: 2, cpuPercent: 30 }));
+      expect(screen.getByRole("img", { name: "CPU: 30%" })).toBeInTheDocument();
+      expect(renderWorkspace).not.toHaveBeenCalled();
+    } finally {
+      renderWorkspace.mockRestore();
+    }
+  });
+
+  it("honours saved widget visibility", async () => {
+    mockCommands({
+      bar_state: () => displayState(3, true, "wings", [{ id: "cpu", enabled: false }]),
+      system_reading: () => systemReading,
+    });
+    render(<BarWindow />);
+    expect(await screen.findByRole("img", { name: "Memory: 61%" })).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /^CPU/ })).not.toBeInTheDocument();
+  });
+});
 
 const longName = "A Workspace with a name too long to fit on one card";
 
