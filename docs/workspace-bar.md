@@ -4,7 +4,7 @@ On macOS, open **Nimble Settings → Workspace bar** and turn on **Show Workspac
 
 Each display has its own bar. The default is three wings on a display with a camera notch and a full-width bar elsewhere. Turn on window management from **Workspaces** to see your Workspaces in their configured order.
 
-Select a Workspace in the bar to switch to it. The Workspace showing on this display has a filled button and shows its name. A ring marks a Workspace showing on another display. A dot marks a Workspace with windows, while empty Workspaces are dimmer. When the row runs out of room, **+N** opens the main **Workspaces** page.
+Select a different Workspace in the bar to switch to it. The Workspace showing on this display has a filled button and shows its name. A ring marks a Workspace showing on another display. A dot marks a Workspace with windows, while empty Workspaces are dimmer. Select the current Workspace or **+N** to open the **Workspaces overview**.
 
 Nimble keeps tiled windows below the bar. The bar hides in a native full-screen Space and while the displays sleep. Use **Close Workspace bar** to give the space back on one display. Turn **Show Workspace bar** off and on to reopen it, or turn it off to close it on every display. To recover parked windows, choose **Bring all windows back** on the **Workspaces** page.
 
@@ -21,6 +21,12 @@ Widgets sit in three groups: left, centre and right. The Workspaces widget is in
 
 A display narrower than about 1,500 points is flagged narrow. Every Workspace stays reachable by keyboard.
 
+## Workspaces overview
+
+The overview shows each display in its own row, starting with the display whose bar you opened. Scroll sideways to see more Workspaces. Each card shows a layout thumbnail, the window count and its shortcut if one is assigned. The current Workspace has an outline, a Workspace visible on another display is marked **Showing**, and empty Workspaces have dashed borders. Hover over a truncated name to read it in full.
+
+Choose a card to switch and close the overview. Press Escape, select the current Workspace or **+N** again, click outside the panel, or switch apps to close it.
+
 ## Keyboard
 
 Run `nimble bar-focus`, or press a key bound to it, to move the keyboard to the bar on the display with the focused window. Nimble stays in the background, so the app in front keeps its place. **Use the suggested keys** in **Workspaces → Setup → Keys** adds `"Alt+B" = "bar-focus"` when ⌥ B is free and keeps a key you already bound.
@@ -32,7 +38,8 @@ Run `nimble bar-focus`, or press a key bound to it, to move the keyboard to the 
 
 - A white outline marks the Workspace the keyboard is on. It starts on the current Workspace and stays apart from the fill and ring that show which Workspaces are showing.
 - The arrow keys, Tab and Shift+Tab move it to every Workspace and the **+N** count, wrapping at the ends. Home and End jump to the first and last.
-- Return or Space switches to that Workspace, or opens the **Workspaces** page from **+N**, and gives the keyboard back to the app in front.
+- Return or Space switches to a different Workspace and gives the keyboard back to the app in front. On the current Workspace or **+N**, it opens the overview.
+- In the overview, use Left and Right to move within a display row, or Up and Down to move to another row. Press Return to switch to the focused Workspace.
 - Escape, or clicking another app, also gives the keyboard back. The outline goes away when the keyboard does.
 
 `bar-focus` reports an error when no bar is showing, for example while the display sleeps or Nimble has the bar off. It is only available on macOS.

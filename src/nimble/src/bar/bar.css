@@ -9,7 +9,7 @@
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: stretch;
-  height: 100%;
+  height: var(--bar-height);
   color: var(--bar-ink);
   font: 500 13px/1 var(--bar-ui);
   font-variant-numeric: tabular-nums;
@@ -166,6 +166,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
+  width: 48px;
+  height: 100%;
   gap: 8px;
   box-sizing: border-box;
   padding-block: 8px;
@@ -173,7 +175,7 @@
 }
 
 .bar-rail-left { border-right: 1px solid var(--line); }
-.bar-rail-right { border-left: 1px solid var(--line); }
+.bar-rail-right { margin-inline-start: auto; border-left: 1px solid var(--line); }
 
 .bar-rail :is(.bar-rail-top, .bar-rail-middle, .bar-rail-bottom, .bar-centre, .bar-workspace-row) {
   display: flex;

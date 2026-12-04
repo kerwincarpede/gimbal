@@ -4,7 +4,7 @@ import type { AppInfo } from "../app/api";
 import type { TextSizeStep } from "../app/textSize";
 import type { Theme } from "../app/theme";
 import type { InstallProgress, UpdateChannel, UpdateInfo } from "../app/updates";
-import type { BarSettingsRequest, BarSettingsStatus, BarState } from "../bar/api";
+import type { BarPanelId, BarSettingsRequest, BarSettingsStatus, BarState } from "../bar/api";
 import type { DropZoneState } from "../dropzone/DropZoneWindow";
 import type { HighlightRequest, HighlightResults } from "../focus/api";
 import type { LeaderRequest, LeaderResults } from "../leader/api";
@@ -24,6 +24,8 @@ type Commands = {
   bar_settings: (args: BarSettingsRequest) => BarSettingsStatus;
   bar_open_workspaces: () => null;
   bar_close: () => null;
+  bar_panel_open: (args: { id: BarPanelId }) => null;
+  bar_panel_close: () => null;
   bar_release: () => null;
   text_scale: () => number;
   set_text_scale: (args: { scale: number }) => number;

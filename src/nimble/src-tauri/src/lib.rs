@@ -86,6 +86,8 @@ pub fn run() {
             app_info,
             bar::settings::bar_settings,
             bar::bar_state,
+            bar::panels::bar_panel_open,
+            bar::panels::bar_panel_close,
             bar::bar_close,
             bar::bar_release,
             bar::bar_open_workspaces,

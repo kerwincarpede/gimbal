@@ -34,7 +34,7 @@ export function limitSlots(slots: WorkspaceSlot[]): WorkspaceSlot[] {
     ...slots.filter((slot) => slot.showingElsewhere),
     ...slots.filter((slot) => !slot.current && !slot.showingElsewhere),
   ];
-  // The last slot opens the main Workspaces page.
+  // The last slot opens the Workspaces overview.
   const visible = new Set(byPriority.slice(0, SLOT_LIMIT - 1));
   return slots.filter((slot) => visible.has(slot));
 }

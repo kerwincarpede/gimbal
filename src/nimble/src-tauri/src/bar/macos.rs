@@ -30,12 +30,14 @@ use tauri::{
 };
 
 use super::layout::{self, Frame, Geometry, Layout, Reservation};
+use super::overview::Overview;
+use super::panels::{OpenPanel, PanelId, Panels};
 use super::settings::BarSettings;
 use super::{Display, Snapshot, Workspaces, settings};
 
 const STATE_CHANGED: &str = "bar://state-changed";
 static VISIBLE: AtomicBool = AtomicBool::new(false);
-/// Only `bar-focus` lets a bar take the keyboard, so a click never steals it.
+/// Only a user opening a detail or invoking `bar-focus` takes the keyboard.
 static KEYABLE: AtomicBool = AtomicBool::new(false);
 /// Lets a panel tell its page it lost the keyboard, which no DOM event reports
 /// when another app takes it from a panel in a background app.
@@ -53,6 +55,7 @@ struct Registry {
     revision: u64,
     workspaces: Workspaces,
     panels: BTreeMap<String, PanelState>,
+    details: Panels,
 }
 
 #[derive(Clone, PartialEq)]
@@ -63,11 +66,12 @@ struct PanelState {
 }
 
 impl Registry {
-    fn snapshot(&self, display: &Display) -> Snapshot {
+    fn snapshot(&self, label: &str, display: &Display) -> Snapshot {
         Snapshot {
             revision: self.revision,
             display: display.clone(),
             workspaces: self.workspaces.clone(),
+            panel: self.details.get(label).cloned(),
         }
     }
 }
@@ -89,6 +93,8 @@ struct Panel {
     /// The frame last applied, or `None` once the panel is parked: AppKit may
     /// move a hidden window, for example when its display disconnects.
     frame: Option<NSRect>,
+    closed_frame: Option<NSRect>,
+    visible_frame: Option<NSRect>,
     shown: bool,
 }
 
@@ -144,12 +150,14 @@ impl<T> Monitoring<T> {
 /// What watches for the user leaving the bar: a global mouse monitor and an
 /// observer of another app coming to the front, such as with Cmd-Tab.
 struct Held {
-    mouse: Retained<AnyObject>,
+    mouse: Option<Retained<AnyObject>>,
     activation: Retained<ProtocolObject<dyn NSObjectProtocol>>,
 }
 
 /// Whether a bar has the keyboard, so the manager can skip the release.
 static HOLDING: AtomicBool = AtomicBool::new(false);
+/// Distinguishes successive keyboard sessions when a callback is queued.
+static MONITOR_SESSION: AtomicU64 = AtomicU64::new(0);
 
 /// Removes the global monitor, if there is one. Skips quietly when called
 /// while the monitor is being changed, which only an AppKit callback can cause.
@@ -169,7 +177,9 @@ fn remove(taken: Option<(String, Held)>) -> Option<String> {
     // and `addObserverForName:object:queue:usingBlock:` and are removed once,
     // because `stop` handed them over.
     unsafe {
-        NSEvent::removeMonitor(&held.mouse);
+        if let Some(mouse) = held.mouse {
+            NSEvent::removeMonitor(&mouse);
+        }
         NSWorkspace::sharedWorkspace()
             .notificationCenter()
             .removeObserver(AsRef::<AnyObject>::as_ref(&*held.activation));
@@ -178,11 +188,11 @@ fn remove(taken: Option<(String, Held)>) -> Option<String> {
 }
 
 /// Leaves AppKit's callback, then gives the keyboard back from the main thread.
-fn defer_click_away() {
+fn defer_click_away(session: u64) {
     if let Some(app) = APP.get().cloned() {
         tauri::async_runtime::spawn(async move {
             let handle = app.clone();
-            let _ = app.run_on_main_thread(move || click_away(&handle));
+            let _ = app.run_on_main_thread(move || click_away(&handle, session));
         });
     }
 }
@@ -190,11 +200,12 @@ fn defer_click_away() {
 /// Gives the keyboard back before a window or Workspace command runs. Does
 /// nothing unless a bar has the keyboard.
 pub(crate) fn release_keyboard() {
+    let session = MONITOR_SESSION.load(Ordering::Relaxed);
     if HOLDING.load(Ordering::Relaxed)
         && let Some(app) = APP.get()
     {
         let handle = app.clone();
-        let _ = app.run_on_main_thread(move || click_away(&handle));
+        let _ = app.run_on_main_thread(move || click_away(&handle, session));
     }
 }
 
@@ -203,14 +214,14 @@ pub(crate) fn release_keyboard() {
 /// clicked away.
 fn start_monitor(label: &str) {
     stop_monitor();
-    let handler = RcBlock::new(|_event: NonNull<NSEvent>| defer_click_away());
-    let activated = RcBlock::new(|_notification: NonNull<NSNotification>| defer_click_away());
+    let session = MONITOR_SESSION.fetch_add(1, Ordering::Relaxed) + 1;
+    let handler = RcBlock::new(move |_event: NonNull<NSEvent>| defer_click_away(session));
+    let activated =
+        RcBlock::new(move |_notification: NonNull<NSNotification>| defer_click_away(session));
     // AppKit copies the block, so it lives until the monitor is removed.
     let mask =
         NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
-    let Some(mouse) = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &handler) else {
-        return;
-    };
+    let mouse = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &handler);
     // SAFETY: The name is AppKit's constant and the block is only called on the
     // posting thread, where it just queues work.
     let activation = unsafe {
@@ -228,9 +239,11 @@ fn start_monitor(label: &str) {
 }
 
 /// The user clicked in another app: give the keyboard back as Escape does.
-fn click_away(app: &AppHandle) {
-    if let Some(label) = stop_monitor() {
-        give_back(app, &label);
+fn click_away(app: &AppHandle, session: u64) {
+    if MONITOR_SESSION.load(Ordering::Relaxed) == session
+        && let Some(label) = stop_monitor()
+    {
+        end_interaction(app, &label);
     }
 }
 
@@ -293,8 +306,27 @@ fn announce_resigned(panel: &BarPanel) {
     let address = std::ptr::from_ref(panel).addr();
     let label = LABELS.with(|labels| Some(labels.try_borrow().ok()?.get(address)?.to_owned()));
     if let Some(label) = label {
-        stop_monitor_for(&label);
-        send_resigned(label);
+        if stop_monitor_for(&label).is_some()
+            && let Some(app) = APP.get().cloned()
+        {
+            // Defer frame changes until AppKit has finished resigning this panel.
+            tauri::async_runtime::spawn(async move {
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    let key_again = handle
+                        .get_webview_window(&label)
+                        .as_ref()
+                        .and_then(native)
+                        .is_some_and(NSWindow::isKeyWindow);
+                    if !key_again {
+                        shrink_detail(&handle, &label);
+                        send_resigned(label);
+                    }
+                });
+            });
+        } else {
+            send_resigned(label);
+        }
     }
 }
 
@@ -430,6 +462,7 @@ struct Screen {
     display: Display,
     name: String,
     frame: NSRect,
+    visible: NSRect,
     reservation: Reservation,
     full_screen: bool,
 }
@@ -495,6 +528,7 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
                 display,
                 name,
                 frame,
+                visible,
                 reservation,
                 full_screen,
             })
@@ -548,6 +582,7 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
         for Screen {
             display,
             frame,
+            visible,
             reservation,
             full_screen,
             ..
@@ -578,20 +613,31 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
                 remove_panel_state(app, &label);
                 continue;
             };
+            let geometry_changed =
+                panel.closed_frame != Some(frame) || panel.visible_frame != Some(visible);
+            let detail_closed = (changed || geometry_changed) && forget_detail(app, &label);
+            if detail_closed && shown {
+                stop_monitor_for(&label);
+                give_back(app, &label);
+            }
+            panel.closed_frame = Some(frame);
+            panel.visible_frame = Some(visible);
+            let frame = if !changed && !geometry_changed && shown {
+                panel.frame.unwrap_or(frame)
+            } else {
+                frame
+            };
             update_panel(&mut panel, frame, shown);
-            if shown && (reused || changed && !is_new) {
-                let state = app.state::<State>();
-                let snapshot = {
-                    let mut registry = state.registry.lock().unwrap();
-                    registry.revision += 1;
-                    registry.snapshot(&panel_state.display)
-                };
-                let _ = app.emit_to(&label, STATE_CHANGED, snapshot);
+            if detail_closed || shown && (reused || (changed || geometry_changed) && !is_new) {
+                emit_snapshot(app, &label);
             }
             next.insert(label, panel);
         }
     }
     for (label, mut panel) in previous {
+        if forget_detail(app, &label) {
+            emit_snapshot(app, &label);
+        }
         remove_panel_state(app, &label);
         hide(&mut panel);
         parked.insert(label, panel);
@@ -625,6 +671,8 @@ fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
         return Some(Panel {
             window,
             frame: None,
+            closed_frame: None,
+            visible_frame: None,
             shown: false,
         });
     }
@@ -711,6 +759,9 @@ fn on_main<T: Send + 'static>(
     app: &AppHandle,
     work: impl FnOnce(MainThreadMarker) -> T + Send + 'static,
 ) -> Result<T, String> {
+    if let Some(mtm) = MainThreadMarker::new() {
+        return Ok(work(mtm));
+    }
     let (sender, receiver) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
         if let Some(mtm) = MainThreadMarker::new() {
@@ -740,7 +791,7 @@ pub(super) fn focus(app: &AppHandle) -> Result<(), String> {
             let window = native(&panel.window)?;
             KEYABLE.store(true, Ordering::Relaxed);
             window.makeKeyWindow();
-            // Only this call may make a bar key: once it is, nothing else can.
+            // The bar keeps key status without accepting incidental focus.
             KEYABLE.store(false, Ordering::Relaxed);
             let label = panel.window.label().to_owned();
             // Replaces the monitor of any bar that had the keyboard before.
@@ -759,7 +810,7 @@ pub(super) fn release(app: &AppHandle, label: &str) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         stop_monitor_for(&label);
-        give_back(&handle, &label);
+        end_interaction(&handle, &label);
     });
 }
 
@@ -777,21 +828,224 @@ fn give_back(app: &AppHandle, label: &str) {
     send_resigned(label.to_owned());
 }
 
-pub(super) fn snapshot(app: &AppHandle, label: &str) -> Option<Snapshot> {
-    let state = app.state::<State>();
-    let registry = state.registry.lock().unwrap();
-    let panel = registry.panels.get(label)?;
-    Some(registry.snapshot(&panel.display))
+pub(super) fn is_detail_open(app: &AppHandle, id: PanelId) -> bool {
+    app.try_state::<State>()
+        .is_some_and(|state| state.registry.lock().unwrap().details.is_open(id))
 }
 
-fn remove_panel_state(app: &AppHandle, label: &str) -> bool {
+/// Labels and session IDs for the open detail, so the manager can skip its
+/// sampling altogether when there is no consumer.
+pub(crate) fn open_sessions(app: &AppHandle, id: PanelId) -> Vec<(String, u64)> {
+    let Some(state) = app.try_state::<State>() else {
+        return Vec::new();
+    };
+    state.registry.lock().unwrap().details.sessions(id)
+}
+
+pub(super) fn open_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> {
+    let handle = app.clone();
+    let label = label.to_owned();
+    on_main(app, move |_| show_detail(&handle, &label, id))?
+}
+
+fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> {
+    let state = app.state::<State>();
+    let (layout, session, row_count) = {
+        let registry = state.registry.lock().unwrap();
+        let panel = registry
+            .panels
+            .get(label)
+            .filter(|panel| panel.shown)
+            .ok_or("This window has no visible Workspace bar.")?;
+        if !registry.workspaces.managing {
+            return Err("Window management is off.".into());
+        }
+        let rows = registry
+            .workspaces
+            .rows
+            .iter()
+            .map(|row| row.display_id.as_deref())
+            .collect::<BTreeSet<_>>()
+            .len();
+        (
+            Layout::parse(panel.display.layout).unwrap_or(Layout::Full),
+            registry.revision + 1,
+            rows,
+        )
+    };
+
+    if let Some(previous) = MONITOR
+        .with_borrow(|monitor| monitor.active.as_ref().map(|(owner, _)| owner.clone()))
+        .filter(|previous| previous != label)
+    {
+        stop_monitor_for(&previous);
+        end_interaction(app, &previous);
+    }
+
+    let detail = DESKTOP
+        .with_borrow_mut(|desktop| {
+            let panel = desktop.panels.get_mut(label)?;
+            let closed = panel.closed_frame?;
+            let visible = panel.visible_frame?;
+            let (frame, detail) = detail_frame(closed, visible, layout, id, session, row_count);
+            let window = native(&panel.window)?;
+            KEYABLE.store(true, Ordering::Relaxed);
+            window.makeKeyWindow();
+            KEYABLE.store(false, Ordering::Relaxed);
+            if !window.isKeyWindow() {
+                return None;
+            }
+            update_panel(panel, frame, true);
+            Some(detail)
+        })
+        .ok_or("The Workspace bar could not take the keyboard.")?;
+
+    {
+        let mut registry = state.registry.lock().unwrap();
+        registry.details.open(label, detail);
+    }
+    start_monitor(label);
+    emit_snapshot(app, label);
+    crate::manager::bar_changed();
+    Ok(())
+}
+
+/// Extends the native bar along its inner edge and supplies the usable
+/// extent of the detail to its page. The bar keeps its original reservation.
+fn detail_frame(
+    closed: NSRect,
+    visible: NSRect,
+    layout: Layout,
+    id: PanelId,
+    session: u64,
+    rows: usize,
+) -> (NSRect, OpenPanel) {
+    const MAX_WIDTH: f64 = 720.0;
+    // Match the overview's web layout: panel title and padding, then space
+    // for each display heading, cards (including wrapped badges), row gap
+    // and a non-overlay horizontal scrollbar. Beyond two rows, scroll in
+    // the panel instead of extending the native window further.
+    const OVERVIEW_CHROME: f64 = 64.0;
+    const OVERVIEW_ROW: f64 = 208.0;
+    const MAX_DISPLAY_ROWS: usize = 2;
+    let origin = closed.origin;
+    let top = origin.y + closed.size.height;
+    let visible_right = visible.origin.x + visible.size.width;
+    let visible_top = visible.origin.y + visible.size.height;
+    let desired_height = match id {
+        PanelId::Overview => {
+            OVERVIEW_CHROME + rows.clamp(1, MAX_DISPLAY_ROWS) as f64 * OVERVIEW_ROW
+        }
+    };
+    let mut frame = closed;
+    let (width, height, inset, last_start) = if layout.is_rail() {
+        let available_width = if layout == Layout::RailLeft {
+            visible_right - origin.x - closed.size.width
+        } else {
+            origin.x - visible.origin.x
+        };
+        let width = available_width.clamp(0.0, MAX_WIDTH);
+        let inset = (top - visible_top).max(0.0);
+        let height = desired_height.min((closed.size.height - inset).max(0.0));
+        frame.size.width += width;
+        if layout == Layout::RailRight {
+            frame.origin.x -= width;
+        }
+        (width, height, inset, closed.size.height - height)
+    } else {
+        let height = desired_height.min((origin.y - visible.origin.y).max(0.0));
+        let width = visible.size.width.min(closed.size.width).min(MAX_WIDTH);
+        frame.origin.y -= height;
+        frame.size.height += height;
+        (
+            width,
+            height,
+            (visible.origin.x - origin.x).max(0.0),
+            (visible_right - origin.x).min(closed.size.width) - width,
+        )
+    };
+    (
+        frame,
+        OpenPanel {
+            id,
+            session,
+            width,
+            height,
+            inset,
+            last_start,
+            overview: None,
+        },
+    )
+}
+
+fn emit_snapshot(app: &AppHandle, label: &str) {
+    let state = app.state::<State>();
+    let snapshot = {
+        let mut registry = state.registry.lock().unwrap();
+        registry.revision += 1;
+        registry
+            .panels
+            .get(label)
+            .map(|panel| registry.snapshot(label, &panel.display))
+    };
+    if let Some(snapshot) = snapshot {
+        let _ = app.emit_to(label, STATE_CHANGED, snapshot);
+    }
+}
+
+fn forget_detail(app: &AppHandle, label: &str) -> bool {
     app.state::<State>()
         .registry
         .lock()
         .unwrap()
-        .panels
-        .remove(label)
-        .is_some()
+        .details
+        .close(label)
+}
+
+fn shrink_detail(app: &AppHandle, label: &str) {
+    if forget_detail(app, label) {
+        DESKTOP.with_borrow_mut(|desktop| {
+            if let Some(panel) = desktop.panels.get_mut(label)
+                && let Some(frame) = panel.closed_frame
+            {
+                let shown = panel.shown;
+                update_panel(panel, frame, shown);
+            }
+        });
+        emit_snapshot(app, label);
+    }
+}
+
+fn end_interaction(app: &AppHandle, label: &str) {
+    shrink_detail(app, label);
+    give_back(app, label);
+}
+
+pub(super) fn close_detail_command(app: &AppHandle, label: &str) -> Result<(), String> {
+    let handle = app.clone();
+    let label = label.to_owned();
+    on_main(app, move |_| {
+        if snapshot(&handle, &label).is_none() {
+            return Err("This window has no Workspace bar.".into());
+        }
+        stop_monitor_for(&label);
+        end_interaction(&handle, &label);
+        Ok(())
+    })?
+}
+
+pub(super) fn snapshot(app: &AppHandle, label: &str) -> Option<Snapshot> {
+    let state = app.state::<State>();
+    let registry = state.registry.lock().unwrap();
+    let panel = registry.panels.get(label)?;
+    Some(registry.snapshot(label, &panel.display))
+}
+
+fn remove_panel_state(app: &AppHandle, label: &str) -> bool {
+    let state = app.state::<State>();
+    let mut registry = state.registry.lock().unwrap();
+    registry.details.close(label);
+    registry.panels.remove(label).is_some()
 }
 
 pub(super) fn on_close(app: &AppHandle, label: &str) {
@@ -819,6 +1073,9 @@ pub(super) fn close(app: &AppHandle, label: &str) {
         desktop.closed.insert(label.to_owned());
         desktop.panels.remove(label)
     });
+    if forget_detail(app, label) {
+        emit_snapshot(app, label);
+    }
     remove_panel_state(app, label);
     if let Some(mut panel) = panel {
         hide(&mut panel);
@@ -868,6 +1125,12 @@ pub(crate) fn has_visible_panels() -> bool {
 pub(crate) fn publish(app: &AppHandle, workspaces: Workspaces) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
+        if !workspaces.managing {
+            for (label, _) in open_sessions(&handle, PanelId::Overview) {
+                stop_monitor_for(&label);
+                end_interaction(&handle, &label);
+            }
+        }
         let state = handle.state::<State>();
         let snapshots = {
             let mut registry = state.registry.lock().unwrap();
@@ -880,11 +1143,31 @@ pub(crate) fn publish(app: &AppHandle, workspaces: Workspaces) {
                 .panels
                 .iter()
                 .filter(|(_, panel)| panel.shown)
-                .map(|(label, panel)| (label.clone(), registry.snapshot(&panel.display)))
+                .map(|(label, panel)| (label.clone(), registry.snapshot(label, &panel.display)))
                 .collect::<Vec<_>>()
         };
         for (label, snapshot) in snapshots {
             let _ = handle.emit_to(label, STATE_CHANGED, snapshot);
+        }
+    });
+}
+
+/// Sends layout detail only to the sessions that requested it. A close and
+/// reopen while the manager samples invalidates the old session's payload.
+pub(crate) fn publish_overview(app: &AppHandle, sessions: Vec<(String, u64)>, overview: Overview) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        for (label, session) in sessions {
+            let changed = handle
+                .state::<State>()
+                .registry
+                .lock()
+                .unwrap()
+                .details
+                .update(&label, session, &overview);
+            if changed {
+                emit_snapshot(&handle, &label);
+            }
         }
     });
 }
@@ -942,6 +1225,73 @@ mod tests {
 
     fn rect(x: f64, y: f64) -> NSRect {
         NSRect::new(NSPoint::new(x, y), NSSize::new(1512.0, layout::BAR_HEIGHT))
+    }
+
+    #[test]
+    fn detail_frames_grow_inward_and_keep_clear_of_the_dock() {
+        let visible = NSRect::new(NSPoint::new(80.0, 50.0), NSSize::new(1432.0, 900.0));
+        let top = rect(0.0, 950.0);
+        let (frame, panel) = detail_frame(top, visible, Layout::Wings, PanelId::Overview, 1, 2);
+        assert_eq!(frame.origin.y + frame.size.height, 982.0);
+        assert_eq!(frame.size.width, top.size.width);
+        assert_eq!(panel.inset, 80.0);
+        assert_eq!(panel.last_start, 792.0);
+
+        let left = NSRect::new(NSPoint::new(80.0, 50.0), NSSize::new(48.0, 932.0));
+        let right = NSRect::new(NSPoint::new(1464.0, 50.0), left.size);
+        let (frame, panel) = detail_frame(left, visible, Layout::RailLeft, PanelId::Overview, 1, 2);
+        assert_eq!(frame.origin, left.origin);
+        assert_eq!(frame.size.width, left.size.width + panel.width);
+        assert_eq!(panel.inset, 32.0);
+        let (frame, _) = detail_frame(right, visible, Layout::RailRight, PanelId::Overview, 1, 2);
+        assert_eq!(frame.origin.x + frame.size.width, 1512.0);
+        assert_eq!(frame.size.height, right.size.height);
+    }
+
+    #[test]
+    fn two_display_rows_fit_when_the_screen_has_room_and_scroll_when_it_does_not() {
+        let roomy = NSRect::new(NSPoint::new(0.0, 50.0), NSSize::new(1512.0, 900.0));
+        let short = NSRect::new(NSPoint::new(0.0, 700.0), NSSize::new(1512.0, 250.0));
+        for layout in [
+            Layout::Wings,
+            Layout::Full,
+            Layout::RailLeft,
+            Layout::RailRight,
+        ] {
+            let closed = |visible: NSRect| {
+                if layout.is_rail() {
+                    let x = if layout == Layout::RailLeft {
+                        0.0
+                    } else {
+                        1464.0
+                    };
+                    NSRect::new(
+                        NSPoint::new(x, visible.origin.y),
+                        NSSize::new(48.0, 982.0 - visible.origin.y),
+                    )
+                } else {
+                    rect(0.0, 950.0)
+                }
+            };
+            let (frame, one) = detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 1);
+            let (expanded, two) =
+                detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 2);
+            let (_, many) = detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 8);
+            let (limited, constrained) =
+                detail_frame(closed(short), short, layout, PanelId::Overview, 1, 2);
+            assert_eq!(one.height, 272.0);
+            assert_eq!(two.height, 480.0);
+            assert_eq!(many.height, two.height);
+            assert_eq!(constrained.height, 250.0);
+            if layout.is_rail() {
+                assert_eq!(expanded.size.height, frame.size.height);
+                assert_eq!(constrained.inset, 32.0);
+                assert_eq!(constrained.last_start, constrained.inset);
+            } else {
+                assert_eq!(expanded.size.height, layout::BAR_HEIGHT + two.height);
+                assert_eq!(limited.origin.y, short.origin.y);
+            }
+        }
     }
 
     #[test]

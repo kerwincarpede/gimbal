@@ -1,0 +1,49 @@
+.bar-panel {
+  --panel-duration: 260ms;
+  --panel-ease: var(--ease);
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 100%;
+  inset-inline-start: var(--panel-start, 0px);
+  transform-origin: var(--panel-pivot, 50%) top;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 14px;
+  border-radius: 0 0 var(--bar-radius) var(--bar-radius);
+  background: var(--bar-bg);
+  animation: bar-panel-grow var(--panel-duration) var(--panel-ease) both;
+}
+
+@keyframes bar-panel-grow {
+  from { transform: scale(0.75, 0.12); opacity: 0; }
+}
+
+.bar-rail .bar-panel {
+  inset-block-start: var(--panel-start, 0px);
+  inset-inline-start: 100%;
+  border-radius: 0 var(--bar-radius) var(--bar-radius) 0;
+  transform-origin: left var(--panel-pivot, 0px);
+  animation-name: bar-rail-panel-grow;
+}
+
+.bar-rail-right .bar-panel {
+  inset-inline: auto 100%;
+  border-radius: var(--bar-radius) 0 0 var(--bar-radius);
+  transform-origin: right var(--panel-pivot, 0px);
+}
+
+@keyframes bar-rail-panel-grow {
+  from { transform: scale(0.12, 0.75); opacity: 0; }
+}
+
+.bar-panel-title {
+  margin: 0 0 12px;
+  font: 650 16px/1.2 var(--bar-ui);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar-panel {
+    animation: none;
+    transition: none;
+  }
+}
