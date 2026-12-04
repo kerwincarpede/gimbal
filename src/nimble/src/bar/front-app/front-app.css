@@ -1,0 +1,45 @@
+.bar-front-app {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  box-sizing: border-box;
+  height: 24px;
+  min-width: 26px;
+  max-width: 220px;
+  padding: 0 7px;
+  color: var(--on-float);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.bar-front-app-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bar-app-icon {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  object-fit: contain;
+}
+
+.bar-app-icon-blank {
+  display: grid;
+  place-items: center;
+  color: color-mix(in oklab, var(--on-float) 55%, transparent);
+}
+
+.bar-app-icon-blank svg {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+.bar-rail .bar-front-app {
+  justify-content: center;
+  width: 36px;
+  min-height: 36px;
+  padding: 0;
+}

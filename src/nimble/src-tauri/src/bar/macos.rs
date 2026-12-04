@@ -36,7 +36,7 @@ use super::overview::Overview;
 use super::panels::{OpenPanel, PanelId, Panels};
 use super::settings::BarSettings;
 use super::wing::{Fold, Presentation};
-use super::{Display, Snapshot, Workspaces, ai_usage, device, menus, settings, system};
+use super::{Display, Snapshot, Workspaces, ai_usage, device, front_app, settings, system};
 
 const STATE_CHANGED: &str = "bar://state-changed";
 const WING_FOLD: &str = "bar://wing-fold";
@@ -60,7 +60,7 @@ struct Registry {
     revision: u64,
     workspaces: Workspaces,
     /// The app in front, from NSWorkspace activation notifications.
-    front_app: Option<menus::FrontApp>,
+    front_app: Option<front_app::FrontApp>,
     panels: BTreeMap<String, PanelState>,
     details: Panels,
 }
@@ -593,15 +593,15 @@ fn observe(app: &AppHandle) {
 /// Reads the app in front and tells every shown bar when it changed. Icons are
 /// read once per app, so this stays cheap.
 fn update_front_app(app: &AppHandle) {
-    let current = menus::current_front_app();
+    let current = front_app::current_front_app();
     let state = app.state::<State>();
     let snapshots = {
         let mut registry = state.registry.lock().unwrap();
-        let next = menus::shown_after(
+        let next = front_app::shown_after(
             &registry.front_app,
             current,
             std::process::id() as i32,
-            menus::is_running,
+            front_app::is_running,
         );
         if registry.front_app == next {
             return;
@@ -1405,7 +1405,6 @@ fn detail_frame(
         PanelId::System => (450.0, 580.0),
         PanelId::AiUsage => (420.0, 520.0),
         PanelId::Device => (440.0, 340.0),
-        PanelId::FrontApp => (340.0, 520.0),
     };
     let mut frame = closed;
     let (width, height, inset, last_start) = if layout.is_rail() {

@@ -1,6 +1,6 @@
 import { emit } from "@tauri-apps/api/event";
 import { mockWindows } from "@tauri-apps/api/mocks";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockCommands } from "../test/mockCommands";
 import BarWindow from "./BarWindow";
@@ -617,25 +617,12 @@ describe("Centre wing", () => {
     expect(animate).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps the front app in the wing's leading half, as an icon on a narrow display, and opens its panel", async () => {
-    const state = { ...wingState(4, true, true), frontApp: notes };
-    const calls = mockCommands({
-      bar_state: () => state,
-      bar_wing_update: () => null,
-      bar_panel_open: async () => {
-        await emit(BAR_STATE_EVENT, { ...state, revision: 2, panel: frontAppPanel });
-        return null;
-      },
-      menus: ({ request }) => (request.kind === "menuBar" ? [] : { accessible: true, windows: [], others: [] }) as never,
-    });
+  it("keeps the front app in the wing's leading half, as an icon on a narrow display", async () => {
+    mockCommands({ bar_state: () => ({ ...wingState(4, true, true), frontApp: notes }), bar_wing_update: () => null });
     render(<BarWindow />);
-    const widget = await screen.findByRole("button", { name: "Notes, front app" });
-    expect(widget).not.toHaveTextContent("Notes");
-    const bar = screen.getByRole("main");
-    expect(bar.querySelector(".centre-wing-left")).toContainElement(widget);
-    fireEvent.click(widget);
-    expect(await screen.findByRole("dialog", { name: "Front app" })).toBeInTheDocument();
-    expect(calls).toContainEqual({ cmd: "bar_panel_open", payload: { id: "frontApp" } });
+    const widget = await screen.findByRole("group", { name: "Front app" });
+    expect(widget.querySelector(".bar-front-app-name")).toHaveClass("visually-hidden");
+    expect(screen.getByRole("main").querySelector(".centre-wing-left")).toContainElement(widget);
   });
 
   it("shows the wing and finishes its fold without animations under reduced motion", async () => {
@@ -754,119 +741,68 @@ describe("Workspaces overview", () => {
   });
 });
 
-const frontAppPanel: BarPanel = {
-  id: "frontApp",
-  session: 4,
-  width: 340,
-  height: 520,
-  inset: 0,
-  lastStart: 100,
-  overview: null,
-};
 const notes = { pid: 42, name: "Notes", bundleId: "com.apple.Notes", icon: "data:image/png;base64,AAAA" };
 
-describe("front app panel", () => {
+describe("front app widget", () => {
   beforeEach(() => mockWindows("bar-local"));
 
-  const detail = {
-    accessible: true,
-    windows: [
-      { id: 7, title: "Groceries", workspace: "Home", minimized: false },
-      { id: 8, title: "Plans", workspace: "Code", minimized: false },
-    ],
-    others: [{ bundleId: "com.apple.Safari", name: "Safari", windows: 2, icon: null }],
-  };
-
-  function mockFront(state: BarState) {
-    let revision = state.revision;
-    const push = (panel: BarPanel | null) => emit(BAR_STATE_EVENT, { ...state, revision: ++revision, panel });
-    const calls = mockCommands({
-      bar_state: () => state,
-      bar_panel_open: async () => { await push(frontAppPanel); return null; },
-      bar_panel_close: async () => { await push(null); return null; },
-      menus: ({ request }) => request.kind === "frontApp" ? detail : request.kind === "menuBar" ? [] : null,
-    });
+  async function showFront(layout: BarLayout, narrow = false, frontApp: BarState["frontApp"] = notes) {
+    const state = displayState(3, false, layout);
+    mockCommands({ bar_state: () => ({ ...state, frontApp, display: { ...state.display, narrow } }) });
     render(<BarWindow />);
-    return calls;
+    await screen.findByRole("main");
   }
 
-  const withApp = (state: BarState, narrow = false): BarState => ({
-    ...state,
-    frontApp: notes,
-    display: { ...state.display, narrow },
+  it("shows the app's icon and name", async () => {
+    await showFront("full");
+    const widget = await screen.findByRole("group", { name: "Front app" });
+    expect(widget).toHaveTextContent("Notes");
+    expect(widget.querySelector(".bar-front-app-name")).not.toHaveClass("visually-hidden");
+    expect(widget.querySelector("img")).toHaveAttribute("src", notes.icon);
   });
 
-  it("shows the app's icon and name, and only the icon on a narrow display or a rail", async () => {
-    mockFront(withApp(displayState(3)));
-    const widget = await screen.findByRole("button", { name: "Notes, front app" });
+  it("shows a plain icon when the app has none", async () => {
+    await showFront("full", false, { ...notes, icon: null });
+    const widget = await screen.findByRole("group", { name: "Front app" });
+    expect(widget.querySelector("img")).not.toBeInTheDocument();
     expect(widget).toHaveTextContent("Notes");
+  });
+
+  it.each<[string, BarLayout, boolean]>([
+    ["a narrow display", "full", true],
+    ["a rail", "rail-right", false],
+  ])("keeps only the icon on %s, with the name for assistive technology", async (_, layout, narrow) => {
+    await showFront(layout, narrow);
+    const widget = await screen.findByRole("group", { name: "Front app" });
+    expect(widget).toHaveAttribute("title", "Notes");
     expect(widget.querySelector("img")).toHaveAttribute("src", notes.icon);
-    cleanup();
-    mockFront(withApp(displayState(3), true));
-    const narrow = await screen.findByRole("button", { name: "Notes, front app" });
-    expect(narrow).not.toHaveTextContent("Notes");
-    expect(narrow).toHaveAttribute("title", "Notes");
-    cleanup();
-    mockFront(withApp(displayState(3, false, "rail-right")));
-    expect(await screen.findByRole("button", { name: "Notes, front app" })).not.toHaveTextContent("Notes");
+    expect(widget.querySelector(".bar-front-app-name")).toHaveClass("visually-hidden");
+    expect(widget).toHaveTextContent("Notes");
   });
 
   it("is left out until an app is in front", async () => {
-    mockFront(displayState(3));
-    await screen.findByRole("main");
-    expect(screen.queryByRole("button", { name: /front app/ })).not.toBeInTheDocument();
+    await showFront("full", false, null);
+    expect(screen.queryByRole("group", { name: "Front app" })).not.toBeInTheDocument();
   });
 
-  it("opens the panel for the Workspace showing on this display and names its pid", async () => {
-    const calls = mockFront(withApp(displayState(5)));
-    const trigger = await screen.findByRole("button", { name: "Notes, front app" });
-    fireEvent.click(trigger);
-    const panel = await screen.findByRole("dialog", { name: "Front app" });
-    expect(calls).toContainEqual({ cmd: "bar_panel_open", payload: { id: "frontApp" } });
-    expect(trigger).toHaveAttribute("aria-expanded", "true");
-    expect(within(panel).getByRole("menuitem", { name: /Hide Notes/ })).toHaveFocus();
-    expect(await within(panel).findByRole("menuitem", { name: /Groceries/ })).toBeInTheDocument();
-    expect(calls).toContainEqual({ cmd: "menus", payload: { request: { kind: "frontApp", pid: 42, workspace: "Code" } } });
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  });
-
-  it("closes the panel before it focuses a window in another Workspace", async () => {
-    const calls = mockFront(withApp(displayState(3)));
-    fireEvent.click(await screen.findByRole("button", { name: "Notes, front app" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Groceries/ }));
-    await waitFor(() => expect(calls).toContainEqual({
-      cmd: "menus",
-      payload: { request: { kind: "focusWindow", pid: 42, window: 7, workspace: "Home" } },
-    }));
-    const commands = calls.map(({ cmd }) => cmd);
-    expect(commands.indexOf("bar_panel_close")).toBeLessThan(commands.lastIndexOf("menus"));
-  });
-
-  it.each([
-    ["Quit", { kind: "quitApp", pid: 42 }],
-    ["Hide", { kind: "hideApp", pid: 42 }],
-  ])("closes the panel, then asks to %s the app shown in the bar", async (name, request) => {
-    const calls = mockFront(withApp(displayState(3)));
-    fireEvent.click(await screen.findByRole("button", { name: "Notes, front app" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: new RegExp(`^${name} Notes`) }));
-    await waitFor(() => expect(calls).toContainEqual({ cmd: "menus", payload: { request } }));
-    const commands = calls.map(({ cmd }) => cmd);
-    expect(commands.indexOf("bar_panel_close")).toBeLessThan(commands.lastIndexOf("menus"));
-  });
-
-  it("is a stop on the bar's keyboard path before the Workspaces", async () => {
-    mockFront(withApp(displayState(3)));
-    await screen.findByRole("main");
+  it("is plain content: not a button and not a stop on the bar's keyboard path", async () => {
+    await showFront("full");
+    const widget = await screen.findByRole("group", { name: "Front app" });
+    expect(screen.queryByRole("button", { name: /front app/i })).not.toBeInTheDocument();
+    expect(widget.closest("button, [tabindex]")).toBeNull();
     await act(() => emit(BAR_FOCUS_EVENT));
-    // With no current Workspace, the keyboard starts on the first stop, the front app.
-    const front = screen.getByRole("button", { name: "Notes, front app" });
-    await waitFor(() => expect(front).toHaveFocus());
-    fireEvent.keyDown(front, { key: "ArrowRight" });
-    expect(screen.getByRole("button", { name: "Workspace 1" })).toHaveFocus();
-    fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey: true });
-    expect(front).toHaveFocus();
-    fireEvent.keyDown(front, { key: "Enter" });
-    expect(await screen.findByRole("dialog", { name: "Front app" })).toBeInTheDocument();
+    for (let step = 0; step < 6; step++) {
+      expect(document.activeElement?.closest(".bar-front-app")).toBeNull();
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: "Tab", shiftKey: true });
+    }
+  });
+
+  it("opens nothing when clicked", async () => {
+    const state = { ...displayState(3), frontApp: notes };
+    const calls = mockCommands({ bar_state: () => state });
+    render(<BarWindow />);
+    fireEvent.click(await screen.findByRole("group", { name: "Front app" }));
+    expect(calls.map(({ cmd }) => cmd)).not.toContain("bar_panel_open");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
