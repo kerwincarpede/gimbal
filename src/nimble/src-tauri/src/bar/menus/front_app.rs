@@ -93,6 +93,32 @@ pub(crate) fn shown_after(
     }
 }
 
+/// How long to wait between looks at an app that was asked to hide or quit.
+pub(super) const SETTLE_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// How many times to look, so the answer comes within about half a second.
+const SETTLE_LOOKS: u32 = 10;
+
+/// Whether a request to an app took effect. The app's answer is trusted when
+/// it is yes; otherwise the app's own state is looked at a few times, because
+/// macOS can answer no and still carry the request out a moment later.
+pub(super) fn happens_soon(
+    asked: bool,
+    mut done: impl FnMut() -> bool,
+    mut pause: impl FnMut(),
+) -> bool {
+    if asked {
+        return true;
+    }
+    for _ in 0..SETTLE_LOOKS {
+        if done() {
+            return true;
+        }
+        pause();
+    }
+    done()
+}
+
 /// Where in `located` the window with this ID is, so its Accessibility
 /// element can be found again.
 pub(super) fn position_of(located: &[(Option<u64>, Option<String>)], window: u64) -> Option<usize> {
@@ -178,6 +204,30 @@ mod tests {
             shown_after(&notes, Some(app(9, "Safari")), 1, |_| false),
             Some(app(9, "Safari"))
         );
+    }
+
+    #[test]
+    fn a_no_counts_as_done_when_the_app_ends_up_hidden() {
+        let mut looks = 0;
+        let mut pauses = 0;
+        let hidden = happens_soon(
+            false,
+            || {
+                looks += 1;
+                looks > 3
+            },
+            || pauses += 1,
+        );
+        assert!(hidden);
+        assert_eq!(pauses, 3);
+    }
+
+    #[test]
+    fn a_yes_is_trusted_without_looking_and_a_lasting_no_fails_after_a_short_wait() {
+        assert!(happens_soon(true, || unreachable!(), || unreachable!()));
+        let mut pauses = 0;
+        assert!(!happens_soon(false, || false, || pauses += 1));
+        assert_eq!(pauses, SETTLE_LOOKS);
     }
 
     #[test]

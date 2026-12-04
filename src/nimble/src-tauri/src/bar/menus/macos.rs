@@ -20,16 +20,20 @@ pub(super) fn handle(request: MenusRequest) -> Result<Value, String> {
             serde_json::to_value(front_app_detail(pid, workspace.as_deref()))
                 .map_err(|error| error.to_string())
         }
-        MenusRequest::HideApp { pid } => running(pid)?
-            .hide()
-            .then_some(Value::Null)
-            .ok_or_else(|| "The app did not hide.".into()),
+        MenusRequest::HideApp { pid } => {
+            let app = running(pid)?;
+            // `hide` can answer false while the app still hides, for example
+            // when it is not the active app, so the app's own state decides.
+            front_app::happens_soon(app.hide(), || app.isHidden(), pause)
+                .then_some(Value::Null)
+                .ok_or_else(|| "The app did not hide.".into())
+        }
         MenusRequest::QuitApp { pid } => {
             if pid as u32 == std::process::id() {
                 return Err("Quit Nimble from its own menu.".into());
             }
-            running(pid)?
-                .terminate()
+            let app = running(pid)?;
+            front_app::happens_soon(app.terminate(), || app.isTerminated(), pause)
                 .then_some(Value::Null)
                 .ok_or_else(|| "The app did not quit.".into())
         }
@@ -40,6 +44,10 @@ pub(super) fn handle(request: MenusRequest) -> Result<Value, String> {
             workspace,
         } => focus_window(pid, window, workspace.as_deref()).map(|()| Value::Null),
     }
+}
+
+fn pause() {
+    std::thread::sleep(front_app::SETTLE_PAUSE);
 }
 
 /// Focuses a window. A minimised one is restored first, because raising a
