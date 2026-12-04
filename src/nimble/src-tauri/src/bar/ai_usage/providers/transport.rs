@@ -1,5 +1,6 @@
 //! Bounded, non-interactive I/O. Never surface provider payloads, CLI output or credentials in errors.
 
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
@@ -19,13 +20,20 @@ pub(super) fn command(program: &str) -> Command {
     command
         .env(
             "PATH",
-            command_search_path(
+            tool_path(
                 std::env::var_os("PATH").as_deref(),
                 std::env::var_os("HOME").as_deref(),
             ),
         )
         .current_dir("/private/tmp");
     command
+}
+
+fn tool_path(inherited: Option<&OsStr>, home: Option<&OsStr>) -> OsString {
+    // A relative or empty PATH entry would look for the tool inside the shared /private/tmp.
+    let search = command_search_path(inherited, home);
+    std::env::join_paths(std::env::split_paths(&search).filter(|path| path.is_absolute()))
+        .expect("joining a subset of PATH entries")
 }
 
 pub(super) fn http_status(code: u16) -> Error {
@@ -79,11 +87,11 @@ pub(super) fn get(url: &str, token: &str, headers: &[(&str, &str)]) -> Result<Va
 pub(super) struct Process(Child);
 
 impl Process {
-    fn start(command: &mut Command, stdin: Stdio) -> Result<Self, Error> {
+    fn start(command: &mut Command, stdin: Stdio, stderr: Stdio) -> Result<Self, Error> {
         command
             .stdin(stdin)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(stderr)
             .process_group(0)
             .spawn()
             .map(Self)
@@ -97,7 +105,7 @@ impl Process {
     }
 
     pub(super) fn rpc(command: &mut Command) -> Result<(Self, Receiver<Vec<u8>>), Error> {
-        let mut process = Self::start(command, Stdio::piped())?;
+        let mut process = Self::start(command, Stdio::piped(), Stdio::null())?;
         let output = process.0.stdout.take().ok_or(Error::Unavailable)?;
         let (send, receive) = sync_channel(16);
         std::thread::spawn(move || {
@@ -148,33 +156,58 @@ pub(super) fn receive<T>(output: &Receiver<T>, deadline: Instant) -> Result<T, E
     })
 }
 
+fn capture_pipe(pipe: impl Read + Send + 'static) -> Receiver<Result<Vec<u8>, Error>> {
+    let (send, output) = sync_channel(1);
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let result = pipe
+            .take(MAX_RESPONSE + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Error::Unavailable)
+            .and_then(|n| {
+                if n as u64 > MAX_RESPONSE {
+                    Err(Error::InvalidResponse)
+                } else {
+                    Ok(bytes)
+                }
+            });
+        let _ = send.send(result);
+    });
+    output
+}
+
+fn cli_error(stdout: &[u8], stderr: &[u8]) -> Error {
+    // Inspect diagnostics only to classify them. Never surface raw CLI output.
+    for output in [stderr, stdout] {
+        let lower = String::from_utf8_lossy(output).to_ascii_lowercase();
+        if lower
+            .split(|ch: char| !ch.is_ascii_alphanumeric())
+            .any(|word| word == "429")
+            || lower.contains("resource_exhausted")
+            || lower.contains("too many requests")
+            || lower.contains("rate limit")
+        {
+            return Error::RateLimited;
+        }
+    }
+    Error::SignIn
+}
+
 /// Gets stdout from a CLI, never forwarding stdout or stderr to Nimble's logs.
 pub(super) fn capture(command: &mut Command, timeout: Duration) -> Result<Vec<u8>, Error> {
     let deadline = Instant::now() + timeout;
-    let mut process = Process::start(command, Stdio::null())?;
-    let mut output = process
-        .0
-        .stdout
-        .take()
-        .ok_or(Error::Unavailable)?
-        .take(MAX_RESPONSE + 1);
-    let (send, receive_output) = sync_channel(1);
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let result = output.read_to_end(&mut bytes).map(|_| bytes);
-        let _ = send.send(result);
-    });
-    let bytes = receive(&receive_output, deadline)?.map_err(|_| Error::Unavailable)?;
-    if bytes.len() as u64 > MAX_RESPONSE {
-        return Err(Error::InvalidResponse);
-    }
+    let mut process = Process::start(command, Stdio::null(), Stdio::piped())?;
+    let output = capture_pipe(process.0.stdout.take().ok_or(Error::Unavailable)?);
+    let error = capture_pipe(process.0.stderr.take().ok_or(Error::Unavailable)?);
+    let bytes = receive(&output, deadline)??;
+    let diagnostics = receive(&error, deadline)??;
     loop {
         match process.0.try_wait().map_err(|_| Error::Unavailable)? {
             Some(status) => {
                 return if status.success() {
                     Ok(bytes)
                 } else {
-                    Err(Error::SignIn)
+                    Err(cli_error(&bytes, &diagnostics))
                 };
             }
             None if Instant::now() >= deadline => return Err(Error::TimedOut),
@@ -193,6 +226,38 @@ mod tests {
         assert_eq!(http_status(403), Error::SignIn);
         assert_eq!(http_status(429), Error::RateLimited);
         assert_eq!(http_status(307), Error::Http(307));
+    }
+
+    #[test]
+    fn uses_absolute_search_paths_from_finder_and_the_terminal() {
+        let home = Some(OsStr::new("/Users/test"));
+        let inherited = Some(OsStr::new("/custom/bin::.:relative/bin:/usr/bin"));
+        let path = tool_path(inherited, home);
+        let directories: Vec<_> = std::env::split_paths(&path).collect();
+        assert!(directories.iter().all(|directory| directory.is_absolute()));
+        assert_eq!(directories[0], std::path::Path::new("/custom/bin"));
+        assert_eq!(directories[1], std::path::Path::new("/usr/bin"));
+        assert!(directories.contains(&"/opt/homebrew/bin".into()));
+        assert!(directories.contains(&"/Users/test/.local/bin".into()));
+    }
+
+    #[test]
+    fn classifies_cli_failures_without_showing_diagnostics() {
+        assert_eq!(
+            capture(
+                command("/bin/sh").args(["-c", "printf 'HTTP 429: too many requests' >&2; exit 1"]),
+                Duration::from_secs(2)
+            ),
+            Err(Error::RateLimited)
+        );
+        assert_eq!(
+            cli_error(br#"{"error":{"status":"RESOURCE_EXHAUSTED"}}"#, b""),
+            Error::RateLimited
+        );
+        assert_eq!(
+            cli_error(b"", b"sign-in required (HTTP 403)"),
+            Error::SignIn
+        );
     }
 
     #[test]
