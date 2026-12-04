@@ -441,7 +441,10 @@ describe("System panel", () => {
     expect(screen.queryByRole("button", { name: /^Memory/ })).not.toBeInTheDocument();
     await act(() => emit(BAR_FOCUS_EVENT));
     const cpu = screen.getByRole("button", { name: "CPU: 18%" });
-    await waitFor(() => expect(cpu).toHaveFocus());
+    // With no current Workspace, the keyboard starts on the first stop, the Apple menu.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Apple menu" })).toHaveFocus());
+    fireEvent.keyDown(document.activeElement as Element, { key: "Tab" });
+    expect(cpu).toHaveFocus();
     fireEvent.keyDown(cpu, { key: "Enter" });
     const panel = await screen.findByRole("dialog", { name: "System" });
     expect(within(panel).getByRole("heading", { name: "System" })).toHaveFocus();
@@ -675,16 +678,21 @@ describe("Apple menu panel", () => {
   });
 
   it("is a stop on the bar's keyboard path before the Workspaces", async () => {
-    mockApple(displayState(3));
-    await screen.findByRole("main");
+    mockApple(displayState(4));
+    const bar = await screen.findByRole("main");
     await act(() => emit(BAR_FOCUS_EVENT));
+    await waitFor(() => expect(bar).toHaveAttribute("data-keyboard", "true"));
     const apple = screen.getByRole("button", { name: "Apple menu" });
-    fireEvent.keyDown(document.activeElement as Element, { key: "Home" });
+    const current = screen.getByRole("button", { name: "Workspace Code" });
+    expect(current).toHaveFocus();
+    fireEvent.keyDown(current, { key: "ArrowRight" });
+    expect(screen.getByRole("button", { name: "Workspace 1" })).toHaveFocus();
     fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey: true });
     expect(apple).toHaveFocus();
     fireEvent.keyDown(apple, { key: "ArrowRight" });
     expect(screen.getByRole("button", { name: "Workspace 1" })).toHaveFocus();
-    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowLeft" });
+    // Arrows inside the Workspaces stay among them, so Shift+Tab goes back to the Apple menu.
+    fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey: true });
     expect(apple).toHaveFocus();
     fireEvent.keyDown(apple, { key: "Enter" });
     expect(await screen.findByRole("dialog", { name: "Apple menu" })).toBeInTheDocument();

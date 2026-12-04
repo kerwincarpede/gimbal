@@ -1,5 +1,5 @@
 import { emit } from "@tauri-apps/api/event";
-import { BAR_OPEN_WORKSPACES_EVENT } from "./bar/api";
+import { BAR_OPEN_SETTINGS_EVENT, BAR_OPEN_WORKSPACES_EVENT } from "./bar/api";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { resetSettings } from "./runtime/settingStore";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -238,6 +238,27 @@ describe("App", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Updates" }));
     fireEvent.keyDown(window, { key: ",", metaKey: true });
     expect(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("heading", { name: "Updates" })).toBeInTheDocument();
+  });
+
+  it("opens Settings on General when the bar's Apple menu asks, and leaves an open section alone", async () => {
+    backend({ platform: "macos" });
+    render(<App />);
+    await ready("⌘ ,");
+    expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
+    await act(() => emit(BAR_OPEN_SETTINGS_EVENT));
+    const dialog = await screen.findByRole("dialog", { name: "Settings" });
+    expect(within(dialog).getByRole("heading", { name: "General" })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Updates" }));
+    await act(() => emit(BAR_OPEN_SETTINGS_EVENT));
+    expect(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("heading", { name: "Updates" })).toBeInTheDocument();
+  });
+
+  it("ignores the bar's request to open Settings off macOS", async () => {
+    backend({ platform: "linux" });
+    render(<App />);
+    await ready("Ctrl ,");
+    await act(() => emit(BAR_OPEN_SETTINGS_EVENT));
+    expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
   });
 
   it("opens Workspaces after skipping setup, saves the leaders and remembers dismissal", async () => {
