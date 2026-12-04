@@ -2,7 +2,7 @@ import { mockWindows } from "@tauri-apps/api/mocks";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it } from "vitest";
 import { mockCommands } from "../../test/mockCommands";
-import { AiUsagePanel } from "./AiUsagePanel";
+import { PanelHost } from "../panels/PanelHost";
 import { AiUsageReadings } from "./AiUsageWidget";
 import { limit, provider, usage } from "./fixtures";
 
@@ -11,7 +11,8 @@ beforeEach(() => mockWindows("bar-local"));
 function panel() {
   render(
     <AiUsageReadings>
-      <AiUsagePanel />
+      <PanelHost panel={{ id: "aiUsage", session: 1, width: 380, height: 520, inset: 24, lastStart: 900, overview: null }}
+        displayId="local" layout="full" trigger={null} onSwitch={() => {}} />
     </AiUsageReadings>,
   );
 }
@@ -27,6 +28,8 @@ it("lists each provider's limits with balance, reset time and pace line", async 
   });
   panel();
   const claude = await screen.findByRole("region", { name: "Claude" });
+  const dialog = screen.getByRole("dialog", { name: "AI usage" });
+  expect(within(dialog).getByRole("heading", { name: "AI usage" }).parentElement).toHaveTextContent(/^AI usage$/);
   expect(within(claude).getByText("Max")).toBeInTheDocument();
   expect(within(claude).getByText("64%")).toBeInTheDocument();
   expect(within(claude).getByText("Resets in 2 h 10 min")).toBeInTheDocument();
