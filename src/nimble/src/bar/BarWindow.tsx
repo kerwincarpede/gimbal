@@ -5,6 +5,8 @@ import "@fontsource-variable/geist-mono";
 import { Icon } from "../app/icons";
 import { liveWorkspaces } from "../live-workspaces/api";
 import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, barClose, barOpenWorkspaces, barPanelClose, barPanelOpen, barRelease, barState, type BarPanelId, type BarState } from "./api";
+import { DeviceWidget } from "./device/DeviceWidget";
+import { DeviceReadingContext, useDeviceSubscription } from "./device/useDeviceReading";
 import { PanelHost } from "./panels/PanelHost";
 import { moveFocus } from "./keyboard";
 import { AiUsageReadings, AiUsageWidget } from "./ai-usage/AiUsageWidget";
@@ -14,17 +16,27 @@ import { limitSlots, splitSlots, workspaceSlots } from "./workspaces";
 import { widgetGroups } from "./widgets";
 import "./bar.css";
 
-const SYSTEM_AND_WORKSPACE_STOPS = "nav .bar-slot, .bar-system-reading, .bar-ai-reading";
+const PANEL_STOPS = ".bar-system-reading, .bar-ai-reading, .bar-device-widget";
+const FOCUS_STOPS = `nav .bar-slot, ${PANEL_STOPS}`;
 
 /** A bar lives in its own webview and only updates when Rust sends new state. */
 export default function BarWindow() {
+  // The Bar element is owned by SystemReadings so reading updates only render
+  // the widgets and panel that consume their respective contexts.
   return (
-    <SystemReadings>
-      <AiUsageReadings>
-        <Bar />
-      </AiUsageReadings>
-    </SystemReadings>
+    <DeviceReadings>
+      <SystemReadings>
+        <AiUsageReadings>
+          <Bar />
+        </AiUsageReadings>
+      </SystemReadings>
+    </DeviceReadings>
   );
+}
+
+function DeviceReadings({ children }: { children: React.ReactNode }) {
+  const reading = useDeviceSubscription();
+  return <DeviceReadingContext.Provider value={reading}>{children}</DeviceReadingContext.Provider>;
 }
 
 function Bar() {
@@ -60,8 +72,8 @@ function Bar() {
     await liveWorkspaces({ kind: "manage", action: { switch: name } });
   });
 
-  const stops = (includeSystem: boolean) => Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(
-    includeSystem ? SYSTEM_AND_WORKSPACE_STOPS : "nav .bar-slot",
+  const stops = (includePanels: boolean) => Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(
+    includePanels ? FOCUS_STOPS : "nav .bar-slot",
   ) ?? []);
   const leave = () => {
     setKeyboard(false);
@@ -78,7 +90,7 @@ function Bar() {
     }
     if (panel) return;
     const active = document.activeElement;
-    const buttons = stops(event.key === "Tab" || Boolean(active?.matches(".bar-system-reading, .bar-ai-reading")));
+    const buttons = stops(event.key === "Tab" || Boolean(active?.matches(PANEL_STOPS)));
     const index = buttons.findIndex((button) => button === active);
     if (event.key === "Enter" || event.key === " ") {
       if (index >= 0) {
@@ -133,7 +145,7 @@ function Bar() {
       if (disposed) return;
       setKeyboard(true);
       if (document.activeElement?.closest(".bar-panel")) return;
-      const buttons = Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(SYSTEM_AND_WORKSPACE_STOPS) ?? []);
+      const buttons = Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(FOCUS_STOPS) ?? []);
       (buttons.find((button) => button.hasAttribute("aria-current")) ?? buttons[0])?.focus();
     });
     // Rust has already released the keyboard, so only the page's own state resets.
@@ -200,6 +212,10 @@ function Bar() {
         <AiUsageWidget key={id} expanded={panel?.id === "aiUsage"}
           onClick={(event) => togglePanel("aiUsage", event.currentTarget)} />
       );
+    }
+    if (id === "battery" || id === "volume" || id === "clock") {
+      return <DeviceWidget key={id} kind={id} showDate={!display.narrow && !rail}
+        expanded={panel?.id === "device"} onOpen={(trigger) => togglePanel("device", trigger)} />;
     }
     if (id !== "workspaces") return null;
     return (

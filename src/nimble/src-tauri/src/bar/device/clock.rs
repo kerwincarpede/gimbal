@@ -1,0 +1,69 @@
+//! The system short time format and locale week settings.
+
+use std::ptr::null;
+
+use core_foundation::{
+    base::{CFType, CFTypeRef, TCFType},
+    string::{CFString, CFStringRef},
+};
+
+use super::reading_types::Clock;
+
+const UNIX_EPOCH_OFFSET: f64 = 978_307_200.0;
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFLocaleCopyCurrent() -> CFTypeRef;
+    fn CFCalendarCopyCurrent() -> CFTypeRef;
+    fn CFCalendarGetFirstWeekday(calendar: CFTypeRef) -> isize;
+    fn CFDateFormatterCreate(
+        allocator: CFTypeRef,
+        locale: CFTypeRef,
+        date_style: isize,
+        time_style: isize,
+    ) -> CFTypeRef;
+    fn CFDateFormatterCreateStringWithAbsoluteTime(
+        allocator: CFTypeRef,
+        formatter: CFTypeRef,
+        time: f64,
+    ) -> CFStringRef;
+}
+
+pub(super) fn read(now: f64) -> Option<Clock> {
+    // SAFETY: Both Copy calls return owned CF objects. A null locale selects the
+    // current locale, including the system's 12-/24-hour override.
+    let locale = owned(unsafe { CFLocaleCopyCurrent() });
+    // kCFDateFormatterNoStyle (0) and kCFDateFormatterShortStyle (1).
+    let formatter = owned(unsafe {
+        CFDateFormatterCreate(
+            null(),
+            locale.as_ref().map_or(null(), TCFType::as_CFTypeRef),
+            0,
+            1,
+        )
+    })?;
+    let minute = (now / 60.0).floor() * 60.0;
+    // SAFETY: The formatter stays alive and the returned string is owned.
+    let time = unsafe {
+        CFDateFormatterCreateStringWithAbsoluteTime(null(), formatter.as_CFTypeRef(), minute)
+    };
+    if time.is_null() {
+        return None;
+    }
+    let time = unsafe { CFString::wrap_under_create_rule(time) }.to_string();
+    let calendar = owned(unsafe { CFCalendarCopyCurrent() });
+    let first_weekday = calendar.map_or(1, |calendar| {
+        // SAFETY: This is the live calendar returned by CFCalendarCopyCurrent.
+        unsafe { CFCalendarGetFirstWeekday(calendar.as_CFTypeRef()) }
+    });
+    Some(Clock {
+        time,
+        minute_ms: ((minute + UNIX_EPOCH_OFFSET) * 1000.0) as i64,
+        first_weekday: (first_weekday - 1).rem_euclid(7) as u8,
+    })
+}
+
+fn owned(value: CFTypeRef) -> Option<CFType> {
+    // SAFETY: Only used for the owned results of CF Copy/Create calls above.
+    (!value.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(value) })
+}

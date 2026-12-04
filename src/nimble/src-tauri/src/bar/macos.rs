@@ -34,7 +34,7 @@ use super::layout::{self, Frame, Geometry, Layout, Reservation};
 use super::overview::Overview;
 use super::panels::{OpenPanel, PanelId, Panels};
 use super::settings::BarSettings;
-use super::{Display, Snapshot, Workspaces, ai_usage, settings, system};
+use super::{Display, Snapshot, Workspaces, ai_usage, device, settings, system};
 
 const STATE_CHANGED: &str = "bar://state-changed";
 static VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -472,6 +472,7 @@ pub(super) fn start(app: &AppHandle) {
     app.manage(State::default());
     system::start(app);
     ai_usage::start(app);
+    device::start(app);
     observe(app);
     let handle = app.clone();
     app.listen_any(crate::runtime::CONFIG_CHANGED_EVENT, move |event| {
@@ -729,6 +730,9 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
                     ai_usage::send_current(app, &label);
                 },
             );
+            if shown && (reused || previous_state.is_some_and(|previous| !previous.shown)) {
+                device::send_current(app, &label);
+            }
             next.insert(label, panel);
         }
     }
@@ -1118,11 +1122,6 @@ fn detail_frame(
     session: u64,
     rows: usize,
 ) -> (NSRect, OpenPanel) {
-    let max_width: f64 = match id {
-        PanelId::Overview => 720.0,
-        PanelId::System => 450.0,
-        PanelId::AiUsage => 420.0,
-    };
     // Match the overview's web layout: panel title and padding, then space
     // for each display heading, cards (including wrapped badges), row gap
     // and a non-overlay horizontal scrollbar. Beyond two rows, scroll in
@@ -1134,12 +1133,14 @@ fn detail_frame(
     let top = origin.y + closed.size.height;
     let visible_right = visible.origin.x + visible.size.width;
     let visible_top = visible.origin.y + visible.size.height;
-    let desired_height = match id {
-        PanelId::Overview => {
-            OVERVIEW_CHROME + rows.clamp(1, MAX_DISPLAY_ROWS) as f64 * OVERVIEW_ROW
-        }
-        PanelId::System => 580.0,
-        PanelId::AiUsage => 520.0,
+    let (max_width, desired_height): (f64, f64) = match id {
+        PanelId::Overview => (
+            720.0,
+            OVERVIEW_CHROME + rows.clamp(1, MAX_DISPLAY_ROWS) as f64 * OVERVIEW_ROW,
+        ),
+        PanelId::System => (450.0, 580.0),
+        PanelId::AiUsage => (420.0, 520.0),
+        PanelId::Device => (440.0, 340.0),
     };
     let mut frame = closed;
     let (width, height, inset, last_start) = if layout.is_rail() {
@@ -1326,6 +1327,7 @@ fn update_reservations(app: &AppHandle) {
     if VISIBLE.swap(visible, Ordering::Relaxed) != visible {
         system::set_visible(app, visible);
         ai_usage::set_visible(app, visible);
+        device::set_visible(app, visible);
         crate::manager::bar_changed();
     }
 }
@@ -1356,6 +1358,19 @@ pub(super) fn ai_usage_targets(app: &AppHandle, changes: ai_usage::Changes) -> V
         .lock()
         .unwrap()
         .ai_usage_targets(changes)
+}
+
+/// The visible bar webviews that can receive the shared device reading.
+pub(super) fn visible_bar_labels(app: &AppHandle) -> Vec<String> {
+    app.state::<State>()
+        .registry
+        .lock()
+        .unwrap()
+        .panels
+        .iter()
+        .filter(|(_, panel)| panel.shown)
+        .map(|(label, _)| label.clone())
+        .collect()
 }
 
 /// Whether this bar has a System panel open.

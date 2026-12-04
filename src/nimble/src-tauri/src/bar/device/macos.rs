@@ -1,0 +1,216 @@
+//! A single main-run-loop observer, attached only while a bar is visible.
+
+use std::{
+    cell::{Cell, RefCell},
+    ffi::c_void,
+    sync::Mutex,
+};
+
+use core_foundation::{
+    base::TCFType,
+    date::CFAbsoluteTimeGetCurrent,
+    runloop::{
+        CFRunLoop, CFRunLoopSource, CFRunLoopSourceInvalidate, CFRunLoopTimer,
+        CFRunLoopTimerContext, CFRunLoopTimerRef, CFRunLoopTimerSetNextFireDate,
+        kCFRunLoopCommonModes,
+    },
+};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+
+use super::{
+    audio::{Listener, Output},
+    clock, power,
+    reading::{self, Refresh},
+    reading_types::{Audio, Battery, Clock, Snapshot},
+};
+
+#[derive(Default)]
+struct State(Mutex<Snapshot>);
+
+thread_local! {
+    static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
+    static GENERATION: Cell<u64> = const { Cell::new(0) };
+}
+
+struct Session {
+    app: AppHandle,
+    generation: u64,
+    _default_output: Option<Listener>,
+    output: Option<Output>,
+    output_listeners: Vec<Listener>,
+    power: Option<CFRunLoopSource>,
+    timer: CFRunLoopTimer,
+}
+
+impl Session {
+    fn attach(app: AppHandle) -> Self {
+        let generation = GENERATION.get() + 1;
+        GENERATION.set(generation);
+        let run_loop = CFRunLoop::get_main();
+        let power = power::notification_source(power_changed);
+        let mut context = CFRunLoopTimerContext {
+            version: 0,
+            info: std::ptr::null_mut(),
+            retain: None,
+            release: None,
+            copyDescription: None,
+        };
+        let timer = CFRunLoopTimer::new(next_minute(), 60.0, 0, 0, minute_changed, &mut context);
+        // SAFETY: Both are owned here and scheduled on the main run loop only.
+        unsafe {
+            run_loop.add_timer(&timer, kCFRunLoopCommonModes);
+            if let Some(source) = &power {
+                run_loop.add_source(source, kCFRunLoopCommonModes);
+            }
+        }
+        let mut session = Self {
+            app,
+            generation,
+            _default_output: Listener::default_output(move || audio_changed(generation)),
+            output: None,
+            output_listeners: Vec::new(),
+            power,
+            timer,
+        };
+        session.watch_output();
+        session
+    }
+
+    fn watch_output(&mut self) {
+        let output = Output::current();
+        if self.output != output {
+            self.output_listeners.clear();
+            let generation = self.generation;
+            if let Some(output) = output {
+                self.output_listeners = output.listen(move || audio_changed(generation));
+            }
+            self.output = output;
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // SAFETY: These are the live timer and source attached on this run loop.
+        unsafe {
+            CFRunLoop::get_main().remove_timer(&self.timer, kCFRunLoopCommonModes);
+            if let Some(source) = &self.power {
+                CFRunLoopSourceInvalidate(source.as_concrete_TypeRef());
+            }
+        }
+    }
+}
+
+/// Makes cached device readings available even before the first bar appears.
+pub(in crate::bar) fn start(app: &AppHandle) {
+    app.manage(State::default());
+}
+
+/// Attaches all device observers on first show, and removes them on last hide.
+pub(in crate::bar) fn set_visible(app: &AppHandle, visible: bool) {
+    if visible {
+        SESSION.set(Some(Session::attach(app.clone())));
+        refresh(Refresh::All, None);
+    } else {
+        SESSION.set(None);
+    }
+}
+
+pub(super) fn current(app: &AppHandle) -> Snapshot {
+    app.state::<State>().0.lock().unwrap().clone()
+}
+
+pub(super) fn with_bar<T>(
+    window: &WebviewWindow,
+    task: impl FnOnce(&AppHandle) -> T,
+) -> Result<T, String> {
+    if super::super::macos::snapshot(window.app_handle(), window.label()).is_none() {
+        return Err("This window has no Workspace bar.".into());
+    }
+    Ok(task(window.app_handle()))
+}
+
+/// Brings a reused webview up to date after changes on the other displays.
+pub(in crate::bar) fn send_current(app: &AppHandle, label: &str) {
+    send(app, label, &current(app));
+}
+
+fn send(app: &AppHandle, label: &str, reading: &Snapshot) {
+    let _ = app.emit_to(label, &format!("bar://device-reading/{label}"), reading);
+}
+
+fn refresh(change: Refresh, generation: Option<u64>) {
+    let source = SESSION.with_borrow_mut(|session| {
+        let session = session.as_mut()?;
+        if generation.is_some_and(|generation| generation != session.generation) {
+            return None;
+        }
+        if matches!(change, Refresh::Audio) {
+            session.watch_output();
+        }
+        Some((session.app.clone(), Reader(session.output)))
+    });
+    let Some((app, reader)) = source else {
+        return;
+    };
+    let mut reading = current(&app);
+    if reading.refresh(&reader, change) {
+        *app.state::<State>().0.lock().unwrap() = reading.clone();
+        for label in super::super::macos::visible_bar_labels(&app) {
+            send(&app, &label, &reading);
+        }
+    }
+}
+
+extern "C" fn power_changed(_: *mut c_void) {
+    refresh(Refresh::Battery, None);
+}
+
+fn audio_changed(generation: u64) {
+    // CoreAudio can already have enqueued a callback when a listener is removed.
+    refresh(Refresh::Audio, Some(generation));
+}
+
+extern "C" fn minute_changed(timer: CFRunLoopTimerRef, _: *mut c_void) {
+    refresh(Refresh::Clock, None);
+    // SAFETY: The run loop passes its live repeating timer. Re-align after sleep
+    // or a manual clock change rather than accumulating time spent in callbacks.
+    unsafe { CFRunLoopTimerSetNextFireDate(timer, next_minute()) };
+}
+
+fn next_minute() -> f64 {
+    (now() / 60.0).floor() * 60.0 + 60.0
+}
+
+pub(super) struct Reader(pub Option<Output>);
+
+impl reading::Reader for Reader {
+    fn clock(&self) -> Option<Clock> {
+        clock::read(now())
+    }
+
+    fn battery(&self) -> Option<Battery> {
+        power::battery()
+    }
+
+    fn audio(&self) -> Option<Audio> {
+        self.0.map(Output::read)
+    }
+
+    fn write_volume(&self, scalar: f32) -> Result<(), reading::DeviceError> {
+        self.0
+            .ok_or(reading::DeviceError::NoOutput)?
+            .set_volume(scalar)
+    }
+
+    fn set_muted(&self, muted: bool) -> Result<(), reading::DeviceError> {
+        self.0
+            .ok_or(reading::DeviceError::NoOutput)?
+            .set_muted(muted)
+    }
+}
+
+fn now() -> f64 {
+    // SAFETY: This CoreFoundation clock has no arguments or preconditions.
+    unsafe { CFAbsoluteTimeGetCurrent() }
+}
