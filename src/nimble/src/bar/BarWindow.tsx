@@ -5,6 +5,8 @@ import "@fontsource-variable/geist-mono";
 import { Icon } from "../app/icons";
 import { liveWorkspaces } from "../live-workspaces/api";
 import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, barClose, barOpenWorkspaces, barPanelClose, barPanelOpen, barRelease, barState, type BarPanelId, type BarState } from "./api";
+import { AppleWidget } from "./menus/AppleWidget";
+import { appleRequest, menus, type AppleItem } from "./menus/api";
 import { PanelHost } from "./panels/PanelHost";
 import { moveFocus } from "./keyboard";
 import { SystemReadings, SystemWidget } from "./system/SystemWidget";
@@ -13,7 +15,7 @@ import { limitSlots, splitSlots, workspaceSlots } from "./workspaces";
 import { widgetGroups } from "./widgets";
 import "./bar.css";
 
-const SYSTEM_AND_WORKSPACE_STOPS = "nav .bar-slot, .bar-system-reading";
+const WIDGET_AND_WORKSPACE_STOPS = "nav .bar-slot, .bar-apple, .bar-system-reading";
 
 /** A bar lives in its own webview and only updates when Rust sends new state. */
 export default function BarWindow() {
@@ -57,8 +59,14 @@ function Bar() {
     await liveWorkspaces({ kind: "manage", action: { switch: name } });
   });
 
-  const stops = (includeSystem: boolean) => Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(
-    includeSystem ? SYSTEM_AND_WORKSPACE_STOPS : "nav .bar-slot",
+  // Closes the panel first, so macOS gets the keyboard back before the item runs.
+  const runApple = (item: AppleItem) => changePanel(async () => {
+    await barPanelClose();
+    await menus(appleRequest(item));
+  });
+
+  const stops = (includeWidgets: boolean) => Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(
+    includeWidgets ? WIDGET_AND_WORKSPACE_STOPS : "nav .bar-slot",
   ) ?? []);
   const leave = () => {
     setKeyboard(false);
@@ -75,7 +83,7 @@ function Bar() {
     }
     if (panel) return;
     const active = document.activeElement;
-    const buttons = stops(event.key === "Tab" || Boolean(active?.matches(".bar-system-reading")));
+    const buttons = stops(event.key === "Tab" || Boolean(active?.matches(".bar-apple, .bar-system-reading")));
     const index = buttons.findIndex((button) => button === active);
     if (event.key === "Enter" || event.key === " ") {
       if (index >= 0) {
@@ -130,7 +138,7 @@ function Bar() {
       if (disposed) return;
       setKeyboard(true);
       if (document.activeElement?.closest(".bar-panel")) return;
-      const buttons = Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(SYSTEM_AND_WORKSPACE_STOPS) ?? []);
+      const buttons = Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(WIDGET_AND_WORKSPACE_STOPS) ?? []);
       (buttons.find((button) => button.hasAttribute("aria-current")) ?? buttons[0])?.focus();
     });
     // Rust has already released the keyboard, so only the page's own state resets.
@@ -192,6 +200,9 @@ function Bar() {
           onClick={(event) => togglePanel("system", event.currentTarget)} />
       );
     }
+    if (id === "apple") {
+      return <AppleWidget key={id} expanded={panel?.id === "apple"} onClick={(event) => togglePanel("apple", event.currentTarget)} />;
+    }
     if (id !== "workspaces") return null;
     return (
       <nav key={id} data-panel-owner aria-label="Workspaces" className={`bar-centre${notched ? " bar-split" : ""}`}>
@@ -217,7 +228,7 @@ function Bar() {
   );
   const className = `workspace-bar bar-${display.layout}${rail ? " bar-rail" : ""}${display.narrow ? " bar-narrow" : ""}`;
 
-  const detail = panel && (panel.id === "system" || workspaces.managing) && (
+  const detail = panel && (panel.id !== "overview" || workspaces.managing) && (
     <PanelHost
       key={panel.session}
       panel={panel}
@@ -225,6 +236,7 @@ function Bar() {
       layout={display.layout}
       trigger={panelTrigger}
       onSwitch={switchFromOverview}
+      onApple={runApple}
     />
   );
 
@@ -232,8 +244,8 @@ function Bar() {
     return (
       <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}>
         <div className="bar-rail-top" data-panel-owner>
-          {open}
           {groups.left.map(widget)}
+          {open}
         </div>
         <hr className="bar-divider" />
         <div className="bar-rail-middle">{groups.centre.map(widget)}</div>
@@ -249,8 +261,8 @@ function Bar() {
   return (
     <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}>
       <div className="bar-leading" data-panel-owner>
-        {open}
         {groups.left.map(widget)}
+        {open}
         {problem}
       </div>
       {groups.centre.map(widget)}

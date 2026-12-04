@@ -1,5 +1,7 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import type { BarLayout, BarPanel, BarPanelId } from "../api";
+import { ApplePanel } from "../menus/ApplePanel";
+import type { AppleItem } from "../menus/api";
 import { SystemPanel } from "../system/SystemPanel";
 import { Overview } from "./Overview";
 import "./panels.css";
@@ -8,9 +10,21 @@ interface ContentProps {
   panel: BarPanel;
   displayId: string;
   onSwitch: (name: string) => void;
+  onApple: (item: AppleItem) => void;
 }
 
-const panels: Record<BarPanelId, { title: string; subtitle?: string; content: (props: ContentProps) => React.ReactNode }> = {
+const panels: Record<BarPanelId, {
+  title: string;
+  subtitle?: string;
+  /** The content draws its own header, so the panel only names itself for assistive technology. */
+  headless?: boolean;
+  content: (props: ContentProps) => React.ReactNode;
+}> = {
+  apple: {
+    title: "Apple menu",
+    headless: true,
+    content: ({ onApple }) => <ApplePanel onRun={onApple} />,
+  },
   overview: {
     title: "Workspaces overview",
     content: ({ panel, displayId, onSwitch }) => <Overview data={panel.overview} displayId={displayId} onSwitch={onSwitch} />,
@@ -23,7 +37,7 @@ const panels: Record<BarPanelId, { title: string; subtitle?: string; content: (p
 };
 
 /** Anchors the registered detail to the control's owning wing, band or rail. */
-export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: ContentProps & {
+export function PanelHost({ panel, displayId, layout, trigger, onSwitch, onApple }: ContentProps & {
   layout: BarLayout;
   trigger: HTMLButtonElement | null;
 }) {
@@ -54,14 +68,17 @@ export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: Conte
     if (isSystem) title.current?.focus({ preventScroll: true });
   }, [isSystem]);
 
-  const className = isSystem ? "bar-panel bar-panel-system" : "bar-panel";
+  const className = isSystem ? "bar-panel bar-panel-system" : panel.id === "apple" ? "bar-panel bar-panel-apple" : "bar-panel";
   return (
-    <section ref={element} className={className} role="dialog" aria-labelledby={titleId} style={{ width, maxHeight: height }}>
-      <header className="bar-panel-header">
-        <h2 ref={title} id={titleId} className="bar-panel-title" tabIndex={isSystem ? -1 : undefined}>{entry.title}</h2>
-        {entry.subtitle && <span>{entry.subtitle}</span>}
-      </header>
-      {entry.content({ panel, displayId, onSwitch })}
+    <section ref={element} className={className} role="dialog" style={{ width, maxHeight: height }}
+      aria-labelledby={entry.headless ? undefined : titleId} aria-label={entry.headless ? entry.title : undefined}>
+      {!entry.headless && (
+        <header className="bar-panel-header">
+          <h2 ref={title} id={titleId} className="bar-panel-title" tabIndex={isSystem ? -1 : undefined}>{entry.title}</h2>
+          {entry.subtitle && <span>{entry.subtitle}</span>}
+        </header>
+      )}
+      {entry.content({ panel, displayId, onSwitch, onApple })}
     </section>
   );
 }

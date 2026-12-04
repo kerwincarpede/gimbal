@@ -12,6 +12,7 @@ export interface WidgetDefinition {
 
 /** The bar's widgets in default order. */
 export const WIDGETS: WidgetDefinition[] = [
+  { id: "apple", label: "Apple menu", group: "left", defaultEnabled: true },
   { id: "workspaces", label: "Workspaces", group: "centre", defaultEnabled: true },
   { id: "cpu", label: "CPU", group: "right", defaultEnabled: true },
   { id: "memory", label: "Memory", group: "right", defaultEnabled: true },

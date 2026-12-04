@@ -30,6 +30,21 @@ pub(super) fn aside<'a>(
     (depth <= EDGE || current == Some(label) && depth < REVEALED).then_some(label)
 }
 
+/// Where to put the pointer so macOS reveals its menu bar on a display: its
+/// top edge, under the pointer's column when the pointer is on that display
+/// and in the middle otherwise. Points are in AppKit's global coordinates.
+pub(super) fn reveal_point(frame: Frame, pointer: (f64, f64)) -> (f64, f64) {
+    let (x, y) = pointer;
+    let inside =
+        x >= frame.x && x <= frame.x + frame.width && y >= frame.y && y <= frame.y + frame.height;
+    let x = if inside {
+        x
+    } else {
+        frame.x + frame.width / 2.0
+    };
+    (x, frame.y + frame.height - EDGE / 2.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,5 +103,33 @@ mod tests {
     fn comes_back_when_the_pointer_moves_to_another_display() {
         assert_eq!(aside(Some("bar-main"), (-640.0, 790.0), displays()), None);
         assert_eq!(aside(Some("bar-main"), (-5000.0, 0.0), displays()), None);
+    }
+
+    #[test]
+    fn showing_the_menu_bar_steps_the_bar_aside_and_it_returns_when_the_pointer_leaves() {
+        let (x, y) = reveal_point(SIDE, (-640.0, 400.0));
+        assert_eq!((x, y), (-640.0, 800.0 - EDGE / 2.0));
+        let aside_now = aside(None, (x, y), displays());
+        assert_eq!(aside_now, Some("bar-side"));
+        // The menu bar stays while the pointer is near the top, then the bar returns.
+        assert_eq!(
+            aside(aside_now, (x, 800.0 - 30.0), displays()),
+            Some("bar-side")
+        );
+        assert_eq!(aside(aside_now, (x, 800.0 - REVEALED), displays()), None);
+    }
+
+    #[test]
+    fn the_pointer_reaches_the_edge_of_the_display_when_it_started_elsewhere() {
+        assert_eq!(
+            reveal_point(MAIN, (-640.0, 400.0)),
+            (1028.0, 1329.0 - EDGE / 2.0)
+        );
+        assert_eq!(
+            reveal_point(MAIN, (500.0, 20.0)),
+            (500.0, 1329.0 - EDGE / 2.0)
+        );
+        let (x, y) = reveal_point(MAIN, (-640.0, 400.0));
+        assert_eq!(aside(None, (x, y), displays()), Some("bar-main"));
     }
 }

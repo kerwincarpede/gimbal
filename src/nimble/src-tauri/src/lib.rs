@@ -88,6 +88,7 @@ pub fn run() {
             bar::bar_state,
             bar::system::system_reading,
             bar::system::open_activity_monitor,
+            bar::menus::menus,
             bar::panels::bar_panel_open,
             bar::panels::bar_panel_close,
             bar::bar_close,

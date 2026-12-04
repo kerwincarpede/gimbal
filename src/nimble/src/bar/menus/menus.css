@@ -1,0 +1,106 @@
+.bar-slot.bar-apple {
+  flex: none;
+  min-width: 26px;
+  padding: 0 5px;
+  color: var(--on-float);
+}
+
+.bar-slot.bar-apple:hover,
+.bar-slot.bar-apple[aria-expanded="true"] {
+  background: color-mix(in oklab, var(--on-float) 10%, transparent);
+}
+
+.bar-apple-logo {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+  stroke: none;
+}
+
+.bar-rail .bar-slot.bar-apple {
+  width: 36px;
+  min-height: 36px;
+}
+
+.bar-panel.bar-panel-apple {
+  padding: 10px 8px;
+  color: var(--on-float);
+}
+
+.bar-apple-panel {
+  --apple-muted: color-mix(in oklab, var(--on-float) 55%, transparent);
+  display: grid;
+  gap: 4px;
+}
+
+.bar-apple-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px 10px;
+}
+
+.bar-apple-mark {
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border: 1px solid color-mix(in oklab, var(--on-float) 14%, transparent);
+  border-radius: 8px;
+  color: var(--apple-muted);
+}
+
+.bar-apple-model {
+  font: 650 14px/1.25 var(--bar-ui);
+}
+
+.bar-apple-version {
+  color: var(--apple-muted);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.bar-apple-group + .bar-apple-group {
+  margin-block-start: 4px;
+  padding-block-start: 4px;
+  border-block-start: 1px solid color-mix(in oklab, var(--on-float) 10%, transparent);
+}
+
+.bar-apple-label {
+  padding: 6px 8px 3px;
+  color: var(--apple-muted);
+  font: 500 10px/1.2 var(--bar-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.bar-apple-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  inline-size: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: 500 13px/1.3 var(--bar-ui);
+  text-align: start;
+}
+
+.bar-apple-item:hover,
+.bar-apple-item:focus-visible {
+  background: color-mix(in oklab, var(--on-float) 12%, transparent);
+}
+
+.bar-apple-item:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+
+.bar-apple-hint {
+  color: var(--apple-muted);
+  font: 500 11px/1 var(--bar-mono);
+}

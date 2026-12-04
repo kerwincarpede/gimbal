@@ -6,6 +6,7 @@ mod edge;
 mod layout;
 #[cfg(target_os = "macos")]
 mod macos;
+pub(crate) mod menus;
 #[cfg(any(test, target_os = "macos"))]
 pub(crate) mod overview;
 pub(crate) mod panels;

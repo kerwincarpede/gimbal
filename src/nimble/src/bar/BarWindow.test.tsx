@@ -144,7 +144,10 @@ describe("Workspace bar", () => {
     expect(current).toHaveAttribute("aria-current", "true");
     const memory = screen.getByRole("button", { name: "Memory unavailable" });
     const cpu = screen.getByRole("button", { name: "CPU unavailable" });
+    const apple = screen.getByRole("button", { name: "Apple menu" });
     fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey: true });
+    expect(apple).toHaveFocus();
+    fireEvent.keyDown(apple, { key: "Tab", shiftKey: true });
     expect(memory).toHaveFocus();
     fireEvent.keyDown(memory, { key: "Tab", shiftKey: true });
     expect(cpu).toHaveFocus();
@@ -615,5 +618,110 @@ describe("Workspaces overview", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     await act(() => push({ ...openPanel, overview: { displays: [] } }));
     expect(screen.getByText("No Workspaces")).toBeInTheDocument();
+  });
+});
+
+const applePanel: BarPanel = {
+  id: "apple",
+  session: 3,
+  width: 300,
+  height: 480,
+  inset: 0,
+  lastStart: 100,
+  overview: null,
+};
+
+describe("Apple menu panel", () => {
+  beforeEach(() => mockWindows("bar-local"));
+
+  function mockApple(state: BarState) {
+    let revision = state.revision;
+    const push = (panel: BarPanel | null) => emit(BAR_STATE_EVENT, { ...state, revision: ++revision, panel });
+    const calls = mockCommands({
+      bar_state: () => state,
+      bar_panel_open: async () => { await push(applePanel); return null; },
+      bar_panel_close: async () => { await push(null); return null; },
+      menus: ({ request }) => request.kind === "appleHeader" ? { model: "MacBook Pro", version: "27.2" } : null,
+    });
+    render(<BarWindow />);
+    return calls;
+  }
+
+  const run = async (name: string) => {
+    fireEvent.click(await screen.findByRole("button", { name: "Apple menu" }));
+    const panel = await screen.findByRole("dialog", { name: "Apple menu" });
+    fireEvent.click(within(panel).getByRole("menuitem", { name }));
+  };
+
+  it.each(["wings", "full", "rail-left"] as const)("opens from the Apple widget on %s and closes on Escape", async (layout) => {
+    const calls = mockApple(displayState(3, layout === "wings", layout));
+    const trigger = await screen.findByRole("button", { name: "Apple menu" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(trigger);
+    const panel = await screen.findByRole("dialog", { name: "Apple menu" });
+    expect(calls).toContainEqual({ cmd: "bar_panel_open", payload: { id: "apple" } });
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(within(panel).getByRole("menuitem", { name: "About This Mac" })).toHaveFocus();
+    expect(await within(panel).findByText("MacBook Pro")).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("stays reachable on a narrow display and while window management is off", async () => {
+    const state = displayState(3);
+    mockApple({ ...state, display: { ...state.display, narrow: true }, workspaces: { managing: false, rows: [] } });
+    fireEvent.click(await screen.findByRole("button", { name: "Apple menu" }));
+    expect(await screen.findByRole("dialog", { name: "Apple menu" })).toBeInTheDocument();
+  });
+
+  it("is a stop on the bar's keyboard path before the Workspaces", async () => {
+    mockApple(displayState(3));
+    await screen.findByRole("main");
+    await act(() => emit(BAR_FOCUS_EVENT));
+    const apple = screen.getByRole("button", { name: "Apple menu" });
+    fireEvent.keyDown(document.activeElement as Element, { key: "Home" });
+    fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey: true });
+    expect(apple).toHaveFocus();
+    fireEvent.keyDown(apple, { key: "ArrowRight" });
+    expect(screen.getByRole("button", { name: "Workspace 1" })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowLeft" });
+    expect(apple).toHaveFocus();
+    fireEvent.keyDown(apple, { key: "Enter" });
+    expect(await screen.findByRole("dialog", { name: "Apple menu" })).toBeInTheDocument();
+  });
+
+  it("closes the panel before it runs an Apple menu item", async () => {
+    const calls = mockApple(displayState(3));
+    await run("Sleep");
+    await waitFor(() => expect(calls).toContainEqual({ cmd: "menus", payload: { request: { kind: "apple", action: "sleep" } } }));
+    const commands = calls.map(({ cmd }) => cmd);
+    expect(commands.indexOf("bar_panel_close")).toBeGreaterThan(-1);
+    expect(commands.indexOf("bar_panel_close")).toBeLessThan(commands.lastIndexOf("menus"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("closes the panel, then asks for the native menu bar", async () => {
+    const calls = mockApple(displayState(3));
+    await run("Show menu bar");
+    await waitFor(() => expect(calls).toContainEqual({ cmd: "menus", payload: { request: { kind: "showMenuBar" } } }));
+    const commands = calls.map(({ cmd }) => cmd);
+    expect(commands.indexOf("bar_panel_close")).toBeLessThan(commands.lastIndexOf("menus"));
+  });
+
+  it("shows why an item failed", async () => {
+    const state = displayState(3);
+    mockCommands({
+      bar_state: () => state,
+      bar_panel_open: () => null,
+      bar_panel_close: () => null,
+      menus: ({ request }) => {
+        if (request.kind === "apple") throw new Error("Allow Nimble in Accessibility settings to use this item.");
+        return { model: "Mac", version: "27.2" };
+      },
+    });
+    render(<BarWindow />);
+    await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 2, panel: applePanel }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Apple menu" })).getByRole("menuitem", { name: "Lock Screen" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Allow Nimble in Accessibility settings");
   });
 });

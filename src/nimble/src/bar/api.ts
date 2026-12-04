@@ -45,7 +45,7 @@ export interface BarState {
 }
 
 /** Mirrors `PanelId` in src-tauri/src/bar/panels.rs. */
-export type BarPanelId = "overview" | "system";
+export type BarPanelId = "overview" | "system" | "apple";
 
 /** Mirrors `OpenPanel` in src-tauri/src/bar/panels.rs. Sizes are in AppKit points. */
 export interface BarPanel {
@@ -123,6 +123,9 @@ export function barClose(): Promise<void> {
 
 /** Tells Nimble's main window to show Workspaces after reopening. */
 export const BAR_OPEN_WORKSPACES_EVENT = "bar://open-workspaces";
+
+/** Tells Nimble's main window to open Settings after the Apple menu asked for it. */
+export const BAR_OPEN_SETTINGS_EVENT = "bar://open-settings";
 
 /** Opens the main window on the Workspaces page. */
 export function barOpenWorkspaces(): Promise<void> {

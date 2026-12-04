@@ -17,9 +17,22 @@ In **Workspace bar** settings, each connected display lists its own choices. The
 - **Left rail** and **Right rail**: a full-height bar 48 points wide, with the Workspaces under a divider and the right group at the bottom. Labels stay upright. A rail stays clear of the Dock, and on a display with a camera the 32-point row under it stays clear of windows.
 - **Default** picks three wings or the full bar for that display.
 
-Widgets sit in three groups: left, centre and right. The Workspaces widget is in the centre. For each widget you can turn it off or move it earlier or later; the order is saved with the display. Widgets that later releases add appear in the same list.
+Widgets sit in three groups: left, centre and right. The **Apple menu** widget is in the left group and the Workspaces widget is in the centre. For each widget you can turn it off or move it earlier or later; the order is saved with the display. Widgets that later releases add appear in the same list.
 
-A display narrower than about 1,500 points is flagged narrow. Every Workspace stays reachable by keyboard.
+A display narrower than about 1,500 points is flagged narrow. Every Workspace and the Apple menu stay reachable by keyboard.
+
+## Apple menu
+
+The bar hides the macOS menu bar, so the **Apple menu** widget at the left end opens a panel that does what the Apple menu does. Nimble cannot host the real menu, so each item runs the same action. The header names this Mac and its macOS version.
+
+- **About This Mac**, **System Settings…** and **App Store…** open those apps.
+- **Force Quit…** and **Lock Screen** press the keys macOS binds to them, ⌥⌘⎋ and ⌃⌘Q. They need Nimble to have the Accessibility permission, and say so when it does not.
+- **Sleep** puts the Mac to sleep at once.
+- **Restart…**, **Shut Down…** and **Log Out…** show macOS's own confirmation first.
+- Under **Nimble**, **Nimble Settings…** opens Nimble and its Settings, and **Recover windows** brings every window back to where it was.
+- **Show menu bar** closes the panel, steps the bar aside and moves the pointer to the top edge, so macOS reveals its menu bar. The bar returns when the pointer moves back down. It does nothing when the menu bar already stays visible.
+
+Choose an item to close the panel and run it. Press Escape, click outside the panel or switch apps to close it without running anything. The Apple menu works whether or not window management is on, and it shows as an icon on every display.
 
 ## Workspaces overview
 
@@ -40,6 +53,7 @@ Run `nimble bar-focus`, or press a key bound to it, to move the keyboard to the 
 - The arrow keys, Tab and Shift+Tab move it to every Workspace and the **+N** count, wrapping at the ends. Home and End jump to the first and last.
 - Return or Space switches to a different Workspace and gives the keyboard back to the app in front. On the current Workspace or **+N**, it opens the overview.
 - In the overview, use Left and Right to move within a display row, or Up and Down to move to another row. Press Return to switch to the focused Workspace.
+- Tab and Shift+Tab also reach the Apple menu and the readings on the right. Return or Space on the Apple menu opens its panel, with the keyboard on its first item. Use the arrow keys, Tab, Home and End to move between items, Return or Space to run one, and Escape to close the panel.
 - Escape, or clicking another app, also gives the keyboard back. The outline goes away when the keyboard does.
 
 `bar-focus` reports an error when no bar is showing, for example while the display sleeps or Nimble has the bar off. It is only available on macOS.
@@ -50,5 +64,5 @@ enabled = true
 
 [bar.displays."37D8832A-2D66-02CA-B9F7-8F30A301B230"]
 layout = "rail-left"   # wings, full, rail-left or rail-right; anything else is the default
-widgets = [{ id = "workspaces", enabled = true }]
+widgets = [{ id = "apple", enabled = true }, { id = "workspaces", enabled = true }]
 ```

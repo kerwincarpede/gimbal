@@ -56,6 +56,7 @@ it("saves each display's layout and widget choices on its own", async () => {
       display: {
         id: "external",
         widgets: [
+          { id: "apple", enabled: true },
           { id: "workspaces", enabled: false },
           { id: "cpu", enabled: true },
           { id: "memory", enabled: true },
@@ -63,5 +64,6 @@ it("saves each display's layout and widget choices on its own", async () => {
       },
     },
   }));
-  expect(screen.getByRole("button", { name: "Move Workspaces earlier on Studio Display" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Move Apple menu earlier on Studio Display" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Move Workspaces earlier on Studio Display" })).toBeEnabled();
 });

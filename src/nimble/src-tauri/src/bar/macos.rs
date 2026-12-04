@@ -1096,6 +1096,7 @@ fn detail_frame(
     let max_width: f64 = match id {
         PanelId::Overview => 720.0,
         PanelId::System => 450.0,
+        PanelId::Apple => 300.0,
     };
     // Match the overview's web layout: panel title and padding, then space
     // for each display heading, cards (including wrapped badges), row gap
@@ -1113,6 +1114,7 @@ fn detail_frame(
             OVERVIEW_CHROME + rows.clamp(1, MAX_DISPLAY_ROWS) as f64 * OVERVIEW_ROW
         }
         PanelId::System => 580.0,
+        PanelId::Apple => 480.0,
     };
     let mut frame = closed;
     let (width, height, inset, last_start) = if layout.is_rail() {
@@ -1153,6 +1155,33 @@ fn detail_frame(
             overview: None,
         },
     )
+}
+
+/// Steps this display's bar aside and moves the pointer to its top edge, so
+/// macOS reveals its menu bar. The pointer monitor brings the bar back once
+/// the pointer moves below the menu bar. Does nothing while the menu bar
+/// already stays visible, because the bars sit under it then.
+pub(super) fn reveal_menu_bar(app: &AppHandle, label: &str) -> Result<(), String> {
+    let label = label.to_owned();
+    on_main(app, move |_| {
+        if !MENU_BAR_HIDES.get() {
+            return Ok(());
+        }
+        let frame = DISPLAYS
+            .with_borrow(|displays| {
+                displays
+                    .iter()
+                    .find(|(owner, _)| *owner == label)
+                    .map(|(_, frame)| *frame)
+            })
+            .ok_or("This window has no visible Workspace bar.")?;
+        let pointer = NSEvent::mouseLocation();
+        let (x, y) = edge::reveal_point(frame, (pointer.x, pointer.y));
+        ASIDE.replace(Some(label));
+        set_levels();
+        super::menus::warp_pointer(x, y);
+        Ok(())
+    })?
 }
 
 fn emit_snapshot(app: &AppHandle, label: &str) {
