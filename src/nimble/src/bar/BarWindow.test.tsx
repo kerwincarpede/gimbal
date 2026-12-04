@@ -588,11 +588,12 @@ describe("Centre wing", () => {
 
   it("keeps narrow external Workspaces and the overflow panel reachable without replaying the grow-out", async () => {
     const state = wingState(12, false, true);
+    const updated = { ...state, revision: 2, workspaces: { ...state.workspaces, rows: [...state.workspaces.rows].reverse() } };
     const calls = mockCommands({
       bar_state: () => state,
       bar_wing_update: () => null,
       bar_panel_open: async () => {
-        await emit(BAR_STATE_EVENT, { ...state, revision: 3, panel: { ...openPanel, width: 300, lastStart: 300, inset: 0 } });
+        await emit(BAR_STATE_EVENT, { ...updated, revision: 3, panel: { ...openPanel, width: 300, lastStart: 300, inset: 0 } });
         return null;
       },
     });
@@ -602,7 +603,7 @@ describe("Centre wing", () => {
     expect(bar.querySelector("[data-panel-owner]")).not.toHaveAttribute("data-notched");
     expect(screen.getByRole("button", { name: "CPU unavailable" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Memory unavailable" })).not.toBeInTheDocument();
-    await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 2, workspaces: { ...state.workspaces, rows: [...state.workspaces.rows].reverse() } }));
+    await act(() => emit(BAR_STATE_EVENT, updated));
     const current = screen.getByRole("button", { name: "Workspace Code" });
     expect(current).toHaveAttribute("aria-current", "true");
     const overflow = screen.getByRole("button", { name: "3 more Workspaces" });

@@ -66,6 +66,7 @@
 .centre-wing .centre-wing-right .bar-trailing { margin-inline-start: auto; }
 .centre-wing .centre-wing-scroller :is(.bar-leading, .bar-trailing) { padding-inline: 0; }
 .centre-wing .bar-workspace-name { max-inline-size: 14ch; }
+.centre-wing .bar-error { max-width: 18ch; }
 .bar-narrow .centre-wing .bar-workspace-name { max-inline-size: 8ch; }
 .bar-narrow .centre-wing .bar-device-unit { display: none; }
 .bar-narrow .centre-wing .bar-system-cpu .i { width: 18px; height: 12px; }

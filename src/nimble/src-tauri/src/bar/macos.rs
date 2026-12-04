@@ -71,6 +71,10 @@ struct PanelState {
 }
 
 impl PanelState {
+    fn interactive(&self) -> bool {
+        self.shown && self.wing.is_none_or(|wing| wing.appeared)
+    }
+
     fn catch_up_device(&self, previous: Option<&Self>, reused: bool, send: impl FnOnce()) {
         if !self.shown {
             return;
@@ -1149,31 +1153,38 @@ fn on_main<T: Send + 'static>(
 /// Makes the bar on the display with the focused window the key window and
 /// tells its page to take the keyboard. Nimble stays in the background.
 pub(super) fn focus(app: &AppHandle) -> Result<(), String> {
-    let target = on_main(app, |mtm| {
+    let handle = app.clone();
+    let target = on_main(app, move |mtm| {
         let wanted = NSScreen::mainScreen(mtm)
             .and_then(|screen| crate::workspace::screen_number(&screen))
             .and_then(crate::workspace::display_uuid)
             .map(|id| label(&id));
-        DESKTOP.with_borrow(|desktop| {
-            let panel = wanted
-                .as_ref()
-                .and_then(|label| desktop.panels.get(label))
-                .filter(|panel| panel.shown && !panel.fold.pending())
-                .or_else(|| {
-                    desktop
+        let target = {
+            let state = handle.state::<State>();
+            let registry = state.registry.lock().unwrap();
+            wanted
+                .filter(|label| {
+                    registry
                         .panels
-                        .values()
-                        .find(|panel| panel.shown && !panel.fold.pending())
-                })?;
-            let window = native(&panel.window)?;
+                        .get(label)
+                        .is_some_and(PanelState::interactive)
+                })
+                .or_else(|| {
+                    registry
+                        .panels
+                        .iter()
+                        .find_map(|(label, panel)| panel.interactive().then(|| label.clone()))
+                })?
+        };
+        DESKTOP.with_borrow(|desktop| {
+            let window = native(&desktop.panels.get(&target)?.window)?;
             KEYABLE.store(true, Ordering::Relaxed);
             window.makeKeyWindow();
             // The bar keeps key status without accepting incidental focus.
             KEYABLE.store(false, Ordering::Relaxed);
-            let label = panel.window.label().to_owned();
             // Replaces the monitor of any bar that had the keyboard before.
-            start_monitor(&label);
-            Some(label)
+            start_monitor(&target);
+            Some(target)
         })
     })?;
     let label = target.ok_or("No Workspace bar is showing.")?;
@@ -1232,7 +1243,7 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
         let panel = registry
             .panels
             .get(label)
-            .filter(|panel| panel.shown)
+            .filter(|panel| panel.interactive())
             .ok_or("This window has no visible Workspace bar.")?;
         if id == PanelId::Overview && !registry.workspaces.managing {
             return Err("Window management is off.".into());
@@ -1425,11 +1436,11 @@ fn shrink_detail(app: &AppHandle, label: &str) {
     if forget_detail(app, label) {
         DESKTOP.with_borrow_mut(|desktop| {
             if let Some(panel) = desktop.panels.get_mut(label)
+                && panel.shown
+                && !panel.fold.pending()
                 && let Some(frame) = panel.closed_frame
             {
-                if panel.shown && !panel.fold.pending() {
-                    update_panel(panel, frame);
-                }
+                update_panel(panel, frame);
             }
         });
         emit_snapshot(app, label);
@@ -1681,6 +1692,21 @@ mod tests {
             top: Some(bottom),
             ..Reservation::default()
         }
+    }
+
+    #[test]
+    fn a_centre_wing_only_takes_input_after_appearing_and_before_folding() {
+        let (_, mut panel) = panel("local", true, 32);
+        assert!(panel.interactive());
+        panel.wing = Some(Presentation {
+            id: 1,
+            appeared: false,
+        });
+        assert!(!panel.interactive());
+        panel.wing.as_mut().unwrap().appeared = true;
+        assert!(panel.interactive());
+        panel.shown = false;
+        assert!(!panel.interactive());
     }
 
     #[test]
