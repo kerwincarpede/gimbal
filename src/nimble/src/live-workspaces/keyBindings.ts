@@ -58,7 +58,8 @@ const MODIFIER_ALIASES: Record<string, string> = {
   control: "control", ctrl: "control", alt: "alt", option: "alt", shift: "shift",
   super: "super", meta: "super", cmd: "super", command: "super", cmdorctrl: "super", commandorcontrol: "super",
 };
-const MODIFIER_ORDER = ["control", "alt", "shift", "super"];
+/** The order Nimble writes a chord's modifiers in, everywhere it shows one. */
+export const MODIFIER_ORDER = ["control", "alt", "shift", "super"];
 const SHORT_KEYS: Record<string, string> = { comma: ",", period: ".", slash: "/", semicolon: ";", quote: "'", minus: "-", equal: "=", bracketleft: "[", bracketright: "]", backquote: "`" };
 
 /** The main key of a chord, the same however it is spelled: `KeyJ` and `j` are `j`. */

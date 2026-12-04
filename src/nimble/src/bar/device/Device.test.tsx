@@ -127,8 +127,25 @@ it.each(["no battery", "battery widget off"] as const)("still shows the cup with
   expect(screen.queryByRole("button", { name: /^Battery:/ })).not.toBeInTheDocument();
 });
 
+it("ends the right group with the cup when every Device widget is off", async () => {
+  const initial = state("full");
+  initial.display.widgets = ["clock", "battery", "volume"].map((id) => ({ id, enabled: false }));
+  const calls = mockCommands({
+    bar_state: () => initial,
+    device_reading: () => ({ ...reading, displayAwake: { sinceMs: minuteMs, stopChord: null } }),
+    set_display_awake: () => null,
+  });
+  render(<BarWindow />);
+  const cup = await screen.findByRole("button", { name: "Let the display sleep" });
+  expect(screen.queryByRole("button", { name: /^(Clock|Battery|Volume):/ })).not.toBeInTheDocument();
+  expect(cup.nextElementSibling).toBe(screen.getByRole("button", { name: "Close Workspace bar" }));
+  fireEvent.click(cup);
+  expect(calls).toContainEqual({ cmd: "set_display_awake", payload: { enabled: false } });
+});
+
 it("shows elapsed time and the current stop key only while the display is kept awake", async () => {
-  const displayAwake = { sinceMs: minuteMs - 500, stopChord: "alt+KeyC" };
+  // global-hotkey writes shift first; the panel shows Nimble's order.
+  const displayAwake = { sinceMs: minuteMs - 500, stopChord: "shift+alt+KeyC" };
   const calls = mockCommands({
     bar_state: () => ({ ...state("full"), panel }),
     bar_panel_close: () => null,
@@ -138,8 +155,8 @@ it("shows elapsed time and the current stop key only while the display is kept a
   render(<BarWindow />);
   const dialog = await screen.findByRole("dialog", { name: "Device" });
   const awake = (await within(dialog).findByText(/^Keeping the display awake/)).parentElement as HTMLElement;
-  expect(awake).toHaveTextContent(/^Keeping the display awake for less than 1 min⌥C stops$/);
-  expect(within(awake).getByText("⌥C")).toHaveClass("kc");
+  expect(awake).toHaveTextContent(/^Keeping the display awake for less than 1 min⌥⇧C stops$/);
+  expect(within(awake).getByText("⌥⇧C")).toHaveClass("kc");
 
   const clock = { ...reading.clock, time: "11:47", minuteMs: minuteMs + 65 * 60_000 };
   await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 2, clock, displayAwake: { ...displayAwake, stopChord: null } }));

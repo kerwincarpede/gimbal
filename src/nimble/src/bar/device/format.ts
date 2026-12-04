@@ -1,3 +1,4 @@
+import { MODIFIER_ORDER } from "../../live-workspaces/keyBindings";
 import type { DeviceBattery, DeviceClock } from "./api";
 
 const timeZone = "UTC";
@@ -52,4 +53,18 @@ export function currentWeek(clock: DeviceClock) {
       return { key: date.valueOf(), label: fullDate.format(date), name: weekday.format(date), day: dayOfMonth.format(date), current: index === offset };
     }),
   };
+}
+
+/**
+ * A registered chord with its modifiers in Nimble's order. global-hotkey
+ * writes `shift+control+alt+super+KeyC`; Keys shows control, alt, shift, super.
+ */
+export function orderedChord(chord: string) {
+  const parts = chord.split("+");
+  const main = parts.pop() ?? "";
+  const rank = (part: string) => {
+    const index = MODIFIER_ORDER.indexOf(part.toLowerCase());
+    return index < 0 ? MODIFIER_ORDER.length : index;
+  };
+  return [...parts.sort((a, b) => rank(a) - rank(b)), main].join("+");
 }
