@@ -1647,15 +1647,17 @@ impl Manager {
                 }
                 state.desks.prune(tiler.known_ids());
                 state.desks.update_exclusions(&tiler.observed, &config);
+                // New windows may already have focus while their read frame
+                // is still on the display their app chose for them.
+                for (id, desk) in tiler.take_reassigned() {
+                    state.desks.assign(id, &desk);
+                }
                 state.desks.observe_with_mode(
                     &tiler.observed,
                     tiler.focused(),
                     &screens,
                     topology.is_some(),
                 );
-                for (id, desk) in tiler.take_reassigned() {
-                    state.desks.assign(id, &desk);
-                }
                 if !state.paused {
                     let mut moves = state
                         .desks
@@ -6426,6 +6428,64 @@ mod tests {
         );
         assert!(!contents.contains("Unknown Workspace"));
         assert!(!contents.contains("Private"));
+    }
+
+    #[test]
+    fn a_new_focused_window_opens_in_the_previous_focus_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
+            windows: vec![
+                observed_win(1, "test.editor", "Editor", 180, 120, 360, 260),
+                observed_win(2, "test.mail", "Mail", 1100, 120, 360, 260),
+            ],
+            hidden_or_protected: Default::default(),
+            focused: Some(1),
+            raised: Vec::new(),
+            closed: Vec::new(),
+            topology: isolated_topology(),
+            stale: Default::default(),
+            unavailable: Default::default(),
+            permission_lost: false,
+            fresh_snapshot: true,
+            refuse_parking: None,
+            written: Vec::new(),
+        }));
+        let obs = Arc::new(Mutex::new(Observation {
+            displays: isolated_displays(),
+            ..observation()
+        }));
+        let manager = isolated_manager(desktop.clone(), obs, dir.path().join("desk-recovery.json"));
+        let read = || Ok(rider_config(false));
+        let mut config = Default::default();
+        manager.tile(&mut config, read);
+        let other_tile = frame_in(&desktop, 2);
+        {
+            let mut state = desktop.lock().unwrap();
+            state.windows.push(observed_win(
+                3,
+                "test.editor",
+                "Editor",
+                1100,
+                120,
+                360,
+                260,
+            ));
+            state.focused = Some(3);
+        }
+        manager.tile(&mut config, read);
+        manager.tile(&mut config, read);
+
+        let state = manager.state.lock().unwrap();
+        let screens = crate::tiling::screens(&isolated_displays());
+        let view = state.desks.view(&screens);
+        assert_eq!(view.members[&3], "1");
+        assert_eq!(state.desks.focus(), ("1", Some(3)));
+        assert!(
+            screens[0]
+                .work_area
+                .contains(frame_in(&desktop, 3).x, frame_in(&desktop, 3).y)
+        );
+        assert_eq!(frame_in(&desktop, 2), other_tile);
     }
 
     #[test]

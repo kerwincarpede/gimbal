@@ -187,6 +187,11 @@ pub struct Engine {
     /// The focused window as the tiler last read it, and each tree's last
     /// focused window, which an accordion lays out around.
     focus: Option<WindowId>,
+    /// The last focused display, before a new window can take focus itself.
+    focus_display: Option<String>,
+    /// Seen windows keep their placement policy when they reappear or a
+    /// rule starts managing them again.
+    seen: BTreeSet<WindowId>,
     tree_focus: BTreeMap<String, WindowId>,
     desks: DeskView,
     /// Windows the engine put on another desk, such as one dropped on
@@ -267,8 +272,17 @@ impl Engine {
                     }))
     }
 
+    fn is_new(&self, window: &Observed, config: &TilingConfig) -> bool {
+        !self.seen.contains(&window.id)
+            && !self.desks.members.contains_key(&window.id)
+            && !self.parked.contains(&window.id)
+            && !self.is_overlay(window, config)
+            && !self.is_excluded(window, config)
+    }
+
     /// Keeps a window's first frame and its app for a later restore.
     fn remember(&mut self, window: &Observed) {
+        self.seen.insert(window.id);
         self.originals.entry(window.id).or_insert(window.frame);
         self.apps.insert(
             window.id,
@@ -347,8 +361,21 @@ impl Engine {
         // The button came up since the previous step.
         let released = std::mem::replace(&mut self.held, self.button) && !self.button;
         if screens.is_empty() {
+            self.focus_display = None;
             return Vec::new();
         }
+        let focus = self
+            .focus
+            .filter(|id| !self.parked.contains(id))
+            .and_then(|id| observed.iter().find(|window| window.id == id));
+        // The first snapshot adopts existing windows where they are. Later
+        // a new focused window inherits the display that had focus before it.
+        let opening_display = self.focus_display.as_deref().and_then(|previous| {
+            focus
+                .filter(|window| !self.is_new(window, config))
+                .map(|window| screen_for(screens, window.frame))
+                .or_else(|| screens.iter().find(|screen| screen.id == previous))
+        });
         let mut dirty = BTreeSet::new();
         if self.config.as_ref() != Some(config) {
             let previous = self.config.replace(config.clone());
@@ -466,6 +493,7 @@ impl Engine {
         let finished = std::mem::take(&mut self.finished);
         let mut merges = Vec::new();
         let mut again = Vec::new();
+        let mut moves = Vec::new();
         let mut ordered: Vec<&Observed> = observed
             .iter()
             .filter(|w| !excluded.contains(&w.id))
@@ -474,6 +502,8 @@ impl Engine {
         for window in ordered {
             let id = window.id;
             let here = screen_for(screens, window.frame).id.clone();
+            let destination = opening_display.filter(|_| self.is_new(window, config));
+            let landing = destination.map_or(here.as_str(), |screen| screen.id.as_str());
             self.remember(window);
             let overlay = self.is_overlay(window, config);
             let floating = self.is_floating(window, config);
@@ -517,7 +547,16 @@ impl Engine {
                 }
                 let parked = self.parked.contains(&id);
                 if !parked {
-                    self.floating_frames.insert(id, window.frame);
+                    let frame = destination
+                        .filter(|screen| screen.id != here)
+                        .map_or(window.frame, |screen| {
+                            fit_frame(window.frame, screen, screens)
+                        });
+                    self.floating_frames.insert(id, frame);
+                    if frame != window.frame {
+                        self.placed.insert(id);
+                        moves.push(Move { id, frame });
+                    }
                 }
                 let tracked_member = self.windows[&id].member.clone();
                 if member != tracked_member {
@@ -525,7 +564,7 @@ impl Engine {
                     tracked.member = member;
                     tracked.float_moved = false;
                 } else if member.is_none() {
-                    let key = self.desks.tree_for(None, &here);
+                    let key = self.desks.tree_for(None, landing);
                     let enrolled = self.enrol(id, &key, None, false);
                     let tracked = self.windows.get_mut(&id).expect("tracked above");
                     tracked.member = enrolled;
@@ -556,7 +595,7 @@ impl Engine {
                 continue;
             }
             let Some(key) = current else {
-                let key = self.desks.tree_for(member.as_ref(), &here);
+                let key = self.desks.tree_for(member.as_ref(), landing);
                 let slot = self.float_slots.remove(&id).filter(|slot| slot.tree == key);
                 let beside = slot.is_some_and(|slot| {
                     self.trees
@@ -793,7 +832,6 @@ impl Engine {
             }
         }
 
-        let mut moves = Vec::new();
         for key in dirty {
             let Some(tree) = self.trees.get(&key) else {
                 continue;
@@ -838,6 +876,14 @@ impl Engine {
                 && self.windows.get(&m.id).and_then(|t| t.target) == Some(m.frame)
         });
         moves.extend(again);
+        self.seen.extend(excluded);
+        if let Some(window) = focus {
+            let frame = moves
+                .iter()
+                .find(|m| m.id == window.id)
+                .map_or(window.frame, |m| m.frame);
+            self.focus_display = Some(screen_for(screens, frame).id.clone());
+        }
         self.trees.retain(|_, tree| !tree.children.is_empty());
         self.areas.retain(|key, _| self.trees.contains_key(key));
         self.tree_focus
@@ -1000,6 +1046,7 @@ impl Engine {
     /// Forgets what was asked of each window, so the next step places every
     /// window again. Used when Nimble takes ownership back.
     pub fn invalidate(&mut self) {
+        self.focus_display = None;
         for tracked in self.windows.values_mut() {
             tracked.target = None;
             tracked.settled = false;
@@ -1558,6 +1605,7 @@ impl Tiler {
         };
         let windows = self.desktop.windows()?;
         let windows = self.logical_windows(windows)?;
+        self.engine.focus = self.focused();
         self.engine.gliding = self.desktop.gliding();
         self.engine.finished = self.desktop.finished_glides();
         let moves = self.engine.step(screens, &windows, &config);
@@ -3067,6 +3115,40 @@ mod tests {
         engine.step(&screens, &windows, &config);
         assert_eq!(engine.reassigned.get(&4).map(String::as_str), Some("2"));
         assert_eq!(engine.tiled(), 3);
+    }
+
+    #[test]
+    fn a_new_float_starts_on_the_focused_display_and_keeps_its_size() {
+        let screens = [
+            screen("A", "Built-in", rect(0, 0, 1000, 500), true),
+            screen("B", "External", rect(1000, 0, 1000, 500), false),
+        ];
+        let mut config = no_gaps();
+        config.float.push(AppRule {
+            app_name: Some("Notes".into()),
+            ..Default::default()
+        });
+        let mut engine = Engine {
+            focus: Some(1),
+            ..Default::default()
+        };
+        let mut windows = vec![
+            window(1, "Editor", rect(1300, 50, 100, 100)),
+            window(2, "Mail", rect(40, 50, 100, 100)),
+        ];
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert_eq!(windows[1].frame, screens[0].work_area);
+
+        windows.push(window(3, "Notes", rect(40, 50, 120, 80)));
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![Move {
+                id: 3,
+                frame: rect(1040, 50, 120, 80),
+            }]
+        );
+        assert_eq!(engine.tiled(), 2);
     }
 
     #[test]
