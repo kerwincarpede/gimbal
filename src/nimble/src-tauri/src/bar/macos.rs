@@ -584,10 +584,11 @@ fn observe(app: &AppHandle) {
 /// Reads the app in front and tells every shown bar when it changed. Icons are
 /// read once per app, so this stays cheap.
 fn update_front_app(app: &AppHandle) {
-    let next = menus::current_front_app();
+    let current = menus::current_front_app();
     let state = app.state::<State>();
     let snapshots = {
         let mut registry = state.registry.lock().unwrap();
+        let next = menus::shown_after(&registry.front_app, current, std::process::id() as i32);
         if registry.front_app == next {
             return;
         }

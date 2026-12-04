@@ -76,6 +76,20 @@ pub(super) fn count_apps(
     apps
 }
 
+/// The app the bar shows after a change. Nimble itself never replaces it:
+/// opening a panel or clicking the bar can make Nimble the front app, and the
+/// panel is there to hide, quit and list the app that was in front before.
+pub(crate) fn shown_after(
+    previous: &Option<FrontApp>,
+    current: Option<FrontApp>,
+    own_pid: i32,
+) -> Option<FrontApp> {
+    match current {
+        Some(app) if app.pid == own_pid => previous.clone(),
+        other => other,
+    }
+}
+
 /// Where in `located` the window with this ID is, so its Accessibility
 /// element can be found again.
 pub(super) fn position_of(located: &[(Option<u64>, Option<String>)], window: u64) -> Option<usize> {
@@ -124,6 +138,30 @@ pub(super) fn data_url(png: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn app(pid: i32, name: &str) -> FrontApp {
+        FrontApp {
+            pid,
+            name: name.into(),
+            bundle_id: None,
+            icon: None,
+        }
+    }
+
+    #[test]
+    fn nimble_never_replaces_the_app_that_was_in_front() {
+        let calculator = Some(app(7, "Calculator"));
+        assert_eq!(
+            shown_after(&calculator, Some(app(1, "Nimble")), 1),
+            calculator
+        );
+        assert_eq!(shown_after(&None, Some(app(1, "Nimble")), 1), None);
+        assert_eq!(
+            shown_after(&calculator, Some(app(9, "Notes")), 1),
+            Some(app(9, "Notes"))
+        );
+        assert_eq!(shown_after(&calculator, None, 1), None);
+    }
 
     #[test]
     fn a_window_is_found_again_by_its_id_among_the_located_ones() {

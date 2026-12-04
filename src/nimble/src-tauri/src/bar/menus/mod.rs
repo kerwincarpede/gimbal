@@ -12,7 +12,7 @@ use serde_json::Value;
 use tauri::WebviewWindow;
 
 #[cfg(target_os = "macos")]
-pub(crate) use front_app::FrontApp;
+pub(crate) use front_app::{FrontApp, shown_after};
 #[cfg(target_os = "macos")]
 pub(super) use macos::current_front_app;
 

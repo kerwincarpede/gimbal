@@ -822,6 +822,18 @@ describe("front app panel", () => {
     expect(commands.indexOf("bar_panel_close")).toBeLessThan(commands.lastIndexOf("menus"));
   });
 
+  it.each([
+    ["Quit", { kind: "quitApp", pid: 42 }],
+    ["Hide", { kind: "hideApp", pid: 42 }],
+  ])("closes the panel, then asks to %s the app shown in the bar", async (name, request) => {
+    const calls = mockFront(withApp(displayState(3)));
+    fireEvent.click(await screen.findByRole("button", { name: "Notes, front app" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: new RegExp(`^${name} Notes`) }));
+    await waitFor(() => expect(calls).toContainEqual({ cmd: "menus", payload: { request } }));
+    const commands = calls.map(({ cmd }) => cmd);
+    expect(commands.indexOf("bar_panel_close")).toBeLessThan(commands.lastIndexOf("menus"));
+  });
+
   it("is a stop on the bar's keyboard path before the Workspaces", async () => {
     mockFront(withApp(displayState(3)));
     await screen.findByRole("main");
