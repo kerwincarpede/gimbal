@@ -4,6 +4,7 @@ use std::{
     cell::{Cell, RefCell},
     ffi::c_void,
     sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use core_foundation::{
@@ -19,13 +20,33 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use super::{
     audio::{Listener, Output},
+    awake::{Awake, AwakeError},
     clock, power,
-    reading::{self, Refresh},
-    reading_types::{Audio, Battery, Clock, Snapshot},
+    reading::{self, Changes, Refresh},
+    reading_types::{Audio, Battery, Clock, DisplayAwake, Snapshot},
 };
 
 #[derive(Default)]
-struct State(Mutex<Snapshot>);
+struct State(Mutex<DeviceState>);
+
+#[derive(Default)]
+struct DeviceState {
+    reading: Snapshot,
+    awake: DisplayAwakeState,
+    awake_stop_chord: Option<String>,
+}
+
+impl DeviceState {
+    fn sync_display_awake(&mut self) -> Changes {
+        let awake = self.awake.since_ms().map(|since_ms| DisplayAwake {
+            since_ms,
+            stop_chord: self.awake_stop_chord.clone(),
+        });
+        self.reading.set_display_awake(awake)
+    }
+}
+
+type DisplayAwakeState = Awake<power::DisplayAssertion>;
 
 thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
@@ -117,7 +138,47 @@ pub(in crate::bar) fn set_visible(app: &AppHandle, visible: bool) {
 }
 
 pub(super) fn current(app: &AppHandle) -> Snapshot {
-    app.state::<State>().0.lock().unwrap().clone()
+    app.state::<State>().0.lock().unwrap().reading.clone()
+}
+
+pub(super) fn toggle_display_awake(app: &AppHandle) -> Result<(), AwakeError> {
+    change_display_awake(app, |awake| {
+        let elapsed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        awake.toggle(
+            elapsed.as_millis().try_into().unwrap_or(u64::MAX),
+            power::DisplayAssertion::acquire,
+        )
+    })
+}
+
+pub(super) fn stop_display_awake(app: &AppHandle) -> Result<(), AwakeError> {
+    change_display_awake(app, Awake::stop)
+}
+
+pub(super) fn set_awake_stop_chord(app: &AppHandle, chord: Option<String>) {
+    let _ = update::<std::convert::Infallible>(app, |state| {
+        state.awake_stop_chord = chord;
+        Ok(state.sync_display_awake())
+    });
+}
+
+pub(super) fn shutdown(app: &AppHandle) {
+    if let Err(error) = change_display_awake(app, Awake::shutdown) {
+        eprintln!("{error}");
+    }
+}
+
+fn change_display_awake(
+    app: &AppHandle,
+    change: impl FnOnce(&mut DisplayAwakeState) -> Result<(), AwakeError>,
+) -> Result<(), AwakeError> {
+    update(app, |state| {
+        change(&mut state.awake)?;
+        Ok(state.sync_display_awake())
+    })
+    .map(drop)
 }
 
 pub(super) fn with_bar<T>(
@@ -199,15 +260,29 @@ fn refresh(change: Refresh, generation: Option<u64>) {
 }
 
 fn read_and_publish(app: &AppHandle, reader: &Reader, change: Refresh) -> Snapshot {
-    let mut reading = current(app);
-    let changes = reading.refresh(reader, change);
+    let Ok(reading) = update::<std::convert::Infallible>(app, |state| {
+        Ok(state.reading.refresh(reader, change))
+    });
+    reading
+}
+
+/// Applies a change under the lock, publishes it, and returns the new reading.
+fn update<E>(
+    app: &AppHandle,
+    change: impl FnOnce(&mut DeviceState) -> Result<Changes, E>,
+) -> Result<Snapshot, E> {
+    let (changes, reading) = {
+        let state = app.state::<State>();
+        let mut state = state.0.lock().unwrap();
+        let changes = change(&mut state)?;
+        (changes, state.reading.clone())
+    };
     if changes.any() {
-        *app.state::<State>().0.lock().unwrap() = reading.clone();
         for label in super::super::macos::device_reading_targets(app, &changes) {
             send(app, &label, &reading);
         }
     }
-    reading
+    Ok(reading)
 }
 
 extern "C" fn power_changed(_: *mut c_void) {

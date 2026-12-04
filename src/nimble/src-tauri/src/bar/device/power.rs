@@ -1,4 +1,4 @@
-//! IOKit snapshot and run-loop notifications for the internal battery.
+//! IOKit battery notifications and display-sleep assertions.
 
 use std::{ffi::c_void, ptr::null_mut};
 
@@ -9,10 +9,14 @@ use core_foundation::{
     dictionary::{CFDictionary, CFDictionaryRef},
     number::CFNumber,
     runloop::{CFRunLoopSource, CFRunLoopSourceRef},
-    string::CFString,
+    string::{CFString, CFStringRef},
 };
 
-use super::{reading::power_status, reading_types::Battery};
+use super::{
+    awake::{Assertion, AwakeError},
+    reading::power_status,
+    reading_types::Battery,
+};
 
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
@@ -24,6 +28,59 @@ unsafe extern "C" {
         callback: extern "C" fn(*mut c_void),
         context: *mut c_void,
     ) -> CFRunLoopSourceRef;
+    fn IOPMAssertionCreateWithName(
+        kind: CFStringRef,
+        level: u32,
+        name: CFStringRef,
+        id: *mut u32,
+    ) -> i32;
+    fn IOPMAssertionRelease(id: u32) -> i32;
+}
+
+/// The IOKit assertion used by `caffeinate -d`, not a system-sleep assertion.
+pub(super) struct DisplayAssertion(Option<u32>);
+
+impl DisplayAssertion {
+    pub(super) fn acquire() -> Result<Self, AwakeError> {
+        const ASSERTION_LEVEL_ON: u32 = 255;
+        let kind = CFString::new("PreventUserIdleDisplaySleep");
+        let name = CFString::new("Nimble: Keep the display awake");
+        let mut id = 0;
+        // SAFETY: Both strings live through the call and `id` is writable.
+        let result = unsafe {
+            IOPMAssertionCreateWithName(
+                kind.as_concrete_TypeRef(),
+                ASSERTION_LEVEL_ON,
+                name.as_concrete_TypeRef(),
+                &mut id,
+            )
+        };
+        if result == 0 {
+            Ok(Self(Some(id)))
+        } else {
+            Err(AwakeError::Acquire(result))
+        }
+    }
+}
+
+impl Assertion for DisplayAssertion {
+    fn release(&mut self) -> Result<(), AwakeError> {
+        if let Some(id) = self.0 {
+            // SAFETY: The ID was acquired by this handle and has not been released.
+            let result = unsafe { IOPMAssertionRelease(id) };
+            if result != 0 {
+                return Err(AwakeError::Release(result));
+            }
+            self.0 = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for DisplayAssertion {
+    fn drop(&mut self) {
+        let _ = self.release();
+    }
 }
 
 pub(super) fn notification_source(callback: extern "C" fn(*mut c_void)) -> Option<CFRunLoopSource> {

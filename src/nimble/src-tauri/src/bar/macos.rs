@@ -68,16 +68,18 @@ struct PanelState {
 
 impl PanelState {
     fn catch_up_device(&self, previous: Option<&Self>, reused: bool, send: impl FnOnce()) {
-        if !self.shown || (!reused && previous.is_none()) {
+        if !self.shown {
             return;
         }
-        let interests = device::Interests::from_display(&self.display);
-        let before = previous
-            .filter(|panel| panel.shown)
-            .map_or_else(device::Interests::default, |panel| {
-                device::Interests::from_display(&panel.display)
-            });
-        if interests.newly_visible(before) {
+        // A returning webview may have missed a change to the cup, even if
+        // all its device widgets are off. New webviews read on mount.
+        if reused
+            || previous.is_some_and(|panel| {
+                !panel.shown
+                    || device::Interests::from_display(&self.display)
+                        .newly_visible(device::Interests::from_display(&panel.display))
+            })
+        {
             send();
         }
     }
@@ -1660,6 +1662,38 @@ mod tests {
         });
         registry.panels.insert(a.clone(), enabled);
         assert_eq!(registry.device_reading_targets(&changes), vec![a, b]);
+    }
+
+    #[test]
+    fn display_awake_reaches_visible_bars_even_without_device_widgets() {
+        let (a, mut shown) = panel("a", true, 32);
+        shown.display.widgets = ["clock", "battery", "volume"]
+            .map(|id| settings::WidgetSetting {
+                id: id.into(),
+                enabled: false,
+            })
+            .to_vec();
+        let (b, other) = panel("b", true, 32);
+        let mut hidden = shown.clone();
+        hidden.shown = false;
+        let registry = Registry {
+            panels: BTreeMap::from([
+                (a.clone(), shown.clone()),
+                (b.clone(), other),
+                ("hidden".into(), hidden.clone()),
+            ]),
+            ..Registry::default()
+        };
+        assert_eq!(
+            registry.device_reading_targets(&device::Changes::display_awake()),
+            vec![a, b]
+        );
+
+        let mut catch_ups = 0;
+        shown.catch_up_device(Some(&hidden), false, || catch_ups += 1);
+        shown.catch_up_device(None, true, || catch_ups += 1);
+        shown.catch_up_device(None, false, || panic!("new bars read on mount"));
+        assert_eq!(catch_ups, 2);
     }
 
     #[test]

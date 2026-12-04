@@ -16,6 +16,15 @@ pub(super) struct Sample {
     pub clock: Option<Clock>,
     pub battery: Option<Battery>,
     pub audio: Option<Audio>,
+    pub display_awake: Option<DisplayAwake>,
+}
+
+/// The active display-sleep assertion, mirrored by `DeviceDisplayAwake`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DisplayAwake {
+    pub since_ms: u64,
+    pub stop_chord: Option<String>,
 }
 
 /// The system-formatted clock, mirrored by `DeviceClock`.

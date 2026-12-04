@@ -170,6 +170,15 @@ describe("window keys", () => {
     expect(applyPlan(settings, plan, true).shortcuts?.direct).toMatchObject({ "Alt+L": "focus right", "Alt+Shift+H": "move left", "Alt+Slash": "toggle-layout", "Alt+B": "bar-focus" });
   });
 
+  it("does not replace an Alt+C binding when suggesting display awake", () => {
+    const settings = keys({ "Alt+C": { run: "open -a Calendar" } });
+    const plan = suggestions(settings, [], [], "macos", "window");
+    expect(plan).toContainEqual({
+      cell: { kind: "window", command: "toggle-display-awake" }, chord: "Alt+C", skipped: "Already runs a command.",
+    });
+    expect(applyPlan(settings, plan, true).shortcuts?.direct?.["Alt+C"]).toEqual({ run: "open -a Calendar" });
+  });
+
   it("suggests Alt+B for bar-focus and keeps a key the user already bound", () => {
     const empty = suggestions(keys({}), ["Code"], [], "macos", "window");
     expect(empty).toContainEqual({ cell: { kind: "window", command: "bar-focus" }, chord: "Alt+B" });

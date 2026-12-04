@@ -4,10 +4,11 @@
 .bar-device-clock { gap: 8px; }
 .bar-device-icon { flex: none; width: 16px; height: 16px; }
 .bar-battery-icon { width: 19px; }
+.bar-device-cup { color: var(--signal); }
 
 .bar-rail .bar-device-widget { font-size: 10px; gap: 1px; }
 .bar-rail .bar-device-clock { font-size: 9px; }
-.bar-rail .bar-device-widget .bar-device-icon { width: 12px; height: 12px; }
+.bar-rail :is(.bar-device-widget, .bar-device-cup) .bar-device-icon { width: 12px; height: 12px; }
 
 /* Sized from the panel, so every layout draws the same panel. */
 .bar-device-detail { display: grid; gap: 10px; container-type: inline-size; }
@@ -50,3 +51,7 @@
   box-shadow: none;
 }
 .bar-device-error { margin: 0; color: var(--bad); line-height: 1.25; }
+
+.bar-device-awake { display: flex; align-items: center; gap: 6px; }
+.bar-device-awake svg { color: var(--signal); }
+.bar-device-awake kbd { color: var(--bar-ink); font: inherit; font-family: var(--bar-mono); }

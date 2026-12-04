@@ -2202,6 +2202,8 @@ fn run_loop(
     let mut bar_workspaces = None;
     #[cfg(target_os = "macos")]
     let mut bar_overview = None;
+    #[cfg(target_os = "macos")]
+    let mut awake_chord = None;
     loop {
         let now = Instant::now();
         if now >= tick {
@@ -2255,6 +2257,14 @@ fn run_loop(
                 .keys
                 .sync(app, &tx, &config.shortcuts, false, Instant::now());
         }
+        #[cfg(target_os = "macos")]
+        {
+            let next = key_loop.keys.direct_chord(Action::ToggleDisplayAwake);
+            if awake_chord != next {
+                awake_chord = next;
+                crate::bar::device::set_awake_stop_chord(app, next.map(|key| key.to_string()));
+            }
+        }
         let until = [
             Some(tick),
             key_loop.keys.repeat_at(),
@@ -2298,17 +2308,20 @@ fn run_loop(
             }
             Some(Binding::Escape) | None => continue,
         };
-        let result = if action == Action::BarFocus {
-            // The bar is a window of this app, so no tiling is needed.
-            if manager.state.lock().unwrap().tiling() {
-                crate::bar::focus(app)
-            } else {
-                Err("Enable and resume the window manager first.".into())
+        let result = match action {
+            Action::ToggleDisplayAwake => crate::bar::device::toggle_display_awake(app),
+            Action::BarFocus => {
+                if manager.state.lock().unwrap().tiling() {
+                    crate::bar::focus(app)
+                } else {
+                    Err("Enable and resume the window manager first.".into())
+                }
             }
-        } else {
-            // A window command acts on the app in front, not on the bar.
-            crate::bar::release_keyboard();
-            key_loop.window_binding(manager, action, &mut config, &settings)
+            _ => {
+                // A window command acts on the app in front, not on the bar.
+                crate::bar::release_keyboard();
+                key_loop.window_binding(manager, action, &mut config, &settings)
+            }
         };
         if action == Action::Reload && result.is_ok() {
             tick = Instant::now();
@@ -2657,6 +2670,19 @@ pub(crate) fn recover_before_exit(
     let _ = (app, code, api);
 }
 
+fn run_cli_action(action: Action, text: &str) -> Result<(), String> {
+    if !cfg!(target_os = "macos") && action == Action::ToggleDisplayAwake {
+        return Err(crate::bar::device::DISPLAY_AWAKE_UNSUPPORTED.into());
+    }
+    #[cfg(unix)]
+    return endpoint::client(text, None, false);
+    #[cfg(not(unix))]
+    {
+        let _ = text;
+        Err("Window management is unsupported in this session.".into())
+    }
+}
+
 /// Dispatches recognised CLI commands before any GUI plugins start.
 pub fn dispatch() -> Option<i32> {
     let mut args = std::env::args_os().skip(1);
@@ -2666,16 +2692,11 @@ pub fn dispatch() -> Option<i32> {
         let mut words = vec![command.to_owned()];
         words.extend(args.map(|arg| arg.to_string_lossy().into_owned()));
         let text = words.join(" ");
-        if Action::parse(&text).is_none() {
+        let Some(action) = Action::parse(&text) else {
             eprintln!("Unknown window command: {text}");
             return Some(2);
-        }
-        #[cfg(unix)]
-        let result = endpoint::client(&text, None, false);
-        #[cfg(not(unix))]
-        let result: Result<(), String> =
-            Err("Window management is unsupported in this session.".into());
-        return Some(match result {
+        };
+        return Some(match run_cli_action(action, &text) {
             Ok(()) => 0,
             Err(error) => {
                 eprintln!("{error}");
@@ -2758,6 +2779,21 @@ pub fn dispatch() -> Option<i32> {
             1
         }
     })
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod platform_tests {
+    use super::*;
+
+    #[test]
+    fn display_awake_does_not_need_a_running_manager_to_report_unsupported() {
+        let text = "toggle-display-awake";
+        let action = Action::parse(text).unwrap();
+        assert_eq!(
+            run_cli_action(action, text),
+            Err("Keeping the display awake requires macOS.".into())
+        );
+    }
 }
 
 #[cfg(all(test, unix))]

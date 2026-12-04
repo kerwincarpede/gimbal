@@ -3,7 +3,7 @@ import { mockWindows } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { mockCommands } from "../../test/mockCommands";
-import { BAR_STATE_EVENT, type BarLayout, type BarPanel, type BarState } from "../api";
+import { BAR_FOCUS_EVENT, BAR_STATE_EVENT, type BarLayout, type BarPanel, type BarState } from "../api";
 import BarWindow from "../BarWindow";
 import * as workspaceButtons from "../WorkspaceButtons";
 import { deviceReadingEvent, type DeviceAudio, type DeviceReading } from "./api";
@@ -11,7 +11,7 @@ import { batteryStatus, clockDate, currentWeek } from "./format";
 
 const minuteMs = Date.UTC(2026, 11, 3, 10, 42);
 const audio = { outputId: 12, name: "MacBook Pro Speakers", volume: 45, volumeSettable: true, muted: false, muteSettable: true };
-const reading = { revision: 1, clock: { time: "10:42", minuteMs, offsetSeconds: 0, firstWeekday: 1 }, battery: { percent: 82, power: { kind: "discharging", minutes: 370 } }, audio } satisfies DeviceReading;
+const reading = { revision: 1, clock: { time: "10:42", minuteMs, offsetSeconds: 0, firstWeekday: 1 }, battery: { percent: 82, power: { kind: "discharging", minutes: 370 } }, audio, displayAwake: null } satisfies DeviceReading;
 const panel: BarPanel = { id: "device", session: 2, width: 440, height: 340, inset: 0, lastStart: 800, overview: null };
 const state = (layout: BarLayout, narrow = false): BarState => ({
   display: { id: "local", layout, notchWidth: layout === "wings" ? 160 : 0, notchHeight: layout === "wings" ? 32 : 0, notchOffset: 0, narrow, widgets: [] },
@@ -62,6 +62,93 @@ it.each([
   expect(trigger).toHaveAttribute("aria-expanded", "true");
   fireEvent.keyDown(dialog, { key: "Escape" });
   expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_panel_close" }));
+});
+
+it.each(["wings", "full", "rail-left", "rail-right"] as const)("shows a stop-only cup by the battery in the %s layout", async (layout) => {
+  const calls = mockCommands({
+    bar_state: () => state(layout),
+    device_reading: () => reading,
+    set_display_awake: () => null,
+  });
+  render(<BarWindow />);
+  const battery = await screen.findByRole("button", { name: /^Battery:/ });
+  expect(screen.queryByRole("button", { name: "Let the display sleep" })).not.toBeInTheDocument();
+
+  await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 2, displayAwake: { sinceMs: minuteMs, stopChord: null } }));
+  const cup = screen.getByRole("button", { name: "Let the display sleep" });
+  expect(battery.nextElementSibling).toBe(cup);
+  fireEvent.click(cup);
+  expect(calls).toContainEqual({ cmd: "set_display_awake", payload: { enabled: false } });
+  expect(calls.some(({ cmd }) => cmd === "bar_panel_open")).toBe(false);
+  expect(cup).toBeInTheDocument();
+
+  await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 3 }));
+  expect(cup).not.toBeInTheDocument();
+});
+
+it("reaches the cup by keyboard without changing Workspace arrow navigation", async () => {
+  const calls = mockCommands({
+    bar_state: () => state("full"),
+    bar_release: () => null,
+    device_reading: () => ({ ...reading, displayAwake: { sinceMs: minuteMs, stopChord: null } }),
+    set_display_awake: () => null,
+  });
+  render(<BarWindow />);
+  const cup = await screen.findByRole("button", { name: "Let the display sleep" });
+  const current = screen.getByRole("button", { name: "Workspace Code" });
+  await act(() => emit(BAR_FOCUS_EVENT));
+  expect(current).toHaveFocus();
+  fireEvent.keyDown(current, { key: "ArrowRight" });
+  expect(current).toHaveFocus();
+  for (const name of ["CPU unavailable", "Memory unavailable", /^Battery:/, "Let the display sleep"]) {
+    fireEvent.keyDown(document.activeElement as Element, { key: "Tab" });
+    expect(screen.getByRole("button", { name })).toHaveFocus();
+  }
+  fireEvent.keyDown(cup, { key: "Enter" });
+  expect(calls).toContainEqual({ cmd: "set_display_awake", payload: { enabled: false } });
+  expect(calls.some(({ cmd }) => cmd === "bar_release")).toBe(true);
+});
+
+it.each(["no battery", "battery widget off"] as const)("still shows the cup with %s", async (condition) => {
+  const initial = state("full");
+  if (condition === "battery widget off") initial.display.widgets = [{ id: "battery", enabled: false }];
+  mockCommands({
+    bar_state: () => initial,
+    device_reading: () => ({
+      ...reading, battery: condition === "no battery" ? null : reading.battery,
+      displayAwake: { sinceMs: minuteMs, stopChord: null },
+    }),
+  });
+  render(<BarWindow />);
+  expect(await screen.findByRole("button", { name: "Let the display sleep" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^Battery:/ })).not.toBeInTheDocument();
+});
+
+it("shows elapsed time and the current stop key only while the display is kept awake", async () => {
+  const displayAwake = { sinceMs: minuteMs - 500, stopChord: "alt+KeyC" };
+  const calls = mockCommands({
+    bar_state: () => ({ ...state("full"), panel }),
+    bar_panel_close: () => null,
+    device_reading: () => ({ ...reading, displayAwake }),
+    set_display_awake: () => null,
+  });
+  render(<BarWindow />);
+  const dialog = await screen.findByRole("dialog", { name: "Device" });
+  expect(await within(dialog).findByText(/Display kept awake/)).toHaveTextContent("less than 1 min · Press ⌥C to stop");
+
+  const clock = { ...reading.clock, time: "11:47", minuteMs: minuteMs + 65 * 60_000 };
+  await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 2, clock, displayAwake: { ...displayAwake, stopChord: null } }));
+  const line = within(dialog).getByText(/Display kept awake/);
+  expect(line).toHaveTextContent("Display kept awake · 1 h 5 min");
+  expect(line).not.toHaveTextContent("to stop");
+
+  const cup = screen.getByRole("button", { name: "Let the display sleep" });
+  fireEvent.pointerDown(cup);
+  fireEvent.click(cup);
+  expect(calls.some(({ cmd }) => cmd === "bar_panel_close")).toBe(false);
+  await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 3, clock }));
+  expect(dialog).toBeInTheDocument();
+  expect(line).not.toBeInTheDocument();
 });
 
 it("moves the date to the panel on a narrow display and omits a missing battery", async () => {
@@ -299,12 +386,15 @@ it("keeps Device entry points in the compact group with a crowded notched bar", 
   const initial = state("wings", true);
   mockCommands({
     bar_state: () => ({ ...initial, workspaces: { managing: true, rows: Array.from({ length: 12 }, (_, i) => ({ name: `Workspace with a long name ${i}`, displayId: "local", showing: i === 11, focused: i === 11, windows: 1 })) } }),
-    device_reading: () => ({ ...reading, clock: { ...reading.clock, time: "10:42 AM" } }),
+    device_reading: () => ({ ...reading, clock: { ...reading.clock, time: "10:42 AM" }, displayAwake: { sinceMs: minuteMs, stopChord: null } }),
   });
   render(<BarWindow />);
   const clock = await screen.findByRole("button", { name: /^Clock:/ });
   expect(clock).toHaveTextContent(/^10:42 AM$/);
-  expect(clock.closest(".bar-trailing")).toContainElement(screen.getByRole("button", { name: "Close Workspace bar" }));
+  const trailing = clock.closest(".bar-trailing");
+  expect(trailing?.parentElement).toHaveClass("bar-trailing-track");
+  expect(trailing).toContainElement(screen.getByRole("button", { name: "Close Workspace bar" }));
+  expect(trailing).toContainElement(screen.getByRole("button", { name: "Let the display sleep" }));
   expect(screen.getByRole("navigation", { name: "Workspaces" })).toHaveClass("bar-split");
   expect(screen.getByRole("button", { name: "3 more Workspaces" })).toBeInTheDocument();
 });

@@ -1,4 +1,4 @@
-use super::reading_types::{Audio, Battery, Clock, Power, Snapshot};
+use super::reading_types::{Audio, Battery, Clock, DisplayAwake, Power, Snapshot};
 
 pub(super) trait Reader {
     fn clock(&self) -> Option<Clock>;
@@ -54,6 +54,7 @@ pub(in crate::bar) struct Changes {
     battery: bool,
     volume: bool,
     detail: bool,
+    display_awake: bool,
 }
 
 impl Changes {
@@ -66,12 +67,21 @@ impl Changes {
         }
     }
 
+    pub fn display_awake() -> Self {
+        Self {
+            display_awake: true,
+            ..Self::default()
+        }
+    }
+
     pub fn any(&self) -> bool {
-        self.clock || self.battery || self.volume || self.detail
+        self.clock || self.battery || self.volume || self.detail || self.display_awake
     }
 
     pub fn affects(&self, interests: Interests, panel_open: bool) -> bool {
-        (panel_open && self.any())
+        // The cup is independent of which device widgets are configured.
+        self.display_awake
+            || (panel_open && self.any())
             || (interests.clock && self.clock)
             || (interests.battery && self.battery)
             || (interests.volume && self.volume)
@@ -106,17 +116,29 @@ impl Snapshot {
             clock: self.sample.clock.as_ref().map(clock_summary)
                 != next.clock.as_ref().map(clock_summary),
             battery: self.sample.battery != next.battery,
-            // The initial reading mounts the unavailable-volume trigger too.
-            volume: self.revision == 0 && next.clock.is_some()
+            // The initial device sample mounts the unavailable-volume trigger too,
+            // even if an assertion already advanced the revision.
+            volume: (self.sample.clock.is_none() && next.clock.is_some())
                 || volume_summary(self.sample.audio.as_ref())
                     != volume_summary(next.audio.as_ref()),
             detail: self.sample != next,
+            display_awake: false,
         };
         if changes.any() {
             self.sample = next;
             self.revision += 1;
         }
         changes
+    }
+
+    /// Publish a change to display awake without sampling the other sources.
+    pub(super) fn set_display_awake(&mut self, awake: Option<DisplayAwake>) -> Changes {
+        if self.sample.display_awake == awake {
+            return Changes::default();
+        }
+        self.sample.display_awake = awake;
+        self.revision += 1;
+        Changes::display_awake()
     }
 }
 
@@ -284,6 +306,45 @@ mod tests {
         assert_eq!(reader.calls.replace(0), 4);
         assert!(!snapshot.refresh(&reader, Refresh::Audio).any());
         assert_eq!(snapshot.revision, 4);
+    }
+
+    #[test]
+    fn publishes_display_awake_on_change_and_keeps_it_across_device_refreshes() {
+        let mut snapshot = Snapshot::default();
+        let reader = FakeReader::default();
+        let awake = Some(DisplayAwake {
+            since_ms: 123,
+            stop_chord: Some("alt+KeyC".into()),
+        });
+        assert!(!snapshot.set_display_awake(None).any());
+        assert!(
+            snapshot
+                .set_display_awake(awake.clone())
+                .affects(Interests::default(), false)
+        );
+        assert!(!snapshot.set_display_awake(awake.clone()).any());
+        assert_eq!(snapshot.revision, 1);
+        let changes = snapshot.refresh(&reader, Refresh::All);
+        assert!(changes.affects(
+            Interests {
+                volume: true,
+                ..Interests::default()
+            },
+            false
+        ));
+        assert!(!changes.affects(Interests::default(), false));
+        assert_eq!(snapshot.sample.display_awake, awake);
+        assert_eq!(
+            serde_json::to_value(&snapshot).unwrap()["displayAwake"],
+            serde_json::json!({ "sinceMs": 123, "stopChord": "alt+KeyC" })
+        );
+        assert!(
+            snapshot
+                .set_display_awake(None)
+                .affects(Interests::default(), false)
+        );
+        assert_eq!(snapshot.revision, 3);
+        assert!(serde_json::to_value(&snapshot).unwrap()["displayAwake"].is_null());
     }
 
     #[test]

@@ -23,6 +23,12 @@ export function duration(minutes: number) {
   return hours === 0 ? `${remainder} min` : remainder === 0 ? `${hours} h` : `${hours} h ${remainder} min`;
 }
 
+/** The panel updates on the existing clock readings, not on a second timer. */
+export function awakeDuration(sinceMs: number, minuteMs: number) {
+  const minutes = Math.floor((minuteMs - sinceMs) / 60_000);
+  return minutes < 1 ? "less than 1 min" : duration(minutes);
+}
+
 export function batteryStatus({ power }: DeviceBattery) {
   switch (power.kind) {
     case "charging": return power.minutes === null ? "Charging · estimating time" : `Charging · about ${duration(power.minutes)} until full`;

@@ -5,8 +5,10 @@ import "@fontsource-variable/geist-mono";
 import { Icon } from "../app/icons";
 import { liveWorkspaces } from "../live-workspaces/api";
 import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, barClose, barOpenWorkspaces, barPanelClose, barPanelOpen, barRelease, barState, type BarPanelId, type BarState } from "./api";
+import { stopDisplayAwake } from "./device/api";
 import { DeviceWidget } from "./device/DeviceWidget";
 import { DeviceReadings } from "./device/deviceReadings";
+import { DisplayAwakeCup } from "./device/DisplayAwake";
 import { DeviceReadingsContext, useDeviceSubscription } from "./device/useDeviceReading";
 import { PanelHost } from "./panels/PanelHost";
 import { moveFocus } from "./keyboard";
@@ -17,8 +19,8 @@ import { limitSlots, splitSlots, workspaceSlots } from "./workspaces";
 import { widgetGroups } from "./widgets";
 import "./bar.css";
 
-const PANEL_STOPS = ".bar-system-reading, .bar-ai-reading, .bar-device-widget";
-const FOCUS_STOPS = `nav .bar-slot, ${PANEL_STOPS}`;
+const WIDGET_STOPS = ".bar-system-reading, .bar-ai-reading, .bar-device-widget, .bar-device-cup";
+const FOCUS_STOPS = `nav .bar-slot, ${WIDGET_STOPS}`;
 
 /** A bar lives in its own webview and only updates when Rust sends new state. */
 export default function BarWindow() {
@@ -82,8 +84,8 @@ function Bar() {
     await liveWorkspaces({ kind: "manage", action: { switch: name } });
   });
 
-  const stops = (includePanels: boolean) => Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(
-    includePanels ? FOCUS_STOPS : "nav .bar-slot",
+  const stops = (includeWidgets: boolean) => Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(
+    includeWidgets ? FOCUS_STOPS : "nav .bar-slot",
   ) ?? []);
   const leave = () => {
     setKeyboard(false);
@@ -100,7 +102,7 @@ function Bar() {
     }
     if (panel) return;
     const active = document.activeElement;
-    const buttons = stops(event.key === "Tab" || Boolean(active?.matches(PANEL_STOPS)));
+    const buttons = stops(event.key === "Tab" || Boolean(active?.matches(WIDGET_STOPS)));
     const index = buttons.findIndex((button) => button === active);
     if (event.key === "Enter" || event.key === " ") {
       if (index >= 0) {
@@ -127,7 +129,7 @@ function Bar() {
   useEffect(() => {
     if (!panel) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Element && !event.target.closest(".bar-panel, [data-panel-trigger]")) {
+      if (event.target instanceof Element && !event.target.closest(".bar-panel, [data-panel-trigger], .bar-device-cup")) {
         closePanel();
       }
     };
@@ -237,6 +239,12 @@ function Bar() {
       </nav>
     );
   };
+  const cup = <DisplayAwakeCup key="display-awake" onStop={() => run(stopDisplayAwake())} />;
+  // Keep the cup by the battery wherever that widget is ordered, but don't
+  // hide a held assertion on a Mac with no battery or with the widget off.
+  const rightWidgets = groups.right.includes("battery")
+    ? groups.right.flatMap((id) => id === "battery" ? [widget(id), cup] : [widget(id)])
+    : [cup, ...groups.right.map(widget)];
   const open = (
     <button type="button" className="bar-slot bar-control" aria-label="Open Workspaces" title="Open Workspaces" onClick={openWorkspaces}>
       <Icon name="tiles" />
@@ -275,7 +283,7 @@ function Bar() {
         <div className="bar-rail-middle">{groups.centre.map(widget)}</div>
         <div className="bar-rail-bottom" data-panel-owner>
           {problem}
-          {groups.right.map(widget)}
+          {rightWidgets}
           {close}
         </div>
         {detail}
@@ -293,7 +301,7 @@ function Bar() {
       {groups.centre.map(widget)}
       <div className="bar-trailing-track">
         <div className="bar-trailing" data-panel-owner>
-          {groups.right.map(widget)}
+          {rightWidgets}
           {close}
         </div>
       </div>

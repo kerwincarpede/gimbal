@@ -31,12 +31,19 @@ export interface DeviceAudio {
   muteSettable: boolean;
 }
 
+/** Mirrors `DisplayAwake` in src-tauri/src/bar/device/reading_types.rs. */
+export interface DeviceDisplayAwake {
+  sinceMs: number;
+  stopChord: string | null;
+}
+
 /** Mirrors `Snapshot` in src-tauri/src/bar/device/reading_types.rs. */
 export interface DeviceReading {
   revision: number;
   clock: DeviceClock | null;
   battery: DeviceBattery | null;
   audio: DeviceAudio | null;
+  displayAwake: DeviceDisplayAwake | null;
 }
 
 /** Each bar gets its own event name so other webviews do not need to wake. */
@@ -55,4 +62,8 @@ export function setVolume(outputId: number, percent: number): Promise<DeviceRead
 
 export function setMuted(outputId: number, muted: boolean): Promise<DeviceReading> {
   return invoke("set_muted", { outputId, muted });
+}
+
+export function stopDisplayAwake(): Promise<void> {
+  return invoke("set_display_awake", { enabled: false });
 }

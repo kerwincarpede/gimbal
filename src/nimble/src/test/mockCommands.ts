@@ -35,6 +35,7 @@ type Commands = {
   ai_usage: () => AiUsage;
   ai_usage_refresh: () => null;
   device_reading: () => DeviceReading;
+  set_display_awake: (args: { enabled: boolean }) => null;
   set_volume: (args: { outputId: number; percent: number }) => DeviceReading;
   set_muted: (args: { outputId: number; muted: boolean }) => DeviceReading;
   text_scale: () => number;

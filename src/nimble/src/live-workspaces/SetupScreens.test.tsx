@@ -92,8 +92,10 @@ describe("Keys", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use the suggested keys…" }));
     const dialog = screen.getByRole("dialog", { name: "Suggested keys" });
     expect(within(within(dialog).getByRole("region", { name: "Workspaces" })).getAllByRole("row")).toHaveLength(9);
-    expect(within(within(dialog).getByRole("region", { name: "Windows" })).getByRole("rowheader", { name: "Focus left" })).toBeVisible();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Add 26 keys" }));
+    const windows = within(within(dialog).getByRole("region", { name: "Windows" }));
+    expect(windows.getByRole("rowheader", { name: "Focus left" })).toBeVisible();
+    expect(windows.getByRole("row", { name: /Keep the display awake/ })).toHaveTextContent("⌥C");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add 27 keys" }));
     await waitFor(() => expect(saves).toHaveLength(1));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(saves[0].shortcuts?.direct).toMatchObject({
@@ -102,8 +104,10 @@ describe("Keys", () => {
       "Alt+3": "workspace-switch Mail", "Alt+Shift+3": "workspace-send-and-follow Mail",
       "Alt+Comma": "workspace-previous --no-wrap", "Alt+Period": "workspace-next --no-wrap", "Alt+Tab": "workspace-back",
       "Alt+H": "focus left", "Alt+Shift+L": "move right", "Alt+Slash": "toggle-layout", "Alt+Minus": "resize shrink",
+      "Alt+C": "toggle-display-awake",
     });
-    expect(Object.keys(saves[0].shortcuts?.direct ?? {})).toHaveLength(26);
+    expect(Object.keys(saves[0].shortcuts?.direct ?? {})).toHaveLength(27);
+    expect(await screen.findByRole("button", { name: "Keep the display awake: ⌥C. Press to record a new key." })).toBeVisible();
     expect(await screen.findByRole("button", { name: "Switch to Mail: ⌥3. Press to record a new key." })).toBeVisible();
 
     // Record a new key for Web, then reload the page from what was saved.
