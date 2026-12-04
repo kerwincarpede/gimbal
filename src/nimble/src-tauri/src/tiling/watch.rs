@@ -211,14 +211,18 @@ fn run(wanted: &dyn Fn() -> bool) {
             second_wake = None;
             dragging |= down;
         }
-        if dragging && down {
-            // Show where the window would go, following the pointer.
-            crate::dropzone::follow(true);
+        if down {
+            // AX move notifications can arrive after mouse-up. Look for
+            // translation while the window server still shows its held size.
+            dragging |= crate::manager::track_drag();
+            if dragging {
+                crate::dropzone::follow(true);
+            }
         } else if std::mem::take(&mut dragging) {
-            // Released: the drop is where the pointer was now, whatever it
-            // does next.
-            crate::manager::record_drop();
+            // Read the pointer before waiting to access the tiler.
+            crate::manager::record_drop(super::macos::pointer_position());
             crate::dropzone::follow(false);
+            last_heard = Some(Instant::now());
         }
         // A pause with the button still down is not a release: keep the
         // gesture pending and look again until the button is up.

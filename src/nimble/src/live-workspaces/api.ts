@@ -82,7 +82,7 @@ export interface ManagementStatus {
   hooks?: Partial<Record<HookName, HookResult>>;
   /** Parked windows of excluded apps that haven't come back into view yet. */
   pendingExclusionReleases?: PendingExclusionRelease[];
-  displays: (WorkspaceDisplay & { builtIn?: boolean })[];
+  displays: (WorkspaceDisplay & { builtIn?: boolean; availableArea?: WorkspaceDisplay["workArea"] })[];
   workspaces?: WorkspaceState[];
   actionResults?: Record<string, { enter: (ActionResult | null)[]; leave: (ActionResult | null)[] }>;
 }

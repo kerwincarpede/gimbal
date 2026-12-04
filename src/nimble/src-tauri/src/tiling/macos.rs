@@ -35,6 +35,10 @@ use super::{Desktop, FocusedWindowApp, Move, Observed, Rect, WindowId};
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGGetOnlineDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
+    fn CGRectMakeWithDictionaryRepresentation(
+        dictionary: core_foundation::dictionary::CFDictionaryRef,
+        rect: *mut core_graphics::geometry::CGRect,
+    ) -> bool;
 }
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -1377,6 +1381,34 @@ fn place_window(pid: i32, element: &CFType, frame: Rect) -> Result<Option<String
         }
     }
     Ok(error)
+}
+
+/// A title-bar drag can move the window server's frame before the app's
+/// Accessibility frame catches up. Read only the known window's bounds.
+pub(super) fn server_frame(number: u32) -> Option<Rect> {
+    use core_foundation::dictionary::CFDictionary;
+    use core_graphics::{
+        geometry::CGRect,
+        window::{copy_window_info, kCGWindowBounds, kCGWindowListOptionIncludingWindow},
+    };
+    let list = copy_window_info(kCGWindowListOptionIncludingWindow, number)?;
+    let item = *list.get(0)?;
+    // SAFETY: The listed window is represented by a CFDictionary, and the
+    // key is a constant CFString. Neither is retained beyond this lookup.
+    let info: CFDictionary<CFString, CFType> =
+        unsafe { CFDictionary::wrap_under_get_rule(item.cast()) };
+    let key = unsafe { CFString::wrap_under_get_rule(kCGWindowBounds) };
+    let value = info.find(&key)?;
+    let bounds = value.downcast::<CFDictionary>()?;
+    let mut frame = CGRect::new(&CGPoint::new(0.0, 0.0), &CGSize::new(0.0, 0.0));
+    // SAFETY: `bounds` is a live dictionary and `frame` is a writable CGRect.
+    unsafe { CGRectMakeWithDictionaryRepresentation(bounds.as_concrete_TypeRef(), &raw mut frame) }
+        .then(|| Rect {
+            x: frame.origin.x.round() as i32,
+            y: frame.origin.y.round() as i32,
+            width: frame.size.width.round() as i32,
+            height: frame.size.height.round() as i32,
+        })
 }
 
 /// The pointer in desktop points, top-left origin as Accessibility reports.

@@ -6,7 +6,7 @@ Each display has its own bar. The default is three wings on a display with a cam
 
 Select a different Workspace in the bar to switch to it. The Workspace showing on this display has a filled button and shows its name. A ring marks a Workspace showing on another display. A dot marks a Workspace with windows, while empty Workspaces are dimmer. Select the current Workspace or **+N** to open the **Workspaces overview**.
 
-Nimble keeps tiled windows below the bar. The bar hides in a native full-screen Space and while the displays sleep. Use **Close Workspace bar** to give the space back on one display. Turn **Show Workspace bar** off and on to reopen it, or turn it off to close it on every display. To recover parked windows, choose **Bring all windows back** on the **Workspaces** page.
+Nimble keeps tiled windows clear of the bar. The bar hides in a native full-screen Space and while the displays sleep. Use **Close Workspace bar** to give the space back on one display. Turn **Show Workspace bar** off and on to reopen it, or turn it off to close it on every display. To recover parked windows, choose **Bring all windows back** on the **Workspaces** page.
 
 ## Layouts and widgets
 
@@ -15,8 +15,10 @@ In **Workspace bar** settings, each connected display lists its own choices. The
 - **Three wings**: black wings hang from the top edge. The Workspaces split around the camera, with the extra one on the left.
 - **Centre wing**: one black wing holds the whole bar. It grows out from the camera notch, or from the middle of a display without a notch, and folds back when the bar hides. With **Reduce motion** on, it appears and hides at once. Panels open under the control without shifting the wing.
 - **Full bar**: one black bar across the top. The camera notch disappears into it. On a display without a camera the Workspaces sit together in the centre.
-- **Left rail** and **Right rail**: a full-height bar 48 points wide, with the Workspaces under a divider and the right group at the bottom. Labels stay upright. A rail stays clear of the Dock, and on a display with a camera the 32-point row under it stays clear of windows.
+- **Left rail** and **Right rail**: a full-height bar 48 points wide, with the Workspaces under a divider and the right group at the bottom. Labels stay upright. A rail stays clear of the Dock, and on a display with a camera the row under it stays clear of windows.
 - **Default** picks three wings or the full bar for that display.
+
+Nimble applies outer gaps to the area the bar leaves free on each display. **Workspaces → Setup → Spacing** shows the bar's space in the display preview.
 
 Widgets sit in three groups: left, centre and right. The **Front app** widget is in the left group and the Workspaces widget is in the centre. For each widget you can turn it off or move it earlier or later; the order is saved with the display. Widgets that later releases add appear in the same list.
 
