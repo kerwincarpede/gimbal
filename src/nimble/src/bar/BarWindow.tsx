@@ -11,8 +11,7 @@ import { DeviceWidget } from "./device/DeviceWidget";
 import { DeviceReadings } from "./device/deviceReadings";
 import { DisplayAwakeCup } from "./device/DisplayAwake";
 import { DeviceReadingsContext, useDeviceSubscription } from "./device/useDeviceReading";
-import { menus, type AppRequest } from "./menus/api";
-import { FrontAppWidget } from "./menus/FrontAppWidget";
+import { FrontAppWidget } from "./front-app/FrontAppWidget";
 import { PanelHost } from "./panels/PanelHost";
 import { moveFocus } from "./keyboard";
 import { AiUsageReadings, AiUsageWidget } from "./ai-usage/AiUsageWidget";
@@ -22,7 +21,7 @@ import { limitSlots, splitSlots, workspaceSlots } from "./workspaces";
 import { widgetGroups } from "./widgets";
 import "./bar.css";
 
-const WIDGET_STOPS = ".bar-front-app, .bar-system-reading, .bar-ai-reading, .bar-device-widget, .bar-device-cup";
+const WIDGET_STOPS = ".bar-system-reading, .bar-ai-reading, .bar-device-widget, .bar-device-cup";
 const FOCUS_STOPS = `nav .bar-slot, ${WIDGET_STOPS}`;
 
 /** A bar lives in its own webview and only updates when Rust sends new state. */
@@ -86,12 +85,6 @@ function Bar() {
   const switchFromOverview = (name: string) => changePanel(async () => {
     await barPanelClose();
     await liveWorkspaces({ kind: "manage", action: { switch: name } });
-  });
-
-  // Closes the panel first, so the app gets the keyboard back before it is hidden, quit or focused.
-  const runApp = (request: AppRequest) => changePanel(async () => {
-    await barPanelClose();
-    await menus(request);
   });
 
   const stops = (includeWidgets: boolean) => Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(
@@ -224,10 +217,6 @@ function Bar() {
     "--bar-camera-offset": `${display.notchOffset}px`,
   } as CSSProperties;
   const groups = widgetGroups(display.widgets);
-  // The Workspace showing on this display, which the front app panel lists the other apps of.
-  const showing = workspaces.managing
-    ? workspaces.rows.find((row) => row.showing && row.displayId === display.id)?.name ?? null
-    : null;
   // Keep a System entry point on narrow displays when only Memory is enabled.
   const memoryIconOnly = display.narrow && !groups.right.includes("cpu");
   const widget = (id: string) => {
@@ -249,10 +238,7 @@ function Bar() {
         expanded={panel?.id === "device"} onOpen={(trigger) => togglePanel("device", trigger)} />;
     }
     if (id === "frontApp") {
-      return state.frontApp && (
-        <FrontAppWidget key={id} app={state.frontApp} iconOnly={display.narrow || rail} expanded={panel?.id === "frontApp"}
-          onClick={(event) => togglePanel("frontApp", event.currentTarget)} />
-      );
+      return state.frontApp && <FrontAppWidget key={id} app={state.frontApp} iconOnly={display.narrow || rail} />;
     }
     if (id !== "workspaces") return null;
     return (
@@ -288,7 +274,7 @@ function Bar() {
   );
   const className = `workspace-bar bar-${display.layout}${rail ? " bar-rail" : ""}${display.narrow ? " bar-narrow" : ""}`;
 
-  const detail = panel && (panel.id !== "overview" || workspaces.managing) && (panel.id !== "frontApp" || state.frontApp) && (
+  const detail = panel && (panel.id !== "overview" || workspaces.managing) && (
     <PanelHost
       key={panel.session}
       panel={panel}
@@ -296,7 +282,6 @@ function Bar() {
       layout={display.layout}
       trigger={panelTrigger}
       onSwitch={switchFromOverview}
-      front={{ app: state.frontApp, workspace: showing, onRun: runApp }}
     />
   );
 
