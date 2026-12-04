@@ -1438,6 +1438,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn memory_only_updates_go_to_bars_that_show_memory() {
+        let (wide, wide_bar) = panel("wide", true, 32);
+        let (narrow, mut narrow_bar) = panel("narrow", true, 32);
+        narrow_bar.display.narrow = true;
+        let (disabled, mut disabled_bar) = panel("disabled", true, 32);
+        disabled_bar.display.widgets.push(settings::WidgetSetting {
+            id: "memory".into(),
+            enabled: false,
+        });
+        let registry = Registry {
+            panels: BTreeMap::from([
+                (wide.clone(), wide_bar),
+                (narrow, narrow_bar),
+                (disabled, disabled_bar),
+            ]),
+            ..Registry::default()
+        };
+
+        let targets = registry.system_reading_targets(system::Changes {
+            cpu: false,
+            memory: true,
+        });
+        assert_eq!(targets, vec![wide]);
+    }
+
     fn rect(x: f64, y: f64) -> NSRect {
         NSRect::new(NSPoint::new(x, y), NSSize::new(1512.0, layout::BAR_HEIGHT))
     }
