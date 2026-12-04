@@ -46,13 +46,13 @@ fn icon(app: &NSRunningApplication, bundle_id: &str) -> Option<String> {
 }
 
 /// Whether the app with this process ID is still running.
-pub(super) fn is_running(pid: i32) -> bool {
+pub(in crate::bar) fn is_running(pid: i32) -> bool {
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
         .is_some_and(|app| !app.isTerminated())
 }
 
 /// The app in front, with its icon.
-pub(super) fn current_front_app() -> Option<FrontApp> {
+pub(in crate::bar) fn current_front_app() -> Option<FrontApp> {
     autoreleasepool(|_| {
         let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
         let pid = app.processIdentifier();

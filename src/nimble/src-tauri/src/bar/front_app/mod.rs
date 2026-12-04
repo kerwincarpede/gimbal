@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 
 #[cfg(target_os = "macos")]
-pub(super) use macos::{current_front_app, is_running};
+pub(in crate::bar) use macos::{current_front_app, is_running};
 
 /// The app in front. Mirrors `BarFrontApp` in `src/bar/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
