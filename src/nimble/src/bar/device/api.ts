@@ -48,10 +48,11 @@ export function deviceReading(): Promise<DeviceReading> {
   return invoke("device_reading");
 }
 
-export function setVolume(outputId: number, percent: number): Promise<void> {
+/** Returns the native reading after the write, ordered with pushed readings. */
+export function setVolume(outputId: number, percent: number): Promise<DeviceReading> {
   return invoke("set_volume", { outputId, percent });
 }
 
-export function setMuted(outputId: number, muted: boolean): Promise<void> {
+export function setMuted(outputId: number, muted: boolean): Promise<DeviceReading> {
   return invoke("set_muted", { outputId, muted });
 }

@@ -34,11 +34,20 @@ unsafe extern "C" {
 }
 
 pub(super) fn read(now: f64) -> Option<Clock> {
+    // SAFETY: Reset releases the cache, not references held by any callers.
+    let reset_system = || unsafe { CFTimeZoneResetSystem() };
+    read_system(now, reset_system, CFTimeZone::system)
+}
+
+fn read_system(
+    now: f64,
+    reset_system: impl FnOnce(),
+    copy_system: impl FnOnce() -> CFTimeZone,
+) -> Option<Clock> {
     // CopySystem caches the zone until explicitly reset. This runs only
     // on the minute or on show, not on battery or sound notifications.
-    // SAFETY: Reset releases the cache, not references held by any callers.
-    unsafe { CFTimeZoneResetSystem() };
-    read_in_zone(now, &CFTimeZone::system())
+    reset_system();
+    read_in_zone(now, &copy_system())
 }
 
 fn read_in_zone(now: f64, zone: &CFTimeZone) -> Option<Clock> {
@@ -93,13 +102,27 @@ fn owned(value: CFTypeRef) -> Option<CFType> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     #[test]
     fn a_zone_change_moves_native_time_and_offset_together_across_midnight() {
+        // Simulate CoreFoundation's cached system lookup without changing this Mac.
+        let system_offset = Cell::new(0.0);
+        let cached_offset = Cell::new(None);
+        let reset = || cached_offset.set(None);
+        let copy = || {
+            let offset = cached_offset.get().unwrap_or_else(|| system_offset.get());
+            cached_offset.set(Some(offset));
+            CFTimeZone::new(offset)
+        };
         // 23:30 UTC, with two successive local zones and no change to the instant.
         let now = 23.5 * 3600.0;
-        let before = read_in_zone(now, &CFTimeZone::new(0.0)).unwrap();
-        let after = read_in_zone(now, &CFTimeZone::new(3600.0)).unwrap();
+        let before = read_system(now, reset, copy).unwrap();
+        system_offset.set(3600.0);
+        let after = read_system(now, reset, copy).unwrap();
+        // 00:30 in the new zone, whatever the current locale's time format.
+        let next_hour = read_in_zone(now + 3600.0, &CFTimeZone::new(0.0)).unwrap();
+        assert_eq!(after.time, next_hour.time);
         assert_ne!(before.time, after.time);
         assert_eq!(before.minute_ms, after.minute_ms);
         assert_eq!(before.offset_seconds, 0);

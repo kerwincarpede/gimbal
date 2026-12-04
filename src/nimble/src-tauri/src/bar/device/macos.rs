@@ -122,12 +122,42 @@ pub(super) fn current(app: &AppHandle) -> Snapshot {
 
 pub(super) fn with_bar<T>(
     window: &WebviewWindow,
-    task: impl FnOnce(&AppHandle) -> T,
+    task: impl FnOnce(&AppHandle) -> Result<T, String>,
 ) -> Result<T, String> {
     if super::super::macos::snapshot(window.app_handle(), window.label()).is_none() {
         return Err("This window has no Workspace bar.".into());
     }
-    Ok(task(window.app_handle()))
+    task(window.app_handle())
+}
+
+/// Orders a write and its readback with the shared observer's revisions.
+pub(super) async fn change_audio(
+    window: &WebviewWindow,
+    output_id: u32,
+    change: impl FnOnce(&Reader) -> Result<(), reading::DeviceError> + Send + 'static,
+) -> Result<Snapshot, String> {
+    let (reply, mut response) = tauri::async_runtime::channel(1);
+    let bar = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let result = with_bar(&bar, |app| {
+                let output = Output::matching(output_id).map_err(|error| error.to_string())?;
+                change(&Reader(Some(output))).map_err(|error| error.to_string())?;
+                // Read what CoreAudio reports, not the requested value. This also
+                // returns the current revision for no-ops that emit no event.
+                Ok(read_and_publish(
+                    app,
+                    &Reader(Output::current()),
+                    Refresh::Audio,
+                ))
+            });
+            let _ = reply.try_send(result);
+        })
+        .map_err(|error| error.to_string())?;
+    response
+        .recv()
+        .await
+        .ok_or_else(|| "The sound control closed.".to_string())?
 }
 
 /// Brings a reused webview up to date after changes on the other displays.
@@ -165,14 +195,19 @@ fn refresh(change: Refresh, generation: Option<u64>) {
     let Some((app, reader)) = source else {
         return;
     };
-    let mut reading = current(&app);
-    let changes = reading.refresh(&reader, change);
+    read_and_publish(&app, &reader, change);
+}
+
+fn read_and_publish(app: &AppHandle, reader: &Reader, change: Refresh) -> Snapshot {
+    let mut reading = current(app);
+    let changes = reading.refresh(reader, change);
     if changes.any() {
         *app.state::<State>().0.lock().unwrap() = reading.clone();
-        for label in super::super::macos::device_reading_targets(&app, &changes) {
-            send(&app, &label, &reading);
+        for label in super::super::macos::device_reading_targets(app, &changes) {
+            send(app, &label, &reading);
         }
     }
+    reading
 }
 
 extern "C" fn power_changed(_: *mut c_void) {

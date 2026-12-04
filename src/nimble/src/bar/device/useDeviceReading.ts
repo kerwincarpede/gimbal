@@ -1,25 +1,27 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { createContext, useContext, useEffect, useState } from "react";
-import type { VolumeWrites } from "./volumeWrites";
+import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
+import type { DeviceReadings } from "./deviceReadings";
 import { deviceReading, deviceReadingEvent, type DeviceReading } from "./api";
 
-export const DeviceReadingContext = createContext<DeviceReading | null>(null);
-export const VolumeWritesContext = createContext<VolumeWrites | null>(null);
+export const DeviceReadingsContext = createContext<DeviceReadings | null>(null);
+
+export function useDeviceReadings() {
+  const readings = useContext(DeviceReadingsContext);
+  if (!readings) throw new Error("The Device controls need the bar's device readings.");
+  return readings;
+}
 
 export function useDeviceReading() {
-  return useContext(DeviceReadingContext);
+  const readings = useDeviceReadings();
+  return useSyncExternalStore(readings.subscribe, readings.current);
 }
 
 /** One subscription per webview, shared by its widgets and open Device panel. */
-export function useDeviceSubscription(volumeWrites: VolumeWrites) {
-  const [reading, setReading] = useState<DeviceReading | null>(null);
+export function useDeviceSubscription(readings: DeviceReadings) {
   useEffect(() => {
     let disposed = false;
     const update = (sample: DeviceReading) => {
-      if (!disposed) {
-        volumeWrites.observe(sample);
-        setReading((current) => !current || sample.revision > current.revision ? sample : current);
-      }
+      if (!disposed) readings.observe(sample);
     };
     // Subscribe first, then fetch. Revisions keep a slow initial reply from winning.
     const window = getCurrentWindow();
@@ -29,6 +31,5 @@ export function useDeviceSubscription(volumeWrites: VolumeWrites) {
       disposed = true;
       void subscription.then((unlisten) => unlisten()).catch(() => {});
     };
-  }, [volumeWrites]);
-  return reading;
+  }, [readings]);
 }

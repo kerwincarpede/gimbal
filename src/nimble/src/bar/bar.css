@@ -175,8 +175,9 @@
 }
 .bar-narrow:not(.bar-rail) :is(.bar-trailing, .bar-centre) { box-sizing: border-box; max-inline-size: 100%; padding-inline: 7px; }
 .bar-narrow:not(.bar-rail) .bar-workspace-row { min-inline-size: 0; }
-.bar-narrow:not(.bar-rail) .bar-slot { min-inline-size: 23px; padding-inline: 3px; }
-.bar-narrow:not(.bar-rail) .bar-device-widget { font-size: 12px; gap: 3px; }
+/* Keep the same specificity as the trailing container overrides below. */
+.bar-narrow:where(:not(.bar-rail)) .bar-slot { min-inline-size: 23px; padding-inline: 3px; }
+.bar-narrow:where(:not(.bar-rail)) .bar-device-widget { font-size: 12px; gap: 3px; }
 .bar-narrow:not(.bar-rail) .bar-device-icon { width: 13px; }
 
 @container bar-trailing (max-width: 254px) {

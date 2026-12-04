@@ -1,8 +1,8 @@
-import { useContext, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { setMuted, type DeviceAudio } from "./api";
+import { useSyncExternalStore, type CSSProperties } from "react";
+import type { DeviceAudio } from "./api";
 import { BatteryIcon, SpeakerIcon } from "./DeviceWidget";
 import { batteryStatus, currentWeek } from "./format";
-import { useDeviceReading, VolumeWritesContext } from "./useDeviceReading";
+import { useDeviceReading, useDeviceReadings } from "./useDeviceReading";
 
 /** A week at a glance and the same battery and audio readings as the bar. */
 export function DevicePanel() {
@@ -37,29 +37,19 @@ export function DevicePanel() {
   );
 }
 
-function useVolumeWrites() {
-  const writes = useContext(VolumeWritesContext);
-  if (!writes) throw new Error("The Device panel needs the bar's volume controls.");
-  return writes;
-}
-
 function VolumeCard({ audio }: { audio: DeviceAudio | null }) {
-  const [muteFailure, setMuteFailure] = useState<string | null>(null);
-  const writes = useVolumeWrites();
-  const { draft, failure: volumeFailure } = useSyncExternalStore(writes.subscribe, writes.current);
-  const failure = muteFailure ?? volumeFailure;
-  const shown = audio?.volumeSettable && draft?.outputId === audio.outputId ? draft.percent : audio?.volume ?? null;
-  const muted = audio?.muted === true;
+  const readings = useDeviceReadings();
+  const volume = useSyncExternalStore(readings.volume.subscribe, readings.volume.current);
+  const mute = useSyncExternalStore(readings.mute.subscribe, readings.mute.current);
+  const failure = mute.failure ?? volume.failure;
+  const shown = audio?.volumeSettable && volume.draft?.outputId === audio.outputId ? volume.draft.value : audio?.volume ?? null;
+  const muted = audio?.muteSettable && mute.draft?.outputId === audio.outputId ? mute.draft.value : audio?.muted === true;
 
   const changeVolume = (percent: number) => {
-    if (!audio?.volumeSettable) return;
-    setMuteFailure(null);
-    void writes.change(audio.outputId, percent);
+    if (audio) readings.changeVolume(audio.outputId, percent);
   };
   const changeMute = () => {
-    if (!audio?.muteSettable) return;
-    setMuteFailure(null);
-    void setMuted(audio.outputId, !muted).catch((error: unknown) => setMuteFailure(String(error)));
+    if (audio) readings.toggleMute(audio.outputId);
   };
 
   return (
