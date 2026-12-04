@@ -233,7 +233,7 @@ it("reverses a pending mute on the second click without waiting for a pushed eve
   expect(screen.getByRole("button", { name: "Volume: 45%" })).toBeInTheDocument();
 });
 
-it("keeps the mute intent if the output has not applied it at readback yet", async () => {
+it("matches the panel to the bar when the output ignores a mute write", async () => {
   const calls = mockCommands({
     bar_state: () => ({ ...state("full"), panel }),
     device_reading: () => reading,
@@ -242,14 +242,12 @@ it("keeps the mute intent if the output has not applied it at readback yet", asy
   render(<BarWindow />);
   const button = await screen.findByRole("button", { name: "Mute" });
   await act(async () => { fireEvent.click(button); });
-  expect(button).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByRole("button", { name: "Volume: 45%" })).toBeInTheDocument();
-  await act(async () => { fireEvent.click(button); });
-  expect(calls.filter(({ cmd }) => cmd === "set_muted")).toEqual([
-    { cmd: "set_muted", payload: { outputId: 12, muted: true } },
-    { cmd: "set_muted", payload: { outputId: 12, muted: false } },
-  ]);
+  expect(calls).toContainEqual({ cmd: "set_muted", payload: { outputId: 12, muted: true } });
   expect(button).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("button", { name: "Volume: 45%" })).toBeInTheDocument();
+  await act(() => emit(deviceReadingEvent("bar-local"), audioSample(2, { muted: true })));
+  expect(button).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Volume: 45%, muted" })).toBeInTheDocument();
 });
 
 it("still writes the final slider value when the panel closes mid-drag", async () => {

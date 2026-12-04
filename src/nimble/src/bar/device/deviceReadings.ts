@@ -36,7 +36,6 @@ class AudioWrites<T> extends Store<Edit<T>> {
   constructor(
     private readonly write: (outputId: number, value: T) => Promise<DeviceReading>,
     private readonly observe: (reading: DeviceReading) => void,
-    private readonly waitingForValue: (target: Target<T>) => boolean = () => false,
   ) {
     super({ draft: null, failure: null });
   }
@@ -49,11 +48,6 @@ class AudioWrites<T> extends Store<Edit<T>> {
   clearFailure() {
     const snapshot = this.current();
     if (snapshot.failure !== null) this.publish({ ...snapshot, failure: null });
-  }
-
-  settle() {
-    const { draft } = this.current();
-    if (!this.running && draft && !this.waitingForValue(draft)) this.reset();
   }
 
   change(outputId: number, value: T) {
@@ -70,13 +64,14 @@ class AudioWrites<T> extends Store<Edit<T>> {
       try {
         // A native reply carries the same revision as an event. A slow event
         // cannot roll it back, and an unrelated event cannot complete this edit.
+        // Once the queue drains, the panel shows what the output applied.
         this.observe(await this.write(target.outputId, target.value));
       } catch (error) {
         if (this.current().draft === target) this.publish({ draft: null, failure: String(error) });
       }
     }
     this.running = false;
-    this.settle();
+    if (this.current().draft) this.reset();
   }
 }
 
@@ -94,16 +89,10 @@ export class DeviceReadings extends Store<DeviceReading | null> {
       this.mute.reset();
     }
     this.publish(reading);
-    this.mute.settle();
   };
 
   readonly volume = new AudioWrites(setVolume, this.observe);
-  readonly mute = new AudioWrites(setMuted, this.observe, ({ outputId, value }) => {
-    // Unlike a stepped volume, mute has an exact target. Keep the toggle
-    // intent if a device applies the write after the immediate readback.
-    const audio = this.current()?.audio;
-    return audio?.outputId === outputId && audio.muteSettable && audio.muted !== value;
-  });
+  readonly mute = new AudioWrites(setMuted, this.observe);
 
   changeVolume(outputId: number, percent: number) {
     const audio = this.current()?.audio;
