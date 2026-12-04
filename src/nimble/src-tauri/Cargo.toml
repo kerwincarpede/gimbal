@@ -75,8 +75,8 @@ core-foundation = "0.10"
 # Bundle IDs of running and installed applications.
 objc2 = "0.6"
 block2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["block2", "NSAccessibility", "NSApplication", "NSEvent", "NSGraphics", "NSPanel", "NSResponder", "NSRunningApplication", "NSScreen", "NSWindow", "NSWorkspace", "libc"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSOperation", "NSBundle", "NSString", "NSArray", "NSDictionary", "NSNotification", "NSURL", "NSValue"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["block2", "NSAccessibility", "NSApplication", "NSBitmapImageRep", "NSEvent", "NSGraphics", "NSImage", "NSImageRep", "NSPanel", "NSResponder", "NSRunningApplication", "NSScreen", "NSWindow", "NSWorkspace", "libc", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSOperation", "NSBundle", "NSString", "NSArray", "NSData", "NSDictionary", "NSGeometry", "NSNotification", "NSURL", "NSValue"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # WH_KEYBOARD_LL and SendInput.

@@ -18,11 +18,21 @@ In **Workspace bar** settings, each connected display lists its own choices. The
 - **Left rail** and **Right rail**: a full-height bar 48 points wide, with the Workspaces under a divider and the right group at the bottom. Labels stay upright. A rail stays clear of the Dock, and on a display with a camera the 32-point row under it stays clear of windows.
 - **Default** picks three wings or the full bar for that display.
 
-Widgets sit in three groups: left, centre and right. The Workspaces widget is in the centre. For each widget you can turn it off or move it earlier or later; the order is saved with the display. Widgets that later releases add appear in the same list.
+Widgets sit in three groups: left, centre and right. The **Front app** widget is in the left group and the Workspaces widget is in the centre. For each widget you can turn it off or move it earlier or later; the order is saved with the display. Widgets that later releases add appear in the same list.
 
 The **AI usage** widget sits in the left group and is off until you turn it on in a display's widgets. It shows the lowest balance across your AI providers as a ring and opens a panel with each provider's limits. It reads a file your own script writes and runs your **AI usage refresh command** only when you choose Refresh; see [AI usage](ai-usage.md). The command is saved as `aiUsage.refreshCommand` in `settings.toml`.
 
-A display narrower than about 1,500 points is flagged narrow. Every Workspace stays reachable by keyboard. If a Centre wing runs out of room, scroll sideways within either half to reach its controls. When you have more than ten Workspaces, **+N** opens the full list.
+A display narrower than about 1,500 points is flagged narrow, and the Front app widget shows only the app's icon there, as it does on a rail. Every Workspace and the front app stay reachable by keyboard. If a Centre wing runs out of room, scroll sideways within either half to reach its controls. When you have more than ten Workspaces, **+N** opens the full list.
+
+## Front app
+
+The **Front app** widget, at the left end, shows the icon and name of the app in front. It follows the app as you switch, and macOS tells Nimble only when the app changes. Nimble itself never takes its place, so clicking the bar keeps showing the app you were using. If that app quits, the widget goes away until another app comes forward. Choose it to open a panel with:
+
+- **Hide** and **Quit**, which do what the app's own ⌘H and ⌘Q do. An app that asks to save first still does.
+- **Windows**: each window of the app, with the Workspace it is in. Choose one to switch to that Workspace and focus the window. Minimised windows are dimmer, and choosing one brings it back from the Dock first, so it joins the Workspace showing. While window management is off, the Workspace names are left out.
+- **Also in** the Workspace showing on this display: the other apps that have windows there, with how many. Choose one to bring it forward.
+
+Nimble reads the windows only while the panel is open. Listing them needs the Accessibility permission Nimble already asks for. Without it the panel still has Hide and Quit, and an **Open Permissions** item that the same keys reach. Choose an item to close the panel and run it. Press Escape, click outside the panel or switch apps to close it without running anything.
 
 ## Keep the display awake
 
@@ -51,6 +61,7 @@ Run `nimble bar-focus`, or press a key bound to it, to move the keyboard to the 
 - The arrow keys, Tab and Shift+Tab move it to every Workspace and the **+N** count, wrapping at the ends. Home and End jump to the first and last.
 - Return or Space switches to a different Workspace and gives the keyboard back to the app in front. On the current Workspace or **+N**, it opens the overview.
 - In the overview, use Left and Right to move within a display row, or Up and Down to move to another row. Press Return to switch to the focused Workspace.
+- Tab and Shift+Tab also reach the front app and the readings on the right. Return or Space on the front app opens its panel, with the keyboard on its first item. Use the arrow keys, Tab, Home and End to move between items, Return or Space to run one, and Escape to close the panel.
 - Escape, or clicking another app, also gives the keyboard back. The outline goes away when the keyboard does.
 
 `bar-focus` reports an error when no bar is showing, for example while the display sleeps or Nimble has the bar off. It is only available on macOS.
@@ -61,5 +72,5 @@ enabled = true
 
 [bar.displays."37D8832A-2D66-02CA-B9F7-8F30A301B230"]
 layout = "centre-wing"   # wings, centre-wing, full, rail-left or rail-right; anything else is the default
-widgets = [{ id = "workspaces", enabled = true }]
+widgets = [{ id = "frontApp", enabled = true }, { id = "workspaces", enabled = true }]
 ```

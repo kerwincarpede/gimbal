@@ -57,6 +57,7 @@ it("saves each display's layout and widget choices on its own", async () => {
       display: {
         id: "external",
         widgets: [
+          { id: "frontApp", enabled: true },
           { id: "workspaces", enabled: false },
           { id: "cpu", enabled: true },
           { id: "memory", enabled: true },
@@ -68,7 +69,8 @@ it("saves each display's layout and widget choices on its own", async () => {
       },
     },
   }));
-  expect(screen.getByRole("button", { name: "Move Workspaces earlier on Studio Display" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Move Front app earlier on Studio Display" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Move Workspaces earlier on Studio Display" })).toBeEnabled();
 });
 
 it("saves the AI usage refresh command and keeps its other settings", async () => {

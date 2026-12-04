@@ -8,6 +8,7 @@ mod edge;
 mod layout;
 #[cfg(target_os = "macos")]
 mod macos;
+pub(crate) mod menus;
 #[cfg(any(test, target_os = "macos"))]
 pub(crate) mod overview;
 pub(crate) mod panels;
@@ -70,6 +71,8 @@ pub(crate) struct Snapshot {
     display: Display,
     #[cfg(target_os = "macos")]
     workspaces: Workspaces,
+    #[cfg(target_os = "macos")]
+    front_app: Option<menus::FrontApp>,
     #[cfg(target_os = "macos")]
     panel: Option<panels::OpenPanel>,
     #[cfg(target_os = "macos")]

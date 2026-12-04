@@ -20,7 +20,8 @@ use objc2_app_kit::{
     NSMainMenuWindowLevel, NSPanel, NSResponder, NSScreen, NSStatusWindowLevel, NSWindow,
     NSWindowCollectionBehavior, NSWindowLevel, NSWindowStyleMask, NSWorkspace,
     NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceDidActivateApplicationNotification,
-    NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
+    NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceScreensDidSleepNotification,
+    NSWorkspaceScreensDidWakeNotification,
 };
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSObjectProtocol, NSPoint, NSRect, NSSize,
@@ -35,7 +36,7 @@ use super::overview::Overview;
 use super::panels::{OpenPanel, PanelId, Panels};
 use super::settings::BarSettings;
 use super::wing::{Fold, Presentation};
-use super::{Display, Snapshot, Workspaces, ai_usage, device, settings, system};
+use super::{Display, Snapshot, Workspaces, ai_usage, device, menus, settings, system};
 
 const STATE_CHANGED: &str = "bar://state-changed";
 const WING_FOLD: &str = "bar://wing-fold";
@@ -58,6 +59,8 @@ struct State {
 struct Registry {
     revision: u64,
     workspaces: Workspaces,
+    /// The app in front, from NSWorkspace activation notifications.
+    front_app: Option<menus::FrontApp>,
     panels: BTreeMap<String, PanelState>,
     details: Panels,
 }
@@ -125,6 +128,7 @@ impl Registry {
             revision: self.revision,
             display: display.clone(),
             workspaces: self.workspaces.clone(),
+            front_app: self.front_app.clone(),
             panel: self.details.get(label).cloned(),
             wing: self.panels.get(label).and_then(|panel| panel.wing),
         }
@@ -485,6 +489,14 @@ define_class!(
     struct Observer;
 
     impl Observer {
+        #[unsafe(method(barFrontAppChanged:))]
+        fn front_app_changed(&self, _notification: &NSNotification) {
+            let app = self.ivars().clone();
+            let _ = self
+                .ivars()
+                .run_on_main_thread(move || update_front_app(&app));
+        }
+
         #[unsafe(method(barDisplayChanged:))]
         fn display_changed(&self, notification: &NSNotification) {
             let name = notification.name();
@@ -520,6 +532,8 @@ pub(super) fn start(app: &AppHandle) {
     ai_usage::start(app);
     device::start(app);
     observe(app);
+    let first = app.clone();
+    let _ = app.run_on_main_thread(move || update_front_app(&first));
     let handle = app.clone();
     app.listen_any(crate::runtime::CONFIG_CHANGED_EVENT, move |event| {
         let payload: serde_json::Value = serde_json::from_str(event.payload()).unwrap_or_default();
@@ -558,8 +572,52 @@ fn observe(app: &AppHandle) {
             Some(NSApplicationDidChangeScreenParametersNotification),
             None,
         );
+        workspace.addObserver_selector_name_object(
+            &observer,
+            sel!(barFrontAppChanged:),
+            Some(NSWorkspaceDidActivateApplicationNotification),
+            None,
+        );
+        // The app kept in the bar while Nimble is in front can quit with no
+        // activation to follow.
+        workspace.addObserver_selector_name_object(
+            &observer,
+            sel!(barFrontAppChanged:),
+            Some(NSWorkspaceDidTerminateApplicationNotification),
+            None,
+        );
     }
     OBSERVER.with_borrow_mut(|slot| *slot = Some(observer));
+}
+
+/// Reads the app in front and tells every shown bar when it changed. Icons are
+/// read once per app, so this stays cheap.
+fn update_front_app(app: &AppHandle) {
+    let current = menus::current_front_app();
+    let state = app.state::<State>();
+    let snapshots = {
+        let mut registry = state.registry.lock().unwrap();
+        let next = menus::shown_after(
+            &registry.front_app,
+            current,
+            std::process::id() as i32,
+            menus::is_running,
+        );
+        if registry.front_app == next {
+            return;
+        }
+        registry.front_app = next;
+        registry.revision += 1;
+        registry
+            .panels
+            .iter()
+            .filter(|(_, panel)| panel.shown)
+            .map(|(label, panel)| (label.clone(), registry.snapshot(label, &panel.display)))
+            .collect::<Vec<_>>()
+    };
+    for (label, snapshot) in snapshots {
+        let _ = app.emit_to(label, STATE_CHANGED, snapshot);
+    }
 }
 
 fn apply(app: &AppHandle) {
@@ -1347,6 +1405,7 @@ fn detail_frame(
         PanelId::System => (450.0, 580.0),
         PanelId::AiUsage => (420.0, 520.0),
         PanelId::Device => (440.0, 340.0),
+        PanelId::FrontApp => (340.0, 520.0),
     };
     let mut frame = closed;
     let (width, height, inset, last_start) = if layout.is_rail() {

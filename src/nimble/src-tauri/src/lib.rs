@@ -95,6 +95,7 @@ pub fn run() {
             bar::device::set_display_awake,
             bar::device::set_volume,
             bar::device::set_muted,
+            bar::menus::menus,
             bar::panels::bar_panel_open,
             bar::panels::bar_panel_close,
             bar::bar_close,
