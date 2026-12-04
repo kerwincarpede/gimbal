@@ -2378,12 +2378,20 @@ pub(crate) fn drop_zone_now() -> Result<
     Ok(tiler.drop_zone_now())
 }
 
-/// The mouse went up after a drag: remembers where the window was dropped,
-/// for the step that sees it at rest.
+/// Lets the watcher sample a held window without waiting on a layout pass.
 #[cfg(target_os = "macos")]
-pub(crate) fn record_drop() {
+pub(crate) fn track_drag() -> bool {
+    MANAGER
+        .get()
+        .and_then(|manager| manager.tiler.try_lock().ok())
+        .is_some_and(|mut tiler| tiler.track_drag())
+}
+
+/// The mouse went up after a drag: remember where the window was dropped.
+#[cfg(target_os = "macos")]
+pub(crate) fn record_drop(point: Option<(i32, i32)>) {
     if let Some(manager) = MANAGER.get() {
-        manager.tiler.lock().unwrap().record_drop();
+        manager.tiler.lock().unwrap().record_drop(point);
     }
 }
 

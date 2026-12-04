@@ -309,6 +309,26 @@ describe("Spacing", () => {
     expect(saves[6].displays).toEqual([]);
   });
 
+  it("shows the bar reservation on the chosen display without adding it to the gaps", async () => {
+    backend({
+      tiling: { outer: 10 },
+      status: { displays: [hisense, { ...builtIn,
+        workArea: { x: -1512, y: 24, width: 1512, height: 945 },
+        availableArea: { x: -1464, y: 32, width: 1464, height: 937 },
+      }] },
+    });
+    page();
+    await open(/^Spacing/);
+    expect(screen.queryByRole("img", { name: /Workspace bar space reserved/ })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "Preview display" }), { target: { value: "B-1" } });
+    const preview = screen.getByRole("img", { name: /Built-in with gaps:.*Workspace bar space reserved/ });
+    expect(within(preview).getByText("10 left")).toBeVisible();
+    expect(within(preview).getByText("10 top")).toBeVisible();
+    const firstTile = preview.querySelector(".ws-preview-tile");
+    expect(firstTile).toHaveAttribute("x", "58");
+    expect(firstTile).toHaveAttribute("y", "18");
+  });
+
   it("saves a value the stepper changed without leaving the field", async () => {
     const { saves } = backend({ tiling: { outer: { top: 40, bottom: 16, left: 16, right: 16 } } });
     page();

@@ -68,6 +68,7 @@
 .ws-preview-edge.left { grid-area: left; }
 .ws-preview-edge.right { grid-area: right; }
 .ws-preview-screen { fill: var(--sunk); stroke: var(--line-2); vector-effect: non-scaling-stroke; }
+.ws-preview-screen.reserved { fill: var(--line-2); }
 .ws-preview-tile { fill: var(--surface-2); stroke: var(--ink-3); vector-effect: non-scaling-stroke; }
 .ws-gap-label { fill: var(--ink); stroke: var(--sunk); stroke-width: .3em; stroke-linejoin: round; paint-order: stroke; font-family: var(--mono); font-weight: 600; }
 .ws-preview-tile.back { fill: var(--sunk); stroke: var(--line-2); }

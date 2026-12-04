@@ -197,10 +197,10 @@ pub struct Engine {
     /// when it stopped larger than its tile, so a hand resize leaves its
     /// neighbour only what is left.
     minimums: BTreeMap<WindowId, (i32, i32)>,
-    /// Where the drag that just ended dropped its window: the window, what
-    /// the overlay showed under the pointer at mouse-up, and when. Only this
-    /// places a dropped window, so a move nobody dragged tiles back.
-    dropped: Option<(WindowId, dropzone::Hit, std::time::Instant)>,
+    /// A window seen translating at its tile size while the button was held.
+    held_move: Option<WindowId>,
+    /// A confirmed drag's release point, including releases over empty space.
+    dropped: Option<Drop>,
     /// Whether the left mouse button was down when the desktop was read. A
     /// window away from its tile is left alone until it is up.
     button: bool,
@@ -215,6 +215,13 @@ pub struct Engine {
     /// records a drop a few milliseconds after release, so a step that sees
     /// the button just come up before then waits one more step.
     held: bool,
+}
+
+struct Drop {
+    id: WindowId,
+    point: (i32, i32),
+    hit: Option<dropzone::Hit>,
+    at: std::time::Instant,
 }
 
 /// A floated window's tree and the window it sat after, or before when it
@@ -612,11 +619,8 @@ impl Engine {
                 // Still moving, such as mid-drag: wait for it to stop.
             } else if tracked.settled
                 && released
-                && !resized(window.frame, target)
-                && !self
-                    .dropped
-                    .as_ref()
-                    .is_some_and(|(dragged, _, _)| *dragged == id)
+                && (!resized(window.frame, target) || self.held_move == Some(id))
+                && !self.dropped.as_ref().is_some_and(|drop| drop.id == id)
             {
                 // Moved by hand and just let go, but the drop is not recorded
                 // yet: the watcher records it moments after release, and its
@@ -627,7 +631,8 @@ impl Engine {
                 // goes into a tile once.
                 tracked.settled = false;
                 tracked.target = None;
-                let resized = resized(window.frame, target);
+                let drop = self.take_drop(id);
+                let resized = drop.is_none() && resized(window.frame, target);
                 if resized
                     && self.desks.display(&key) == here
                     && self.fullscreen.get(&key) != Some(&id)
@@ -649,16 +654,22 @@ impl Engine {
                     dirty.insert(key);
                     continue;
                 }
-                let hit = self.take_drop(id);
                 if self.fullscreen.get(&key) != Some(&id)
-                    && let Some(hit) = hit
+                    && let Some(hit) = drop.as_ref().and_then(|drop| drop.hit)
                 {
                     let moved = self.drop_on(screens, config, id, &key, hit);
                     dirty.extend(moved);
                     continue;
                 }
+                let here = drop
+                    .and_then(|drop| {
+                        screens
+                            .iter()
+                            .find(|s| s.work_area.contains(drop.point.0, drop.point.1))
+                    })
+                    .map_or(here.as_str(), |screen| screen.id.as_str());
                 if self.desks.display(&key) != here {
-                    let next = self.desks.tree_for(None, &here);
+                    let next = self.desks.tree_for(None, here);
                     self.windows.get_mut(&id).expect("tracked above").tree = Some(next.clone());
                     self.leave(screens, id, &key);
                     join(&mut self.trees, &next, id, config.layout);
@@ -855,20 +866,34 @@ impl Engine {
             .collect()
     }
 
-    /// The recorded drop of `id`, if it was recorded just now. Taking it
-    /// uses it up, whether or not it still applies.
-    fn take_drop(&mut self, id: WindowId) -> Option<dropzone::Hit> {
-        let (_, hit, at) = self.dropped.take_if(|(dragged, _, _)| *dragged == id)?;
-        (at.elapsed() < DROP_LIFE).then_some(hit)
+    /// The recorded drop of `id`, if it was recorded just now.
+    fn take_drop(&mut self, id: WindowId) -> Option<Drop> {
+        let drop = self.dropped.take_if(|drop| drop.id == id)?;
+        (drop.at.elapsed() < DROP_LIFE).then_some(drop)
     }
 
-    /// Records what dropping `dragged`, now at `frame`, with the pointer at
-    /// `(x, y)` does: called at mouse-up of an observed drag. Anything under
-    /// the pointer that is not a tile records nothing.
-    pub fn record_drop(&mut self, dragged: WindowId, frame: Rect, x: i32, y: i32) {
-        self.dropped = self
-            .drop_zone(dragged, frame, x, y)
-            .map(|hit| (dragged, hit, std::time::Instant::now()));
+    /// A tile translating without changing size proves this is a move, even
+    /// if macOS later resizes it when the title bar crosses displays.
+    #[cfg(any(test, target_os = "macos"))]
+    fn track_drag(&mut self, id: WindowId, frame: Rect) -> bool {
+        if self
+            .drag_target(id)
+            .is_some_and(|target| !resized(frame, target) && !frame.near(target, TOLERANCE))
+        {
+            self.held_move = Some(id);
+        }
+        self.held_move == Some(id)
+    }
+
+    /// Records the drop of a moved tile, even when no other tile is under the pointer.
+    pub fn record_drop(&mut self, id: WindowId, frame: Rect, x: i32, y: i32) {
+        self.dropped = self.is_drag(id, frame).then(|| Drop {
+            id,
+            point: (x, y),
+            hit: self.drop_hit(id, x, y),
+            at: std::time::Instant::now(),
+        });
+        self.held_move = None;
     }
 
     /// What dropping `dragged` with the pointer at `(x, y)` would do.
@@ -952,20 +977,24 @@ impl Engine {
         x: i32,
         y: i32,
     ) -> Option<dropzone::Hit> {
-        let tracked = self.windows.get(&dragged)?;
-        tracked.tree.as_ref()?;
-        let target = tracked.target?;
-        // A resize changes the size; only a move keeps it.
-        if (frame.width - target.width).abs() > TOLERANCE
-            || (frame.height - target.height).abs() > TOLERANCE
-        {
+        self.is_drag(dragged, frame)
+            .then(|| self.drop_hit(dragged, x, y))
+            .flatten()
+    }
+
+    fn drag_target(&self, id: WindowId) -> Option<Rect> {
+        let tracked = self.windows.get(&id)?;
+        if tracked.tree.is_none() || self.parked.contains(&id) || self.gliding.contains(&id) {
             return None;
         }
-        // Only once it has actually left its tile.
-        if frame.near(target, TOLERANCE) {
-            return None;
-        }
-        self.drop_hit(dragged, x, y)
+        tracked.target
+    }
+
+    fn is_drag(&self, id: WindowId, frame: Rect) -> bool {
+        self.drag_target(id).is_some_and(|target| {
+            !frame.near(target, TOLERANCE)
+                && (self.held_move == Some(id) || !resized(frame, target))
+        })
     }
 
     /// Forgets what was asked of each window, so the next step places every
@@ -1613,25 +1642,51 @@ impl Tiler {
     pub(crate) fn drop_zone_now(&self) -> Option<(Rect, dropzone::Zone, Option<u32>)> {
         let (x, y) = self.desktop.pointer()?;
         let dragged = self.desktop.focused().ok()?;
-        let frame = self.desktop.live_frame(dragged).ok()?;
+        let frame = self.drag_frame(dragged)?;
         let hit = self.engine.drop_zone(dragged, frame, x, y)?;
         Some((hit.rect, hit.zone, self.desktop.window_number(dragged)))
     }
 
-    /// The mouse went up after a drag: remembers where the focused window
-    /// was dropped, for the step that sees it at rest.
+    /// Samples a held tile before macOS can resize it at mouse-up.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn track_drag(&mut self) -> bool {
+        if !self.active {
+            return false;
+        }
+        if self.engine.held_move.is_some() {
+            return true;
+        }
+        let Ok(id) = self.desktop.focused() else {
+            return false;
+        };
+        self.engine.drag_target(id).is_some()
+            && self
+                .drag_frame(id)
+                .is_some_and(|frame| self.engine.track_drag(id, frame))
+    }
+
     #[cfg(unix)]
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(crate) fn record_drop(&mut self) {
-        let dropped = (|| {
-            let (x, y) = self.desktop.pointer()?;
-            let dragged = self.desktop.focused().ok()?;
-            let frame = self.desktop.live_frame(dragged).ok()?;
-            Some((dragged, frame, x, y))
-        })();
-        match dropped {
-            Some((dragged, frame, x, y)) => self.engine.record_drop(dragged, frame, x, y),
-            None => self.engine.dropped = None,
+    fn drag_frame(&self, id: WindowId) -> Option<Rect> {
+        #[cfg(target_os = "macos")]
+        if let Some(frame) = self.desktop.window_number(id).and_then(macos::server_frame) {
+            return Some(frame);
+        }
+        self.desktop.live_frame(id).ok()
+    }
+
+    /// Saves the release location before the manager applies a new layout.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn record_drop(&mut self, point: Option<(i32, i32)>) {
+        let id = self
+            .engine
+            .held_move
+            .or_else(|| self.desktop.focused().ok());
+        if let (Some(id), Some((x, y))) = (id, point)
+            && let Some(frame) = self.drag_frame(id)
+        {
+            self.engine.record_drop(id, frame, x, y);
+        } else {
+            self.engine.held_move = None;
         }
     }
 
@@ -2044,6 +2099,8 @@ impl Tiler {
             }
             Command::Tick { active: false } => {
                 self.active = false;
+                self.engine.held_move = None;
+                self.engine.dropped = None;
                 self.tiled_now.clear();
                 Ok(self.engine.tiled())
             }
@@ -4554,7 +4611,7 @@ mod tests {
     }
 
     #[test]
-    fn a_drop_on_a_floating_window_records_nothing_and_tiles_back() {
+    fn a_drop_on_a_floating_window_has_no_tile_hit_and_tiles_back() {
         let screens = [screen("A", "Built-in", rect(0, 0, 2000, 500), true)];
         let mut config = no_gaps();
         config.float.push(AppRule {
@@ -4572,7 +4629,12 @@ mod tests {
         assert_eq!(engine.tiles().len(), 1);
         windows[0].frame = rect(300, 0, 2000, 500);
         engine.record_drop(1, windows[0].frame, 1300, 100);
-        assert!(engine.dropped.is_none());
+        assert!(
+            engine
+                .dropped
+                .as_ref()
+                .is_some_and(|drop| drop.hit.is_none())
+        );
         assert!(engine.step(&screens, &windows, &config).is_empty());
         assert_eq!(
             engine.step(&screens, &windows, &config),
@@ -4580,6 +4642,72 @@ mod tests {
                 id: 1,
                 frame: rect(0, 0, 2000, 500)
             }]
+        );
+    }
+
+    /// Frames from a larger external display to a smaller built-in one.
+    fn mixed_display_drag(occupied: bool) -> (Engine, [Screen; 2], Vec<Observed>, TilingConfig) {
+        let screens = [
+            screen("built-in", "Built-in", rect(0, 38, 2056, 1291), true),
+            screen("external", "HISENSE", rect(-3200, 0, 3200, 1800), false),
+        ];
+        let config = serde_json::from_value(serde_json::json!({"inner": 12, "outer": 12})).unwrap();
+        let mut windows = vec![window(1, "Fixture", rect(-3100, 100, 600, 432))];
+        if occupied {
+            windows.push(window(2, "Neighbour", rect(300, 150, 610, 420)));
+        }
+        let mut engine = Engine::default();
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        (engine, screens, windows, config)
+    }
+
+    #[test]
+    fn an_empty_destination_follows_the_release_point_not_the_window_centre() {
+        let (mut engine, screens, mut windows, config) = mixed_display_drag(false);
+        engine.button = true;
+        windows[0].frame = rect(-3037, 82, 3176, 1776);
+        assert!(engine.track_drag(1, windows[0].frame));
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        // macOS resized the window at mouse-up, but its centre is still left
+        // of the seam. The title bar was let go on the built-in display.
+        windows[0].frame = rect(-461, 82, 600, 432);
+        engine.button = false;
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        engine.record_drop(1, windows[0].frame, 100, 200);
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![Move {
+                id: 1,
+                frame: rect(12, 50, 2032, 1267),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_title_bar_drag_can_swap_after_macos_resizes_the_window_at_release() {
+        let (mut engine, screens, mut windows, config) = mixed_display_drag(true);
+        engine.button = true;
+        windows[0].frame = rect(-2029, 681, 3176, 1776);
+        assert!(engine.track_drag(1, windows[0].frame));
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        windows[0].frame = rect(547, 681, 600, 432);
+        engine.record_drop(1, windows[0].frame, 1028, 683);
+        engine.button = false;
+        assert!(engine.step(&screens, &windows, &config).is_empty());
+        assert_eq!(
+            engine.step(&screens, &windows, &config),
+            vec![
+                Move {
+                    id: 1,
+                    frame: rect(12, 50, 2032, 1267)
+                },
+                Move {
+                    id: 2,
+                    frame: rect(-3188, 12, 3176, 1776)
+                },
+            ]
         );
     }
 
@@ -4751,6 +4879,7 @@ mod tests {
         let tiles = engine.tiles();
         windows[0].frame = rect(0, 0, 700, 500);
         engine.button = true;
+        assert!(!engine.track_drag(1, windows[0].frame));
         // Held at its new size for many ticks: nothing moves and the tiles
         // keep their split.
         for _ in 0..6 {
@@ -4758,6 +4887,9 @@ mod tests {
         }
         assert_eq!(engine.tiles(), tiles);
         assert!(engine.minimums.is_empty());
+        // Even over the next tile, an edge resize is not a drop.
+        engine.record_drop(1, windows[0].frame, 700, 250);
+        assert!(engine.dropped.is_none());
         // Let go: the shared edge it moved becomes the new split at once.
         engine.button = false;
         let moves = engine.step(&screens, &windows, &config);

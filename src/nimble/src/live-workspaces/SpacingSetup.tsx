@@ -24,11 +24,16 @@ export function SpacingPreview({ display, gaps, layout = "tiles", accordion = DE
   layout?: "tiles" | "accordion";
   accordion?: number;
 }) {
-  const width = display?.workArea?.width || 1600;
-  const height = display?.workArea?.height || 900;
-  const [top, bottom] = bounded(gaps.top, gaps.bottom, height);
-  const [left, right] = bounded(gaps.left, gaps.right, width);
-  const area = { x: left, y: top, width: Math.max(0, width - left - right), height: Math.max(0, height - top - bottom) };
+  const work = display?.workArea;
+  const width = work?.width || 1600;
+  const height = work?.height || 900;
+  const available = work && display?.availableArea;
+  const free = available && work
+    ? { ...available, x: available.x - work.x, y: available.y - work.y }
+    : { x: 0, y: 0, width, height };
+  const [top, bottom] = bounded(gaps.top, gaps.bottom, free.height);
+  const [left, right] = bounded(gaps.left, gaps.right, free.width);
+  const area = { x: free.x + left, y: free.y + top, width: Math.max(0, free.width - left - right), height: Math.max(0, free.height - top - bottom) };
   const column = Math.max(0, (area.width - gaps.horizontal) / 2);
   const row = Math.max(0, (area.height - gaps.vertical) / 2);
   const radius = width / 160;
@@ -42,10 +47,11 @@ export function SpacingPreview({ display, gaps, layout = "tiles", accordion = DE
     ? `${display?.name ?? "Display"} with gaps: Accordion, ${accordion} offset, ${top} top, ${bottom} bottom, ${left} left, ${right} right`
     : `${display?.name ?? "Display"} with gaps: ${gaps.horizontal} side by side, ${gaps.vertical} stacked, ${top} top, ${bottom} bottom, ${left} left, ${right} right`;
   return (
-    <div className="ws-preview" role="img" aria-label={described}>
+    <div className="ws-preview" role="img" aria-label={available ? `${described}. Workspace bar space reserved.` : described}>
       {SIDES.map((side) => <span key={side} className={`ws-preview-edge ${side}`}>{edges[side]} {side}</span>)}
       <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
-        <rect className="ws-preview-screen" x={0} y={0} width={width} height={height} rx={width / 80} />
+        <rect className={available ? "ws-preview-screen reserved" : "ws-preview-screen"} x={0} y={0} width={width} height={height} rx={width / 80} />
+        {available && <rect className="ws-preview-screen" {...free} rx={width / 80} />}
         {layout === "accordion" ? <>
           {/* First window keeps the left edge, the last the right; the focused one sits on top in the middle. */}
           <rect className="ws-preview-tile back" x={area.x} y={area.y} width={Math.max(0, area.width - offset)} height={area.height} rx={radius} />
@@ -155,7 +161,7 @@ export default function SpacingSetup({ snapshot, disabled, save, saveStatus }: S
       </section>
       <section className="ws-card" aria-labelledby="ws-per-display-title">
         <h3 id="ws-per-display-title">Each display</h3>
-        <p className="ws-muted">Displays use the shared spacing above. Give one its own values, such as room for a bar along the top.</p>
+        <p className="ws-muted">Window gaps start at the edge of the area left by the Workspace bar. Give a display its own gaps if it needs more or less room.</p>
         <ul className="ws-displays">
           {displays.map((display) => {
             const index = ruleFor(rules, display, displays);
