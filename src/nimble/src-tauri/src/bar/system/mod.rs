@@ -3,6 +3,8 @@
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(any(test, target_os = "macos"))]
+mod processes;
+#[cfg(any(test, target_os = "macos"))]
 mod sampler;
 
 use std::collections::VecDeque;
@@ -23,6 +25,7 @@ pub(crate) struct Reading {
     cpu_percent: Option<u8>,
     cpu_history: VecDeque<u8>,
     memory: Option<MemoryReading>,
+    detail: Option<Detail>,
 }
 
 /// Physical memory as shown by Activity Monitor. Mirrors `SystemMemoryReading`
@@ -33,6 +36,57 @@ struct MemoryReading {
     used_bytes: u64,
     total_bytes: u64,
     used_percent: u8,
+}
+
+/// The extra readings sampled while a System panel is open. Mirrors
+/// `SystemDetail` in `src/bar/system/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Detail {
+    core_load: Vec<Option<u8>>,
+    core_counts: Option<CoreCounts>,
+    memory: Option<MemoryBreakdown>,
+    pressure: Option<Pressure>,
+    busiest_apps: Option<Vec<BusyApp>>,
+}
+
+/// An app and its share of total Mac CPU capacity, in tenths of a percent.
+/// Mirrors `SystemBusyApp` in `src/bar/system/api.ts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BusyApp {
+    pid: i32,
+    name: String,
+    cpu_tenths: u16,
+}
+
+/// The logical cores by kind. Mirrors `SystemCoreCounts` in `src/bar/system/api.ts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CoreCounts {
+    performance: u32,
+    efficiency: u32,
+}
+
+/// The memory categories shown in the memory card, in bytes. Mirrors `SystemMemoryBreakdown`
+/// in `src/bar/system/api.ts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MemoryBreakdown {
+    apps_bytes: u64,
+    wired_bytes: u64,
+    compressed_bytes: u64,
+    cached_bytes: u64,
+}
+
+/// The kernel's pressure level. Mirrors `SystemPressure` in `src/bar/system/api.ts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+#[serde(rename_all = "camelCase")]
+enum Pressure {
+    Normal,
+    Warning,
+    Critical,
 }
 
 /// Starts one worker for all displays. It sleeps until a bar is visible.
@@ -46,7 +100,7 @@ pub(super) fn start(app: &AppHandle) {
         .spawn(move || {
             let mut reader = macos::Reader::default();
             sampler.run(
-                || reader.read(),
+                |detail_open| reader.read(detail_open),
                 |changes| {
                     let handle = app.clone();
                     let _ = app.run_on_main_thread(move || {
@@ -54,9 +108,13 @@ pub(super) fn start(app: &AppHandle) {
                         if targets.is_empty() {
                             return;
                         }
-                        let reading = current(&handle);
-                        for label in targets {
-                            send_reading(&handle, &label, &reading);
+                        let mut reading = current(&handle);
+                        for (label, _) in targets.iter().filter(|(_, open)| *open) {
+                            send_reading(&handle, label, &reading);
+                        }
+                        reading.detail = None;
+                        for (label, _) in targets.iter().filter(|(_, open)| !open) {
+                            send_reading(&handle, label, &reading);
                         }
                     });
                 },
@@ -80,10 +138,25 @@ pub(super) fn needs_catch_up(before: Option<&super::Display>, after: &super::Dis
         || (before.is_none_or(|display| !shows_memory(display)) && shows_memory(after))
 }
 
+/// Enables extra sampling only while the panel host has a System panel open.
+#[cfg(target_os = "macos")]
+pub(super) fn set_detail_open(app: &AppHandle, open: bool) {
+    app.state::<Arc<sampler::Sampler>>().set_detail_open(open);
+}
+
+/// Sends the same current headlines and history to a newly opened panel,
+/// even if that display's widgets were disabled or unchanged.
+#[cfg(target_os = "macos")]
+pub(super) fn catch_up_panel(app: &AppHandle, label: &str) {
+    send_reading(app, label, &current(app));
+}
+
 /// Brings a reused webview or newly enabled widget up to date.
 #[cfg(target_os = "macos")]
 pub(super) fn send_current(app: &AppHandle, label: &str) {
-    send_reading(app, label, &current(app));
+    let mut reading = current(app);
+    reading.detail = None;
+    send_reading(app, label, &reading);
 }
 
 #[cfg(target_os = "macos")]
@@ -135,12 +208,50 @@ pub(crate) fn system_reading(window: tauri::WebviewWindow) -> Result<Reading, St
         if !window.label().starts_with("bar-") {
             return Err("This window has no Workspace bar.".into());
         }
-        Ok(current(window.app_handle()))
+        let app = window.app_handle();
+        let mut reading = current(app);
+        if !super::macos::has_system_detail(app, window.label()) {
+            reading.detail = None;
+        }
+        Ok(reading)
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = window;
         Ok(Reading::default())
+    }
+}
+
+/// Opens Activity Monitor from a bar's System panel on macOS.
+#[tauri::command]
+pub(crate) async fn open_activity_monitor(window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use crate::runtime::{
+            action::{AppId, Platform, Target},
+            executor::{Launcher, SystemLauncher, opener},
+        };
+
+        if !super::macos::has_system_detail(window.app_handle(), window.label()) {
+            return Err("Open the System panel to launch Activity Monitor.".into());
+        }
+        tauri::async_runtime::spawn_blocking(|| {
+            let target = Target::App {
+                app: AppId::BundleId {
+                    id: "com.apple.ActivityMonitor".into(),
+                },
+            };
+            let (program, args) =
+                opener(Platform::Macos, &target).ok_or("Could not open Activity Monitor.")?;
+            SystemLauncher.spawn_detached(&program, &args)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        Ok(())
     }
 }
 

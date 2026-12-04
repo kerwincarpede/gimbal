@@ -103,11 +103,23 @@ impl Registry {
         }
     }
 
-    fn system_reading_targets(&self, changes: system::Changes) -> Vec<String> {
+    fn shows_system_detail(&self, label: &str) -> bool {
+        self.details
+            .get(label)
+            .is_some_and(|panel| panel.id == PanelId::System)
+    }
+
+    fn system_reading_targets(&self, changes: system::Changes) -> Vec<(String, bool)> {
         self.panels
             .iter()
-            .filter(|(_, panel)| panel.shown && changes.affects(&panel.display))
-            .map(|(label, _)| label.clone())
+            .filter(|(_, panel)| panel.shown)
+            .filter_map(|(label, panel)| {
+                let detail_open = self.shows_system_detail(label);
+                let detail_changed =
+                    detail_open && (changes.detail || changes.cpu || changes.memory);
+                (detail_changed || changes.affects(&panel.display))
+                    .then(|| (label.clone(), detail_open))
+            })
             .collect()
     }
 }
@@ -1014,7 +1026,7 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
             .get(label)
             .filter(|panel| panel.shown)
             .ok_or("This window has no visible Workspace bar.")?;
-        if !registry.workspaces.managing {
+        if id == PanelId::Overview && !registry.workspaces.managing {
             return Err("Window management is off.".into());
         }
         let rows = registry
@@ -1061,6 +1073,10 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
         let mut registry = state.registry.lock().unwrap();
         registry.details.open(label, detail);
     }
+    refresh_system_detail(app);
+    if id == PanelId::System {
+        system::catch_up_panel(app, label);
+    }
     start_monitor(label);
     emit_snapshot(app, label);
     crate::manager::bar_changed();
@@ -1077,7 +1093,10 @@ fn detail_frame(
     session: u64,
     rows: usize,
 ) -> (NSRect, OpenPanel) {
-    const MAX_WIDTH: f64 = 720.0;
+    let max_width: f64 = match id {
+        PanelId::Overview => 720.0,
+        PanelId::System => 450.0,
+    };
     // Match the overview's web layout: panel title and padding, then space
     // for each display heading, cards (including wrapped badges), row gap
     // and a non-overlay horizontal scrollbar. Beyond two rows, scroll in
@@ -1093,6 +1112,7 @@ fn detail_frame(
         PanelId::Overview => {
             OVERVIEW_CHROME + rows.clamp(1, MAX_DISPLAY_ROWS) as f64 * OVERVIEW_ROW
         }
+        PanelId::System => 580.0,
     };
     let mut frame = closed;
     let (width, height, inset, last_start) = if layout.is_rail() {
@@ -1101,7 +1121,7 @@ fn detail_frame(
         } else {
             origin.x - visible.origin.x
         };
-        let width = available_width.clamp(0.0, MAX_WIDTH);
+        let width = available_width.clamp(0.0, max_width);
         let inset = (top - visible_top).max(0.0);
         let height = desired_height.min((closed.size.height - inset).max(0.0));
         frame.size.width += width;
@@ -1111,7 +1131,7 @@ fn detail_frame(
         (width, height, inset, closed.size.height - height)
     } else {
         let height = desired_height.min((origin.y - visible.origin.y).max(0.0));
-        let width = visible.size.width.min(closed.size.width).min(MAX_WIDTH);
+        let width = visible.size.width.min(closed.size.width).min(max_width);
         frame.origin.y -= height;
         frame.size.height += height;
         (
@@ -1150,13 +1170,22 @@ fn emit_snapshot(app: &AppHandle, label: &str) {
     }
 }
 
+fn refresh_system_detail(app: &AppHandle) {
+    system::set_detail_open(app, super::panels::is_open(app, PanelId::System));
+}
+
 fn forget_detail(app: &AppHandle, label: &str) -> bool {
-    app.state::<State>()
+    let closed = app
+        .state::<State>()
         .registry
         .lock()
         .unwrap()
         .details
-        .close(label)
+        .close(label);
+    if closed {
+        refresh_system_detail(app);
+    }
+    closed
 }
 
 fn shrink_detail(app: &AppHandle, label: &str) {
@@ -1199,10 +1228,14 @@ pub(super) fn snapshot(app: &AppHandle, label: &str) -> Option<Snapshot> {
 }
 
 fn remove_panel_state(app: &AppHandle, label: &str) -> bool {
-    let state = app.state::<State>();
-    let mut registry = state.registry.lock().unwrap();
-    registry.details.close(label);
-    registry.panels.remove(label).is_some()
+    forget_detail(app, label);
+    app.state::<State>()
+        .registry
+        .lock()
+        .unwrap()
+        .panels
+        .remove(label)
+        .is_some()
 }
 
 pub(super) fn on_close(app: &AppHandle, label: &str) {
@@ -1279,8 +1312,20 @@ pub(crate) fn has_visible_panels() -> bool {
     VISIBLE.load(Ordering::Relaxed)
 }
 
-/// The visible bars that show at least one of the changed readings.
-pub(super) fn system_reading_targets(app: &AppHandle, changes: system::Changes) -> Vec<String> {
+/// Whether this bar has a System panel open.
+pub(super) fn has_system_detail(app: &AppHandle, label: &str) -> bool {
+    app.state::<State>()
+        .registry
+        .lock()
+        .unwrap()
+        .shows_system_detail(label)
+}
+
+/// The visible bars that show at least one change, and whether they need detail.
+pub(super) fn system_reading_targets(
+    app: &AppHandle,
+    changes: system::Changes,
+) -> Vec<(String, bool)> {
     app.state::<State>()
         .registry
         .lock()
@@ -1397,10 +1442,12 @@ mod tests {
         let cpu_changed = system::Changes {
             cpu: true,
             memory: false,
+            detail: false,
         };
         let unchanged = system::Changes {
             cpu: false,
             memory: false,
+            detail: false,
         };
 
         // A full-screen display keeps its hidden entry. A disconnected
@@ -1415,8 +1462,8 @@ mod tests {
 
             let current_cpu = 35;
             let targets = registry.system_reading_targets(cpu_changed);
-            assert_eq!(targets.as_slice(), std::slice::from_ref(&b));
-            for target in targets {
+            assert_eq!(targets, [(b.clone(), false)]);
+            for (target, _) in targets {
                 received.insert(target, current_cpu);
             }
             assert_eq!(received[&a], 20);
@@ -1460,8 +1507,37 @@ mod tests {
         let targets = registry.system_reading_targets(system::Changes {
             cpu: false,
             memory: true,
+            detail: false,
         });
-        assert_eq!(targets, vec![wide]);
+        assert_eq!(targets, [(wide, false)]);
+    }
+
+    #[test]
+    fn detail_updates_only_go_to_visible_bars_with_system_open() {
+        let (open, mut open_bar) = panel("open", true, 32);
+        open_bar.display.narrow = true;
+        let ordinary = panel("ordinary", true, 32);
+        let hidden = panel("hidden", false, 32);
+        let (_, detail) = detail_frame(
+            rect(0.0, 950.0),
+            rect(0.0, 0.0),
+            Layout::Full,
+            PanelId::System,
+            1,
+            0,
+        );
+        let mut registry = Registry {
+            panels: BTreeMap::from([(open.clone(), open_bar), ordinary, hidden.clone()]),
+            ..Registry::default()
+        };
+        registry.details.open(&open, detail.clone());
+        registry.details.open(&hidden.0, detail);
+
+        let targets = registry.system_reading_targets(system::Changes {
+            detail: true,
+            ..system::Changes::default()
+        });
+        assert_eq!(targets, [(open, true)]);
     }
 
     #[test]
@@ -1476,8 +1552,8 @@ mod tests {
         let mut received_memory = 20;
         let current_memory = 35;
         let changes = system::Changes {
-            cpu: false,
             memory: true,
+            ..system::Changes::default()
         };
         assert!(registry.system_reading_targets(changes).is_empty());
         assert_eq!(received_memory, 20);

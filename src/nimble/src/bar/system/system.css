@@ -1,4 +1,4 @@
-.bar-system-reading {
+.bar-slot.bar-system-reading {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -7,6 +7,11 @@
   padding: 0 5px;
   color: var(--on-float);
   white-space: nowrap;
+}
+
+.bar-slot.bar-system-reading:hover,
+.bar-slot.bar-system-reading[aria-expanded="true"] {
+  background: color-mix(in oklab, var(--on-float) 10%, transparent);
 }
 
 .bar-system-reading .i {
@@ -56,7 +61,7 @@
   white-space: pre;
 }
 
-.bar-rail .bar-system-reading {
+.bar-rail .bar-slot.bar-system-reading {
   width: 36px;
   min-height: 36px;
   flex-direction: column;

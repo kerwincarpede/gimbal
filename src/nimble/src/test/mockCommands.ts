@@ -29,6 +29,7 @@ type Commands = {
   bar_panel_close: () => null;
   bar_release: () => null;
   system_reading: () => SystemReading;
+  open_activity_monitor: () => null;
   text_scale: () => number;
   set_text_scale: (args: { scale: number }) => number;
   step_text_scale: (args: { step: TextSizeStep }) => number;

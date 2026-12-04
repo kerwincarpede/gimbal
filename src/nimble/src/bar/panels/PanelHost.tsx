@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import type { BarLayout, BarPanel, BarPanelId } from "../api";
+import { SystemPanel } from "../system/SystemPanel";
 import { Overview } from "./Overview";
 import "./panels.css";
 
@@ -9,10 +10,15 @@ interface ContentProps {
   onSwitch: (name: string) => void;
 }
 
-const panels: Record<BarPanelId, { title: string; content: (props: ContentProps) => React.ReactNode }> = {
+const panels: Record<BarPanelId, { title: string; subtitle?: string; content: (props: ContentProps) => React.ReactNode }> = {
   overview: {
     title: "Workspaces overview",
     content: ({ panel, displayId, onSwitch }) => <Overview data={panel.overview} displayId={displayId} onSwitch={onSwitch} />,
+  },
+  system: {
+    title: "System",
+    subtitle: "Every 2 s · last minute",
+    content: () => <SystemPanel />,
   },
 };
 
@@ -23,6 +29,7 @@ export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: Conte
 }) {
   const titleId = useId();
   const element = useRef<HTMLElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
   const entry = panels[panel.id];
   const { width, height, inset, lastStart } = panel;
 
@@ -42,9 +49,18 @@ export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: Conte
     host.style.setProperty("--panel-pivot", `${Math.max(0, Math.min(rail ? height : width, pivot - start))}px`);
   }, [trigger, layout, width, height, inset, lastStart]);
 
+  const isSystem = panel.id === "system";
+  useLayoutEffect(() => {
+    if (isSystem) title.current?.focus({ preventScroll: true });
+  }, [isSystem]);
+
+  const className = isSystem ? "bar-panel bar-panel-system" : "bar-panel";
   return (
-    <section ref={element} className="bar-panel" role="dialog" aria-labelledby={titleId} style={{ width, maxHeight: height }}>
-      <h2 id={titleId} className="bar-panel-title">{entry.title}</h2>
+    <section ref={element} className={className} role="dialog" aria-labelledby={titleId} style={{ width, maxHeight: height }}>
+      <header className="bar-panel-header">
+        <h2 ref={title} id={titleId} className="bar-panel-title" tabIndex={isSystem ? -1 : undefined}>{entry.title}</h2>
+        {entry.subtitle && <span>{entry.subtitle}</span>}
+      </header>
       {entry.content({ panel, displayId, onSwitch })}
     </section>
   );
