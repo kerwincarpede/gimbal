@@ -1,0 +1,52 @@
+.bar-device-widget { color: var(--bar-ink); }
+.bar-device-widget[aria-expanded="true"] { background: var(--surface); }
+.bar-device-date { color: var(--bar-ink-muted); }
+.bar-device-clock { gap: 8px; }
+.bar-device-icon { flex: none; width: 16px; height: 16px; }
+.bar-battery-icon { width: 19px; }
+
+.bar-rail .bar-device-widget { font-size: 10px; gap: 1px; }
+.bar-rail .bar-device-clock { font-size: 9px; }
+.bar-rail .bar-device-widget .bar-device-icon { width: 12px; height: 12px; }
+
+/* Sized from the panel, so every layout draws the same panel. */
+.bar-device-detail { display: grid; gap: 10px; container-type: inline-size; }
+.bar-device-today { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.bar-device-time { font-size: clamp(22px, 11cqi, 44px); font-weight: 400; letter-spacing: -0.05em; }
+.bar-device-today-date { display: grid; gap: 5px; text-align: end; }
+.bar-device-today-date span { color: var(--bar-ink-muted); font-size: 12px; }
+.bar-device-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.bar-device-week time { display: grid; justify-items: center; gap: 7px; padding: 8px 2px; border-radius: 8px; }
+.bar-device-week time span { font: 500 10px/1 var(--bar-mono); text-transform: uppercase; color: var(--bar-ink-muted); }
+.bar-device-week time[aria-current] { background: var(--accent); color: var(--key-text, var(--bg)); }
+.bar-device-week time[aria-current] span { color: inherit; }
+
+.bar-device-card { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+.bar-device-card-note { margin: 0; color: var(--bar-ink-muted); font-size: 12px; line-height: 1.25; overflow-wrap: anywhere; }
+/* Not `.bar-device-battery`: that is also the bar's battery widget. */
+.bar-device-battery-card { grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 14px; }
+.bar-device-battery-card .bar-device-icon { width: 42px; height: 28px; }
+.bar-device-charge { display: grid; gap: 4px; min-width: 0; }
+.bar-device-charge strong { font-size: 20px; font-weight: 500; }
+
+.bar-device-volume-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 4ch; align-items: center; gap: 9px; }
+.bar-device-volume-row strong { text-align: end; }
+.bar-device-volume-row .bar-device-mute { color: var(--bar-ink); background: var(--surface-2); }
+.bar-device-mute:disabled { color: var(--bar-ink-muted); }
+/* One step up from the resting tile, which sits on the card's --surface. */
+.workspace-bar[data-hover] .bar-device-volume-row .bar-device-mute:hover:not(:disabled) {
+  background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-2);
+}
+.bar-device-volume-row input[type="range"]::-webkit-slider-runnable-track {
+  background: linear-gradient(var(--accent), var(--accent)) 0 / var(--p) 100% no-repeat, var(--sunk);
+}
+.bar-device-volume-row input[type="range"]::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  margin-top: -4px;
+  border: none;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: none;
+}
+.bar-device-error { margin: 0; color: var(--bad); line-height: 1.25; }

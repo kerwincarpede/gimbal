@@ -1,0 +1,380 @@
+import { emit } from "@tauri-apps/api/event";
+import { mockWindows } from "@tauri-apps/api/mocks";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { mockCommands } from "../../test/mockCommands";
+import { BAR_STATE_EVENT, type BarLayout, type BarPanel, type BarState } from "../api";
+import BarWindow from "../BarWindow";
+import * as workspaceButtons from "../WorkspaceButtons";
+import { deviceReadingEvent, type DeviceAudio, type DeviceReading } from "./api";
+import { batteryStatus, clockDate, currentWeek } from "./format";
+
+const minuteMs = Date.UTC(2026, 11, 3, 10, 42);
+const audio = { outputId: 12, name: "MacBook Pro Speakers", volume: 45, volumeSettable: true, muted: false, muteSettable: true };
+const reading = { revision: 1, clock: { time: "10:42", minuteMs, offsetSeconds: 0, firstWeekday: 1 }, battery: { percent: 82, power: { kind: "discharging", minutes: 370 } }, audio } satisfies DeviceReading;
+const panel: BarPanel = { id: "device", session: 2, width: 440, height: 340, inset: 0, lastStart: 800, overview: null };
+const state = (layout: BarLayout, narrow = false): BarState => ({
+  display: { id: "local", layout, notchWidth: layout === "wings" ? 160 : 0, notchHeight: layout === "wings" ? 32 : 0, notchOffset: 0, narrow, widgets: [] },
+  panel: null,
+  revision: 1,
+  workspaces: { managing: true, rows: [{ name: "Code", displayId: "local", focused: true, showing: true, windows: 1 }] },
+});
+
+const audioSample = (revision: number, changes: Partial<DeviceAudio>): DeviceReading => ({
+  ...reading, revision, audio: { ...audio, ...changes },
+});
+
+function pendingWrite() {
+  let resolve!: (sample: DeviceReading) => void;
+  const promise = new Promise<DeviceReading>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+beforeEach(() => mockWindows("bar-local"));
+
+it.each([
+  { layout: "wings", slot: ".bar-trailing", name: /^Clock:/ },
+  { layout: "full", slot: ".bar-trailing", name: /^Volume:/ },
+  { layout: "rail-left", slot: ".bar-rail-bottom", name: /^Battery:/ },
+  { layout: "rail-right", slot: ".bar-rail-bottom", name: /^Clock:/ },
+] as const)("opens Device from $name in the $layout layout", async ({ layout, slot, name }) => {
+  const initial = state(layout);
+  const calls = mockCommands({
+    bar_state: () => initial,
+    bar_panel_open: () => null,
+    bar_panel_close: () => null,
+    device_reading: () => reading,
+  });
+  render(<BarWindow />);
+  const trigger = await screen.findByRole("button", { name });
+  expect(trigger.closest(slot)).toContainElement(screen.getByRole("button", { name: /^Battery:/ }));
+  expect(trigger.closest(slot)).toContainElement(screen.getByRole("button", { name: /^Volume:/ }));
+  expect(trigger.closest(slot)).toContainElement(screen.getByRole("button", { name: /^Clock:/ }));
+  fireEvent.click(trigger);
+  expect(calls).toContainEqual({ cmd: "bar_panel_open", payload: { id: "device" } });
+  await act(() => emit(BAR_STATE_EVENT, { ...initial, revision: 2, panel }));
+  const dialog = screen.getByRole("dialog", { name: "Device" });
+  const week = within(dialog).getByRole("group", { name: "This week" });
+  expect(week.children).toHaveLength(7);
+  expect(week.children[3]).toHaveAttribute("aria-current", "date");
+  expect(dialog).toHaveTextContent("about 6 h 10 min left");
+  expect(dialog).toHaveTextContent("Output · MacBook Pro Speakers");
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_panel_close" }));
+});
+
+it("moves the date to the panel on a narrow display and omits a missing battery", async () => {
+  const initial = state("wings", true);
+  mockCommands({ bar_state: () => ({ ...initial, panel, workspaces: { managing: false, rows: [] } }), device_reading: () => ({ ...reading, battery: null, audio: { ...audio, volume: null, volumeSettable: false, muteSettable: false } }) });
+  render(<BarWindow />);
+  const clock = await screen.findByRole("button", { name: /^Clock:/ });
+  expect(clock).toHaveTextContent(/^10:42$/);
+  expect(screen.queryByText(clockDate(reading.clock))).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Battery:/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Volume unavailable" })).toBeInTheDocument();
+  const dialog = screen.getByRole("dialog", { name: "Device" });
+  expect(within(dialog).queryByRole("region", { name: "Battery" })).not.toBeInTheDocument();
+  expect(within(dialog).getByRole("slider", { name: "Volume" })).toBeDisabled();
+  expect(within(dialog).getByRole("button", { name: "Mute" })).toBeDisabled();
+});
+
+it("shows the same pushed readings in the bar and panel even if an older reply arrives later", async () => {
+  const volumeWrite = pendingWrite();
+  const muteWrite = pendingWrite();
+  const calls = mockCommands({
+    bar_state: () => ({ ...state("full"), panel }),
+    device_reading: () => reading,
+    set_volume: () => volumeWrite.promise,
+    set_muted: () => muteWrite.promise,
+  });
+  const workspace = vi.spyOn(workspaceButtons, "WorkspaceButton");
+  render(<BarWindow />);
+  const slider = await screen.findByRole("slider", { name: "Volume" });
+  const mute = screen.getByRole("button", { name: "Mute" });
+  const clock = screen.getByRole("button", { name: /^Clock:/ });
+  expect(clock).toHaveTextContent(clockDate(reading.clock));
+  expect(slider).toHaveValue("45");
+  workspace.mockClear();
+  fireEvent.change(slider, { target: { value: "61" } });
+  fireEvent.click(mute);
+  expect(calls).toContainEqual({ cmd: "set_volume", payload: { outputId: 12, percent: 61 } });
+  expect(calls).toContainEqual({ cmd: "set_muted", payload: { outputId: 12, muted: true } });
+  expect(slider).toHaveValue("61");
+  expect(screen.getByRole("button", { name: "Volume: 45%" })).toBeInTheDocument();
+  const latest: DeviceReading = { ...audioSample(3, { volume: 61, muted: true }), battery: { percent: 83, power: { kind: "charging", minutes: 25 } } };
+  await act(() => emit(deviceReadingEvent("bar-local"), latest));
+  await act(async () => {
+    volumeWrite.resolve(audioSample(2, { volume: 61 }));
+    muteWrite.resolve(latest);
+  });
+  expect(screen.getByRole("button", { name: "Volume: 61%, muted" })).toBeInTheDocument();
+  expect(slider).toHaveValue("61");
+  expect(mute).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: /Battery: 83%.*until full/ })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Battery" })).toHaveTextContent("about 25 min until full");
+  expect(calls.filter(({ cmd }) => cmd === "device_reading")).toHaveLength(1);
+  expect(workspace).not.toHaveBeenCalled();
+  workspace.mockRestore();
+});
+
+it("keeps newer device events if the initial reply arrives late and shows setter errors", async () => {
+  let deliver: (sample: DeviceReading) => void = () => {};
+  const initial = new Promise<DeviceReading>((resolve) => { deliver = resolve; });
+  const calls = mockCommands({
+    bar_state: () => ({ ...state("full"), panel }),
+    device_reading: () => initial,
+    set_volume: () => { throw new Error("Could not change volume"); },
+    set_muted: () => { throw new Error("Could not change mute"); },
+  });
+  render(<BarWindow />);
+  await waitFor(() => expect(calls.some(({ cmd }) => cmd === "device_reading")).toBe(true));
+  await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 3, audio: { ...audio, volume: 80 } }));
+  await act(async () => { deliver(reading); await initial; });
+  const slider = screen.getByRole("slider", { name: "Volume" });
+  expect(slider).toHaveValue("80");
+  fireEvent.change(slider, { target: { value: "49" } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not change volume");
+  expect(slider).toHaveValue("80");
+  fireEvent.click(screen.getByRole("button", { name: "Mute" }));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Could not change mute"));
+});
+
+it("sends the next slider edit as soon as a stepped output reports its actual value", async () => {
+  const first = pendingWrite();
+  const last = pendingWrite();
+  const calls = mockCommands({
+    bar_state: () => ({ ...state("full"), panel }),
+    device_reading: () => reading,
+    set_volume: ({ percent }) => percent === 61 ? first.promise : last.promise,
+  });
+  render(<BarWindow />);
+  const slider = await screen.findByRole("slider", { name: "Volume" });
+  fireEvent.change(slider, { target: { value: "61" } });
+  fireEvent.change(slider, { target: { value: "73" } });
+  await act(async () => first.resolve(audioSample(2, { volume: 60 })));
+  expect(calls.filter(({ cmd }) => cmd === "set_volume")).toEqual([
+    { cmd: "set_volume", payload: { outputId: 12, percent: 61 } },
+    { cmd: "set_volume", payload: { outputId: 12, percent: 73 } },
+  ]);
+  expect(screen.getByRole("button", { name: "Volume: 60%" })).toBeInTheDocument();
+  expect(slider).toHaveValue("73");
+  await act(async () => last.resolve(audioSample(3, { volume: 72 })));
+  expect(screen.getByRole("button", { name: "Volume: 72%" })).toBeInTheDocument();
+  expect(slider).toHaveValue("72");
+  // A second request at 73 lands on the same 72 step and emits nothing.
+  await act(async () => { fireEvent.change(slider, { target: { value: "73" } }); });
+  expect(slider).toHaveValue("72");
+});
+
+it("never acknowledges a return to the old volume from a clock event or a timer", async () => {
+  const first = pendingWrite();
+  const last = pendingWrite();
+  const raised = audioSample(3, { volume: 61 });
+  const calls = mockCommands({
+    bar_state: () => ({ ...state("full"), panel }),
+    device_reading: () => reading,
+    set_volume: ({ percent }) => percent === 61 ? first.promise : last.promise,
+  });
+  render(<BarWindow />);
+  const slider = await screen.findByRole("slider", { name: "Volume" });
+  fireEvent.change(slider, { target: { value: "61" } });
+  fireEvent.change(slider, { target: { value: "45" } });
+  vi.useFakeTimers();
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(2500));
+    expect(calls.filter(({ cmd }) => cmd === "set_volume")).toEqual([
+      { cmd: "set_volume", payload: { outputId: 12, percent: 61 } },
+    ]);
+    await act(async () => first.resolve(raised));
+    expect(calls.filter(({ cmd }) => cmd === "set_volume")).toEqual([
+      { cmd: "set_volume", payload: { outputId: 12, percent: 61 } },
+      { cmd: "set_volume", payload: { outputId: 12, percent: 45 } },
+    ]);
+    await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision: 2, clock: { ...reading.clock, time: "10:43", minuteMs: minuteMs + 60_000 } }));
+    await act(() => emit(deviceReadingEvent("bar-local"), raised));
+    expect(slider).toHaveValue("45");
+    expect(screen.getByRole("button", { name: "Volume: 61%" })).toBeInTheDocument();
+    await act(async () => last.resolve(audioSample(4, { volume: 45 })));
+    await act(() => emit(deviceReadingEvent("bar-local"), raised));
+    expect(slider).toHaveValue("45");
+    expect(screen.getByRole("button", { name: "Volume: 45%" })).toBeInTheDocument();
+    await act(() => emit(deviceReadingEvent("bar-local"), audioSample(5, { volume: 39 })));
+    expect(slider).toHaveValue("39");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("reverses a pending mute on the second click without waiting for a pushed event", async () => {
+  const first = pendingWrite();
+  const last = pendingWrite();
+  const muted = audioSample(2, { muted: true });
+  const calls = mockCommands({
+    bar_state: () => ({ ...state("full"), panel }),
+    device_reading: () => reading,
+    set_muted: ({ muted }) => muted ? first.promise : last.promise,
+  });
+  render(<BarWindow />);
+  const button = await screen.findByRole("button", { name: "Mute" });
+  fireEvent.click(button);
+  expect(button).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(button);
+  expect(button).toHaveAttribute("aria-pressed", "false");
+  await act(async () => first.resolve(muted));
+  expect(button).toHaveAttribute("aria-pressed", "false");
+  expect(calls.filter(({ cmd }) => cmd === "set_muted")).toEqual([
+    { cmd: "set_muted", payload: { outputId: 12, muted: true } },
+    { cmd: "set_muted", payload: { outputId: 12, muted: false } },
+  ]);
+  await act(async () => last.resolve(audioSample(3, { muted: false })));
+  await act(() => emit(deviceReadingEvent("bar-local"), muted));
+  expect(button).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("button", { name: "Volume: 45%" })).toBeInTheDocument();
+});
+
+it("matches the panel to the bar when the output ignores a mute write", async () => {
+  const calls = mockCommands({
+    bar_state: () => ({ ...state("full"), panel }),
+    device_reading: () => reading,
+    set_muted: () => reading,
+  });
+  render(<BarWindow />);
+  const button = await screen.findByRole("button", { name: "Mute" });
+  await act(async () => { fireEvent.click(button); });
+  expect(calls).toContainEqual({ cmd: "set_muted", payload: { outputId: 12, muted: true } });
+  expect(button).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("button", { name: "Volume: 45%" })).toBeInTheDocument();
+  await act(() => emit(deviceReadingEvent("bar-local"), audioSample(2, { muted: true })));
+  expect(button).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Volume: 45%, muted" })).toBeInTheDocument();
+});
+
+it("still writes the final slider value when the panel closes mid-drag", async () => {
+  const initial = state("full");
+  const first = pendingWrite();
+  const calls = mockCommands({
+    bar_state: () => ({ ...initial, panel }),
+    device_reading: () => reading,
+    bar_panel_close: () => null,
+    set_volume: ({ percent }) => percent === 68 ? first.promise : audioSample(3, { volume: percent }),
+  });
+  render(<BarWindow />);
+  const slider = await screen.findByRole("slider", { name: "Volume" });
+  fireEvent.change(slider, { target: { value: "68" } });
+  fireEvent.change(slider, { target: { value: "73" } });
+  fireEvent.keyDown(slider, { key: "Escape" });
+  await act(() => emit(BAR_STATE_EVENT, { ...initial, revision: 2 }));
+  expect(slider).not.toBeInTheDocument();
+  await act(async () => first.resolve(audioSample(2, { volume: 68 })));
+  expect(calls).toContainEqual({ cmd: "set_volume", payload: { outputId: 12, percent: 73 } });
+  expect(screen.getByRole("button", { name: "Volume: 73%" })).toBeInTheDocument();
+});
+
+it("drops a queued slider change when the default output changes", async () => {
+  const pending = pendingWrite();
+  const headphones = { outputId: 25, name: "Headphones", volume: 32 };
+  const calls = mockCommands({
+    bar_state: () => ({ ...state("full"), panel }),
+    device_reading: () => reading,
+    set_volume: () => pending.promise,
+    set_muted: ({ muted }) => audioSample(4, { ...headphones, muted }),
+  });
+  render(<BarWindow />);
+  const slider = await screen.findByRole("slider", { name: "Volume" });
+  fireEvent.change(slider, { target: { value: "68" } });
+  fireEvent.change(slider, { target: { value: "73" } });
+  expect(slider).toHaveValue("73");
+  await act(() => emit(deviceReadingEvent("bar-local"), audioSample(3, headphones)));
+  await act(async () => pending.resolve(audioSample(2, { volume: 68 })));
+  expect(screen.getByRole("slider", { name: "Volume" })).toHaveValue("32");
+  expect(calls.filter(({ cmd }) => cmd === "set_volume")).toEqual([
+    { cmd: "set_volume", payload: { outputId: 12, percent: 68 } },
+  ]);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Mute" })); });
+  expect(calls).toContainEqual({ cmd: "set_muted", payload: { outputId: 25, muted: true } });
+});
+
+it("keeps Device entry points in the compact group with a crowded notched bar", async () => {
+  const initial = state("wings", true);
+  mockCommands({
+    bar_state: () => ({ ...initial, workspaces: { managing: true, rows: Array.from({ length: 12 }, (_, i) => ({ name: `Workspace with a long name ${i}`, displayId: "local", showing: i === 11, focused: i === 11, windows: 1 })) } }),
+    device_reading: () => ({ ...reading, clock: { ...reading.clock, time: "10:42 AM" } }),
+  });
+  render(<BarWindow />);
+  const clock = await screen.findByRole("button", { name: /^Clock:/ });
+  expect(clock).toHaveTextContent(/^10:42 AM$/);
+  expect(clock.closest(".bar-trailing")).toContainElement(screen.getByRole("button", { name: "Close Workspace bar" }));
+  expect(screen.getByRole("navigation", { name: "Workspaces" })).toHaveClass("bar-split");
+  expect(screen.getByRole("button", { name: "3 more Workspaces" })).toBeInTheDocument();
+});
+
+it("moves the date and highlighted weekday together across a zone change", () => {
+  const clock = { ...reading.clock, minuteMs: Date.UTC(2026, 11, 3, 23, 30) };
+  const nextZone = { ...clock, offsetSeconds: 3600 };
+  expect(currentWeek(clock).days[3].current).toBe(true);
+  expect(currentWeek(nextZone).days[4].current).toBe(true);
+  expect(clockDate(nextZone)).toBe(clockDate({ ...clock, minuteMs: clock.minuteMs + 3600_000 }));
+  expect(clockDate(nextZone)).not.toBe(clockDate(clock));
+});
+
+it("starts the week on the system's first day and describes unavailable estimates", () => {
+  expect(currentWeek({ ...reading.clock, firstWeekday: 0 }).days[4].current).toBe(true);
+  expect(currentWeek({ ...reading.clock, firstWeekday: 6 }).days[5].current).toBe(true);
+  expect(batteryStatus({ percent: 50, power: { kind: "discharging", minutes: null } })).toMatch(/estimating time/);
+  expect(batteryStatus({ percent: 50, power: { kind: "charging", minutes: null } })).toMatch(/estimating time/);
+  expect(batteryStatus({ percent: 100, power: { kind: "charged" } })).toBe("Fully charged");
+  expect(batteryStatus({ percent: 80, power: { kind: "pluggedIn" } })).toMatch(/not charging/);
+  expect(batteryStatus({ percent: 80, power: { kind: "charging", minutes: 60 } })).toMatch(/1 h until full/);
+});
+
+it("keeps the bar and panel battery summaries together across power sources", async () => {
+  mockCommands({ bar_state: () => ({ ...state("rail-left"), panel }), device_reading: () => reading });
+  render(<BarWindow />);
+  const card = await screen.findByRole("region", { name: "Battery" });
+  const states = [
+    { revision: 2, battery: { percent: 100, power: { kind: "pluggedIn" } }, status: "On power · not charging" },
+    { revision: 3, battery: { percent: 100, power: { kind: "charged" } }, status: "Fully charged" },
+    { revision: 4, battery: { percent: 100, power: { kind: "discharging", minutes: 60 } }, status: "On battery · about 1 h left" },
+  ] satisfies { revision: number; battery: DeviceReading["battery"]; status: string }[];
+  for (const { revision, battery, status } of states) {
+    await act(() => emit(deviceReadingEvent("bar-local"), { ...reading, revision, battery }));
+    expect(screen.getByRole("button", { name: `Battery: 100%. ${status}` })).toBeInTheDocument();
+    expect(card).toHaveTextContent(`100%${status}`);
+  }
+  expect(card.querySelector(".bar-device-icon")).not.toBeNull();
+});
+
+it("drops a hover the pointer left without a leave event once the panel closes", async () => {
+  const initial = state("wings");
+  mockCommands({ bar_state: () => initial, device_reading: () => reading, bar_panel_open: () => null });
+  render(<BarWindow />);
+  const clock = await screen.findByRole("button", { name: /^Clock:/ });
+  const bar = screen.getByRole("main");
+  expect(bar).not.toHaveAttribute("data-hover");
+  fireEvent.pointerMove(clock);
+  expect(bar).toHaveAttribute("data-hover");
+  fireEvent.click(clock);
+  await act(() => emit(BAR_STATE_EVENT, { ...initial, revision: 2, panel }));
+  expect(bar).not.toHaveAttribute("data-hover");
+  fireEvent.pointerMove(clock);
+  expect(bar).toHaveAttribute("data-hover");
+  // Another display's panel opened; this window never saw the pointer go.
+  await act(() => emit(BAR_STATE_EVENT, { ...initial, revision: 3 }));
+  expect(bar).not.toHaveAttribute("data-hover");
+  fireEvent.pointerMove(clock);
+  fireEvent.pointerLeave(bar);
+  expect(bar).not.toHaveAttribute("data-hover");
+});
+
+it("keeps the panel's battery card class off the bar's battery widget", async () => {
+  mockCommands({ bar_state: () => ({ ...state("wings"), panel }), device_reading: () => reading });
+  render(<BarWindow />);
+  const widget = await screen.findByRole("button", { name: /^Battery:/ });
+  const card = screen.getByRole("region", { name: "Battery" });
+  // device.css sizes the large glyph under the card's own class only; Vitest
+  // loads no CSS, so this guards the class the rule depends on.
+  expect(card).toHaveClass("bar-device-battery-card");
+  expect(widget).not.toHaveClass("bar-device-battery-card");
+  expect(card.querySelector(".bar-device-icon")).not.toBeNull();
+});

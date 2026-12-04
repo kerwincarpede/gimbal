@@ -28,6 +28,7 @@ pub(crate) enum PanelId {
     Overview,
     System,
     AiUsage,
+    Device,
 }
 
 /// Mirrors `BarPanel` in `src/bar/api.ts`. The detail lives only as long as the panel.

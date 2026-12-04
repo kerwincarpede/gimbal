@@ -31,7 +31,13 @@
 }
 
 .bar-leading { grid-column: 1; justify-self: start; }
-.bar-trailing { grid-column: 3; justify-self: end; }
+.bar-trailing-track {
+  grid-column: 3;
+  min-inline-size: 0;
+  display: flex;
+  justify-content: end;
+  container: bar-trailing / inline-size;
+}
 .bar-centre {
   justify-self: center;
   grid-column: 2;
@@ -138,8 +144,8 @@
   text-overflow: ellipsis;
 }
 
-.bar-slot:hover { background: var(--surface); }
-.bar-slot[aria-current]:hover { background: var(--accent-soft); }
+.workspace-bar[data-hover] .bar-slot:hover { background: var(--surface); }
+.workspace-bar[data-hover] .bar-slot[aria-current]:hover { background: var(--accent-soft); }
 
 .bar-overflow {
   border-color: var(--line-2);
@@ -160,6 +166,56 @@
 }
 
 .bar-narrow .bar-workspace-name { max-inline-size: 8ch; }
+
+/* Keep both side tracks equally wide at the camera. On compact screens the
+   Workspace labels give up width before device controls can overlap them. */
+.bar-narrow:not(.bar-rail) {
+  --bar-side-room: min(252px, 27vw);
+  grid-template-columns: minmax(var(--bar-side-room), 1fr) minmax(0, max-content) minmax(var(--bar-side-room), 1fr);
+}
+.bar-narrow:not(.bar-rail) :is(.bar-trailing, .bar-centre) { box-sizing: border-box; max-inline-size: 100%; padding-inline: 7px; }
+.bar-narrow:not(.bar-rail) .bar-workspace-row { min-inline-size: 0; }
+/* Keep the same specificity as the trailing container overrides below. */
+.bar-narrow:where(:not(.bar-rail)) .bar-slot { min-inline-size: 23px; padding-inline: 3px; }
+.bar-narrow:where(:not(.bar-rail)) .bar-device-widget { font-size: 12px; gap: 3px; }
+.bar-narrow:where(:not(.bar-rail)) .bar-device-widget .bar-device-icon { width: 13px; }
+
+/* The readings keep their text whole and their icons, which tell them apart:
+   the date goes first, then icons, type and padding shrink. */
+.bar-trailing .bar-device-widget { flex: none; white-space: nowrap; }
+@container bar-trailing (max-width: 292px) {
+  .bar-trailing .bar-system-cpu .i { width: 18px; height: 12px; }
+  .bar-trailing .bar-device-date { display: none; }
+  .bar-trailing .bar-device-widget { font-size: 11px; gap: 2px; }
+}
+@container bar-trailing (max-width: 256px) {
+  /* Outranks the narrow bar's padding above. */
+  .workspace-bar .bar-trailing-track .bar-trailing { padding-inline: 4px; }
+  .bar-trailing .bar-slot { min-inline-size: 18px; padding-inline: 2px; border-width: 0; }
+  .bar-trailing .bar-slot.bar-system-reading { gap: 2px; padding-inline: 2px; font-size: 11px; }
+  .bar-trailing .bar-system-cpu .i { width: 15px; height: 10px; }
+  .bar-trailing .bar-device-widget { gap: 1px; }
+  .bar-trailing .bar-device-widget .bar-device-icon { width: 11px; height: 11px; }
+  .bar-trailing .bar-device-widget .bar-battery-icon { width: 14px; }
+}
+@container bar-trailing (max-width: 220px) {
+  /* The icons still name the readings once their percent signs go. */
+  .bar-trailing .bar-device-widget { gap: 0; }
+  .bar-trailing .bar-device-unit { display: none; }
+  .bar-trailing .bar-device-widget,
+  .bar-trailing .bar-slot.bar-system-reading { font-size: 10px; }
+  .bar-trailing .bar-device-widget .bar-device-icon { width: 10px; height: 10px; }
+  .bar-trailing .bar-device-widget .bar-battery-icon { width: 13px; }
+}
+@container bar-trailing (max-width: 174px) {
+  .bar-trailing .bar-slot { padding-inline: 1px; }
+  .bar-trailing .bar-system-reading { padding-inline: 2px; font-size: 11px; }
+}
+
+@media (max-width: 960px) {
+  .bar-narrow:not(.bar-rail) .bar-workspace-name { display: none; }
+  .bar-narrow:not(.bar-rail) .bar-workspace-row .bar-slot { min-inline-size: 0; }
+}
 
 /* A rail is 48 points wide and full height. Labels stay upright. */
 .bar-rail {

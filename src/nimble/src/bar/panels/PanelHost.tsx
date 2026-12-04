@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import type { BarLayout, BarPanel, BarPanelId } from "../api";
 import { AiUsagePanel } from "../ai-usage/AiUsagePanel";
+import { DevicePanel } from "../device/DevicePanel";
 import { SystemPanel } from "../system/SystemPanel";
 import { Overview } from "./Overview";
 import "./panels.css";
@@ -25,6 +26,10 @@ const panels: Record<BarPanelId, { title: string; subtitle?: string; content: (p
     title: "AI usage",
     subtitle: "From your script's file",
     content: () => <AiUsagePanel />,
+  },
+  device: {
+    title: "Device",
+    content: () => <DevicePanel />,
   },
 };
 
@@ -56,7 +61,8 @@ export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: Conte
   }, [trigger, layout, width, height, inset, lastStart]);
 
   const isSystem = panel.id === "system";
-  const takesFocus = panel.id !== "overview";
+  // The Device panel keeps focus on the control that opened it.
+  const takesFocus = panel.id !== "overview" && panel.id !== "device";
   useLayoutEffect(() => {
     if (takesFocus) title.current?.focus({ preventScroll: true });
   }, [takesFocus]);
@@ -64,7 +70,7 @@ export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: Conte
   const className = isSystem ? "bar-panel bar-panel-system" : panel.id === "aiUsage" ? "bar-panel bar-panel-ai" : "bar-panel";
   return (
     <section ref={element} className={className} role="dialog" aria-labelledby={titleId} style={{ width, maxHeight: height }}>
-      <header className="bar-panel-header">
+      <header className={panel.id === "device" ? "visually-hidden" : "bar-panel-header"}>
         <h2 ref={title} id={titleId} className="bar-panel-title" tabIndex={takesFocus ? -1 : undefined}>{entry.title}</h2>
         {entry.subtitle && <span>{entry.subtitle}</span>}
       </header>

@@ -5,6 +5,9 @@ import "@fontsource-variable/geist-mono";
 import { Icon } from "../app/icons";
 import { liveWorkspaces } from "../live-workspaces/api";
 import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, barClose, barOpenWorkspaces, barPanelClose, barPanelOpen, barRelease, barState, type BarPanelId, type BarState } from "./api";
+import { DeviceWidget } from "./device/DeviceWidget";
+import { DeviceReadings } from "./device/deviceReadings";
+import { DeviceReadingsContext, useDeviceSubscription } from "./device/useDeviceReading";
 import { PanelHost } from "./panels/PanelHost";
 import { moveFocus } from "./keyboard";
 import { AiUsageReadings, AiUsageWidget } from "./ai-usage/AiUsageWidget";
@@ -14,17 +17,28 @@ import { limitSlots, splitSlots, workspaceSlots } from "./workspaces";
 import { widgetGroups } from "./widgets";
 import "./bar.css";
 
-const SYSTEM_AND_WORKSPACE_STOPS = "nav .bar-slot, .bar-system-reading, .bar-ai-reading";
+const PANEL_STOPS = ".bar-system-reading, .bar-ai-reading, .bar-device-widget";
+const FOCUS_STOPS = `nav .bar-slot, ${PANEL_STOPS}`;
 
 /** A bar lives in its own webview and only updates when Rust sends new state. */
 export default function BarWindow() {
+  // The Bar element is owned by SystemReadings so reading updates only render
+  // the widgets and panel that consume their respective contexts.
   return (
-    <SystemReadings>
-      <AiUsageReadings>
-        <Bar />
-      </AiUsageReadings>
-    </SystemReadings>
+    <DeviceProvider>
+      <SystemReadings>
+        <AiUsageReadings>
+          <Bar />
+        </AiUsageReadings>
+      </SystemReadings>
+    </DeviceProvider>
   );
+}
+
+function DeviceProvider({ children }: { children: React.ReactNode }) {
+  const [readings] = useState(() => new DeviceReadings());
+  useDeviceSubscription(readings);
+  return <DeviceReadingsContext.Provider value={readings}>{children}</DeviceReadingsContext.Provider>;
 }
 
 function Bar() {
@@ -35,6 +49,14 @@ function Bar() {
   const bar = useRef<HTMLElement>(null);
   const [panelTrigger, setPanelTrigger] = useState<HTMLButtonElement | null>(null);
   const panel = state?.panel;
+  // A bar window never takes focus, so WebKit can miss the pointer leaving
+  // it. Hover shows only while the pointer has moved here since the panel
+  // last changed, so another display's click cannot leave a slot lit.
+  const panelSession = panel?.session ?? null;
+  const [pointerSession, setPointerSession] = useState<number | null | undefined>(undefined);
+  const hovering = pointerSession === panelSession;
+  const pointerMoved = () => { if (!hovering) setPointerSession(panelSession); };
+  const pointerLeft = () => setPointerSession(undefined);
   const changingPanel = useRef(false);
   const run = (action: Promise<unknown>) => {
     setFailure(null);
@@ -60,8 +82,8 @@ function Bar() {
     await liveWorkspaces({ kind: "manage", action: { switch: name } });
   });
 
-  const stops = (includeSystem: boolean) => Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(
-    includeSystem ? SYSTEM_AND_WORKSPACE_STOPS : "nav .bar-slot",
+  const stops = (includePanels: boolean) => Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(
+    includePanels ? FOCUS_STOPS : "nav .bar-slot",
   ) ?? []);
   const leave = () => {
     setKeyboard(false);
@@ -78,7 +100,7 @@ function Bar() {
     }
     if (panel) return;
     const active = document.activeElement;
-    const buttons = stops(event.key === "Tab" || Boolean(active?.matches(".bar-system-reading, .bar-ai-reading")));
+    const buttons = stops(event.key === "Tab" || Boolean(active?.matches(PANEL_STOPS)));
     const index = buttons.findIndex((button) => button === active);
     if (event.key === "Enter" || event.key === " ") {
       if (index >= 0) {
@@ -133,7 +155,7 @@ function Bar() {
       if (disposed) return;
       setKeyboard(true);
       if (document.activeElement?.closest(".bar-panel")) return;
-      const buttons = Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(SYSTEM_AND_WORKSPACE_STOPS) ?? []);
+      const buttons = Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(FOCUS_STOPS) ?? []);
       (buttons.find((button) => button.hasAttribute("aria-current")) ?? buttons[0])?.focus();
     });
     // Rust has already released the keyboard, so only the page's own state resets.
@@ -201,6 +223,10 @@ function Bar() {
           onClick={(event) => togglePanel("aiUsage", event.currentTarget)} />
       );
     }
+    if (id === "battery" || id === "volume" || id === "clock") {
+      return <DeviceWidget key={id} kind={id} showDate={!display.narrow && !rail}
+        expanded={panel?.id === "device"} onOpen={(trigger) => togglePanel("device", trigger)} />;
+    }
     if (id !== "workspaces") return null;
     return (
       <nav key={id} data-panel-owner aria-label="Workspaces" className={`bar-centre${notched ? " bar-split" : ""}`}>
@@ -239,7 +265,8 @@ function Bar() {
 
   if (rail) {
     return (
-      <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}>
+      <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}
+        data-hover={hovering || undefined} onPointerMove={pointerMoved} onPointerLeave={pointerLeft}>
         <div className="bar-rail-top" data-panel-owner>
           {open}
           {groups.left.map(widget)}
@@ -256,16 +283,19 @@ function Bar() {
     );
   }
   return (
-    <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}>
+    <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}
+        data-hover={hovering || undefined} onPointerMove={pointerMoved} onPointerLeave={pointerLeft}>
       <div className="bar-leading" data-panel-owner>
         {open}
         {groups.left.map(widget)}
         {problem}
       </div>
       {groups.centre.map(widget)}
-      <div className="bar-trailing" data-panel-owner>
-        {groups.right.map(widget)}
-        {close}
+      <div className="bar-trailing-track">
+        <div className="bar-trailing" data-panel-owner>
+          {groups.right.map(widget)}
+          {close}
+        </div>
       </div>
       {detail}
     </main>

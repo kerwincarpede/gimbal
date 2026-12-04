@@ -34,7 +34,7 @@ use super::layout::{self, Frame, Geometry, Layout, Reservation};
 use super::overview::Overview;
 use super::panels::{OpenPanel, PanelId, Panels};
 use super::settings::BarSettings;
-use super::{Display, Snapshot, Workspaces, ai_usage, settings, system};
+use super::{Display, Snapshot, Workspaces, ai_usage, device, settings, system};
 
 const STATE_CHANGED: &str = "bar://state-changed";
 static VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -67,6 +67,21 @@ struct PanelState {
 }
 
 impl PanelState {
+    fn catch_up_device(&self, previous: Option<&Self>, reused: bool, send: impl FnOnce()) {
+        if !self.shown || (!reused && previous.is_none()) {
+            return;
+        }
+        let interests = device::Interests::from_display(&self.display);
+        let before = previous
+            .filter(|panel| panel.shown)
+            .map_or_else(device::Interests::default, |panel| {
+                device::Interests::from_display(&panel.display)
+            });
+        if interests.newly_visible(before) {
+            send();
+        }
+    }
+
     fn notify_after_reconcile(
         &self,
         previous: Option<&Self>,
@@ -124,6 +139,22 @@ impl Registry {
                 let panel_changed = detail_open && (changes.detail || changes.summary);
                 (ring || panel_changed).then(|| (label.clone(), detail_open))
             })
+            .collect()
+    }
+
+    fn device_reading_targets(&self, changes: &device::Changes) -> Vec<String> {
+        self.panels
+            .iter()
+            .filter(|(label, panel)| {
+                panel.shown
+                    && changes.affects(
+                        device::Interests::from_display(&panel.display),
+                        self.details
+                            .get(label)
+                            .is_some_and(|panel| panel.id == PanelId::Device),
+                    )
+            })
+            .map(|(label, _)| label.clone())
             .collect()
     }
 
@@ -472,6 +503,7 @@ pub(super) fn start(app: &AppHandle) {
     app.manage(State::default());
     system::start(app);
     ai_usage::start(app);
+    device::start(app);
     observe(app);
     let handle = app.clone();
     app.listen_any(crate::runtime::CONFIG_CHANGED_EVENT, move |event| {
@@ -729,6 +761,9 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
                     ai_usage::send_current(app, &label);
                 },
             );
+            panel_state.catch_up_device(previous_state.as_ref(), reused, || {
+                device::send_current(app, &label)
+            });
             next.insert(label, panel);
         }
     }
@@ -1091,10 +1126,9 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
         })
         .ok_or("The Workspace bar could not take the keyboard.")?;
 
-    {
-        let mut registry = state.registry.lock().unwrap();
-        registry.details.open(label, detail);
-    }
+    commit_detail(&state.registry, label, detail, |label| {
+        device::send_current(app, label)
+    });
     refresh_system_detail(app);
     if id == PanelId::System {
         system::catch_up_panel(app, label);
@@ -1108,6 +1142,20 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
     Ok(())
 }
 
+fn commit_detail(
+    registry: &Mutex<Registry>,
+    label: &str,
+    detail: OpenPanel,
+    send_device: impl FnOnce(&str),
+) {
+    let catch_up_device = detail.id == PanelId::Device;
+    registry.lock().unwrap().details.open(label, detail);
+    // Delivery happens after releasing the registry lock.
+    if catch_up_device {
+        send_device(label);
+    }
+}
+
 /// Extends the native bar along its inner edge and supplies the usable
 /// extent of the detail to its page. The bar keeps its original reservation.
 fn detail_frame(
@@ -1118,11 +1166,6 @@ fn detail_frame(
     session: u64,
     rows: usize,
 ) -> (NSRect, OpenPanel) {
-    let max_width: f64 = match id {
-        PanelId::Overview => 720.0,
-        PanelId::System => 450.0,
-        PanelId::AiUsage => 420.0,
-    };
     // Match the overview's web layout: panel title and padding, then space
     // for each display heading, cards (including wrapped badges), row gap
     // and a non-overlay horizontal scrollbar. Beyond two rows, scroll in
@@ -1134,12 +1177,14 @@ fn detail_frame(
     let top = origin.y + closed.size.height;
     let visible_right = visible.origin.x + visible.size.width;
     let visible_top = visible.origin.y + visible.size.height;
-    let desired_height = match id {
-        PanelId::Overview => {
-            OVERVIEW_CHROME + rows.clamp(1, MAX_DISPLAY_ROWS) as f64 * OVERVIEW_ROW
-        }
-        PanelId::System => 580.0,
-        PanelId::AiUsage => 520.0,
+    let (max_width, desired_height): (f64, f64) = match id {
+        PanelId::Overview => (
+            720.0,
+            OVERVIEW_CHROME + rows.clamp(1, MAX_DISPLAY_ROWS) as f64 * OVERVIEW_ROW,
+        ),
+        PanelId::System => (450.0, 580.0),
+        PanelId::AiUsage => (420.0, 520.0),
+        PanelId::Device => (440.0, 340.0),
     };
     let mut frame = closed;
     let (width, height, inset, last_start) = if layout.is_rail() {
@@ -1326,6 +1371,7 @@ fn update_reservations(app: &AppHandle) {
     if VISIBLE.swap(visible, Ordering::Relaxed) != visible {
         system::set_visible(app, visible);
         ai_usage::set_visible(app, visible);
+        device::set_visible(app, visible);
         crate::manager::bar_changed();
     }
 }
@@ -1356,6 +1402,15 @@ pub(super) fn ai_usage_targets(app: &AppHandle, changes: ai_usage::Changes) -> V
         .lock()
         .unwrap()
         .ai_usage_targets(changes)
+}
+
+/// The visible bar webviews with a widget or detail that shows these changes.
+pub(super) fn device_reading_targets(app: &AppHandle, changes: &device::Changes) -> Vec<String> {
+    app.state::<State>()
+        .registry
+        .lock()
+        .unwrap()
+        .device_reading_targets(changes)
 }
 
 /// Whether this bar has a System panel open.
@@ -1529,6 +1584,82 @@ mod tests {
             );
             assert_eq!(received[&a], current_cpu);
         }
+    }
+
+    #[test]
+    fn device_changes_skip_uninterested_bars_and_catch_up_on_demand() {
+        let (a, disabled_bar) = {
+            let (label, mut bar) = panel("a", true, 32);
+            bar.display.widgets.push(settings::WidgetSetting {
+                id: "battery".into(),
+                enabled: false,
+            });
+            (label, bar)
+        };
+        let (b, enabled_bar) = panel("b", true, 32);
+        let (hidden, hidden_bar) = panel("hidden", false, 32);
+        let registry = Mutex::new(Registry {
+            panels: BTreeMap::from([
+                (a.clone(), disabled_bar.clone()),
+                (b.clone(), enabled_bar),
+                (hidden, hidden_bar),
+            ]),
+            ..Registry::default()
+        });
+        let changes = device::Changes::battery_only();
+        let mut cache = device::Snapshot::default();
+        cache.revision = 2;
+        let mut received = BTreeMap::from([(a.clone(), 1), (b.clone(), 1)]);
+        let deliver =
+            |label: &str, cache: &device::Snapshot, received: &mut BTreeMap<String, u64>| {
+                device::deliver_current(
+                    label,
+                    || cache.clone(),
+                    |label, reading| {
+                        received.insert(label.to_owned(), reading.revision);
+                    },
+                );
+            };
+        for label in registry.lock().unwrap().device_reading_targets(&changes) {
+            deliver(&label, &cache, &mut received);
+        }
+        assert_eq!(received, BTreeMap::from([(a.clone(), 1), (b.clone(), 2)]));
+
+        commit_detail(
+            &registry,
+            &a,
+            OpenPanel {
+                id: PanelId::Device,
+                session: 1,
+                width: 440.0,
+                height: 340.0,
+                inset: 0.0,
+                last_start: 100.0,
+                overview: None,
+            },
+            |label| deliver(label, &cache, &mut received),
+        );
+        assert_eq!(received[&a], cache.revision);
+        let mut registry = registry.into_inner().unwrap();
+        assert_eq!(
+            registry.device_reading_targets(&changes),
+            vec![a.clone(), b.clone()]
+        );
+        registry.details.close(&a);
+        assert_eq!(registry.device_reading_targets(&changes), vec![b.clone()]);
+
+        cache.revision = 3;
+        let mut enabled = disabled_bar.clone();
+        enabled.display.widgets[0].enabled = true;
+        enabled.catch_up_device(Some(&disabled_bar), false, || {
+            deliver(&a, &cache, &mut received)
+        });
+        assert_eq!(received[&a], cache.revision);
+        enabled.catch_up_device(Some(&enabled), false, || {
+            panic!("unchanged widget visibility")
+        });
+        registry.panels.insert(a.clone(), enabled);
+        assert_eq!(registry.device_reading_targets(&changes), vec![a, b]);
     }
 
     #[test]

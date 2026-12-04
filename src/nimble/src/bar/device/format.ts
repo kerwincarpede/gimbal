@@ -1,0 +1,49 @@
+import type { DeviceBattery, DeviceClock } from "./api";
+
+const timeZone = "UTC";
+const dateSummary = new Intl.DateTimeFormat(undefined, { timeZone, weekday: "short", day: "numeric", month: "short" });
+const weekday = new Intl.DateTimeFormat(undefined, { timeZone, weekday: "short" });
+const dayOfMonth = new Intl.DateTimeFormat(undefined, { timeZone, day: "numeric" });
+const longWeekday = new Intl.DateTimeFormat(undefined, { timeZone, weekday: "long" });
+const fullDate = new Intl.DateTimeFormat(undefined, { timeZone, dateStyle: "long" });
+
+// Shift into local civil time, then use only UTC accessors and formatters so
+// the calendar agrees with the native clock even if the webview's zone is stale.
+function localDate({ minuteMs, offsetSeconds }: DeviceClock) {
+  return new Date(minuteMs + offsetSeconds * 1000);
+}
+
+export function clockDate(clock: DeviceClock) {
+  return dateSummary.format(localDate(clock));
+}
+
+export function duration(minutes: number) {
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return hours === 0 ? `${remainder} min` : remainder === 0 ? `${hours} h` : `${hours} h ${remainder} min`;
+}
+
+export function batteryStatus({ power }: DeviceBattery) {
+  switch (power.kind) {
+    case "charging": return power.minutes === null ? "Charging · estimating time" : `Charging · about ${duration(power.minutes)} until full`;
+    case "discharging": return power.minutes === null ? "On battery · estimating time" : `On battery · about ${duration(power.minutes)} left`;
+    case "charged": return "Fully charged";
+    case "pluggedIn": return "On power · not charging";
+  }
+}
+
+/** Walks the local civil dates of this week from the system's first weekday. */
+export function currentWeek(clock: DeviceClock) {
+  const today = localDate(clock);
+  const offset = (today.getUTCDay() - clock.firstWeekday + 7) % 7;
+  return {
+    weekday: longWeekday.format(today),
+    date: fullDate.format(today),
+    days: Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(today);
+      date.setUTCHours(12, 0, 0, 0);
+      date.setUTCDate(date.getUTCDate() - offset + index);
+      return { key: date.valueOf(), label: fullDate.format(date), name: weekday.format(date), day: dayOfMonth.format(date), current: index === offset };
+    }),
+  };
+}
