@@ -260,9 +260,8 @@ fn refresh(change: Refresh, generation: Option<u64>) {
 }
 
 fn read_and_publish(app: &AppHandle, reader: &Reader, change: Refresh) -> Snapshot {
-    let Ok(reading) = update::<std::convert::Infallible>(app, |state| {
-        Ok(state.reading.refresh(reader, change))
-    });
+    let Ok(reading) =
+        update::<std::convert::Infallible>(app, |state| Ok(state.reading.refresh(reader, change)));
     reading
 }
 

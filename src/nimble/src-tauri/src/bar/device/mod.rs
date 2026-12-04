@@ -65,7 +65,7 @@ pub(crate) fn set_display_awake(window: tauri::WebviewWindow, enabled: bool) -> 
     #[cfg(target_os = "macos")]
     return macos::with_bar(&window, |app| {
         macos::stop_display_awake(app).map_err(|error| error.to_string())
-    })?;
+    });
     #[cfg(not(target_os = "macos"))]
     {
         let _ = window;
