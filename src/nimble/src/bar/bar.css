@@ -217,8 +217,8 @@
 }
 
 @media (max-width: 960px) {
-  .bar-narrow:not(.bar-rail) .bar-workspace-name { display: none; }
-  .bar-narrow:not(.bar-rail) .bar-workspace-row .bar-slot { min-inline-size: 0; }
+  .bar-narrow:not(.bar-rail, .bar-centre-wing) .bar-workspace-name { display: none; }
+  .bar-narrow:not(.bar-rail, .bar-centre-wing) .bar-workspace-row .bar-slot { min-inline-size: 0; }
 }
 
 /* A rail is 48 points wide and full height. Labels stay upright. */

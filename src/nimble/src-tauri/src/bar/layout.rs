@@ -11,11 +11,14 @@ pub(super) const RAIL_WIDTH: f64 = 48.0;
 pub(super) const CAMERA_ROW: f64 = 32.0;
 /// Displays narrower than this fold their widgets into panels.
 pub(super) const NARROW_BELOW: f64 = 1500.0;
+/// Keep the ends of the centre wing away from the display edge and side Dock.
+const WING_MARGIN: f64 = 12.0;
 
 /// How a display draws its bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Layout {
     Wings,
+    CentreWing,
     Full,
     RailLeft,
     RailRight,
@@ -26,6 +29,7 @@ impl Layout {
     pub(super) fn parse(name: &str) -> Option<Self> {
         match name {
             "wings" => Some(Self::Wings),
+            "centre-wing" => Some(Self::CentreWing),
             "full" => Some(Self::Full),
             "rail-left" => Some(Self::RailLeft),
             "rail-right" => Some(Self::RailRight),
@@ -37,6 +41,7 @@ impl Layout {
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::Wings => "wings",
+            Self::CentreWing => "centre-wing",
             Self::Full => "full",
             Self::RailLeft => "rail-left",
             Self::RailRight => "rail-right",
@@ -133,6 +138,32 @@ pub(super) fn geometry(
     }
 }
 
+/// The widest row centred at the camera (or the display's middle) that
+/// stays inside the visible horizontal area and its margins.
+pub(super) fn centre_wing_limit(row: Frame, visible: Frame, notch_offset: f64) -> Frame {
+    let centre = row.x + row.width / 2.0 + notch_offset;
+    let left = row.x.max(visible.x);
+    let right = (row.x + row.width).min(visible.x + visible.width);
+    let width = (2.0 * ((centre - left).min(right - centre) - WING_MARGIN))
+        .floor()
+        .max(1.0);
+    Frame {
+        x: centre - width / 2.0,
+        width,
+        ..row
+    }
+}
+
+/// Fits the measured content without moving the wing's centre or top edge.
+pub(super) fn fit_wing(limit: Frame, width: f64) -> Frame {
+    let width = width.ceil().clamp(1.0, limit.width);
+    Frame {
+        x: limit.x + (limit.width - width) / 2.0,
+        width,
+        ..limit
+    }
+}
+
 /// Clips the visible area to what a bar leaves free.
 pub(super) fn reserve(visible: Rect, reservation: &Reservation) -> Rect {
     let mut area = visible;
@@ -182,6 +213,7 @@ mod tests {
         assert_eq!(Layout::resolve("", false), Layout::Full);
         for layout in [
             Layout::Wings,
+            Layout::CentreWing,
             Layout::Full,
             Layout::RailLeft,
             Layout::RailRight,
@@ -328,6 +360,28 @@ mod tests {
         // Its top edge is 958 points above the primary's: 982 - 1940 + 32.
         let bar = geometry(Layout::Full, external, visible, 0.0, 982.0);
         assert_eq!(bar.frame, frame(1512.0, 1908.0, 2560.0, 32.0));
+        assert_eq!(bar.reservation.top, Some(-926));
+    }
+
+    #[test]
+    fn the_centre_wing_fits_the_content_around_the_camera() {
+        let visible = frame(70.0, 0.0, 1442.0, 944.0);
+        let bar = geometry(Layout::CentreWing, MACBOOK, visible, 38.0, 982.0);
+        let limit = centre_wing_limit(bar.frame, visible, 8.0);
+        assert_eq!(limit, frame(82.0, 944.0, 1364.0, 38.0));
+        assert_eq!(fit_wing(limit, 621.3), frame(453.0, 944.0, 622.0, 38.0));
+        assert_eq!(fit_wing(limit, 2000.0), limit);
+        assert_eq!(bar.reservation.top, Some(38));
+    }
+
+    #[test]
+    fn the_external_wing_stays_at_its_displays_centre() {
+        let external = frame(1512.0, 500.0, 2560.0, 1440.0);
+        let visible = frame(1512.0, 560.0, 2560.0, 1350.0);
+        let bar = geometry(Layout::CentreWing, external, visible, 0.0, 982.0);
+        let limit = centre_wing_limit(bar.frame, visible, 0.0);
+        assert_eq!(limit, frame(1524.0, 1908.0, 2536.0, 32.0));
+        assert_eq!(fit_wing(limit, 500.0), frame(2542.0, 1908.0, 500.0, 32.0));
         assert_eq!(bar.reservation.top, Some(-926));
     }
 

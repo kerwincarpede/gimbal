@@ -21,8 +21,8 @@ pub struct BarSettings {
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DisplaySettings {
-    /// `wings`, `full`, `rail-left` or `rail-right`. Anything else, including
-    /// `auto`, uses three wings on a notched display and a full bar elsewhere.
+    /// `wings`, `centre-wing`, `full`, `rail-left` or `rail-right`. Anything else,
+    /// including `auto`, uses three wings on a notched display and a full bar elsewhere.
     pub layout: String,
     /// The widgets in the order they appear. Widgets not listed keep their default.
     pub widgets: Vec<WidgetSetting>,
@@ -248,7 +248,7 @@ mod tests {
         });
         bar.change(DisplayChange {
             id: "external".into(),
-            layout: Some("full".into()),
+            layout: Some("centre-wing".into()),
             widgets: None,
         });
         bar.change(DisplayChange {
@@ -259,7 +259,11 @@ mod tests {
         let loaded: BarSettings =
             serde_json::from_value(settings::resolve(&store, "bar").unwrap()).unwrap();
         assert_eq!(loaded, bar);
-        assert_eq!(loaded.displays["external"].layout, "full");
+        assert_eq!(loaded.displays["external"].layout, "centre-wing");
+        assert_eq!(
+            stored_layout(&loaded.displays["external"].layout),
+            "centre-wing"
+        );
         assert_eq!(loaded.displays["external"].widgets.len(), 2);
         assert_eq!(loaded.displays["built-in"].layout, "");
         assert!(

@@ -15,6 +15,8 @@ pub(crate) mod settings;
 #[cfg(target_os = "macos")]
 mod spaces;
 pub(crate) mod system;
+#[cfg(any(test, target_os = "macos"))]
+mod wing;
 
 use serde::Serialize;
 #[cfg(target_os = "macos")]
@@ -29,8 +31,11 @@ pub(crate) struct Display {
     notch_width: f64,
     notch_height: f64,
     notch_offset: f64,
-    /// One of `wings`, `full`, `rail-left` and `rail-right`.
+    /// The resolved layout, including the opt-in `centre-wing`.
     layout: &'static str,
+    /// The widest centred window this display can fit without touching the Dock.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wing_limit: Option<f64>,
     /// Below about 1,500 points.
     narrow: bool,
     widgets: Vec<settings::WidgetSetting>,
@@ -67,6 +72,9 @@ pub(crate) struct Snapshot {
     workspaces: Workspaces,
     #[cfg(target_os = "macos")]
     panel: Option<panels::OpenPanel>,
+    #[cfg(target_os = "macos")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wing: Option<wing::Presentation>,
 }
 
 #[cfg(target_os = "macos")]
@@ -157,6 +165,25 @@ pub(crate) fn bar_state(window: WebviewWindow) -> Result<Snapshot, String> {
     #[cfg(not(target_os = "macos"))]
     let _ = window;
     Err("This window has no Workspace bar.".into())
+}
+
+/// Accepts a centre wing's measured width or the end of its fold animation.
+#[tauri::command]
+pub(crate) async fn bar_wing_update(
+    window: WebviewWindow,
+    presentation: u64,
+    width: Option<f64>,
+) -> Result<(), String> {
+    if !window.label().starts_with("bar-") {
+        return Err("This window has no Workspace bar.".into());
+    }
+    #[cfg(target_os = "macos")]
+    return macos::wing_update(window.app_handle(), window.label(), presentation, width);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (presentation, width);
+        Ok(())
+    }
 }
 
 /// Closes this display's bar and releases the space it uses.

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
-/** The four layouts a display can choose. */
-export type BarLayout = "wings" | "full" | "rail-left" | "rail-right";
+/** The layouts a display can choose. */
+export type BarLayout = "wings" | "centre-wing" | "full" | "rail-left" | "rail-right";
 
 /** A widget's place in a display's order and whether it shows. Mirrors `WidgetSetting` in src-tauri/src/bar/settings.rs. */
 export interface BarWidgetSetting {
@@ -16,6 +16,8 @@ export interface BarDisplay {
   notchHeight: number;
   notchOffset: number;
   layout: BarLayout;
+  /** The maximum centred window width for Centre wing, in AppKit points. */
+  wingLimit?: number;
   /** Below about 1,500 points wide. */
   narrow: boolean;
   widgets: BarWidgetSetting[];
@@ -42,6 +44,13 @@ export interface BarState {
   display: BarDisplay;
   workspaces: BarWorkspaces;
   panel: BarPanel | null;
+  wing?: WingPresentation;
+}
+
+/** Mirrors `Presentation` in src-tauri/src/bar/wing.rs. */
+export interface WingPresentation {
+  id: number;
+  appeared: boolean;
 }
 
 /** Mirrors `PanelId` in src-tauri/src/bar/panels.rs. */
@@ -99,6 +108,14 @@ export function barPanelClose(): Promise<void> {
 
 /** Sent to the display's webview when its layout or Workspaces change. */
 export const BAR_STATE_EVENT = "bar://state-changed";
+
+/** Tells a wing to fold before its native window is taken off screen. */
+export const BAR_WING_FOLD_EVENT = "bar://wing-fold";
+
+/** Gives AppKit the measured width, or tells it that the fold is complete. */
+export function barWingUpdate(presentation: number, width?: number): Promise<void> {
+  return invoke("bar_wing_update", { presentation, width });
+}
 
 /** Sent to this display's bar when `bar-focus` gives it the keyboard. */
 export const BAR_FOCUS_EVENT = "bar://focus";

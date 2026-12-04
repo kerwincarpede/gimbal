@@ -1,0 +1,82 @@
+.workspace-bar.bar-centre-wing {
+  display: block;
+}
+
+.centre-wing {
+  --wing-motion-ms: var(--d3);
+  --wing-ease: var(--ease);
+  --wing-camera: 2px;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--wing-camera) minmax(0, 1fr);
+  inline-size: max-content;
+  max-inline-size: var(--wing-limit);
+  block-size: 100%;
+  /* Native placement has already picked the camera or display centre. The
+     wing stays there even if the detail needs a wider native window. */
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+}
+
+.centre-wing[data-notched] { --wing-camera: min(var(--wing-limit), calc(var(--bar-camera-width) + 16px)); }
+.centre-wing[data-preparing] { visibility: hidden; }
+.centre-wing-camera { grid-column: 2; background: var(--bar-bg); }
+.centre-wing-left { grid-column: 1; }
+.centre-wing-right { grid-column: 3; }
+/* Each half starts behind the camera (or at the centre) without painting
+   across the other half. The clip retains the inward curve at each end. */
+.centre-wing-track { overflow: hidden; }
+.centre-wing-half { position: relative; block-size: 100%; }
+.centre-wing-half::before,
+.centre-wing-half::after {
+  position: absolute;
+  pointer-events: none;
+  content: "";
+}
+.centre-wing-half::before { inset: 0; background: var(--bar-bg); }
+.centre-wing-left .centre-wing-half::before { left: var(--bar-radius); border-bottom-left-radius: var(--bar-radius); }
+.centre-wing-right .centre-wing-half::before { right: var(--bar-radius); border-bottom-right-radius: var(--bar-radius); }
+.centre-wing-half::after { top: 0; width: var(--bar-radius); height: var(--bar-radius); }
+.centre-wing-left .centre-wing-half::after {
+  left: 0;
+  background: radial-gradient(circle at bottom left, transparent 69%, var(--bar-bg) 72%);
+}
+.centre-wing-right .centre-wing-half::after {
+  right: 0;
+  background: radial-gradient(circle at bottom right, transparent 69%, var(--bar-bg) 72%);
+}
+
+.centre-wing-scroller {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  block-size: 100%;
+  /* Exceptionally narrow screens, or a side Dock, can run out of room even
+     after folding. Scroll, rather than clipping a control or the +N slot. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.centre-wing-left .centre-wing-scroller { padding-inline: calc(var(--bar-radius) + 3px) 3px; }
+.centre-wing-right .centre-wing-scroller { padding-inline: 3px calc(var(--bar-radius) + 3px); }
+.centre-wing .centre-wing-scroller > * { flex: none; }
+.centre-wing-left .bar-workspace-row { margin-inline-start: auto; }
+.centre-wing .centre-wing-right .bar-trailing { margin-inline-start: auto; }
+.centre-wing .centre-wing-scroller :is(.bar-leading, .bar-trailing) { padding-inline: 0; }
+.centre-wing .bar-workspace-name { max-inline-size: 14ch; }
+.centre-wing .bar-error { max-width: 18ch; }
+.bar-narrow .centre-wing .bar-workspace-name { max-inline-size: 8ch; }
+.bar-narrow .centre-wing .bar-device-unit { display: none; }
+.bar-narrow .centre-wing .bar-system-cpu .i { width: 18px; height: 12px; }
+/* Prevent changing readings from shifting the edges on every tick. */
+.centre-wing .bar-system-cpu { min-inline-size: 48px; }
+.centre-wing .bar-system-memory { min-inline-size: 7ch; }
+.centre-wing :is(.bar-device-battery, .bar-device-volume) > span:last-child { min-inline-size: 4ch; text-align: end; }
+.bar-narrow .centre-wing :is(.bar-device-battery, .bar-device-volume) > span:last-child { min-inline-size: 3ch; }
+
+@media (prefers-reduced-motion: reduce) {
+  .centre-wing-half { transition: none; }
+  .centre-wing[inert] { visibility: hidden; }
+}

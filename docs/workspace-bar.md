@@ -13,6 +13,7 @@ Nimble keeps tiled windows below the bar. The bar hides in a native full-screen 
 In **Workspace bar** settings, each connected display lists its own choices. They are saved by the display's macOS UUID under `bar` in `settings.toml`, so they come back when you reconnect the display.
 
 - **Three wings**: black wings hang from the top edge. The Workspaces split around the camera, with the extra one on the left.
+- **Centre wing**: one black wing holds the whole bar. It grows out from the camera notch, or from the middle of a display without a notch, and folds back when the bar hides. With **Reduce motion** on, it appears and hides at once. Panels open under the control without shifting the wing.
 - **Full bar**: one black bar across the top. The camera notch disappears into it. On a display without a camera the Workspaces sit together in the centre.
 - **Left rail** and **Right rail**: a full-height bar 48 points wide, with the Workspaces under a divider and the right group at the bottom. Labels stay upright. A rail stays clear of the Dock, and on a display with a camera the 32-point row under it stays clear of windows.
 - **Default** picks three wings or the full bar for that display.
@@ -21,7 +22,7 @@ Widgets sit in three groups: left, centre and right. The Workspaces widget is in
 
 The **AI usage** widget sits in the left group and is off until you turn it on in a display's widgets. It shows the lowest balance across your AI providers as a ring and opens a panel with each provider's limits. It reads a file your own script writes and runs your **AI usage refresh command** only when you choose Refresh; see [AI usage](ai-usage.md). The command is saved as `aiUsage.refreshCommand` in `settings.toml`.
 
-A display narrower than about 1,500 points is flagged narrow. Every Workspace stays reachable by keyboard.
+A display narrower than about 1,500 points is flagged narrow. Every Workspace stays reachable by keyboard. If a Centre wing runs out of room, scroll sideways within either half to reach its controls. When you have more than ten Workspaces, **+N** opens the full list.
 
 ## Keep the display awake
 
@@ -59,6 +60,6 @@ Run `nimble bar-focus`, or press a key bound to it, to move the keyboard to the 
 enabled = true
 
 [bar.displays."37D8832A-2D66-02CA-B9F7-8F30A301B230"]
-layout = "rail-left"   # wings, full, rail-left or rail-right; anything else is the default
+layout = "centre-wing"   # wings, centre-wing, full, rail-left or rail-right; anything else is the default
 widgets = [{ id = "workspaces", enabled = true }]
 ```

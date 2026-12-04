@@ -34,9 +34,12 @@ use super::layout::{self, Frame, Geometry, Layout, Reservation};
 use super::overview::Overview;
 use super::panels::{OpenPanel, PanelId, Panels};
 use super::settings::BarSettings;
+use super::wing::{Fold, Presentation};
 use super::{Display, Snapshot, Workspaces, ai_usage, device, settings, system};
 
 const STATE_CHANGED: &str = "bar://state-changed";
+const WING_FOLD: &str = "bar://wing-fold";
+static WING_PRESENTATION: AtomicU64 = AtomicU64::new(0);
 static VISIBLE: AtomicBool = AtomicBool::new(false);
 /// Only a user opening a detail or invoking `bar-focus` takes the keyboard.
 static KEYABLE: AtomicBool = AtomicBool::new(false);
@@ -64,9 +67,14 @@ struct PanelState {
     display: Display,
     shown: bool,
     reservation: Reservation,
+    wing: Option<Presentation>,
 }
 
 impl PanelState {
+    fn interactive(&self) -> bool {
+        self.shown && self.wing.is_none_or(|wing| wing.appeared)
+    }
+
     fn catch_up_device(&self, previous: Option<&Self>, reused: bool, send: impl FnOnce()) {
         if !self.shown {
             return;
@@ -118,6 +126,7 @@ impl Registry {
             display: display.clone(),
             workspaces: self.workspaces.clone(),
             panel: self.details.get(label).cloned(),
+            wing: self.panels.get(label).and_then(|panel| panel.wing),
         }
     }
 
@@ -194,6 +203,10 @@ struct Panel {
     frame: Option<NSRect>,
     closed_frame: Option<NSRect>,
     visible_frame: Option<NSRect>,
+    wing_limit: Option<Frame>,
+    wing_width: Option<f64>,
+    appearance: Option<u64>,
+    fold: Fold,
     shown: bool,
 }
 
@@ -587,6 +600,7 @@ struct Screen {
     full: NSRect,
     frame: NSRect,
     visible: NSRect,
+    wing_limit: Option<Frame>,
     reservation: Reservation,
     full_screen: bool,
 }
@@ -627,10 +641,9 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
                 notch_height,
                 desktop_top,
             );
-            let frame = NSRect::new(
-                NSPoint::new(frame.x, frame.y),
-                NSSize::new(frame.width, frame.height),
-            );
+            let wing_limit = (layout == Layout::CentreWing)
+                .then(|| layout::centre_wing_limit(frame, to_frame(visible), notch_offset));
+            let frame = to_rect(frame);
             let full_screen = super::spaces::is_full_screen(&id);
             let display = Display {
                 id,
@@ -638,6 +651,7 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
                 notch_height,
                 notch_offset,
                 layout: layout.name(),
+                wing_limit: wing_limit.map(|limit| limit.width),
                 narrow: layout::is_narrow(full.size.width),
                 widgets: choice.widgets,
             };
@@ -648,6 +662,7 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
                 full,
                 frame,
                 visible,
+                wing_limit,
                 reservation,
                 full_screen,
             })
@@ -704,6 +719,7 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             full,
             frame,
             visible,
+            wing_limit,
             reservation,
             full_screen,
             ..
@@ -714,15 +730,29 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
                 continue;
             }
             let shown = !asleep && !full_screen;
-            let panel_state = PanelState {
-                display,
-                shown,
-                reservation,
-            };
-            let previous_state = {
+            let (panel_state, previous_state) = {
                 let state = app.state::<State>();
                 let mut registry = state.registry.lock().unwrap();
-                registry.panels.insert(label.clone(), panel_state.clone())
+                let prior = registry.panels.get(&label);
+                let wing = wing_limit.and_then(|_| {
+                    let existing = prior.and_then(|panel| panel.wing);
+                    if !shown || prior.is_some_and(|panel| panel.shown) && existing.is_some() {
+                        existing
+                    } else {
+                        Some(Presentation {
+                            id: WING_PRESENTATION.fetch_add(1, Ordering::Relaxed) + 1,
+                            appeared: false,
+                        })
+                    }
+                });
+                let panel_state = PanelState {
+                    display,
+                    shown,
+                    reservation,
+                    wing,
+                };
+                let previous = registry.panels.insert(label.clone(), panel_state.clone());
+                (panel_state, previous)
             };
             let changed = previous_state.as_ref() != Some(&panel_state);
             let mut reused = false;
@@ -734,21 +764,36 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
                 remove_panel_state(app, &label);
                 continue;
             };
-            let geometry_changed =
-                panel.closed_frame != Some(frame) || panel.visible_frame != Some(visible);
+            if wing_limit.is_none() {
+                panel.wing_width = None;
+                if shown {
+                    panel.appearance = None;
+                }
+            }
+            let fitted = wing_limit.map_or(frame, |limit| {
+                to_rect(layout::fit_wing(limit, panel.wing_width.unwrap_or(1.0)))
+            });
+            let geometry_changed = panel.closed_frame != Some(fitted)
+                || panel.visible_frame != Some(visible)
+                || panel.wing_limit != wing_limit;
             let detail_closed = (changed || geometry_changed) && forget_detail(app, &label);
             if detail_closed && shown {
                 stop_monitor_for(&label);
                 give_back(app, &label);
             }
-            panel.closed_frame = Some(frame);
+            panel.closed_frame = Some(fitted);
             panel.visible_frame = Some(visible);
-            let frame = if !changed && !geometry_changed && shown {
-                panel.frame.unwrap_or(frame)
+            panel.wing_limit = wing_limit;
+            if shown {
+                let target = if !changed && !geometry_changed {
+                    panel.frame.unwrap_or(fitted)
+                } else {
+                    fitted
+                };
+                update_panel(&mut panel, target);
             } else {
-                frame
-            };
-            update_panel(&mut panel, frame, shown);
+                hide(app, &mut panel, !asleep);
+            }
             if shown {
                 displays.push((label.clone(), to_frame(full)));
             }
@@ -774,7 +819,8 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             emit_snapshot(app, &label);
         }
         remove_panel_state(app, &label);
-        hide(&mut panel);
+        // A disconnected display has nowhere to draw the fold.
+        hide(app, &mut panel, !enabled);
         parked.insert(label, panel);
     }
     DESKTOP.with_borrow_mut(|desktop| {
@@ -786,6 +832,13 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
     DISPLAYS.replace(displays);
     set_levels();
     update_reservations(app);
+}
+
+fn to_rect(frame: Frame) -> NSRect {
+    NSRect::new(
+        NSPoint::new(frame.x, frame.y),
+        NSSize::new(frame.width, frame.height),
+    )
 }
 
 fn to_frame(rect: NSRect) -> Frame {
@@ -901,6 +954,10 @@ fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
             frame: None,
             closed_frame: None,
             visible_frame: None,
+            wing_limit: None,
+            wing_width: None,
+            appearance: None,
+            fold: Fold::default(),
             shown: false,
         });
     }
@@ -912,18 +969,113 @@ fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
 
 /// Takes a panel off screen without tearing its window down. The cached frame
 /// is dropped so a reused panel always gets its frame applied before showing.
-fn hide(panel: &mut Panel) {
-    // A parked panel must not stay key or keyable.
+fn hide(app: &AppHandle, panel: &mut Panel, animate: bool) {
+    if !panel.shown || animate && panel.fold.pending() {
+        return;
+    }
     KEYABLE.store(false, Ordering::Relaxed);
-    stop_monitor_for(panel.window.label());
+    let label = panel.window.label().to_owned();
+    stop_monitor_for(&label);
+    send_resigned(label.clone());
+    let appearance = panel.appearance.take();
+    if let Some(window) = native(&panel.window)
+        && let Some(id) = appearance.filter(|_| animate)
+        && app.emit_to(&label, WING_FOLD, id).is_ok()
+    {
+        window.setIgnoresMouseEvents(true);
+        let timeout = panel.fold.start(id);
+        let app = app.clone();
+        // One bounded fallback per disappearance, never a timer at rest. A
+        // WebKit process that is suspended or gone cannot keep the bar showing.
+        std::thread::spawn(move || {
+            std::thread::sleep(timeout);
+            let _ = app.run_on_main_thread(move || finish_fold(&label, id));
+        });
+    } else {
+        panel.fold.cancel();
+        order_out(panel);
+    }
+}
+
+fn finish_fold(label: &str, id: u64) {
+    DESKTOP.with_borrow_mut(|desktop| {
+        if let Some(panel) = desktop
+            .panels
+            .get_mut(label)
+            .or_else(|| desktop.parked.get_mut(label))
+            && panel.fold.finish(id)
+        {
+            order_out(panel);
+        }
+    });
+}
+
+fn order_out(panel: &mut Panel) {
     if let Some(window) = native(&panel.window) {
         window.orderOut(None);
+        window.setIgnoresMouseEvents(false);
     }
-    // Reset the page even if the panel was not key, so a reused bar never
-    // comes back with its outline on.
-    send_resigned(panel.window.label().to_owned());
     panel.shown = false;
     panel.frame = None;
+}
+
+/// Only the current bar and presentation can resize or hide its panel.
+pub(super) fn wing_update(
+    app: &AppHandle,
+    label: &str,
+    id: u64,
+    width: Option<f64>,
+) -> Result<(), String> {
+    if width.is_some_and(|width| !width.is_finite() || width <= 0.0) {
+        return Err("The Workspace bar width must be positive.".into());
+    }
+    let handle = app.clone();
+    let label = label.to_owned();
+    on_main(app, move |_| match width {
+        Some(width) => measure_wing(&handle, &label, id, width),
+        None => finish_fold(&label, id),
+    })
+}
+
+fn measure_wing(app: &AppHandle, label: &str, id: u64, width: f64) {
+    let state = app.state::<State>();
+    let detail_open = {
+        let registry = state.registry.lock().unwrap();
+        let current = registry
+            .panels
+            .get(label)
+            .is_some_and(|panel| panel.shown && panel.wing.is_some_and(|wing| wing.id == id));
+        if !current {
+            return;
+        }
+        registry.details.get(label).is_some()
+    };
+    let appeared = DESKTOP.with_borrow_mut(|desktop| {
+        let panel = desktop.panels.get_mut(label)?;
+        let limit = panel.wing_limit?;
+        let frame = to_rect(layout::fit_wing(limit, width));
+        panel.wing_width = Some(frame.size.width);
+        panel.closed_frame = Some(frame);
+        // A panel grows the native window independently of the wing. Any new
+        // measured width becomes the closed frame without shrinking the panel.
+        if !detail_open {
+            update_panel(panel, frame);
+        }
+        (panel.appearance.replace(id) != Some(id)).then_some(())
+    });
+    if appeared.is_some() {
+        if let Some(wing) = state
+            .registry
+            .lock()
+            .unwrap()
+            .panels
+            .get_mut(label)
+            .and_then(|panel| panel.wing.as_mut())
+        {
+            wing.appeared = true;
+        }
+        emit_snapshot(app, label);
+    }
 }
 
 fn native(window: &WebviewWindow) -> Option<&NSWindow> {
@@ -955,24 +1107,20 @@ fn convert(window: &NSWindow) -> bool {
     true
 }
 
-fn update_panel(panel: &mut Panel, frame: NSRect, shown: bool) {
+fn update_panel(panel: &mut Panel, frame: NSRect) {
     let Some(window) = native(&panel.window) else {
         return;
     };
+    if panel.fold.cancel() {
+        window.setIgnoresMouseEvents(false);
+    }
     if frame_stale(panel.frame, window.frame(), frame) {
-        window.setFrame_display(frame, shown);
+        window.setFrame_display(frame, true);
         panel.frame = Some(frame);
     }
-    if panel.shown != shown {
-        if shown {
-            window.orderFrontRegardless();
-        } else {
-            KEYABLE.store(false, Ordering::Relaxed);
-            stop_monitor_for(panel.window.label());
-            window.orderOut(None);
-            send_resigned(panel.window.label().to_owned());
-        }
-        panel.shown = shown;
+    if !panel.shown {
+        window.orderFrontRegardless();
+        panel.shown = true;
     }
 }
 
@@ -1005,26 +1153,38 @@ fn on_main<T: Send + 'static>(
 /// Makes the bar on the display with the focused window the key window and
 /// tells its page to take the keyboard. Nimble stays in the background.
 pub(super) fn focus(app: &AppHandle) -> Result<(), String> {
-    let target = on_main(app, |mtm| {
+    let handle = app.clone();
+    let target = on_main(app, move |mtm| {
         let wanted = NSScreen::mainScreen(mtm)
             .and_then(|screen| crate::workspace::screen_number(&screen))
             .and_then(crate::workspace::display_uuid)
             .map(|id| label(&id));
+        let target = {
+            let state = handle.state::<State>();
+            let registry = state.registry.lock().unwrap();
+            wanted
+                .filter(|label| {
+                    registry
+                        .panels
+                        .get(label)
+                        .is_some_and(PanelState::interactive)
+                })
+                .or_else(|| {
+                    registry
+                        .panels
+                        .iter()
+                        .find_map(|(label, panel)| panel.interactive().then(|| label.clone()))
+                })?
+        };
         DESKTOP.with_borrow(|desktop| {
-            let panel = wanted
-                .as_ref()
-                .and_then(|label| desktop.panels.get(label))
-                .filter(|panel| panel.shown)
-                .or_else(|| desktop.panels.values().find(|panel| panel.shown))?;
-            let window = native(&panel.window)?;
+            let window = native(&desktop.panels.get(&target)?.window)?;
             KEYABLE.store(true, Ordering::Relaxed);
             window.makeKeyWindow();
             // The bar keeps key status without accepting incidental focus.
             KEYABLE.store(false, Ordering::Relaxed);
-            let label = panel.window.label().to_owned();
             // Replaces the monitor of any bar that had the keyboard before.
-            start_monitor(&label);
-            Some(label)
+            start_monitor(&target);
+            Some(target)
         })
     })?;
     let label = target.ok_or("No Workspace bar is showing.")?;
@@ -1083,7 +1243,7 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
         let panel = registry
             .panels
             .get(label)
-            .filter(|panel| panel.shown)
+            .filter(|panel| panel.interactive())
             .ok_or("This window has no visible Workspace bar.")?;
         if id == PanelId::Overview && !registry.workspaces.managing {
             return Err("Window management is off.".into());
@@ -1123,7 +1283,7 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
             if !window.isKeyWindow() {
                 return None;
             }
-            update_panel(panel, frame, true);
+            update_panel(panel, frame);
             Some(detail)
         })
         .ok_or("The Workspace bar could not take the keyboard.")?;
@@ -1205,14 +1365,24 @@ fn detail_frame(
         (width, height, inset, closed.size.height - height)
     } else {
         let height = desired_height.min((origin.y - visible.origin.y).max(0.0));
-        let width = visible.size.width.min(closed.size.width).min(max_width);
+        let width = if layout == Layout::CentreWing {
+            let centre = origin.x + closed.size.width / 2.0;
+            let room = 2.0 * (centre - visible.origin.x).min(visible_right - centre);
+            let width = max_width.min(room.max(0.0));
+            // Enlarge both sides equally so the wing stays on the camera.
+            frame.size.width = closed.size.width.max(width);
+            frame.origin.x = centre - frame.size.width / 2.0;
+            width
+        } else {
+            visible.size.width.min(closed.size.width).min(max_width)
+        };
         frame.origin.y -= height;
         frame.size.height += height;
         (
             width,
             height,
-            (visible.origin.x - origin.x).max(0.0),
-            (visible_right - origin.x).min(closed.size.width) - width,
+            (visible.origin.x - frame.origin.x).max(0.0),
+            (visible_right - frame.origin.x).min(frame.size.width) - width,
         )
     };
     (
@@ -1266,10 +1436,11 @@ fn shrink_detail(app: &AppHandle, label: &str) {
     if forget_detail(app, label) {
         DESKTOP.with_borrow_mut(|desktop| {
             if let Some(panel) = desktop.panels.get_mut(label)
+                && panel.shown
+                && !panel.fold.pending()
                 && let Some(frame) = panel.closed_frame
             {
-                let shown = panel.shown;
-                update_panel(panel, frame, shown);
+                update_panel(panel, frame);
             }
         });
         emit_snapshot(app, label);
@@ -1342,7 +1513,7 @@ pub(super) fn close(app: &AppHandle, label: &str) {
     }
     remove_panel_state(app, label);
     if let Some(mut panel) = panel {
-        hide(&mut panel);
+        hide(app, &mut panel, true);
         DESKTOP.with_borrow_mut(|desktop| desktop.parked.insert(label.to_owned(), panel));
     }
     update_reservations(app);
@@ -1498,6 +1669,7 @@ mod tests {
             notch_height: 0.0,
             notch_offset: 0.0,
             layout: "full",
+            wing_limit: None,
             narrow: false,
             widgets: Vec::new(),
         };
@@ -1506,6 +1678,7 @@ mod tests {
             PanelState {
                 display,
                 shown,
+                wing: None,
                 reservation: Reservation {
                     top: Some(bottom),
                     ..Reservation::default()
@@ -1519,6 +1692,21 @@ mod tests {
             top: Some(bottom),
             ..Reservation::default()
         }
+    }
+
+    #[test]
+    fn a_centre_wing_only_takes_input_after_appearing_and_before_folding() {
+        let (_, mut panel) = panel("local", true, 32);
+        assert!(panel.interactive());
+        panel.wing = Some(Presentation {
+            id: 1,
+            appeared: false,
+        });
+        assert!(!panel.interactive());
+        panel.wing.as_mut().unwrap().appeared = true;
+        assert!(panel.interactive());
+        panel.shown = false;
+        assert!(!panel.interactive());
     }
 
     #[test]
@@ -1890,6 +2078,19 @@ mod tests {
         let (frame, _) = detail_frame(right, visible, Layout::RailRight, PanelId::Overview, 1, 2);
         assert_eq!(frame.origin.x + frame.size.width, 1512.0);
         assert_eq!(frame.size.height, right.size.height);
+    }
+
+    #[test]
+    fn a_centre_wing_panel_grows_around_the_same_centre_and_stops_at_the_dock() {
+        let wing = NSRect::new(NSPoint::new(400.0, 950.0), NSSize::new(200.0, 32.0));
+        let visible = NSRect::new(NSPoint::new(180.0, 520.0), NSSize::new(820.0, 430.0));
+        let (frame, panel) =
+            detail_frame(wing, visible, Layout::CentreWing, PanelId::Overview, 1, 2);
+        assert_eq!(frame.origin, NSPoint::new(180.0, 520.0));
+        assert_eq!(frame.size, NSSize::new(640.0, 462.0));
+        assert_eq!(panel.width, 640.0);
+        assert_eq!(panel.height, 430.0);
+        assert_eq!((panel.inset, panel.last_start), (0.0, 0.0));
     }
 
     #[test]
