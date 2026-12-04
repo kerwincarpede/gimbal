@@ -41,7 +41,7 @@ pub struct SharedSettings {
     pub highlight: Option<crate::highlight::HighlightSettings>,
     /// Whether to show the Workspace bar.
     pub bar: Option<crate::bar::settings::BarSettings>,
-    /// The AI usage widget's Refresh command.
+    /// AI usage providers, check interval and display.
     pub ai_usage: Option<crate::bar::ai_usage::AiUsageSettings>,
     /// The keyboard Leader Cuts draws.
     pub keyboard: Option<String>,

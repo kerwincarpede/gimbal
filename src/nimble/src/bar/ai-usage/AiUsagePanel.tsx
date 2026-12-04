@@ -1,16 +1,17 @@
 import { useContext, useState } from "react";
 import { barOpenPage } from "../api";
-import { aiUsageRefresh, type AiLimit, type AiProvider, type AiSummary } from "./api";
+import { aiUsageRefresh, type AiLimit, type AiProvider, type AiRefresh, type AiSummary } from "./api";
 import { ageText, checkedText, resetsText, warningText } from "./format";
 import { AiUsagePanelContext } from "./useAiUsage";
 
 function LimitBar({ limit, stale }: { limit: AiLimit; stale: boolean }) {
   const reset = resetsText(limit.resetsInMinutes);
-  const label = `${limit.name}: ${limit.remaining}% left${limit.behind ? `, ${limit.behind}% behind pace` : ""}`;
+  const name = limit.group ? `${limit.group} · ${limit.name}` : limit.name;
+  const label = `${name}: ${limit.remaining}% left${limit.behind ? `, ${limit.behind}% behind pace` : ""}`;
   return (
     <li className="bar-ai-limit" data-tone={limit.tone} data-stale={stale || undefined}>
       <div className="bar-ai-limit-head">
-        <span className="bar-ai-limit-name">{limit.name}</span>
+        <span className="bar-ai-limit-name">{name}</span>
         <strong>{limit.remaining}%</strong>
         {reset && <span className="bar-ai-reset">{reset}</span>}
       </div>
@@ -29,7 +30,7 @@ function Provider({ provider }: { provider: AiProvider }) {
       <header className="bar-ai-provider-head">
         <h3>{provider.name}</h3>
         {provider.detail && <span>{provider.detail}</span>}
-        {stale && <span className="bar-ai-stale">{checkedText(provider.ageMinutes)}</span>}
+        {stale && <span className="bar-ai-stale" title={checkedText(provider.ageMinutes)}>Stale</span>}
       </header>
       {provider.status === "none" ? (
         <p className="bar-ai-empty">No reading{provider.message ? `. ${provider.message}` : ""}</p>
@@ -68,11 +69,8 @@ function Lowest({ summary }: { summary: AiSummary }) {
   );
 }
 
-/** The panel's footer: where the file is and Refresh. Refresh is the only thing here that runs a command. */
-function Footer() {
-  const usage = useContext(AiUsagePanelContext);
+function Footer({ configured, running }: AiRefresh) {
   const [failure, setFailure] = useState<string | null>(null);
-  const refresh = usage?.refresh;
   const run = () => {
     setFailure(null);
     void aiUsageRefresh().catch((error: unknown) => setFailure(String(error)));
@@ -81,23 +79,21 @@ function Footer() {
     setFailure(null);
     void barOpenPage().catch((error: unknown) => setFailure(String(error)));
   };
-  const configured = refresh?.configured ?? false;
-  const problem = failure ?? refresh?.error ?? null;
   return (
     <footer className="bar-ai-footer">
-      {usage?.path && <code className="bar-ai-path" title={usage.path}>{usage.path}</code>}
-      <div className="bar-ai-actions">
-        <button type="button" className="bar-ai-refresh" disabled={!configured || refresh?.running}
-          onClick={run}>{refresh?.running ? "Refreshing…" : "Refresh"}</button>
-      </div>
-      {!configured && <p className="bar-ai-note">Set a refresh command on the{" "}
+      {configured ? (
+        <div className="bar-ai-actions">
+          <button type="button" className="bar-ai-refresh" disabled={running}
+            onClick={run}>{running ? "Checking…" : "Refresh"}</button>
+        </div>
+      ) : <p className="bar-ai-note">Add providers to check on the{" "}
         <button type="button" className="bar-ai-link" onClick={openPage}>Bar page</button>.</p>}
-      {problem && <p className="bar-ai-error" role="alert">{problem}</p>}
+      {failure && <p className="bar-ai-error" role="alert">{failure}</p>}
     </footer>
   );
 }
 
-/** Lists each provider's limits from the last pushed state. Opening it reads nothing. */
+/** Shows the shared provider checks for the open panel. */
 export function AiUsagePanel() {
   const usage = useContext(AiUsagePanelContext);
   if (!usage) return null;
@@ -105,12 +101,8 @@ export function AiUsagePanel() {
   return (
     <div className="bar-ai-panel">
       <Lowest summary={usage.summary} />
-      {providers.length === 0 ? (
-        <p className="bar-ai-empty">No AI usage file yet. Your script writes it.</p>
-      ) : (
-        providers.map((provider) => <Provider key={provider.id} provider={provider} />)
-      )}
-      <Footer />
+      {providers.map((provider) => <Provider key={provider.id} provider={provider} />)}
+      <Footer {...usage.refresh} />
     </div>
   );
 }

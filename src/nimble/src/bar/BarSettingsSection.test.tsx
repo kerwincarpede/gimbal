@@ -73,33 +73,31 @@ it("saves each display's layout and widget choices on its own", async () => {
   expect(screen.getByRole("button", { name: "Move Workspaces earlier on Studio Display" })).toBeEnabled();
 });
 
-it("saves the AI usage refresh command and keeps its other settings", async () => {
-  resetSettings({ aiUsage: { refreshCommand: "old --write" } });
+it("opts in to providers one at a time and saves the check interval", async () => {
+  resetSettings({ aiUsage: { refreshCommand: "old --write", display: "byProvider" } });
   const calls = mockCommands({
     bar_settings: () => ({ enabled: true, menuBarAutoHide: true, displays: [] }),
     runtime_request: () => ({ revision: "r1" }),
   });
   render(<BarSettingsSection />);
-  const field = await screen.findByLabelText("AI usage refresh command");
-  expect(field).toHaveValue("old --write");
-
-  fireEvent.change(field, { target: { value: "  ~/bin/ai-usage  " } });
-  fireEvent.blur(field);
-  await waitFor(() => expect(calls).toContainEqual({
+  const interval = await screen.findByRole("combobox", { name: "Check interval" });
+  const saved = (providers: string[], intervalMinutes: number) => ({
     cmd: "runtime_request",
-    payload: { request: { kind: "setSetting", key: "aiUsage", value: { refreshCommand: "~/bin/ai-usage" } } },
-  }));
+    payload: { request: { kind: "setSetting", key: "aiUsage", value: { providers, intervalMinutes, display: "byProvider" } } },
+  });
+  expect(interval).toHaveValue("5");
+  expect(screen.getAllByRole("button", { name: /^Add / })).toHaveLength(4);
 
-  fireEvent.change(field, { target: { value: "" } });
-  fireEvent.keyDown(field, { key: "Enter" });
-  await waitFor(() => expect(calls).toContainEqual({
-    cmd: "runtime_request",
-    payload: { request: { kind: "setSetting", key: "aiUsage", value: {} } },
-  }));
+  fireEvent.click(screen.getByRole("button", { name: "Add GitHub Copilot" }));
+  await waitFor(() => expect(calls).toContainEqual(saved(["copilot"], 5)));
+  fireEvent.change(interval, { target: { value: "1" } });
+  await waitFor(() => expect(calls).toContainEqual(saved(["copilot"], 1)));
+  fireEvent.click(screen.getByRole("button", { name: "Remove GitHub Copilot" }));
+  await waitFor(() => expect(calls).toContainEqual(saved([], 1)));
 });
 
-it("offers Lowest balance by default and saves By provider with the refresh command", async () => {
-  resetSettings({ aiUsage: { refreshCommand: "my --write" } });
+it("offers Lowest balance by default and saves By provider without changing providers", async () => {
+  resetSettings({ aiUsage: { providers: ["codex"], intervalMinutes: 15 } });
   const calls = mockCommands({
     bar_settings: () => ({ enabled: true, menuBarAutoHide: true, displays: [] }),
     runtime_request: () => ({ revision: "r1" }),
@@ -111,7 +109,7 @@ it("offers Lowest balance by default and saves By provider with the refresh comm
   fireEvent.click(within(group).getByRole("radio", { name: "By provider" }));
   await waitFor(() => expect(calls).toContainEqual({
     cmd: "runtime_request",
-    payload: { request: { kind: "setSetting", key: "aiUsage", value: { refreshCommand: "my --write", display: "byProvider" } } },
+    payload: { request: { kind: "setSetting", key: "aiUsage", value: { providers: ["codex"], intervalMinutes: 15, display: "byProvider" } } },
   }));
   expect(within(group).getByRole("radio", { name: "By provider" })).toHaveAttribute("aria-checked", "true");
   expect(screen.getByText("Each provider's mark and its lowest remaining balance.")).toBeInTheDocument();
@@ -119,6 +117,6 @@ it("offers Lowest balance by default and saves By provider with the refresh comm
   fireEvent.click(within(group).getByRole("radio", { name: "Lowest balance" }));
   await waitFor(() => expect(calls).toContainEqual({
     cmd: "runtime_request",
-    payload: { request: { kind: "setSetting", key: "aiUsage", value: { refreshCommand: "my --write" } } },
+    payload: { request: { kind: "setSetting", key: "aiUsage", value: { providers: ["codex"], intervalMinutes: 15, display: "lowest" } } },
   }));
 });

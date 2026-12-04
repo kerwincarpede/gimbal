@@ -1,11 +1,10 @@
-//! What the bar and its panel show: balances, pace, age and warnings, worked
-//! out from the file and the time now.
+//! What the bar and its panel show: balances, pace, age and warnings.
 
 use serde::Serialize;
 
-use super::file::{File, Limit, Provider};
+use super::model::{Limit, Provider, Readings};
 
-/// A reading older than this many seconds is stale.
+/// Minimum time before a reading without a failed check becomes stale.
 pub(super) const STALE_AFTER: i64 = 900;
 
 /// How a balance or a pace is shown. Mirrors `AiTone` in `src/bar/ai-usage/api.ts`.
@@ -68,7 +67,7 @@ fn balance(provider: &ProviderView) -> Balance {
             .unwrap_or_default(),
         stale,
         age_minutes: stale.then_some(provider.age_minutes).flatten(),
-        limit: lowest.map(|limit| limit.name.clone()),
+        limit: lowest.map(|limit| qualified(&limit.name, limit.group.as_deref())),
     }
 }
 
@@ -172,18 +171,23 @@ fn percent(value: f64) -> u8 {
     value.round().clamp(0.0, 100.0) as u8
 }
 
-fn age(checked_at: Option<i64>, now: i64) -> (bool, Option<u64>) {
+fn age(checked_at: Option<i64>, now: i64, stale_after: i64) -> (bool, Option<u64>) {
     match checked_at {
         None => (true, None),
         Some(at) => {
             let seconds = (now - at).max(0);
-            (seconds > STALE_AFTER, Some(seconds as u64 / 60))
+            (seconds > stale_after, Some(seconds as u64 / 60))
         }
     }
 }
 
-fn provider_view(id: &str, provider: &Provider, now: i64) -> ProviderView {
-    let (stale, age_minutes) = age(provider.checked_at, now);
+fn qualified(name: &str, group: Option<&str>) -> String {
+    group.map_or_else(|| name.to_owned(), |group| format!("{group} · {name}"))
+}
+
+fn provider_view(id: &str, provider: &Provider, now: i64, stale_after: i64) -> ProviderView {
+    let (aged, age_minutes) = age(provider.checked_at, now, stale_after);
+    let stale = aged || provider.error.is_some();
     let mut warning: Option<(f64, Warning)> = None;
     let limits = provider
         .limits
@@ -200,7 +204,7 @@ fn provider_view(id: &str, provider: &Provider, now: i64) -> ProviderView {
                 warning = Some((
                     paced.behind.unwrap_or(0.0),
                     Warning {
-                        limit: limit.name.clone(),
+                        limit: qualified(&limit.name, limit.group.as_deref()),
                         behind: points,
                         runs_out_at: paced.runs_out_at,
                     },
@@ -265,18 +269,16 @@ fn summary(providers: &[ProviderView]) -> Summary {
         stale,
         age_minutes: stale.then_some(provider.age_minutes).flatten(),
         provider: Some(provider.name.clone()),
-        limit: Some(limit.name.clone()),
+        limit: Some(qualified(&limit.name, limit.group.as_deref())),
         balances,
     }
 }
 
-/// Works out the view of `file` at `now`, in Unix seconds. A missing file is
-/// no providers and no reading.
-pub(super) fn build(file: Option<&File>, now: i64) -> View {
-    let providers: Vec<ProviderView> = file
-        .into_iter()
-        .flatten()
-        .map(|(id, provider)| provider_view(id, provider, now))
+/// Works out the view of the latest readings at `now`, in Unix seconds.
+pub(super) fn build(readings: &Readings, now: i64, stale_after: i64) -> View {
+    let providers: Vec<ProviderView> = readings
+        .iter()
+        .map(|(id, provider)| provider_view(id, provider, now, stale_after))
         .collect();
     View {
         summary: summary(&providers),
@@ -310,7 +312,7 @@ mod tests {
     }
 
     fn one(limit: Limit) -> ProviderView {
-        provider_view("p", &provider(0, vec![limit]), NOW)
+        provider_view("p", &provider(0, vec![limit]), NOW, STALE_AFTER)
     }
 
     #[test]
@@ -386,9 +388,9 @@ mod tests {
     #[test]
     fn a_reading_is_stale_after_fifteen_minutes() {
         let limits = vec![limit("Weekly", 60.0, Some(WEEK / 2))];
-        let fresh = provider_view("p", &provider(900, limits.clone()), NOW);
+        let fresh = provider_view("p", &provider(900, limits.clone()), NOW, STALE_AFTER);
         assert_eq!(fresh.status, "fresh");
-        let stale = provider_view("p", &provider(901, limits.clone()), NOW);
+        let stale = provider_view("p", &provider(901, limits.clone()), NOW, STALE_AFTER);
         assert_eq!(stale.status, "stale");
         assert_eq!(stale.age_minutes, Some(15));
         let unknown = provider_view(
@@ -399,6 +401,7 @@ mod tests {
                 ..Provider::default()
             },
             NOW,
+            STALE_AFTER,
         );
         assert_eq!((unknown.status, unknown.age_minutes), ("stale", None));
     }
@@ -413,6 +416,7 @@ mod tests {
                 ..Provider::default()
             },
             NOW,
+            STALE_AFTER,
         );
         assert_eq!(view.status, "none");
         assert_eq!(view.name, "codex");
@@ -422,7 +426,7 @@ mod tests {
 
     #[test]
     fn the_ring_shows_the_lowest_balance_and_matches_the_panel() {
-        let mut file = File::new();
+        let mut file = Readings::new();
         file.insert(
             "claude".into(),
             Provider {
@@ -441,7 +445,7 @@ mod tests {
             provider(2000, vec![limit("Daily", 35.0, None)]),
         );
         file.insert("codex".into(), Provider::default());
-        let view = build(Some(&file), NOW);
+        let view = build(&file, NOW, STALE_AFTER);
         assert_eq!(view.summary.percent, Some(35));
         assert_eq!(view.summary.provider.as_deref(), Some("gemini"));
         assert_eq!(view.summary.limit.as_deref(), Some("Daily"));
@@ -475,24 +479,24 @@ mod tests {
 
     #[test]
     fn the_ring_is_amber_when_any_limit_is_behind_pace_and_red_below_ten() {
-        let mut file = File::new();
+        let mut file = Readings::new();
         file.insert(
             "a".into(),
             provider(0, vec![limit("Weekly", 60.0, Some(WEEK * 90 / 100))]),
         );
-        let view = build(Some(&file), NOW);
+        let view = build(&file, NOW, STALE_AFTER);
         assert_eq!(view.summary.percent, Some(60));
         assert_eq!(view.summary.tone, Tone::Warn);
         file.insert("b".into(), provider(0, vec![limit("Daily", 8.0, None)]));
-        assert_eq!(build(Some(&file), NOW).summary.tone, Tone::Bad);
+        assert_eq!(build(&file, NOW, STALE_AFTER).summary.tone, Tone::Bad);
     }
 
     #[test]
-    fn no_file_or_no_limits_is_no_reading() {
-        assert_eq!(build(None, NOW), View::default());
-        let mut file = File::new();
+    fn no_providers_or_no_limits_is_no_reading() {
+        let mut file = Readings::new();
+        assert_eq!(build(&file, NOW, STALE_AFTER), View::default());
         file.insert("a".into(), Provider::default());
-        let view = build(Some(&file), NOW);
+        let view = build(&file, NOW, STALE_AFTER);
         assert_eq!(view.summary.percent, None);
         assert_eq!(view.providers.len(), 1);
         assert_eq!(view.summary.balances.len(), 1);

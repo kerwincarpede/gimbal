@@ -19,11 +19,12 @@ export function AiUsageReadings({ children }: { children: ReactNode }) {
   );
 }
 
-/** Marks for the providers people use most; any other provider gets a monogram. */
+/** Compact provider marks for the bar's By provider display. */
 const MARKS: Record<string, ReactNode> = {
   claude: <path d="M8 1.5v13M1.5 8h13M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2" />,
   codex: <path d="M8 1.8 13.4 5v6L8 14.2 2.6 11V5zM5.5 6.5 7.5 8l-2 1.5M8.5 10h2.5" />,
-  gemini: <path d="M8 1.5C8.6 5.2 10.8 7.4 14.5 8 10.8 8.6 8.6 10.8 8 14.5 7.4 10.8 5.2 8.6 1.5 8 5.2 7.4 7.4 5.2 8 1.5z" />,
+  copilot: <path d="M2 7V5a2 2 0 0 1 2-2h2l2 1 2-1h2a2 2 0 0 1 2 2v2l-2 2H9L8 8 7 9H4zM3 10v1l3 2h4l3-2v-1M5 6h1m4 0h1" />,
+  antigravity: <path d="M2 13 7 3h2l5 10M5 10a4 4 0 0 1 6 0" />,
 };
 
 function ProviderMark({ balance }: { balance: AiBalance }) {

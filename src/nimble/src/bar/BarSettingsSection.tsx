@@ -5,8 +5,16 @@ import { Segmented, Switch, type SegmentOption } from "../app/controls";
 import { CONFIG_CHANGED_EVENT } from "../runtime/api";
 import { saveSetting, setting, subscribeSettings } from "../runtime/settingStore";
 import { barSettings, type BarDisplayStatus, type BarSettingsRequest, type BarSettingsStatus } from "./api";
-import type { AiDisplay } from "./ai-usage/api";
+import type { AiDisplay, AiProviderId } from "./ai-usage/api";
 import { arrangeWidgets, moveWidget, setWidgetEnabled } from "./widgets";
+
+const AI_PROVIDERS: { id: AiProviderId; name: string; login: string }[] = [
+  { id: "claude", name: "Claude", login: "Claude Code" },
+  { id: "codex", name: "Codex", login: "Codex CLI" },
+  { id: "copilot", name: "GitHub Copilot", login: "GitHub CLI" },
+  { id: "antigravity", name: "Antigravity", login: "Antigravity CLI" },
+];
+const AI_INTERVALS = [1, 2, 5, 10, 15, 30];
 
 const AI_DISPLAYS: SegmentOption<AiDisplay>[] = [
   { value: "lowest", label: "Lowest balance" },
@@ -58,32 +66,26 @@ function DisplayChoices({ display, disabled, onChange }: { display: BarDisplaySt
   );
 }
 
-/** The saved `aiUsage` table, kept whole so other keys in it survive a save. */
-function aiUsageSettings(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {};
+type AiUsageSettings = { providers: AiProviderId[]; intervalMinutes: number; display: AiDisplay };
+
+function aiUsageSettings(value: unknown): AiUsageSettings {
+  const stored = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const selected = Array.isArray(stored.providers) ? stored.providers : [];
+  const interval = stored.intervalMinutes;
+  return {
+    providers: AI_PROVIDERS.map(({ id }) => id).filter((id) => selected.includes(id)),
+    intervalMinutes: typeof interval === "number" && AI_INTERVALS.includes(interval) ? interval : 5,
+    display: stored.display === "byProvider" ? "byProvider" : "lowest",
+  };
 }
 
-/** The command the AI usage panel's Refresh runs. Your own script writes the usage file. */
-function RefreshCommandRow() {
-  const stored = useSyncExternalStore(subscribeSettings, () => setting("aiUsage"));
-  const saved = aiUsageSettings(stored).refreshCommand;
-  const command = typeof saved === "string" ? saved : "";
-  const display: AiDisplay = aiUsageSettings(stored).display === "byProvider" ? "byProvider" : "lowest";
-  const [draft, setDraft] = useState<string | null>(null);
+function AiUsageChoices() {
+  const stored = aiUsageSettings(useSyncExternalStore(subscribeSettings, () => setting("aiUsage")));
+  const { providers, intervalMinutes, display } = stored;
   const [problem, setProblem] = useState<string | null>(null);
-  const commit = () => {
-    if (draft === null) return;
-    const next = draft.trim();
-    setDraft(null);
-    if (next === command) return;
+  const save = (change: Partial<AiUsageSettings>) => {
     setProblem(null);
-    saveSetting("aiUsage", { ...aiUsageSettings(stored), refreshCommand: next || undefined })
-      .catch((error: unknown) => setProblem(String(error)));
-  };
-  const changeDisplay = (next: AiDisplay) => {
-    setProblem(null);
-    saveSetting("aiUsage", { ...aiUsageSettings(stored), display: next === "lowest" ? undefined : next })
-      .catch((error: unknown) => setProblem(String(error)));
+    void saveSetting("aiUsage", { ...stored, ...change }).catch((error: unknown) => setProblem(String(error)));
   };
   return (
     <section className="set-group" aria-label="AI usage">
@@ -92,18 +94,29 @@ function RefreshCommandRow() {
           <b>AI usage display</b>
           <p>{display === "byProvider" ? "Each provider's mark and its lowest remaining balance." : "One ring with the lowest balance across your providers."}</p>
         </div>
-        <Segmented<AiDisplay> label="AI usage display" size="sm" options={AI_DISPLAYS} value={display} onChange={changeDisplay} />
+        <Segmented<AiDisplay> label="AI usage display" size="sm" options={AI_DISPLAYS} value={display} onChange={(next) => save({ display: next })} />
       </div>
       <div className="set-row">
         <div>
-          <b><label htmlFor="ai-usage-refresh">AI usage refresh command</label></b>
-          <p>Run by Refresh in the AI usage panel, through your shell. Your script writes <code>~/.config/nimble/widgets/ai-usage.json</code>; Nimble never fetches quotas itself.</p>
+          <b><label htmlFor="ai-usage-interval">Check interval</label></b>
+          <p>Nimble checks the providers you add using your existing logins while the AI usage widget is visible.</p>
         </div>
-        <input id="ai-usage-refresh" type="text" className="mono" value={draft ?? command} autoComplete="off" spellCheck={false}
-          placeholder="~/bin/ai-usage --write"
-          onChange={(event) => setDraft(event.currentTarget.value)} onBlur={commit}
-          onKeyDown={(event) => { if (event.key === "Enter") commit(); }} />
+        <select id="ai-usage-interval" value={intervalMinutes} onChange={(event) => save({ intervalMinutes: Number(event.currentTarget.value) })}>
+          {AI_INTERVALS.map((minutes) => <option key={minutes} value={minutes}>{minutes} {minutes === 1 ? "minute" : "minutes"}</option>)}
+        </select>
       </div>
+      {AI_PROVIDERS.map(({ id, name, login }) => {
+        const added = providers.includes(id);
+        return (
+          <div className="set-row" key={id}>
+            <div><b>{name}</b><p>Uses your {login} sign-in.</p></div>
+            <button type="button" className="btn sm" aria-label={`${added ? "Remove" : "Add"} ${name}`}
+              onClick={() => save({ providers: added ? providers.filter((provider) => provider !== id) : [...providers, id] })}>
+              {added ? "Remove" : "Add"}
+            </button>
+          </div>
+        );
+      })}
       {problem && <p className="msg bad" role="alert"><FileText text={problem} /></p>}
     </section>
   );
@@ -177,7 +190,7 @@ export default function BarSettingsSection() {
       {status?.enabled && status.displays.map((display) => (
         <DisplayChoices key={display.id} display={display} disabled={saving} onChange={(change) => save({ display: change })} />
       ))}
-      {status?.enabled && <RefreshCommandRow />}
+      <AiUsageChoices />
       {message && <p className="msg bad" role="alert"><FileText text={message} /></p>}
     </>
   );

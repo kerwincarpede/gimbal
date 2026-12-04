@@ -22,7 +22,7 @@ Nimble applies outer gaps to the area the bar leaves free on each display. **Wor
 
 Widgets sit in three groups: left, centre and right. The **Front app** widget is in the left group and the Workspaces widget is in the centre. For each widget you can turn it off or move it earlier or later; the order is saved with the display. Widgets that later releases add appear in the same list.
 
-The **AI usage** widget sits in the left group and is off until you turn it on in a display's widgets. It shows the lowest balance across your AI providers as a ring and opens a panel with each provider's limits. It reads a file your own script writes and runs your **AI usage refresh command** only when you choose Refresh; see [AI usage](ai-usage.md). The command is saved as `aiUsage.refreshCommand` in `settings.toml`.
+The **AI usage** widget sits in the left group and is off until you turn it on in a display's widgets. On **Bar**, add the providers to check: Claude, Codex, GitHub Copilot or Antigravity. The widget shows their lowest remaining balance, or one balance per provider, and opens a panel with their limits. Nimble reuses your sign-ins and checks at the chosen interval while the widget is visible, when you open the panel after a minute, or when you choose **Refresh**. See [AI usage](ai-usage.md).
 
 A display narrower than about 1,500 points is flagged narrow, and the Front app widget shows only the app's icon there, as it does on a rail. Every Workspace stays reachable by keyboard. If a Centre wing runs out of room, scroll sideways within either half to reach its controls. When you have more than ten Workspaces, **+N** opens the full list.
 
