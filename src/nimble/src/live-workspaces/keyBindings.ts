@@ -394,8 +394,10 @@ export function refusedChords(error: string | null | undefined): string[] {
 }
 
 /** Digits 1 to 9 whose Alt and Alt+Shift keys are both free for a new Workspace. */
+export const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
+
 export function freeDigits(settings: TilingSettings | null, leaderKeys: { name: string; key: string }[], platform: Platform, workspace = "\u0000new"): string[] {
-  return ["1", "2", "3", "4", "5", "6", "7", "8", "9"].filter((digit) =>
+  return DIGITS.filter((digit) =>
     assess(settings, { kind: "switch", workspace }, `Alt+${digit}`, leaderKeys, platform).kind === "ok"
     && assess(settings, { kind: "send", workspace }, `Alt+Shift+${digit}`, leaderKeys, platform).kind === "ok");
 }
@@ -405,9 +407,22 @@ export function bindDigit(settings: TilingSettings | null, workspace: string, di
   return bind(bind(settings, { kind: "switch", workspace }, `Alt+${digit}`), { kind: "send", workspace }, `Alt+Shift+${digit}`);
 }
 
-/** The digit a Workspace's switch key ends with, if any. */
+export function bindingAt(settings: TilingSettings | null, chord: string): ShortcutValue | null {
+  const id = chordId(chord);
+  const found = Object.entries(directKeys(settings)).find(([existing]) => chordId(existing) === id);
+  return found ? found[1] : null;
+}
+
+export function unbindDigit(settings: TilingSettings | null, workspace: string): TilingSettings {
+  return unbind(unbind(settings, { kind: "switch", workspace }), { kind: "send", workspace });
+}
+
 export function switchDigit(tiling: TilingSettings | null, workspace: string): string | null {
-  for (const chord of chordsFor(tiling, { kind: "switch", workspace })) {
+  return digitFor(tiling, workspace, "switch");
+}
+
+export function digitFor(tiling: TilingSettings | null, workspace: string, kind: "switch" | "send"): string | null {
+  for (const chord of chordsFor(tiling, { kind, workspace })) {
     const key = chord.split("+").pop()?.trim() ?? "";
     if (/^\d$/.test(key)) return key;
   }

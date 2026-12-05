@@ -4,7 +4,9 @@ import { displayState, plateStyle } from "../presentation";
 import { BAR_PART_NAMES, guidance, type Selection } from "../selection";
 import { LAYOUT_CHOICES, setDisplayLayout, type TilingSettings } from "../tiling";
 import { displayLayout } from "./layout";
-import { BarControls, FocusControls, ReadingControls } from "./BarFocusPanes";
+import { BarControls, DisplayBarControls, FocusControls, NumbersControls, ReadingControls } from "./BarFocusPanes";
+import DesktopSummary from "./DesktopSummary";
+import DisplayGaps from "./DisplayGaps";
 import { NotConnectedPane } from "./NotConnected";
 import { ChoiceCards } from "../SetupControls";
 import type { NotConnected } from "./remembered";
@@ -44,10 +46,7 @@ export default function MapPane({ selection, status, rows, tiling, macos, saveSt
     case "guide":
       return <>
         <PaneHeader title={selection.kind === "guide" ? "Set up your Workspaces" : "Your desktop"} selection={selection} />
-        <div className="ws-card">
-          <p>Changes save to tiling.toml in your Nimble folder.</p>
-          <button type="button" className="btn ink" onClick={() => onCreate()}>New Workspace</button>
-        </div>
+        <DesktopSummary status={status} rows={rows} away={away} macos={macos} onSelect={onSelect} onCreate={() => onCreate()} />
       </>;
     case "display": {
       const unplugged = !display && away.find((entry) => entry.id === selection.display);
@@ -82,9 +81,8 @@ export default function MapPane({ selection, status, rows, tiling, macos, saveSt
           <button type="button" className="btn" onClick={() => onSelect({ kind: "layout", display: selection.display })}>Change layout</button>
         </section>
         {macos && (barOn
-          ? <section className="ws-card"><h3>Workspace bar</h3>
-            <button type="button" className="btn" onClick={() => onSelect({ kind: "bar", display: selection.display })}>Bar on this display</button></section>
-          : <BarControls barOn={false} onChanged={onBarChanged} place={name} look={false} readings={false} />)}
+          ? <DisplayBarControls displayId={selection.display} onChanged={onBarChanged} />
+          : <BarControls barOn={false} onChanged={onBarChanged} place={name} />)}
       </>;
     }
     case "bar":
@@ -92,10 +90,10 @@ export default function MapPane({ selection, status, rows, tiling, macos, saveSt
       return <>
         <PaneHeader title={selection.kind === "bar" ? "Workspace bar" : BAR_PART_NAMES[selection.part]} selection={selection}
           saveStatus={selection.kind === "barPart" && selection.part === "numbers" ? undefined : saveStatus} />
+        {selection.kind === "bar" && <BarControls barOn={barOn} onChanged={onBarChanged} place={name} displayId={selection.display} />}
+        {selection.kind === "barPart" && selection.part === "numbers" && <NumbersControls onChanged={onBarChanged} />}
         {selection.kind === "barPart" && selection.part !== "numbers" && selection.display
           && <ReadingControls key={`${selection.display} ${selection.part}`} part={selection.part} displayId={selection.display} place={name} onChanged={onBarChanged} />}
-        <BarControls barOn={barOn} onChanged={onBarChanged} place={name} toggle={selection.kind === "bar"}
-          look={selection.kind === "bar" || selection.part === "numbers"} readings={selection.kind === "bar" || selection.part !== "numbers"} />
       </>;
     case "focus":
       return <>
@@ -114,10 +112,7 @@ export default function MapPane({ selection, status, rows, tiling, macos, saveSt
           <p className="ws-muted">{own ? "This display has its own layout." : "Uses the default from Layout and spacing."}</p>
           {own && <button type="button" className="btn" disabled={!saveTiling} onClick={() => choose(null)}>Use the default</button>}
         </section>
-        <section className="ws-card">
-          <p>Gaps for this display are under Layout and spacing.</p>
-          <button type="button" className="btn" onClick={() => onSelect({ kind: "setup", page: "layout" })}>Layout and spacing</button>
-        </section>
+        {display && <DisplayGaps display={display} displays={status.displays} tiling={tiling} saveTiling={saveTiling} />}
       </>;
     }
   }

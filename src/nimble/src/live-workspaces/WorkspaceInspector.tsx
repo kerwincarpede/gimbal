@@ -1,6 +1,6 @@
 import { useId, type ReactNode } from "react";
 import { keyLabel } from "../app/keys";
-import { describe } from "./keyBindings";
+import { DIGITS, describe } from "./keyBindings";
 import Menu from "../app/Menu";
 import { useHost } from "../app/platform";
 import type { ManagementStatus, NamedWorkspace, WorkspaceEdit, WorkspaceState } from "./api";
@@ -8,20 +8,24 @@ import WorkspaceActions from "./WorkspaceActions";
 
 import { displayState, matchDisplay, plateStyle, PLATES, type Displays } from "./presentation";
 
-export function ColourPicker({ color, onChange, disabled }: {
+export function ColourPicker({ color, onChange, disabled, index }: {
   color: string | null;
   onChange: (color: string | null) => void;
   disabled?: boolean;
+  index?: number;
 }) {
   const custom = color && !PLATES.some(([, value]) => value === color.toLowerCase());
+  const auto = index === undefined ? null : { name: PLATES[index % PLATES.length][0], style: plateStyle(null, index) };
   return (
     <fieldset className="ws-colours" disabled={disabled}>
       <legend>Colour</legend>
-      <button type="button" className="ws-plate auto" aria-label="Auto" aria-pressed={color === null} onClick={() => onChange(null)}>A</button>
+      <button type="button" className="ws-plate auto" aria-label="Auto" aria-pressed={color === null} onClick={() => onChange(null)}
+        title={auto ? `Auto: ${auto.name}` : undefined} style={auto ? { boxShadow: `inset 0 -5px 0 ${String(auto.style.background)}` } : undefined}>A</button>
       {PLATES.map(([name, value], index) => (
         <button key={name} type="button" className="ws-plate" style={plateStyle(value, index)} aria-label={name} aria-pressed={color?.toLowerCase() === value} onClick={() => onChange(value)} />
       ))}
       {custom && <span className="ws-custom"><span className="ws-plate" style={plateStyle(color, 0)} />{color}</span>}
+      {auto && color === null && <small className="ws-muted ws-auto-note">Auto picks {auto.name} from its place in the list.</small>}
     </fieldset>
   );
 }
@@ -85,7 +89,13 @@ export function WorkspaceLinks({ row, state, includeActionCount = false }: { row
   );
 }
 
-export default function WorkspaceInspector({ row, index, total, status, benches, saveStatus, editBlockedReason, edit, rename, remove, switchTo }: {
+export interface DigitChoice {
+  value: string | null;
+  free: string[];
+  onChange: (digit: string | null) => void;
+}
+
+export default function WorkspaceInspector({ row, index, total, status, benches, saveStatus, editBlockedReason, edit, rename, remove, switchTo, keyDigit }: {
   row: NamedWorkspace;
   index: number;
   total: number;
@@ -97,6 +107,7 @@ export default function WorkspaceInspector({ row, index, total, status, benches,
   rename: () => void;
   remove: () => void;
   switchTo: () => void;
+  keyDigit?: DigitChoice;
 }) {
   const { state, fallback, label, wanted } = displayState(row, status);
   const switchReasonId = useId();
@@ -138,11 +149,19 @@ export default function WorkspaceInspector({ row, index, total, status, benches,
         </div>
       </section>
       <section className="ws-card">
-        <ColourPicker color={row.color} disabled={disabled} onChange={(color) => edit({ kind: "color", name: row.name, color })} />
+        <ColourPicker color={row.color} index={index} disabled={disabled} onChange={(color) => edit({ kind: "color", name: row.name, color })} />
       </section>
       <WorkspaceActions row={row} status={status} benches={benches} disabled={disabled} edit={edit} />
       <section className="ws-card">
         <h3>Keys and links</h3>
+        {keyDigit && <label className="ws-field"><span>Keys</span>
+          <select value={keyDigit.value ?? ""} disabled={disabled} onChange={(event) => keyDigit.onChange(event.currentTarget.value || null)}>
+            <option value="">No number keys</option>
+            {DIGITS.filter((digit) => digit === keyDigit.value || keyDigit.free.includes(digit)).map((digit) => (
+              <option key={digit} value={digit}>⌥{digit} switches · ⌥⇧{digit} sends the window</option>
+            ))}
+          </select>
+        </label>}
         <WorkspaceLinks row={row} />
         {row.commands.length > 0 && <ul className="ws-links">{row.commands.map((command) => <li key={command}>{command} · Edit by hand</li>)}</ul>}
         {!row.keys.length && !row.benches.length && !row.commands.length && <p className="ws-muted">No keys or links yet</p>}

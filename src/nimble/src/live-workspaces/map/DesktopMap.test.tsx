@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ManagementStatus, NamedWorkspace } from "../api";
 import DesktopMap from "./DesktopMap";
 import MapPane from "./Panes";
+import { mockCommands } from "../../test/mockCommands";
 
 const status: ManagementStatus = {
   ownership: "manager",
@@ -77,7 +78,7 @@ describe("DesktopMap around the displays", () => {
     }
     fireEvent.click(nav.getByRole("button", { name: "New Workspace" }));
     expect(onCreate).toHaveBeenLastCalledWith({});
-    fireEvent.click(screen.getByRole("button", { name: "3: free" }));
+    fireEvent.click(screen.getByRole("button", { name: "⌥3: free" }));
     expect(onCreate).toHaveBeenLastCalledWith({ digit: "3" });
     expect(onSelect).toHaveBeenLastCalledWith({ kind: "setup", page: "events" });
   });
@@ -90,7 +91,10 @@ describe("DesktopMap around the displays", () => {
 
 describe("MapPane", () => {
   const base = { status, rows, tiling: null, macos: true, saveStatus: null, onCreate: vi.fn() };
-  it("opens a guide-first pane for each part", () => {
+  it("opens a guide-first pane for each part", async () => {
+    mockCommands({ bar_settings: () => ({ enabled: true, menuBarAutoHide: true, preset: "Default", presets: [], displays: [
+      { id: "2", name: "DELL", notched: false, layout: "auto", widgets: [] },
+    ] }) });
     const onSelect = vi.fn();
     const { rerender } = render(<MapPane {...base} selection={{ kind: "display", display: "2" }} onSelect={onSelect} />);
     expect(screen.getByRole("heading", { name: "DELL" })).toBeInTheDocument();
@@ -102,20 +106,30 @@ describe("MapPane", () => {
     expect(onSelect).toHaveBeenLastCalledWith({ kind: "layout", display: "2" });
     rerender(<MapPane {...base} selection={{ kind: "bar", display: "2" }} onSelect={onSelect} />);
     expect(screen.getByRole("heading", { name: "Workspace bar" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Edit look…" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Readings…" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Edit look…" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Readings on DELL…" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Bar layout" })).toHaveValue("auto");
     rerender(<MapPane {...base} selection={{ kind: "barPart", part: "numbers", display: "2" }} onSelect={onSelect} />);
-    expect(screen.queryByRole("button", { name: "Readings…" })).toBeNull();
+    expect(await screen.findByRole("radiogroup", { name: "Current Workspace" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Readings/ })).toBeNull();
     rerender(<MapPane {...base} selection={{ kind: "barPart", part: "clock", display: "2" }} onSelect={onSelect} />);
     expect(screen.queryByRole("button", { name: "Edit look…" })).toBeNull();
     rerender(<MapPane {...base} selection={{ kind: "focus" }} onSelect={onSelect} />);
-    expect(screen.getByRole("button", { name: "Customise…" })).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Focus highlight" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Style" })).toBeVisible();
     expect(screen.getByRole("button", { name: "When it shows…" })).toBeVisible();
     rerender(<MapPane {...base} selection={{ kind: "display", display: "2" }} barOn={false} onSelect={onSelect} />);
     expect(screen.getByRole("switch", { name: "Workspace bar" })).not.toBeChecked();
-    rerender(<MapPane {...base} selection={{ kind: "layout", display: "1" }} onSelect={onSelect} />);
-    fireEvent.click(screen.getByRole("button", { name: "Layout and spacing" }));
-    expect(onSelect).toHaveBeenLastCalledWith({ kind: "setup", page: "layout" });
+    const saveTiling = vi.fn();
+    rerender(<MapPane {...base} selection={{ kind: "layout", display: "1" }} onSelect={onSelect} saveTiling={saveTiling} />);
+    expect(screen.getByText(/^Shared gaps:/)).toBeVisible();
+    fireEvent.click(screen.getByRole("switch", { name: "Own gaps for Built-in" }));
+    expect(saveTiling.mock.calls[0][0]({})).toEqual({ displays: [{ name: "Built-in", inner: { horizontal: 8 } }] });
+    rerender(<MapPane {...base} tiling={{ displays: [{ name: "Built-in", outer: { top: 30 } }] }} selection={{ kind: "layout", display: "1" }}
+      onSelect={onSelect} saveTiling={saveTiling} />);
+    expect(screen.getByRole("spinbutton", { name: "Built-in Top" })).toHaveValue(30);
+    fireEvent.click(screen.getByRole("switch", { name: "Own gaps for Built-in" }));
+    expect(saveTiling.mock.calls[1][0]({ displays: [{ name: "Built-in", outer: { top: 30 } }] })).toEqual({});
     rerender(<MapPane {...base} selection={{ kind: "desktop" }} onSelect={onSelect} />);
     fireEvent.click(screen.getByRole("button", { name: "New Workspace" }));
     expect(base.onCreate).toHaveBeenCalled();
@@ -123,13 +137,28 @@ describe("MapPane", () => {
 });
 
 describe("KeysStrip", () => {
-  it("shows each digit's Workspace and opens Keys for a free one", () => {
+  it("shows each key's Workspace, what other keys do, and both kinds of key", () => {
     const onSelect = vi.fn();
-    render(<DesktopMap status={status} rows={rows} tiling={{ shortcuts: { direct: { "alt+2": "workspace-switch Design" } } }} platform="macos"
-      selection={{ kind: "desktop" }} barOn paused={false} onSelect={onSelect} />);
-    fireEvent.click(screen.getByRole("button", { name: "2: Design" }));
+    const onCreate = vi.fn();
+    render(<DesktopMap status={status} rows={rows} platform="macos" selection={{ kind: "desktop" }} barOn paused={false} onSelect={onSelect} onCreate={onCreate}
+      tiling={{ shortcuts: { direct: { "alt+2": "workspace-switch Design", "alt+shift+1": "workspace-send-and-follow Mail", "alt+0": "balance" } } }} />);
+    const keys = within(screen.getByRole("region", { name: "Workspace keys" }));
+    expect(keys.getByRole("button", { name: "⌥2: switch to Design" })).toHaveTextContent("Design");
+    fireEvent.click(keys.getByRole("button", { name: "⌥2: switch to Design" }));
     expect(onSelect).toHaveBeenLastCalledWith({ kind: "workspace", workspace: "Design", index: 1 });
-    fireEvent.click(screen.getByRole("button", { name: "1: free" }));
+    fireEvent.click(keys.getByRole("button", { name: "⌥0 evens out window sizes" }));
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: "setup", page: "keys" });
+    fireEvent.click(keys.getByRole("button", { name: "⌥1: free" }));
+    expect(onCreate).toHaveBeenLastCalledWith({ digit: "1" });
+    fireEvent.click(keys.getByRole("radio", { name: "Send and follow" }));
+    expect(keys.getByRole("button", { name: "⌥⇧1: send the window to Mail" })).toHaveTextContent("Mail");
+    expect(keys.getByText("Option Shift")).toBeInTheDocument();
+  });
+
+  it("opens Keys for a free key when New Workspace isn't available", () => {
+    const onSelect = vi.fn();
+    render(<DesktopMap status={status} rows={rows} tiling={null} platform="macos" selection={{ kind: "desktop" }} barOn paused={false} onSelect={onSelect} />);
+    fireEvent.click(screen.getByRole("button", { name: "⌥0: free" }));
     expect(onSelect).toHaveBeenLastCalledWith({ kind: "setup", page: "keys" });
   });
 });

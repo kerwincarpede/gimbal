@@ -13,7 +13,7 @@ import AppRulesPanel from "./AppRules";
 import { SHORT_RULE_NAMES, ruleRows } from "./ruleModel";
 import { liveWorkspaces, saveTiling, type Management, type WorkspaceEdit, type WorkspaceSnapshot } from "./api";
 import EventsSetup from "./EventsSetup";
-import { bindDigit, chordsFor, windowCells } from "./keyBindings";
+import { bindDigit, chordsFor, freeDigits, switchDigit, unbindDigit, windowCells } from "./keyBindings";
 import KeysSetup from "./KeysSetup";
 import LayoutSetup from "./LayoutSetup";
 import ManagementStrip from "./ManagementStrip";
@@ -501,7 +501,15 @@ export default function WorkspacesPage({ start = null }: {
                 edit={(edit) => void save(edit)}
                 rename={() => openDialog({ kind: "rename", row: rows[selected] })}
                 remove={() => openDialog({ kind: "remove", row: rows[selected] })}
-                switchTo={() => void manage({ switch: rows[selected].name })} />
+                switchTo={() => void manage({ switch: rows[selected].name })}
+                keyDigit={platform === "macos" ? {
+                  value: switchDigit(tiling, rows[selected].name),
+                  free: freeDigits(tiling, snapshot.leaderKeys, platform, rows[selected].name),
+                  onChange: (digit) => {
+                    const name = rows[selected].name;
+                    void saveSettings((settings) => (digit ? bindDigit(settings, name, digit) : unbindDigit(settings, name)));
+                  },
+                } : undefined} />
             ) : <>
               <h2>Set up your Workspaces</h2>
               <p>A Workspace groups windows on one display. Give each Workspace a name, colour and preferred display.</p>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   bounded, displayOf, effectiveGaps, findRule, innerAxes, linkInner, linkOuter, linked, newRule, outerSides, ownValues, ruleFor,
-  setDisplayLayout, setGap, setRuleValue, type DisplayInfo,
+  clearDisplayGaps, hasOwnGaps, setDisplayGap, setDisplayLayout, setGap, setRuleValue, type DisplayInfo,
 } from "./tiling";
 
 const hisense: DisplayInfo = { id: "H-1", name: "HISENSE 55", primary: true, workArea: { x: 0, y: 0, width: 3840, height: 2160 } };
@@ -92,5 +92,23 @@ describe("setDisplayLayout", () => {
     const gaps = setDisplayLayout({ displays: [{ name: "LG", inner: 4, layout: "accordion" }] }, lg, [dell, lg], null);
     expect(gaps.displays).toEqual([{ name: "LG", inner: 4 }]);
     expect(setDisplayLayout({}, lg, [dell, lg], null)).toEqual({});
+  });
+});
+
+describe("a display's own gaps", () => {
+  const dell = { id: "D1", name: "DELL" };
+  const lg = { id: "L1", name: "LG" };
+  it("adds a rule for the first gap, keeps its layout when the gaps are cleared, and removes an empty rule", () => {
+    const own = setDisplayGap({ inner: 8 }, dell, [dell, lg], "top", 20);
+    expect(own.displays).toEqual([{ name: "DELL", outer: { top: 20 } }]);
+    expect(hasOwnGaps(own, dell, [dell, lg])).toBe(true);
+    expect(hasOwnGaps(own, lg, [dell, lg])).toBe(false);
+    expect(hasOwnGaps(null, lg, [dell, lg])).toBe(false);
+    const both = setDisplayGap(setDisplayLayout(own, dell, [dell, lg], "accordion"), dell, [dell, lg], "horizontal", 4);
+    expect(both.displays).toEqual([{ name: "DELL", outer: { top: 20 }, layout: "accordion", inner: { horizontal: 4 } }]);
+    expect(clearDisplayGaps(both, dell, [dell, lg]).displays).toEqual([{ name: "DELL", layout: "accordion" }]);
+    expect(clearDisplayGaps(own, dell, [dell, lg])).toEqual({ inner: 8 });
+    expect(clearDisplayGaps({ inner: 8 }, dell, [dell, lg])).toEqual({ inner: 8 });
+    expect(setDisplayGap({ inner: 8 }, dell, [dell, lg], "top", null)).toEqual({ inner: 8 });
   });
 });

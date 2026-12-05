@@ -193,6 +193,38 @@ export function setDisplayLayout(settings: TilingSettings, display: DisplayInfo,
   return others;
 }
 
+export function setDisplayGap(settings: TilingSettings, display: DisplayInfo, displays: DisplayInfo[], field: keyof Gaps, value: number | null): TilingSettings {
+  const rules = [...(settings.displays ?? [])];
+  const index = ruleFor(rules, display, displays);
+  if (index < 0) {
+    if (value === null) return settings;
+    return { ...settings, displays: [...rules, setRuleValue(newRule(display, displays), field, value)] };
+  }
+  rules[index] = setRuleValue(rules[index], field, value);
+  return { ...settings, displays: rules };
+}
+
+export function clearDisplayGaps(settings: TilingSettings, display: DisplayInfo, displays: DisplayInfo[]): TilingSettings {
+  const rules = [...(settings.displays ?? [])];
+  const index = ruleFor(rules, display, displays);
+  if (index < 0) return settings;
+  const next: DisplayRule = { ...rules[index] };
+  delete next.inner;
+  delete next.outer;
+  if (Object.keys(next).every((field) => field === "id" || field === "name")) rules.splice(index, 1);
+  else rules[index] = next;
+  if (rules.length) return { ...settings, displays: rules };
+  const others = { ...settings };
+  delete others.displays;
+  return others;
+}
+
+export function hasOwnGaps(settings: TilingSettings | null, display: DisplayInfo, displays: DisplayInfo[]): boolean {
+  const rules = settings?.displays ?? [];
+  const index = ruleFor(rules, display, displays);
+  return index >= 0 && Object.keys(ownValues(rules[index])).length > 0;
+}
+
 export const LAYOUT_CHOICES: { value: "tiles" | "accordion"; title: string; text: string }[] = [
   { value: "tiles", title: "Tiles", text: "Windows share the display side by side, splitting again as more open." },
   { value: "accordion", title: "Accordion", text: "Windows overlap, each offset so its edge stays in reach." },

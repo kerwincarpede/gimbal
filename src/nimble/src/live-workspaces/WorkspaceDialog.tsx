@@ -3,7 +3,7 @@ import Dialog from "../app/Dialog";
 import { Icon } from "../app/icons";
 import type { NamedWorkspace, WorkspaceEdit, WorkspaceSnapshot } from "./api";
 import { useHost } from "../app/platform";
-import { freeDigits } from "./keyBindings";
+import { DIGITS, freeDigits } from "./keyBindings";
 import { ColourPicker, DisplayPicker, WorkspaceLinks } from "./WorkspaceInspector";
 
 /** A New Workspace dialog can open with a display (the + on a shelf) or a free key filled in. */
@@ -113,7 +113,7 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
         {kind === "create" && keysShown && (step === null || step === 2) && <fieldset className="ws-key-digits" disabled={saving}>
           <legend>Keys</legend>
           <div className="ws-digits">
-            {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((value) => (
+            {DIGITS.map((value) => (
               <button key={value} type="button" className="kc" aria-pressed={digit === value} disabled={!free.includes(value)} title={free.includes(value) ? undefined : "In use"}
                 aria-label={free.includes(value) ? value : `${value}, in use`} onClick={() => setDigit(value)}>{value}</button>
             ))}

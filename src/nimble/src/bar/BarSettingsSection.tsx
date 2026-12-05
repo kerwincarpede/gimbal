@@ -7,7 +7,7 @@ import { saveSetting, setting, subscribeSettings } from "../runtime/settingStore
 import { barSettings, type BarDisplayStatus, type BarSettingsRequest, type BarSettingsStatus } from "./api";
 import type { AiDisplay, AiProviderId } from "./ai-usage/api";
 import BarPresetEditor from "./BarPresetEditor";
-import { arrangeWidgets, moveWidget, setWidgetEnabled } from "./widgets";
+import { BAR_LAYOUTS, arrangeWidgets, moveWidget, setWidgetEnabled } from "./widgets";
 
 const AI_PROVIDERS: { id: AiProviderId; name: string; login: string }[] = [
   { id: "claude", name: "Claude", login: "Claude Code" },
@@ -24,16 +24,7 @@ const AI_DISPLAYS: SegmentOption<AiDisplay>[] = [
 
 type DisplayChange = NonNullable<BarSettingsRequest["display"]>;
 
-const LAYOUTS: SegmentOption<BarDisplayStatus["layout"]>[] = [
-  { value: "auto", label: "Default" },
-  { value: "capsules", label: "Capsules" },
-  { value: "centre-wing", label: "Centre wing" },
-  { value: "full", label: "Full bar" },
-  { value: "rail-left", label: "Left rail" },
-  { value: "rail-right", label: "Right rail" },
-];
-
-function DisplayChoices({ display, disabled, onChange }: { display: BarDisplayStatus; disabled: boolean; onChange: (change: DisplayChange) => void }) {
+export function DisplayChoices({ display, disabled, onChange }: { display: BarDisplayStatus; disabled: boolean; onChange: (change: DisplayChange) => void }) {
   const choices = arrangeWidgets(display.widgets);
   return (
     <section className="set-group" aria-label={`${display.name} bar`}>
@@ -45,7 +36,7 @@ function DisplayChoices({ display, disabled, onChange }: { display: BarDisplaySt
         <Segmented<BarDisplayStatus["layout"]>
           label={`${display.name} layout`}
           size="sm"
-          options={LAYOUTS}
+          options={BAR_LAYOUTS}
           value={display.layout}
           onChange={(layout) => onChange({ id: display.id, layout })}
         />

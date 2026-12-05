@@ -187,3 +187,4 @@
   .ar-overlay > .ws-actions, .ar-last > .btn { grid-column: 1 / -1; }
   .ar-legend div { grid-template-columns: 1fr; gap: 2px; }
 }
+.ws-auto-note { flex-basis: 100%; }
