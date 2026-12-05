@@ -4,9 +4,9 @@ import {
   clearDisplayGaps, effectiveGaps, hasOwnGaps, ownValues, ruleFor, setDisplayGap, type DisplayInfo, type Gaps, type TilingSettings,
 } from "../tiling";
 
-const FIELDS: [keyof Gaps, string][] = [
-  ["horizontal", "Side by side"], ["vertical", "Stacked"],
-  ["top", "Top"], ["bottom", "Bottom"], ["left", "Left"], ["right", "Right"],
+const GROUPS: { title: string; fields: [keyof Gaps, string][] }[] = [
+  { title: "Between windows", fields: [["horizontal", "Side by side"], ["vertical", "Stacked"]] },
+  { title: "Around the edge", fields: [["top", "Top"], ["bottom", "Bottom"], ["left", "Left"], ["right", "Right"]] },
 ];
 
 export default function DisplayGaps({ display, displays, tiling, saveTiling }: {
@@ -35,14 +35,19 @@ export default function DisplayGaps({ display, displays, tiling, saveTiling }: {
         <span aria-hidden="true">Own gaps for {display.name}</span>
       </div>
       {own
-        ? <div className="ws-display-fields">
-          {FIELDS.map(([field, label]) => (
-            <NumberField key={field} label={label} accessibleName={`${display.name} ${label}`} unit="" optional bold={values[field] !== undefined}
-              value={values[field]} placeholder={shared[field]} disabled={disabled}
-              onCommit={(value) => saveTiling?.((current) => setDisplayGap(current, display, displays, field, value))} />
+        ? <>
+          {GROUPS.map(({ title, fields }) => (
+            <fieldset key={title} className="ws-gap-group">
+              <legend>{title}</legend>
+              {fields.map(([field, label]) => (
+                <NumberField key={field} label={label} accessibleName={`${display.name} ${label}`} unit="" optional bold={values[field] !== undefined}
+                  value={values[field]} placeholder={shared[field]} disabled={disabled}
+                  onCommit={(value) => saveTiling?.((current) => setDisplayGap(current, display, displays, field, value))} />
+              ))}
+            </fieldset>
           ))}
           <small className="ws-muted">In points. Empty fields use the shared gaps, shown in grey.</small>
-        </div>
+        </>
         : <p className="ws-muted">Shared gaps: {summary} · {effective.top} top · {effective.bottom} bottom · {effective.left} left · {effective.right} right.</p>}
     </section>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import Dialog from "../../app/Dialog";
 import { Segmented, Switch } from "../../app/controls";
 import { useToast } from "../../app/toast";
@@ -258,9 +258,13 @@ export function FocusControls() {
             {colour === "custom" && <input type="color" aria-label="Custom colour" value={hexOf(settings.color)} onChange={(event) => shape({ color: event.target.value.toLowerCase() })} />}
           </span>
         </div>
-        <label className="ws-field"><span>Width · {settings.width} px</span>
-          <input type="range" min={1} max={12} value={settings.width} onChange={(event) => shape({ width: Number(event.currentTarget.value) })} />
-        </label>
+        <div className="ws-field"><span>Width</span>
+          <span className="focus-range">
+            <input type="range" aria-label="Width" min={1} max={12} value={settings.width} style={{ "--p": `${((settings.width - 1) / 11) * 100}%` } as CSSProperties}
+              onChange={(event) => shape({ width: Number(event.currentTarget.value) })} />
+            <output className="mono">{settings.width} px</output>
+          </span>
+        </div>
         <div className="ws-buttons">
           <button type="button" className="btn" onClick={() => show("customise")}>More options…</button>
           <button type="button" className="btn" onClick={() => show("when")}>When it shows…</button>
