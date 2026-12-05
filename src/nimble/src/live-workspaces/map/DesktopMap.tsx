@@ -28,6 +28,20 @@ export interface DesktopMapProps {
 
 const READINGS: BarPart[] = ["frontApp", "aiUsage", "cpu", "memory", "battery", "volume", "clock"];
 
+/** What each reading shows on the map: a sample, like the windows. */
+function readingText(part: BarPart, now: Date): string {
+  switch (part) {
+    case "frontApp": return "App";
+    case "aiUsage": return "AI";
+    case "cpu": return "CPU";
+    case "memory": return "MEM";
+    case "battery": return "100%";
+    case "volume": return "VOL";
+    case "clock": return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    default: return "";
+  }
+}
+
 
 function same(a: Selection, b: Selection) {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -45,7 +59,8 @@ export default function DesktopMap({ status, rows, tiling, platform, selection, 
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const { placed, scale, width, height, scrolls } = placeDisplays(status.displays, room);
+  const { placed, scale, scrolls } = placeDisplays(status.displays, room);
+  const now = new Date();
   const macos = platform === "macos";
   const owners = rows.map((row, index) => ({ row, index, id: displayState(row, status) }));
   const focusDisplay = placed.find(({ display }) => display.primary) ?? placed[0];
@@ -59,16 +74,17 @@ export default function DesktopMap({ status, rows, tiling, platform, selection, 
       {!placed.length && <p className="ws-muted">No connected displays were reported.</p>}
       <div ref={stage} className={`map-stage${scrolls ? " scrolls" : ""}`} data-scale={Math.round(scale * 100)}
         onClick={() => onSelect({ kind: "desktop" })}>
-        <div className="map-canvas" style={{ width, height: height + 120 }}>
+        <div className="map-canvas">
           {placed.map(({ display, rect, portrait, bar }) => {
             const { layout, gap } = displayLayout(tiling, display, status.displays);
-            const barHeight = macos ? Math.max(8, rect.height * 0.06) : 0;
+            const barHeight = macos ? Math.max(14, Math.round(rect.height * 0.07)) : 0;
             const area = { x: 0, y: 0, width: rect.width - 8, height: rect.height - 8 - barHeight };
             const windows = sampleWindows(area, layout, Math.max(2, gap * 0.2 * scale), portrait || !!display.builtIn);
             const shelf = owners.filter(({ id }) => (id.state?.displayId ?? status.displays.find((screen) => screen.name === id.label)?.id) === display.id);
             const focused = display === focusDisplay?.display;
             return (
-              <div key={display.id} className={`map-display${portrait ? " portrait" : ""}`} style={{ left: rect.x, top: rect.y, width: rect.width }}>
+              <div key={display.id} className={`map-display${portrait ? " portrait" : ""}`} style={{ width: Math.max(rect.width, 140), marginTop: rect.y }}>
+                <div className="map-frame" style={{ width: rect.width, height: rect.height }}>
                 {part(`${display.name}${display.primary ? ", main display" : ""}`, { kind: "display", display: display.id }, "map-bezel",
                   { width: rect.width, height: rect.height })}
                 <div className="map-screen" style={{ width: rect.width - 8, height: rect.height - 8 }}>
@@ -76,9 +92,11 @@ export default function DesktopMap({ status, rows, tiling, platform, selection, 
                     <div className={`map-bar ${bar}`} style={{ height: barHeight }}>
                       {part(`Workspace bar on ${display.name}`, { kind: "bar", display: display.id }, "map-bar-body")}
                       {part(`Workspace numbers on ${display.name}`, { kind: "barPart", part: "numbers", display: display.id }, "map-numbers", undefined,
-                        shelf.slice(0, 6).map(({ index }) => <i key={index}>{index + 1}</i>))}
+                        shelf.slice(0, 9).map(({ row, index, id }) => (
+                          <i key={row.name} className={id.state?.focused || id.state?.active ? "on" : undefined}>{index + 1}</i>
+                        )))}
                       {bar !== "numbers" && (bar === "compact" ? READINGS.filter((id) => id === "frontApp" || id === "clock") : READINGS).map((id) =>
-                        part(`${BAR_PART_NAMES[id]} on ${display.name}`, { kind: "barPart", part: id, display: display.id }, `map-reading r-${id}`))}
+                        part(`${BAR_PART_NAMES[id]} on ${display.name}`, { kind: "barPart", part: id, display: display.id }, `map-reading r-${id}`, undefined, readingText(id, now)))}
                     </div>
                   ) : part(`Workspace bar is off on ${display.name}. Select to turn it on.`, { kind: "bar", display: display.id }, "map-bar-off",
                     { height: barHeight }, bar === "full" ? "Workspace bar is off" : null))}
@@ -93,7 +111,9 @@ export default function DesktopMap({ status, rows, tiling, platform, selection, 
                     })}
                   </div>
                 </div>
-                <div className="map-name">{display.name}{display.primary ? " · Main" : ""}</div>
+                </div>
+                <div className="map-name"><strong>{display.name}</strong>{display.primary && <span className="map-tag">Main</span>}{display.builtIn && <span className="map-tag">Built-in</span>}
+                  <small>{display.workArea.width} × {display.workArea.height}</small></div>
                 <ul className={`map-shelf${over === display.id ? " drop" : ""}`} aria-label={`Workspaces on ${display.name}`}
                   onDragOver={(event) => { if (dragging.current && onMove) { event.preventDefault(); setOver(display.id); } }}
                   onDragLeave={() => setOver(null)}

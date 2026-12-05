@@ -16,14 +16,16 @@ export interface PlacedDisplay {
   bar: "full" | "compact" | "numbers";
 }
 
+/** Points to drawn pixels at 100%: a 1512-point laptop is drawn about 450 pixels wide. */
+const BASE = 0.3;
+
 /** Places displays side by side in the order of their frames, aligned along the bottom, scaled to fit `room` points (never below 42%). */
 export function placeDisplays(displays: Displays, room: number, gap = 24) {
   const ordered = [...displays].sort((a, b) => a.workArea.x - b.workArea.x || a.workArea.y - b.workArea.y);
   const total = ordered.reduce((sum, display) => sum + display.workArea.width, 0);
   const free = Math.max(0, room - gap * Math.max(0, ordered.length - 1));
-  // A desktop is drawn at a fraction of its points; 0.2 is the largest drawn scale so one display never fills the page.
-  const fit = total > 0 ? Math.min(0.2, free / total) : 0.2;
-  const scale = Math.max(fit, MIN_SCALE * 0.2);
+    const fit = total > 0 ? Math.min(BASE, free / total) : BASE;
+  const scale = Math.max(fit, MIN_SCALE * BASE);
   const tallest = Math.max(0, ...ordered.map((display) => display.workArea.height * scale));
   let x = 0;
   const placed: PlacedDisplay[] = ordered.map((display) => {
@@ -37,7 +39,7 @@ export function placeDisplays(displays: Displays, room: number, gap = 24) {
       bar: points < NUMBERS_BAR ? "numbers" : points < COMPACT_BAR ? "compact" : "full",
     };
   });
-  return { placed, scale: scale / 0.2, width: Math.max(0, x - gap), height: tallest, scrolls: fit < MIN_SCALE * 0.2 };
+  return { placed, scale: scale / BASE, width: Math.max(0, x - gap), height: tallest, scrolls: fit < MIN_SCALE * BASE };
 }
 
 /** Sample windows for a drawn display: three on a monitor, two on a laptop or a portrait display. Percentages of the area. */

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ToastProvider } from "../app/toasts";
 import type { BarSettingsRequest } from "../bar/api";
@@ -50,7 +50,13 @@ function backend() {
       return { enabled: true, menuBarAutoHide: false, displays: [], kept };
     },
   });
-  return { edits, saves, bars };
+  return {
+    edits, saves, bars,
+    plug: (displays: WorkspaceSnapshot["status"]["displays"], keptNow: string[]) => {
+      value = { ...value, status: { ...value.status, displays } };
+      kept = keptNow;
+    },
+  };
 }
 
 function page() {
@@ -77,6 +83,31 @@ describe("the Workspaces map", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(edits).toContainEqual({ kind: "display", name: "Code", display: "" }));
     expect(screen.queryByText(/Moved Code to DELL\./)).toBeNull();
+  });
+
+  it("lists the bar settings of a display unplugged while the page is open", async () => {
+    const hisense = { id: "H", name: "HISENSE", primary: false, workArea: { x: 3432, y: 0, width: 3840, height: 2160 } };
+    const { plug } = backend();
+    plug([builtIn, dell, hisense], []);
+    page();
+    expect(await screen.findByRole("list", { name: "Workspaces on HISENSE" })).toBeInTheDocument();
+    plug([builtIn, dell], ["H"]);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    const away = await screen.findByRole("region", { name: "Not connected" });
+    fireEvent.click(await within(away).findByRole("button", { name: /HISENSE/ }));
+    expect(await screen.findByText("Its bar layout and readings")).toBeVisible();
+  });
+
+  it("draws each display's name and size and its Workspaces under the screen, and the bar's numbers and readings", async () => {
+    backend();
+    page();
+    const shelf = await screen.findByRole("list", { name: "Workspaces on Built-in" });
+    expect(shelf.previousElementSibling).toHaveTextContent("Built-in");
+    expect(shelf.previousElementSibling).toHaveTextContent("1512 × 945");
+    expect(shelf.previousElementSibling?.previousElementSibling).toHaveClass("map-frame");
+    expect(screen.getByRole("button", { name: "Workspace numbers on Built-in" })).toHaveTextContent("1");
+    expect(screen.getByRole("button", { name: "Battery on Built-in" })).toHaveTextContent("100%");
+    expect(screen.getByRole("button", { name: "Clock on Built-in" })).toHaveTextContent(/^\d\d:\d\d$/);
   });
 
   it("forgets a display that isn't connected: its layout, bar settings and Workspaces", async () => {

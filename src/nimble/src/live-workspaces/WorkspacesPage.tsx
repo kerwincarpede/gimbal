@@ -157,6 +157,8 @@ export default function WorkspacesPage({ start = null }: {
     if (compact && detail) backButton.current?.focus();
   }, [compact, detail]);
 
+  // Bar settings kept for unplugged displays change as displays come and go.
+  const connectedIds = (snapshot?.status.displays ?? []).map((display) => display.id).sort().join("\n");
   useEffect(() => {
     if (platform !== "macos") return;
     let gone = false;
@@ -166,7 +168,7 @@ export default function WorkspacesPage({ start = null }: {
       setBarKept(settings.kept ?? []);
     }).catch(() => {});
     return () => { gone = true; };
-  }, [platform, barRevision]);
+  }, [platform, barRevision, connectedIds]);
   useEffect(() => {
     // Map parts are kept across reloads; a Workspace or Behaviour entry opens as it does today.
     rememberSelection(selection && "map" in selection ? selection.map : null);
