@@ -88,7 +88,7 @@ export default function DesktopMap({ status, rows, tiling, platform, selection, 
             const { layout, gap } = displayLayout(tiling, display, status.displays);
             const barHeight = macos ? Math.max(14, Math.round(rect.height * 0.07)) : 0;
             const area = { x: 0, y: 0, width: rect.width - 8, height: rect.height - 8 - barHeight };
-            const windows = sampleWindows(area, layout, Math.max(2, gap * 0.2 * scale), portrait || !!display.builtIn);
+            const windows = sampleWindows(area, layout, Math.max(5, gap * 0.5 * scale), portrait || !!display.builtIn);
             const shelf = owners.filter(({ id }) => (id.state?.displayId ?? status.displays.find((screen) => screen.name === id.label)?.id) === display.id);
             const focused = display === focusDisplay?.display;
             return (
