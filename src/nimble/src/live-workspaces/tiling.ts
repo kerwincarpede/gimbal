@@ -50,6 +50,7 @@ export interface DisplayInfo {
   builtIn?: boolean;
   workArea?: { x: number; y: number; width: number; height: number };
   availableArea?: DisplayInfo["workArea"];
+  systemBottomInset?: number;
 }
 
 export function innerAxes(inner: InnerGap | undefined, fallback: Axes = { horizontal: DEFAULT_INNER, vertical: DEFAULT_INNER }): Axes {
