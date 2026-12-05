@@ -302,10 +302,16 @@ fn in_corner(frame: Rect, (id, bounds): (u32, Rect), topology: &Topology) -> boo
     let left_edge = i64::from(bounds.x);
     let right_edge = left_edge + i64::from(bounds.width);
     let bottom_edge = i64::from(bounds.y) + i64::from(bounds.height);
-    let low = (bottom_edge - SLIVER..bottom_edge).contains(&y) && bottom > bottom_edge;
     let bottom_right = (right_edge - SLIVER..right_edge).contains(&x) && right > right_edge;
     let bottom_left = (left_edge + 1..=left_edge + SLIVER).contains(&right) && x < left_edge;
-    if !(low && (bottom_right || bottom_left)) {
+    if !(bottom > bottom_edge && y < bottom_edge && (bottom_right || bottom_left)) {
+        return false;
+    }
+    let shown_width = right.min(right_edge) - x.max(left_edge);
+    let shown_height = bottom_edge - y;
+    let clamped_strip = y >= bottom_edge - i64::from(bounds.height) / 4
+        && shown_width * shown_height <= SLIVER * SLIVER;
+    if shown_height > SLIVER && !clamped_strip {
         return false;
     }
     clear_of_others(frame, id, topology)
@@ -1255,6 +1261,7 @@ mod tests {
         stale: BTreeSet<WindowId>,
         clamp: Option<WindowId>,
         sliver: Option<(i32, i32)>,
+        lowest_top: Option<i32>,
         reject_undo: Option<WindowId>,
         permission_lost: bool,
         journal_path: Option<PathBuf>,
@@ -1284,6 +1291,9 @@ mod tests {
                 if let Some((dx, dy)) = self.sliver.filter(|_| parking) {
                     frame.x -= dx;
                     frame.y -= dy;
+                }
+                if let Some(limit) = self.lowest_top.filter(|_| parking) {
+                    frame.y = frame.y.min(limit);
                 }
                 if !parking && self.reject_undo == Some(movement.id) {
                     continue;
@@ -1973,6 +1983,138 @@ mod tests {
         assert!(error.contains("requested frame"));
         assert_eq!(fake.frames, before);
         assert!(read(&path).unwrap().entries.is_empty());
+    }
+
+    fn built_in_display_with_placement_limit(
+        lowest_top: i32,
+    ) -> (Fake, Vec<Observed>, Vec<Screen>) {
+        let observed = |id, app_name: &str, frame| Observed {
+            id,
+            bundle_id: None,
+            app_name: app_name.into(),
+            frame,
+        };
+        let windows = vec![
+            observed(1, "Microsoft Edge", rect(14, 58, 2008, 1194)),
+            observed(2, "T3 Code", rect(14, 58, 1000, 1194)),
+            observed(3, "Ghostty", rect(1028, 58, 1014, 1194)),
+        ];
+        let fake = Fake {
+            topology: vec![(1, rect(0, 0, 2056, 1329))],
+            frames: windows.iter().map(|w| (w.id, w.frame)).collect(),
+            lowest_top: Some(lowest_top),
+            ..Fake::default()
+        };
+        let screens = vec![screen("A", rect(0, 38, 2056, 1228), true)];
+        (fake, windows, screens)
+    }
+
+    fn switch_built_in(
+        isolation: &mut Isolation,
+        fake: &mut Fake,
+        windows: &[Observed],
+        screens: &[Screen],
+        selected: &str,
+    ) -> Result<(), String> {
+        let view = DeskView {
+            members: [(1, "1".into()), (2, "1".into()), (3, "1".into())].into(),
+            displays: [("1".into(), "A".into()), ("2".into(), "A".into())].into(),
+            selected: [("A".into(), selected.into())].into(),
+        };
+        let topology = fake.topology.clone();
+        isolation.switch(
+            fake,
+            Switch {
+                topology,
+                screens,
+                view: &view,
+                windows,
+                display: "A",
+                selection_only: true,
+                unparked_transfers: &[],
+                transfers: &[],
+            },
+        )
+    }
+
+    #[test]
+    fn parks_a_window_whose_top_stops_above_the_bottom_corner() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path.clone()));
+        let (mut fake, windows, screens) = built_in_display_with_placement_limit(1225);
+        fake.journal_path = Some(path.clone());
+        switch_built_in(&mut isolation, &mut fake, &windows, &screens, "2").unwrap();
+        let parked = rect(2055, 1225, 2008, 1194);
+        assert_eq!(fake.written[0].frame, rect(2055, 1328, 2008, 1194));
+        assert_eq!(fake.frames[&1], parked);
+        for window in &windows {
+            assert!(hidden(fake.frames[&window.id], &fake.topology));
+        }
+        assert_eq!(isolation.parked_ids(), [1, 2, 3].into());
+        assert_eq!(
+            isolation.parked_geometry(1),
+            Some((windows[0].frame, parked))
+        );
+        let journal = read(&path).unwrap();
+        assert!(journal.pending.is_empty());
+        assert_eq!(journal.entries[0].parked, parked);
+
+        let topology = fake.topology.clone();
+        let mut reopened = Isolation::open(Ok(path.clone()));
+        let report = reopened
+            .release_excluded(&mut fake, &screens, Some(&topology), |_, _| true)
+            .unwrap();
+        assert_eq!(report.released_ids, [1, 2, 3].into());
+        for window in &windows {
+            assert_eq!(fake.frames[&window.id], window.frame);
+        }
+        assert!(read(&path).unwrap().entries.is_empty());
+    }
+
+    #[test]
+    fn restores_windows_from_clamped_parking_frames_when_switching_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let mut isolation = Isolation::open(Ok(path.clone()));
+        let (mut fake, windows, screens) = built_in_display_with_placement_limit(1225);
+        switch_built_in(&mut isolation, &mut fake, &windows, &screens, "2").unwrap();
+        switch_built_in(&mut isolation, &mut fake, &windows, &screens, "1").unwrap();
+        for window in &windows {
+            assert_eq!(fake.frames[&window.id], window.frame);
+        }
+        assert!(!isolation.has_entries());
+        assert!(read(&path).unwrap().entries.is_empty());
+    }
+
+    #[test]
+    fn rolls_back_when_an_app_holds_a_window_high_enough_to_show_it() {
+        for lowest_top in [900, 1250] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("recovery.json");
+            let mut isolation = Isolation::open(Ok(path.clone()));
+            let (mut fake, mut windows, screens) =
+                built_in_display_with_placement_limit(lowest_top);
+            if lowest_top == 1250 {
+                fake.sliver = Some((100, 0));
+            }
+            windows.truncate(1);
+            let error =
+                switch_built_in(&mut isolation, &mut fake, &windows, &screens, "2").unwrap_err();
+            assert!(error.contains("requested frame"), "{error}");
+            assert!(!error.contains("pending"), "{error}");
+            assert_eq!(fake.frames[&1], windows[0].frame);
+            assert!(read(&path).unwrap().entries.is_empty());
+            assert!(!isolation.needs_recovery());
+        }
+        let topology = vec![(1, rect(0, 0, 2056, 1329))];
+        assert!(hidden(rect(2055, 1225, 2008, 1194), &topology));
+        assert!(!hidden(rect(2055, 900, 2008, 1194), &topology));
+        assert!(!hidden(rect(2016, 1225, 2008, 1194), &topology));
+        assert!(!hidden(rect(1990, 1225, 2008, 1194), &topology));
+        assert!(!hidden(rect(2055, 1225, 2008, 90), &topology));
+        let adjacent = vec![topology[0], (2, rect(2056, 1000, 1920, 1080))];
+        assert!(!hidden(rect(2055, 1225, 2008, 1194), &adjacent));
     }
 
     #[test]
