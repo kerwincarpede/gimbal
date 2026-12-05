@@ -6,7 +6,7 @@ import { aiUsage, aiUsageEvent, type AiDisplay, type AiSummary, type AiUsage } f
 export const AiSummaryContext = createContext<AiSummary | null>(null);
 
 /** What the widget shows: the lowest balance or each provider's. */
-export const AiDisplayContext = createContext<AiDisplay>("lowest");
+export const AiDisplayContext = createContext<AiDisplay>("byProvider");
 
 /** The whole state, consumed only by an open AI usage panel. */
 export const AiUsagePanelContext = createContext<AiUsage | null>(null);

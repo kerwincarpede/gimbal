@@ -1,20 +1,9 @@
-import type { DeviceBattery } from "./api";
+import { batteryPower } from "./batteryPower";
 import { batteryStatus, clockDate } from "./format";
 import { useDeviceReading } from "./useDeviceReading";
 import "./device.css";
 
 export type DeviceWidgetId = "battery" | "volume" | "clock";
-
-/** At or below this charge, on battery, the reading turns red. */
-export const LOW_BATTERY = 20;
-
-/** The battery's state as the bar draws it: `low`, `charging`, `full` on power, or `battery`. */
-export function batteryPower(battery: DeviceBattery): "low" | "charging" | "full" | "battery" {
-  const { kind } = battery.power;
-  if (kind === "charging") return "charging";
-  if (kind === "charged" || kind === "pluggedIn") return "full";
-  return battery.percent <= LOW_BATTERY ? "low" : "battery";
-}
 
 export function BatteryIcon({ percent, charging }: { percent: number; charging: boolean }) {
   return (

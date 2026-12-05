@@ -5,9 +5,9 @@ use crate::tiling::Rect;
 /// The height of a bar along the top, or more where a camera needs it.
 pub(super) const BAR_HEIGHT: f64 = 32.0;
 
-/// The row capsules float in: the Default preset's 32-point capsules,
-/// 4 points from the top, with room below for their shadow.
-pub(super) const CAPSULE_ROW: f64 = 40.0;
+/// The row the Default preset's capsules need: 32 points tall, 4 from the top.
+/// Other presets pass their own row to `geometry_with_row`.
+pub(super) const CAPSULE_ROW: f64 = 36.0;
 
 /// The rail's width in points.
 pub(super) const RAIL_WIDTH: f64 = 48.0;
@@ -96,14 +96,35 @@ pub(super) struct Geometry {
     pub reservation: Reservation,
 }
 
-/// Places a bar on one display. `full` is the display's frame, `visible` its
-/// frame without the Dock, and `desktop_top` the height of the primary display.
+/// Places a bar on one display with the Default preset's capsule row.
+#[cfg(test)]
 pub(super) fn geometry(
     layout: Layout,
     full: Frame,
     visible: Frame,
     notch_height: f64,
     desktop_top: f64,
+) -> Geometry {
+    geometry_with_row(
+        layout,
+        full,
+        visible,
+        notch_height,
+        desktop_top,
+        CAPSULE_ROW,
+    )
+}
+
+/// Places a bar on one display. `full` is the display's frame, `visible` its
+/// frame without the Dock, `desktop_top` the height of the primary display,
+/// and `capsule_row` the height the active preset's capsules need.
+pub(super) fn geometry_with_row(
+    layout: Layout,
+    full: Frame,
+    visible: Frame,
+    notch_height: f64,
+    desktop_top: f64,
+    capsule_row: f64,
 ) -> Geometry {
     let top = full.y + full.height;
     // The top-left distance from the display's top edge to a row's bottom.
@@ -130,7 +151,7 @@ pub(super) fn geometry(
         };
     }
     let row = if layout == Layout::Capsules {
-        CAPSULE_ROW
+        capsule_row.max(1.0)
     } else {
         BAR_HEIGHT
     };
@@ -401,10 +422,16 @@ mod tests {
     #[test]
     fn top_bars_cover_the_width_and_grow_to_the_camera() {
         let capsules = geometry(Layout::Capsules, MACBOOK, MACBOOK, 38.0, 982.0);
-        assert_eq!(capsules.frame, frame(0.0, 942.0, 1512.0, 40.0));
-        assert_eq!(capsules.reservation.top, Some(40));
+        assert_eq!(capsules.frame, frame(0.0, 944.0, 1512.0, 38.0));
+        assert_eq!(capsules.reservation.top, Some(38));
         let external = geometry(Layout::Capsules, MACBOOK, MACBOOK, 0.0, 982.0);
         assert_eq!(external.frame.height, CAPSULE_ROW);
+        // A preset with 36-point capsules 12 points from the top gets a 48-point row.
+        let tall = geometry_with_row(Layout::Capsules, MACBOOK, MACBOOK, 38.0, 982.0, 48.0);
+        assert_eq!(tall.frame.height, 48.0);
+        assert_eq!(tall.reservation.top, Some(48));
+        let full = geometry_with_row(Layout::Full, MACBOOK, MACBOOK, 0.0, 982.0, 48.0);
+        assert_eq!(full.frame.height, BAR_HEIGHT);
         let full = geometry(Layout::Full, MACBOOK, MACBOOK, 0.0, 982.0);
         assert_eq!(full.frame.height, 32.0);
         assert_eq!(

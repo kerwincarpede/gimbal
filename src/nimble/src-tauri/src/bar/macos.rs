@@ -127,7 +127,7 @@ impl Registry {
         Snapshot {
             revision: self.revision,
             display: display.clone(),
-            workspaces: Workspaces {
+            workspaces: super::DisplayWorkspaces {
                 managing: self.workspaces.managing,
                 rows: super::rows_for_display(&self.workspaces.rows, &display.id, display.primary),
             },
@@ -705,12 +705,13 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
             };
             let choice = saved.displays.get(&id).cloned().unwrap_or_default();
             let layout = Layout::resolve(&choice.layout);
-            let Geometry { frame, reservation } = layout::geometry(
+            let Geometry { frame, reservation } = layout::geometry_with_row(
                 layout,
                 to_frame(full),
                 to_frame(visible),
                 notch_height,
                 desktop_top,
+                preset.capsule_row().ceil(),
             );
             let wing_limit = (layout == Layout::CentreWing)
                 .then(|| layout::centre_wing_limit(frame, to_frame(visible), notch_offset));

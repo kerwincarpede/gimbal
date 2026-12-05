@@ -25,6 +25,7 @@ type Commands = {
   app_info: () => AppInfo;
   bar_state: () => BarState;
   bar_wing_update: (args: { presentation: number; width?: number }) => null;
+  bar_glass_update: (args: { rects: { x: number; y: number; width: number; height: number; radius: number }[] }) => null;
   bar_settings: (args: BarSettingsRequest) => BarSettingsStatus;
   bar_open_workspaces: () => null;
   bar_open_page: () => null;

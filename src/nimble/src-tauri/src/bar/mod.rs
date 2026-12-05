@@ -6,6 +6,7 @@ pub(crate) mod device;
 mod edge;
 #[cfg(any(test, target_os = "macos"))]
 mod front_app;
+pub(crate) mod glass;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod layout;
 #[cfg(target_os = "macos")]
@@ -61,17 +62,46 @@ pub(crate) struct Workspace {
     pub windows: usize,
 }
 
-/// The rows one display's bar lists: its own Workspaces, and on the main
-/// display any Workspace without one.
+/// A Workspace in one display's bar, with its place in the configured order.
+/// Mirrors `BarWorkspace` in `src/bar/api.ts`.
 #[cfg(any(target_os = "macos", all(unix, test)))]
-pub(crate) fn rows_for_display(rows: &[Workspace], id: &str, primary: bool) -> Vec<Workspace> {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DisplayWorkspace {
+    #[serde(flatten)]
+    pub workspace: Workspace,
+    /// 1 for the first configured Workspace, counted before filtering by display.
+    pub position: usize,
+}
+
+/// The rows one display's bar lists: its own Workspaces, and on the main
+/// display any Workspace without one. Each keeps its configured position.
+#[cfg(any(target_os = "macos", all(unix, test)))]
+pub(crate) fn rows_for_display(
+    rows: &[Workspace],
+    id: &str,
+    primary: bool,
+) -> Vec<DisplayWorkspace> {
     rows.iter()
-        .filter(|row| match &row.display_id {
+        .enumerate()
+        .filter(|(_, row)| match &row.display_id {
             Some(display) => display == id,
             None => primary,
         })
-        .cloned()
+        .map(|(index, row)| DisplayWorkspace {
+            workspace: row.clone(),
+            position: index + 1,
+        })
         .collect()
+}
+
+/// One display's Workspaces. Mirrors `BarWorkspaces` in `src/bar/api.ts`.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DisplayWorkspaces {
+    pub managing: bool,
+    pub rows: Vec<DisplayWorkspace>,
 }
 
 /// Mirrors `BarWorkspaces` in `src/bar/api.ts`.
@@ -90,7 +120,7 @@ pub(crate) struct Snapshot {
     revision: u64,
     display: Display,
     #[cfg(target_os = "macos")]
-    workspaces: Workspaces,
+    workspaces: DisplayWorkspaces,
     #[cfg(target_os = "macos")]
     front_app: Option<front_app::FrontApp>,
     #[cfg(target_os = "macos")]
@@ -121,6 +151,7 @@ pub(crate) fn start(app: &AppHandle) {
 pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
     #[cfg(target_os = "macos")]
     if matches!(event, WindowEvent::Destroyed) {
+        glass::forget(window.label());
         macos::on_close(window.app_handle(), window.label());
     }
     #[cfg(not(target_os = "macos"))]
@@ -279,11 +310,38 @@ mod tests {
         let names = |id: &str, primary: bool| {
             rows_for_display(&rows, id, primary)
                 .into_iter()
-                .map(|row| row.name)
+                .map(|row| row.workspace.name)
                 .collect::<Vec<_>>()
         };
         assert_eq!(names("built-in", true), ["1", "3", "4"]);
         assert_eq!(names("external", false), ["2"]);
         assert!(names("elsewhere", false).is_empty());
+    }
+
+    #[test]
+    fn named_workspaces_keep_their_configured_position_on_each_display() {
+        let rows = vec![
+            row("Mail", Some("built-in")),
+            row("Code", Some("built-in")),
+            row("Web", Some("external")),
+            row("Chat", Some("external")),
+        ];
+        let positions = |id: &str, primary: bool| {
+            rows_for_display(&rows, id, primary)
+                .into_iter()
+                .map(|row| (row.workspace.name, row.position))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            positions("external", false),
+            [("Web".to_string(), 3), ("Chat".to_string(), 4)]
+        );
+        assert_eq!(
+            positions("built-in", true),
+            [("Mail".to_string(), 1), ("Code".to_string(), 2)]
+        );
+        let json = serde_json::to_value(&rows_for_display(&rows, "external", false)[0]).unwrap();
+        assert_eq!(json["name"], "Web");
+        assert_eq!(json["position"], 3);
     }
 }

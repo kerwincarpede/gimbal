@@ -32,7 +32,7 @@ function Provider({ provider }: { provider: AiProvider }) {
         {provider.detail && <span>{provider.detail}</span>}
         {stale && <span className="bar-ai-stale" title={checkedText(provider.ageMinutes)}>Stale</span>}
         {provider.resets != null && (
-          <span className="bar-ai-resets">{provider.resets} {provider.resets === 1 ? "reset" : "resets"}</span>
+          <span className="bar-ai-resets" title="Limit resets you can use now">{provider.resets} {provider.resets === 1 ? "reset" : "resets"} available</span>
         )}
       </header>
       {provider.status === "none" ? (

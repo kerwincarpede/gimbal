@@ -7,11 +7,11 @@ export interface WorkspaceSlot {
   showingElsewhere: boolean;
 }
 
-/** Gives each Workspace a stable label in the configured order. */
+/** Gives each Workspace a stable label from its place in the configured order, across displays. */
 export function workspaceSlots(rows: BarWorkspace[], displayId: string): WorkspaceSlot[] {
   return rows.map((workspace, index) => ({
     workspace,
-    number: /^\d+$/.test(workspace.name) ? workspace.name : String(index + 1),
+    number: /^\d+$/.test(workspace.name) ? workspace.name : String(workspace.position ?? index + 1),
     current: workspace.showing && workspace.displayId === displayId,
     showingElsewhere: workspace.showing && workspace.displayId !== displayId,
   }));

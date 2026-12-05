@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { batteryPower } from "./DeviceWidget";
+import { batteryPower } from "./batteryPower";
 
 it("marks low battery at 20% or less on battery, and power states otherwise", () => {
   expect(batteryPower({ percent: 20, power: { kind: "discharging", minutes: 40 } })).toBe("low");

@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { keyLabel } from "../../app/keys";
 import { audioOutputs, batteryHealth, batteryHistory, setAudioOutput, type DeviceAudio, type DeviceBattery, type DeviceBatteryHealth, type DeviceBatterySample, type DeviceOutputChoice } from "./api";
-import { BATTERY_SPAN_SECONDS, historyPath } from "./batteryHistory";
+import { historyBars } from "./batteryHistory";
+import { batteryPower } from "./batteryPower";
 import { BatteryIcon, SpeakerIcon } from "./DeviceWidget";
 import { CupIcon } from "./DisplayAwake";
 import { awakeDuration, batteryStatus, currentWeek, monthCalendar, orderedChord } from "./format";
@@ -79,24 +80,28 @@ function useBatteryHistory() {
   return samples;
 }
 
-/** The charge over the last 12 hours, with a low line at 20%. */
+/** The last 12 hours as half-hour bars: charging, on battery, or low. */
 function BatteryHistory() {
   const samples = useBatteryHistory();
-  if (samples.length < 2) return null;
-  const end = samples[samples.length - 1].at;
-  const { line, area } = historyPath(samples, end, 240, 56);
-  const low = 56 - 56 * 0.2;
+  if (!samples.length) return null;
+  const bars = historyBars(samples, samples[samples.length - 1].at);
   return (
-    <figure className="bar-device-history" aria-label={`Charge over the last ${BATTERY_SPAN_SECONDS / 3600} hours`}>
-      <svg viewBox="0 0 240 56" preserveAspectRatio="none" aria-hidden="true">
-        <line className="bar-device-history-low" x1="0" x2="240" y1={low} y2={low} />
-        <path className="bar-device-history-area" d={area} />
-        <path className="bar-device-history-line" d={line} />
-      </svg>
-      <figcaption><span>12 h ago</span><span>Now</span></figcaption>
+    <figure className="bar-device-history" aria-label="Charge over the last 12 hours">
+      <div className="bar-device-history-head">
+        <span>Last 12 hours</span>
+        <span className="bar-device-history-key"><span data-state="charging">Charging</span><span data-state="battery">On battery</span></span>
+      </div>
+      <div className="bar-device-history-bars" aria-hidden="true">
+        {bars.map((bar, index) => (
+          <i key={index} data-state={bar.state} style={{ "--h": `${bar.percent ?? 0}%`, "--i": index } as CSSProperties} />
+        ))}
+      </div>
+      <figcaption><span>12 h ago</span><span>6 h</span><span>Now</span></figcaption>
     </figure>
   );
 }
+
+const powerChip = { low: "Low battery", charging: "Charging", full: "On power", battery: "On battery" } as const;
 
 function BatteryDetails({ battery }: { battery: DeviceBattery }) {
   const health = useBatteryHealth();
@@ -119,12 +124,14 @@ export function BatteryPanel() {
   const { battery, displayAwake, clock } = reading;
   return (
     <div className="bar-device-detail">
-      {battery ? <section className="bar-device-card bar-device-battery-card" aria-label="Battery">
+      {battery ? <section className="bar-device-card bar-device-battery-card" aria-label="Battery" data-power={batteryPower(battery)}>
         <BatteryIcon percent={battery.percent} charging={battery.power.kind === "charging"} />
         <div className="bar-device-charge">
-          <strong>{battery.percent}%</strong>
+          <strong>{battery.percent}<span className="bar-device-unit">%</span></strong>
           <p className="bar-device-card-note">{batteryStatus(battery)}</p>
         </div>
+        <span className="bar-device-chip">{powerChip[batteryPower(battery)]}</span>
+        <div className="bar-device-gauge" aria-hidden="true"><i style={{ width: `${battery.percent}%` }} /></div>
       </section> : <p className="bar-device-card-note">No battery</p>}
       {battery && <BatteryHistory />}
       {battery && <BatteryDetails battery={battery} />}

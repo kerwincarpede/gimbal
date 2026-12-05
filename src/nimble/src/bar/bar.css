@@ -59,6 +59,7 @@
 
 .bar-cap {
   position: relative;
+  isolation: isolate;
   display: flex;
   flex: none;
   align-items: center;
@@ -76,12 +77,16 @@
 
 /* Panels follow the theme: black, or a tinted pane over native glass. */
 .workspace-bar[data-bar-theme="glass"] .bar-panel {
-  background: rgb(0 0 0 / calc(var(--panel-tint, 0.2) + 0.5));
+  background: rgb(var(--glass-rgb) / var(--panel-tint, 0.2));
+  color: var(--bar-ink);
   box-shadow:
     inset 0 0.5px 0 rgb(255 255 255 / calc(var(--glass-rim, 0.55) * 0.5)),
     inset 0 0 0 0.5px rgb(255 255 255 / var(--glass-edge, 0.22)),
     var(--lift);
 }
+
+/* A panel floats 6 points under the capsules, as detail_frame in macos.rs expects. */
+.bar-capsules .bar-panel { inset-block-start: calc(var(--cap-inset, 4px) + var(--cap-h, 32px) + var(--panel-gap)); }
 
 /* A rail is a column of capsules. */
 .bar-rail .bar-cap {
@@ -94,25 +99,52 @@
   border-radius: min(var(--cap-r, 10px), calc((var(--cap-h, 32px) + 8px) / 2));
 }
 
-.bar-rail[data-bar-theme="glass"] .bar-cap {
-  background: rgb(0 0 0 / calc(var(--glass-tint, 0.2) + 0.3));
-}
-
 /* Tabs hang from the top edge like the notch extension. */
 .bar-cap.bar-tab {
-  height: var(--bar-height);
+  height: calc(var(--cap-inset, 4px) + var(--cap-h, 32px));
   margin-block-start: 0;
   border-radius: 0 0 var(--cap-r, 10px) var(--cap-r, 10px);
   box-shadow: none;
 }
 
-/* Native glass sits behind Glass capsules; this tint keeps text legible over it. */
-.bar-capsules[data-bar-theme="glass"] .bar-cap {
-  background: rgb(0 0 0 / calc(var(--glass-tint, 0.2) + 0.3));
+/* Glass: native glass (bar/glass.rs) sits behind each capsule, the sleeve
+   and the panel; CSS adds the tint, rim, edge, highlight and shadow. Text is
+   light, dark, or follows the macOS appearance under Auto. */
+.workspace-bar[data-bar-theme="glass"] { --glass-rgb: 18 20 24; }
+
+.workspace-bar[data-bar-theme="glass"][data-ink="dark"] {
+  --bar-ink: #0e1014;
+  --bar-ink-muted: rgb(14 16 20 / 60%);
+  --glass-rgb: 255 255 255;
+}
+
+@media (prefers-color-scheme: light) {
+  .workspace-bar[data-bar-theme="glass"][data-ink="auto"] {
+    --bar-ink: #0e1014;
+    --bar-ink-muted: rgb(14 16 20 / 60%);
+    --glass-rgb: 255 255 255;
+  }
+}
+
+.bar-capsules[data-bar-theme="glass"] .bar-cap,
+.bar-rail[data-bar-theme="glass"] .bar-cap {
+  background: linear-gradient(180deg, rgb(var(--glass-rgb) / calc(var(--glass-tint, 0.2) * .82)), rgb(var(--glass-rgb) / var(--glass-tint, 0.2)));
   box-shadow:
-    inset 0 0.5px 0 rgb(255 255 255 / calc(var(--glass-rim, 0.55) * 0.5)),
-    inset 0 0 0 0.5px rgb(255 255 255 / var(--glass-edge, 0.22)),
-    0 4px 16px rgb(0 0 0 / calc(var(--glass-shadow, 0.7) * 0.3));
+    inset 0 1px 0 rgb(255 255 255 / calc(var(--glass-rim, 0.55) * .6)),
+    inset 0 -.5px 0 rgb(255 255 255 / calc(var(--glass-rim, 0.55) * .22)),
+    0 0 0 .5px rgb(255 255 255 / var(--glass-edge, 0.22)),
+    0 10px 24px -10px rgb(0 0 0 / calc(var(--glass-shadow, 0.7) * .6)),
+    0 1px 2px rgb(0 0 0 / calc(var(--glass-shadow, 0.7) * .22));
+}
+
+.workspace-bar[data-bar-theme="glass"] .bar-cap::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgb(255 255 255 / calc(var(--glass-spec, 0.5) * .2)) 0%, transparent 52%);
+  content: "";
 }
 
 .bar-capsules[data-bar-theme="glass"] .bar-cap.bar-tab { box-shadow: none; }
@@ -121,13 +153,11 @@
 .bar-capsules .bar-centre {
   align-self: start;
   box-sizing: border-box;
-  height: var(--bar-height);
+  height: var(--sleeve-height, var(--bar-height));
   padding-inline: var(--sleeve-pad, 7px);
   border-radius: 0 0 var(--sleeve-r, 12px) var(--sleeve-r, 12px);
   background: #000;
 }
-
-.bar-capsules .bar-centre:not(.bar-split) { height: var(--ext-h, 32px); }
 
 .bar-capsules .bar-centre.bar-split {
   grid-template-columns: minmax(0, 1fr) calc(var(--bar-camera-width) + 2 * var(--cam-pad, 8px)) minmax(0, 1fr);
@@ -153,9 +183,18 @@
   background: radial-gradient(circle at bottom right, transparent 69%, #000 72%);
 }
 
-.bar-capsules[data-sleeve="glass"] .bar-centre,
-.bar-capsules[data-sleeve="split"] .bar-centre {
-  background: rgb(0 0 0 / calc(var(--glass-tint, 0.2) + 0.3));
+.bar-capsules[data-sleeve="glass"] .bar-centre {
+  background: rgb(var(--glass-rgb, 18 20 24) / var(--glass-tint, 0.2));
+}
+
+/* Split: two glass capsules beside the camera instead of one sleeve. */
+.bar-capsules[data-sleeve="split"] .bar-centre { background: none; }
+.bar-capsules[data-sleeve="split"] .bar-centre.bar-split .bar-workspace-row {
+  height: var(--cap-h, 32px);
+  margin-block-start: var(--cap-inset, 4px);
+  padding-inline: var(--cap-pad, 3px);
+  border-radius: var(--cap-r, 10px);
+  background: rgb(var(--glass-rgb, 18 20 24) / var(--glass-tint, 0.2));
 }
 
 .bar-capsules[data-sleeve="glass"] .bar-centre::before,
@@ -397,6 +436,14 @@
 .bar-rail:has(.bar-cap) :is(.bar-rail-top, .bar-rail-bottom) { gap: var(--cap-gap, 6px); }
 .bar-rail:has(.bar-cap) .bar-rail-middle { border-radius: var(--cap-r, 10px); background: var(--bar-bg); }
 .bar-rail:has(.bar-cap) .bar-divider { display: none; }
+
+/* Rail sits: centred on the display, or just under the camera row. */
+.bar-rail[data-rail-align]:has(.bar-cap) .bar-rail-middle { flex: 0 1 auto; }
+.bar-rail[data-rail-align="centre"]:has(.bar-cap) { justify-content: center; }
+.bar-rail[data-rail-align="top"]:has(.bar-cap) {
+  justify-content: flex-start;
+  padding-block-start: calc(var(--notch-height, 0px) + var(--cap-gap, 6px));
+}
 
 .bar-divider {
   width: 24px;

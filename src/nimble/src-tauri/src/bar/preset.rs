@@ -79,6 +79,13 @@ pub struct Preset {
     pub ws_place: String,
 }
 
+impl Preset {
+    /// The points a top bar needs for these capsules: their height and gap from the top.
+    pub fn capsule_row(&self) -> f64 {
+        (f64::from(self.inset.max(0)) + f64::from(self.cap_h.max(0))) / 100.0
+    }
+}
+
 /// Whole hundredths of a studio value.
 const fn h(whole: i32) -> i32 {
     whole * 100
@@ -288,6 +295,17 @@ mod tests {
                 other => assert_eq!(stored, other, "{key}"),
             }
         }
+    }
+
+    #[test]
+    fn the_capsule_row_fits_the_preset() {
+        assert_eq!(Preset::default().capsule_row(), 36.0);
+        let tall = Preset {
+            cap_h: 3600,
+            inset: 1200,
+            ..Preset::default()
+        };
+        assert_eq!(tall.capsule_row(), 48.0);
     }
 
     #[test]

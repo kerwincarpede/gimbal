@@ -50,9 +50,24 @@ impl BatteryHistory {
         }
     }
 
+    /// The kept samples, oldest first, ending with the live reading, which
+    /// is shown but not kept.
+    pub(super) fn with_current(&self, current: Option<BatterySample>) -> Vec<BatterySample> {
+        let mut samples: Vec<_> = self.samples.iter().copied().collect();
+        if let Some(current) = current {
+            if samples.last().is_some_and(|last| last.at >= current.at) {
+                samples.pop();
+            }
+            samples.retain(|sample| current.at - sample.at <= SPAN);
+            samples.push(current);
+        }
+        samples
+    }
+
     /// The kept samples, oldest first.
-    pub(super) fn samples(&self) -> Vec<BatterySample> {
-        self.samples.iter().copied().collect()
+    #[cfg(test)]
+    fn samples(&self) -> Vec<BatterySample> {
+        self.with_current(None)
     }
 }
 
@@ -87,6 +102,22 @@ mod tests {
         assert_eq!(samples.len() as i64, SPAN / INTERVAL + 1);
         assert_eq!(samples[0].at, 30 * INTERVAL - SPAN);
         assert_eq!(samples.last().unwrap().percent, 70);
+    }
+
+    #[test]
+    fn ends_with_the_live_charge_without_keeping_it() {
+        let mut history = BatteryHistory::default();
+        history.record(at(0, 15));
+        let live = BatterySample {
+            at: 10 * 60,
+            percent: 40,
+            charging: true,
+        };
+        let shown = history.with_current(Some(live));
+        assert_eq!(shown, [at(0, 15), live]);
+        assert_eq!(history.samples(), [at(0, 15)]);
+        // A live reading at the same moment replaces the kept one.
+        assert_eq!(history.with_current(Some(at(0, 16))), [at(0, 16)]);
     }
 
     #[test]

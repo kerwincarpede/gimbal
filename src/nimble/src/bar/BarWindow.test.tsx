@@ -1092,3 +1092,54 @@ describe("Closing a panel with Escape", () => {
     expect(reading).toHaveAttribute("aria-expanded", "false");
   });
 });
+
+describe("Capsule motion", () => {
+  const originalAnimate = Element.prototype.animate;
+  const animate = vi.fn();
+  beforeEach(() => {
+    mockWindows("bar-local");
+    animate.mockReset().mockReturnValue({ cancel: vi.fn(), finished: Promise.resolve() });
+    Element.prototype.animate = animate;
+  });
+  afterEach(() => {
+    Element.prototype.animate = originalAnimate;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("glides the current marker to its new slot, and switches at once under Reduce motion", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    const state = displayState(4);
+    mockCommands({ bar_state: () => state });
+    render(<BarWindow />);
+    // jsdom puts every slot at 0; the new current slot reports 100.
+    await screen.findByRole("button", { name: "Workspace Code" });
+    const moved = { ...state, revision: 2, workspaces: { ...state.workspaces, rows: state.workspaces.rows.map((row) => ({ ...row, showing: row.name === "1" || row.name === "2", displayId: row.name === "1" ? "local" : row.displayId })) } };
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 4, 26, 22));
+    await act(() => emit(BAR_STATE_EVENT, moved));
+    expect(screen.getByRole("button", { name: "Workspace 1" })).toHaveAttribute("aria-current", "true");
+    expect(animate).toHaveBeenCalledWith([{ transform: "translateX(-100px)" }, { transform: "none" }], expect.objectContaining({ duration: 630 }));
+
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    animate.mockClear();
+    await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 3 }));
+    expect(animate).not.toHaveBeenCalled();
+  });
+
+  it("shrinks a panel into its capsule before closing it", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    const state = displayState(3);
+    const calls = mockCommands({
+      bar_state: () => ({ ...state, panel: { id: "battery", session: 1, width: 340, height: 300, inset: 0, lastStart: 400, overview: null } }),
+      bar_panel_close: () => null,
+      device_reading: () => ({ revision: 1, clock: null, battery: { percent: 50, power: { kind: "discharging", minutes: 90 } }, audio: null, displayAwake: null }),
+      battery_health: () => null,
+      battery_history: () => [],
+    });
+    render(<BarWindow />);
+    await screen.findByRole("dialog", { name: "Battery" });
+    fireEvent.click(screen.getByRole("button", { name: /^Battery:/ }));
+    await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_panel_close" })));
+    expect(animate).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ opacity: 0, transform: "scale(.92)" })]), expect.objectContaining({ duration: 210 }));
+  });
+});

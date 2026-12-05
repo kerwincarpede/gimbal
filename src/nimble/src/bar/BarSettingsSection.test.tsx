@@ -150,3 +150,56 @@ it("keeps Default read-only and edits a user preset live", async () => {
   await waitFor(() => expect(calls).toContainEqual({ cmd: "bar_settings", payload: { preset: { save: { name: "Default copy", values: { ...values, capH: 2800 } } } } }));
   expect(within(screen.getByRole("group", { name: "Shape" })).getByText("28 pt")).toBeInTheDocument();
 });
+
+it("renames a user preset once, cancels with Escape and deletes back to Default", async () => {
+  const { storedPreset, DEFAULT_PRESET } = await import("./preset");
+  const values = storedPreset(DEFAULT_PRESET);
+  let active = "Night";
+  let presets = [{ name: "Default", readOnly: true, values }, { name: "Night", readOnly: false, values }];
+  const calls = mockCommands({
+    bar_settings: (request) => {
+      const change = request.preset;
+      if (change?.rename) {
+        const { from, to } = change.rename;
+        presets = presets.map((entry) => entry.name === from ? { ...entry, name: to } : entry);
+        if (active === from) active = to;
+      }
+      if (change?.delete) {
+        presets = presets.filter((entry) => entry.name !== change.delete);
+        if (active === change.delete) active = "Default";
+      }
+      return { enabled: true, menuBarAutoHide: true, displays: [], preset: active, presets };
+    },
+  });
+  const presetCalls = () => calls.filter(({ cmd, payload }) => cmd === "bar_settings" && (payload as { preset?: unknown }).preset);
+  render(<BarSettingsSection />);
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Preset" })).toHaveValue("Night"));
+
+  fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Preset name" }), { target: { value: "Late" } });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Preset name" }), { key: "Escape" });
+  expect(screen.queryByRole("textbox", { name: "Preset name" })).not.toBeInTheDocument();
+  expect(presetCalls()).toHaveLength(0);
+
+  fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+  const name = screen.getByRole("textbox", { name: "Preset name" });
+  fireEvent.change(name, { target: { value: " Dusk " } });
+  fireEvent.keyDown(name, { key: "Enter" });
+  fireEvent.blur(name);
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Preset" })).toHaveValue("Dusk"));
+  expect(presetCalls()).toEqual([{ cmd: "bar_settings", payload: { preset: { rename: { from: "Night", to: "Dusk" } } } }]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Preset" })).toHaveValue("Default"));
+  expect(presetCalls()).toContainEqual({ cmd: "bar_settings", payload: { preset: { delete: "Dusk" } } });
+  expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+});
+
+it("shows Default without re-rendering forever when the status lists no presets", async () => {
+  let reads = 0;
+  mockCommands({ bar_settings: () => { reads += 1; return { enabled: true, menuBarAutoHide: true, displays: [] }; } });
+  render(<BarSettingsSection />);
+  expect(await screen.findByRole("combobox", { name: "Preset" })).toHaveValue("Default");
+  expect(screen.getByRole("slider", { name: "Height" })).toHaveValue("32");
+  expect(reads).toBe(1);
+});

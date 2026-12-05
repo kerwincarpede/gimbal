@@ -33,6 +33,8 @@ export interface BarWorkspace {
   focused: boolean;
   showing: boolean;
   windows: number;
+  /** Its place in the configured order, from 1, counted across every display. */
+  position?: number;
 }
 
 /** Mirrors `Workspaces` in src-tauri/src/bar/mod.rs. */

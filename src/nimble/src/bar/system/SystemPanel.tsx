@@ -6,6 +6,17 @@ import { HistoryChart } from "./HistoryChart";
 import { SystemPanelReading } from "./useSystemReading";
 import "./system-panel.css";
 
+/** The CPU panel's chip, as in the studio: how busy the processor is now. */
+function loadLevel(percent: number): SystemPressure {
+  return percent >= 90 ? "critical" : percent >= 70 ? "warning" : "normal";
+}
+
+const loadLabel: Record<SystemPressure, string> = {
+  normal: "Normal load",
+  warning: "High load",
+  critical: "Very high load",
+};
+
 function CpuCard({ reading }: { reading: SystemReading | null }) {
   const history = reading?.cpuHistory ?? [];
   const plot = cpuHistoryPlot(history, 100);
@@ -19,6 +30,7 @@ function CpuCard({ reading }: { reading: SystemReading | null }) {
         <h3>CPU</h3>
         <strong>{percent === null ? "—" : `${percent}%`}</strong>
         {plot && <span>average {plot.average}% · peak {plot.peak}%</span>}
+        {percent !== null && <span className="bar-system-pressure" data-level={loadLevel(percent)}>{loadLabel[loadLevel(percent)]}</span>}
       </div>
       <HistoryChart label="CPU use over the last minute" samples={history} scale={["100%", "0%"]}
         describe={(value) => `${value}%`} marks />

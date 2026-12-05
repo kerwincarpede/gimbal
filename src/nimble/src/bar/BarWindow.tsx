@@ -22,6 +22,8 @@ import { widgetGroups } from "./widgets";
 import { capsuleGroups } from "./capsules";
 import { presetValues } from "./preset";
 import { presetStyle } from "./presetStyle";
+import { useGlass } from "./glass";
+import { closeIntoCapsule, useMarkerGlide } from "./barMotion";
 import "./bar.css";
 import "./motion.css";
 
@@ -58,6 +60,9 @@ function Bar() {
   const bar = useRef<HTMLElement>(null);
   const [panelTrigger, setPanelTrigger] = useState<HTMLButtonElement | null>(null);
   const panel = state?.panel;
+  // The active preset's look and motion, read before the first state arrives too.
+  const active = presetValues(state?.display.preset);
+  const capsuleMotion = state?.display.layout === "capsules";
   // A bar window never takes focus, so WebKit can miss the pointer leaving
   // it. Hover shows only while the pointer has moved here since the panel
   // last changed, so another display's click cannot leave a slot lit.
@@ -76,16 +81,20 @@ function Bar() {
     changingPanel.current = true;
     run(action().finally(() => { changingPanel.current = false; }));
   };
-  const closePanel = () => changePanel(barPanelClose);
+  // Capsule panels shrink back into their capsule before the window closes them.
+  const closeFromBar = () => capsuleMotion
+    ? closeIntoCapsule(bar.current, active.speed).then(barPanelClose)
+    : barPanelClose();
+  const closePanel = () => changePanel(closeFromBar);
   // Escape gives focus back to the reading that opened the panel.
   const closePanelToTrigger = () => {
     const trigger = panelTrigger;
-    changePanel(() => barPanelClose().then(() => {
+    changePanel(() => closeFromBar().then(() => {
       if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     }));
   };
   const togglePanel = (id: BarPanelId, trigger: HTMLButtonElement) => changePanel(() => {
-    if (panel?.id === id) return barPanelClose();
+    if (panel?.id === id) return closeFromBar();
     setPanelTrigger(trigger);
     return barPanelOpen(id);
   });
@@ -194,14 +203,24 @@ function Bar() {
     };
   }, []);
 
+  // `bar` is set once the first state renders, so these hooks wait for the layout.
+  useGlass(bar, active.theme, active.sleeve, state ? `${state.display.layout}:${state.display.id}` : null);
+  const currentName = state?.workspaces.rows.find((row) => row.showing && row.displayId === state.display.id)?.name ?? null;
+  useMarkerGlide(bar, currentName, capsuleMotion, active.speed, active.bounce);
+
   if (!state) return null;
   const { display, workspaces } = state;
   const rail = display.layout === "rail-left" || display.layout === "rail-right";
   const notched = !rail && display.notchHeight > 0 && display.notchWidth > 0;
-  const { wsPlace, group } = presetValues(display.preset);
+  const preset = presetValues(display.preset);
+  const { wsPlace } = preset;
+  // Rails draw tabs as grouped columns, as the studio does.
+  const group = rail && preset.group === "tabs" ? "grouped" : preset.group;
+  const capsuleLayout = display.layout === "capsules";
   // Rails keep the Workspaces at the notch; capsules can move them into the first left capsule.
   const workspacesLeft = display.layout === "capsules" && (wsPlace === "left" || (wsPlace === "auto" && !notched));
-  const split = notched && !workspacesLeft;
+  // External gap splits the notch tab around a gap as if it had a camera.
+  const split = (notched || (capsuleLayout && preset.extCam)) && !workspacesLeft;
   const slots = workspaceSlots(workspaces.rows, display.id);
   const visible = limitSlots(slots);
   const overflow = slots.length - visible.length;
@@ -227,7 +246,11 @@ function Bar() {
   const [left, right] = splitSlots(buttons, split || centreWing);
   const look = presetStyle(display.preset);
   const geometry = {
-    "--bar-height": `${Math.max(32, display.notchHeight)}px`,
+    // Matches the window: the capsule row from the preset, or the camera if taller.
+    "--bar-height": `${Math.max(capsuleLayout ? Math.ceil(preset.inset + preset.capH) : 32, display.notchHeight)}px`,
+    "--notch-height": `${display.notchHeight}px`,
+    // The notch extension matches the camera; a notch tab uses the preset's height.
+    "--sleeve-height": `${notched ? display.notchHeight : preset.extH}px`,
     "--bar-camera-width": `${display.notchWidth}px`,
     "--bar-camera-offset": `${display.notchOffset}px`,
     ...look.style,

@@ -1,16 +1,19 @@
 import { expect, it } from "vitest";
-import { BATTERY_SPAN_SECONDS, historyPath } from "./batteryHistory";
+import { BATTERY_BAR_SECONDS, historyBars } from "./batteryHistory";
 
-it("draws the last 12 hours of charge across the chart", () => {
-  const end = 100_000;
-  const samples = [
-    { at: end - BATTERY_SPAN_SECONDS - 60, percent: 100, charging: false },
-    { at: end - BATTERY_SPAN_SECONDS, percent: 100, charging: false },
-    { at: end - BATTERY_SPAN_SECONDS / 2, percent: 50, charging: false },
-    { at: end, percent: 20, charging: true },
-  ];
-  const { line, area } = historyPath(samples, end, 240, 50);
-  expect(line).toBe("M0.0,0.0L120.0,25.0L240.0,40.0");
-  expect(area).toBe(`${line}L240.0,50L0.0,50Z`);
-  expect(historyPath([], end, 240, 50)).toEqual({ line: "", area: "" });
+it("draws 24 half-hour bars ending with the live charge", () => {
+  const end = 1_000_000;
+  const bars = historyBars([
+    { at: end - 3 * BATTERY_BAR_SECONDS, percent: 30, charging: false },
+    { at: end - 2 * BATTERY_BAR_SECONDS, percent: 15, charging: false },
+    { at: end, percent: 40, charging: true },
+  ], end);
+  expect(bars).toHaveLength(24);
+  expect(bars.slice(0, 20).every((bar) => bar.state === "none")).toBe(true);
+  expect(bars.slice(20)).toEqual([
+    { percent: 30, state: "battery" },
+    { percent: 15, state: "low" },
+    { percent: 15, state: "low" },
+    { percent: 40, state: "charging" },
+  ]);
 });

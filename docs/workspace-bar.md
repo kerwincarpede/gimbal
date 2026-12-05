@@ -4,7 +4,7 @@ On macOS, open the **Bar** page, after **Focus** in Nimble's toolbar, and turn o
 
 Each display has its own bar. The default on every display is capsules: readings float in capsules along the top, and the Workspaces sit in a black notch extension around the camera, or in a notch tab at the top centre of a display without one. Turn on window management from **Workspaces** to see your Workspaces in their configured order. Each bar lists only the Workspaces on its own display; a Workspace without a display shows on the main display. The overview still lists every Workspace.
 
-Select a different Workspace in the bar to switch to it. The Workspace showing on this display is a white pill with its number in bold black; its name is in the tooltip and read by screen readers. A ring marks a Workspace showing on another display. Workspaces with windows are bright, while empty Workspaces are dimmer. Select the current Workspace or **+N** to open the **Workspaces overview**.
+Select a different Workspace in the bar to switch to it. The Workspace showing on this display is a white pill with its number in bold black; its name is in the tooltip and read by screen readers. Numbers follow your configured order across displays, so the second display might show 5 to 8. Workspaces with windows are bright, while empty Workspaces are dimmer. Select the current Workspace or **+N** to open the **Workspaces overview**.
 
 Nimble keeps tiled windows clear of the bar. The bar hides in a native full-screen Space and while the displays sleep. Turn **Show Workspace bar** off to close it on every display. To recover parked windows, choose **Bring all windows back** on the **Workspaces** page.
 
@@ -43,15 +43,19 @@ capH = 2800   # 28 points
 
 A preset without some values uses Default's.
 
+With the **Glass** theme, Nimble places native macOS glass behind each capsule, the notch extension and the open panel: Liquid Glass on macOS 26 and later, and the system's translucent material before. Text follows the macOS light or dark appearance unless the preset sets it. Panels follow the theme.
+
+On a rail, **Rail sits** in the preset centres the capsule columns on the display or puts them just under the camera row. **External gap** splits the notch tab on a display without a camera around a gap, as on the built-in display.
+
 ## Panels
 
-Select a reading on the right to open its panel. Each panel floats 6 points clear of its wing, bar or rail, with rounded corners. Press Escape or select the reading again to close it; focus goes back to the reading. Nimble reads a panel's details only while it is open.
+Select a reading on the right to open its panel. Each panel floats 6 points clear of its capsule, wing, bar or rail, with rounded corners. Press Escape or select the reading again to close it; focus goes back to the reading. Nimble reads a panel's details only while it is open.
 
 The CPU and Memory charts show the last minute on a fixed scale: 0 to 100% for CPU, and 0 to the installed memory for Memory. Point at a chart, or focus it and use the arrow keys, Home and End, to read a sample.
 
-- **CPU**: a chip icon and the percentage. The panel shows the last minute of CPU use with a dashed average line and its peak marked, the load on each core, the apps using the most CPU, and **Open Activity Monitor**.
+- **CPU**: a chip icon and the percentage. The panel shows how busy the processor is (normal, high or very high load), the last minute of CPU use with a dashed average line and its peak marked, the load on each core, the apps using the most CPU, and **Open Activity Monitor**.
 - **Memory**: the percentage in use. The panel shows used of total memory, memory pressure, the last minute of memory use on a scale up to all installed memory, how much goes to apps, wired memory, compressed memory and cached files, swap in use, the apps using the most memory, and **Open Activity Monitor**. On a narrow display Memory shows just its icon beside CPU.
-- **Battery**: the charge, in red at 20% or less on battery and green while charging or full. The panel shows the charge, whether it is charging, the time left, a chart of the last 12 hours of charge, sampled every 30 minutes and kept only in memory, the power source, and the cycle count, maximum capacity and condition that macOS reports, read each time the panel opens. While the display is kept awake, it also shows for how long.
+- **Battery**: the charge, in red at 20% or less on battery and green while charging or full. The panel shows the charge with a state chip and gauge, whether it is charging, the time left, the last 12 hours as half-hour bars marked charging, on battery or low, kept only in memory, the power source, and the cycle count, maximum capacity and condition that macOS reports, read each time the panel opens. While the display is kept awake, it also shows for how long.
 - **Volume**: the output's volume. The panel shows the output's name, a volume slider, which has focus when the panel opens, and **Mute**. With more than one output, choose another to make it the default; the slider follows it.
 - **Clock**: the time, and the date on wider displays. The panel shows the time, the full date and a month calendar with ISO week numbers. Use the arrows to page between months, and **Today** to come back. Every month shows six weeks, so the panel keeps its size.
 

@@ -129,6 +129,6 @@ it("shows a resets chip only when a provider reports resets", async () => {
   });
   panel();
   const claude = await screen.findByRole("region", { name: "Claude" });
-  expect(within(claude).getByText("2 resets")).toBeInTheDocument();
-  expect(within(screen.getByRole("region", { name: "Codex" })).queryByText(/resets?$/)).not.toBeInTheDocument();
+  expect(within(claude).getByText("2 resets available")).toBeInTheDocument();
+  expect(within(screen.getByRole("region", { name: "Codex" })).queryByText(/available$/)).not.toBeInTheDocument();
 });

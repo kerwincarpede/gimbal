@@ -288,28 +288,33 @@ fn update<E>(
     Ok(reading)
 }
 
-/// Keeps the current charge in the Battery panel's history.
-fn record_battery(state: &mut DeviceState) {
-    let Some(battery) = &state.reading.sample.battery else {
-        return;
-    };
+/// The current charge as a history sample.
+fn battery_sample(state: &DeviceState) -> Option<BatterySample> {
+    let battery = state.reading.sample.battery.as_ref()?;
     let at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64);
-    let sample = BatterySample {
+    Some(BatterySample {
         at,
         percent: battery.percent,
         charging: matches!(battery.power, super::reading_types::Power::Charging { .. }),
-    };
-    state.history.record(sample);
+    })
 }
 
-/// The Battery panel's history, with the current charge last.
+/// Keeps the current charge in the Battery panel's history.
+fn record_battery(state: &mut DeviceState) {
+    if let Some(sample) = battery_sample(state) {
+        state.history.record(sample);
+    }
+}
+
+/// The Battery panel's history, ending with the current charge.
 pub(super) fn battery_history(app: &AppHandle) -> Vec<BatterySample> {
     let state = app.state::<State>();
     let mut state = state.0.lock().unwrap();
     record_battery(&mut state);
-    state.history.samples()
+    let current = battery_sample(&state);
+    state.history.with_current(current)
 }
 
 extern "C" fn power_changed(_: *mut c_void) {

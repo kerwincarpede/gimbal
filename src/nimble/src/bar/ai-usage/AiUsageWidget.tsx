@@ -11,7 +11,7 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 export function AiUsageReadings({ children }: { children: ReactNode }) {
   const usage = useAiUsage();
   return (
-    <AiDisplayContext value={usage?.display ?? "lowest"}>
+    <AiDisplayContext value={usage?.display ?? "byProvider"}>
       <AiSummaryContext value={usage?.summary ?? null}>
         <AiUsagePanelContext value={usage}>{children}</AiUsagePanelContext>
       </AiSummaryContext>

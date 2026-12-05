@@ -1,21 +1,33 @@
 import type { DeviceBatterySample } from "./api";
+import { LOW_BATTERY } from "./batteryPower";
 
 /** How far back the Battery panel's chart reaches. Matches SPAN in history.rs. */
 export const BATTERY_SPAN_SECONDS = 12 * 60 * 60;
+/** One bar per half hour, matching INTERVAL in history.rs. */
+export const BATTERY_BAR_SECONDS = 30 * 60;
 
-/** A step-free line and filled area for samples ending at `end`, scaled to the chart. */
-export function historyPath(samples: DeviceBatterySample[], end: number, width: number, height: number) {
-  const start = end - BATTERY_SPAN_SECONDS;
-  const points = samples
-    .filter((sample) => sample.at >= start && sample.at <= end)
-    .map((sample) => {
-      const x = ((sample.at - start) / BATTERY_SPAN_SECONDS) * width;
-      const y = height - (Math.max(0, Math.min(100, sample.percent)) / 100) * height;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    });
-  if (!points.length) return { line: "", area: "" };
-  const line = `M${points.join("L")}`;
-  const first = points[0].split(",")[0];
-  const last = points[points.length - 1].split(",")[0];
-  return { line, area: `${line}L${last},${height}L${first},${height}Z` };
+export interface BatteryBar {
+  /** The charge at the end of this half hour, or null before the first sample. */
+  percent: number | null;
+  state: "charging" | "low" | "battery" | "none";
+}
+
+/**
+ * The last 12 hours as 24 half-hour bars ending at `end`, as in the studio.
+ * Each bar shows the latest sample at or before its end.
+ */
+export function historyBars(samples: DeviceBatterySample[], end: number): BatteryBar[] {
+  const count = BATTERY_SPAN_SECONDS / BATTERY_BAR_SECONDS;
+  const sorted = [...samples].sort((a, b) => a.at - b.at);
+  return Array.from({ length: count }, (_, index) => {
+    const until = end - (count - 1 - index) * BATTERY_BAR_SECONDS;
+    let latest: DeviceBatterySample | undefined;
+    for (const sample of sorted) {
+      if (sample.at > until) break;
+      latest = sample;
+    }
+    if (!latest || until - latest.at > BATTERY_SPAN_SECONDS) return { percent: null, state: "none" as const };
+    const state = latest.charging ? "charging" as const : latest.percent <= LOW_BATTERY ? "low" as const : "battery" as const;
+    return { percent: latest.percent, state };
+  });
 }

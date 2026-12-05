@@ -3,6 +3,9 @@ import { Segmented, Switch } from "../app/controls";
 import type { BarPresetChange, BarPresetEntry } from "./api";
 import { DEFAULT_PRESET, DEFAULT_PRESET_NAME, PRESET_SECTIONS, copyName, presetValues, storedPreset, type PresetField, type PresetValues } from "./preset";
 
+/** Shown when the status lists no presets, such as from an older build. */
+const FALLBACK: BarPresetEntry[] = [{ name: DEFAULT_PRESET_NAME, readOnly: true, values: storedPreset(DEFAULT_PRESET) }];
+
 /** How long the editor waits after the last change before saving, so the bars follow a dragged slider. */
 const SAVE_DELAY = 120;
 
@@ -58,16 +61,18 @@ export default function BarPresetEditor({ active, presets, disabled, onChange }:
   disabled: boolean;
   onChange: (change: BarPresetChange) => void;
 }) {
-  const entries = presets.length ? presets : [{ name: DEFAULT_PRESET_NAME, readOnly: true, values: storedPreset(DEFAULT_PRESET) }];
+  const entries = presets.length ? presets : FALLBACK;
   const current = entries.find((entry) => entry.name === active) ?? entries[0];
   const [draft, setDraft] = useState<PresetValues>(() => presetValues(current.values));
   const [renaming, setRenaming] = useState<string | null>(null);
   const pending = useRef<number | null>(null);
   const names = entries.map((entry) => entry.name);
 
+  // Keyed on the stored values, not the entry object, which each status reload replaces.
+  const stored = JSON.stringify(current.values);
   useEffect(() => {
-    if (pending.current === null) setDraft(presetValues(current.values));
-  }, [current]);
+    if (pending.current === null) setDraft(presetValues(JSON.parse(stored) as BarPresetEntry["values"]));
+  }, [current.name, stored]);
 
   useEffect(() => () => {
     if (pending.current !== null) window.clearTimeout(pending.current);
@@ -89,10 +94,22 @@ export default function BarPresetEditor({ active, presets, disabled, onChange }:
     onChange({ save: { name, values: storedPreset(draft) }, select: name });
   };
 
+  // Enter unmounts the focused input, which then blurs; only the first call renames.
+  const renamed = useRef(false);
+  const startRename = () => {
+    renamed.current = false;
+    setRenaming(current.name);
+  };
   const rename = () => {
+    if (renamed.current) return;
+    renamed.current = true;
     const to = renaming?.trim();
     setRenaming(null);
     if (to && to !== current.name) onChange({ rename: { from: current.name, to } });
+  };
+  const cancelRename = () => {
+    renamed.current = true;
+    setRenaming(null);
   };
 
   return (
@@ -113,11 +130,11 @@ export default function BarPresetEditor({ active, presets, disabled, onChange }:
               onBlur={rename}
               onKeyDown={(event) => {
                 if (event.key === "Enter") rename();
-                if (event.key === "Escape") setRenaming(null);
+                if (event.key === "Escape") cancelRename();
               }} />
           )}
           <button type="button" className="btn sm" disabled={disabled} onClick={duplicate}>Duplicate</button>
-          <button type="button" className="btn sm" disabled={disabled || current.readOnly} onClick={() => setRenaming(current.name)}>Rename</button>
+          <button type="button" className="btn sm" disabled={disabled || current.readOnly} onClick={startRename}>Rename</button>
           <button type="button" className="btn sm" disabled={disabled || current.readOnly}
             onClick={() => onChange({ delete: current.name })}>Delete</button>
         </div>
