@@ -20,8 +20,8 @@ export interface ActionResult {
 export interface NamedWorkspace {
   name: string;
   color: string | null;
+  /** The display on this computer, by stable ID or name; empty for the main display. */
   display: string;
-  computerDisplay: string | null;
   enter: WorkspaceAction[];
   leave: WorkspaceAction[];
   keys: { chord: string; scope: "direct" | "service"; command: string }[];
@@ -91,8 +91,7 @@ export type WorkspaceEdit =
   | { kind: "remove"; name: string; target: string | null }
   | { kind: "reorder"; name: string; position: number }
   | { kind: "color"; name: string; color: string | null }
-  | { kind: "preferred"; name: string; display: string }
-  | { kind: "override"; name: string; display: string | null }
+  | { kind: "display"; name: string; display: string }
   | { kind: "addAction"; name: string; trigger: ActionTrigger; action: WorkspaceAction }
   | { kind: "reorderAction"; name: string; trigger: ActionTrigger; from: number; to: number }
   | { kind: "removeAction"; name: string; trigger: ActionTrigger; index: number }

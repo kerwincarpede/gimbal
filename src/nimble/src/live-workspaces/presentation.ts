@@ -30,7 +30,7 @@ function displayName(wanted: string, displays: Displays) {
 export function displayState(row: NamedWorkspace, status: ManagementStatus) {
   const live = status.ownership === "manager";
   const state = live ? status.workspaces?.find((workspace) => workspace.name === row.name) : undefined;
-  const wanted = row.computerDisplay ?? row.display;
+  const wanted = row.display;
   const preferred = matchDisplay(wanted, status.displays);
   const resolved = status.displays.find((display) => display.id === state?.displayId)
     ?? preferred ?? status.displays.find((display) => display.primary) ?? status.displays[0];

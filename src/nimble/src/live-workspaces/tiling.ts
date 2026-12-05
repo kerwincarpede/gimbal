@@ -12,6 +12,7 @@ export interface DisplayRule {
   name?: string;
   inner?: InnerGap;
   outer?: Partial<Record<Side, number>>;
+  layout?: "tiles" | "accordion";
   [field: string]: unknown;
 }
 
@@ -171,4 +172,23 @@ export function setRuleValue(rule: DisplayRule, field: keyof Gaps, value: number
 export function newRule(display: DisplayInfo, displays: DisplayInfo[]): DisplayRule {
   const shared = displays.filter((other) => other.name.toLowerCase() === display.name.toLowerCase()).length > 1;
   return shared ? { id: display.id } : { name: display.name };
+}
+
+/** Gives one display its own layout, or returns it to the default with `null`. A rule left with only its match is removed. */
+export function setDisplayLayout(settings: TilingSettings, display: DisplayInfo, displays: DisplayInfo[], layout: "tiles" | "accordion" | null): TilingSettings {
+  const rules = [...(settings.displays ?? [])];
+  const index = ruleFor(rules, display, displays);
+  if (index < 0) {
+    if (!layout) return settings;
+    return { ...settings, displays: [...rules, { id: display.id, layout }] };
+  }
+  const next: DisplayRule = { ...rules[index] };
+  if (layout) next.layout = layout;
+  else delete next.layout;
+  if (Object.keys(next).every((field) => field === "id" || field === "name")) rules.splice(index, 1);
+  else rules[index] = next;
+  if (rules.length) return { ...settings, displays: rules };
+  const others = { ...settings };
+  delete others.displays;
+  return others;
 }

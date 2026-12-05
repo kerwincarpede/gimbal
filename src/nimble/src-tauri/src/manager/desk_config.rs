@@ -163,13 +163,14 @@ impl Config {
 impl Config {
     #[cfg(any(unix, test))]
     pub fn with_displays(mut self, displays: Option<&Value>) -> Self {
-        let Some(displays) = displays.and_then(Value::as_object) else {
-            return self;
-        };
+        // A Workspace's display is saved on this computer only; a `display` left in tiling.toml is ignored.
+        let displays = displays.and_then(Value::as_object);
         for desk in &mut self.named {
-            if let Some(display) = displays.get(&desk.name).and_then(Value::as_str) {
-                desk.display = display.to_owned();
-            }
+            desk.display = displays
+                .and_then(|displays| displays.get(&desk.name))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
         }
         self
     }
@@ -252,7 +253,7 @@ mod tests {
     }
 
     #[test]
-    fn this_computer_s_displays_win_for_the_desks_it_names() {
+    fn only_this_computer_s_displays_place_workspaces() {
         let config = Config::parse(Some(&json!({"named": [
             {"name": "Code", "display": "HISENSE"},
             {"name": "Notes", "display": "built-in"}
@@ -260,7 +261,7 @@ mod tests {
         .unwrap()
         .with_displays(Some(&json!({"Code": "DELL"})));
         assert_eq!(config.named[0].display, "DELL");
-        assert_eq!(config.named[1].display, "built-in");
+        assert_eq!(config.named[1].display, "");
         assert_eq!(Config::default().with_displays(None), Config::default());
     }
 

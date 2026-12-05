@@ -27,7 +27,7 @@ export default function LayoutSetup({ snapshot, disabled, save, saveStatus, open
   return (
     <>
       <header>
-        <h2>Layout and animation</h2>
+        <h2>Layout and spacing</h2>
         {saveStatus}
       </header>
       <section className="ws-card" aria-labelledby="ws-layout-title">

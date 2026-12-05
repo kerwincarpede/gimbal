@@ -1,0 +1,133 @@
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import type { Platform } from "../../runtime/types";
+import type { ManagementStatus, NamedWorkspace } from "../api";
+import { displayState, plateStyle } from "../presentation";
+import { BAR_PART_NAMES, type BarPart, type Selection } from "../selection";
+import { innerAxes, ruleFor, type DisplayInfo, type TilingSettings } from "../tiling";
+import KeysStrip from "./KeysStrip";
+import { NotConnectedRow } from "./NotConnected";
+import type { NotConnected } from "./remembered";
+import { placeDisplays, sampleWindows, type MapLayout } from "./layout";
+
+export interface DesktopMapProps {
+  status: ManagementStatus;
+  rows: NamedWorkspace[];
+  tiling: TilingSettings | null;
+  platform: Platform;
+  selection: Selection;
+  barOn: boolean;
+  paused: boolean;
+  onSelect: (selection: Selection) => void;
+  /** Moves a Workspace to another display when its chip is dropped on that display's shelf. */
+  onMove?: (workspace: string, display: string) => void;
+  /** Remembered displays that aren't connected now. */
+  away?: NotConnected[];
+  /** Opens New Workspace, from a shelf's + (with its display) or a free key. */
+  onCreate?: (prefill: { display?: string; digit?: string }) => void;
+}
+
+const READINGS: BarPart[] = ["frontApp", "aiUsage", "cpu", "memory", "battery", "volume", "clock"];
+
+export function displayLayout(tiling: TilingSettings | null, display: DisplayInfo | undefined, displays: DisplayInfo[]): { layout: MapLayout; gap: number; own: boolean } {
+  const rules = tiling?.displays ?? [];
+  const index = display ? ruleFor(rules, display, displays) : -1;
+  const rule = index >= 0 ? rules[index] : undefined;
+  const layout = rule?.layout === "accordion" || rule?.layout === "tiles" ? rule.layout : tiling?.layout === "accordion" ? "accordion" : "tiles";
+  const gap = innerAxes(rule?.inner ?? tiling?.inner).horizontal;
+  return { layout, gap, own: rule?.layout !== undefined };
+}
+
+function same(a: Selection, b: Selection) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export default function DesktopMap({ status, rows, tiling, platform, selection, barOn, paused, onSelect, onMove, away = [], onCreate }: DesktopMapProps) {
+  const stage = useRef<HTMLDivElement>(null);
+  const dragging = useRef<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const [room, setRoom] = useState(640);
+  useEffect(() => {
+    const element = stage.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setRoom(Math.max(200, entry.contentRect.width - 32)));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const { placed, scale, width, height, scrolls } = placeDisplays(status.displays, room);
+  const macos = platform === "macos";
+  const owners = rows.map((row, index) => ({ row, index, id: displayState(row, status) }));
+  const focusDisplay = placed.find(({ display }) => display.primary) ?? placed[0];
+  const part = (label: string, value: Selection, className: string, style?: CSSProperties, content?: ReactNode) => (
+    <button key={label} type="button" className={`map-part ${className}`} style={style} aria-label={label} title={label}
+      aria-pressed={same(selection, value)} onClick={(event) => { event.stopPropagation(); onSelect(value); }}>{content}</button>
+  );
+  return (
+    <section className="ws-map" aria-label="Your desktop">
+      <h2 className="ws-map-title">Your desktop</h2>
+      {!placed.length && <p className="ws-muted">No connected displays were reported.</p>}
+      <div ref={stage} className={`map-stage${scrolls ? " scrolls" : ""}`} data-scale={Math.round(scale * 100)}
+        onClick={() => onSelect({ kind: "desktop" })}>
+        <div className="map-canvas" style={{ width, height: height + 120 }}>
+          {placed.map(({ display, rect, portrait, bar }) => {
+            const { layout, gap } = displayLayout(tiling, display, status.displays);
+            const barHeight = macos ? Math.max(8, rect.height * 0.06) : 0;
+            const area = { x: 0, y: 0, width: rect.width - 8, height: rect.height - 8 - barHeight };
+            const windows = sampleWindows(area, layout, Math.max(2, gap * 0.2 * scale), portrait || !!display.builtIn);
+            const shelf = owners.filter(({ id }) => (id.state?.displayId ?? status.displays.find((screen) => screen.name === id.label)?.id) === display.id);
+            const focused = display === focusDisplay?.display;
+            return (
+              <div key={display.id} className={`map-display${portrait ? " portrait" : ""}`} style={{ left: rect.x, top: rect.y, width: rect.width }}>
+                {part(`${display.name}${display.primary ? ", main display" : ""}`, { kind: "display", display: display.id }, "map-bezel",
+                  { width: rect.width, height: rect.height })}
+                <div className="map-screen" style={{ width: rect.width - 8, height: rect.height - 8 }}>
+                  {macos && (barOn ? (
+                    <div className={`map-bar ${bar}`} style={{ height: barHeight }}>
+                      {part(`Workspace bar on ${display.name}`, { kind: "bar", display: display.id }, "map-bar-body")}
+                      {part(`Workspace numbers on ${display.name}`, { kind: "barPart", part: "numbers", display: display.id }, "map-numbers", undefined,
+                        shelf.slice(0, 6).map(({ index }) => <i key={index}>{index + 1}</i>))}
+                      {bar !== "numbers" && (bar === "compact" ? READINGS.filter((id) => id === "frontApp" || id === "clock") : READINGS).map((id) =>
+                        part(`${BAR_PART_NAMES[id]} on ${display.name}`, { kind: "barPart", part: id, display: display.id }, `map-reading r-${id}`))}
+                    </div>
+                  ) : part(`Workspace bar is off on ${display.name}. Select to turn it on.`, { kind: "bar", display: display.id }, "map-bar-off",
+                    { height: barHeight }, bar === "full" ? "Workspace bar is off" : null))}
+                  <div className="map-windows" style={{ height: area.height }}>
+                    {part(`Layout on ${display.name}`, { kind: "layout", display: display.id }, "map-space")}
+                    {windows.map((window, index) => {
+                      const highlight = focused && index === 0;
+                      const style = { left: window.x, top: window.y, width: window.width, height: window.height };
+                      return highlight
+                        ? part("Focus highlight", { kind: "focus" }, `map-window focus${paused ? " paused" : ""}`, style)
+                        : <span key={index} className="map-window-wrap">{part(`Sample window on ${display.name}`, { kind: "layout", display: display.id }, "map-window", style)}</span>;
+                    })}
+                  </div>
+                </div>
+                <div className="map-name">{display.name}{display.primary ? " · Main" : ""}</div>
+                <ul className={`map-shelf${over === display.id ? " drop" : ""}`} aria-label={`Workspaces on ${display.name}`}
+                  onDragOver={(event) => { if (dragging.current && onMove) { event.preventDefault(); setOver(display.id); } }}
+                  onDragLeave={() => setOver(null)}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const name = dragging.current;
+                    dragging.current = null;
+                    setOver(null);
+                    if (name && onMove && !shelf.some(({ row }) => row.name === name)) onMove(name, display.id);
+                  }}>
+                  {shelf.map(({ row, index }) => <li key={row.name} draggable={!!onMove}
+                    onDragStart={(event) => { dragging.current = row.name; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", row.name); }}
+                    onDragEnd={() => { dragging.current = null; setOver(null); }}>
+                    {part(`${row.name}, Workspace ${index + 1}`, { kind: "workspace", workspace: row.name, index }, "map-chip", undefined,
+                      <><span className="ws-plate small" style={plateStyle(row.color, index)}>{index + 1}</span>{row.name}</>)}
+                  </li>)}
+                  {onCreate && <li><button type="button" className="map-part map-chip map-add" aria-label={`New Workspace on ${display.name}`} title={`New Workspace on ${display.name}`}
+                    onClick={(event) => { event.stopPropagation(); onCreate({ display: display.id }); }}>+</button></li>}
+                </ul>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <NotConnectedRow displays={away} selection={selection} onSelect={onSelect} />
+      {macos && <KeysStrip rows={rows} tiling={tiling} onSelect={onSelect} onCreate={onCreate} />}
+    </section>
+  );
+}

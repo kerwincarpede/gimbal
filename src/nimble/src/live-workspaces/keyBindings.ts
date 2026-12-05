@@ -392,3 +392,15 @@ export function refusedChords(error: string | null | undefined): string[] {
   const match = /^Cannot register (\S+(?:, \S+)*):/.exec(error ?? "");
   return match ? match[1].split(", ").map(chordId) : [];
 }
+
+/** Digits 1 to 9 whose Alt and Alt+Shift keys are both free for a new Workspace. */
+export function freeDigits(settings: TilingSettings | null, leaderKeys: { name: string; key: string }[], platform: Platform, workspace = "\u0000new"): string[] {
+  return ["1", "2", "3", "4", "5", "6", "7", "8", "9"].filter((digit) =>
+    assess(settings, { kind: "switch", workspace }, `Alt+${digit}`, leaderKeys, platform).kind === "ok"
+    && assess(settings, { kind: "send", workspace }, `Alt+Shift+${digit}`, leaderKeys, platform).kind === "ok");
+}
+
+/** Binds a Workspace's switch and send keys to one digit. */
+export function bindDigit(settings: TilingSettings | null, workspace: string, digit: string): TilingSettings {
+  return bind(bind(settings, { kind: "switch", workspace }, `Alt+${digit}`), { kind: "send", workspace }, `Alt+Shift+${digit}`);
+}

@@ -234,6 +234,14 @@ impl Engine {
             })
     }
 
+    fn layout_for(&self, screens: &[Screen], config: &TilingConfig, key: &str) -> tree::Mode {
+        let display = self.desks.display(key);
+        screens
+            .iter()
+            .find(|s| s.id == display)
+            .map_or(config.layout, |s| config.layout_for(&s.id, &s.name))
+    }
+
     fn leave(&mut self, screens: &[Screen], id: WindowId, key: &str) {
         let orientation = self.orientation(screens, key);
         if let Some(tree) = self.trees.get_mut(key) {
@@ -296,10 +304,11 @@ impl Engine {
                     }
                 }
             }
-            if previous
-                .as_ref()
-                .is_none_or(|p| p.float != config.float || p.layout != config.layout)
-            {
+            if previous.as_ref().is_none_or(|p| {
+                p.float != config.float
+                    || p.layout != config.layout
+                    || p.display_layouts() != config.display_layouts()
+            }) {
                 self.trees.clear();
                 self.areas.clear();
                 for tracked in self.windows.values_mut() {
@@ -491,7 +500,8 @@ impl Engine {
                         .is_some_and(|tree| tree.insert_beside(slot.anchor, id, slot.after))
                 });
                 if !beside {
-                    join(&mut self.trees, &key, id, config.layout);
+                    let mode = self.layout_for(screens, config, &key);
+                    join(&mut self.trees, &key, id, mode);
                 }
                 let member = self.enrol(id, &key, member.as_ref(), false);
                 let tracked = self.windows.get_mut(&id).expect("tracked above");
@@ -580,7 +590,8 @@ impl Engine {
                     let next = self.desks.tree_for(None, here);
                     self.windows.get_mut(&id).expect("tracked above").tree = Some(next.clone());
                     self.leave(screens, id, &key);
-                    join(&mut self.trees, &next, id, config.layout);
+                    let mode = self.layout_for(screens, config, &next);
+                    join(&mut self.trees, &next, id, mode);
                     let member = self.enrol(id, &next, member.as_ref(), true);
                     self.windows.get_mut(&id).expect("tracked above").member = member;
                     dirty.insert(next);
@@ -649,7 +660,8 @@ impl Engine {
         }
         merges.sort();
         for (_, id, next) in merges {
-            join(&mut self.trees, &next, id, config.layout);
+            let mode = self.layout_for(screens, config, &next);
+            join(&mut self.trees, &next, id, mode);
         }
         if let Some(focus) = self.focus
             && let Some(key) = self.windows.get(&focus).and_then(|t| t.tree.clone())
@@ -831,7 +843,8 @@ impl Engine {
                     .get_mut(&to)
                     .is_some_and(|tree| dropzone::insert(tree, root, hit.target, id, edge));
                 if !placed {
-                    join(&mut self.trees, &to, id, config.layout);
+                    let mode = self.layout_for(screens, config, &to);
+                    join(&mut self.trees, &to, id, mode);
                 }
                 if let Some(tree) = self.trees.get_mut(&to) {
                     tree.normalise(root);

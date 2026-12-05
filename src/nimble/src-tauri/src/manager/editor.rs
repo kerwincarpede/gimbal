@@ -150,13 +150,10 @@ pub(crate) enum Edit {
         name: String,
         color: Option<String>,
     },
-    Preferred {
+    /// Sets the Workspace's display on this computer. An empty name uses the main display.
+    Display {
         name: String,
         display: String,
-    },
-    Override {
-        name: String,
-        display: Option<String>,
     },
     AddAction {
         name: String,
@@ -183,7 +180,7 @@ impl Edit {
     fn files(&self) -> &[&str] {
         match self {
             Self::Rename { .. } | Self::Remove { .. } => &["desks", "workspace", "settings"],
-            Self::Override { .. } => &["desks", "settings"],
+            Self::Display { .. } | Self::Create { .. } => &["desks", "settings"],
             _ => &["desks"],
         }
     }
@@ -195,8 +192,7 @@ impl Edit {
             | Self::Remove { name, .. }
             | Self::Reorder { name, .. }
             | Self::Color { name, .. }
-            | Self::Preferred { name, .. }
-            | Self::Override { name, .. }
+            | Self::Display { name, .. }
             | Self::AddAction { name, .. }
             | Self::ReorderAction { name, .. }
             | Self::RemoveAction { name, .. } => Some(name),
@@ -272,13 +268,16 @@ fn edit_file(namespaces: &mut BTreeMap<String, Value>, edit: &Edit) -> Result<Co
     {
         let name = checked_name(name, rows, None)?;
         let mut row = json!({"name": name});
-        if !display.is_empty() {
-            row["display"] = json!(display);
-        }
         if color.is_some() {
             row["color"] = checked_color(color)?;
         }
         rows.insert((*position).min(rows.len()), row);
+    }
+    // A Workspace's display is saved on this computer only; drop any left in tiling.toml.
+    for row in rows.iter_mut() {
+        if let Some(row) = row.as_object_mut() {
+            row.remove("display");
+        }
     }
     if let Some(index) = index {
         match edit {
@@ -310,13 +309,6 @@ fn edit_file(namespaces: &mut BTreeMap<String, Value>, edit: &Edit) -> Result<Co
                     rows[index]["color"] = checked_color(color)?;
                 } else {
                     object(&mut rows[index])?.remove("color");
-                }
-            }
-            Edit::Preferred { display, .. } => {
-                if display.is_empty() {
-                    object(&mut rows[index])?.remove("display");
-                } else {
-                    rows[index]["display"] = json!(display);
                 }
             }
             Edit::AddAction {
@@ -370,7 +362,7 @@ fn edit_file(namespaces: &mut BTreeMap<String, Value>, edit: &Edit) -> Result<Co
                     row.remove(field);
                 }
             }
-            Edit::Override { .. } | Edit::Create { .. } | Edit::Overlay { .. } => {}
+            Edit::Display { .. } | Edit::Create { .. } | Edit::Overlay { .. } => {}
         }
     }
     if let Edit::Overlay { app } = edit {
@@ -391,23 +383,37 @@ fn edit_file(namespaces: &mut BTreeMap<String, Value>, edit: &Edit) -> Result<Co
     match edit {
         Edit::Rename { name, target } => retarget(namespaces, name, Some(target.trim()), false)?,
         Edit::Remove { name, target } => retarget(namespaces, name, target.as_deref(), true)?,
-        Edit::Override { name, display } => {
-            let settings = namespaces
-                .entry("settings".into())
-                .or_insert_with(|| json!({}));
-            let overrides = object(settings)?
-                .entry(super::DESK_DISPLAYS)
-                .or_insert_with(|| json!({}));
-            let overrides = object(overrides)?;
-            if let Some(display) = display {
-                overrides.insert(name.clone(), json!(display));
-            } else {
-                overrides.remove(name);
-            }
-        }
+        Edit::Display { name, display } => set_display(namespaces, name, display)?,
+        Edit::Create { name, display, .. } => set_display(namespaces, name.trim(), display)?,
         _ => {}
     }
     Ok(config)
+}
+
+fn set_display(
+    namespaces: &mut BTreeMap<String, Value>,
+    name: &str,
+    display: &str,
+) -> Result<(), ConfigError> {
+    let display = display.trim();
+    if display.is_empty() {
+        if let Some(displays) = namespaces
+            .get_mut("settings")
+            .and_then(|settings| settings.get_mut(super::DESK_DISPLAYS))
+            .and_then(Value::as_object_mut)
+        {
+            displays.remove(name);
+        }
+        return Ok(());
+    }
+    let settings = namespaces
+        .entry("settings".into())
+        .or_insert_with(|| json!({}));
+    let displays = object(settings)?
+        .entry(super::DESK_DISPLAYS)
+        .or_insert_with(|| json!({}));
+    object(displays)?.insert(name.into(), json!(display));
+    Ok(())
 }
 
 fn each(value: Option<&mut Value>) -> impl Iterator<Item = &mut Value> {
@@ -481,7 +487,7 @@ fn retarget(
     {
         if target != old && displays.contains_key(target) {
             return Err(ConfigError::Invalid(format!(
-                "There is already a display override for {target}."
+                "There is already a display saved for {target}."
             )));
         }
         displays.insert(target.into(), display);
@@ -1001,8 +1007,8 @@ fn describe(
         }
     }
     json!({
-        "name": desk.name, "color": desk.color, "display": desk.display,
-        "computerDisplay": overrides.and_then(|value| value.get(&desk.name)),
+        "name": desk.name, "color": desk.color,
+        "display": overrides.and_then(|value| value.get(&desk.name)).and_then(Value::as_str).unwrap_or_default(),
         "enter": desk.enter, "leave": desk.leave,
         "keys": keys, "benches": benches, "commands": commands,
     })
@@ -1648,7 +1654,11 @@ display = \"built-in\"
             \n[[workspaces.named.enter]]\ncommand = \"echo enter Mail\"\n\
             \n[[workspaces.named.enter]]\napp = \"com.spotify.client\"\nlabel = \"Spotify\"\n";
         let leave = "\n[[workspaces.named.leave]]\ncommand = \"echo leave\"\n";
-        let mail = "name = \"Mail\"\ndisplay = \"HISENSE\"\n";
+        // Nimble drops a Workspace `display` from tiling.toml the next time it writes the file.
+        let initial = initial
+            .replace("\ndisplay = \"HISENSE\"", "")
+            .replace("\ndisplay = \"built-in\"", "");
+        let mail = "name = \"Mail\"\n";
         let after_actions = fs::read_to_string(store.file("tiling")).unwrap();
         assert_eq!(
             after_actions,

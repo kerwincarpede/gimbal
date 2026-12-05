@@ -7,12 +7,12 @@ import WorkspacesPage from "./WorkspacesPage";
 import type { NamedWorkspace, WorkspaceEdit, WorkspaceSnapshot } from "./api";
 
 const first: NamedWorkspace = {
-  name: "Code", color: null, display: "HISENSE", computerDisplay: null, enter: [], leave: [],
+  name: "Code", color: null, display: "HISENSE", enter: [], leave: [],
   keys: [{ chord: "Alt+1", scope: "direct", command: "workspace-switch Code" }],
   benches: [{ name: "Morning", landing: true, placements: 2 }], commands: ["Leader Cut Main › W › 1"],
 };
 const second: NamedWorkspace = {
-  name: "Mail", color: "#123456", display: "built-in", computerDisplay: "DELL", enter: [], leave: [], keys: [], benches: [], commands: [],
+  name: "Mail", color: "#123456", display: "DELL", enter: [], leave: [], keys: [], benches: [], commands: [],
 };
 const builtin = { id: "built-in-uuid", name: "Built-in", primary: true, builtIn: true, workArea: { x: 0, y: 0, width: 100, height: 80 } };
 const initial: WorkspaceSnapshot = {
@@ -30,7 +30,7 @@ function backend(workspaces: NamedWorkspace[] = [], overrides: Partial<Workspace
     const index = rows.findIndex((row) => "name" in edit && row.name === edit.name);
     switch (edit.kind) {
       case "create":
-        rows.splice(edit.position, 0, { ...edit, computerDisplay: null, enter: [], leave: [], keys: [], benches: [], commands: [] });
+        rows.splice(edit.position, 0, { ...edit, enter: [], leave: [], keys: [], benches: [], commands: [] });
         break;
       case "rename":
         rows[index] = { ...rows[index], name: edit.target };
@@ -44,11 +44,8 @@ function backend(workspaces: NamedWorkspace[] = [], overrides: Partial<Workspace
       case "color":
         rows[index] = { ...rows[index], color: edit.color };
         break;
-      case "preferred":
+      case "display":
         rows[index] = { ...rows[index], display: edit.display };
-        break;
-      case "override":
-        rows[index] = { ...rows[index], computerDisplay: edit.display };
         break;
       case "addAction":
         rows[index] = { ...rows[index], [edit.trigger]: [...rows[index][edit.trigger], edit.action] };
@@ -126,7 +123,8 @@ describe("Workspaces", () => {
     fireEvent.change(name, { target: { value: "  Design  " } });
     fireEvent.click(button("Blue"));
     fireEvent.click(button("Auto"));
-    fireEvent.change(screen.getByLabelText("Preferred display"), { target: { value: "built-in" } });
+    fireEvent.change(screen.getByLabelText("Display"), { target: { value: "built-in" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "No keys for now" }));
     fireEvent.submit(name.closest("form")!);
     expect(await screen.findByRole("option", { name: /Design/ })).toBeVisible();
     expect(screen.getByText("Created Design")).toBeVisible();
@@ -159,7 +157,7 @@ describe("Workspaces", () => {
     expect(screen.getByText("Resume window management to switch.")).toBeVisible();
   });
 
-  it("lists fallback and live state with words and lets you clear an override", async () => {
+  it("lists fallback and live state with words and sets the display on this Mac", async () => {
     const { edits } = backend([first, second], { status: {
       ...initial.status, ownership: "manager",
       workspaces: [
@@ -171,23 +169,22 @@ describe("Workspaces", () => {
     expect(screen.getByRole("option", { name: /Mail.*Active.*Built-in/ })).toBeVisible();
     expect(screen.getByText("HISENSE is disconnected. This Workspace falls back to Built-in.")).toBeVisible();
     fireEvent.click(screen.getByRole("option", { name: /Mail/ }));
-    expect(screen.getByLabelText("On this Mac")).toHaveValue("DELL");
+    expect(screen.getByLabelText("Display")).toHaveValue("DELL");
+    expect(screen.queryByLabelText("On this Mac")).toBeNull();
     expect(screen.getByText("Changes save as you go.")).toBeVisible();
-    fireEvent.click(button("Clear this display override"));
+    fireEvent.change(screen.getByLabelText("Display"), { target: { value: "" } });
     expect(screen.getByText("Saving…")).toBeVisible();
-    await waitFor(() => expect(screen.getByLabelText("On this Mac")).toHaveValue(""));
-    expect(edits).toHaveBeenCalledWith({ kind: "override", name: "Mail", display: null });
-    fireEvent.click(screen.getByRole("button", { name: /Displays/ }));
-    expect(screen.getByRole("table")).toBeVisible();
-    expect(screen.getByText("HISENSE is disconnected")).toBeVisible();
+    await waitFor(() => expect(screen.getByLabelText("Display")).toHaveValue(""));
+    expect(edits).toHaveBeenCalledWith({ kind: "display", name: "Mail", display: "" });
   });
 
-  it("selects only the Setup row while its page is open", async () => {
+  it("selects only the Behaviour row while its page is open", async () => {
     backend([first, second]);
     render(<WorkspacesPage />);
     expect(await screen.findByRole("option", { name: /Code/, selected: true })).toBeInTheDocument();
 
-    const spacing = screen.getByRole("button", { name: /^Spacing/ });
+    expect(screen.queryByRole("button", { name: /^Displays/ })).toBeNull();
+    const spacing = screen.getByRole("button", { name: /^Layout and spacing/ });
     fireEvent.click(spacing);
 
     expect(spacing).toHaveAttribute("aria-current", "page");

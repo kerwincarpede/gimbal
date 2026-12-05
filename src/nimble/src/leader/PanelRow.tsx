@@ -11,12 +11,13 @@ const panels = {
   workspaces: { initial: 300, min: 240, max: 560, direction: 1, row: "ws-panel-row", fold: "Workspaces" },
   leaders: { initial: 300 as number | null, min: 190, max: 560 as number | null, direction: 1, row: "lc-top", fold: null },
   inspector: { initial: null as number | null, min: 280, max: null as number | null, direction: -1, row: "lc-bottom", fold: "Details" },
+  pane: { initial: 340 as number | null, min: 300, max: 560 as number | null, direction: -1, row: "ws-pane-row", fold: null },
 };
 
 type PanelName = keyof typeof panels;
 
 function panelKeys(panel: PanelName) {
-  const prefix = panel === "workspaces" ? "nimble.workspaces.list" : `nimble.leaderCuts.${panel}`;
+  const prefix = panel === "workspaces" ? "nimble.workspaces.list" : panel === "pane" ? "nimble.workspaces.pane" : `nimble.leaderCuts.${panel}`;
   return { storageKey: `${prefix}Width`, customKey: `${prefix}WidthCustom`, foldKey: `${prefix}Folded` };
 }
 

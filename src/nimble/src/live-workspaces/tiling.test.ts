@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   bounded, displayOf, effectiveGaps, findRule, innerAxes, linkInner, linkOuter, linked, newRule, outerSides, ownValues, ruleFor,
-  setGap, setRuleValue, type DisplayInfo,
+  setDisplayLayout, setGap, setRuleValue, type DisplayInfo,
 } from "./tiling";
 
 const hisense: DisplayInfo = { id: "H-1", name: "HISENSE 55", primary: true, workArea: { x: 0, y: 0, width: 3840, height: 2160 } };
@@ -79,5 +79,18 @@ describe("display rules", () => {
     expect(newRule(hisense, displays)).toEqual({ name: "HISENSE 55" });
     const twin = { ...hisense, id: "H-2" };
     expect(newRule(twin, [...displays, twin])).toEqual({ id: "H-2" });
+  });
+});
+
+describe("setDisplayLayout", () => {
+  const dell = { id: "D1", name: "DELL" };
+  const lg = { id: "L1", name: "LG" };
+  it("adds a rule by stable ID, keeps gaps and removes an empty rule", () => {
+    const added = setDisplayLayout({ layout: "tiles" }, dell, [dell, lg], "accordion");
+    expect(added.displays).toEqual([{ id: "D1", layout: "accordion" }]);
+    expect(setDisplayLayout(added, dell, [dell, lg], null)).toEqual({ layout: "tiles" });
+    const gaps = setDisplayLayout({ displays: [{ name: "LG", inner: 4, layout: "accordion" }] }, lg, [dell, lg], null);
+    expect(gaps.displays).toEqual([{ name: "LG", inner: 4 }]);
+    expect(setDisplayLayout({}, lg, [dell, lg], null)).toEqual({});
   });
 });

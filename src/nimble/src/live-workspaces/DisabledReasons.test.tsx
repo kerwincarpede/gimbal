@@ -5,7 +5,7 @@ import ManagementStrip from "./ManagementStrip";
 import WorkspaceInspector from "./WorkspaceInspector";
 
 const row: NamedWorkspace = {
-  name: "Code", color: null, display: "", computerDisplay: null,
+  name: "Code", color: null, display: "", 
   enter: [], leave: [], keys: [], benches: [], commands: [],
 };
 const status: ManagementStatus = { ownership: "manager", permission: true, displays: [] };
