@@ -22,7 +22,7 @@ export const WINDOW_COMMANDS = [
   "join left", "join down", "join up", "join right",
   "previous", "next", "resize shrink", "resize grow", "balance",
   "toggle-layout", "toggle-float", "toggle-fullscreen", "flatten", "close-others", "bar-focus",
-  "toggle-display-awake",
+  "toggle-display-awake", "toggle-nimble",
 ] as const;
 export type WindowCommand = typeof WINDOW_COMMANDS[number];
 
@@ -195,7 +195,7 @@ const WINDOW_WORDS: Record<string, string> = {
   "toggle-layout": "switches between Tiles and Accordion", "toggle-float": "floats or tiles the window",
   "toggle-fullscreen": "makes the window fill the display", "close-others": "closes the other windows",
   reload: "reloads tiling.toml", service: "starts service mode", "bar-focus": "moves the keyboard to the Workspace bar",
-  "toggle-display-awake": "keeps the display awake or lets it sleep",
+  "toggle-display-awake": "keeps the display awake or lets it sleep", "toggle-nimble": "shows or hides Nimble",
 };
 const DIRECTION_WORDS: Record<string, string> = { left: "to the left", right: "to the right", up: "above", down: "below" };
 
@@ -223,6 +223,23 @@ export function describe(value: ShortcutValue): string {
   return `runs ${value}`;
 }
 
+/**
+ * The key that shows or hides Nimble while tiling.toml binds no key to
+ * `toggle-nimble`, as `DEFAULT_TOGGLE_NIMBLE` in
+ * src-tauri/src/manager/shortcuts.rs sets it: ⌥ ` on macOS only.
+ */
+export const DEFAULT_TOGGLE_NIMBLE = "Alt+Backquote";
+
+/** Whether the built-in `toggle-nimble` key is in use on `platform`. */
+export function defaultToggleActive(settings: TilingSettings | null, platform: Platform): boolean {
+  if (platform !== "macos") return false;
+  const named = (value: ShortcutValue) => typeof value === "string" && value.trim() === "toggle-nimble";
+  const id = chordId(DEFAULT_TOGGLE_NIMBLE);
+  return !Object.values(directKeys(settings)).some(named)
+    && !Object.values(settings?.shortcuts?.service ?? {}).some(named)
+    && !Object.keys(directKeys(settings)).some((chord) => chordId(chord) === id);
+}
+
 /** What recording a chord into a cell would do. */
 export type Assessment =
   | { kind: "ok" }
@@ -244,7 +261,13 @@ export function assess(
   const leader = leaderKeys.find((leader) => chordId(leader.key) === id);
   if (leader) return { kind: "refused", message: `The ${leader.name} Leader Cut opens with this key. Pick another.` };
   const held = Object.entries(directKeys(settings)).find(([existing]) => chordId(existing) === id);
-  if (!held) return { kind: "ok" };
+  if (!held) {
+    const toggle = cell.kind === "window" && cell.command === "toggle-nimble";
+    if (!toggle && id === chordId(DEFAULT_TOGGLE_NIMBLE) && defaultToggleActive(settings, platform)) {
+      return { kind: "clash", chord: DEFAULT_TOGGLE_NIMBLE, does: describe("toggle-nimble") };
+    }
+    return { kind: "ok" };
+  }
   if (holds(cell, held[1])) return { kind: "same" };
   return { kind: "clash", chord: held[0], does: describe(held[1]) };
 }

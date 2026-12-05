@@ -34,13 +34,14 @@
 .bar-cap .bar-slot:active,
 .bar-centre .bar-slot:active { transform: scale(.94); }
 
-/* The current Workspace's marker settles in after a switch. */
+/* The current Workspace's marker settles in after a switch, quickly and
+   without overshoot so it never looks slow or spills past its row. */
 .bar-capsules .bar-slot[aria-current] {
-  animation: bar-current-in var(--motion-base) var(--motion-spring, var(--motion-ease));
+  animation: bar-current-in var(--motion-fast) var(--motion-ease);
 }
 
 @keyframes bar-current-in {
-  from { transform: scale(.86); opacity: .6; }
+  from { transform: scale(.92); opacity: .75; }
 }
 
 /* Panels grow from their capsule, or drop, as the preset chooses. */
@@ -64,7 +65,8 @@
   .workspace-bar .bar-cap,
   .workspace-bar .bar-centre,
   .workspace-bar .bar-slot,
-  .workspace-bar .bar-panel {
+  .workspace-bar .bar-panel,
+  .workspace-bar .bar-panel::before {
     animation: none !important;
     transition: none !important;
   }

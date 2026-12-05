@@ -30,6 +30,21 @@ pub(super) fn aside<'a>(
     (depth <= EDGE || current == Some(label) && depth < REVEALED).then_some(label)
 }
 
+/// Whether macOS still shows the menu bar on `display`: one of its menu bar
+/// windows reaches below the display's top. macOS slides a hidden menu bar
+/// above the display, so the bar waits for that before it comes back.
+/// `menu_bars` are in top-left global points; `display` is an AppKit frame,
+/// and `primary_height` the main display's height that turns one into the other.
+pub(super) fn menu_bar_showing(menu_bars: &[Frame], display: Frame, primary_height: f64) -> bool {
+    let top = primary_height - (display.y + display.height);
+    menu_bars.iter().any(|bar| {
+        bar.x < display.x + display.width
+            && bar.x + bar.width > display.x
+            && bar.y + bar.height > top + 0.5
+            && bar.y < top + display.height
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,6 +97,29 @@ mod tests {
         let current = Some("bar-main");
         assert_eq!(aside(current, (500.0, 1329.0 - 44.0), displays()), None);
         assert_eq!(aside(current, (500.0, 600.0), displays()), None);
+    }
+
+    #[test]
+    fn a_menu_bar_shows_until_it_has_slid_above_its_display() {
+        let bar = |y: f64| Frame {
+            x: 0.0,
+            y,
+            width: 2056.0,
+            height: 39.0,
+        };
+        assert!(menu_bar_showing(&[bar(0.0)], MAIN, 1329.0));
+        assert!(menu_bar_showing(&[bar(-20.0)], MAIN, 1329.0));
+        assert!(!menu_bar_showing(&[bar(-39.0)], MAIN, 1329.0));
+        assert!(!menu_bar_showing(&[], MAIN, 1329.0));
+        // The side display's top is 529 points below the main display's.
+        let side = Frame {
+            x: -1280.0,
+            y: 529.0,
+            width: 1280.0,
+            height: 30.0,
+        };
+        assert!(menu_bar_showing(&[side], SIDE, 1329.0));
+        assert!(!menu_bar_showing(&[bar(0.0)], SIDE, 1329.0));
     }
 
     #[test]

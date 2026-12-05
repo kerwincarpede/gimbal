@@ -42,6 +42,8 @@ const STATE_CHANGED: &str = "bar://state-changed";
 const WING_FOLD: &str = "bar://wing-fold";
 /// Tells a parked bar's page to unmount, so a hidden webview does no work.
 const PARKED: &str = "bar://parked";
+/// Tells the page whose panel opened on hover that the pointer left its window.
+const POINTER_LEFT: &str = "bar://pointer-left";
 static WING_PRESENTATION: AtomicU64 = AtomicU64::new(0);
 static VISIBLE: AtomicBool = AtomicBool::new(false);
 /// Only a user opening a detail or invoking `bar-focus` takes the keyboard.
@@ -205,6 +207,8 @@ impl Registry {
 struct Desktop {
     enabled: bool,
     settings: BarSettings,
+    /// Whether AI usage has providers, so displays that never chose show its widget.
+    ai_configured: bool,
     asleep: bool,
     closed: BTreeSet<String>,
     panels: BTreeMap<String, Panel>,
@@ -249,6 +253,14 @@ thread_local! {
     static MENU_BAR_HIDES: Cell<bool> = const { Cell::new(false) };
     /// The pointer monitors that move a bar under a revealed menu bar.
     static POINTER: RefCell<Option<Pointer>> = const { RefCell::new(None) };
+    /// Each panel's last measured height, so it opens at that size instead
+    /// of opening tall and resizing once its page has drawn.
+    static FITTED: RefCell<BTreeMap<PanelId, f64>> = const { RefCell::new(BTreeMap::new()) };
+    /// The bar whose panel opened on hover, and whether the pointer was last
+    /// inside its window. Its page closes the panel when the pointer leaves.
+    static HOVER: RefCell<Option<(String, bool)>> = const { RefCell::new(None) };
+    /// Whether the bars need the pointer watched without a hover panel.
+    static POINTER_WANTED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Above the macOS menu bar's window, which macOS 27 keeps over the top of the
@@ -643,13 +655,17 @@ fn apply(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let saved = settings::load(&app);
+        let ai_configured = ai_usage::configured(&app);
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
             if handle.state::<State>().request.load(Ordering::Relaxed) != revision {
                 return;
             }
             let changed = DESKTOP.with_borrow_mut(|desktop| {
-                if desktop.enabled == saved.enabled && desktop.settings == saved {
+                if desktop.enabled == saved.enabled
+                    && desktop.settings == saved
+                    && desktop.ai_configured == ai_configured
+                {
                     return false;
                 }
                 if desktop.enabled != saved.enabled {
@@ -657,6 +673,7 @@ fn apply(app: &AppHandle) {
                 }
                 desktop.enabled = saved.enabled;
                 desktop.settings = saved;
+                desktop.ai_configured = ai_configured;
                 true
             });
             if changed && let Some(mtm) = MainThreadMarker::new() {
@@ -695,7 +712,7 @@ struct Screen {
     full_screen: bool,
 }
 
-fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
+fn screens(mtm: MainThreadMarker, saved: &BarSettings, ai_configured: bool) -> Vec<Screen> {
     let screens = NSScreen::screens(mtm);
     let Some(primary) = screens.firstObject() else {
         return Vec::new();
@@ -746,7 +763,7 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
                 layout: layout.name(),
                 wing_limit: wing_limit.map(|limit| limit.width),
                 narrow: layout::is_narrow(full.size.width),
-                widgets: choice.widgets,
+                widgets: settings::with_ai_default(choice.widgets, ai_configured),
                 preset: preset.clone(),
                 primary: index == 0,
             };
@@ -806,7 +823,7 @@ pub(super) fn connected(app: &AppHandle) -> Vec<(String, String, bool)> {
     let (sender, receiver) = std::sync::mpsc::channel();
     let sent = app.run_on_main_thread(move || {
         if let Some(mtm) = MainThreadMarker::new() {
-            let found = screens(mtm, &BarSettings::default())
+            let found = screens(mtm, &BarSettings::default(), false)
                 .into_iter()
                 .filter(|screen| screen.display.layout != Layout::NotchTab.name())
                 .map(|screen| {
@@ -831,11 +848,12 @@ pub(super) fn connected(app: &AppHandle) -> Vec<(String, String, bool)> {
 fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
     // Move the map out before calling AppKit or Tauri. Both can deliver
     // window events synchronously while a panel is shown or destroyed.
-    let (enabled, saved, asleep, closed, mut previous, mut parked) =
-        DESKTOP.with_borrow_mut(|desktop| {
+    let (enabled, saved, ai_configured, asleep, closed, mut previous, mut parked) = DESKTOP
+        .with_borrow_mut(|desktop| {
             (
                 desktop.enabled,
                 desktop.settings.clone(),
+                desktop.ai_configured,
                 desktop.asleep,
                 desktop.closed.clone(),
                 std::mem::take(&mut desktop.panels),
@@ -855,7 +873,7 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             reservation,
             full_screen,
             ..
-        } in screens(mtm, &saved)
+        } in screens(mtm, &saved, ai_configured)
         {
             let label = label_for(&display);
             if closed.contains(&label) {
@@ -981,7 +999,8 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             .values()
             .any(|panel| panel.shadow_room > 0.0 && panel.shown)
     });
-    watch_pointer((MENU_BAR_HIDES.get() && !displays.is_empty()) || shadow_rooms);
+    POINTER_WANTED.set((MENU_BAR_HIDES.get() && !displays.is_empty()) || shadow_rooms);
+    refresh_pointer_watch();
     DISPLAYS.replace(displays);
     set_levels();
     update_reservations(app);
@@ -1001,6 +1020,11 @@ fn to_frame(rect: NSRect) -> Frame {
         width: rect.size.width,
         height: rect.size.height,
     }
+}
+
+/// Watches the pointer while the bars need it or a panel opened on hover.
+fn refresh_pointer_watch() {
+    watch_pointer(POINTER_WANTED.get() || HOVER.with_borrow(Option::is_some));
 }
 
 /// Starts or stops the pointer monitors that let a revealed menu bar show.
@@ -1041,6 +1065,7 @@ fn watch_pointer(watch: bool) {
 fn pointer_moved() {
     let location = NSEvent::mouseLocation();
     pass_clicks_through_shadow_room((location.x, location.y));
+    watch_hover_panel((location.x, location.y));
     if !MENU_BAR_HIDES.get() {
         return;
     }
@@ -1059,8 +1084,150 @@ fn pointer_moved() {
     }) else {
         return;
     };
+    // A bar comes back above only once macOS has hidden its menu bar, so the
+    // two never show at once while the menu bar slides away.
+    if let Some(current) = ASIDE.with_borrow(Clone::clone)
+        && next.as_deref() != Some(current.as_str())
+        && menu_bar_still_showing(&current)
+    {
+        recheck_aside();
+        return;
+    }
     ASIDE.replace(next);
     set_levels();
+}
+
+/// Whether macOS still shows the menu bar on the display of the bar `label`.
+fn menu_bar_still_showing(label: &str) -> bool {
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::dictionary::CFDictionary;
+    use core_foundation::number::CFNumber;
+    use core_foundation::string::CFString;
+    use core_graphics::display::CGDisplay;
+    use core_graphics::window::{
+        copy_window_info, kCGNullWindowID, kCGWindowBounds, kCGWindowLayer,
+        kCGWindowListOptionOnScreenOnly, kCGWindowOwnerName,
+    };
+    let Some(display) = DISPLAYS.with(|displays| {
+        displays
+            .try_borrow()
+            .ok()?
+            .iter()
+            .find(|(owner, _)| owner == label)
+            .map(|(_, frame)| *frame)
+    }) else {
+        return false;
+    };
+    let Some(list) = copy_window_info(kCGWindowListOptionOnScreenOnly, kCGNullWindowID) else {
+        return false;
+    };
+    // SAFETY: The window-list keys are constant CF strings.
+    let (owner_key, layer_key, bounds_key) = unsafe {
+        (
+            CFString::wrap_under_get_rule(kCGWindowOwnerName),
+            CFString::wrap_under_get_rule(kCGWindowLayer),
+            CFString::wrap_under_get_rule(kCGWindowBounds),
+        )
+    };
+    let number = |dictionary: &CFDictionary<CFString, CFType>, key: &str| {
+        dictionary
+            .find(CFString::new(key))
+            .and_then(|value| value.downcast::<CFNumber>())
+            .and_then(|value| value.to_f64())
+    };
+    let mut menu_bars = Vec::new();
+    for item in list.get_all_values() {
+        if item.is_null() {
+            continue;
+        }
+        // SAFETY: Each item of the window list is a live CFDictionary.
+        let info: CFDictionary<CFString, CFType> =
+            unsafe { CFDictionary::wrap_under_get_rule(item.cast()) };
+        // The menu bar is the Window Server's window at the main menu level.
+        let owner = info
+            .find(&owner_key)
+            .and_then(|value| value.downcast::<CFString>())
+            .map(|value| value.to_string());
+        let layer = info
+            .find(&layer_key)
+            .and_then(|value| value.downcast::<CFNumber>())
+            .and_then(|value| value.to_i64());
+        if owner.as_deref() != Some("Window Server") || layer != Some(24) {
+            continue;
+        }
+        let Some(bounds) = info
+            .find(&bounds_key)
+            .and_then(|value| value.downcast::<CFDictionary>())
+        else {
+            continue;
+        };
+        // SAFETY: The bounds dictionary maps CF strings to CF numbers.
+        let bounds: CFDictionary<CFString, CFType> =
+            unsafe { CFDictionary::wrap_under_get_rule(bounds.as_concrete_TypeRef()) };
+        if let (Some(x), Some(y), Some(width), Some(height)) = (
+            number(&bounds, "X"),
+            number(&bounds, "Y"),
+            number(&bounds, "Width"),
+            number(&bounds, "Height"),
+        ) {
+            menu_bars.push(Frame {
+                x,
+                y,
+                width,
+                height,
+            });
+        }
+    }
+    edge::menu_bar_showing(&menu_bars, display, CGDisplay::main().bounds().size.height)
+}
+
+/// Looks at the pointer and the menu bar again shortly, while a bar waits for
+/// the menu bar to hide. One check is queued at a time.
+fn recheck_aside() {
+    static QUEUED: AtomicBool = AtomicBool::new(false);
+    if QUEUED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let Some(app) = APP.get().cloned() else {
+        QUEUED.store(false, Ordering::Relaxed);
+        return;
+    };
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let _ = app.run_on_main_thread(|| {
+            QUEUED.store(false, Ordering::Relaxed);
+            pointer_moved();
+        });
+    });
+}
+
+/// Tells the page of a panel opened on hover once the pointer leaves its
+/// window. WebKit can miss that in a window that is not key.
+fn watch_hover_panel(pointer: (f64, f64)) {
+    let Some((label, was_inside)) = HOVER.with(|hover| hover.try_borrow().ok()?.clone()) else {
+        return;
+    };
+    let frame = DESKTOP.with(|desktop| {
+        let desktop = desktop.try_borrow().ok()?;
+        Some(native(&desktop.panels.get(&label)?.window)?.frame())
+    });
+    let Some(frame) = frame else {
+        return;
+    };
+    let inside = layout::contains(to_frame(frame), pointer);
+    if inside == was_inside {
+        return;
+    }
+    HOVER.with(|hover| {
+        if let Ok(mut hover) = hover.try_borrow_mut()
+            && let Some((_, last)) = hover.as_mut()
+        {
+            *last = inside;
+        }
+    });
+    if !inside && let Some(app) = APP.get() {
+        let _ = app.emit_to(label.as_str(), POINTER_LEFT, ());
+    }
 }
 
 /// Lets clicks in the transparent shadow room under a capsule row reach the
@@ -1515,13 +1682,18 @@ pub(crate) fn open_sessions(app: &AppHandle, id: PanelId) -> Vec<(String, u64)> 
     state.registry.lock().unwrap().details.sessions(id)
 }
 
-pub(super) fn open_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> {
+pub(super) fn open_detail(
+    app: &AppHandle,
+    label: &str,
+    id: PanelId,
+    hover: bool,
+) -> Result<(), String> {
     let handle = app.clone();
     let label = label.to_owned();
-    on_main(app, move |_| show_detail(&handle, &label, id))?
+    on_main(app, move |_| show_detail(&handle, &label, id, hover))?
 }
 
-fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> {
+fn show_detail(app: &AppHandle, label: &str, id: PanelId, hover: bool) -> Result<(), String> {
     let state = app.state::<State>();
     let (layout, session, row_count) = {
         let registry = state.registry.lock().unwrap();
@@ -1563,19 +1735,26 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
             let panel = desktop.panels.get_mut(label)?;
             let closed = panel.closed_frame?;
             let visible = panel.visible_frame?;
+            let fitted = FITTED.with_borrow(|fitted| fitted.get(&id).copied());
             let (frame, detail) =
-                detail_frame(closed, visible, layout, id, session, row_count, None);
+                detail_frame(closed, visible, layout, id, session, row_count, fitted);
             let window = native(&panel.window)?;
-            KEYABLE.store(true, Ordering::Relaxed);
-            window.makeKeyWindow();
-            KEYABLE.store(false, Ordering::Relaxed);
-            if !window.isKeyWindow() {
-                return None;
+            // A panel opened by hovering leaves the keyboard where it is.
+            if !hover {
+                KEYABLE.store(true, Ordering::Relaxed);
+                window.makeKeyWindow();
+                KEYABLE.store(false, Ordering::Relaxed);
+                if !window.isKeyWindow() {
+                    return None;
+                }
             }
             update_panel(panel, frame);
             Some(detail)
         })
         .ok_or("The Workspace bar could not take the keyboard.")?;
+    // The pointer is over the reading that opened it.
+    HOVER.replace(hover.then(|| (label.to_owned(), true)));
+    refresh_pointer_watch();
 
     commit_detail(&state.registry, label, detail, |label| {
         device::send_current(app, label)
@@ -1635,6 +1814,7 @@ fn fit_open_detail(app: &AppHandle, label: &str, session: u64, height: f64) -> R
             rows,
         )
     };
+    FITTED.with_borrow_mut(|fitted| fitted.insert(open.id, height));
     let detail = DESKTOP.with_borrow_mut(|desktop| {
         let panel = desktop.panels.get_mut(label)?;
         let closed = panel.closed_frame?;
@@ -1833,6 +2013,10 @@ fn refresh_system_detail(app: &AppHandle) {
 }
 
 fn forget_detail(app: &AppHandle, label: &str) -> bool {
+    if HOVER.with_borrow(|hover| hover.as_ref().is_some_and(|(owner, _)| owner == label)) {
+        HOVER.replace(None);
+        refresh_pointer_watch();
+    }
     let closed = app
         .state::<State>()
         .registry

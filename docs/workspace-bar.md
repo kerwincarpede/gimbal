@@ -22,7 +22,7 @@ Nimble applies outer gaps to the area the bar leaves free on each display. **Wor
 
 Widgets sit in three groups: left, centre and right. The **Front app** widget is in the left group and the Workspaces widget is in the centre. For each widget you can turn it off or move it earlier or later; the order is saved with the display. Widgets that later releases add appear in the same list.
 
-The **AI usage** widget sits in the left group and is off until you turn it on in a display's widgets. On **Bar**, add the providers to check: Claude, Codex, GitHub Copilot or Antigravity. The widget shows their lowest remaining balance, or one balance per provider, and opens a panel with their limits. Nimble reuses your sign-ins and checks at the chosen interval while the widget is visible, when you open the panel after a minute, or when you choose **Refresh**. See [AI usage](ai-usage.md).
+The **AI usage** widget sits in the left group, after the front app. Once you add a provider it shows on every display that has not turned it off; without providers it stays off until you turn it on. On **Bar**, add the providers to check: Claude, Codex, GitHub Copilot or Antigravity. The widget shows their lowest remaining balance, or one balance per provider, and opens a panel with their limits. Nimble reuses your sign-ins and checks at the chosen interval while the widget is visible, when you open the panel after a minute, or when you choose **Refresh**. See [AI usage](ai-usage.md).
 
 A display narrower than about 1,500 points is flagged narrow, and the Front app widget shows only the app's icon there, as it does on a rail. Every Workspace stays reachable by keyboard. If a Centre wing runs out of room, scroll sideways within either half to reach its controls. When you have more than ten Workspaces, **+N** opens the full list.
 
@@ -45,11 +45,11 @@ A preset without some values uses Default's.
 
 With the **Glass** theme, Nimble places native macOS glass behind each capsule, the notch extension and the open panel: Liquid Glass on macOS 26 and later, and the system's translucent material before. Text follows the macOS light or dark appearance unless the preset sets it. Panels follow the theme.
 
-On a rail, **Rail sits** in the preset centres the capsule columns on the display or puts them just under the camera row. **External gap** splits the notch tab on a display without a camera around a gap, as on the built-in display.
+**Capsules sit** in the preset keeps the capsules at the display's edges, 28 points in by default so they stay clear of the dot macOS shows while recording, or gathers them beside the notch or notch tab. On a rail, **Rail sits** in the preset centres the capsule columns on the display or puts them just under the camera row. **External gap** splits the notch tab on a display without a camera around a gap, as on the built-in display.
 
 ## Panels
 
-Select a reading on the right to open its panel. Each panel floats 6 points clear of its capsule, wing, bar or rail, never flush against the display's side edge, with a flat near-opaque surface, a hairline edge and the preset's panel radius. Its window is sized to its content, and scrolls only when the display is too short. Press Escape or select the reading again to close it; focus goes back to the reading. Nimble reads a panel's details only while it is open.
+Rest the pointer on a reading to open its panel, or select it. A panel opened by hovering leaves the keyboard with the app you are using, moves to another reading when you hover that one, and closes when the pointer leaves the panel and its reading; select the reading to keep it open. Each panel floats 6 points clear of its capsule, wing, bar or rail, never flush against the display's side edge, with a flat near-opaque surface, a hairline edge and the preset's panel radius. Its window is sized to its content, opens at the size it last had, and scrolls only when the display is too short. The AI usage panel opens on the last readings while it checks again. Press Escape or select the reading again to close it; focus goes back to the reading. Nimble reads a panel's details only while it is open.
 
 The CPU and Memory charts show the last minute on a fixed scale: 0 to 100% for CPU, and 0 to the installed memory for Memory. Point at a chart, or focus it and use the arrow keys, Home and End, to read a sample.
 

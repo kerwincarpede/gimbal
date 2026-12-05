@@ -1,6 +1,6 @@
 # AI usage
 
-On macOS, open **Bar** in Nimble's toolbar. Turn on **Show Workspace bar**, then turn on **AI usage** in a display's widgets. Add the providers you want Nimble to check. None is added by default, and you don't need a script or a token to paste.
+On macOS, open **Bar** in Nimble's toolbar. Turn on **Show Workspace bar**, then add the providers you want Nimble to check. Once you add one, the **AI usage** widget shows on every display unless you turn it off in that display's widgets. None is added by default, and you don't need a script or a token to paste.
 
 | Provider | Sign in with | Where the limits come from |
 | --- | --- | --- |
@@ -30,8 +30,8 @@ Without a saved `display`, the widget shows each provider. A saved `lowest` stay
 
 ## What you see
 
-- **Lowest balance** shows a ring and the lowest remaining percentage across all providers. The ring is amber below 30% or when a limit is behind pace, and red below 10%. With no reading it says **AI —**.
-- **By provider** shows each provider's mark and lowest balance. The tooltip names the limiting window. Select the widget to see each provider, in the order Claude, Codex, Copilot and Antigravity, with one row for each limit: how much is left, a tick for the balance you would have if you used it evenly until the reset, and when it resets. The header says when the providers were last checked and has **Refresh**.
+- **Lowest balance** shows a ring and the lowest remaining percentage across all providers. The ring is amber below 30% and red below 10%; the percentage keeps the bar's text colour. With no reading it says **AI —**.
+- **By provider** shows each provider's mark and lowest balance in the bar's text colour. Rest the pointer on the widget, or select it, to see each provider, in the order Claude, Codex, Copilot and Antigravity, with one row for each limit: how much is left, a tick for the balance you would have if you used it evenly until the reset, and when it resets. A limit below 30% is amber; one behind pace says so under its provider. Limits for a model group, such as Antigravity's, sit under the group's name. The header says when the providers were last checked and has **Refresh**.
 - **N resets available** appears beside a provider's name in the panel only when its check reports how many limit resets you can use now. No provider reports them yet.
 - **A pace line** marks how much would be left if you used a limit evenly. A reading to the left of the line is behind pace. The line needs both a reset time and a window length.
 - **Stale** means Nimble kept an older reading because a check failed or the reading is more than 15 minutes old (longer if the check interval is longer). The panel explains what went wrong, including which tool to sign in with or whether the provider is rate limiting checks. The bar dims a stale balance and shows its age.

@@ -35,6 +35,29 @@ fn command(text: &str) -> Result<Binding, String> {
         .ok_or_else(|| format!("Unknown window command: {text}"))
 }
 
+/// The key that shows or hides Nimble's main window until tiling.toml binds
+/// `toggle-nimble` itself or gives the key to another command: ⌥ ` on macOS.
+pub(crate) const DEFAULT_TOGGLE_NIMBLE: Option<&str> = if cfg!(target_os = "macos") {
+    Some("Alt+Backquote")
+} else {
+    None
+};
+
+/// The built-in `toggle-nimble` key, unless the settings bind the command
+/// anywhere or `taken` already holds the chord.
+fn default_toggle(
+    config: &ShortcutConfig,
+    taken: impl Fn(u32) -> bool,
+) -> Option<(Shortcut, Binding)> {
+    let named = |text: &str| Action::parse(text.trim()) == Some(Action::ToggleNimble);
+    let configured = config.direct.values().any(|value| match value {
+        ShortcutValue::Command(text) => named(text),
+        ShortcutValue::Run(_) => false,
+    }) || config.service.values().any(|text| named(text));
+    let key = parse(DEFAULT_TOGGLE_NIMBLE?).ok()?;
+    (!configured && !taken(key.id())).then_some((key, Binding::Window(Action::ToggleNimble)))
+}
+
 fn bindings(config: &ShortcutConfig, service: bool) -> Result<Bindings, String> {
     let mut out = Bindings::new();
     if service {
@@ -76,7 +99,42 @@ fn bindings(config: &ShortcutConfig, service: bool) -> Result<Bindings, String> 
             return Err(format!("Shortcut collision: {chord}"));
         }
     }
+    if !service && let Some((key, binding)) = default_toggle(config, |id| out.contains_key(&id)) {
+        out.insert(key.id(), (key, binding));
+    }
     Ok(out)
+}
+
+/// The keys that work while Nimble does not manage windows: those that show
+/// or hide Nimble. A mistake elsewhere in the settings does not stop them.
+fn standing(config: &ShortcutConfig) -> Bindings {
+    let mut out = Bindings::new();
+    let mut taken = BTreeSet::new();
+    for (chord, value) in &config.direct {
+        let Ok(key) = parse(chord) else { continue };
+        taken.insert(key.id());
+        if let ShortcutValue::Command(text) = value
+            && !key.mods.is_empty()
+            && Action::parse(text.trim()) == Some(Action::ToggleNimble)
+        {
+            out.insert(key.id(), (key, Binding::Window(Action::ToggleNimble)));
+        }
+    }
+    if let Some((key, binding)) = default_toggle(config, |id| taken.contains(&id)) {
+        out.insert(key.id(), (key, binding));
+    }
+    out
+}
+
+/// Which keys Nimble holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Scope {
+    /// None, such as while the person records a key.
+    Off,
+    /// Only the keys that show or hide Nimble, while it manages no windows.
+    Nimble,
+    /// Every configured key, while Nimble manages windows.
+    All,
 }
 
 /// How often a chord the system refused is tried again.
@@ -164,14 +222,19 @@ impl Shortcuts {
         keys: &impl Registrar,
         tx: &Sender<Event>,
         config: &ShortcutConfig,
-        active: bool,
+        scope: Scope,
         now: Instant,
     ) -> Result<Option<String>, String> {
-        let next = if active {
-            bindings(config, self.service)?
-        } else {
-            self.cancel();
-            Bindings::new()
+        let next = match scope {
+            Scope::All => bindings(config, self.service)?,
+            Scope::Nimble => {
+                self.cancel();
+                standing(config)
+            }
+            Scope::Off => {
+                self.cancel();
+                Bindings::new()
+            }
         };
         let retry = self.retry_at.is_some_and(|at| now >= at);
         if self.wanted == next && !retry {
@@ -303,7 +366,7 @@ mod tests {
         fake.refused.borrow_mut().insert(taken.to_string());
         let mut keys = Shortcuts::default();
         let now = Instant::now();
-        let refused = keys.sync(&fake, &tx, &config(), true, now).unwrap();
+        let refused = keys.sync(&fake, &tx, &config(), Scope::All, now).unwrap();
         assert_eq!(
             refused.as_deref(),
             Some(format!("Cannot register {taken}: HotKey already registered").as_str())
@@ -318,18 +381,21 @@ mod tests {
         // The same refusal is reported without asking the system again.
         fake.refused.borrow_mut().clear();
         assert!(
-            keys.sync(&fake, &tx, &config(), true, now)
+            keys.sync(&fake, &tx, &config(), Scope::All, now)
                 .unwrap()
                 .is_some()
         );
         assert!(!fake.live.borrow().contains(&taken.to_string()));
         // A few seconds later the chord is tried again.
         let later = now + RETRY_REFUSED;
-        assert_eq!(keys.sync(&fake, &tx, &config(), true, later).unwrap(), None);
+        assert_eq!(
+            keys.sync(&fake, &tx, &config(), Scope::All, later).unwrap(),
+            None
+        );
         assert!(fake.live.borrow().contains(&taken.to_string()));
         // Turning keys off releases every one.
         assert_eq!(
-            keys.sync(&fake, &tx, &config(), false, later).unwrap(),
+            keys.sync(&fake, &tx, &config(), Scope::Off, later).unwrap(),
             None
         );
         assert!(fake.live.borrow().is_empty());
@@ -349,12 +415,12 @@ mod tests {
         let action = Action::ToggleDisplayAwake;
         let chord = parse("Alt+C").unwrap();
         fake.refused.borrow_mut().insert(chord.to_string());
-        keys.sync(&fake, &tx, &config, true, now).unwrap();
+        keys.sync(&fake, &tx, &config, Scope::All, now).unwrap();
         assert_eq!(keys.direct_chord(action), None);
 
         fake.refused.borrow_mut().clear();
         let later = now + RETRY_REFUSED;
-        keys.sync(&fake, &tx, &config, true, later).unwrap();
+        keys.sync(&fake, &tx, &config, Scope::All, later).unwrap();
         assert_eq!(keys.direct_chord(action), Some(chord));
         assert_eq!(
             keys.key(chord.id(), true, later),
@@ -363,9 +429,9 @@ mod tests {
         assert_eq!(keys.key(chord.id(), true, later), None);
 
         keys.service();
-        keys.sync(&fake, &tx, &config, true, later).unwrap();
+        keys.sync(&fake, &tx, &config, Scope::All, later).unwrap();
         assert_eq!(keys.direct_chord(action), None);
-        keys.sync(&fake, &tx, &config, false, later).unwrap();
+        keys.sync(&fake, &tx, &config, Scope::Off, later).unwrap();
         assert_eq!(keys.direct_chord(action), None);
     }
 
@@ -379,7 +445,7 @@ mod tests {
         let mut keys = Shortcuts::default();
         keys.service();
         let error = keys
-            .sync(&fake, &tx, &config(), true, Instant::now())
+            .sync(&fake, &tx, &config(), Scope::All, Instant::now())
             .unwrap_err();
         assert!(error.starts_with("Cannot register "), "{error}");
     }
@@ -388,7 +454,7 @@ mod tests {
             "direct":{"Alt+Equal":"resize grow","Alt+Semicolon":"service","Alt+J":"focus left",
                 "Alt+1":"desk-switch 1","Alt+Shift+1":"desk-send 1","Alt+Tab":"desk-back",
                 "Alt+Comma":"desk-previous","Alt+Period":"desk-next","Alt+Enter":{"run":"open -a Terminal"},
-                "Alt+C":{"run":"open -a Calendar"}},
+                "Alt+C":{"run":"open -a Calendar"},"Alt+Shift+N":"toggle-nimble"},
             "service":{"J":"join left"}
         }))
         .unwrap()
@@ -565,5 +631,82 @@ mod tests {
         ]
         .into();
         assert!(bindings(&cfg, true).is_ok());
+    }
+
+    fn direct(value: serde_json::Value) -> ShortcutConfig {
+        serde_json::from_value(serde_json::json!({ "direct": value })).unwrap()
+    }
+
+    fn toggles(keys: &Bindings) -> Vec<String> {
+        keys.values()
+            .filter(|(_, binding)| *binding == Binding::Window(Action::ToggleNimble))
+            .map(|(key, _)| key.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn toggle_nimble_has_a_default_key_on_macos_only() {
+        let keys = bindings(&ShortcutConfig::default(), false).unwrap();
+        let expected: Vec<String> = DEFAULT_TOGGLE_NIMBLE
+            .map(|chord| parse(chord).unwrap().to_string())
+            .into_iter()
+            .collect();
+        assert_eq!(toggles(&keys), expected);
+        assert_eq!(cfg!(target_os = "macos"), DEFAULT_TOGGLE_NIMBLE.is_some());
+        // Service mode has only its own keys.
+        assert!(toggles(&bindings(&ShortcutConfig::default(), true).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn a_configured_toggle_key_or_chord_replaces_the_default() {
+        let moved = bindings(
+            &direct(serde_json::json!({"Alt+N": "toggle-nimble"})),
+            false,
+        )
+        .unwrap();
+        assert_eq!(toggles(&moved), vec![parse("Alt+N").unwrap().to_string()]);
+
+        let service: ShortcutConfig =
+            serde_json::from_value(serde_json::json!({"service": {"N": "toggle-nimble"}})).unwrap();
+        assert!(toggles(&bindings(&service, false).unwrap()).is_empty());
+
+        let taken = bindings(&direct(serde_json::json!({"Alt+Backquote": "next"})), false).unwrap();
+        assert!(toggles(&taken).is_empty());
+        assert_eq!(
+            taken[&parse("Alt+Backquote").unwrap().id()].1,
+            Binding::Window(Action::Next)
+        );
+    }
+
+    #[test]
+    fn only_toggle_keys_stay_while_nimble_manages_no_windows() {
+        let (tx, _rx) = mpsc::channel();
+        let fake = Fake::default();
+        let mut keys = Shortcuts::default();
+        let now = Instant::now();
+        let config = direct(serde_json::json!({
+            "Alt+J": "focus left",
+            "Alt+N": "toggle-nimble",
+            "Alt+Shift+J": "no such command",
+        }));
+        assert_eq!(keys.sync(&fake, &tx, &config, Scope::Nimble, now), Ok(None));
+        assert_eq!(
+            *fake.live.borrow(),
+            [parse("Alt+N").unwrap().to_string()].into()
+        );
+        assert_eq!(
+            keys.key(parse("Alt+N").unwrap().id(), true, now),
+            Some(Binding::Window(Action::ToggleNimble))
+        );
+        keys.sync(&fake, &tx, &config, Scope::Off, now).unwrap();
+        assert!(fake.live.borrow().is_empty());
+
+        // With nothing configured, the default key stays on macOS.
+        keys.sync(&fake, &tx, &ShortcutConfig::default(), Scope::Nimble, now)
+            .unwrap();
+        assert_eq!(
+            fake.live.borrow().len(),
+            usize::from(DEFAULT_TOGGLE_NIMBLE.is_some())
+        );
     }
 }

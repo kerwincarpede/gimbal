@@ -377,7 +377,7 @@ describe("Workspace bar system readings", () => {
       system_reading: () => initial,
     });
     render(<BarWindow />);
-    expect(await screen.findByRole("button", { name: "CPU unavailable" })).toHaveAttribute("title", "CPU unavailable");
+    expect(await screen.findByRole("button", { name: "CPU unavailable" })).not.toHaveAttribute("title");
     await waitFor(() => expect(calls.some(({ cmd }) => cmd === "system_reading")).toBe(true));
 
     await act(() => emit(systemReadingEvent("bar-local"), {
@@ -537,7 +537,7 @@ describe("System panel", () => {
     await act(() => emit(systemReadingEvent("bar-local"), detailedReading));
     const cpu = within(panel).getByRole("region", { name: "CPU" });
     const cpuSummary = screen.getByRole("button", { name: "CPU: 18%" });
-    expect(cpuSummary).toHaveAttribute("title", "CPU: 18%");
+    expect(cpuSummary).not.toHaveAttribute("title");
     expect(cpuSummary).toHaveAttribute("aria-expanded", "true");
     expect(cpuSummary.querySelector(".bar-cpu-chip")).not.toBeNull();
     expect(within(cpu).getByRole("img", { name: "CPU use over the last minute" })).toBeInTheDocument();
@@ -588,6 +588,40 @@ describe("System panel", () => {
     expect(within(largest).getAllByRole("listitem").map((app) => app.textContent)).toEqual(["1GhGhostty4.2 GB", "2ArArc2.5 GB"]);
     expect(within(memoryPanel).getByRole("button", { name: "Open Activity Monitor" })).toBeInTheDocument();
     expect(calls.filter(({ cmd }) => cmd === "system_reading")).toHaveLength(1);
+  });
+
+  it("opens a reading's panel on hover without the keyboard, moves it between readings and closes it on leaving", async () => {
+    const calls = mockSystem(displayState(3, true, "capsules"));
+    const cpu = await screen.findByRole("button", { name: "CPU: 18%" });
+    const bar = screen.getByRole("main");
+    fireEvent.pointerMove(cpu);
+    await screen.findByRole("dialog", { name: "CPU" });
+    expect(calls).toContainEqual({ cmd: "bar_panel_open", payload: { id: "cpu", hover: true } });
+
+    fireEvent.pointerMove(screen.getByRole("button", { name: /^Memory/ }));
+    await screen.findByRole("dialog", { name: "Memory" });
+    expect(calls).toContainEqual({ cmd: "bar_panel_open", payload: { id: "memory", hover: true } });
+
+    // Resting on the panel keeps it; leaving both closes it.
+    fireEvent.pointerMove(screen.getByRole("dialog", { name: "Memory" }));
+    fireEvent.pointerMove(bar);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(calls.filter(({ cmd }) => cmd === "bar_panel_close")).toHaveLength(1);
+  });
+
+  it("keeps a panel opened on hover once its reading is clicked", async () => {
+    const calls = mockSystem(displayState(3, true, "capsules"));
+    const cpu = await screen.findByRole("button", { name: "CPU: 18%" });
+    fireEvent.pointerMove(cpu);
+    await screen.findByRole("dialog", { name: "CPU" });
+    fireEvent.click(cpu);
+    fireEvent.pointerMove(screen.getByRole("main"));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(screen.getByRole("dialog", { name: "CPU" })).toBeInTheDocument();
+    expect(calls.some(({ cmd }) => cmd === "bar_panel_close")).toBe(false);
+    // A second click closes it.
+    fireEvent.click(cpu);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
   it("charts CPU and memory on fixed, labelled scales that can be inspected by keyboard and pointer", async () => {
@@ -783,8 +817,10 @@ describe("Centre wing", () => {
     let resize: () => void = () => {};
     const disconnect = vi.fn();
     vi.stubGlobal("ResizeObserver", class {
-      constructor(report: () => void) { resize = report; }
-      observe() { /* Trigger changes explicitly. */ }
+      constructor(private report: () => void) {}
+      // Only the wing's own observer is driven; the glass one watches capsules.
+      observe(target: Element) { if (target.closest(".centre-wing")) resize = this.report; }
+      unobserve() { /* Nothing to stop. */ }
       disconnect = disconnect;
     });
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, width, 32));
@@ -1205,7 +1241,7 @@ describe("Capsule motion", () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 4, 26, 22));
     await act(() => emit(BAR_STATE_EVENT, moved));
     expect(screen.getByRole("button", { name: "Workspace 1" })).toHaveAttribute("aria-current", "true");
-    expect(animate).toHaveBeenCalledWith([{ transform: "translateX(-100px)" }, { transform: "none" }], expect.objectContaining({ duration: 630 }));
+    expect(animate).toHaveBeenCalledWith([{ transform: "translateX(-100px)" }, { transform: "none" }], expect.objectContaining({ duration: 210, easing: "cubic-bezier(.3, .7, .1, 1)" }));
 
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     animate.mockClear();

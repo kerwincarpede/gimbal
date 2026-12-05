@@ -195,6 +195,11 @@ pub(in crate::bar) fn set_visible(app: &AppHandle, visible: bool) {
     }
 }
 
+/// Whether the user added any provider to check.
+pub(in crate::bar) fn configured(app: &AppHandle) -> bool {
+    !settings(app).providers.is_empty()
+}
+
 /// Whether a display shows the opt-in AI usage widget.
 pub(in crate::bar) fn shows_widget(display: &crate::bar::Display) -> bool {
     display
@@ -215,6 +220,11 @@ pub(in crate::bar) fn needs_catch_up(
 pub(super) fn current(app: &AppHandle, label: &str) -> Usage {
     let detail = crate::bar::macos::has_detail(app, label, crate::bar::panels::PanelId::AiUsage);
     shared(app).state.lock().unwrap().usage(detail)
+}
+
+/// The cached state with every provider's readings, without checking anything.
+pub(super) fn current_with_providers(app: &AppHandle) -> Usage {
+    shared(app).state.lock().unwrap().usage(true)
 }
 
 /// Sends a bar its cached state.

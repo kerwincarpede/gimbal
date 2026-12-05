@@ -74,6 +74,7 @@ export function useGlass(root: RefObject<HTMLElement | null>, theme: string, sle
     let frame = 0;
     const tick = () => {
       frame = 0;
+      watchSizes();
       const rects = glassRects(element, theme, sleeve);
       const key = JSON.stringify(rects);
       if (key !== last) {
@@ -91,6 +92,25 @@ export function useGlass(root: RefObject<HTMLElement | null>, theme: string, sle
     };
     const mutation = typeof MutationObserver === "function" ? new MutationObserver(moves) : null;
     mutation?.observe(element, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style"] });
+    // A capsule also changes size when only its text changes, such as the
+    // front app's name, which no attribute or child change reports.
+    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
+    const sized = new Set<Element>();
+    const watchSizes = () => {
+      if (!resize) return;
+      for (const target of element.querySelectorAll(glassSelector(theme, sleeve))) {
+        if (!sized.has(target)) {
+          sized.add(target);
+          resize.observe(target);
+        }
+      }
+      for (const target of sized) {
+        if (!target.isConnected) {
+          sized.delete(target);
+          resize.unobserve(target);
+        }
+      }
+    };
     const events = ["animationstart", "transitionrun", MOTION_EVENT] as const;
     for (const name of events) element.addEventListener(name, schedule);
     // The window grows and shrinks around panels.
@@ -99,6 +119,7 @@ export function useGlass(root: RefObject<HTMLElement | null>, theme: string, sle
     return () => {
       if (frame) cancelAnimationFrame(frame);
       mutation?.disconnect();
+      resize?.disconnect();
       for (const name of events) element.removeEventListener(name, schedule);
       window.removeEventListener("resize", schedule);
       if (last !== "[]") void barGlassUpdate([]).catch(() => {});

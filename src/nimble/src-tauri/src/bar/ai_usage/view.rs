@@ -14,7 +14,8 @@ pub(super) enum Tone {
     /// A healthy balance.
     #[default]
     Ok,
-    /// Below 30%, or behind pace.
+    /// Below 30%. Being behind pace shows as the pace mark and a warning,
+    /// so a full balance never reads as low.
     Warn,
     /// Below 10%.
     Bad,
@@ -159,10 +160,10 @@ fn pace(limit: &Limit, now: i64) -> Paced {
     }
 }
 
-fn tone(remaining: u8, behind: bool) -> Tone {
+fn tone(remaining: u8) -> Tone {
     if remaining < 10 {
         Tone::Bad
-    } else if remaining < 30 || behind {
+    } else if remaining < 30 {
         Tone::Warn
     } else {
         Tone::Ok
@@ -216,7 +217,7 @@ fn provider_view(id: &str, provider: &Provider, now: i64, stale_after: i64) -> P
                 name: limit.name.clone(),
                 group: limit.group.clone(),
                 remaining,
-                tone: tone(remaining, behind.is_some()),
+                tone: tone(remaining),
                 resets_at: limit.resets_at,
                 resets_in_minutes: limit
                     .resets_at
@@ -341,7 +342,7 @@ mod tests {
         let limit = &view.limits[0];
         assert_eq!(limit.pace, Some(58));
         assert_eq!(limit.behind, Some(18));
-        assert_eq!(limit.tone, Tone::Warn);
+        assert_eq!(limit.tone, Tone::Ok);
         let warning = view.warning.unwrap();
         assert_eq!(warning.limit, "Weekly");
         assert_eq!(warning.behind, 18);
@@ -372,12 +373,11 @@ mod tests {
 
     #[test]
     fn tones_follow_the_thresholds() {
-        assert_eq!(tone(80, false), Tone::Ok);
-        assert_eq!(tone(80, true), Tone::Warn);
-        assert_eq!(tone(29, false), Tone::Warn);
-        assert_eq!(tone(30, false), Tone::Ok);
-        assert_eq!(tone(9, true), Tone::Bad);
-        assert_eq!(tone(10, false), Tone::Warn);
+        assert_eq!(tone(80), Tone::Ok);
+        assert_eq!(tone(29), Tone::Warn);
+        assert_eq!(tone(30), Tone::Ok);
+        assert_eq!(tone(9), Tone::Bad);
+        assert_eq!(tone(10), Tone::Warn);
     }
 
     #[test]
@@ -496,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ring_is_amber_when_any_limit_is_behind_pace_and_red_below_ten() {
+    fn the_ring_is_amber_below_thirty_and_red_below_ten_but_not_for_pace() {
         let mut file = Readings::new();
         file.insert(
             "a".into(),
@@ -504,7 +504,9 @@ mod tests {
         );
         let view = build(&file, NOW, STALE_AFTER);
         assert_eq!(view.summary.percent, Some(60));
-        assert_eq!(view.summary.tone, Tone::Warn);
+        assert_eq!(view.summary.tone, Tone::Ok);
+        file.insert("c".into(), provider(0, vec![limit("Weekly", 25.0, None)]));
+        assert_eq!(build(&file, NOW, STALE_AFTER).summary.tone, Tone::Warn);
         file.insert("b".into(), provider(0, vec![limit("Daily", 8.0, None)]));
         assert_eq!(build(&file, NOW, STALE_AFTER).summary.tone, Tone::Bad);
     }

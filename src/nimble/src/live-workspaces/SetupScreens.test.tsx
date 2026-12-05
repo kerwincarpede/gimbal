@@ -108,6 +108,7 @@ describe("Keys", () => {
     });
     expect(Object.keys(saves[0].shortcuts?.direct ?? {})).toHaveLength(27);
     expect(await screen.findByRole("button", { name: "Keep the display awake: ⌥C. Press to record a new key." })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Show or hide Nimble: ⌥`\. Press/ })).toBeVisible();
     expect(await screen.findByRole("button", { name: "Switch to Mail: ⌥3. Press to record a new key." })).toBeVisible();
 
     // Record a new key for Web, then reload the page from what was saved.

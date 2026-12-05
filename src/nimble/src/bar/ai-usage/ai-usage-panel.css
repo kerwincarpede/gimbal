@@ -110,11 +110,14 @@
   overflow-wrap: anywhere;
 }
 
-.bar-ai-limit-name small {
-  display: block;
+.bar-ai-limit-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Limits of one model group sit under its name, so each row stays one line. */
+.bar-ai-group {
+  margin-block-start: 2px;
   color: var(--p-ink-2);
-  font-size: 10.5px;
-  line-height: 1.25;
+  font-size: 11px;
+  font-weight: 560;
 }
 
 .bar-ai-limit-name em {
@@ -158,12 +161,12 @@
 .bar-ai-pace {
   position: absolute;
   z-index: 1;
-  inset-block: -4px;
-  inline-size: 3px;
-  margin-inline-start: -1.5px;
-  border-radius: 2px;
+  inset-block: -2px;
+  inline-size: 2px;
+  margin-inline-start: -1px;
+  border-radius: 1px;
   background: var(--p-ink);
-  box-shadow: 0 0 0 1.5px rgb(var(--glass-rgb, 18 20 24));
+  box-shadow: 0 0 0 1px rgb(var(--glass-rgb, 18 20 24));
 }
 
 .bar-ai-provider[data-status="stale"] .bar-ai-fill { opacity: 0.45; }
@@ -194,8 +197,8 @@
 }
 
 .bar-ai-legend i {
-  width: 3px;
-  height: 14px;
+  width: 2px;
+  height: 12px;
   border-radius: 2px;
   background: var(--p-ink);
 }

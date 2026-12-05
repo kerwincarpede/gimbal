@@ -1,10 +1,10 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import { Icon } from "../app/icons";
 import { liveWorkspaces } from "../live-workspaces/api";
-import { BAR_FOCUS_EVENT, BAR_PARKED_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, BAR_WING_FOLD_EVENT, barFocusPass, barPanelClose, barPanelOpen, barRelease, barState, type BarFocusStart, type BarPanelId, type BarState } from "./api";
+import { BAR_FOCUS_EVENT, BAR_PARKED_EVENT, BAR_POINTER_LEFT_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, BAR_WING_FOLD_EVENT, barFocusPass, barPanelClose, barPanelOpen, barRelease, barState, type BarFocusStart, type BarPanelId, type BarState } from "./api";
 import { CentreWing } from "./centre-wing/CentreWing";
 import { stopDisplayAwake } from "./device/api";
 import { DeviceWidget } from "./device/DeviceWidget";
@@ -24,6 +24,7 @@ import { capsuleRow, presetValues } from "./preset";
 import { presetStyle } from "./presetStyle";
 import { useGlass } from "./glass";
 import { closeIntoCapsule, useMarkerGlide } from "./barMotion";
+import { HOVER_CLOSE_MS, HOVER_OPEN_MS, HOVER_SWITCH_MS, hoverPanel } from "./hover";
 import "./bar.css";
 import "./motion.css";
 
@@ -77,9 +78,78 @@ function Bar() {
   const panelSession = panel?.session ?? null;
   const [pointerSession, setPointerSession] = useState<number | null | undefined>(undefined);
   const hovering = pointerSession === panelSession;
-  const pointerMoved = () => { if (!hovering) setPointerSession(panelSession); };
-  const pointerLeft = () => setPointerSession(undefined);
   const changingPanel = useRef(false);
+  const leaveForHoverRef = useRef(() => {});
+  const cancelHoverRef = useRef(() => {});
+  // Readings open their panel when the pointer rests on them. A panel opened
+  // that way closes once the pointer leaves it and its reading; a click on
+  // the reading keeps it open.
+  const openPanel = useRef(panel);
+  const openedByHover = useRef(false);
+  const hoverTimer = useRef<{ key: string; timer: number } | null>(null);
+  const cancelHover = () => {
+    if (hoverTimer.current) window.clearTimeout(hoverTimer.current.timer);
+    hoverTimer.current = null;
+  };
+  const scheduleHover = (key: string, delay: number, action: () => void) => {
+    if (hoverTimer.current?.key === key) return;
+    cancelHover();
+    hoverTimer.current = { key, timer: window.setTimeout(() => { hoverTimer.current = null; action(); }, delay) };
+  };
+  const openOnHover = (id: BarPanelId, trigger: HTMLButtonElement) => {
+    if (!trigger.isConnected || openPanel.current?.id === id) return;
+    if (changingPanel.current) {
+      scheduleHover(`open:${id}`, 50, () => openOnHover(id, trigger));
+      return;
+    }
+    openedByHover.current = true;
+    setPanelTrigger(trigger);
+    changePanel(() => barPanelOpen(id, true));
+  };
+  const closeOnLeave = () => {
+    if (!openedByHover.current || !openPanel.current) return;
+    if (changingPanel.current) {
+      scheduleHover("close", 50, closeOnLeave);
+      return;
+    }
+    openedByHover.current = false;
+    changePanel(closeFromBar);
+  };
+  const leaveForHover = () => {
+    if (openedByHover.current && openPanel.current) scheduleHover("close", HOVER_CLOSE_MS, closeOnLeave);
+    else cancelHover();
+  };
+  const hoverMoved = (target: EventTarget | null) => {
+    if (keyboard) return;
+    if (target instanceof Element && target.closest(".bar-panel")) {
+      cancelHover();
+      return;
+    }
+    const reading = hoverPanel(target);
+    const open = openPanel.current;
+    if (!reading) {
+      leaveForHover();
+      return;
+    }
+    if (open?.id === reading.id) cancelHover();
+    else if (open?.id !== "overview") {
+      scheduleHover(`open:${reading.id}`, open ? HOVER_SWITCH_MS : HOVER_OPEN_MS, () => openOnHover(reading.id, reading.trigger));
+    }
+  };
+  // Timers and Rust's events read the latest panel and handlers.
+  useLayoutEffect(() => {
+    openPanel.current = panel;
+    leaveForHoverRef.current = leaveForHover;
+    cancelHoverRef.current = cancelHover;
+  });
+  const pointerMoved = (event: React.PointerEvent) => {
+    if (!hovering) setPointerSession(panelSession);
+    hoverMoved(event.target);
+  };
+  const pointerLeft = () => {
+    setPointerSession(undefined);
+    leaveForHover();
+  };
   const run = (action: Promise<unknown>) => {
     setFailure(null);
     void action.catch((error: unknown) => setFailure(String(error)));
@@ -102,11 +172,20 @@ function Bar() {
       if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     }));
   };
-  const togglePanel = (id: BarPanelId, trigger: HTMLButtonElement) => changePanel(() => {
-    if (panel?.id === id) return closeFromBar();
-    setPanelTrigger(trigger);
-    return barPanelOpen(id);
-  });
+  const togglePanel = (id: BarPanelId, trigger: HTMLButtonElement) => {
+    cancelHover();
+    // A click on the reading whose panel opened on hover keeps it open.
+    if (panel?.id === id && openedByHover.current) {
+      openedByHover.current = false;
+      return;
+    }
+    openedByHover.current = false;
+    changePanel(() => {
+      if (panel?.id === id) return closeFromBar();
+      setPanelTrigger(trigger);
+      return barPanelOpen(id);
+    });
+  };
   const toggleOverview = (trigger: HTMLButtonElement) => togglePanel("overview", trigger);
   const switchTo = (name: string) => run(liveWorkspaces({ kind: "manage", action: { switch: name } }));
 
@@ -185,6 +264,19 @@ function Bar() {
   });
 
   useEffect(() => {
+    if (!panel) openedByHover.current = false;
+  }, [panel]);
+
+  useEffect(() => {
+    // Rust sees the pointer leave this window even when WebKit does not.
+    const left = getCurrentWindow().listen(BAR_POINTER_LEFT_EVENT, () => leaveForHoverRef.current());
+    return () => {
+      cancelHoverRef.current();
+      void left.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, []);
+
+  useEffect(() => {
     if (!keyboard) return;
     // Clicking away or another app taking the keyboard ends it.
     window.addEventListener("blur", leave);
@@ -239,7 +331,7 @@ function Bar() {
   // `bar` is set once the first state renders, so these hooks wait for the layout.
   useGlass(bar, active.theme, active.sleeve, state && !parked ? `${state.display.layout}:${state.display.id}` : null);
   const currentName = state?.workspaces.rows.find((row) => row.showing && row.displayId === state.display.id)?.name ?? null;
-  useMarkerGlide(bar, currentName, capsuleMotion, active.speed, active.bounce, active.sweep);
+  useMarkerGlide(bar, currentName, capsuleMotion, active.speed, active.sweep);
 
   if (!state || parked) return null;
   const { display, workspaces } = state;

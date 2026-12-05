@@ -56,7 +56,7 @@ export function SystemWidget({ kind, iconOnly, expanded, onClick }: {
   const description = iconOnly ? label : percent === null ? `${label} unavailable` : `${label}: ${percent}%`;
   return (
     <button type="button" className={`bar-slot bar-system-reading bar-system-${kind}`} aria-label={description}
-      title={description} aria-haspopup="dialog" aria-expanded={expanded} data-panel-trigger onClick={onClick}>
+      aria-haspopup="dialog" aria-expanded={expanded} data-panel-trigger onClick={onClick}>
       {kind === "cpu" ? (
         <svg className="i bar-cpu-chip" viewBox="0 0 16 16" aria-hidden="true">
           <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" />

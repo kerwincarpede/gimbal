@@ -148,7 +148,7 @@ it("keeps Default read-only and edits a user preset live", async () => {
   expect(editable).not.toBeDisabled();
   fireEvent.change(editable, { target: { value: "28" } });
   await waitFor(() => expect(calls).toContainEqual({ cmd: "bar_settings", payload: { preset: { save: { name: "Default copy", values: { ...values, capH: 2800 } } } } }));
-  expect(within(screen.getByRole("group", { name: "Shape" })).getByText("28 pt")).toBeInTheDocument();
+  expect(screen.getByRole("slider", { name: "Height" }).nextElementSibling).toHaveTextContent("28 pt");
 });
 
 it("renames a user preset once, cancels with Escape and deletes back to Default", async () => {

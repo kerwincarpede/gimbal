@@ -1,5 +1,4 @@
 .bar-device-widget { color: var(--bar-ink); }
-.bar-device-widget[aria-expanded="true"] { background: var(--surface); }
 .bar-device-date { color: var(--bar-ink); }
 
 /* Readings use full ink; only the battery's state adds colour. */

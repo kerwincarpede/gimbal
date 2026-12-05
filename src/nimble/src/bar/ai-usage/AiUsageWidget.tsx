@@ -44,7 +44,7 @@ function ProviderBalances({ balances, expanded, onClick }: {
 }) {
   const description = `AI usage: ${balances.map(balanceText).join("; ")}`;
   return (
-    <button type="button" className="bar-slot bar-ai-reading bar-ai-providers" aria-label={description} title={description}
+    <button type="button" className="bar-slot bar-ai-reading bar-ai-providers" aria-label={description}
       aria-haspopup="dialog" aria-expanded={expanded} data-panel-trigger onClick={onClick}>
       {balances.map((balance) => {
         const state = balance.percent === null ? "none" : balance.stale ? "stale" : "live";
@@ -75,7 +75,7 @@ export function AiUsageWidget({ expanded, onClick }: {
   const state = percent === null ? "none" : summary?.stale ? "stale" : "live";
   const age = summary?.ageMinutes ?? null;
   return (
-    <button type="button" className="bar-slot bar-ai-reading" aria-label={description} title={description}
+    <button type="button" className="bar-slot bar-ai-reading" aria-label={description}
       aria-haspopup="dialog" aria-expanded={expanded} data-panel-trigger
       data-state={state} data-tone={summary?.tone ?? "ok"} onClick={onClick}>
       <svg className="bar-ai-ring" viewBox="0 0 16 16" aria-hidden="true">

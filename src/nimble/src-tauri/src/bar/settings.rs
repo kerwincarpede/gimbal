@@ -46,6 +46,21 @@ fn shown() -> bool {
     true
 }
 
+/// A display's widgets with the AI usage widget on when providers are added
+/// and the display never chose it, so it shows on every display.
+pub(super) fn with_ai_default(
+    mut widgets: Vec<WidgetSetting>,
+    ai_configured: bool,
+) -> Vec<WidgetSetting> {
+    if ai_configured && !widgets.iter().any(|widget| widget.id == "ai") {
+        widgets.push(WidgetSetting {
+            id: "ai".into(),
+            enabled: true,
+        });
+    }
+    widgets
+}
+
 /// A connected display and its saved choices. Mirrors `BarDisplayStatus` in `src/bar/api.ts`.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -197,6 +212,7 @@ pub(crate) async fn bar_settings(
                 crate::runtime::announce_change(&app, &revision);
             }
             let saved = load(&app);
+            let ai_configured = super::ai_usage::configured(&app);
             let displays = super::connected_displays(&app)
                 .into_iter()
                 .map(|(id, name, notched)| {
@@ -206,7 +222,7 @@ pub(crate) async fn bar_settings(
                         name,
                         notched,
                         layout: stored_layout(&choice.layout).into(),
-                        widgets: choice.widgets,
+                        widgets: with_ai_default(choice.widgets, ai_configured),
                     }
                 })
                 .collect();
@@ -236,7 +252,7 @@ pub(crate) async fn bar_settings(
 
 #[cfg(test)]
 mod tests {
-    use super::{BarSettings, DisplayChange, WidgetSetting, stored_layout};
+    use super::{BarSettings, DisplayChange, WidgetSetting, stored_layout, with_ai_default};
     use crate::runtime::{config::ConfigStore, settings};
     use serde_json::json;
 
@@ -253,6 +269,23 @@ mod tests {
         settings::save(&store, "bar", json!({"enabled": true})).unwrap();
         assert!(load().enabled);
         assert!(settings::check_settings(&json!({"bar": {"enabled": "on"}})).is_err());
+    }
+
+    #[test]
+    fn the_ai_widget_shows_once_providers_are_added_unless_the_display_chose() {
+        let ai = |widgets: &[WidgetSetting]| {
+            widgets
+                .iter()
+                .find(|widget| widget.id == "ai")
+                .map(|widget| widget.enabled)
+        };
+        assert_eq!(ai(&with_ai_default(Vec::new(), false)), None);
+        assert_eq!(ai(&with_ai_default(Vec::new(), true)), Some(true));
+        let chosen = vec![WidgetSetting {
+            id: "ai".into(),
+            enabled: false,
+        }];
+        assert_eq!(ai(&with_ai_default(chosen, true)), Some(false));
     }
 
     #[test]

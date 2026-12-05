@@ -21,6 +21,7 @@ describe("keyName", () => {
       ["Equal", "="],
       ["BracketLeft", "["],
       ["BracketRight", "]"],
+      ["Backquote", "`"],
     ];
     for (const [code, name] of punctuation) expect(keyName(code, "windows")).toBe(name);
   });

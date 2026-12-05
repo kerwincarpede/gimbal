@@ -15,6 +15,7 @@ export type PresetFigures = "tabular" | "proportional";
 export type PresetOpen = "grow" | "drop";
 export type PresetRailAlign = "centre" | "top";
 export type PresetWorkspacesPlace = "notch" | "auto" | "left";
+export type PresetCapsuleAlign = "edges" | "notch";
 
 /** Every value the bar draws from, in studio units. */
 export interface PresetValues {
@@ -63,6 +64,7 @@ export interface PresetValues {
   intro: boolean;
   railAlign: PresetRailAlign;
   wsPlace: PresetWorkspacesPlace;
+  capAlign: PresetCapsuleAlign;
 }
 
 /** Mirrors `Preset` in src-tauri/src/bar/preset.rs: the same keys, with numbers in whole hundredths. */
@@ -76,11 +78,11 @@ type SwitchKey = { [K in keyof PresetValues]: PresetValues[K] extends boolean ? 
 export const DEFAULT_PRESET: PresetValues = {
   theme: "glass", group: "grouped", sleeve: "black", ink: "auto",
   blur: 32, tint: 0.2, sat: 1.45, rim: 0.55, edgeA: 0.22, shadow: 0.7, spec: 0.5, pblur: 40, ptint: 0.2,
-  capH: 32, capR: 10, gap: 6, capPad: 3, itemGap: 3, inset: 4, edge: 8, dividers: true, panelR: 16,
+  capH: 32, capR: 10, gap: 6, capPad: 3, itemGap: 3, inset: 6, edge: 28, dividers: true, panelR: 16,
   flare: 10, sleeveR: 12, sleevePad: 7, camPad: 8, slot: 26, slotH: 22, slotR: 6, cur: "pill", extH: 32, extCam: false,
   font: "geist", size: 13, weight: 500, tracking: 0, nums: "tabular",
   speed: 1.5, bounce: 1, stagger: 40, open: "grow", sweep: true, intro: true,
-  railAlign: "centre", wsPlace: "notch",
+  railAlign: "centre", wsPlace: "notch", capAlign: "edges",
 };
 
 export const DEFAULT_PRESET_NAME = "Default";
@@ -106,6 +108,7 @@ export const PRESET_SECTIONS: { title: string; fields: PresetField[] }[] = [
   { title: "Layout", fields: [
     choice("theme", "Theme", [["glass", "Glass"], ["black", "Black"]]),
     choice("group", "Capsules", [["grouped", "Grouped"], ["separate", "Single"], ["tray", "Tray"], ["tabs", "Tabs"]]),
+    choice("capAlign", "Capsules sit", [["edges", "At the edges"], ["notch", "Beside the notch"]]),
     choice("railAlign", "Rail sits", [["centre", "Centred"], ["top", "Under notch"]]),
     toggle("dividers", "Dividers", "Hairlines between readings"),
   ] },

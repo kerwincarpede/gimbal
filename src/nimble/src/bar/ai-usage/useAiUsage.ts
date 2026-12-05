@@ -17,7 +17,13 @@ export function useAiUsage() {
   useEffect(() => {
     let disposed = false;
     const update = (next: AiUsage) => {
-      if (!disposed) setUsage((current) => !current || next.revision >= current.revision ? next : current);
+      if (disposed) return;
+      setUsage((current) => {
+        if (current && next.revision < current.revision) return current;
+        // Providers arrive only while a panel is open. Keeping the last ones
+        // lets the panel open on them at once, then update in place.
+        return next.providers === null && current?.providers ? { ...next, providers: current.providers } : next;
+      });
     };
     // Subscribe before fetching so a change during mount isn't lost.
     const window = getCurrentWindow();

@@ -31,6 +31,8 @@ pub enum Action {
     BarFocus,
     /// Starts or stops keeping the display awake, without editing a layout.
     ToggleDisplayAwake,
+    /// Shows Nimble's main window, or hides it when it already has focus.
+    ToggleNimble,
 }
 
 impl Action {
@@ -52,6 +54,7 @@ impl Action {
             "service" => Service,
             "bar-focus" => BarFocus,
             "toggle-display-awake" => ToggleDisplayAwake,
+            "toggle-nimble" => ToggleNimble,
             _ => {
                 let (verb, dir) = command.split_once(' ')?;
                 let dir = match dir {
@@ -609,6 +612,13 @@ mod tests {
                 .edit(ToggleDisplayAwake, 1, AREA, NO_GAPS, 0)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn toggle_nimble_is_a_command_without_arguments_and_never_edits_the_tree() {
+        assert_eq!(Action::parse("toggle-nimble"), Some(ToggleNimble));
+        assert_eq!(Action::parse("toggle-nimble now"), None);
+        assert!(tree().edit(ToggleNimble, 1, AREA, NO_GAPS, 0).is_err());
     }
 
     #[test]

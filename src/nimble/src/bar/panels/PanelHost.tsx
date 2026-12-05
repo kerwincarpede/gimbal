@@ -6,7 +6,7 @@ import { CpuPanel, MemoryPanel } from "../system/SystemPanel";
 import { Overview } from "./Overview";
 import { PanelHeader } from "./PanelHeader";
 import { PanelTitleContext } from "./titleContext";
-import { movePanelFromLast, rememberPanel } from "../barMotion";
+import { MOTION_EVENT, PANEL_MOVING, movePanelFromLast, rememberPanel } from "../barMotion";
 import "./panels.css";
 
 interface ContentProps {
@@ -99,6 +99,22 @@ export function PanelHost({ panel, displayId, layout, trigger: openedBy, onSwitc
     movePanelFromLast(host, speed);
     return () => rememberPanel(host);
   }, [layout]);
+
+  // Native glass cannot follow the opening's fade and clip, so it waits
+  // behind a panel until it has grown in, and nothing scrolls meanwhile.
+  useLayoutEffect(() => {
+    const host = element.current;
+    const running = host && typeof host.getAnimations === "function" ? host.getAnimations() : [];
+    if (!host || running.length === 0) return;
+    host.classList.add(PANEL_MOVING);
+    let settled = false;
+    void Promise.allSettled(running.map((animation) => animation.finished)).then(() => {
+      if (settled) return;
+      host.classList.remove(PANEL_MOVING);
+      host.dispatchEvent(new Event(MOTION_EVENT, { bubbles: true }));
+    });
+    return () => { settled = true; };
+  }, []);
 
   useLayoutEffect(() => {
     if (takesFocus) title_.current?.focus({ preventScroll: true });

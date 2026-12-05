@@ -85,13 +85,9 @@ pub fn tray_command(id: &str) -> Option<TrayCommand> {
     }
 }
 
-/// Shows and focuses the main window.
+/// Shows and focuses the main window inside its display's tiling area.
 pub fn reopen<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(window) = app.get_webview_window(MAIN) {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    crate::main_window::show(app);
 }
 
 /// Quits for real, releasing any keys the leader holds first.
@@ -116,6 +112,10 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEven
         }
         WindowEvent::Focused(false) if dismisses_on_blur(window.label()) => {
             crate::leader::on_blur(window.app_handle());
+        }
+        // A zoom, drag or resize ends inside the tiling area, as tiled windows do.
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) if window.label() == MAIN => {
+            crate::main_window::settle(window.app_handle());
         }
         _ => {}
     }

@@ -82,7 +82,8 @@ it("shows each provider's mark and lowest balance in provider-id order By provid
   const button = await screen.findByRole("button", {
     name: "AI usage: Claude: 64% left (Weekly); Codex: no reading; Gemini: 35% left (Daily), 33 min old; zed: 8% left (Monthly)",
   });
-  expect(button).toHaveAttribute("title", button.getAttribute("aria-label"));
+  // Hover opens the panel, so no tooltip covers it.
+  expect(button).not.toHaveAttribute("title");
   const items = Array.from(button.querySelectorAll<HTMLElement>(".bar-ai-provider-balance"));
   expect(items.map((item) => item.dataset.provider)).toEqual(["claude", "codex", "gemini", "zed-ai"]);
   expect(items.map((item) => item.querySelector(".bar-ai-value")?.textContent)).toEqual(["64%", "—", "35%", "8%"]);

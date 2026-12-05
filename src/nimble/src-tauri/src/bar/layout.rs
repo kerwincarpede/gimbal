@@ -5,9 +5,8 @@ use crate::tiling::Rect;
 /// The height of a bar along the top, or more where a camera needs it.
 pub(super) const BAR_HEIGHT: f64 = 32.0;
 
-/// The row the Default preset's capsules need: 32 points tall, 4 from the
-/// top, and room for their shadow. Other presets pass their own row to
-/// `geometry_with_row`.
+/// A capsule row for these tests: 32 points tall, 4 from the top, and room
+/// for their shadow. Presets pass their own row to `geometry_with_row`.
 #[cfg(test)]
 pub(super) const CAPSULE_ROW: f64 = 44.0;
 
@@ -101,6 +100,14 @@ pub(super) fn in_shadow_room(closed: Frame, margin: f64, pointer: (f64, f64)) ->
         && pointer.0 < closed.x + closed.width
         && pointer.1 >= closed.y
         && pointer.1 < closed.y + margin
+}
+
+/// Whether the pointer is inside a window's frame, in AppKit points.
+pub(super) fn contains(frame: Frame, pointer: (f64, f64)) -> bool {
+    pointer.0 >= frame.x
+        && pointer.0 < frame.x + frame.width
+        && pointer.1 >= frame.y
+        && pointer.1 < frame.y + frame.height
 }
 
 /// The edges a bar claims, in top-left desktop coordinates.
@@ -496,6 +503,15 @@ mod tests {
         assert!(!in_shadow_room(window, SHADOW_BELOW, (100.0, 940.0)));
         assert!(!in_shadow_room(window, SHADOW_BELOW, (1600.0, 920.0)));
         assert!(!in_shadow_room(window, 0.0, (100.0, 920.0)));
+    }
+
+    #[test]
+    fn the_pointer_is_inside_a_window_up_to_its_far_edges() {
+        let window = frame(0.0, 914.0, 1512.0, 68.0);
+        assert!(contains(window, (0.0, 914.0)));
+        assert!(contains(window, (1511.0, 981.0)));
+        assert!(!contains(window, (1512.0, 920.0)));
+        assert!(!contains(window, (100.0, 913.0)));
     }
 
     #[test]

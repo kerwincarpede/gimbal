@@ -20,7 +20,7 @@ pub(super) use state::Changes;
 pub(crate) use state::Usage;
 #[cfg(target_os = "macos")]
 pub(super) use worker::{
-    catch_up_panel, needs_catch_up, send_current, set_visible, shows_widget, start,
+    catch_up_panel, configured, needs_catch_up, send_current, set_visible, shows_widget, start,
 };
 
 /// Persisted under `aiUsage` in `settings.toml`.
@@ -119,7 +119,9 @@ pub(crate) fn ai_usage(window: tauri::WebviewWindow) -> Result<Usage, String> {
         if !window.label().starts_with("bar-") {
             return Err("This window has no Workspace bar.".into());
         }
-        Ok(worker::current(window.app_handle(), window.label()))
+        // A new page gets the cached providers too, so its first panel opens
+        // on the last readings rather than growing as they arrive.
+        Ok(worker::current_with_providers(window.app_handle()))
     }
     #[cfg(not(target_os = "macos"))]
     {

@@ -41,6 +41,7 @@ pub(super) enum Verb {
     Service,
     BarFocus,
     ToggleDisplayAwake,
+    ToggleNimble,
     WorkspaceSwitch,
     WorkspaceNext,
     WorkspacePrevious,
@@ -76,6 +77,7 @@ impl From<Action> for Verb {
             Action::Service => Self::Service,
             Action::BarFocus => Self::BarFocus,
             Action::ToggleDisplayAwake => Self::ToggleDisplayAwake,
+            Action::ToggleNimble => Self::ToggleNimble,
         }
     }
 }
@@ -221,6 +223,12 @@ mod tests {
             json!("toggle-display-awake")
         );
         assert!(Verb::from_cli("toggle-display-awake off").is_none());
+    }
+
+    #[test]
+    fn toggle_nimble_is_logged_by_its_own_name() {
+        let verb = Verb::from_cli("toggle-nimble").unwrap();
+        assert_eq!(serde_json::to_value(verb).unwrap(), json!("toggle-nimble"));
     }
 
     #[test]

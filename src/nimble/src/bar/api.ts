@@ -113,9 +113,13 @@ export interface BarOverviewTile {
   height: number;
 }
 
-export function barPanelOpen(id: BarPanelId): Promise<void> {
-  return invoke("bar_panel_open", { id });
+/** Opens a panel. One opened by hovering leaves the keyboard with the app in front. */
+export function barPanelOpen(id: BarPanelId, hover = false): Promise<void> {
+  return invoke("bar_panel_open", hover ? { id, hover } : { id });
 }
+
+/** Sent to a bar whose panel opened on hover once the pointer leaves its window. */
+export const BAR_POINTER_LEFT_EVENT = "bar://pointer-left";
 
 export function barPanelClose(): Promise<void> {
   return invoke("bar_panel_close");

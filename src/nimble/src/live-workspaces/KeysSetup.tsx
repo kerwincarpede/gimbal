@@ -8,7 +8,7 @@ import { recordedKey } from "../leader/triggers";
 import { liveWorkspaces } from "./api";
 import type { Platform } from "../runtime/types";
 import {
-  applyPlan, assess, bind, chordId, chordsFor, clearAll, digitsOutOfOrder, refusedChords, renumber, shortChord,
+  applyPlan, assess, bind, chordId, chordsFor, clearAll, DEFAULT_TOGGLE_NIMBLE, defaultToggleActive, digitsOutOfOrder, refusedChords, renumber, shortChord,
   setWrap, suggestions, unbind, windowCells, wrapState, type KeyCell, type Planned, type WindowCommand,
 } from "./keyBindings";
 import { plateStyle } from "./presentation";
@@ -28,6 +28,7 @@ const WINDOW_NAMES: Record<WindowCommand, string> = {
   balance: "Even out sizes", "toggle-layout": "Tiles or Accordion", "toggle-float": "Float or tile",
   "toggle-fullscreen": "Fill the display", flatten: "Flatten the layout", "close-others": "Close other windows",
   "bar-focus": "Focus the Workspace bar", "toggle-display-awake": "Keep the display awake",
+  "toggle-nimble": "Show or hide Nimble",
 };
 
 /** What each single window key does, under its name. */
@@ -37,12 +38,13 @@ const WINDOW_HINTS: Partial<Record<WindowCommand, string>> = {
   "toggle-fullscreen": "Inside the edge gaps; press again to go back", flatten: "Puts every window back in one row",
   "bar-focus": "Arrows move, Return switches, Esc leaves",
   "toggle-display-awake": "Press again to let the display sleep",
+  "toggle-nimble": "Built in on macOS, and works with management off",
 };
 
 const DIRECTIONS = ["left", "down", "up", "right"] as const;
 const DIRECTION_NAMES = { left: "Left", down: "Down", up: "Up", right: "Right" } as const;
 const GRID_VERBS = [["focus", "Focus", "Move focus to the neighbouring window"], ["move", "Move", "Swap the window with its neighbour"], ["join", "Join", "Group the window with its neighbour"]] as const;
-const SINGLE_COMMANDS: WindowCommand[] = ["previous", "next", "resize shrink", "resize grow", "balance", "toggle-layout", "toggle-float", "toggle-fullscreen", "flatten", "close-others", "bar-focus", "toggle-display-awake"];
+const SINGLE_COMMANDS: WindowCommand[] = ["previous", "next", "resize shrink", "resize grow", "balance", "toggle-layout", "toggle-float", "toggle-fullscreen", "flatten", "close-others", "bar-focus", "toggle-display-awake", "toggle-nimble"];
 
 function cellName(cell: KeyCell): string {
   switch (cell.kind) {
@@ -221,7 +223,9 @@ export default function KeysSetup({ snapshot, disabled, save, saveStatus }: Setu
   };
   const cellProps = (cell: KeyCell) => {
     const id = cellId(cell);
-    const chords = chordsFor(tiling, cell);
+    const saved = chordsFor(tiling, cell);
+    const builtIn = cell.kind === "window" && cell.command === "toggle-nimble" && defaultToggleActive(tiling, platform);
+    const chords = builtIn ? [DEFAULT_TOGGLE_NIMBLE] : saved;
     return {
       cell, chords, platform, disabled,
       recording: recording === id,
@@ -241,7 +245,8 @@ export default function KeysSetup({ snapshot, disabled, save, saveStatus }: Setu
         holdKeys(true);
       },
       onRecord: (chord: string) => record(cell, chord),
-      onClear: () => void apply((current) => unbind(current, cell), id),
+      // The built-in key has nothing saved to clear.
+      onClear: () => { if (saved.length) void apply((current) => unbind(current, cell), id); },
     };
   };
   const inline = (cell: KeyCell) => {

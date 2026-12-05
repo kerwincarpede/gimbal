@@ -17,6 +17,15 @@
   user-select: none;
 }
 
+/* Nothing in the bar or its panels selects as text, and the pointer stays an
+   arrow over readings, as in the macOS menu bar. Zero specificity, so any
+   control's own cursor still wins. */
+:where(.workspace-bar, .workspace-bar *) {
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+
 .bar-full {
   background: var(--bar-bg);
 }
@@ -56,6 +65,14 @@
 
 .bar-capsules .bar-leading { margin-inline-start: var(--cap-edge, 8px); }
 .bar-capsules .bar-trailing { margin-inline-end: var(--cap-edge, 8px); }
+
+/* Beside the notch: the capsules gather at the Workspaces instead of the
+   display's edges. The middle column keeps the camera's width even when the
+   Workspaces sit elsewhere, so no capsule goes under it. */
+.bar-capsules[data-cap-align="notch"] { grid-template-columns: 1fr minmax(var(--bar-camera-width, 0px), auto) 1fr; }
+.bar-capsules[data-cap-align="notch"] .bar-leading { justify-self: end; margin-inline: 0 var(--cap-gap, 6px); }
+.bar-capsules[data-cap-align="notch"] .bar-trailing-track { justify-content: start; }
+.bar-capsules[data-cap-align="notch"] .bar-trailing { margin-inline: var(--cap-gap, 6px) 0; }
 
 .bar-cap {
   position: relative;
@@ -316,6 +333,12 @@
 
 
 .workspace-bar[data-hover] .bar-slot:hover { background: var(--surface); }
+/* Inside a capsule, a hovered or open reading takes a light tint of the
+   capsule's own ink, never the app's dark surface. */
+.workspace-bar[data-hover] .bar-cap .bar-slot:not([aria-current]):hover,
+.bar-cap .bar-slot[aria-expanded="true"] {
+  background: color-mix(in oklab, var(--bar-ink) 12%, transparent);
+}
 .workspace-bar[data-hover] .bar-slot[aria-current]:hover { background: #fff; color: #000; }
 .workspace-bar[data-keyboard] .bar-slot[aria-current]:focus { outline-color: var(--accent); }
 

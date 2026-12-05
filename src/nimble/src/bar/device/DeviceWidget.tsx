@@ -61,7 +61,7 @@ export function DeviceWidget({ kind, showDate, expanded, onOpen }: {
     }
   }
   return (
-    <button type="button" className={`bar-slot bar-device-widget bar-device-${kind}`} aria-label={title} title={title}
+    <button type="button" className={`bar-slot bar-device-widget bar-device-${kind}`} aria-label={title}
       aria-haspopup="dialog" aria-expanded={expanded} data-power={power} data-panel-trigger onClick={(event) => onOpen(event.currentTarget)}>
       {content}
     </button>

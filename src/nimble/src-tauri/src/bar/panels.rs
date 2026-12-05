@@ -21,7 +21,7 @@ pub(crate) fn is_open(app: &tauri::AppHandle, id: PanelId) -> bool {
 }
 
 /// Mirrors `BarPanelId` in `src/bar/api.ts`.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(any(test, target_os = "macos"), derive(Serialize))]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum PanelId {
@@ -120,17 +120,27 @@ impl Panels {
     }
 }
 
-/// Opens a detail in the caller's bar and waits for the new snapshot.
+/// Opens a detail in the caller's bar and waits for the new snapshot. A
+/// detail opened by hovering leaves the keyboard with the app in front.
 #[tauri::command]
-pub(crate) async fn bar_panel_open(window: WebviewWindow, id: PanelId) -> Result<(), String> {
+pub(crate) async fn bar_panel_open(
+    window: WebviewWindow,
+    id: PanelId,
+    hover: Option<bool>,
+) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         use tauri::Manager;
-        super::macos::open_detail(window.app_handle(), window.label(), id)
+        super::macos::open_detail(
+            window.app_handle(),
+            window.label(),
+            id,
+            hover.unwrap_or(false),
+        )
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (window, id);
+        let _ = (window, id, hover);
         Err("The Workspace bar is only available on macOS.".into())
     }
 }

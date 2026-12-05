@@ -77,6 +77,9 @@ pub struct Preset {
     pub rail_align: String,
     /// `notch`, `auto` or `left`.
     pub ws_place: String,
+    /// Where the capsules sit: `edges` of the display, or `notch`, beside the
+    /// Workspaces at the notch.
+    pub cap_align: String,
 }
 
 /// Room below the capsules for their shadow and ring, in points. Matches
@@ -130,8 +133,10 @@ impl Default for Preset {
             gap: h(6),
             cap_pad: h(3),
             item_gap: h(3),
-            inset: h(4),
-            edge: h(8),
+            // Clear of the display's top edge.
+            inset: h(6),
+            // Clear of the dot macOS draws in the top corner while recording.
+            edge: h(28),
             dividers: true,
             panel_r: h(16),
             flare: h(10),
@@ -157,6 +162,7 @@ impl Default for Preset {
             intro: true,
             rail_align: "centre".into(),
             ws_place: "notch".into(),
+            cap_align: "edges".into(),
         }
     }
 }
@@ -296,7 +302,12 @@ mod tests {
 
     #[test]
     fn the_default_preset_matches_the_studio() {
-        let studio = studio_default();
+        let mut studio = studio_default();
+        // Nimble keeps the side capsules clear of the dot macOS draws while
+        // recording, and adds where the capsules sit.
+        studio["edge"] = json!(28);
+        studio["inset"] = json!(6);
+        studio["capAlign"] = json!("edges");
         let ours = serde_json::to_value(Preset::default()).unwrap();
         let studio = studio.as_object().unwrap();
         let ours = ours.as_object().unwrap();
@@ -316,7 +327,7 @@ mod tests {
 
     #[test]
     fn the_capsule_row_fits_the_preset() {
-        assert_eq!(Preset::default().capsule_row(true), 44.0);
+        assert_eq!(Preset::default().capsule_row(true), 46.0);
         let tall = Preset {
             cap_h: 3600,
             inset: 1200,

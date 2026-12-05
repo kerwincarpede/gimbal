@@ -76,7 +76,7 @@ export interface ManagementStatus {
   /** Why the tiling settings or Workspaces couldn't be read. */
   tilingError?: string | null;
   workspaceError?: string | null;
-  /** Why management stayed off at the last login. */
+  /** Why management stayed off when Nimble started. */
   loginManagementReason?: string;
   /** Each hook's last result, by its key in [hooks]. */
   hooks?: Partial<Record<HookName, HookResult>>;

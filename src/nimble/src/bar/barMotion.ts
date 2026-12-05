@@ -9,15 +9,20 @@ export function spring(bounce: number): string {
   return `cubic-bezier(.34, ${(1 + 0.56 * bounce).toFixed(2)}, .64, 1)`;
 }
 
+/** The curve for moving a marker or panel: it eases out and never passes its place. */
+const MOVE_EASE = "cubic-bezier(.3, .7, .1, 1)";
+
 function canAnimate(element: Element | null | undefined): element is HTMLElement {
   return Boolean(element) && !reducedMotion() && typeof Element.prototype.animate === "function";
 }
 
 /**
  * Glides the current Workspace's marker from where it was to its new slot,
- * through the notch when it crosses it. Instant under Reduce motion.
+ * through the notch when it crosses it. The glide is quick and settles
+ * without overshoot, so a switch feels instant and the marker never passes
+ * the end of its row. Instant under Reduce motion.
  */
-export function useMarkerGlide(root: RefObject<HTMLElement | null>, current: string | null, enabled: boolean, speed: number, bounce: number, sweep = false) {
+export function useMarkerGlide(root: RefObject<HTMLElement | null>, current: string | null, enabled: boolean, speed: number, sweep = false) {
   const last = useRef<DOMRect | null>(null);
   useLayoutEffect(() => {
     const marker = root.current?.querySelector<HTMLElement>("nav [aria-current]");
@@ -28,8 +33,8 @@ export function useMarkerGlide(root: RefObject<HTMLElement | null>, current: str
     const dx = before.left - now.left;
     if (Math.abs(dx) < 0.5) return;
     marker.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], {
-      duration: BASE_MS.slow * speed,
-      easing: spring(bounce),
+      duration: BASE_MS.fast * speed,
+      easing: MOVE_EASE,
     });
     // Notch sweep: a light runs along the notch the way the marker went.
     const light = sweep ? root.current?.querySelector<HTMLElement>(".bar-sweep > i") : null;
@@ -39,13 +44,11 @@ export function useMarkerGlide(root: RefObject<HTMLElement | null>, current: str
         { transform: `translateX(${from})`, opacity: 0 },
         { opacity: 1, offset: 0.4 },
         { transform: `translateX(${to})`, opacity: 0 },
-      ], { duration: BASE_MS.slow * speed * 1.4, easing: "cubic-bezier(.3, .7, .1, 1)" });
+      ], { duration: BASE_MS.base * speed, easing: MOVE_EASE });
     }
-  }, [root, current, enabled, speed, bounce, sweep]);
+  }, [root, current, enabled, speed, sweep]);
 }
 
-/** The curve for moving a panel: it eases out and never passes its place. */
-const MOVE_EASE = "cubic-bezier(.3, .7, .1, 1)";
 
 /** Class on a panel while a scripted move or close runs: native glass leaves it until it ends. */
 export const PANEL_MOVING = "bar-panel-moving";

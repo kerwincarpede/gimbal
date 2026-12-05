@@ -60,6 +60,7 @@ export function presetStyle(stored: StoredPreset | undefined): PresetStyle {
       "data-ink": p.ink,
       "data-marker": p.cur,
       "data-ws-place": p.wsPlace,
+      "data-cap-align": p.capAlign,
       "data-rail-align": p.railAlign,
       "data-dividers": p.dividers ? "" : undefined,
       "data-ext-cam": p.extCam ? "" : undefined,

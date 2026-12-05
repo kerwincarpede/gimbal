@@ -7,6 +7,7 @@ mod bar;
 pub mod dropzone;
 pub mod highlight;
 pub mod leader;
+pub mod main_window;
 pub mod manager;
 pub mod runtime;
 pub mod tiling;
