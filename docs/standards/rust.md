@@ -8,7 +8,7 @@ These apply to `src/nimble/src-tauri/`. Each feature gets its own module in `src
 - Commands that can fail return `Result<T, String>`, so the frontend gets a message it can show. Inside a module, use a typed error and turn it into a `String` at the command.
 - Send bytes as `tauri::ipc::Response`, not as a JSON array.
 - Check arguments from the page before using them. The page is not trusted to send sane values.
-- A struct that crosses the bridge derives `Serialize` (and `Deserialize` when the page sends it) and names its TypeScript mirror in its `///` comment. Change both sides in the same PR.
+- A struct that crosses the bridge derives `Serialize` (and `Deserialize` when the page sends it) and has a TypeScript mirror with the same name. Change both sides in the same PR.
 
 ## Windows and capabilities
 
@@ -23,6 +23,6 @@ These apply to `src/nimble/src-tauri/`. Each feature gets its own module in `src
 ## Style
 
 - `cargo fmt` and `cargo clippy --all-targets -- -D warnings` must be clean. Warnings fail CI.
-- Give public items a `///` comment that says what they do and why, not how.
+- Write no code comments, including `///` and `//!` doc comments. Name things so the code explains itself. This includes `// SAFETY:` notes and Cargo.toml comments.
 - Tests go in a `#[cfg(test)] mod tests` at the bottom of the module they test. They must run without a network or a display.
 - Debug switches are `NIMBLE_*` environment variables. Document a new one in `development.md`.
