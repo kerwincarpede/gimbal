@@ -54,7 +54,9 @@ export function glassRects(root: HTMLElement, theme: string, sleeve: string): Gl
  */
 export function animating(root: HTMLElement): boolean {
   return typeof root.getAnimations === "function"
-    && root.getAnimations({ subtree: true }).some((animation) => animation.pending || animation.playState === "running");
+    && root.getAnimations({ subtree: true }).some((animation) =>
+      // An endless animation never settles, so it would hold the frame loop open for good.
+      (animation.pending || animation.playState === "running") && animation.effect?.getComputedTiming().iterations !== Infinity);
 }
 
 /**
@@ -81,7 +83,13 @@ export function useGlass(root: RefObject<HTMLElement | null>, theme: string, sle
       if (animating(element)) frame = requestAnimationFrame(tick);
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(tick); };
-    const mutation = typeof MutationObserver === "function" ? new MutationObserver(schedule) : null;
+    // The CPU and Memory digits restyle every couple of seconds without moving
+    // anything, so they do not wake the loop.
+    const moves = (records: MutationRecord[]) => {
+      const quiet = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest(".bar-system-value");
+      if (records.some((record) => !quiet(record.target))) schedule();
+    };
+    const mutation = typeof MutationObserver === "function" ? new MutationObserver(moves) : null;
     mutation?.observe(element, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style"] });
     const events = ["animationstart", "transitionrun", MOTION_EVENT] as const;
     for (const name of events) element.addEventListener(name, schedule);

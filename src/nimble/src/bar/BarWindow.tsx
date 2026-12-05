@@ -4,7 +4,7 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import { Icon } from "../app/icons";
 import { liveWorkspaces } from "../live-workspaces/api";
-import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, BAR_WING_FOLD_EVENT, barFocusPass, barPanelClose, barPanelOpen, barRelease, barState, type BarFocusStart, type BarPanelId, type BarState } from "./api";
+import { BAR_FOCUS_EVENT, BAR_PARKED_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, BAR_WING_FOLD_EVENT, barFocusPass, barPanelClose, barPanelOpen, barRelease, barState, type BarFocusStart, type BarPanelId, type BarState } from "./api";
 import { CentreWing } from "./centre-wing/CentreWing";
 import { stopDisplayAwake } from "./device/api";
 import { DeviceWidget } from "./device/DeviceWidget";
@@ -54,6 +54,8 @@ function DeviceProvider({ children }: { children: React.ReactNode }) {
 function Bar() {
   const [state, setState] = useState<BarState | null>(null);
   const [fold, setFold] = useState<number | null>(null);
+  // A parked window keeps its webview, so its page renders nothing until Rust sends it a state again.
+  const [parked, setParked] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   // Set while `bar-focus` has the keyboard, so the white outline shows only then.
   const [keyboard, setKeyboard] = useState(false);
@@ -193,6 +195,7 @@ function Bar() {
     let disposed = false;
     const update = (snapshot: BarState) => {
       if (!disposed) {
+        setParked(false);
         setState((current) => !current || snapshot.revision > current.revision ? snapshot : current);
       }
     };
@@ -218,25 +221,27 @@ function Bar() {
         document.activeElement.blur();
       }
     });
+    const parking = getCurrentWindow().listen(BAR_PARKED_EVENT, () => { if (!disposed) setParked(true); });
     const folding = getCurrentWindow().listen<number>(BAR_WING_FOLD_EVENT, ({ payload }) => {
       if (!disposed) setFold(payload);
     });
-    void Promise.all([subscription, folding]).then(() => disposed ? undefined : barState().then(update)).catch(() => {});
+    void Promise.all([subscription, folding, parking]).then(() => disposed ? undefined : barState().then(update)).catch(() => {});
     return () => {
       disposed = true;
       void subscription.then((unlisten) => unlisten()).catch(() => {});
       void focus.then((unlisten) => unlisten()).catch(() => {});
       void resigned.then((unlisten) => unlisten()).catch(() => {});
       void folding.then((unlisten) => unlisten()).catch(() => {});
+      void parking.then((unlisten) => unlisten()).catch(() => {});
     };
   }, []);
 
   // `bar` is set once the first state renders, so these hooks wait for the layout.
-  useGlass(bar, active.theme, active.sleeve, state ? `${state.display.layout}:${state.display.id}` : null);
+  useGlass(bar, active.theme, active.sleeve, state && !parked ? `${state.display.layout}:${state.display.id}` : null);
   const currentName = state?.workspaces.rows.find((row) => row.showing && row.displayId === state.display.id)?.name ?? null;
   useMarkerGlide(bar, currentName, capsuleMotion, active.speed, active.bounce, active.sweep);
 
-  if (!state) return null;
+  if (!state || parked) return null;
   const { display, workspaces } = state;
   const rail = display.layout === "rail-left" || display.layout === "rail-right";
   const notched = !rail && display.notchHeight > 0 && display.notchWidth > 0;

@@ -123,12 +123,28 @@ fn run(app: &AppHandle, shared: &Shared, inbox: &Receiver<Message>) {
     }
 }
 
+/// The longest a provider check may run before the panel stops waiting for it.
+const CHECK_LIMIT: Duration = Duration::from_secs(45);
+
 fn start_check(shared: &Shared, job: Job) {
     let sender = shared.messages.clone();
     if std::thread::Builder::new()
         .name(format!("bar-ai-{}", job.0.id()))
         .spawn(move || {
-            let result = providers::check(job.0);
+            // A check that panics or hangs must still end, or Refresh would
+            // read "Checking…" for good and the provider would never run again.
+            let (done, finished) = std::sync::mpsc::channel();
+            let id = job.0;
+            let _ = std::thread::Builder::new()
+                .name(format!("bar-ai-{}-check", id.id()))
+                .spawn(move || {
+                    let outcome = std::panic::catch_unwind(|| providers::check(id));
+                    let _ = done.send(outcome);
+                });
+            let result = match finished.recv_timeout(CHECK_LIMIT) {
+                Ok(Ok(result)) => result,
+                Ok(Err(_)) | Err(_) => Err(Error::Unavailable),
+            };
             let _ = sender.send(Message::Checked(job, result));
         })
         .is_err()

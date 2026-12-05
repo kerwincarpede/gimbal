@@ -40,6 +40,8 @@ use super::{Display, Snapshot, Workspaces, ai_usage, device, front_app, settings
 
 const STATE_CHANGED: &str = "bar://state-changed";
 const WING_FOLD: &str = "bar://wing-fold";
+/// Tells a parked bar's page to unmount, so a hidden webview does no work.
+const PARKED: &str = "bar://parked";
 static WING_PRESENTATION: AtomicU64 = AtomicU64::new(0);
 static VISIBLE: AtomicBool = AtomicBool::new(false);
 /// Only a user opening a detail or invoking `bar-focus` takes the keyboard.
@@ -954,6 +956,9 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
         remove_panel_state(app, &label);
         // A disconnected display has nowhere to draw the fold.
         hide(app, &mut panel, !enabled);
+        // Tao never destroys the window, so its page stops rendering until
+        // the next state it receives brings it back.
+        let _ = app.emit_to(&label, PARKED, ());
         parked.insert(label, panel);
     }
     DESKTOP.with_borrow_mut(|desktop| {

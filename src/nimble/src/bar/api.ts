@@ -151,6 +151,9 @@ export const BAR_FOCUS_EVENT = "bar://focus";
 export type BarFocusStart = "first" | "last";
 
 /** Sent to this display's bar when its panel lost the keyboard to another app. */
+/** Sent when a bar window is parked: its page unmounts until the next state. */
+export const BAR_PARKED_EVENT = "bar://parked";
+
 export const BAR_RESIGNED_EVENT = "bar://resigned";
 
 /** Gives the keyboard back to the app in front. */

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyCss } from "../test/css";
 import { mockCommands } from "../test/mockCommands";
 import BarWindow from "./BarWindow";
-import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, BAR_WING_FOLD_EVENT, type BarLayout, type BarPanel, type BarPanelId, type BarState, type BarWidgetSetting } from "./api";
+import { BAR_FOCUS_EVENT, BAR_PARKED_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, BAR_WING_FOLD_EVENT, type BarLayout, type BarPanel, type BarPanelId, type BarState, type BarWidgetSetting } from "./api";
 import { systemReadingEvent, type SystemReading } from "./system/api";
 import * as workspaceButtons from "./WorkspaceButtons";
 
@@ -1254,5 +1254,20 @@ describe("Capsule motion", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Battery:/ }));
     await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_panel_close" })));
     expect(animate).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ opacity: 0, transform: "scale(.92)" })]), expect.objectContaining({ duration: 210 }));
+  });
+});
+
+describe("Parked bar windows", () => {
+  beforeEach(() => mockWindows("bar-local"));
+
+  it("unmount their page when parked and come back with the next state", async () => {
+    const state = displayState(3, true, "capsules");
+    mockCommands({ bar_state: () => state });
+    render(<BarWindow />);
+    await screen.findByRole("main");
+    await act(() => emit(BAR_PARKED_EVENT));
+    expect(screen.queryByRole("main")).not.toBeInTheDocument();
+    await act(() => emit(BAR_STATE_EVENT, { ...state, revision: state.revision + 1 }));
+    expect(await screen.findByRole("main")).toBeInTheDocument();
   });
 });

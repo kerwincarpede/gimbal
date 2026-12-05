@@ -137,6 +137,43 @@ mod native {
         rects: Vec<GlassRect>,
         height: f64,
         views: Vec<Retained<AnyObject>>,
+        /// macOS 26's container, and the view inside it that holds the glass.
+        /// Glass views in one container share a single render pass, instead
+        /// of each sampling the desktop and drawing on its own.
+        container: Option<(Retained<AnyObject>, Retained<AnyObject>)>,
+    }
+
+    /// `NSViewWidthSizable | NSViewHeightSizable`.
+    const FILL: usize = 2 | 16;
+
+    /// A glass container with a plain host view, when this macOS has one.
+    /// Returns `None`, leaving the glass views loose, if any step is missing.
+    fn make_container(bounds: NSRect) -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
+        let class = AnyClass::get(c"NSGlassEffectContainerView")?;
+        let view_class = AnyClass::get(c"NSView")?;
+        // SAFETY: Both classes are NSView subclasses with a plain `new`; the
+        // selectors are checked before they are sent.
+        unsafe {
+            let container: Retained<AnyObject> = msg_send![class, new];
+            let host: Retained<AnyObject> = msg_send![view_class, new];
+            let sets_content: Bool =
+                msg_send![&*container, respondsToSelector: objc2::sel!(setContentView:)];
+            if !sets_content.as_bool() {
+                return None;
+            }
+            let _: () = msg_send![&*host, setFrame: bounds];
+            let _: () = msg_send![&*host, setAutoresizingMask: FILL];
+            let _: () = msg_send![&*container, setContentView: &*host];
+            let sets_spacing: Bool =
+                msg_send![&*container, respondsToSelector: objc2::sel!(setSpacing:)];
+            if sets_spacing.as_bool() {
+                // Capsules never merge into one another.
+                let _: () = msg_send![&*container, setSpacing: 0.0f64];
+            }
+            let _: () = msg_send![&*container, setFrame: bounds];
+            let _: () = msg_send![&*container, setAutoresizingMask: FILL];
+            Some((container, host))
+        }
     }
 
     thread_local! {
@@ -227,6 +264,7 @@ mod native {
                 rects: Vec::new(),
                 height: 0.0,
                 views: Vec::new(),
+                container: None,
             });
             // SAFETY: Reading the content view's geometry on the main thread.
             let (bounds, flipped): (NSRect, bool) = unsafe {
@@ -241,15 +279,43 @@ mod native {
                     remove(std::slice::from_ref(&view));
                 }
             }
+            if rects.is_empty() {
+                // Nothing to draw: let the container go too.
+                if let Some((container, _)) = entry.container.take() {
+                    // SAFETY: Removing a live NSView from its superview on the main thread.
+                    let _: () = unsafe { msg_send![&*container, removeFromSuperview] };
+                }
+            } else if entry.container.is_none()
+                && AnyClass::get(c"NSGlassEffectView").is_some()
+                && let Some((container, host)) = make_container(bounds)
+            {
+                // SAFETY: Adds the container behind every other subview, so it
+                // sits under the transparent webview.
+                let _: () = unsafe {
+                    msg_send![content, addSubview: &*container, positioned: BELOW, relativeTo: std::ptr::null::<AnyObject>()]
+                };
+                entry.container = Some((container, host));
+            }
+            if let Some((container, host)) = &entry.container {
+                // SAFETY: Both are live views on the main thread.
+                unsafe {
+                    let _: () = msg_send![&**container, setFrame: bounds];
+                    let _: () = msg_send![&**host, setFrame: bounds];
+                }
+            }
             while entry.views.len() < rects.len() {
                 let Some(view) = make_view() else {
                     break;
                 };
-                // SAFETY: Adds the view behind every other subview, so it sits
-                // under the transparent webview.
-                let _: () = unsafe {
-                    msg_send![content, addSubview: &*view, positioned: BELOW, relativeTo: std::ptr::null::<AnyObject>()]
-                };
+                // SAFETY: Adds the view inside the glass container, or behind
+                // every other subview, so it sits under the transparent webview.
+                unsafe {
+                    if let Some((_, host)) = &entry.container {
+                        let _: () = msg_send![&**host, addSubview: &*view];
+                    } else {
+                        let _: () = msg_send![content, addSubview: &*view, positioned: BELOW, relativeTo: std::ptr::null::<AnyObject>()];
+                    }
+                }
                 entry.views.push(view);
             }
             for (view, rect) in entry.views.iter().zip(&rects) {
@@ -264,6 +330,10 @@ mod native {
         PLACED.with_borrow_mut(|placed| {
             if let Some(entry) = placed.remove(label) {
                 remove(&entry.views);
+                if let Some((container, _)) = entry.container {
+                    // SAFETY: Removing a live NSView from its superview on the main thread.
+                    let _: () = unsafe { msg_send![&*container, removeFromSuperview] };
+                }
             }
         });
     }

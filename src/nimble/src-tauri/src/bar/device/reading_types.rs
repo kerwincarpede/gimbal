@@ -104,6 +104,25 @@ pub(crate) enum Condition {
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 impl BatteryHealth {
+    /// Reads the registry's numbers from the top level, then from the nested
+    /// `BatteryData` dictionary where newer macOS keeps them.
+    pub(super) fn from_registry(
+        top: impl Fn(&str) -> Option<i64>,
+        nested: impl Fn(&str) -> Option<i64>,
+        health: Option<&str>,
+        health_condition: Option<&str>,
+    ) -> Option<Self> {
+        let number = |key: &str| top(key).or_else(|| nested(key));
+        Self::from_readings(
+            number("CycleCount"),
+            number("NominalChargeCapacity").or_else(|| number("AppleRawMaxCapacity")),
+            number("DesignCapacity"),
+            health,
+            health_condition,
+            number("Temperature").or_else(|| number("VirtualTemperature")),
+        )
+    }
+
     /// Works the panel's figures out from IOKit's raw values. `health` is
     /// the power source's `BatteryHealth` and `health_condition` its
     /// `BatteryHealthCondition`, which macOS sets only when service is due.
@@ -145,6 +164,46 @@ impl BatteryHealth {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn battery_health_reads_the_top_level_or_the_nested_battery_data() {
+        use std::collections::HashMap;
+        let lookup = |pairs: &[(&'static str, i64)]| {
+            let map: HashMap<&'static str, i64> = pairs.iter().copied().collect();
+            move |key: &str| map.get(key).copied()
+        };
+        // Older shape: everything at the top level.
+        let flat = BatteryHealth::from_registry(
+            lookup(&[
+                ("CycleCount", 100),
+                ("NominalChargeCapacity", 4_500),
+                ("DesignCapacity", 5_000),
+                ("Temperature", 3_050),
+            ]),
+            lookup(&[]),
+            Some("Good"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            (flat.cycle_count, flat.max_capacity, flat.temperature),
+            (Some(100), Some(90), Some(31))
+        );
+        // Newer shape: the cycle count is on top, the capacities are nested,
+        // and the temperature is absent.
+        let nested = BatteryHealth::from_registry(
+            lookup(&[("CycleCount", 214)]),
+            lookup(&[("AppleRawMaxCapacity", 4_550), ("DesignCapacity", 5_000)]),
+            Some("Good"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            (nested.cycle_count, nested.max_capacity, nested.temperature),
+            (Some(214), Some(91), None)
+        );
+        assert_eq!(nested.condition, Some(Condition::Normal));
+    }
 
     #[test]
     fn battery_health_reads_cycles_capacity_and_condition() {

@@ -10,11 +10,11 @@ import "./ai-usage-panel.css";
 function LimitRow({ limit, index }: { limit: AiLimit; index: number }) {
   const reset = resetsInText(limit.resetsInMinutes);
   const name = limit.group ? `${limit.group} · ${limit.name}` : limit.name;
-  const { main, window } = limitName(limit.name, limit.group);
+  const { main, window, group } = limitName(limit.name, limit.group);
   const label = `${name}: ${limit.remaining}% left${limit.behind ? `, ${limit.behind}% behind pace` : ""}`;
   return (
     <li className="bar-ai-limit" data-tone={limit.tone}>
-      <span className="bar-ai-limit-name" title={name}>{main}{window && <em>{window}</em>}</span>
+      <span className="bar-ai-limit-name" title={name}>{main}{window && <em>{window}</em>}{group && <small>{group}</small>}</span>
       <div className="bar-ai-meter" role="img" aria-label={label}>
         <span className="bar-ai-fill" style={{ inlineSize: `${limit.remaining}%`, "--i": index } as CSSProperties} />
         {limit.pace !== null && <span className="bar-ai-pace" data-testid="pace" style={{ insetInlineStart: `${limit.pace}%` }} />}

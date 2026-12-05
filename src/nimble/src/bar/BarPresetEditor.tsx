@@ -28,7 +28,7 @@ function Field({ field, values, disabled, onChange }: {
     return (
       <div className="set-row">
         <div><b><label htmlFor={id}>{field.label}</label></b></div>
-        <div className="row-actions">
+        <div className="row-actions bar-preset-slider">
           <input id={id} type="range" min={field.min} max={field.max} step={field.step} value={value} disabled={disabled}
             onChange={(event) => onChange(field.key, Number(event.currentTarget.value))} />
           <output htmlFor={id}>{formatted(value, field.step, field.unit)}</output>

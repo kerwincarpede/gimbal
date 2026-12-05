@@ -596,9 +596,10 @@ it("shows missing battery health as dashes", async () => {
   const dialog = await screen.findByRole("dialog", { name: "Battery" });
   const fact = (name: string) => within(dialog).getByText(name).nextElementSibling;
   await waitFor(() => expect(fact("Condition")).toHaveTextContent("Normal"));
-  expect(fact("Cycle count")).toHaveTextContent("—");
-  expect(fact("Maximum capacity")).toHaveTextContent("—");
-  expect(fact("Temperature")).toHaveTextContent("—");
+  // What the Mac does not report is left out, not shown as a dash.
+  expect(within(dialog).queryByText("Cycle count")).not.toBeInTheDocument();
+  expect(within(dialog).queryByText("Maximum capacity")).not.toBeInTheDocument();
+  expect(within(dialog).queryByText("Temperature")).not.toBeInTheDocument();
 });
 
 it("switches between output devices from the Volume panel and follows the new default", async () => {

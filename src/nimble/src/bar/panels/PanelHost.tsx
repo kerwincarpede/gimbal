@@ -84,12 +84,12 @@ export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: Conte
   }, [trigger, layout, width, height, inset, lastStart]);
 
   const takesFocus = !keepsFocus.has(panel.id);
-  // In capsules, a panel that replaces another moves across from it, and
-  // leaves its place for the next one when it goes.
+  // A panel that replaces another glides and resizes from it, and leaves
+  // its place for the next one when it goes.
   useLayoutEffect(() => {
     const host = element.current;
     const bar = host?.closest<HTMLElement>(".workspace-bar");
-    if (!host || !bar || layout !== "capsules") return;
+    if (!host || !bar || layout === "rail-left" || layout === "rail-right") return;
     const style = getComputedStyle(bar);
     const speed = Number.parseFloat(style.getPropertyValue("--motion-speed")) || 1.5;
     const bounce = Number.parseFloat(style.getPropertyValue("--motion-bounce")) || 0;

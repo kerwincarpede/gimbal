@@ -36,11 +36,14 @@ export function resetsText(minutes: number | null): string | null {
   return left === null ? null : left === "now" ? "Resets now" : `Resets in ${left}`;
 }
 
-/** A limit's name split into the label and its muted window: "5-hour" reads "Session 5 h". */
-export function limitName(name: string, group: string | null): { main: string; window: string | null } {
-  if (group) return { main: group, window: name };
+/**
+ * A limit's name split into its label and muted window, as the studio's
+ * "Session 5 h". A model group stays apart, so limits of different models
+ * never look alike.
+ */
+export function limitName(name: string, group: string | null): { main: string; window: string | null; group: string | null } {
   const hours = /^(\d+)-hour$/.exec(name);
-  return hours ? { main: "Session", window: `${hours[1]} h` } : { main: name, window: null };
+  return hours ? { main: "Session", window: `${hours[1]} h`, group } : { main: name, window: null, group };
 }
 
 /** Providers in the studio's order; any other follows by name. */

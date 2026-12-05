@@ -111,18 +111,32 @@ const powerChip = { low: "Low battery", charging: "Charging", full: "On power", 
 
 function BatteryDetails() {
   const health = useBatteryHealth();
-  const value = (text: string | null | undefined) => health === undefined ? "…" : text ?? "—";
   const capacity = health?.maxCapacity;
+  // A fact the Mac does not report is left out rather than shown as a dash.
+  const facts: { name: string; value: string | null; extra?: React.ReactNode; condition?: string }[] = [
+    {
+      name: "Maximum capacity",
+      value: capacity == null ? null : `${capacity}%`,
+      extra: capacity == null ? null : <span className="bar-device-mini" aria-hidden="true"><i style={{ width: `${capacity}%` }} /></span>,
+    },
+    { name: "Cycle count", value: health?.cycleCount == null ? null : health.cycleCount.toLocaleString() },
+    {
+      name: "Condition",
+      value: health?.condition ? conditionLabel[health.condition] : null,
+      condition: health?.condition ?? undefined,
+    },
+    { name: "Temperature", value: health?.temperature == null ? null : `${health.temperature} °C` },
+  ];
+  const shown = health === undefined ? [] : facts.filter((fact) => fact.value !== null);
+  if (shown.length === 0) return null;
   return (
     <dl className="bar-device-facts">
-      <div>
-        <dt>Maximum capacity</dt>
-        <dd>{value(capacity == null ? null : `${capacity}%`)}
-          {capacity != null && <span className="bar-device-mini" aria-hidden="true"><i style={{ width: `${capacity}%` }} /></span>}</dd>
-      </div>
-      <div><dt>Cycle count</dt><dd>{value(health?.cycleCount?.toLocaleString())}</dd></div>
-      <div><dt>Condition</dt><dd data-condition={health?.condition ?? undefined}>{value(health?.condition ? conditionLabel[health.condition] : null)}</dd></div>
-      <div><dt>Temperature</dt><dd>{value(health?.temperature == null ? null : `${health.temperature} °C`)}</dd></div>
+      {shown.map(({ name, value, extra, condition }) => (
+        <div key={name}>
+          <dt>{name}</dt>
+          <dd data-condition={condition}>{value}{extra}</dd>
+        </div>
+      ))}
     </dl>
   );
 }

@@ -15,10 +15,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function panelAt(left: number) {
+function panelAt(left: number, width = 300, height = 200) {
   const panel = document.createElement("section");
   panel.className = "bar-panel";
-  panel.getBoundingClientRect = () => new DOMRect(left, 40, 300, 200);
+  panel.getBoundingClientRect = () => new DOMRect(left, 40, width, height);
   return panel;
 }
 
@@ -27,11 +27,23 @@ it("moves a panel that replaces another across from the old place, scaled by spe
   const next = panelAt(400);
   expect(movePanelFromLast(next, 1.5, 0)).toBe(true);
   expect(animate).toHaveBeenCalledWith(
-    [{ transform: "translateX(-300px)" }, { transform: "none" }],
+    [
+      { transform: "translateX(-300px)", clipPath: "inset(0 0px 0px 0 round var(--panel-r, 16px))" },
+      { transform: "none", clipPath: "inset(0 0 0 0 round var(--panel-r, 16px))" },
+    ],
     { duration: 360, easing: spring(0) },
   );
   // The remembered place is used once.
   expect(movePanelFromLast(panelAt(100), 1.5, 0)).toBe(false);
+});
+
+it("also resizes from the old panel's size by revealing the new one", () => {
+  rememberPanel(panelAt(100, 300, 200));
+  expect(movePanelFromLast(panelAt(100, 400, 320), 1, 0)).toBe(true);
+  expect(animate.mock.calls[0][0][0]).toMatchObject({
+    transform: "translateX(0px)",
+    clipPath: "inset(0 100px 120px 0 round var(--panel-r, 16px))",
+  });
 });
 
 it("shrinks the panel into its capsule before closing, and closes at once under Reduce motion", async () => {

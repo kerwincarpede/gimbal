@@ -44,26 +44,35 @@ export function useMarkerGlide(root: RefObject<HTMLElement | null>, current: str
   }, [root, current, enabled, speed, bounce, sweep]);
 }
 
-/** Where the last panel sat and when it went, so the next one can move from there. */
-let lastPanel: { left: number; at: number } | null = null;
+/** Where the last panel sat, how big it was and when it went, so the next one can move from there. */
+let lastPanel: { left: number; width: number; height: number; at: number } | null = null;
 
 /** Remembers a closing panel's place for a panel that opens right after it. */
 export function rememberPanel(panel: HTMLElement) {
-  lastPanel = { left: panel.getBoundingClientRect().left, at: performance.now() };
+  const box = panel.getBoundingClientRect();
+  lastPanel = { left: box.left, width: box.width, height: box.height, at: performance.now() };
 }
 
 /**
- * Moves a panel that replaces another straight from the old place to the
- * new one, instead of growing again. Returns whether it moved.
+ * Glides a panel that replaces another from the old place to the new one, and
+ * grows or shrinks it from the old size by revealing it, instead of growing
+ * again. Returns whether it moved.
  */
 export function movePanelFromLast(panel: HTMLElement, speed: number, bounce: number): boolean {
   const from = lastPanel;
   lastPanel = null;
   if (!from || performance.now() - from.at > 200 || !canAnimate(panel)) return false;
-  const dx = from.left - panel.getBoundingClientRect().left;
-  if (Math.abs(dx) < 0.5) return false;
+  const box = panel.getBoundingClientRect();
+  const dx = from.left - box.left;
+  const narrower = Math.max(0, box.width - from.width);
+  const shorter = Math.max(0, box.height - from.height);
+  if (Math.abs(dx) < 0.5 && narrower < 0.5 && shorter < 0.5) return false;
+  const round = "round var(--panel-r, 16px)";
   panel.style.animation = "none";
-  panel.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], {
+  panel.animate([
+    { transform: `translateX(${dx}px)`, clipPath: `inset(0 ${narrower}px ${shorter}px 0 ${round})` },
+    { transform: "none", clipPath: `inset(0 0 0 0 ${round})` },
+  ], {
     duration: BASE_MS.base * speed,
     easing: spring(bounce),
   });

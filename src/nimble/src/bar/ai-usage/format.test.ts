@@ -57,9 +57,10 @@ describe("the panel's compact columns", () => {
   });
 
   it("splits a limit's name from its muted window", () => {
-    expect(limitName("5-hour", null)).toEqual({ main: "Session", window: "5 h" });
-    expect(limitName("Weekly", null)).toEqual({ main: "Weekly", window: null });
-    expect(limitName("Weekly", "Gemini Models")).toEqual({ main: "Gemini Models", window: "Weekly" });
+    expect(limitName("5-hour", null)).toEqual({ main: "Session", window: "5 h", group: null });
+    expect(limitName("Weekly", null)).toEqual({ main: "Weekly", window: null, group: null });
+    expect(limitName("Weekly", "Gemini Models")).toEqual({ main: "Weekly", window: null, group: "Gemini Models" });
+    expect(limitName("5-hour", "Gemini Models")).toEqual({ main: "Session", window: "5 h", group: "Gemini Models" });
   });
 
   it("orders providers as the studio does, with unknown ones last", () => {

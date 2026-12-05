@@ -104,11 +104,17 @@
 .bar-ai-limit[data-tone="warn"] { --ai-colour: var(--p-warn); }
 .bar-ai-limit[data-tone="bad"] { --ai-colour: var(--p-bad); }
 
+/* The label wraps rather than truncates, so no two limits read alike. */
 .bar-ai-limit-name {
-  overflow: hidden;
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.bar-ai-limit-name small {
+  display: block;
+  color: var(--p-ink-2);
+  font-size: 10.5px;
+  line-height: 1.25;
 }
 
 .bar-ai-limit-name em {
