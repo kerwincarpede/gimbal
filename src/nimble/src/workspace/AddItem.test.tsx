@@ -15,7 +15,6 @@ function host(platform: Platform) {
   );
 }
 
-/** A backend with Slack installed and a folder picker that answers `picked`. */
 function backend(picked: () => string | null = () => "/Users/me/Code/nimble") {
   return mockCommands({
     workspace_request: () => [{ name: "Slack", app: SLACK }, { name: "Figma", app: { kind: "bundleId", id: "com.figma.Desktop" } }],
@@ -69,7 +68,6 @@ describe("AddMenu", () => {
     fireEvent.click(button);
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    // Escape on a closed menu does nothing.
     fireEvent.keyDown(button, { key: "Escape" });
 
     fireEvent.click(button);

@@ -1,28 +1,3 @@
-//! Checking for, and installing, updates from the channel the user picked.
-//!
-//! **Stable** reads the `latest.json` of the release GitHub marks as latest:
-//! the endpoint in `plugins.updater` in tauri.conf.json, which only
-//! promote.yml moves. **Edge** asks the GitHub releases API for the newest
-//! published version and reads that release's own `latest.json`. Each
-//! manifest's packages are signed with the key in tauri.conf.json, and the
-//! updater refuses anything else. Only a newer version counts as an update,
-//! so moving from Edge back to Stable keeps this version until Stable passes
-//! it.
-//!
-//! The channel belongs to this computer, not to the configuration folder, so
-//! it is kept in the app's config folder as `updates.json`.
-//!
-//! The page checks at startup, every few hours and when asked. A check never
-//! opens anything: the toolbar shows Update available, and the Updates
-//! dialog shows what the update brings (the `changes` its `latest.json`
-//! lists) and installs it when asked. `install_update` reports the download's
-//! progress over a channel; once it returns, the page restarts Nimble through
-//! the process plugin.
-//!
-//! A debug build run with `NIMBLE_FAKE_UPDATE` set offers a fake update
-//! instead, whose install only pretends to download for a few seconds, so
-//! the dialog can be seen without a newer release.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -33,27 +8,17 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-/// Where Stable's manifest is: the release GitHub marks as latest. The same
-/// address as `plugins.updater.endpoints` in tauri.conf.json.
 const STABLE_ENDPOINT: &str =
     "https://github.com/kerwincarpede/nimble/releases/latest/download/latest.json";
 
-/// The releases Edge picks from, newest first, a page at a time.
 const RELEASES_API: &str = "https://api.github.com/repos/kerwincarpede/nimble/releases";
 const RELEASE_PAGE_SIZE: usize = 100;
-/// Enough pages for years of releases; a bound so a bad answer cannot loop.
 const MAX_RELEASE_PAGES: usize = 20;
-/// How long finding the newest Edge release may take, per request.
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The longest a change is shown, in characters.
 const MAX_CHANGE_CHARS: usize = 100;
-/// How often the download's progress is reported.
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
-/// What one version brought, as `latest.json` lists it.
-///
-/// Mirrored by `UpdateChanges` in `src/app/updates.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Changes {
     pub version: String,
@@ -61,48 +26,30 @@ pub struct Changes {
     pub items: Vec<String>,
 }
 
-/// An update a check found.
-///
-/// Mirrored by `UpdateInfo` in `src/app/updates.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UpdateInfo {
-    /// This copy's version.
     pub current: String,
-    /// The update's version.
     pub version: String,
-    /// When the update was published, in RFC 3339.
     pub date: Option<String>,
-    /// What each version since this one brought, newest first.
     pub changes: Vec<Changes>,
 }
 
-/// How far the download has got.
-///
-/// Mirrored by `InstallProgress` in `src/app/updates.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct InstallProgress {
-    /// Bytes downloaded so far.
     pub downloaded: u64,
-    /// The download's size, when the server says.
     pub total: Option<u64>,
 }
 
-/// Which releases this copy updates to.
-///
-/// Mirrored by `UpdateChannel` in `src/app/updates.ts`.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum UpdateChannel {
-    /// Releases the owner has promoted after trying them on Edge.
     #[default]
     Stable,
-    /// Every merge to main, as soon as it is released.
     Edge,
 }
 
-/// A release as the GitHub releases API lists it.
 #[derive(Deserialize)]
 struct GithubRelease {
     tag_name: String,
@@ -117,8 +64,6 @@ struct GithubAsset {
     name: String,
 }
 
-/// The newest version among `releases` that Edge can update to: published,
-/// tagged `v<major>.<minor>.<patch>` and carrying its `latest.json`.
 fn edge_candidate(releases: &[GithubRelease]) -> Option<Version> {
     releases
         .iter()
@@ -135,17 +80,12 @@ fn edge_candidate(releases: &[GithubRelease]) -> Option<Version> {
         .max()
 }
 
-/// The manifest address of the release tagged `v<version>`.
 fn release_manifest(version: &Version) -> String {
     format!("https://github.com/kerwincarpede/nimble/releases/download/v{version}/latest.json")
 }
 
-/// Finds the newest published release and returns its manifest address.
-/// Releases can finish out of order, so every page is read and the highest
-/// version wins, rather than the most recent one.
 async fn edge_endpoint() -> Result<String, String> {
     let failed = |err: reqwest::Error| format!("Could not find the newest Edge release: {err}");
-    // The updater installs the same provider before its own requests.
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
@@ -179,7 +119,6 @@ async fn edge_endpoint() -> Result<String, String> {
     Ok(release_manifest(&version))
 }
 
-/// Where `channel`'s `latest.json` is.
 async fn endpoint(channel: UpdateChannel) -> Result<String, String> {
     match channel {
         UpdateChannel::Stable => Ok(STABLE_ENDPOINT.into()),
@@ -187,9 +126,6 @@ async fn endpoint(channel: UpdateChannel) -> Result<String, String> {
     }
 }
 
-/// The update the last check found, kept until it is installed or a later
-/// check replaces it. A channel switch forgets it, and a check that started
-/// before the switch keeps nothing.
 pub struct Pending<T> {
     update: Mutex<Option<T>>,
     switches: AtomicU64,
@@ -206,19 +142,15 @@ impl<T> Default for Pending<T> {
 
 impl<T> Pending<T> {
     fn lock(&self) -> MutexGuard<'_, Option<T>> {
-        // A panic while holding the lock leaves the update as it was.
         self.update
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Marks the start of a check, for [`Pending::keep`].
     fn started(&self) -> u64 {
         self.switches.load(Ordering::SeqCst)
     }
 
-    /// Keeps what a check that began at `started` found, or forgets the last
-    /// one. Returns false, keeping nothing, when the channel changed since.
     fn keep(&self, started: u64, found: Option<T>) -> bool {
         let mut pending = self.lock();
         if self.switches.load(Ordering::SeqCst) != started {
@@ -228,21 +160,18 @@ impl<T> Pending<T> {
         true
     }
 
-    /// Forgets the update the old channel offered.
     fn forget(&self) {
         let mut pending = self.lock();
         self.switches.fetch_add(1, Ordering::SeqCst);
         *pending = None;
     }
 
-    /// Takes the update to install. Refused when there is none.
     fn take(&self) -> Result<T, String> {
         self.lock()
             .take()
             .ok_or_else(|| "There is no update to install. Check for updates again.".into())
     }
 
-    /// Puts back an update whose install failed, so it can be tried again.
     fn put_back(&self, update: T) {
         let mut pending = self.lock();
         if pending.is_none() {
@@ -251,10 +180,8 @@ impl<T> Pending<T> {
     }
 }
 
-/// The pending update as the app manages it.
 pub type PendingUpdate = Pending<Update>;
 
-/// The channel this copy updates from.
 #[tauri::command]
 pub fn update_channel(app: AppHandle) -> UpdateChannel {
     app.state::<crate::runtime::RuntimeState>()
@@ -263,12 +190,8 @@ pub fn update_channel(app: AppHandle) -> UpdateChannel {
         .unwrap_or_default()
 }
 
-/// The setting holding the update channel, in settings.toml or this
-/// computer's override.
 pub const CHANNEL_SETTING: &str = "updateChannel";
 
-/// Saves the channel and forgets the update the old one offered. The page
-/// checks the new channel straight after.
 #[tauri::command]
 pub fn set_update_channel(app: AppHandle, channel: UpdateChannel) -> Result<(), String> {
     let value = serde_json::to_value(channel).map_err(|err| err.to_string())?;
@@ -279,9 +202,6 @@ pub fn set_update_channel(app: AppHandle, channel: UpdateChannel) -> Result<(), 
     Ok(())
 }
 
-/// Checks the chosen channel for a version newer than this copy and keeps it
-/// as the pending update. Returns what it brings, or `None` when this copy is
-/// up to date or the channel changed during the check.
 #[tauri::command]
 pub async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
     let pending = app.state::<PendingUpdate>();
@@ -306,10 +226,6 @@ pub async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> 
     })
 }
 
-/// Downloads and installs the update the last check found, reporting the
-/// download's progress on `on_progress`. The page restarts Nimble on it once
-/// this returns; on Windows the installer closes Nimble itself. A failed
-/// install keeps the update pending. A fake update only pretends to download.
 #[tauri::command]
 pub async fn install_update(
     app: AppHandle,
@@ -348,8 +264,6 @@ pub async fn install_update(
     }
 }
 
-/// Counts the download and decides when to report it: at most every
-/// [`PROGRESS_EVERY`], and always when it completes.
 #[derive(Default)]
 struct Progress {
     downloaded: u64,
@@ -365,7 +279,6 @@ impl Progress {
         }
     }
 
-    /// Adds `chunk` bytes and returns the progress to report, if it is time.
     fn chunk(&mut self, chunk: u64, total: Option<u64>, at: Instant) -> Option<InstallProgress> {
         self.downloaded += chunk;
         self.total = total;
@@ -380,12 +293,10 @@ impl Progress {
     }
 }
 
-/// The fake download's size, and how long it takes.
 const FAKE_DOWNLOAD_BYTES: u64 = 28_400_000;
 const FAKE_DOWNLOAD_STEPS: u64 = 40;
 const FAKE_STEP: Duration = Duration::from_millis(100);
 
-/// The progress a fake install reports, one entry per step, ending complete.
 fn fake_progress(total: u64, steps: u64) -> Vec<InstallProgress> {
     let steps = steps.max(1);
     (0..=steps)
@@ -396,8 +307,6 @@ fn fake_progress(total: u64, steps: u64) -> Vec<InstallProgress> {
         .collect()
 }
 
-/// Pretends to download for a few seconds, so the Updates dialog's progress
-/// can be seen. Downloads nothing and installs nothing.
 async fn fake_install(on_progress: &Channel<InstallProgress>) {
     for sent in fake_progress(FAKE_DOWNLOAD_BYTES, FAKE_DOWNLOAD_STEPS) {
         let _ = on_progress.send(sent);
@@ -405,7 +314,6 @@ async fn fake_install(on_progress: &Channel<InstallProgress>) {
     }
 }
 
-/// What the Updates dialog shows about `update`.
 fn info_of(update: &Update) -> UpdateInfo {
     let listed = update
         .raw_json
@@ -416,7 +324,6 @@ fn info_of(update: &Update) -> UpdateInfo {
     UpdateInfo {
         current: update.current_version.clone(),
         version: update.version.clone(),
-        // As `latest.json` has it (RFC 3339), if the updater could read it.
         date: update
             .date
             .and_then(|_| update.raw_json.get("pub_date")?.as_str())
@@ -430,9 +337,6 @@ fn info_of(update: &Update) -> UpdateInfo {
     }
 }
 
-/// Keeps the versions after `current`, up to and including `available`,
-/// newest first, with long items shortened. Without a changelog, the
-/// update's notes (a Markdown list) stand in.
 fn changes_since(
     listed: Vec<Changes>,
     current: &str,
@@ -475,7 +379,6 @@ fn changes_since(
     changes
 }
 
-/// `item`, cut to [`MAX_CHANGE_CHARS`] with an ellipsis when longer.
 fn shorten(item: &str) -> String {
     if item.chars().count() <= MAX_CHANGE_CHARS {
         return item.to_string();
@@ -484,15 +387,10 @@ fn shorten(item: &str) -> String {
     format!("{}…", cut.trim_end())
 }
 
-/// The environment variable that fakes an update in a debug build.
 pub const FAKE_UPDATE_VAR: &str = "NIMBLE_FAKE_UPDATE";
 
-/// The version offered when `NIMBLE_FAKE_UPDATE` is `1` rather than a version.
 pub const FAKE_UPDATE_VERSION: &str = "99.0.0";
 
-/// The version a fake update offers, from the variable's value: `None` in a
-/// release build or when unset or empty, `99.0.0` for `1`, and the value
-/// itself otherwise (`NIMBLE_FAKE_UPDATE=0.2.0`).
 pub fn fake_update_version(value: Option<&str>, debug: bool) -> Option<String> {
     if !debug {
         return None;
@@ -504,20 +402,14 @@ pub fn fake_update_version(value: Option<&str>, debug: bool) -> Option<String> {
     }
 }
 
-/// The fake update's version, reading `NIMBLE_FAKE_UPDATE` through `lookup`
-/// (an environment lookup by name).
 fn fake_update_from(lookup: impl Fn(&str) -> Option<String>, debug: bool) -> Option<String> {
     fake_update_version(lookup(FAKE_UPDATE_VAR).as_deref(), debug)
 }
 
-/// The fake update's version, or `None` to check for a real one. Always
-/// `None` in a release build, whatever the environment says.
 fn fake_update_version_now() -> Option<String> {
     fake_update_from(|name| std::env::var(name).ok(), cfg!(debug_assertions))
 }
 
-/// A fake update to `version` with a sample of what it brings, offered to
-/// `current`.
 pub fn fake_update_info(version: String, current: String) -> UpdateInfo {
     UpdateInfo {
         changes: vec![
@@ -539,8 +431,6 @@ pub fn fake_update_info(version: String, current: String) -> UpdateInfo {
     }
 }
 
-/// The fake update, or `None` to check for a real one. Always `None` in a
-/// release build, whatever the environment says.
 #[tauri::command]
 pub fn fake_update(app: AppHandle) -> Option<UpdateInfo> {
     fake_update_version_now()
@@ -576,7 +466,6 @@ mod tests {
         );
     }
 
-    /// An environment holding only `name=value`.
     fn env(name: &'static str, value: &'static str) -> impl Fn(&str) -> Option<String> {
         move |asked| (asked == name).then(|| value.to_string())
     }

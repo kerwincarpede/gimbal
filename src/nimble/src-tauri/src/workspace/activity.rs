@@ -1,10 +1,3 @@
-//! The last few runs of each profile, so the workspace page can show how a
-//! profile went recently, whether it was started there or from a leader.
-//!
-//! Kept in the app's own data folder, never in the
-//! configuration folder (which may be synced or shared), and never sent
-//! anywhere.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -17,21 +10,14 @@ use crate::runtime::config::write_atomic;
 
 use super::activation::ActivationMode;
 
-/// The activity file's name in the app data folder.
 pub const ACTIVITY_FILE: &str = "activity.json";
 
-/// How many runs are kept for each profile.
 pub(super) const KEPT: usize = 5;
 
-/// The longest profile ID an activity request may name.
 pub(super) const MAX_PROFILE_ID: usize = 512;
 
-/// Serialises read-modify-write of the file across runs and requests.
 static LOCK: Mutex<()> = Mutex::new(());
 
-/// How a recorded run ended.
-///
-/// Mirrors `ActivityEntry["state"]` in `src/workspace/api.ts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum ActivityState {
@@ -39,22 +25,16 @@ pub(super) enum ActivityState {
     Cancelled,
 }
 
-/// One ended run of a profile.
-///
-/// Mirrors `ActivityEntry` in `src/workspace/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(super) struct ActivityEntry {
-    /// When the run ended, in Unix milliseconds.
     pub(super) at: u64,
     pub(super) mode: ActivationMode,
     pub(super) state: ActivityState,
     pub(super) total: usize,
-    /// Items that opened, were reused, handed off, already requested or completed.
     pub(super) done: usize,
     pub(super) note: Option<String>,
 }
 
-/// The time now in Unix milliseconds.
 pub(super) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -65,8 +45,6 @@ pub(super) fn now() -> u64 {
 
 type Log = BTreeMap<String, Vec<ActivityEntry>>;
 
-/// Reads the whole log. A missing or damaged file is an empty log, so a bad
-/// file never stops a profile from running.
 fn load(folder: &Path) -> Log {
     fs::read(folder.join(ACTIVITY_FILE))
         .ok()
@@ -74,13 +52,11 @@ fn load(folder: &Path) -> Log {
         .unwrap_or_default()
 }
 
-/// Keeps the newest [`KEPT`] entries, newest first.
 fn trim(entries: &mut Vec<ActivityEntry>) {
     entries.sort_by_key(|entry| std::cmp::Reverse(entry.at));
     entries.truncate(KEPT);
 }
 
-/// Adds `entry` to `profile_id`'s runs and saves the log in `folder`.
 pub(super) fn record(folder: &Path, profile_id: &str, entry: ActivityEntry) -> Result<(), String> {
     let _guard = LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let mut log = load(folder);
@@ -91,7 +67,6 @@ pub(super) fn record(folder: &Path, profile_id: &str, entry: ActivityEntry) -> R
     write_atomic(&folder.join(ACTIVITY_FILE), &bytes).map_err(|error| error.to_string())
 }
 
-/// `profile_id`'s recorded runs, newest first.
 pub(super) fn read(folder: &Path, profile_id: &str) -> Vec<ActivityEntry> {
     let _guard = LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let mut entries = load(folder).remove(profile_id).unwrap_or_default();

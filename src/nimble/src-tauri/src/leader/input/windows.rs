@@ -1,5 +1,3 @@
-//! The Windows low-level hook keeps the original scan codes across replay.
-
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::mem::size_of;
@@ -24,7 +22,6 @@ use super::super::hyper::HyperKey;
 use super::{Decision, Driver, HyperGate, HyperResponse, HyperTap, InputGate, KeyEvent};
 
 const REPLAY_TAG: usize = 0x4749_4d42;
-// Windows emits this synthetic left Control edge immediately before AltGr.
 const ALTGR_CONTROL_SCAN: u32 = 0x021d;
 
 struct Hook {
@@ -55,8 +52,6 @@ pub(super) fn start(driver: Driver) {
 
 fn run(driver: &Driver) -> windows::core::Result<()> {
     HOOK.with_borrow_mut(|slot| *slot = Some(Hook::new(driver.clone())));
-    // SAFETY: This module owns the installing thread and its message loop.
-    // The callback only accesses the state stored on that thread.
     unsafe {
         let module = GetModuleHandleW(None)?;
         let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(callback), Some(HINSTANCE(module.0)), 0)?;
@@ -146,7 +141,6 @@ fn code(key: u32) -> Option<Code> {
 fn modified() -> bool {
     [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
         .into_iter()
-        // SAFETY: GetAsyncKeyState accepts these virtual-key constants.
         .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0)
 }
 
@@ -180,7 +174,6 @@ fn menu_key_state(
             state[usize::from(key.0)] = 0x80;
         }
     }
-    // Keep the keypad's state. Caps Lock must not change a menu letter.
     for key in [VK_NUMLOCK, VK_SCROLL] {
         state[usize::from(key.0)] = u8::from(is_toggled(key));
     }
@@ -190,8 +183,6 @@ fn menu_key_state(
 
 fn typed(event: KBDLLHOOKSTRUCT) -> Option<char> {
     let mut buffer = [0_u16; 8];
-    // SAFETY: The virtual-key constants are valid. The foreground window's
-    // thread supplies the layout, and bit 2 keeps the dead-key state intact.
     let count = unsafe {
         let state = menu_key_state(
             event.vkCode,
@@ -214,7 +205,6 @@ fn typed(event: KBDLLHOOKSTRUCT) -> Option<char> {
 
 fn key_is_down(encoded: u32) -> bool {
     let vk = (encoded & 0xff) as i32;
-    // SAFETY: GetAsyncKeyState accepts any virtual-key code in 0..=255.
     unsafe { GetAsyncKeyState(vk) < 0 }
 }
 
@@ -226,8 +216,6 @@ fn input(event: KBDLLHOOKSTRUCT) -> INPUT {
     if event.flags.contains(LLKHF_UP) {
         flags |= KEYEVENTF_KEYUP;
     }
-    // Pause has an E1 scan sequence, which SendInput cannot express with
-    // the extended-key flag. Replay it by virtual key.
     let by_scan = event.scanCode != 0 && event.vkCode != 0x13;
     if by_scan {
         flags |= KEYEVENTF_SCANCODE;
@@ -295,8 +283,6 @@ fn send(events: &[INPUT]) -> usize {
     if events.is_empty() {
         return 0;
     }
-    // SAFETY: The slice contains initialized INPUT records, tagged to pass
-    // straight through our hook.
     unsafe { SendInput(events, size_of::<INPUT>() as i32) as usize }
 }
 
@@ -323,8 +309,6 @@ fn send_chord(event: KBDLLHOOKSTRUCT, modifiers: &[VIRTUAL_KEY]) -> bool {
     let events = chord_inputs(event, modifiers);
     let sent = send(&events);
     if sent < events.len() {
-        // SendInput inserts a prefix of the batch. Balance each modifier
-        // press that was inserted before Windows rejected the rest.
         let pressed = sent.min(modifiers.len());
         let released = sent.saturating_sub(modifiers.len() + 1);
         let missing: Vec<_> = modifiers[..pressed]
@@ -341,11 +325,8 @@ fn send_chord(event: KBDLLHOOKSTRUCT, modifiers: &[VIRTUAL_KEY]) -> bool {
 #[derive(Default)]
 struct Hyper {
     gate: HyperGate,
-    /// The physical source was swallowed and still owes its release.
     source: Option<u32>,
-    /// Chord keys delivered to the OS whose physical release has not arrived.
     chords: Vec<KBDLLHOOKSTRUCT>,
-    /// Physical keys whose corresponding release was handled during cancel.
     swallowed: HashSet<u32>,
 }
 
@@ -371,8 +352,6 @@ fn release_chords(releases: &[KBDLLHOOKSTRUCT]) {
     let events: Vec<_> = releases.iter().copied().map(released).collect();
     let sent = send(&events);
     if sent < releases.len() {
-        // If SendInput could not deliver a release, let its physical up
-        // reach the OS instead of leaving the injected down unbalanced.
         HOOK.with_borrow_mut(|slot| {
             if let Some(hook) = slot.as_mut() {
                 for &event in &releases[sent..] {
@@ -421,9 +400,6 @@ impl Hook {
 
     fn tick(&mut self) -> (u64, Vec<KBDLLHOOKSTRUCT>) {
         let (version, mut releases) = self.sync();
-        // A secure desktop (for example, a UAC prompt) can drop physical
-        // releases. Forget the old gesture before input returns to this hook.
-        // SAFETY: Querying the current foreground window takes no arguments.
         if (self.hyper.source.is_some()
             || !self.hyper.chords.is_empty()
             || !self.hyper.swallowed.is_empty()
@@ -521,8 +497,6 @@ impl Hook {
                         };
                     }
                     HyperResponse::Chord { .. } => {
-                        // Release the chord through the physical up edge.
-                        // A modifier-only replay can open Office or Start.
                         return Output::Native(Decision::Pass, None);
                     }
                     HyperResponse::Pass => {}
@@ -540,8 +514,8 @@ impl Hook {
             KeyEvent {
                 key,
                 code: code(event.vkCode).filter(|code| match code {
-                    Code::CapsLock => false, // Only Hyper can open a Caps Lock leader.
-                    Code::Insert => event.flags.contains(LLKHF_EXTENDED), // Numpad 0 also sends VK_INSERT.
+                    Code::CapsLock => false,
+                    Code::Insert => event.flags.contains(LLKHF_EXTENDED),
                     _ => true,
                 }),
                 down,
@@ -561,12 +535,9 @@ impl Hook {
 
 unsafe extern "system" fn callback(action: i32, message: WPARAM, details: LPARAM) -> LRESULT {
     if action == HC_ACTION as i32 {
-        // SAFETY: WH_KEYBOARD_LL supplies a KBDLLHOOKSTRUCT for HC_ACTION.
         let event = unsafe { *(details.0 as *const KBDLLHOOKSTRUCT) };
         let down = !event.flags.contains(LLKHF_UP);
         if event.dwExtraInfo != REPLAY_TAG && event.scanCode == ALTGR_CONTROL_SCAN {
-            // Capture the companion edge with Right Alt so it cannot prevent
-            // the native gate from recognising Right Alt on its own.
             if HOOK.with_borrow_mut(|slot| {
                 slot.as_mut()
                     .is_some_and(|hook| hook.altgr_control(down, key_is_down))
@@ -605,14 +576,11 @@ unsafe extern "system" fn callback(action: i32, message: WPARAM, details: LPARAM
                     if send(&[input(press), input(event)]) == 2 {
                         return LRESULT(1);
                     }
-                    // A higher-integrity foreground window may refuse
-                    // SendInput. Let the current physical edge through.
                 }
                 _ => {}
             }
         }
     }
-    // SAFETY: Forward the exact original parameters to the next hook.
     unsafe { CallNextHookEx(None, action, message, details) }
 }
 
@@ -724,7 +692,6 @@ mod tests {
                 .zip([KEYBD_EVENT_FLAGS::default(), KEYEVENTF_KEYUP])
             {
                 assert_eq!(event.r#type, INPUT_KEYBOARD);
-                // SAFETY: These INPUTs are tagged as keyboard events.
                 let key = unsafe { event.Anonymous.ki };
                 assert_eq!(key.wVk, replay_key);
                 assert_eq!(key.dwFlags, flags);

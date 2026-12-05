@@ -7,15 +7,12 @@ const FONTS = {
 } as const;
 
 export interface PresetStyle {
-  /** CSS custom properties the bar's styles read. */
   style: Record<`--${string}`, string>;
-  /** Choices the bar's styles select on. */
   data: Record<`data-${string}`, string | undefined>;
 }
 
 const pt = (value: number) => `${value}px`;
 
-/** The active preset as CSS variables and data attributes for the bar's root. */
 export function presetStyle(stored: StoredPreset | undefined): PresetStyle {
   const p = presetValues(stored);
   return {
@@ -50,7 +47,6 @@ export function presetStyle(stored: StoredPreset | undefined): PresetStyle {
       "--motion-speed": String(p.speed),
       "--motion-bounce": String(p.bounce),
       "--motion-stagger": `${p.stagger}ms`,
-      // Bounce 0 settles without overshoot; 1 matches the studio's spring.
       "--motion-spring": `cubic-bezier(.34, ${(1 + 0.56 * p.bounce).toFixed(2)}, .64, 1)`,
     },
     data: {

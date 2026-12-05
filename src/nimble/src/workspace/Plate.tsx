@@ -11,12 +11,10 @@ const SHAPES: Record<GlyphShape, ReactNode> = {
   cross: <path d="M10 4v12M4 10h12" />,
 };
 
-/** A glyph shape on its own, for the shape picker. */
 export function Glyph({ shape }: { shape: GlyphShape }) {
   return <svg viewBox="0 0 20 20" className="gl" aria-hidden="true">{SHAPES[shape]}</svg>;
 }
 
-/** A workspace's colour plate and shape. Decorative: its name is beside it. */
 export default function Plate({ profile, size }: { profile: Pick<Profile, "id" | "color" | "glyph">; size?: "sm" | "lg" }) {
   return (
     <span className={`plate c${colourOf(profile)}${size ? ` ${size}` : ""}`} aria-hidden="true">

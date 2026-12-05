@@ -55,7 +55,6 @@ describe("recordedKey", () => {
 
   it("records a shortcut with its modifiers, ignoring modifiers alone", () => {
     expect(recordedKey(press("KeyK"), "shortcut")).toBe("KeyK");
-    // Caps Lock as Hyper sends all four modifiers: it records as Hyper.
     expect(recordedKey(press("KeyK", { ctrlKey: true, altKey: true, shiftKey: true, metaKey: true }), "shortcut")).toBe("Hyper+KeyK");
     expect(recordedKey(press("KeyK", { ctrlKey: true, altKey: true, shiftKey: true }), "shortcut")).toBe("Control+Alt+Shift+KeyK");
     expect(recordedKey(press("CapsLock"), "tap")).toBe("CapsLock");
@@ -145,7 +144,6 @@ describe("conflicts", () => {
     expect(conflicts(leaders)).toEqual(new Set(["1", "2", "3", "4"]));
     expect(conflicts([leader("1", "Cmd+KeyK"), leader("2", "Meta+K"), leader("3", "Command+K"), leader("4", "Super+K")])).toEqual(new Set(["1", "2", "3", "4"]));
     expect(conflicts([])).toEqual(new Set());
-    // Hyper is the four-modifier spelling, and three modifiers are not Hyper.
     expect(conflicts([leader("1", "Hyper+KeyK"), leader("2", "Control+Alt+Shift+Super+KeyK"), leader("3", "Control+Alt+Shift+KeyK")])).toEqual(new Set(["1", "2"]));
   });
 });

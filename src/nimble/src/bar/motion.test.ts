@@ -22,7 +22,6 @@ it("makes every bar animation and transition instant under Reduce motion", () =>
   expect(reduced).toContain("animation: none !important");
   expect(reduced).toContain("transition: none !important");
   for (const part of [".bar-cap", ".bar-centre", ".bar-slot", ".bar-panel"]) expect(reduced).toContain(part);
-  // Only transform, opacity and clip-path move.
   const animated = [...css.matchAll(/transition: (\w[\w-]*)/g)].map((match) => match[1]);
   expect(animated.every((property) => property === "transform" || property === "none")).toBe(true);
 });

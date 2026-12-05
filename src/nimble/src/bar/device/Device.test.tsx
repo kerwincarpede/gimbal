@@ -159,7 +159,6 @@ it("ends the right group with the cup when every Device widget is off", async ()
 });
 
 it("shows elapsed time and the current stop key only while the display is kept awake", async () => {
-  // global-hotkey writes shift first; the panel shows Nimble's order.
   const displayAwake = { sinceMs: minuteMs - 500, stopChord: "shift+alt+KeyC" };
   const calls = mockCommands({
     bar_state: () => ({ ...state("full"), panel: panelFor("battery") }),
@@ -224,7 +223,6 @@ it("shows the same pushed readings in the bar and panel even if an older reply a
   fireEvent.click(mute);
   expect(calls).toContainEqual({ cmd: "set_volume", payload: { outputId: 12, percent: 61 } });
   expect(calls).toContainEqual({ cmd: "set_muted", payload: { outputId: 12, muted: true } });
-  // The panel's store subscription can land a render after the event.
   await waitFor(() => expect(slider).toHaveValue("61"));
   expect(screen.getByRole("button", { name: "Volume: 45%" })).toBeInTheDocument();
   const latest: DeviceReading = { ...audioSample(3, { volume: 61, muted: true }), battery: { percent: 83, power: { kind: "charging", minutes: 25 } } };
@@ -286,7 +284,6 @@ it("sends the next slider edit as soon as a stepped output reports its actual va
   await act(async () => last.resolve(audioSample(3, { volume: 72 })));
   expect(screen.getByRole("button", { name: "Volume: 72%" })).toBeInTheDocument();
   expect(slider).toHaveValue("72");
-  // A second request at 73 lands on the same 72 step and emits nothing.
   await act(async () => { fireEvent.change(slider, { target: { value: "73" } }); });
   expect(slider).toHaveValue("72");
 });
@@ -484,7 +481,6 @@ it("drops a hover the pointer left without a leave event once the panel closes",
   expect(bar).not.toHaveAttribute("data-hover");
   fireEvent.pointerMove(clock);
   expect(bar).toHaveAttribute("data-hover");
-  // Another display's panel opened; this window never saw the pointer go.
   await act(() => emit(BAR_STATE_EVENT, { ...initial, revision: 3 }));
   expect(bar).not.toHaveAttribute("data-hover");
   fireEvent.pointerMove(clock);
@@ -497,8 +493,6 @@ it("keeps the panel's battery card class off the bar's battery widget", async ()
   render(<BarWindow />);
   const widget = await screen.findByRole("button", { name: /^Battery:/ });
   const card = screen.getByRole("region", { name: "Battery" });
-  // device.css sizes the large glyph under the card's own class only; Vitest
-  // loads no CSS, so this guards the class the rule depends on.
   expect(card).toHaveClass("bar-device-battery-card");
   expect(widget).not.toHaveClass("bar-device-battery-card");
 });
@@ -528,7 +522,6 @@ it("pages the Clock panel between months with ISO week numbers across the year",
   expect(within(calendar).getByRole("heading")).toHaveTextContent(monthCalendar(reading.clock, 1).title);
   expect(rows()[0]).toHaveTextContent("53");
   expect(rows()).toHaveLength(6);
-  // The grid is replaced, so it crossfades in with the title.
   expect(grid()).not.toBe(december);
   expect(grid()).toHaveClass("bar-device-month-fade");
   expect(within(calendar).getByRole("heading")).toHaveClass("bar-device-month-fade");
@@ -556,7 +549,6 @@ it("numbers ISO weeks and starts every month grid on Monday, whatever the system
   const last = sunday.weeks[sunday.weeks.length - 1].days;
   expect(sunday.weeks).toHaveLength(6);
   expect(last[last.length - 1].day).toBe("10");
-  // Each row is one ISO week, so the Sunday that ends a week keeps its number.
   expect(sunday.weeks.map((week) => week.number)).toEqual([49, 50, 51, 52, 53, 1]);
   expect(monthCalendar(reading.clock).weekdays.map((day) => day.slice(0, 2))).toEqual(["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]);
 });
@@ -572,7 +564,6 @@ it("reads battery health once when the Battery panel opens and shows the power s
   const dialog = await screen.findByRole("dialog", { name: "Battery" });
   const fact = (name: string) => within(dialog).getByText(name).nextElementSibling;
   await waitFor(() => expect(fact("Cycle count")).toHaveTextContent(/^1,?312$/));
-  // The header names the power source and the state.
   expect(within(dialog).getByText("Power adapter")).toBeInTheDocument();
   expect(within(dialog).getByText("Charging")).toBeInTheDocument();
   expect(fact("Maximum capacity")).toHaveTextContent("88%");
@@ -596,7 +587,6 @@ it("shows missing battery health as dashes", async () => {
   const dialog = await screen.findByRole("dialog", { name: "Battery" });
   const fact = (name: string) => within(dialog).getByText(name).nextElementSibling;
   await waitFor(() => expect(fact("Condition")).toHaveTextContent("Normal"));
-  // What the Mac does not report is left out, not shown as a dash.
   expect(within(dialog).queryByText("Cycle count")).not.toBeInTheDocument();
   expect(within(dialog).queryByText("Maximum capacity")).not.toBeInTheDocument();
   expect(within(dialog).queryByText("Temperature")).not.toBeInTheDocument();

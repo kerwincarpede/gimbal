@@ -45,7 +45,6 @@ describe("HighlightWindow", () => {
     expect(mark()).toHaveClass("hl-leader");
     await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ signal: "paused" })));
     await waitFor(() => expect(mark()).toHaveClass("hl-paused"));
-    // A drag keeps the mark on the window, without the glide's lag.
     await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ moving: true, rect: { x: 300, y: 50, width: 400, height: 300 } })));
     await waitFor(() => expect(mark()).toHaveClass("hl-moving"));
     expect(mark()).toHaveStyle({ left: "298px" });
@@ -60,7 +59,6 @@ describe("HighlightWindow", () => {
   it("fills its own window on macOS, and a display overlay there only dims", async () => {
     start(state({ fill: 64, rect: null, dim: false }));
     await waitFor(() => expect(mark()).not.toBeNull());
-    // Outside by its 2 px width, 64 px in from each edge of the window.
     expect(mark()).toHaveStyle({ left: "62px", top: "62px", right: "62px", bottom: "62px" });
     expect(mark()).toHaveClass("hl-moving");
     await act(() => emit(HIGHLIGHT_STATE_EVENT, state({ mark: false, settings: { ...DEFAULT_HIGHLIGHT, enabled: true, dimOthers: 30 } })));

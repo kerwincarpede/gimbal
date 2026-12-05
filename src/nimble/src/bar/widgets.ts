@@ -1,6 +1,5 @@
 import type { BarWidgetSetting } from "./api";
 
-/** Where a widget sits on a top bar. A rail stacks the left group, the Workspaces, then the right group. */
 export type WidgetGroup = "left" | "centre" | "right";
 
 export interface WidgetDefinition {
@@ -10,7 +9,6 @@ export interface WidgetDefinition {
   defaultEnabled: boolean;
 }
 
-/** The bar's widgets in default order. */
 export const WIDGETS: WidgetDefinition[] = [
   { id: "frontApp", label: "Front app", group: "left", defaultEnabled: true },
   { id: "workspaces", label: "Workspaces", group: "centre", defaultEnabled: true },
@@ -26,12 +24,6 @@ export interface WidgetChoice extends WidgetDefinition {
   enabled: boolean;
 }
 
-/**
- * Applies a display's saved order and choices. Saved widgets keep their saved
- * order; a widget it has never seen takes its default place, before the first
- * saved widget that follows it by default. Saved ids that no widget uses are
- * dropped.
- */
 export function arrangeWidgets(saved: BarWidgetSetting[], available: WidgetDefinition[] = WIDGETS): WidgetChoice[] {
   const known = new Map(available.map((widget) => [widget.id, widget]));
   const rank = new Map(available.map((widget, index) => [widget.id, index]));
@@ -53,7 +45,6 @@ export function arrangeWidgets(saved: BarWidgetSetting[], available: WidgetDefin
   return choices;
 }
 
-/** The enabled widget ids in each group, in display order. */
 export function widgetGroups(saved: BarWidgetSetting[], available: WidgetDefinition[] = WIDGETS): Record<WidgetGroup, string[]> {
   const groups: Record<WidgetGroup, string[]> = { left: [], centre: [], right: [] };
   for (const widget of arrangeWidgets(saved, available)) {
@@ -62,7 +53,6 @@ export function widgetGroups(saved: BarWidgetSetting[], available: WidgetDefinit
   return groups;
 }
 
-/** Moves a widget one place and returns the whole order to save. */
 export function moveWidget(choices: WidgetChoice[], id: string, by: -1 | 1): BarWidgetSetting[] {
   const next = choices.map(({ id, enabled }) => ({ id, enabled }));
   const from = next.findIndex((widget) => widget.id === id);
@@ -72,7 +62,6 @@ export function moveWidget(choices: WidgetChoice[], id: string, by: -1 | 1): Bar
   return next;
 }
 
-/** Turns a widget on or off and returns the whole order to save. */
 export function setWidgetEnabled(choices: WidgetChoice[], id: string, enabled: boolean): BarWidgetSetting[] {
   return choices.map((widget) => ({ id: widget.id, enabled: widget.id === id ? enabled : widget.enabled }));
 }

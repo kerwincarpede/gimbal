@@ -2,19 +2,12 @@ import { useId, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { cpuHistoryPlot, SAMPLE_SECONDS } from "./history";
 
 interface Props {
-  /** What the chart shows, such as "CPU use over the last minute". */
   label: string;
-  /** Percentages of the fixed scale, oldest first, two seconds apart. */
   samples: number[];
-  /** Labels for the fixed scale from the top down: "100%" and "50%", or "32 GB". */
   scale: string[];
-  /** "cpu" draws the studio's gradient and per-half gridlines; "memory" a flat area and a dot at now. */
   variant?: "cpu" | "memory";
-  /** The text under the chart's right end, after "now". */
   caption?: string;
-  /** A sample's value in words, such as "41%" or "19.5 GB". */
   describe: (percent: number) => string;
-  /** Draws the average as a dashed line and labels the peak. */
   marks?: boolean;
 }
 
@@ -23,11 +16,6 @@ function ago(index: number, count: number) {
   return seconds === 0 ? "now" : `${seconds} s ago`;
 }
 
-/**
- * A last-minute history on a fixed 0–100% scale with labelled axes. Missing
- * history is left blank. Focus it and use the arrow keys, or point at it, to
- * read a sample.
- */
 export function HistoryChart({ label, samples, scale, describe, marks = false, variant = "cpu", caption }: Props) {
   const readoutId = useId();
   const gradient = `chart${useId().replace(/\W/g, "")}`;
@@ -64,7 +52,6 @@ export function HistoryChart({ label, samples, scale, describe, marks = false, v
   const peakIndex = plot ? shown.lastIndexOf(plot.peak) : -1;
   const peak = plot && peakIndex >= 0 ? plot.points[peakIndex] : null;
   const last = plot ? plot.points[plot.points.length - 1] : null;
-  // The gridlines sit at 100% and 50% of the fixed scale.
   const half = 98 - 0.96 * 50;
 
   return (

@@ -45,15 +45,11 @@ interface Options {
   profiles?: Profile[];
   host?: Host;
   leaderStatus?: LeaderStatus;
-  /** The configuration a reload from disk brings in, as after an outside edit. */
   outside?: LeaderConfig;
-  /** Why the last good copy was loaded, as when leaders.toml is broken. */
   recoveredFrom?: string | null;
-  /** Starts with a draft that differs from what is saved. */
   unsaved?: boolean;
 }
 
-/** Leader Cuts with a draft held in state, as the real store holds it. */
 function show({ config = { leaders: [main, code] }, focus = null, profiles = [deskProfile], host = { platform: "linux", wayland: false }, leaderStatus = status, outside, recoveredFrom = null, unsaved = false }: Options = {}) {
   const calls = mockCommands({
     leader_request: () => null,
@@ -107,7 +103,6 @@ function show({ config = { leaders: [main, code] }, focus = null, profiles = [de
   }
 
   render(<Harness />);
-  /** The leaders as last edited. */
   const latest = () => edits.mock.lastCall?.[0].leaders ?? [];
   return { calls, edits, latest };
 }
@@ -170,7 +165,6 @@ describe("Hyper shortcuts", () => {
 
   it("keeps assignments in the sidebar and preserves them when closing Hyper settings", () => {
     const { edits } = show({ host, leaderStatus: hyperStatus, config: { leaders: [main, hyper] } });
-    // One row for Hyper: its shortcuts, with the key's own settings behind the gear.
     expect(screen.queryByRole("button", { name: /^Hyper key,/ })).not.toBeInTheDocument();
     expect(rowOf("Hyper shortcuts")).toHaveTextContent("⇪ Caps Lock · No shortcuts yet");
     fireEvent.click(screen.getByRole("button", { name: "Configure Hyper key" }));
@@ -213,9 +207,7 @@ const inspector = () => screen.getByRole("complementary", { name: "Inspector" })
 const crumbs = () => screen.getByRole("navigation", { name: "Menu path" });
 const here = () => within(crumbs()).getByRole("button", { current: "location" });
 const dialog = () => screen.getByRole("dialog");
-/** A leader's row, apart from its Edit control. */
 const rowOf = (name: string) => within(screen.getByRole("list", { name: "Leaders" })).getByRole("button", { name: new RegExp(`^(?!Edit ).*${name}`) });
-/** The active leader is selected in the list and Details stays on Pick a key. */
 const expectLeader = (name: string) => {
   expect(rowOf(name)).toHaveAttribute("aria-current", "true");
   expect(within(inspector()).getByText("Pick a key")).toBeInTheDocument();
@@ -293,14 +285,11 @@ describe("LeaderPage", () => {
     expectLeader("Code");
     expect(screen.getByText("Code menu")).toBeInTheDocument();
 
-    // A named leader keeps its name.
     fireEvent.click(screen.getByRole("button", { name: /^Projects/ }));
     expect(await screen.findByText("Code filled with 1 key. Change any of them.")).toBeInTheDocument();
     expect(latest()[1]).toMatchObject({ name: "Code", items: [{ type: "submenu", key: "p", label: "My project" }] });
-    // The first item is selected.
     expect(within(inspector()).getByRole("button", { name: /^Key p/ })).toBeInTheDocument();
 
-    // The other leader's key on the map switches back.
     fireEvent.click(within(map()).getByRole("button", { name: /^Main leader/ }));
     expectLeader("Main");
   });
@@ -341,14 +330,12 @@ describe("LeaderPage", () => {
     expect(within(inspector()).getByLabelText("Label")).toHaveValue("Tools");
     expect(screen.getByRole("button", { name: "Add to Tools" })).toBeInTheDocument();
 
-    // ⌫ while typing in a field stays put.
     fireEvent.keyDown(within(inspector()).getByLabelText("Label"), { key: "Backspace" });
     expect(here()).toHaveTextContent("Tools");
 
     fireEvent.keyDown(document.body, { key: "Backspace" });
     expect(here()).toHaveTextContent("Main");
     expectLeader("Main");
-    // At the top ⌫ does nothing.
     fireEvent.keyDown(document.body, { key: "Backspace" });
     expect(here()).toHaveTextContent("Main");
 
@@ -366,7 +353,6 @@ describe("LeaderPage", () => {
     fireEvent.click(within(tree()).getByRole("button", { name: "Tools" }));
     fireEvent.click(within(inspector()).getByRole("button", { name: "Open menu" }));
     expect(here()).toHaveTextContent("Tools");
-    // The menu stays selected as you enter it.
     expect(within(inspector()).getByLabelText("Label")).toHaveValue("Tools");
   });
 
@@ -399,7 +385,6 @@ describe("LeaderPage", () => {
     fireEvent.click(within(tree()).getByRole("button", { name: "Expand Tools" }));
     expect(within(tree()).getByRole("button", { name: "Terminal" })).toBeInTheDocument();
 
-    // Collapsed menus open again when the map goes into them.
     fireEvent.click(within(tree()).getByRole("button", { name: "Collapse Tools" }));
     fireEvent.doubleClick(within(map()).getByRole("button", { name: "M, Menu, Tools" }));
     expect(within(tree()).getByRole("button", { name: "Terminal" })).toBeInTheDocument();
@@ -411,7 +396,6 @@ describe("LeaderPage", () => {
     fireEvent.click(within(tree()).getByRole("button", { name: "Slack" }));
     fireEvent.keyDown(grip, { key: "ArrowDown" });
     expect(latest()[0].items.map((item) => item.key)).toEqual(["m", "a", "d"]);
-    // The moved item stays selected.
     expect(within(inspector()).getByLabelText("Label")).toHaveValue("Slack");
 
     fireEvent.keyDown(within(tree()).getByRole("button", { name: "Move Launch Desk. Use the arrow keys." }), { key: "ArrowUp" });
@@ -420,7 +404,6 @@ describe("LeaderPage", () => {
 
     fireEvent.click(within(tree()).getByRole("button", { name: "Leader key" }));
     expectLeader("Main");
-    // The leader key row edits the leader in its dialogue, on its key.
     expect(within(dialog()).getByRole("button", { name: /Main leader key/ })).toHaveFocus();
     fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -479,7 +462,6 @@ describe("LeaderPage", () => {
     expect(latest()[0].items.map((item) => item.key)).toEqual(["m", "d"]);
     expectLeader("Main");
 
-    // Deleting inside a menu selects the menu.
     fireEvent.click(within(tree()).getByRole("button", { name: "Terminal" }));
     fireEvent.click(within(inspector()).getByRole("button", { name: "Delete" }));
     fireEvent.click(within(inspector()).getByRole("button", { name: "Delete" }));
@@ -494,7 +476,6 @@ describe("LeaderPage", () => {
       outside: { leaders: [{ ...main, items: [...main.items, added] }, { ...code, trigger: main.trigger }] },
     });
 
-    // Add a leader with a description (trimmed on confirm).
     fireEvent.click(screen.getByRole("button", { name: "Add leader" }));
     fireEvent.change(within(dialog()).getByLabelText("Leader name"), { target: { value: "Work" } });
     fireEvent.change(within(dialog()).getByLabelText("Description"), { target: { value: "  Daily tools and docs  " } });
@@ -506,7 +487,6 @@ describe("LeaderPage", () => {
     expect(workRow).toHaveTextContent("No key yet · empty");
     expect(workRow).toHaveTextContent("—");
 
-    // Edit Main with a description while clashing warning stays visible and an external reload adds an item.
     fireEvent.click(within(screen.getByRole("list", { name: "Leaders" })).getByRole("button", { name: "Edit Main" }));
     fireEvent.change(within(dialog()).getByLabelText("Description"), { target: { value: "Primary apps" } });
     fireEvent.click(screen.getByRole("button", { name: "Reload from disk" }));
@@ -518,7 +498,6 @@ describe("LeaderPage", () => {
     expect(mainRow).toHaveTextContent("Shortcut · 6 items");
     expect(within(mainRow).getByLabelText("Another leader uses the same key")).toBeInTheDocument();
 
-    // Cancel discards description edits; saving whitespace clears the description.
     fireEvent.click(within(screen.getByRole("list", { name: "Leaders" })).getByRole("button", { name: "Edit Main" }));
     fireEvent.change(within(dialog()).getByLabelText("Description"), { target: { value: "Unsaved note" } });
     fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
@@ -533,7 +512,6 @@ describe("LeaderPage", () => {
   });
 
   it("does not mark a described leader dirty when Done is clicked with no changes", () => {
-    // Field order matches Rust's `Leader` serialisation: description sits before trigger and items.
     const described: Leader = {
       id: "main",
       name: "Main",
@@ -550,7 +528,6 @@ describe("LeaderPage", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(edits).not.toHaveBeenCalled();
 
-    // Editing a description and restoring it back to the saved value keeps Try it enabled and stays clean.
     fireEvent.click(within(screen.getByRole("list", { name: "Leaders" })).getByRole("button", { name: "Edit Main" }));
     fireEvent.change(within(dialog()).getByLabelText("Description"), { target: { value: "Changed" } });
     expect(within(dialog()).getByRole("button", { name: "Try it" })).toBeDisabled();
@@ -569,7 +546,6 @@ describe("LeaderPage", () => {
     await waitFor(() => expect(calls).toContainEqual({ cmd: "leader_request", payload: { request: { kind: "open", leaderId: "main" } } }));
 
     fireEvent.change(within(dialog()).getByLabelText("Leader name"), { target: { value: "Apps" } });
-    // Nothing reaches the page until you confirm.
     expect(latest()).toEqual([]);
     expect(within(dialog()).getByRole("button", { name: "Try it" })).toBeDisabled();
     fireEvent.click(within(dialog()).getByRole("button", { name: "Done" }));
@@ -609,7 +585,6 @@ describe("LeaderPage", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(editCode).toHaveFocus();
 
-    // Esc and the close button cancel too, and so does Cancel on a new leader.
     fireEvent.click(editCode);
     fireEvent.keyDown(within(dialog()).getByLabelText("Leader name"), { key: "Escape" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -627,14 +602,12 @@ describe("LeaderPage", () => {
     fireEvent.click(within(dialog()).getByRole("radio", { name: "Hold" }));
     const key = within(dialog()).getByRole("button", { name: /Main leader key/ });
 
-    // Outside recording, Tab is ordinary navigation and records nothing.
     fireEvent.keyDown(key, { code: "Tab", key: "Tab" });
     expect(within(dialog()).getByRole("button", { name: /Main leader key: Hold Ctrl\+Alt\+Space/ })).toBeInTheDocument();
 
     fireEvent.click(key);
     const listening = await within(dialog()).findByRole("button", { name: /^Listening/ });
     expect(listening).toHaveFocus();
-    // While recording, Tab is the key: it neither moves focus nor leaves the dialogue.
     fireEvent.keyDown(listening, { code: "Tab", key: "Tab" });
     expect(within(dialog()).getByRole("button", { name: "Main leader key: Hold Tab. Click, then press a key." })).toHaveFocus();
     expect(within(dialog()).getByRole("button", { name: "Tab" })).toHaveAttribute("aria-pressed", "true");
@@ -643,7 +616,6 @@ describe("LeaderPage", () => {
     expect(latest()[0].trigger).toEqual({ key: "Tab", mode: "hold", holdMs: 300 });
     expect(rowOf("Main")).toHaveTextContent("Hold 0.3 s");
 
-    // Esc stops a recording without closing the dialogue; closing it while listening ends recording.
     fireEvent.click(within(screen.getByRole("list", { name: "Leaders" })).getByRole("button", { name: "Edit Main" }));
     fireEvent.click(within(dialog()).getByRole("button", { name: /Main leader key/ }));
     fireEvent.keyDown(await within(dialog()).findByRole("button", { name: /^Listening/ }), { code: "Escape", key: "Escape" });
@@ -661,7 +633,6 @@ describe("LeaderPage", () => {
     const { latest } = show({ outside: { leaders: [{ ...main, items: [...main.items, added] }, code] } });
     fireEvent.click(within(screen.getByRole("list", { name: "Leaders" })).getByRole("button", { name: "Edit Main" }));
     fireEvent.change(within(dialog()).getByLabelText("Leader name"), { target: { value: "Apps" } });
-    // Another app adds an item to Main while the dialogue is open.
     fireEvent.click(screen.getByRole("button", { name: "Reload from disk" }));
     fireEvent.click(within(dialog()).getByRole("button", { name: "Done" }));
     expect(latest()[0]).toMatchObject({ name: "Apps", trigger: main.trigger });
@@ -743,12 +714,10 @@ it("keeps shared Hyper assignments while hiding key setup on Wayland", () => {
 });
 
 it("opens Hyper settings independently of adding a leader, hides it when unsupported, and shows a keycap row when configured", () => {
-  // Unsupported platform: neither Hyper row nor Configure Hyper key button shows.
   show({ host: { platform: "linux", wayland: false } });
   expect(screen.queryByRole("button", { name: /Hyper/ })).not.toBeInTheDocument();
   cleanup();
 
-  // Supported macOS with Hyper off: compact setup button opens Configure Hyper key.
   show({ host: { platform: "macos", wayland: false }, config: { leaders: [] }, leaderStatus: {
     ...status, hyper: { supported: true, enabled: false, active: false, error: null },
   } });
@@ -760,7 +729,6 @@ it("opens Hyper settings independently of adding a leader, hides it when unsuppo
   expect(within(screen.getByRole("dialog", { name: "Add leader" })).queryByRole("switch", { name: /Hyper/ })).toBeNull();
   cleanup();
 
-  // Configured + active: the Hyper shortcuts row names the key, and its gear opens the Hyper dialog without switching selection.
   show({ host: { platform: "macos", wayland: false }, leaderStatus: {
     ...status,
     hyper: { supported: true, enabled: true, key: "rightOption", quickPress: "escape", includeShift: false, active: true, error: null },
@@ -774,12 +742,10 @@ it("opens Hyper settings independently of adding a leader, hides it when unsuppo
   fireEvent.click(screen.getByRole("button", { name: "Configure Hyper key" }));
   expect(screen.getByRole("dialog", { name: "Configure Hyper key" })).toBeInTheDocument();
   fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
-  // Selection stayed on Main / Slack.
   expect(rowOf("Main")).toHaveAttribute("aria-current", "true");
   expect(within(inspector()).getByLabelText("Label")).toHaveValue("Slack");
   cleanup();
 
-  // Configured + needs attention: the row says why.
   show({ host: { platform: "macos", wayland: false }, leaderStatus: {
     ...status,
     nativeInput: false,
@@ -791,7 +757,6 @@ it("opens Hyper settings independently of adding a leader, hides it when unsuppo
   expect(within(attentionRow).getByLabelText("Hyper key needs attention")).toBeInTheDocument();
   cleanup();
 
-  // A Hyper group with shortcuts shows the key, the count and why it needs attention on one row.
   const group: Leader = { ...main, id: "hyper", name: "Hyper shortcuts", trigger: { key: "Hyper", mode: "hyper", holdMs: 300 } };
   show({ host: { platform: "macos", wayland: false }, config: { leaders: [group] }, leaderStatus: {
     ...status,
@@ -808,7 +773,6 @@ it("resizes the panels independently, defaults inspector to centred and remember
   show();
   const left = screen.getByRole("separator", { name: "Resize leaders" });
   const right = screen.getByRole("separator", { name: "Resize inspector" });
-  // Default window.innerWidth in jsdom is 1024 -> centred inspector width is Math.floor((1024 - 9) / 2) = 507.
   expect(left).toHaveAttribute("aria-valuenow", "300");
   expect(right).toHaveAttribute("aria-valuenow", "507");
   expect(localStorage.getItem("nimble.leaderCuts.inspectorWidth")).toBeNull();
@@ -857,7 +821,6 @@ it("folds the Details column to a rail and remembers it", () => {
   show();
   const rail = screen.getByRole("button", { name: "Show details" });
   expect(rail).toHaveAttribute("aria-expanded", "false");
-  // Opening Leader Cuts with the column folded leaves focus where it was.
   expect(rail).not.toHaveFocus();
   fireEvent.click(rail);
   expect(screen.getByRole("button", { name: "Hide details" })).toHaveFocus();
@@ -915,7 +878,6 @@ it("copies a key into a free key and cuts one to paste in another menu", async (
   expect(pastedSlack?.type === "action" && pastedSlack.action.id).not.toBe(slack.type === "action" && slack.action.id);
   expect(within(inspector()).getByLabelText("Label")).toHaveValue("Slack");
 
-  // Cut takes it out; paste in a submenu lands on the same key there.
   fireEvent.contextMenu(within(map()).getByRole("button", { name: /^B, \w+, Slack/ }));
   fireEvent.click(within(screen.getByRole("menu", { name: "Key b" })).getByRole("menuitem", { name: /Cut/ }));
   expect(latest()[0].items.some((item) => item.key === "b")).toBe(false);
@@ -924,7 +886,6 @@ it("copies a key into a free key and cuts one to paste in another menu", async (
   const inTools = latest()[0].items.find((item) => item.key === "m");
   expect(inTools?.type === "submenu" && inTools.items.map((item) => item.key)).toEqual(["t", "e", "b"]);
 
-  // Paste over a set key replaces it; Delete removes one.
   fireEvent.contextMenu(within(map()).getByRole("button", { name: /^T, \w+, Terminal/ }));
   fireEvent.click(within(screen.getByRole("menu", { name: "Key t" })).getByRole("menuitem", { name: "Paste Slack" }));
   expect(screen.getByText("Replaced Terminal with Slack.")).toBeInTheDocument();
@@ -981,7 +942,6 @@ it("puts both splitters back with a double press", () => {
   expect(left).toHaveAttribute("aria-valuenow", "300");
   expect(split).toHaveAttribute("aria-valuenow", "65");
 
-  // The Details divider goes back to the centre and forgets its width.
   const right = screen.getByRole("separator", { name: "Resize inspector" });
   fireEvent.keyDown(right, { key: "Home" });
   expect(localStorage.getItem("nimble.leaderCuts.inspectorWidth")).not.toBeNull();

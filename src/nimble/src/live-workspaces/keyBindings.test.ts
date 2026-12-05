@@ -76,7 +76,6 @@ describe("cells", () => {
     expect(bound.shortcuts?.service).toEqual({ R: "reload" });
     expect(bound.hooks).toEqual({ deskChanged: "bar" });
     expect(bound.inner).toBe(8);
-    // Moving a clashing key keeps its spelling and leaves the old action unbound.
     const moved = bind(settings, { kind: "switch", workspace: "Mail" }, "Option+KeyJ");
     expect(moved.shortcuts?.direct?.["Alt+J"]).toBe("workspace-switch Mail");
     expect(Object.keys(moved.shortcuts?.direct ?? {})).not.toContain("Option+KeyJ");
@@ -158,7 +157,6 @@ describe("window keys", () => {
     expect(assess(settings, left, "Alt+1", [], "macos")).toEqual({ kind: "clash", chord: "Alt+1", does: "switches to Code" });
     expect(bind(settings, left, "Alt+H").shortcuts?.direct).toEqual({ "Alt+1": "workspace-switch Code", "Alt+H": "focus left" });
     expect(unbind(settings, left).shortcuts?.direct).toEqual({ "Alt+1": "workspace-switch Code" });
-    // Clearing Workspace keys keeps window keys.
     expect(clearAll(settings, ["Code"]).shortcuts?.direct).toEqual({ "Alt+J": "focus  left" });
   });
 

@@ -1,6 +1,5 @@
 import type { PresetGroup } from "./preset";
 
-/** Which capsule a reading joins when capsules are grouped, as in the studio. */
 const KIND: Record<string, string> = {
   frontApp: "app",
   ai: "ai",
@@ -12,11 +11,6 @@ const KIND: Record<string, string> = {
   clock: "clock",
 };
 
-/**
- * Splits one side's readings into capsules. Grouped and Tabs put neighbouring
- * readings of a kind together, Single gives each its own capsule, and Tray puts
- * the whole side in one.
- */
 export function capsuleGroups(ids: string[], group: PresetGroup): string[][] {
   if (!ids.length) return [];
   if (group === "tray") return [ids];

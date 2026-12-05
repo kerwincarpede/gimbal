@@ -1,15 +1,9 @@
-//! Journals isolated desk moves before touching AX, and replays only windows
-//! that can still be identified independently of the old manager session.
-
 use super::rules::{PendingExclusionRelease, ReleaseState};
 use super::{DeskView, Desktop, Move, Observed, Rect, Screen, WindowId, screen_for};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// A window server number within one surviving app, with its AX identifier
-/// as corroboration. Apps that give windows no identifier record it empty,
-/// and the window must still have none when it is found again.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Identity {
     pub pid: i32,
@@ -19,7 +13,6 @@ pub struct Identity {
     pub number: u32,
 }
 
-/// Only a refusal specific to one window may be skipped before a selection moves anything.
 #[derive(Debug)]
 pub enum IdentityError {
     Window {
@@ -53,10 +46,8 @@ impl Identity {
     }
 }
 
-/// A complete native display sample in the same desktop points as AX.
 pub type Topology = Vec<(u32, Rect)>;
 
-/// Outcome of attempting to return parked windows of newly excluded apps.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ReleaseReport {
     pub released_ids: BTreeSet<WindowId>,
@@ -66,10 +57,6 @@ pub(crate) struct ReleaseReport {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Entry {
     identity: Identity,
-    /// Kept in memory for live app-name exclusion matching; the journal on
-    /// disk records only what recovery needs, so after a restart an
-    /// `appName`-only rule can't recognise a journalled window. Startup
-    /// replays the whole journal regardless.
     #[serde(skip)]
     app_name: String,
     desk: String,
@@ -102,7 +89,6 @@ pub(crate) struct Isolation {
     topology: Option<Topology>,
     pending: bool,
     declined: Option<String>,
-    // Diagnostics only: never journal a window we did not move or gate the next switch on it.
     skipped: BTreeMap<WindowId, String>,
     used: bool,
 }
@@ -153,8 +139,6 @@ fn read(path: &Path) -> Result<Journal, String> {
 fn save(path: &Path, journal: &Journal) -> Result<(), String> {
     let bytes = serde_json::to_vec(&(1, journal)).map_err(|error| error.to_string())?;
     crate::runtime::config::write_atomic(path, &bytes).map_err(|error| error.to_string())?;
-    // Persist the renamed entry, so a power loss cannot leave a move without
-    // the journal that describes how to undo it.
     if let Some(folder) = path.parent() {
         std::fs::File::open(folder)
             .and_then(|directory| directory.sync_all())
@@ -163,11 +147,6 @@ fn save(path: &Path, journal: &Journal) -> Result<(), String> {
     Ok(())
 }
 
-/// Admits hiding on every display the native sample and AppKit's screens
-/// agree on. A display with no such match, such as a mirrored or inactive
-/// one, is skipped and named in the note, and the others still hide. A
-/// display whose bottom corners are both blocked by other displays hides in
-/// the less-blocked corner, and the note says a sliver may show there.
 pub(crate) fn admit(topology: &Topology, screens: &[Screen]) -> Result<Option<String>, String> {
     let matched = |screen: &Screen| {
         topology
@@ -240,8 +219,6 @@ fn offscreen(frame: Rect, topology: &Topology) -> bool {
     })
 }
 
-/// How far inside its corner macOS may leave a parked window. macOS clamps
-/// moves that would leave too little of a window on screen.
 const SLIVER: i64 = 64;
 
 fn intersects(a: Rect, b: Rect) -> bool {
@@ -251,14 +228,12 @@ fn intersects(a: Rect, b: Rect) -> bool {
         && i64::from(b.y) < i64::from(a.y) + i64::from(a.height)
 }
 
-/// Whether a frame stays clear of every display other than `display`.
 fn clear_of_others(frame: Rect, display: u32, topology: &Topology) -> bool {
     topology
         .iter()
         .all(|&(id, bounds)| id == display || !intersects(frame, bounds))
 }
 
-/// How much of a frame lies over displays other than `display`.
 fn blocked_area(frame: Rect, display: u32, topology: &Topology) -> i64 {
     topology
         .iter()
@@ -275,9 +250,6 @@ fn blocked_area(frame: Rect, display: u32, topology: &Topology) -> i64 {
         .sum()
 }
 
-/// The two bottom-corner frames a window can hide in: its top-left 1 point
-/// inside the display's bottom-right corner, then its top-right 1 point
-/// inside the bottom-left corner.
 fn corner_frames(frame: Rect, bounds: Rect) -> Vec<Rect> {
     let Some(y) = bounds
         .y
@@ -305,17 +277,12 @@ fn corner_frames(frame: Rect, bounds: Rect) -> Vec<Rect> {
         .collect()
 }
 
-/// Whether a window as large as the display can hide in a corner clear of
-/// every other display.
 fn corner_free(frame: Rect, (id, bounds): (u32, Rect), topology: &Topology) -> bool {
     corner_frames(frame, bounds)
         .iter()
         .any(|parked| clear_of_others(*parked, id, topology))
 }
 
-/// Hides a window as AeroSpace does: in the bottom-right corner, or the
-/// bottom-left one when another display adjoins the bottom-right one. When
-/// other displays touch both, the less-blocked corner, where a sliver may show.
 fn parking_frame(frame: Rect, (id, bounds): (u32, Rect), topology: &Topology) -> Option<Rect> {
     let corners = corner_frames(frame, bounds);
     corners
@@ -329,8 +296,6 @@ fn parking_frame(frame: Rect, (id, bounds): (u32, Rect), topology: &Topology) ->
         })
 }
 
-/// Whether a frame sits in a bottom corner of `display` as parking leaves
-/// it, allowing for the sliver macOS keeps on screen.
 fn in_corner(frame: Rect, (id, bounds): (u32, Rect), topology: &Topology) -> bool {
     let (x, y) = (i64::from(frame.x), i64::from(frame.y));
     let (right, bottom) = (x + i64::from(frame.width), y + i64::from(frame.height));
@@ -343,8 +308,6 @@ fn in_corner(frame: Rect, (id, bounds): (u32, Rect), topology: &Topology) -> boo
     if !(low && (bottom_right || bottom_left)) {
         return false;
     }
-    // A frame over another display is hidden only where parking itself had
-    // to use a blocked corner, because both were blocked.
     clear_of_others(frame, id, topology)
         || (!corner_free(frame, (id, bounds), topology)
             && parking_frame(frame, (id, bounds), topology).is_some_and(|parked| {
@@ -353,7 +316,6 @@ fn in_corner(frame: Rect, (id, bounds): (u32, Rect), topology: &Topology) -> boo
             }))
 }
 
-/// Whether a window is parked: entirely off screen, or in a display corner.
 fn hidden(frame: Rect, topology: &Topology) -> bool {
     offscreen(frame, topology)
         || topology
@@ -361,8 +323,6 @@ fn hidden(frame: Rect, topology: &Topology) -> bool {
             .any(|&display| in_corner(frame, display, topology))
 }
 
-/// The display a desk's windows park on: the desk's own display when it is
-/// connected, else the display holding the window.
 fn parking_display(
     screens: &[Screen],
     topology: &Topology,
@@ -406,8 +366,6 @@ fn restore_frame(entry: &Entry, screens: &[Screen]) -> Result<Rect, String> {
     })
 }
 
-/// Moves a window and reads it back. A parked window may come back clamped
-/// within its corner, and the frame it reached is returned.
 fn move_verified(
     desktop: &mut dyn Desktop,
     change: &Transition,
@@ -458,7 +416,6 @@ pub(crate) struct Switch<'a> {
     pub windows: &'a [Observed],
     pub display: &'a str,
     pub transfers: &'a [Move],
-    /// Excluded windows can move explicitly, but must stay visible.
     pub unparked_transfers: &'a [Observed],
 }
 
@@ -484,7 +441,6 @@ impl Isolation {
         }
     }
 
-    /// Parked windows whose recovery records belong to this Workspace.
     pub(crate) fn count_for(&self, name: &str) -> usize {
         self.journal
             .entries
@@ -493,7 +449,6 @@ impl Isolation {
             .count()
     }
 
-    /// Prepares the recovery journal to commit alongside a Workspace rename.
     pub(crate) fn rename_bytes(&self, old: &str, new: &str) -> Result<Option<Vec<u8>>, String> {
         if let Some(error) = &self.load_error {
             return Err(format!(
@@ -517,7 +472,6 @@ impl Isolation {
             .map_err(|error| error.to_string())
     }
 
-    /// Updates the in-memory records after the journal replacement commits.
     pub(crate) fn rename(&mut self, old: &str, new: &str) {
         for entry in self
             .journal
@@ -590,8 +544,6 @@ impl Isolation {
         })
     }
 
-    /// Whether other Workspaces' windows may be hidden now, with a note on
-    /// displays where a sliver may show, or why not.
     pub(crate) fn admission(
         &self,
         topology: &Topology,
@@ -614,8 +566,6 @@ impl Isolation {
         self.require_recovery();
     }
 
-    /// Let the next Workspace command recheck admission. Pending recovery
-    /// still has to finish before the command can move windows.
     pub(crate) fn retry_hiding(&mut self) {
         self.declined = None;
     }
@@ -670,8 +620,6 @@ impl Isolation {
             .ok_or("Workspace recovery storage is unavailable.")?;
         let mut next = self.parked.clone();
         let mut changes = Vec::new();
-        // Include entries missing from the current AX observation. Hidden,
-        // protected and ambiguous windows must never be written using stale IDs.
         for (&id, entry) in &self.parked {
             let Some(desk) = view.members.get(&id) else {
                 continue;
@@ -716,7 +664,6 @@ impl Isolation {
             };
             let screen = screen_for(screens, window.frame);
             let transfer = transfers.iter().find(|movement| movement.id == window.id);
-            // An explicit send may cross displays without changing either selection.
             if transfer.is_none() && (destination != display || screen.id != display) {
                 continue;
             }
@@ -839,7 +786,6 @@ impl Isolation {
             if desktop.isolation_topology()? != topology {
                 return Err("The display arrangement changed during the desk move.".into());
             }
-            // Record where macOS actually left each parked window.
             for entry in next.values_mut() {
                 if let Some(change) = changes
                     .iter()
@@ -853,10 +799,6 @@ impl Isolation {
             store(path, &committed)
         })();
         if let Err(error) = result {
-            // A save can fail after rename. Before rolling back to parked
-            // frames, make every frame rollback may write recoverable again.
-            // If that write fails, leave the frames in place. Both possible
-            // on-disk journals can recover every window still parked.
             let rollback_journal_ready = desktop
                 .isolation_topology()
                 .is_ok_and(|now| now == topology)
@@ -895,8 +837,6 @@ impl Isolation {
         Ok(())
     }
 
-    /// Journalled entries whose app matches `is_excluded`, formatted as pending
-    /// release records with the given state and reason.
     pub(crate) fn pending_for_excluded(
         &self,
         is_excluded: impl Fn(Option<&str>, &str) -> bool,
@@ -917,11 +857,6 @@ impl Isolation {
             .collect()
     }
 
-    /// Returns verified parked windows of newly excluded apps to a reachable
-    /// frame before removing them from the recovery journal and releasing
-    /// ownership. Unrelated parked windows stay parked. If any excluded window
-    /// cannot be verified back in view, its journal entry stays and recovery is
-    /// marked pending rather than dropping the entry or claiming success.
     pub(crate) fn release_excluded(
         &mut self,
         desktop: &mut dyn Desktop,
@@ -998,8 +933,6 @@ impl Isolation {
             }
             match desktop.resolve_isolation(&entry.identity) {
                 Ok(None) => gone.push(entry.clone()),
-                // Already back in view, for example moved there by hand:
-                // release it where it is instead of snapping it back.
                 Ok(Some((id, before))) if !hidden(before, &topology) => {
                     restored.push((entry.clone(), id));
                 }
@@ -1085,7 +1018,6 @@ impl Isolation {
         let mut released_identities: BTreeSet<Identity> =
             gone.iter().map(|entry| entry.identity.clone()).collect();
         let mut released_ids = BTreeSet::new();
-        // Check each window again before letting go: it must still be in view.
         for (entry, id) in restored {
             match desktop.resolve_isolation(&entry.identity) {
                 Ok(None) => {
@@ -1194,9 +1126,6 @@ impl Isolation {
         if observed_topology != Some(&topology) {
             return Err(changed());
         }
-        // In a mirrored arrangement AppKit can also report a screen for a
-        // display sharing another display's desktop. Only use work areas
-        // fully within a currently drawable desktop.
         let screens = screens
             .iter()
             .filter(|screen| {
@@ -1506,7 +1435,6 @@ mod tests {
         fake.journal_path = Some(path.clone());
         switch(&mut isolation, &mut fake, &windows, &screens, &view()).unwrap();
         assert_eq!(isolation.parked_ids(), [1, 2].into());
-        // Window 1 was dragged back into view by hand; window 2 is still parked.
         let by_hand = rect(300, 200, 90, 80);
         fake.frames.insert(1, by_hand);
         let topology = fake.topology.clone();
@@ -1625,7 +1553,6 @@ mod tests {
             "Skipped Fixture window 2: Protected or ambiguous identity."
         );
 
-        // A refusal on the *return* still blocks, without dropping the original journal.
         fake.unavailable.insert(1);
         view.selected.insert("A".into(), "1".into());
         assert!(switch(&mut isolation, &mut fake, &windows, &screens, &view).is_err());
@@ -1761,8 +1688,6 @@ mod tests {
         );
         assert_eq!(writes, 3);
         assert!(isolation.needs_recovery());
-        // Both incoming windows are already safe. No rollback reparked them
-        // after the renamed journal dropped their entries.
         assert_eq!(
             fake.written,
             [
@@ -1872,8 +1797,6 @@ mod tests {
         let (mut fake, windows, screens) = window_setup();
         switch(&mut isolation, &mut fake, &windows, &screens, &view()).unwrap();
         fake.frames.remove(&1);
-        // All fixture windows belong to the same still-running process.
-        // A replacement with a different window server number stays put.
         let replacement = window(5, 20, 20);
         fake.frames.insert(replacement.id, replacement.frame);
         fake.written.clear();
@@ -1903,7 +1826,6 @@ mod tests {
         let (mut fake, windows, screens) = window_setup();
         let mut view = view();
         switch(&mut isolation, &mut fake, &windows, &screens, &view).unwrap();
-        // Display A's bottom-right corner is free.
         assert_eq!(fake.frames[&1], rect(999, 639, 90, 80));
         assert_eq!(fake.frames[&2], rect(999, 639, 90, 80));
         assert_eq!(
@@ -1911,7 +1833,6 @@ mod tests {
             Some((windows[0].frame, rect(999, 639, 90, 80)))
         );
 
-        // Display A adjoins B's bottom-right corner, so B parks bottom-left.
         view.selected.insert("B".into(), "7".into());
         view.displays.insert("7".into(), "B".into());
         let topology = fake.topology.clone();
@@ -2024,7 +1945,6 @@ mod tests {
 
     #[test]
     fn a_visible_window_straddling_a_corner_onto_another_display_is_not_hidden() {
-        // Display B overlaps A's bottom-right corner, but A's bottom-left is free.
         let topology = vec![(1, rect(0, 0, 1000, 640)), (2, rect(900, 500, 400, 400))];
         assert!(!hidden(rect(950, 600, 90, 80), &topology));
         assert!(
@@ -2071,8 +1991,6 @@ mod tests {
         );
         assert!(Isolation::default().admission(&topology, &screens).is_err());
 
-        // A centre display flanked below on both sides has no free corner: it
-        // still hides windows, in the less-blocked one, and says so.
         let screens = vec![
             screen("M", rect(0, 25, 1000, 575), true),
             screen("L", rect(-1000, 300, 1000, 600), false),

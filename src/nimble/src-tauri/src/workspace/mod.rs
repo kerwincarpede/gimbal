@@ -1,5 +1,3 @@
-//! Workspace profiles use the shared configuration and action runtime.
-
 mod activation;
 mod activity;
 mod apps;
@@ -39,7 +37,6 @@ const REMOVED: &str =
 const REMOVED_PREVIOUS: &str = "The previous bench in this session was removed.";
 const REMOVED_CURRENT: &str = "The current bench in this session was removed.";
 
-/// What a saved bench trigger runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SavedMode {
     Activate,
@@ -47,22 +44,16 @@ pub enum SavedMode {
     Restore,
 }
 
-/// What a session-level bench trigger runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BenchAction {
     Back,
     Reapply,
 }
 
-/// Announced whenever an activation or layout restore starts or ends, so
-/// the workspace page follows runs started from a leader menu.
 pub const ACTIVATION_EVENT: &str = "workspace://activation";
 
 static ACTIVATIONS: LazyLock<Activations> = LazyLock::new(Activations::default);
 
-/// One request to the workspace feature.
-///
-/// Mirrored by `WorkspaceRequest` in `src/workspace/api.ts`.
 #[derive(Debug, Deserialize)]
 #[serde(
     tag = "kind",
@@ -70,90 +61,69 @@ static ACTIVATIONS: LazyLock<Activations> = LazyLock::new(Activations::default);
     rename_all_fields = "camelCase"
 )]
 pub enum WorkspaceRequest {
-    /// Whether workspace profiles are available in this build.
     Status,
-    /// Reads profiles from the current configuration.
     Load,
-    /// Reads connected displays and native placement capability for this session.
     Displays,
-    /// Lists the configured workspace names on any platform.
     DeskNames,
-    /// Reads effective app rules and any pending excluded-app parked releases.
     AppRules,
-    /// Which of these apps are excluded on this computer, in the same order.
-    ExcludedApps { apps: Vec<AppId> },
-    /// Changes one app's rule, if tiling.toml is still at `based_on`.
+    ExcludedApps {
+        apps: Vec<AppId>,
+    },
     SaveAppRule {
         folder: String,
         based_on: String,
         change: crate::tiling::rule_edit::RuleChange,
     },
-    /// The app used last before Nimble, for App rules to offer first.
     LastApp,
-    /// Starts the selected saved profile, if the page still shows the current configuration.
     Activate {
         profile_id: String,
         folder: String,
         based_on: String,
     },
-    /// Warm-switches to the selected saved bench: opens missing apps and keeps open windows untouched.
     Switch {
         profile_id: String,
         folder: String,
         based_on: String,
     },
-    /// Restores saved window placements for existing windows without launching apps or commands.
     Restore {
         profile_id: String,
         folder: String,
         based_on: String,
     },
-    /// Reads activation progress, including the last result.
     Activation,
-    /// Stops after the current item and skips the remaining items.
-    Cancel { id: u32 },
-    /// Saves workspace profiles against the configuration they were edited from.
+    Cancel {
+        id: u32,
+    },
     Save {
         config: WorkspaceConfig,
         folder: String,
         based_on: String,
     },
-    /// Lists the apps installed on this computer, by the ID this platform
-    /// launches them with.
     Apps,
-    /// Whether each app ID resolves to an installed app on this computer.
-    CheckApps { apps: Vec<AppId> },
-    /// Names of registered macOS app bundles, in request order.
-    BundleNames { bundle_ids: Vec<String> },
-    /// Reads the windows open now, so a new profile can start from them.
+    CheckApps {
+        apps: Vec<AppId>,
+    },
+    BundleNames {
+        bundle_ids: Vec<String>,
+    },
     OpenWindows,
-    /// The last runs of a profile, newest first.
-    Activity { profile_id: String },
+    Activity {
+        profile_id: String,
+    },
 }
 
-/// Effective app rules and any pending parked-window releases for excluded apps.
-///
-/// Mirrors `AppRulesSnapshot` in `src/workspace/api.ts`.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AppRulesSnapshot {
-    /// The configuration folder the rules were read from.
     folder: String,
-    /// The configuration's revision, for the next rule change.
     revision: String,
-    /// Why the rules can't be changed in the app now: tiling.toml can't be
-    /// read, so they come from its last good copy, or from no file.
     problem: Option<String>,
     float: Vec<crate::tiling::AppRule>,
     exclude: Vec<crate::tiling::AppRule>,
     pending_releases: Vec<crate::tiling::PendingExclusionRelease>,
-    /// Rules that match nothing, and why.
     problems: Vec<String>,
 }
 
-/// The app rules a Bench run or capture honours, read fresh so they apply
-/// even while window management is off or paused, and why tiling.toml
-/// itself couldn't give them.
 fn read_tiling(store: &ConfigStore) -> (crate::tiling::TilingConfig, Option<String>) {
     use crate::tiling::TilingConfig;
     let current = store
@@ -164,7 +134,6 @@ fn read_tiling(store: &ConfigStore) -> (crate::tiling::TilingConfig, Option<Stri
         Ok(config) => return (config, None),
         Err(error) => error,
     };
-    // A broken file falls back to its last good copy without writing it.
     if let Ok(value) = store.read_namespace("tiling")
         && let Ok(config) = TilingConfig::from_namespace(value.as_ref())
     {
@@ -177,12 +146,10 @@ fn read_tiling(store: &ConfigStore) -> (crate::tiling::TilingConfig, Option<Stri
     (TilingConfig::default(), Some(problem))
 }
 
-/// The app rules a Bench run or capture honours.
 fn read_tiling_config(store: &ConfigStore) -> crate::tiling::TilingConfig {
     read_tiling(store).0
 }
 
-/// The rules as App rules shows them, with `pending` parked releases.
 fn app_rules(
     store: &ConfigStore,
     pending: Vec<crate::tiling::PendingExclusionRelease>,
@@ -202,8 +169,6 @@ fn app_rules(
     })
 }
 
-/// Changes one app's rule on tiling.toml as it is on disk, keeping the rest
-/// of the file as written, if the file is still at `based_on`.
 fn save_app_rule(
     store: &ConfigStore,
     based_on: &str,
@@ -221,7 +186,6 @@ fn save_app_rule(
         .map_err(|error| refused.unwrap_or_else(|| error.to_string()))
 }
 
-/// The app used last before Nimble, where this platform can tell.
 fn last_app() -> Option<apps::InstalledApp> {
     #[cfg(target_os = "macos")]
     {
@@ -234,7 +198,6 @@ fn last_app() -> Option<apps::InstalledApp> {
     None
 }
 
-/// Handles one workspace request, with configuration and desktop I/O on a blocking worker.
 #[tauri::command]
 pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Result<Value, String> {
     match request {
@@ -389,7 +352,6 @@ pub async fn workspace_request(app: AppHandle, request: WorkspaceRequest) -> Res
     }
 }
 
-/// Refuses a bench ID no saved bench could have.
 fn check_profile_id(profile_id: &str) -> Result<(), String> {
     if profile_id.trim().is_empty() || profile_id.len() > activity::MAX_PROFILE_ID {
         Err("Choose a saved bench.".into())
@@ -398,11 +360,8 @@ fn check_profile_id(profile_id: &str) -> Result<(), String> {
     }
 }
 
-/// What a caller outside the workspace page hears about a run it started.
 struct Hooks {
-    /// Once the run is reserved, before its first item starts.
     started: Box<dyn FnOnce() + Send>,
-    /// Once the run ends, with [`activation::Activation::shortfall`].
     finished: Box<dyn FnOnce(Option<String>) + Send>,
 }
 
@@ -415,15 +374,10 @@ impl Hooks {
     }
 }
 
-/// Announces that the activation changed, so an open workspace page follows
-/// a run it did not start, such as one from a leader menu.
 fn announce(app: &AppHandle) {
     let _ = app.emit(ACTIVATION_EVENT, ());
 }
 
-/// Ends a run: records it in the bench's activity, then tells the page
-/// and the caller. Superseded switches skip shared announcements and activity
-/// overwrite so they do not clobber the newer run.
 fn finish_run(
     app: &AppHandle,
     profile_id: &str,
@@ -458,8 +412,6 @@ fn check_active_folder(
     ensure_folder(&app.state::<RuntimeState>().store(), folder)
 }
 
-/// Reserves an activation of `profile` and runs it on a worker: the one path
-/// for the benches page and leader menus alike.
 fn begin_activate(
     app: AppHandle,
     profile: Profile,
@@ -470,8 +422,6 @@ fn begin_activate(
     let run_id = progress.id;
     announce(&app);
     (hooks.started)();
-    // Keep the job alive if the page reloads, and check the folder before
-    // handing off each item or placement.
     drop(tauri::async_runtime::spawn_blocking(move || {
         let platform = Platform::current();
         let wayland = layout::wayland();
@@ -576,9 +526,6 @@ fn check_switch_placement(
     }
 }
 
-/// Reserves a warm switch to `profile`: opens only missing apps (in the
-/// background when supported), preserves open windows, reruns only opted-in
-/// non-app items, and focuses a window only if this switch is not superseded.
 fn begin_switch(
     app: AppHandle,
     profile: Profile,
@@ -603,8 +550,6 @@ fn begin_switch(
         let focus_target = std::cell::RefCell::new(None);
         let plan = wrap_bench_plan(plan, true);
         let check = || check_active_folder(&app, &folder, run_id, generation);
-        // An app already handed off by an older switch may appear late. Route
-        // its slots, but never launch another item or give it landing focus.
         let placement_check = || {
             check_switch_placement(&ACTIVATIONS, run_id, generation, || {
                 ensure_folder(&app.state::<RuntimeState>().store(), &folder)
@@ -691,8 +636,6 @@ fn wrap_bench_plan<D>(plan: LayoutPlan<'_, D>, routing: bool) -> LayoutPlan<'_, 
     }
 }
 
-/// Reserves a layout restore of `profile`'s existing windows and runs it on
-/// a worker, launching nothing.
 async fn begin_restore(
     app: AppHandle,
     profile: Profile,
@@ -703,8 +646,6 @@ async fn begin_restore(
     let platform = Platform::current();
     let wayland = layout::wayland();
     check_restore(&profile, platform, wayland)?;
-    // The restore lists only items placed in the selected display
-    // setup, which is known once the worker has read the displays.
     let (reserved, mut started) = tauri::async_runtime::channel(1);
     drop(tauri::async_runtime::spawn_blocking(move || {
         let tiling = read_tiling_config(&app.state::<RuntimeState>().store());
@@ -768,8 +709,6 @@ async fn begin_restore(
         .ok_or("The layout restore stopped before it started.")?
 }
 
-/// Runs a saved bench from Leader Cuts through the shared workspace path,
-/// reserving the run before returning.
 pub async fn run_saved(
     app: &AppHandle,
     profile_id: &str,
@@ -820,7 +759,6 @@ fn resolve_bench_action(
     resolve(snapshot, &target_id, missing)
 }
 
-/// Runs a session bench action (`back` or `reapply`) from Leader Cuts.
 pub async fn run_bench(
     app: &AppHandle,
     action: BenchAction,
@@ -849,8 +787,6 @@ pub async fn run_bench(
     Ok(json!(progress))
 }
 
-/// Runs a CLI bench command on the local socket server thread, reserving the
-/// bench run synchronously before the endpoint acknowledges the request.
 #[cfg(unix)]
 pub fn run_cli(app: &AppHandle, command: &str, target: Option<&str>) -> Result<(), String> {
     let store = app.state::<RuntimeState>().store();
@@ -884,16 +820,11 @@ pub fn run_cli(app: &AppHandle, command: &str, target: Option<&str>) -> Result<(
     }
 }
 
-/// Checks whether each app ID resolves to an installed app on macOS.
 #[cfg(target_os = "macos")]
 pub(crate) fn check_apps(apps: &[AppId]) -> Vec<bool> {
     apps::check(apps)
 }
 
-/// Warm-switches to a saved bench by name on behalf of a Workspace action.
-/// `on_finish` is owned by the switch's `Hooks::finished` callback so the
-/// caller's re-entry suppression stays active even if the 60-second wait times
-/// out before the switch actually completes.
 #[cfg(unix)]
 pub(crate) fn switch_from_workspace_action(
     app: &AppHandle,
@@ -926,8 +857,6 @@ pub(crate) fn switch_from_workspace_action(
     }
 }
 
-/// Resolves a bench name case-insensitively, rejecting missing, ambiguous or
-/// damaged benches.
 fn resolve_by_name(snapshot: WorkspaceSnapshot, name: &str) -> Result<Profile, String> {
     let wanted = name.trim().to_lowercase();
     if wanted.is_empty() {
@@ -952,7 +881,6 @@ fn resolve_by_name(snapshot: WorkspaceSnapshot, name: &str) -> Result<Profile, S
     resolve(snapshot, &id, &missing)
 }
 
-/// The stored profile `profile_id`, unless it is missing or damaged.
 fn resolve(
     snapshot: WorkspaceSnapshot,
     profile_id: &str,
@@ -1025,17 +953,14 @@ async fn blocking<T: Send + 'static>(
         .map_err(|error| error.to_string())?
 }
 
-/// The JSON Schema of the `workspace` namespace.
 pub fn namespace_schema() -> schemars::Schema {
     schemars::schema_for!(profiles::WorkspaceConfig)
 }
 
-/// Whether `value` is a readable `workspace` namespace.
 pub fn check_namespace(value: &serde_json::Value) -> Result<(), String> {
     profiles::check_namespace(value)
 }
 
-/// The display inspection shared by Bench pickers and the Workspace editor.
 #[cfg(not(unix))]
 pub(crate) fn inspect_displays(app: &AppHandle) -> Value {
     json!(layout::inspect(app))
@@ -1157,7 +1082,6 @@ mod tests {
                 if change.rule == crate::tiling::rules::AppPlacementRule::ExcludeFromManagement
                     && change.remove.is_empty()
         ));
-        // The page names the rule; an unknown one is refused.
         assert!(
             serde_json::from_value::<WorkspaceRequest>(json!({
                 "kind": "saveAppRule", "folder": "/config", "basedOn": "r1",
@@ -1179,15 +1103,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(found.name, "Home");
-        // A renamed profile keeps its ID, so the leader item still finds it.
         let renamed = resolve(snapshot(vec![profile("b", "Evening")], &[]), "b", REMOVED);
         assert_eq!(renamed.unwrap().name, "Evening");
     }
 
     #[test]
     fn removed_and_damaged_profiles_are_refused_without_a_fallback() {
-        // An import that replaced the profiles leaves an ID nothing matches;
-        // no other profile is started in its place.
         let removed = resolve(snapshot(vec![profile("other", "Work")], &[]), "a", REMOVED);
         assert_eq!(removed.unwrap_err(), REMOVED);
         let damaged = resolve(
@@ -1302,7 +1223,6 @@ mod tests {
         };
         let target = (app_id, 42);
 
-        // Cancelled switch does not focus.
         focus_switch_target(
             &activations,
             &plan,
@@ -1317,7 +1237,6 @@ mod tests {
         };
         assert!(desktop.0.borrow().is_empty());
 
-        // Active uncancelled switch focuses.
         focus_switch_target(
             &activations,
             &plan,
@@ -1329,7 +1248,6 @@ mod tests {
         );
         assert_eq!(*desktop.0.borrow(), [42]);
 
-        // Once superseded by Bench B, stale focus calls from Bench A are ignored.
         let (run_b, gen_b) = activations.start_switch_run(&bench_b).unwrap();
         focus_switch_target(
             &activations,
@@ -1351,7 +1269,6 @@ mod tests {
         );
         assert_eq!(*desktop.0.borrow(), [42]);
 
-        // Bench B itself can focus.
         focus_switch_target(
             &activations,
             &plan,
@@ -1362,8 +1279,6 @@ mod tests {
             None,
         );
         assert_eq!(*desktop.0.borrow(), [42, 99]);
-        // A landing desk delegates focus to the manager's desk history, not
-        // to the first slot (which could live on an entirely different desk).
         assert_eq!(
             focus_switch_target(
                 &activations,

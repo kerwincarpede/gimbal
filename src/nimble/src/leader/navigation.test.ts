@@ -86,7 +86,6 @@ describe("leader navigation", () => {
     const profile = { id: "work", name: "Work", items: [] };
     expect(menuProblem(items, [profile])).toBeNull();
     expect(menuProblem(items, [{ ...profile, id: "home" }])).toMatch(/Work: its Bench was removed/);
-    // Restoring needs a layout somewhere, as the backend's restore check does.
     const restoring: MenuItem[] = [{ ...work, mode: "restore" }];
     expect(menuProblem(restoring, [profile])).toMatch(/Work has no window layout to rearrange/);
     const switching: MenuItem[] = [{ ...work, mode: "switch" }];
@@ -105,7 +104,6 @@ describe("leader navigation", () => {
     expect(breadcrumbs(menu, ["z"])).toEqual([]);
     expect(itemsAt(menu, [])).toBe(menu);
     expect(itemsAt(menu, ["z"])).toBeNull();
-    // A stale path shows nothing to choose rather than throwing.
     expect(step(menu, ["z"], "b")).toEqual({ kind: "unknown", key: "b" });
   });
 

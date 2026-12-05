@@ -1,10 +1,3 @@
-//! A monotonic schedule for the shared provider worker, independent of wall-clock reset times.
-//!
-//! Providers are checked sparingly. Claude's usage endpoint rate limits
-//! clients that ask often, and keeps answering 429 for minutes once it does,
-//! so Claude has a longer floor between checks, a short wait between manual
-//! refreshes, and every provider backs off after a 429.
-
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -12,8 +5,6 @@ use super::ProviderId;
 
 const MINUTE: Duration = Duration::from_secs(60);
 
-/// The shortest time between scheduled checks of a provider, whatever the
-/// interval: Claude's endpoint rate limits frequent checks.
 fn floor(id: ProviderId) -> Duration {
     match id {
         ProviderId::Claude => 10 * MINUTE,
@@ -21,7 +12,6 @@ fn floor(id: ProviderId) -> Duration {
     }
 }
 
-/// The shortest time between a check and a manual refresh of a provider.
 fn refresh_gap(id: ProviderId) -> Duration {
     match id {
         ProviderId::Claude => 2 * MINUTE,
@@ -29,8 +19,6 @@ fn refresh_gap(id: ProviderId) -> Duration {
     }
 }
 
-/// How long a provider rests after its `strikes`-th 429 in a row: 10, 20,
-/// then 30 minutes. A 429's own retry-after is often 0, so it is not used.
 fn backoff(strikes: u32) -> Duration {
     10 * MINUTE * strikes.clamp(1, 3)
 }
@@ -38,8 +26,6 @@ fn backoff(strikes: u32) -> Duration {
 #[derive(Clone, Copy)]
 pub(super) enum Trigger {
     Interval,
-    /// A panel opened: only checks that are already due run, so opening the
-    /// panel, often by hovering, never adds checks of its own.
     Panel,
     Refresh,
 }
@@ -49,7 +35,6 @@ struct Entry {
     checked: Option<Instant>,
     running: Option<u64>,
     refresh_queued: bool,
-    /// 429s in a row, and when the provider may be checked again.
     strikes: u32,
     resting_until: Option<Instant>,
 }
@@ -70,8 +55,6 @@ impl Schedule {
         }
     }
 
-    /// Remembers a check from before Nimble started, so a restart does not
-    /// check again until the reading is due.
     pub fn checked_before(&mut self, id: ProviderId, at: Instant) {
         if let Some(entry) = self.entries.get_mut(&id)
             && entry.checked.is_none()
@@ -122,8 +105,6 @@ impl Schedule {
         jobs
     }
 
-    /// Only the same job may update the reading, even if a provider was removed
-    /// and re-added. A 429 rests the provider for longer each time in a row.
     pub fn finish(&mut self, (id, serial): Job, rate_limited: bool, now: Instant) -> bool {
         let Some(entry) = self.entries.get_mut(&id) else {
             return false;
@@ -143,7 +124,6 @@ impl Schedule {
         true
     }
 
-    /// When a rate-limited provider will be checked again.
     pub fn resting_until(&self, id: ProviderId) -> Option<Instant> {
         self.entries.get(&id)?.resting_until
     }
@@ -231,7 +211,6 @@ mod tests {
                 .start(Panel, true, FIVE_MINUTES, at(now, 120))
                 .is_empty()
         );
-        // A hidden widget's timer is parked, so the panel catches up then.
         assert_eq!(
             schedule
                 .start(Panel, false, FIVE_MINUTES, at(now, 300))
@@ -312,7 +291,6 @@ mod tests {
         schedule.configure(&[Claude, Codex]);
         assert!(schedule.finish(jobs[0], false, now));
         assert!(!schedule.finish(jobs[1], false, now));
-        // Claude's queued refresh waits out its two minutes.
         assert!(
             schedule
                 .start(Interval, false, FIVE_MINUTES, now)

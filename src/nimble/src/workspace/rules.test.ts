@@ -11,7 +11,6 @@ function appItem(id: string, label: string, app: AppId): Action {
 }
 
 const grabit = appItem("grabit", "Grab-it", { kind: "bundleId", id: "com.grabit.app" });
-// A label the user typed to match an excluded app's name must not count.
 const renamed = appItem("notes", "Grab-it", { kind: "bundleId", id: "com.apple.Notes" });
 const folder: Action = {
   id: "docs",

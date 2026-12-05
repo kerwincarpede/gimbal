@@ -1,12 +1,3 @@
-//! Opt-in tiling of visible windows, driven by the window manager loop.
-//!
-//! The engine is platform-independent: each tick it receives the displays and
-//! the eligible windows and returns the moves that bring them into their
-//! tiles. Only displays whose windows, area or settings changed are laid out
-//! again, and only windows whose tile changed are moved. A window that does
-//! not take its tile is left where it settled instead of being retried, so a
-//! minimum size can never cause a move loop. Automatic ticks preserve focus.
-
 pub mod actions;
 pub mod animation;
 pub mod dropzone;
@@ -29,10 +20,8 @@ pub use rules::{AppRule, PendingExclusionRelease, TilingConfig};
 use tree::{Container, InnerGaps, Orientation};
 pub use tree::{Rect, WindowId};
 
-/// How close a frame must be to its tile to count as placed, in points.
 const TOLERANCE: i32 = 2;
 
-/// A display as the manager observation reports it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Screen {
@@ -46,8 +35,6 @@ pub struct Screen {
     pub app_kit_screen_index: Option<usize>,
 }
 
-/// An eligible window: visible, standard, not minimised or full screen, and
-/// movable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Observed {
     pub id: WindowId,
@@ -56,22 +43,16 @@ pub struct Observed {
     pub frame: Rect,
 }
 
-/// A frame to give a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Move {
     pub id: WindowId,
     pub frame: Rect,
 }
 
-/// What the desk manager tells the tiler: the desk each window belongs to,
-/// the display each desk resolves to now and the desk each display shows.
-/// Empty when desks are off, so each display keeps one tree of its own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeskView {
     pub members: BTreeMap<WindowId, String>,
-    /// Desk name to display ID.
     pub displays: BTreeMap<String, String>,
-    /// Display ID to the desk it shows.
     pub selected: BTreeMap<String, String>,
 }
 
@@ -80,24 +61,16 @@ impl DeskView {
         self.displays.contains_key(key)
     }
 
-    /// The display a tree is laid out on: its desk's display, or the
-    /// display a display tree is named after.
     fn display<'a>(&'a self, key: &'a str) -> &'a str {
         self.displays.get(key).map_or(key, String::as_str)
     }
 
-    /// Whether a tree is tiled now. A desk is tiled only while its display
-    /// shows it; a display tree always is.
     fn shown(&self, key: &str) -> bool {
         self.displays
             .get(key)
             .is_none_or(|display| self.selected.get(display).is_some_and(|desk| desk == key))
     }
 
-    /// The tree a window joins on `here`. A window keeps its own desk, even
-    /// while it sits on another display, unless that display shows no desk
-    /// at all. A window without a desk joins the desk this display shows,
-    /// else the display's own tree.
     fn tree_for(&self, member: Option<&String>, here: &str) -> String {
         if let Some(desk) = member
             && self
@@ -116,109 +89,52 @@ impl DeskView {
 
 #[derive(Clone, Debug)]
 struct Tracked {
-    /// The tree holding the window: a desk name, or a display ID when no
-    /// desk is shown on its display. `None` while floating.
     tree: Option<String>,
-    /// The desk membership last seen for the window, so a desk command
-    /// that moves it to another desk is noticed.
     member: Option<String>,
-    /// The frame at the previous tick, to tell a moving window from one
-    /// that has come to rest.
     last: Rect,
     target: Option<Rect>,
     settled: bool,
-    /// How many times the current tile was asked for again after the window
-    /// came to rest elsewhere.
     retries: u8,
-    /// Whether an ordinary floating window moved from its settled frame and is
-    /// waiting to come to rest before checking if it was dropped onto another
-    /// display.
     float_moved: bool,
-    /// Whether the size this window refused its current tile at has been
-    /// recorded, so later hand changes never count as a minimum.
     learned: bool,
 }
 
-/// How many times a tile is asked for again when a window comes to rest
-/// elsewhere, such as one whose size was clamped while it crossed displays.
-/// A window that still refuses, such as one with a larger minimum size, is
-/// then left where it settled, so it never causes a move loop.
 const RETRIES: u8 = 2;
 
-/// Whether a window at `frame` has a different size from its tile `target`,
-/// so it was resized rather than only moved.
 fn resized(frame: Rect, target: Rect) -> bool {
     (frame.width - target.width).abs() > TOLERANCE
         || (frame.height - target.height).abs() > TOLERANCE
 }
 
-/// How long a recorded drop waits for its window to come to rest.
 const DROP_LIFE: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// The tiling state for one session: a tree per desk, or per display when
-/// desks are off, and what Nimble last asked of each window.
 #[derive(Default)]
 pub struct Engine {
     trees: BTreeMap<String, Container>,
     windows: BTreeMap<WindowId, Tracked>,
-    /// Where each shown tree was last laid out: its display, tiling area
-    /// and inner gaps.
     areas: BTreeMap<String, (String, Rect, InnerGaps)>,
     config: Option<TilingConfig>,
-    /// Each window's frame when Nimble first saw it, kept for the session so
-    /// a window that is hidden or minimised for a while still restores.
     originals: BTreeMap<WindowId, Rect>,
-    /// Each ordinary float's last logical floating frame, kept independently of
-    /// tile frames and parked corner frames, including secondary windows.
     floating_frames: BTreeMap<WindowId, Rect>,
-    /// Windows Nimble has tiled, which a restore puts back.
     placed: BTreeSet<WindowId>,
-    /// The app of each window with an original frame, so a restore can skip
-    /// an excluded app's window even while it is hidden from the sample.
     apps: BTreeMap<WindowId, (Option<String>, String)>,
     float_overrides: BTreeMap<WindowId, bool>,
-    /// The sticky overlay app name or bundle ID, which never tiles, never
-    /// joins a desk, and is never parked.
     overlay: String,
     fullscreen: BTreeMap<String, WindowId>,
-    /// Where a window toggled to float sat in its tree, so tiling it again
-    /// puts it back beside the same neighbour instead of at the end.
     float_slots: BTreeMap<WindowId, FloatSlot>,
-    /// The focused window as the tiler last read it, and each tree's last
-    /// focused window, which an accordion lays out around.
     focus: Option<WindowId>,
-    /// The last focused display, before a new window can take focus itself.
     focus_display: Option<String>,
-    /// Seen windows keep their placement policy when they reappear or a
-    /// rule starts managing them again.
     seen: BTreeSet<WindowId>,
     tree_focus: BTreeMap<String, WindowId>,
     desks: DeskView,
-    /// Windows the engine put on another desk, such as one dropped on
-    /// another display, for the desk manager to record.
     reassigned: BTreeMap<WindowId, String>,
     parked: BTreeSet<WindowId>,
-    /// The least width and height each window has shown it accepts, learned
-    /// when it stopped larger than its tile, so a hand resize leaves its
-    /// neighbour only what is left.
     minimums: BTreeMap<WindowId, (i32, i32)>,
-    /// A window seen translating at its tile size while the button was held.
     held_move: Option<WindowId>,
-    /// A confirmed drag's release point, including releases over empty space.
     dropped: Option<Drop>,
-    /// Whether the left mouse button was down when the desktop was read. A
-    /// window away from its tile is left alone until it is up.
     button: bool,
-    /// Windows gliding to their tiles, from the desktop. Their frames are
-    /// somewhere along the way: they are never settled, never read as a hand
-    /// move or resize, and never taught as a minimum.
     gliding: BTreeSet<WindowId>,
-    /// Glides that finished since the last step, each with the frame read
-    /// back right after its exact placement. Taken by the next step.
     finished: Vec<(WindowId, Rect)>,
-    /// Whether the button was down at the previous step. The watcher
-    /// records a drop a few milliseconds after release, so a step that sees
-    /// the button just come up before then waits one more step.
     held: bool,
 }
 
@@ -229,8 +145,6 @@ struct Drop {
     at: std::time::Instant,
 }
 
-/// A floated window's tree and the window it sat after, or before when it
-/// was first.
 #[derive(Clone, Debug, PartialEq)]
 struct FloatSlot {
     tree: String,
@@ -280,7 +194,6 @@ impl Engine {
             && !self.is_excluded(window, config)
     }
 
-    /// Keeps a window's first frame and its app for a later restore.
     fn remember(&mut self, window: &Observed) {
         self.seen.insert(window.id);
         self.originals.entry(window.id).or_insert(window.frame);
@@ -290,8 +203,6 @@ impl Engine {
         );
     }
 
-    /// Removes a window from every managed structure without moving it,
-    /// returning the tree it left so remaining tiles can reflow.
     fn release_window(&mut self, screens: &[Screen], id: WindowId) -> Option<String> {
         self.originals.remove(&id);
         self.apps.remove(&id);
@@ -323,7 +234,6 @@ impl Engine {
             })
     }
 
-    /// Takes a window out of its tree, if it is in one.
     fn leave(&mut self, screens: &[Screen], id: WindowId, key: &str) {
         let orientation = self.orientation(screens, key);
         if let Some(tree) = self.trees.get_mut(key) {
@@ -331,8 +241,6 @@ impl Engine {
         }
     }
 
-    /// Records a window's tree. A window without a desk, or one `dropped`
-    /// on another display, moves to the desk of a desk tree.
     fn enrol(
         &mut self,
         id: WindowId,
@@ -351,14 +259,12 @@ impl Engine {
         }
     }
 
-    /// The moves this tick needs.
     pub fn step(
         &mut self,
         screens: &[Screen],
         observed: &[Observed],
         config: &TilingConfig,
     ) -> Vec<Move> {
-        // The button came up since the previous step.
         let released = std::mem::replace(&mut self.held, self.button) && !self.button;
         if screens.is_empty() {
             self.focus_display = None;
@@ -368,8 +274,6 @@ impl Engine {
             .focus
             .filter(|id| !self.parked.contains(id))
             .and_then(|id| observed.iter().find(|window| window.id == id));
-        // The first snapshot adopts existing windows where they are. Later
-        // a new focused window inherits the display that had focus before it.
         let opening_display = self.focus_display.as_deref().and_then(|previous| {
             focus
                 .filter(|window| !self.is_new(window, config))
@@ -382,8 +286,6 @@ impl Engine {
             if let Some(prev) = &previous
                 && (prev.float != config.float || prev.exclude != config.exclude)
             {
-                // When a float or exclude rule changes for a window, let the
-                // edited rule take effect instead of keeping an older manual toggle.
                 for window in observed {
                     if prev.floats(window.bundle_id.as_deref(), &window.app_name)
                         != config.floats(window.bundle_id.as_deref(), &window.app_name)
@@ -398,8 +300,6 @@ impl Engine {
                 .as_ref()
                 .is_none_or(|p| p.float != config.float || p.layout != config.layout)
             {
-                // Float rules or the layout mode change which windows tile
-                // and how, so start the trees again in the same order.
                 self.trees.clear();
                 self.areas.clear();
                 for tracked in self.windows.values_mut() {
@@ -411,11 +311,8 @@ impl Engine {
             } else if previous.is_some_and(|p| p.accordion_padding != config.accordion_padding) {
                 self.areas.clear();
             }
-            // Gap changes reach only the trees whose area or inner gaps
-            // changed, through the area check below.
         }
 
-        // Release unparked excluded windows before membership, trees or reflow.
         let excluded: BTreeSet<WindowId> = observed
             .iter()
             .filter(|window| self.is_excluded(window, config))
@@ -429,9 +326,6 @@ impl Engine {
             }
         }
 
-        // A display tree whose display is gone, or now shows a desk, hands
-        // its windows to the tree of the display they now sit on. Desk trees
-        // stay, so a desk keeps its layout while its display is unplugged.
         let gone: Vec<String> = self
             .trees
             .keys()
@@ -454,7 +348,6 @@ impl Engine {
             self.areas.remove(&key);
         }
 
-        // Closed windows leave their trees and release cached floating frames.
         let present: BTreeSet<WindowId> = observed
             .iter()
             .filter(|w| !excluded.contains(&w.id))
@@ -478,8 +371,6 @@ impl Engine {
             }
         }
 
-        // Each window's place in its tree before this step, so windows moved
-        // to another desk together join it in the order they had.
         let order: BTreeMap<WindowId, (String, usize)> = self
             .trees
             .iter()
@@ -518,9 +409,6 @@ impl Engine {
                 float_moved: false,
                 learned: false,
             });
-            // A glide that finished since the last step was placed exactly,
-            // so the window is settled as if read at that frame, and a drop
-            // or resize that follows at once is the user's.
             if let Some((_, frame)) = finished.iter().find(|(done, _)| *done == id)
                 && tracked
                     .target
@@ -612,18 +500,12 @@ impl Engine {
                 dirty.insert(key);
                 continue;
             };
-            // A window in a display's own tree that the desk manager moved
-            // onto its desk's display, so it has no tile to keep. A window
-            // dragged there by hand is a drop, handled below.
             let rehomed = tracked.target.is_none()
                 && !self.desks.is_desk(&key)
                 && member
                     .as_ref()
                     .is_some_and(|m| self.desks.is_desk(m) && self.desks.display(m) == here);
             if member != tracked.member || rehomed {
-                // A desk command moved it to another desk, or the desk
-                // manager brought it to its desk's display: it joins the end
-                // of that desk's tree.
                 tracked.member = member.clone();
                 let next = self.desks.tree_for(member.as_ref(), &here);
                 if next != key {
@@ -644,30 +526,19 @@ impl Engine {
                 continue;
             };
             if self.gliding.contains(&id) {
-                // On its way to its tile: wait for it to arrive. Whatever
-                // frame it is read at proves nothing yet.
                 tracked.settled = false;
                 continue;
             }
             if window.frame.near(target, TOLERANCE) {
                 tracked.settled = true;
-            } else if self.button {
-                // Held by hand, even at rest: neither tiled back nor learned
-                // from. It is handled once the button is up.
-            } else if !still {
-                // Still moving, such as mid-drag: wait for it to stop.
-            } else if tracked.settled
-                && released
-                && (!resized(window.frame, target) || self.held_move == Some(id))
-                && !self.dropped.as_ref().is_some_and(|drop| drop.id == id)
+            } else if self.button
+                || !still
+                || (tracked.settled
+                    && released
+                    && (!resized(window.frame, target) || self.held_move == Some(id))
+                    && !self.dropped.as_ref().is_some_and(|drop| drop.id == id))
             {
-                // Moved by hand and just let go, but the drop is not recorded
-                // yet: the watcher records it moments after release, and its
-                // wake places the window from it.
             } else if tracked.settled {
-                // Moved by hand after it was placed and now at rest: a window
-                // dropped on another display joins the desk shown there, then
-                // goes into a tile once.
                 tracked.settled = false;
                 tracked.target = None;
                 let drop = self.take_drop(id);
@@ -678,8 +549,6 @@ impl Engine {
                     && let (Some(tree), Some((_, area, inner))) =
                         (self.trees.get_mut(&key), self.areas.get(&key))
                 {
-                    // Resized by hand: the shared edges it moved become
-                    // weights. Anything else tiles back as before.
                     let minimums = &self.minimums;
                     tree.resize(&tree::Resize {
                         area: *area,
@@ -718,13 +587,9 @@ impl Engine {
                 }
                 dirty.insert(key);
             } else if tracked.retries < RETRIES {
-                // It came to rest short of its tile, as when a size is
-                // clamped while crossing displays: ask again.
                 tracked.retries += 1;
                 again.push(Move { id, frame: target });
             } else if !tracked.learned {
-                // It refused the tile Nimble wrote: remember the size it
-                // will not go below, once, for a neighbour's hand resize.
                 tracked.learned = true;
                 let mut least = self.minimums.get(&id).copied().unwrap_or_default();
                 let before = least;
@@ -736,7 +601,6 @@ impl Engine {
                 }
                 if least != before {
                     self.minimums.insert(id, least);
-                    // Its neighbours give up what the window needs.
                     let minimums = &self.minimums;
                     if let (Some(tree), Some((_, area, inner))) =
                         (self.trees.get_mut(&key), self.areas.get(&key))
@@ -753,8 +617,6 @@ impl Engine {
                                 minimum: &|window| minimums.get(&window).copied().unwrap_or((0, 0)),
                             })
                         };
-                        // Each axis on its own: the right or bottom edge
-                        // first, then the left or top for what is missing.
                         let mut moved = false;
                         if least.0 > target.width {
                             let wide = Rect {
@@ -789,8 +651,6 @@ impl Engine {
         for (_, id, next) in merges {
             join(&mut self.trees, &next, id, config.layout);
         }
-        // An accordion follows focus, so its tree is laid out again when the
-        // focused window inside it changes.
         if let Some(focus) = self.focus
             && let Some(key) = self.windows.get(&focus).and_then(|t| t.tree.clone())
             && self.tree_focus.insert(key.clone(), focus) != Some(focus)
@@ -799,9 +659,6 @@ impl Engine {
             dirty.insert(key);
         }
 
-        // Only the trees their displays show are laid out. The windows of
-        // other desks keep their frames and their place in their tree, and
-        // are placed again when their desk is shown.
         let keys: Vec<String> = self.trees.keys().cloned().collect();
         for key in keys {
             let display = self.desks.display(&key).to_owned();
@@ -851,8 +708,6 @@ impl Engine {
                 let Some(tracked) = self.windows.get_mut(&id) else {
                     continue;
                 };
-                // Fullscreen fills the tiling area, keeping the edge gaps,
-                // as AeroSpace's `fullscreen` does without `--no-outer-gaps`.
                 let frame = if self.fullscreen.get(&key) == Some(&id) {
                     *area
                 } else {
@@ -868,8 +723,6 @@ impl Engine {
                 }
             }
         }
-        // Ask again only for tiles still wanted: a desk this step stopped
-        // showing has cleared its windows' targets, and they stay put.
         again.retain(|m: &Move| {
             !self.parked.contains(&m.id)
                 && !moves.iter().any(|n| n.id == m.id)
@@ -892,9 +745,6 @@ impl Engine {
         moves
     }
 
-    /// The tiles a dragged window could be dropped on: every tiled window of
-    /// a shown tree with a tile, in tree order. Floats and excluded windows
-    /// have no tree, so they never appear.
     fn tiles(&self) -> Vec<(WindowId, Rect)> {
         self.trees
             .iter()
@@ -912,14 +762,11 @@ impl Engine {
             .collect()
     }
 
-    /// The recorded drop of `id`, if it was recorded just now.
     fn take_drop(&mut self, id: WindowId) -> Option<Drop> {
         let drop = self.dropped.take_if(|drop| drop.id == id)?;
         (drop.at.elapsed() < DROP_LIFE).then_some(drop)
     }
 
-    /// A tile translating without changing size proves this is a move, even
-    /// if macOS later resizes it when the title bar crosses displays.
     #[cfg(any(test, target_os = "macos"))]
     fn track_drag(&mut self, id: WindowId, frame: Rect) -> bool {
         if self
@@ -931,7 +778,6 @@ impl Engine {
         self.held_move == Some(id)
     }
 
-    /// Records the drop of a moved tile, even when no other tile is under the pointer.
     pub fn record_drop(&mut self, id: WindowId, frame: Rect, x: i32, y: i32) {
         self.dropped = self.is_drag(id, frame).then(|| Drop {
             id,
@@ -942,13 +788,10 @@ impl Engine {
         self.held_move = None;
     }
 
-    /// What dropping `dragged` with the pointer at `(x, y)` would do.
     fn drop_hit(&self, dragged: WindowId, x: i32, y: i32) -> Option<dropzone::Hit> {
         dropzone::hit(&self.tiles(), dragged, x, y)
     }
 
-    /// Swaps or inserts a dropped window, across displays too. Returns the
-    /// trees to lay out again.
     fn drop_on(
         &mut self,
         screens: &[Screen],
@@ -996,12 +839,10 @@ impl Engine {
                 self.transfer(id, &to);
             }
         }
-        // Focus stays with the dropped window.
         self.tree_focus.insert(to.clone(), id);
         vec![from.to_owned(), to]
     }
 
-    /// Puts `id` in tree `key`, and on its desk when the tree is one.
     fn transfer(&mut self, id: WindowId, key: &str) {
         let member = self.windows.get(&id).and_then(|t| t.member.clone());
         let member = self.enrol(id, key, member.as_ref(), true);
@@ -1013,9 +854,6 @@ impl Engine {
         }
     }
 
-    /// What dropping `dragged`, whose frame is `frame` now, with the pointer
-    /// at `(x, y)` would do, for the overlay that shows it. `None` when the
-    /// window is not tiled or is being resized, not moved.
     pub fn drop_zone(
         &self,
         dragged: WindowId,
@@ -1043,8 +881,6 @@ impl Engine {
         })
     }
 
-    /// Forgets what was asked of each window, so the next step places every
-    /// window again. Used when Nimble takes ownership back.
     pub fn invalidate(&mut self) {
         self.focus_display = None;
         for tracked in self.windows.values_mut() {
@@ -1067,16 +903,12 @@ impl Engine {
             .collect()
     }
 
-    /// The moves that return each tiled window to its original frame.
     pub fn restore(&mut self) -> Vec<Move> {
         let moves = self.original_moves();
         *self = Self::default();
         moves
     }
 
-    /// A desk command moved this window explicitly. It keeps its place in
-    /// its desk's tree and is placed again on the next step, instead of
-    /// counting as a window dragged by hand.
     #[cfg(unix)]
     fn moved_between_desks(&mut self, id: WindowId) {
         if let Some(tracked) = self.windows.get_mut(&id) {
@@ -1086,8 +918,6 @@ impl Engine {
         }
     }
 
-    /// How many windows are tiled now: those in the trees their displays
-    /// show.
     pub fn tiled(&self) -> usize {
         self.trees
             .iter()
@@ -1097,7 +927,6 @@ impl Engine {
     }
 }
 
-/// The display holding a frame's centre, else the primary display.
 pub(crate) fn screen_for(screens: &[Screen], frame: Rect) -> &Screen {
     let (x, y) = frame.centre();
     screens
@@ -1107,9 +936,6 @@ pub(crate) fn screen_for(screens: &[Screen], frame: Rect) -> &Screen {
         .unwrap_or(&screens[0])
 }
 
-/// Fits a saved floating frame onto `target`, keeping its size up to the
-/// destination work area and preserving its relative offset when coming from
-/// another connected display.
 fn fit_frame(frame: Rect, target: &Screen, screens: &[Screen]) -> Rect {
     let area = target.work_area;
     let width = frame.width.min(area.width).max(0);
@@ -1139,10 +965,6 @@ fn fit_frame(frame: Rect, target: &Screen, screens: &[Screen]) -> Rect {
     }
 }
 
-/// Whether a window read back after an explicit placement reached the display
-/// it was sent to. macOS can accept a frame and then clamp it, so a successful
-/// write is not proof that the window moved. A target outside every display
-/// must instead land within [`TOLERANCE`] of its origin.
 fn landed(screens: &[Screen], target: Rect, actual: Rect) -> bool {
     let (x, y) = target.centre();
     match screens.iter().find(|s| s.work_area.contains(x, y)) {
@@ -1156,9 +978,6 @@ fn landed(screens: &[Screen], target: Rect, actual: Rect) -> bool {
     }
 }
 
-/// The moves whose window is freshly observed somewhere other than where it
-/// was sent. A window that closed or was minimised meanwhile, or whose busy
-/// app was served from an earlier read, cannot be checked.
 fn unplaced(
     screens: &[Screen],
     moves: &[Move],
@@ -1178,19 +997,15 @@ fn unplaced(
         .collect()
 }
 
-/// Metadata from a live focused window, independent of tiling eligibility.
 #[cfg(unix)]
 #[derive(Debug, PartialEq, Eq)]
 pub struct FocusedWindowApp {
-    /// The tiler's session ID, when it knows this exact window.
     pub window: Option<WindowId>,
     pub name: Option<String>,
     pub bundle_id: Option<String>,
 }
 
-/// Reads and moves windows. The macOS implementation uses Accessibility.
 pub trait Desktop: Send {
-    /// Resolves a bench's AX handle in this desktop's session-local identity table.
     #[cfg(target_os = "macos")]
     fn identify(
         &mut self,
@@ -1199,32 +1014,24 @@ pub trait Desktop: Send {
     ) -> Result<WindowId, String> {
         Err("Window identity is unavailable.".into())
     }
-    /// Retained AX identities for read-only bench capture. Never registers a window.
     #[cfg(target_os = "macos")]
     fn capture_elements(&self) -> Vec<(WindowId, core_foundation::base::CFType)> {
         Vec::new()
     }
-    /// The eligible windows now, or why they cannot be read.
     fn windows(&mut self) -> Result<Vec<Observed>, String>;
     fn focused(&self) -> Result<WindowId, String> {
         Err("No eligible focused window.".into())
     }
-    /// The app that owns the focused window, including floating and unmanaged windows.
     #[cfg(unix)]
     fn focused_window_app(&self) -> Option<FocusedWindowApp> {
         None
     }
-    /// Read the live eligible frame without using a previous observation.
-    /// Where the pointer is in desktop points, when it can be read.
     fn pointer(&self) -> Option<(i32, i32)> {
         None
     }
-    /// Whether the left mouse button is held down. Off macOS nothing is
-    /// dragged by hand here, so it is never.
     fn button_down(&self) -> bool {
         false
     }
-    /// The window server's number for a window, to stack an overlay by it.
     fn window_number(&self, _: WindowId) -> Option<u32> {
         None
     }
@@ -1234,46 +1041,34 @@ pub trait Desktop: Send {
     fn focus(&self, _: WindowId) -> Result<(), String> {
         Err("Focus is unavailable.".into())
     }
-    /// Brings a window to the front of the windows on its display without
-    /// focusing it.
     fn raise(&self, _: WindowId) -> Result<(), String> {
         Ok(())
     }
     fn close(&self, _: WindowId) -> Result<(), String> {
         Err("Close is unavailable.".into())
     }
-    /// Live OS identities, including hidden and minimised windows.
     #[cfg(unix)]
     fn known_ids(&self) -> Option<BTreeSet<WindowId>> {
         None
     }
 
-    /// Includes a configured floating overlay in the desk observation.
     #[cfg(unix)]
     fn set_overlay(&mut self, _: &str) {}
-    /// Windows the latest read repeated from an earlier one, such as those of
-    /// an app too busy to answer. Their frames are not proof of a placement.
     fn stale(&self) -> BTreeSet<WindowId> {
         BTreeSet::new()
     }
-    /// Native full display bounds and IDs, in AX coordinates.
     #[cfg(unix)]
     fn isolation_topology(&self) -> Result<isolation::Topology, String> {
         Err("Hiding Workspaces is unavailable on this system.".into())
     }
-    /// Full bounds of drawable desktops, including the display sharing a
-    /// desktop with a mirrored group. Recovery can use a visible display
-    /// even when the whole arrangement does not permit parking.
     #[cfg(unix)]
     fn recovery_topology(&self) -> Result<isolation::Topology, String> {
         self.isolation_topology()
     }
-    /// Whether all apps in the latest Accessibility sample were read.
     #[cfg(unix)]
     fn fresh_isolation_snapshot(&self) -> bool {
         true
     }
-    /// An identity that can be resolved without this tiler's session IDs.
     #[cfg(unix)]
     fn isolation_identity(
         &self,
@@ -1283,8 +1078,6 @@ pub trait Desktop: Send {
             "Window identity is unavailable on this system.".into(),
         ))
     }
-    /// Finds a uniquely identified eligible window. Only a positively gone
-    /// identity returns None; unavailable or ambiguous data returns an error.
     #[cfg(unix)]
     fn resolve_isolation(
         &mut self,
@@ -1294,30 +1087,21 @@ pub trait Desktop: Send {
             "Workspace recovery is unavailable on this system.".into(),
         ))
     }
-    /// Returns placement failures to explicit desk and recovery requests.
     fn place(&mut self, moves: &[Move]) -> Result<(), String> {
         self.apply(moves);
         Ok(())
     }
-    /// Windows gliding to their tiles now.
     fn gliding(&self) -> BTreeSet<WindowId> {
         BTreeSet::new()
     }
-    /// Glides that finished since the last call, each with the frame read
-    /// back right after its final placement.
     fn finished_glides(&mut self) -> Vec<(WindowId, Rect)> {
         Vec::new()
     }
-    /// Applies moves without raising or focusing any window.
     fn apply(&mut self, moves: &[Move]);
-    /// Hides the focus mark for a layout change that also changes focus.
     #[cfg(target_os = "macos")]
     fn layout_change(&self) -> Option<crate::highlight::LayoutChange> {
         None
     }
-    /// Applies the moves of a retile, gliding the windows there when
-    /// `animation` asks. Never blocks the caller, and every window ends on
-    /// the exact frame `apply` would have set.
     fn apply_animated(&mut self, moves: &[Move], _animation: &animation::AnimationConfig) {
         self.apply(moves);
     }
@@ -1334,7 +1118,6 @@ impl Desktop for Unsupported {
     fn apply(&mut self, _: &[Move]) {}
 }
 
-/// The desktop for this platform.
 pub fn system_desktop(_app: &tauri::AppHandle) -> Box<dyn Desktop> {
     #[cfg(target_os = "macos")]
     {
@@ -1346,22 +1129,17 @@ pub fn system_desktop(_app: &tauri::AppHandle) -> Box<dyn Desktop> {
     }
 }
 
-/// What the manager asks of the tiler on one tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
-    /// Tile when `active`, otherwise leave windows alone.
     Tick { active: bool },
-    /// Put windows back where they were and stop.
     Restore,
 }
 
-/// Drives an [`Engine`] against a [`Desktop`].
 pub struct Tiler {
     engine: Engine,
     desktop: Box<dyn Desktop>,
     active: bool,
     pub(crate) observed: Vec<Observed>,
-    /// The windows the latest tiling step moved.
     tiled_now: BTreeSet<WindowId>,
     parked_frames: BTreeMap<WindowId, (Rect, Rect)>,
 }
@@ -1378,8 +1156,6 @@ impl Tiler {
         }
     }
 
-    /// Projects a Workspace tree on its display without moving windows or
-    /// sampling Accessibility. Parked windows keep their places in the tree.
     #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn overview_tiles(
         &self,
@@ -1409,7 +1185,6 @@ impl Tiler {
             .collect()
     }
 
-    /// Resolves a bench window through the same AX identity table as tiling.
     #[cfg(target_os = "macos")]
     pub(crate) fn identify(
         &mut self,
@@ -1419,13 +1194,11 @@ impl Tiler {
         self.desktop.identify(pid, element)
     }
 
-    /// Returns the native desktop to the isolation transaction.
     #[cfg(unix)]
     pub(crate) fn desktop(&mut self) -> &mut dyn Desktop {
         &mut *self.desktop
     }
 
-    /// Retains parked windows in the trees with their logical desktop frames.
     #[cfg(unix)]
     pub(crate) fn set_parked(&mut self, isolation: &isolation::Isolation) {
         self.engine.parked = isolation.parked_ids();
@@ -1437,7 +1210,6 @@ impl Tiler {
             .collect();
     }
 
-    /// Applies logical frames when handing a fresh AX snapshot to the tree.
     fn logical_windows(&self, mut windows: Vec<Observed>) -> Result<Vec<Observed>, String> {
         if self.parked_frames.is_empty() {
             return Ok(windows);
@@ -1454,15 +1226,11 @@ impl Tiler {
         Ok(windows)
     }
 
-    /// Placement has sampled settings and windows for this ownership session.
     #[cfg(unix)]
     pub(crate) fn ready_for_isolation(&self) -> bool {
         self.active && self.engine.config.is_some()
     }
 
-    /// Returns the eligible windows that belong to desks, including ordinary
-    /// rule-floated and manually floated windows, while excluding excluded apps
-    /// and the sticky overlay.
     #[cfg(unix)]
     pub(crate) fn isolation_candidates(&self, config: &TilingConfig) -> Vec<Observed> {
         self.observed
@@ -1474,7 +1242,6 @@ impl Tiler {
             .collect()
     }
 
-    /// Observed windows that are not excluded by `config`.
     #[cfg(unix)]
     pub(crate) fn managed_observed(&self, config: &TilingConfig) -> Vec<Observed> {
         self.observed
@@ -1484,14 +1251,11 @@ impl Tiler {
             .collect()
     }
 
-    /// Drops a window from every managed tiling structure without moving it.
     #[cfg(unix)]
     pub(crate) fn release_window(&mut self, screens: &[Screen], id: WindowId) {
         self.engine.release_window(screens, id);
     }
 
-    /// Live desk tree order, including desks not currently shown. Floating,
-    /// stale and unobserved windows have no capturable tree position.
     #[cfg(any(target_os = "macos", test))]
     pub(crate) fn capture_order(&self) -> Vec<(WindowId, String, usize)> {
         let stale = self.desktop.stale();
@@ -1513,13 +1277,11 @@ impl Tiler {
             .collect()
     }
 
-    /// Every retained Accessibility element the manager knows, by window.
     #[cfg(target_os = "macos")]
     pub(crate) fn capture_elements(&self) -> Vec<(WindowId, core_foundation::base::CFType)> {
         self.desktop.capture_elements()
     }
 
-    /// Retained Accessibility elements and their live tree positions.
     #[cfg(target_os = "macos")]
     pub(crate) fn capture_windows(&self) -> Vec<(core_foundation::base::CFType, String, usize)> {
         let order = self.capture_order();
@@ -1533,7 +1295,6 @@ impl Tiler {
             .collect()
     }
 
-    /// Keeps a Workspace's existing tree, window frames and ordering through a rename.
     #[cfg(unix)]
     pub(crate) fn rename_desk(&mut self, old: &str, new: &str) {
         if old == new {
@@ -1558,8 +1319,6 @@ impl Tiler {
         }
     }
 
-    /// Gives the engine the desks to tile. Desk changes the engine made and
-    /// the manager has not taken yet stay in force.
     #[cfg(unix)]
     pub(crate) fn set_desks(&mut self, mut desks: DeskView) {
         for (id, desk) in &self.engine.reassigned {
@@ -1568,28 +1327,21 @@ impl Tiler {
         self.engine.desks = desks;
     }
 
-    /// The windows the engine put on another desk since the last call, such
-    /// as one dropped on another display, by desk name.
     #[cfg(unix)]
     pub(crate) fn take_reassigned(&mut self) -> BTreeMap<WindowId, String> {
         std::mem::take(&mut self.engine.reassigned)
     }
 
-    /// Whether the latest tiling step moved this window.
     #[cfg(unix)]
     pub(crate) fn just_tiled(&self, id: WindowId) -> bool {
         self.tiled_now.contains(&id)
     }
 
-    /// How many windows are tiled now.
     #[cfg(unix)]
     pub(crate) fn tiled(&self) -> usize {
         self.engine.tiled()
     }
 
-    /// Lays out the desks again straight after a desk command, so a desk it
-    /// selects is tiled without waiting for the next tick. Does nothing
-    /// unless tiling is running.
     #[cfg(unix)]
     pub(crate) fn retile(
         &mut self,
@@ -1631,9 +1383,6 @@ impl Tiler {
         !self.engine.placed.is_empty()
     }
 
-    /// After a host restart there are no AX identities to replay. An explicit
-    /// recovery request also gathers live, stranded non-excluded windows from
-    /// this sample.
     #[cfg(unix)]
     pub(crate) fn collect_stranded(
         &mut self,
@@ -1671,7 +1420,6 @@ impl Tiler {
             .filter(|id| !self.engine.parked.contains(id))
     }
 
-    /// The focused window when it is excluded from management (for bar hooks).
     #[cfg(unix)]
     pub(crate) fn focused_excluded(&self, config: &TilingConfig) -> Option<&Observed> {
         let id = self.focused()?;
@@ -1681,10 +1429,6 @@ impl Tiler {
             .filter(|window| config.excludes_macos(window.bundle_id.as_deref(), &window.app_name))
     }
 
-    /// What dropping the focused window with the pointer where it is now
-    /// would do: the part of a tile to light up, what happens, the window
-    /// server's number of the dragged window, and the hit itself. `None`
-    /// when no tiled window is being moved over another tile.
     #[cfg(unix)]
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn drop_zone_now(&self) -> Option<(Rect, dropzone::Zone, Option<u32>)> {
@@ -1695,7 +1439,6 @@ impl Tiler {
         Some((hit.rect, hit.zone, self.desktop.window_number(dragged)))
     }
 
-    /// Samples a held tile before macOS can resize it at mouse-up.
     #[cfg(target_os = "macos")]
     pub(crate) fn track_drag(&mut self) -> bool {
         if !self.active {
@@ -1722,7 +1465,6 @@ impl Tiler {
         self.desktop.live_frame(id).ok()
     }
 
-    /// Saves the release location before the manager applies a new layout.
     #[cfg(target_os = "macos")]
     pub(crate) fn record_drop(&mut self, point: Option<(i32, i32)>) {
         let id = self
@@ -1743,8 +1485,6 @@ impl Tiler {
         self.desktop.focus(id)
     }
 
-    /// Brings windows to the front in order, so the last ends on top. A
-    /// window that will not rise is skipped.
     #[cfg(unix)]
     pub(crate) fn raise(&self, ids: &[WindowId]) {
         for id in ids {
@@ -1752,7 +1492,6 @@ impl Tiler {
         }
     }
 
-    /// Tracks the session frames for transfers completed by another placement path.
     #[cfg(unix)]
     pub(crate) fn record_transfers(&mut self, moves: &[Move]) {
         for m in moves {
@@ -1767,9 +1506,6 @@ impl Tiler {
         }
     }
 
-    /// Places windows for an explicit desk request and reads them back, so a
-    /// frame the system clamped onto another display is reported as a failure.
-    /// Ordinary tiling stays best effort and does not come through here.
     #[cfg(unix)]
     pub(crate) fn place(&mut self, moves: &[Move], screens: &[Screen]) -> Result<(), String> {
         if moves.is_empty() {
@@ -1785,9 +1521,6 @@ impl Tiler {
         }
     }
 
-    /// A per-monitor bench fallback was a programmatic move, not a manual
-    /// drop onto another desk. Accept its live frame until the tree next
-    /// reflows; subsequent manual moves still use normal drop detection.
     #[cfg(all(unix, any(target_os = "macos", test)))]
     pub(crate) fn acknowledge_placement(&mut self, id: WindowId) {
         if let Some(window) = self.observed.iter().find(|w| w.id == id) {
@@ -1822,8 +1555,6 @@ impl Tiler {
                     }
                 }
                 Err(_) => {
-                    // A busy/closing window must not turn into a manual drop
-                    // either; normal reflow can retry when it answers.
                     tracked.target = None;
                     tracked.settled = false;
                 }
@@ -1831,8 +1562,6 @@ impl Tiler {
         }
     }
 
-    /// Undo a partial explicit transfer from the same observation. Session
-    /// recovery frames stay intact even if the application refuses the undo.
     #[cfg(unix)]
     pub(crate) fn undo(&mut self, moves: &[Move]) -> Result<(), String> {
         let old = moves
@@ -1853,8 +1582,6 @@ impl Tiler {
         self.desktop.place(&old)
     }
 
-    /// Apply an explicit command to the focused eligible window, within its
-    /// desk's tree.
     pub fn action(
         &mut self,
         action: actions::Action,
@@ -1897,13 +1624,9 @@ impl Tiler {
         #[cfg(target_os = "macos")]
         let _accordion_focus_change;
         if action == CloseOthers {
-            // A drag changes the physical display before the next settled tiling tick.
-            // Closing must never reflow a window first or rely on its saved display.
             let Some(own) = self.engine.windows.get(&id).and_then(|w| w.tree.clone()) else {
                 return Err("Focus a tiled window first.".into());
             };
-            // Only the focused window's desk; without desks, every display
-            // tree, narrowed below to the display the window is on now.
             let desk = self.engine.desks.is_desk(&own);
             let focused = self.desktop.live_frame(id)?.centre();
             let area = screens
@@ -2012,7 +1735,6 @@ impl Tiler {
                     }
                 }
             } else {
-                // Save the float's last hand-moved frame before tiling it.
                 self.engine.floating_frames.insert(id, focused_window.frame);
             }
         } else {
@@ -2044,7 +1766,6 @@ impl Tiler {
                             _accordion_focus_change = self.desktop.layout_change();
                         }
                         self.desktop.focus(target)?;
-                        // Only an accordion moves when focus does.
                         self.engine.focus = Some(target);
                         if !accordion {
                             return Ok(());
@@ -2070,8 +1791,6 @@ impl Tiler {
         self.observed = observed;
         Ok(())
     }
-    /// Runs one tick. Returns the number of tiled windows, or why tiling
-    /// could not read the desktop.
     pub fn run(
         &mut self,
         command: Command,
@@ -2081,11 +1800,7 @@ impl Tiler {
         match command {
             Command::Restore => {
                 if !self.engine.placed.is_empty() {
-                    // Confirm permission before consuming recovery state. If a write
-                    // fails midway the next request can safely replay the frames.
                     let live = self.desktop.windows()?;
-                    // Excluded apps are never moved, including windows that
-                    // were tiled before the rule and are hidden right now.
                     let mut excluded: BTreeSet<WindowId> = live
                         .iter()
                         .filter(|w| config.excludes_macos(w.bundle_id.as_deref(), &w.app_name))
@@ -2121,8 +1836,6 @@ impl Tiler {
                     let after = self.desktop.windows()?;
                     let stranded = unplaced(screens, &moves, &after, &self.desktop.stale());
                     if !stranded.is_empty() {
-                        // Keep only the windows that did not return, so the
-                        // next recovery request, or quitting, retries them.
                         let mut kept = Engine::default();
                         for id in &stranded {
                             if let Some(frame) = self.engine.originals.get(id) {
@@ -2157,8 +1870,6 @@ impl Tiler {
                     self.engine.invalidate();
                     self.active = true;
                 }
-                // A failed read, such as lost permission, moves nothing, and
-                // the next successful read places every window again.
                 let windows = self
                     .desktop
                     .windows()
@@ -2178,7 +1889,6 @@ impl Tiler {
     }
 }
 
-/// The displays inside a manager observation.
 pub fn screens(displays: &serde_json::Value) -> Vec<Screen> {
     serde_json::from_value(displays.clone()).unwrap_or_default()
 }
@@ -2221,7 +1931,6 @@ mod tests {
         serde_json::from_value(serde_json::json!({"inner": 0, "outer": 0})).unwrap()
     }
 
-    /// Applies moves to the observed frames, as a compliant app would.
     fn settle(windows: &mut [Observed], moves: &[Move]) {
         for m in moves {
             if let Some(w) = windows.iter_mut().find(|w| w.id == m.id) {
@@ -2251,15 +1960,12 @@ mod tests {
         let moves = engine.step(&screens, &windows, &config);
         settle(&mut windows, &moves);
         assert!(engine.step(&screens, &windows, &config).is_empty());
-        // Focusing window 3 moves only the window before it, which now
-        // peeks out on the left; the last window already sits on the right.
         engine.focus = Some(3);
         let moves = engine.step(&screens, &windows, &config);
         assert_eq!(spans(&moves), [(2, 0, 940)]);
         settle(&mut windows, &moves);
         assert!(engine.step(&screens, &windows, &config).is_empty());
 
-        // In tiles, focus never moves anything.
         let tiles = no_gaps();
         let mut engine = Engine::default();
         let moves = engine.step(&screens, &windows, &tiles);
@@ -2305,7 +2011,6 @@ mod tests {
         assert_eq!(again.step(&screens, &reversed, &config), moves);
         settle(&mut windows, &moves);
         assert!(engine.step(&screens, &windows, &config).is_empty());
-        // Opening a window on display B leaves display A alone.
         windows.push(window(4, "Notes", rect(1500, 100, 200, 200)));
         assert_eq!(
             engine.step(&screens, &windows, &config),
@@ -2347,7 +2052,6 @@ mod tests {
 
     #[test]
     fn mixed_size_displays_lay_out_in_their_own_points_and_orientation() {
-        // A portrait display left of the primary, with negative coordinates.
         let screens = [
             screen("R", "Built-in Retina Display", rect(0, 25, 1512, 957), true),
             screen("P", "DELL", rect(-1080, -600, 1080, 1920), false),
@@ -2422,12 +2126,10 @@ mod tests {
         let moves = engine.step(&screens, &windows, &config);
         settle(&mut windows, &moves);
         assert!(engine.step(&screens, &windows, &config).is_empty());
-        // Dragged over several ticks: nothing moves until it comes to rest.
         windows[1].frame = rect(400, 50, 400, 300);
         assert!(engine.step(&screens, &windows, &config).is_empty());
         windows[1].frame = rect(1300, 50, 400, 300);
         assert!(engine.step(&screens, &windows, &config).is_empty());
-        // At rest on display B: it follows, and A closes the gap.
         assert_eq!(
             engine.step(&screens, &windows, &config),
             vec![
@@ -2441,8 +2143,6 @@ mod tests {
                 },
             ]
         );
-        // Window 2 keeps a minimum size and never reaches its tile: it is
-        // asked again a few times once at rest, then left there.
         windows[0].frame = rect(0, 0, 1000, 500);
         windows[1].frame = rect(1000, 0, 1000, 700);
         assert!(engine.step(&screens, &windows, &config).is_empty());
@@ -2481,13 +2181,11 @@ mod tests {
                 frame: rect(0, 0, 500, 500)
             }]
         );
-        // It keeps a size it prefers: asked again a few times, then left.
         windows[0].frame = rect(0, 0, 600, 500);
         assert!(engine.step(&screens, &windows, &config).is_empty());
         for _ in 0..RETRIES {
             assert_eq!(engine.step(&screens, &windows, &config).len(), 1);
         }
-        // Having learned the size it needs, the neighbour gives it room once.
         let moves = engine.step(&screens, &windows, &config);
         assert!(moves.iter().any(|m| m.id == 2));
         settle(&mut windows, &moves);
@@ -2507,7 +2205,6 @@ mod tests {
         let mut engine = Engine::default();
         let moves = engine.step(&screens, &windows, &config);
         settle(&mut windows, &moves);
-        // Safari is hidden, then shown again at its tiled frame.
         let hidden = windows.remove(0);
         engine.step(&screens, &windows, &config);
         windows.insert(0, hidden);
@@ -2544,8 +2241,6 @@ mod tests {
         let moves = engine.step(&screens, &windows, &config);
         settle(&mut windows, &moves);
         assert!(engine.step(&screens, &windows, &config).is_empty());
-        // Window 1 is dragged to B, with no drop recorded, and joins the
-        // end of its layout.
         windows[0].frame = rect(1500, 100, 200, 200);
         engine.step(&screens, &windows, &config);
         let moves = engine.step(&screens, &windows, &config);
@@ -2561,7 +2256,6 @@ mod tests {
             ..Default::default()
         }];
         let moves = engine.step(&screens, &windows, &config);
-        // The order on B is kept, and only B's windows move.
         assert_eq!(
             moves,
             vec![
@@ -2602,7 +2296,6 @@ mod tests {
                 },
             ]
         );
-        // Changing the float rules starts the trees again.
         config.float = vec![rules::FloatRule {
             app_name: Some("Mail".into()),
             ..Default::default()
@@ -2676,7 +2369,6 @@ mod tests {
         let active = Command::Tick { active: true };
         assert_eq!(tiler.run(active, &screens, &config), Ok(1));
         assert_eq!(applied.lock().unwrap().len(), 1);
-        // Paused: a manual move is left alone.
         assert_eq!(
             tiler.run(Command::Tick { active: false }, &screens, &config),
             Ok(1)
@@ -2689,12 +2381,10 @@ mod tests {
             Ok(1)
         );
         assert_eq!(applied.lock().unwrap().len(), 1);
-        // Permission lost: reading fails and nothing moves.
         let saved = std::mem::replace(&mut *windows.lock().unwrap(), Err("denied".into()));
         assert!(tiler.run(active, &screens, &config).is_err());
         assert_eq!(applied.lock().unwrap().len(), 1);
         *windows.lock().unwrap() = saved;
-        // Back in charge: the moved window returns to its tile.
         assert_eq!(tiler.run(active, &screens, &config), Ok(1));
         assert_eq!(
             applied.lock().unwrap().last(),
@@ -2730,7 +2420,6 @@ mod tests {
             tiler.run(Command::Tick { active: true }, &screens, &config),
             Ok(2)
         );
-        // Grabit is hidden (Cmd-H) when the rule arrives, so no sample sees it.
         if let Ok(list) = &mut *windows.lock().unwrap() {
             list.retain(|w| w.id != 2);
         }
@@ -2745,8 +2434,6 @@ mod tests {
         assert_eq!(moved, [1]);
     }
 
-    /// Accepts every write but keeps windows where they are while `clamp` is
-    /// set, as macOS does when it clamps a frame to the source display.
     struct Clamping {
         windows: Vec<Observed>,
         clamp: Arc<Mutex<bool>>,
@@ -2776,8 +2463,6 @@ mod tests {
             tiler.run(Command::Tick { active: true }, &screens, &config),
             Ok(1)
         );
-        // The original frame now lies on a display that is gone. Recovery
-        // brings it onto `A`; a clamp that leaves it elsewhere is reported.
         tiler.engine.originals.insert(1, rect(2000, 5, 50, 50));
         tiler.desktop.apply(&[Move {
             id: 1,
@@ -2869,7 +2554,6 @@ mod tests {
             .unwrap();
         let tiled = frame();
         tiler.action(Action::Fullscreen, &screens, &config).unwrap();
-        // It fills the display inside the default 10-point edge gaps.
         assert_eq!(frame(), rect(10, 30, 980, 580));
         tiler.action(Action::Fullscreen, &screens, &config).unwrap();
         assert_eq!(frame(), tiled);
@@ -2877,27 +2561,23 @@ mod tests {
         assert_eq!(frame(), initial);
         tiler.action(Action::Float, &screens, &config).unwrap();
         assert_eq!(tiler.engine.tiled(), 3);
-        // Tiling it again puts it back in its old slot, not at the end.
         assert_eq!(frame(), tiled);
         tiler
             .action(Action::CloseOthers, &screens, &config)
             .unwrap();
         assert_eq!(*closed.lock().unwrap(), vec![2]);
         closed.lock().unwrap().clear();
-        // The candidate moves before the manager has observed its new display.
         windows.lock().unwrap()[1].frame = rect(1200, 30, 200, 150);
         tiler
             .action(Action::CloseOthers, &screens, &config)
             .unwrap();
         assert!(closed.lock().unwrap().is_empty());
-        // The focused window moves too; the old tree still lists it on A.
         windows.lock().unwrap()[0].frame = rect(1300, 30, 200, 150);
         tiler
             .action(Action::CloseOthers, &screens, &config)
             .unwrap();
         assert_eq!(*closed.lock().unwrap(), vec![2, 3]);
 
-        // Disconnect the display containing the focused window's original frame.
         tiler
             .run(Command::Tick { active: true }, &screens[1..], &config)
             .unwrap();
@@ -2965,7 +2645,6 @@ mod tests {
             tiler.capture_order(),
             [(1, "1".into(), 0), (3, "2".into(), 0)]
         );
-        // A newly floating or reassigned window is not inferred from its frame.
         tiler.engine.desks.members.remove(&1);
         assert_eq!(tiler.capture_order(), [(3, "2".into(), 0)]);
         tiler.observed.clear();
@@ -3048,7 +2727,6 @@ mod tests {
         settle(&mut windows, &moves);
         assert!(engine.step(&screens, &windows, &config).is_empty());
 
-        // Switching to desk 2 tiles only its window; desk 1's stay put.
         engine.desks.selected.insert("A".into(), "2".into());
         let moves = engine.step(&screens, &windows, &config);
         assert_eq!(
@@ -3061,7 +2739,6 @@ mod tests {
         assert_eq!(engine.tiled(), 1);
         settle(&mut windows, &moves);
 
-        // A window sent to desk 2 joins the end of its tree.
         engine.desks.members.insert(2, "2".into());
         let moves = engine.step(&screens, &windows, &config);
         assert_eq!(
@@ -3078,10 +2755,8 @@ mod tests {
             ]
         );
         settle(&mut windows, &moves);
-        // Window 1, on the desk not shown, was never moved.
         assert_eq!(windows[0].frame, rect(0, 0, 500, 500));
 
-        // Desk 1 lost window 2, so its remaining window fills the display.
         engine.desks.selected.insert("A".into(), "1".into());
         let moves = engine.step(&screens, &windows, &config);
         assert_eq!(
@@ -3093,7 +2768,6 @@ mod tests {
         );
         settle(&mut windows, &moves);
 
-        // Back on desk 2, its windows return to the tiles they kept.
         engine.desks.selected.insert("A".into(), "2".into());
         assert_eq!(
             engine.step(&screens, &windows, &config),
@@ -3109,8 +2783,6 @@ mod tests {
             ]
         );
 
-        // A new window joins the desk its display shows, and the desk
-        // manager is told.
         windows.push(window(4, "Notes", rect(40, 40, 100, 100)));
         engine.step(&screens, &windows, &config);
         assert_eq!(engine.reassigned.get(&4).map(String::as_str), Some("2"));
@@ -3219,17 +2891,14 @@ mod tests {
         let tiled = engine.step(&both, &windows, &config);
         settle(&mut windows, &tiled);
 
-        // Display B goes away: desk 6 falls back to A, whose desk stays.
         let only = [both[0].clone()];
         engine.desks = desks(&members, &[("1", "A"), ("6", "A")], &[("A", "1")]);
         assert!(engine.step(&only, &windows, &config).is_empty());
         assert_eq!(engine.tiled(), 1);
-        // Brought onto A by the desk manager, its windows stay untiled.
         windows[1].frame = rect(100, 0, 500, 500);
         windows[2].frame = rect(600, 0, 400, 500);
         assert!(engine.step(&only, &windows, &config).is_empty());
 
-        // Selected on A, desk 6 uses A's area in its own order.
         engine.desks.selected.insert("A".into(), "6".into());
         let moves = engine.step(&only, &windows, &config);
         assert_eq!(
@@ -3247,7 +2916,6 @@ mod tests {
         );
         settle(&mut windows, &moves);
 
-        // B returns: each desk goes back to its own display and tree.
         engine.desks = desks(
             &members,
             &[("1", "A"), ("6", "B")],
@@ -3278,7 +2946,6 @@ mod tests {
         };
         let moves = engine.step(&screens, &windows, &config);
         settle(&mut windows, &moves);
-        // Window 2 is minimised, then restored on A, where desk 1 is shown.
         let hidden = windows.remove(1);
         engine.step(&screens, &windows, &config);
         windows.insert(
@@ -3292,7 +2959,6 @@ mod tests {
         assert!(engine.reassigned.is_empty());
         assert_eq!(engine.desks.members[&2], "3");
         assert_eq!(engine.tiled(), 1);
-        // Desk 3 is shown on B: window 2 returns there, after window 3.
         engine.desks.selected.insert("B".into(), "3".into());
         assert_eq!(
             engine.step(&screens, &windows, &config),
@@ -3309,8 +2975,6 @@ mod tests {
         );
     }
 
-    /// Displays A and B show desks 1 and 3; C shows none. Window 1 belongs
-    /// to desk 3 but sits on C, in C's own tree; window 2 is on desk 3.
     fn third_display() -> ([Screen; 3], Vec<Observed>, Engine) {
         let screens = [
             screen("A", "Built-in", rect(0, 0, 1000, 500), true),
@@ -3353,7 +3017,6 @@ mod tests {
         );
         settle(&mut windows, &moves);
         assert!(engine.step(&screens, &windows, &config).is_empty());
-        // The desk manager rehomes window 1 onto desk 3's display.
         windows[0].frame = rect(1200, 0, 100, 100);
         engine.moved_between_desks(1);
         assert_eq!(
@@ -3380,7 +3043,6 @@ mod tests {
         let moves = engine.step(&screens, &windows, &config);
         settle(&mut windows, &moves);
         assert!(engine.step(&screens, &windows, &config).is_empty());
-        // Dragged from C onto A, which shows desk 1.
         windows[0].frame = rect(300, 50, 400, 300);
         assert!(engine.step(&screens, &windows, &config).is_empty());
         assert_eq!(
@@ -3406,7 +3068,6 @@ mod tests {
             ),
             ..Engine::default()
         };
-        // Window 2 opens first, so desk 4 reads 2 then 1.
         let mut windows = vec![window(2, "Editor", rect(0, 0, 100, 100))];
         engine.step(&screens, &windows, &config);
         windows.push(window(1, "Editor", rect(0, 0, 100, 100)));
@@ -3414,7 +3075,6 @@ mod tests {
         let moves = engine.step(&screens, &windows, &config);
         settle(&mut windows, &moves);
         assert_eq!(engine.trees["4"].windows(), [2, 1]);
-        // Both move to desk 5, which is then shown.
         engine.desks.members.insert(1, "5".into());
         engine.desks.members.insert(2, "5".into());
         engine.desks.selected.insert("A".into(), "5".into());
@@ -3438,11 +3098,9 @@ mod tests {
             ),
             ..Engine::default()
         };
-        // Edge keeps a larger minimum width and comes to rest short of its tile.
         engine.step(&screens, &windows, &config);
         windows[0].frame = rect(0, 0, 1200, 500);
         engine.step(&screens, &windows, &config);
-        // Desk 2 is shown while Edge still has retries left.
         engine.desks.selected.insert("A".into(), "2".into());
         assert_eq!(
             engine.step(&screens, &windows, &config),
@@ -3455,8 +3113,6 @@ mod tests {
 
     #[test]
     fn a_tile_clamped_while_crossing_displays_is_applied_again() {
-        /// Shrinks nothing but keeps the first frame it is given too large,
-        /// as macOS can when a window lands on a display with another scale.
         struct Oversize {
             windows: Vec<Observed>,
             writes: Arc<Mutex<usize>>,
@@ -3555,7 +3211,6 @@ mod tests {
         tiler
             .run(Command::Tick { active: true }, &screens, &config)
             .unwrap();
-        // Desk 2's window sits on the same display but is not a neighbour.
         tiler.action(Action::Next, &screens, &config).unwrap();
         assert_eq!(*focused.lock().unwrap(), 1);
         tiler.action(Action::Next, &screens, &config).unwrap();
@@ -3564,7 +3219,6 @@ mod tests {
             .action(Action::CloseOthers, &screens, &config)
             .unwrap();
         assert_eq!(*closed.lock().unwrap(), vec![1]);
-        // A window of the desk not shown is not tiled, so it has no layout.
         *focused.lock().unwrap() = 3;
         assert!(tiler.action(Action::Balance, &screens, &config).is_err());
         assert_eq!(windows.lock().unwrap()[2].frame, rect(30, 30, 100, 100));
@@ -3659,7 +3313,6 @@ mod tests {
                 .frame
         };
 
-        // Only Ghostty and Safari tile; both Rider windows float without entering tile trees.
         assert_eq!(
             tiler.run(Command::Tick { active: true }, &screens, &config),
             Ok(2)
@@ -3673,7 +3326,6 @@ mod tests {
             [(1, "1".into(), 0), (2, "1".into(), 1)]
         );
 
-        // Hand-move both Rider windows (primary and secondary) independently.
         let moved_primary = rect(140, 80, 440, 310);
         let moved_secondary = rect(580, 140, 360, 260);
         for w in windows.lock().unwrap().iter_mut() {
@@ -3690,19 +3342,16 @@ mod tests {
         assert_eq!(frame_of(10), moved_primary);
         assert_eq!(frame_of(11), moved_secondary);
 
-        // Un-float secondary Rider (Alt+X): it tiles while primary stays at its hand-moved frame.
         tiler.action(Action::Float, &screens, &config).unwrap();
         assert_eq!(tiler.engine.tiled(), 3);
         assert_eq!(frame_of(10), moved_primary);
         assert_ne!(frame_of(11), moved_secondary);
 
-        // Re-float secondary Rider (Alt+X): it returns to its last hand-moved frame.
         tiler.action(Action::Float, &screens, &config).unwrap();
         assert_eq!(tiler.engine.tiled(), 2);
         assert_eq!(frame_of(11), moved_secondary);
         assert_eq!(frame_of(10), moved_primary);
 
-        // Manually float Safari (Alt+X), move it by hand, un-float, and re-float.
         *focused.lock().unwrap() = 2;
         tiler.action(Action::Float, &screens, &config).unwrap();
         assert_eq!(tiler.engine.tiled(), 1);
@@ -3722,7 +3371,6 @@ mod tests {
         tiler.action(Action::Float, &screens, &config).unwrap();
         assert_eq!(frame_of(2), safari_moved);
 
-        // Close others is tiled-only: refuses a focused float, and leaves floats untouched.
         assert!(
             tiler
                 .action(Action::CloseOthers, &screens, &config)
@@ -3736,7 +3384,6 @@ mod tests {
             .unwrap();
         assert_eq!(*closed.lock().unwrap(), vec![2]);
 
-        // The sticky overlay never tiles on Alt+X.
         #[cfg(unix)]
         {
             *focused.lock().unwrap() = 99;
@@ -3793,13 +3440,10 @@ mod tests {
         tiler
             .run(Command::Tick { active: true }, &screens, &config)
             .unwrap();
-        // Window 1 started on A at 900x700, tiled on desk 6 (display B).
-        // Floating it keeps it on display B and fits its size into B's work area.
         tiler.action(Action::Float, &screens, &config).unwrap();
         let floated = windows.lock().unwrap()[0].frame;
         assert_eq!(floated, rect(1000, 0, 800, 500));
 
-        // Toggle Rider (2) float on then off; then add Rider to config.float.
         *focused.lock().unwrap() = 2;
         tiler.action(Action::Float, &screens, &config).unwrap();
         tiler.action(Action::Float, &screens, &config).unwrap();
@@ -3811,7 +3455,6 @@ mod tests {
         tiler
             .run(Command::Tick { active: true }, &screens, &config)
             .unwrap();
-        // Rider now floats from the rule, while Editor keeps its manual float override.
         assert_eq!(tiler.engine.tiled(), 0);
     }
 
@@ -3843,7 +3486,6 @@ mod tests {
         settle(&mut windows, &moves);
         assert_eq!(engine.tiled(), 1);
 
-        // User drags Rider onto display B and stops.
         let dragged = rect(1150, 80, 400, 300);
         windows[1].frame = dragged;
         assert!(engine.step(&screens, &windows, &config).is_empty());
@@ -3873,13 +3515,11 @@ mod tests {
         engine.step(&screens, &windows, &config);
         assert_eq!(engine.floating_frames.get(&2), Some(&rider));
 
-        // While parked, absence from observed must not prune its logical floating frame.
         engine.parked.insert(2);
         windows.retain(|w| w.id != 2);
         engine.step(&screens, &windows, &config);
         assert_eq!(engine.floating_frames.get(&2), Some(&rider));
 
-        // Once unparked and closed, its floating frame entry is pruned.
         engine.parked.remove(&2);
         engine.step(&screens, &windows, &config);
         assert!(!engine.floating_frames.contains_key(&2));
@@ -3983,7 +3623,6 @@ mod tests {
         }));
 
         let mut tiler = Tiler::new(Box::new(RecordingDesktop(state.clone())));
-        // Configure OpenWhispr as overlay AND Grab-it as float AND exclude both (with duplicates).
         tiler.set_overlay("OpenWhispr");
         let excluded_cfg: TilingConfig = serde_json::from_value(serde_json::json!({
             "inner": 0,
@@ -4014,7 +3653,6 @@ mod tests {
             assert_eq!(rec.windows[3].frame, stranded_excl);
         }
 
-        // Stranded sweep must never collect or move excluded window 4.
         tiler.collect_stranded(&screens, &excluded_cfg).unwrap();
         assert!(
             state
@@ -4025,8 +3663,6 @@ mod tests {
                 .all(|m| m.id != 3 && m.id != 4)
         );
 
-        // Focus excluded window 3: float toggle, fullscreen, resize, close-others, focus all refuse
-        // without affecting neighbouring managed windows (1 and 2).
         state.lock().unwrap().focused = Some(3);
         state.lock().unwrap().applied.clear();
         state.lock().unwrap().raised.clear();
@@ -4052,7 +3688,6 @@ mod tests {
             assert!(rec.closed.is_empty());
         }
 
-        // Focus managed window 1 and run close-others: closes only managed neighbour 2, never 3 or 4.
         state.lock().unwrap().focused = Some(1);
         tiler
             .action(Action::CloseOthers, &screens, &excluded_cfg)
@@ -4067,7 +3702,6 @@ mod tests {
                 .all(|m| m.id != 3 && m.id != 4)
         );
 
-        // Hotplug to a single display and Restore must never move excluded windows 3 or 4.
         tiler
             .run(Command::Tick { active: true }, &screens[..1], &excluded_cfg)
             .unwrap();
@@ -4083,7 +3717,6 @@ mod tests {
             assert_eq!(rec.windows[3].frame, stranded_excl);
         }
 
-        // Removing the exclude rule lets Grab-it rejoin default Workspace layout cleanly.
         let rejoined_cfg = no_gaps();
         state
             .lock()
@@ -4099,8 +3732,6 @@ mod tests {
             rect(500, 0, 500, 800)
         );
 
-        // Re-adding the exclude rule (even after manually toggling float on 3) releases 3 without
-        // moving it and reflows window 1 back to full width.
         state.lock().unwrap().focused = Some(3);
         tiler
             .action(Action::Float, &screens[..1], &rejoined_cfg)
@@ -4130,7 +3761,6 @@ mod tests {
         assert!(engine.step(&screens, &windows, &config).is_empty());
 
         windows[0].frame = rect(0, 0, 700, 500);
-        // Still being dragged: wait.
         assert!(engine.step(&screens, &windows, &config).is_empty());
         let moves = engine.step(&screens, &windows, &config);
         assert!(moves.contains(&Move {
@@ -4167,7 +3797,6 @@ mod tests {
         );
     }
 
-    /// Two 500-wide tiles, placed and settled.
     fn two_tiles() -> (Engine, Vec<Screen>, Vec<Observed>, TilingConfig) {
         let screens = vec![screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
         let mut windows = vec![
@@ -4182,8 +3811,6 @@ mod tests {
         (engine, screens, windows, config)
     }
 
-    /// Two tiles where window 2's app will not go below 600 wide, so it
-    /// rests overlapping window 1 after the first placement.
     fn refusing() -> (Engine, Vec<Screen>, Vec<Observed>, TilingConfig) {
         let screens = vec![screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
         let mut windows = vec![
@@ -4245,10 +3872,8 @@ mod tests {
         }));
     }
 
-    /// The moves of each animated write, and whether animation was asked for.
     type Glided = Arc<Mutex<Vec<(Vec<Move>, bool)>>>;
 
-    /// A desktop that keeps what each kind of write was given.
     struct Gliding {
         windows: Vec<Observed>,
         instant: Arc<Mutex<Vec<Move>>>,
@@ -4311,24 +3936,16 @@ mod tests {
         assert!(instant.lock().unwrap().is_empty());
     }
 
-    /// How window 2 reaches the size it refuses in [`refused_after_glide`].
     #[derive(Clone, Copy, PartialEq)]
     enum Arrival {
-        /// Placed with animation off.
         Instant,
-        /// Glided, and the end of the glide was not reported.
         Glided,
-        /// Glided, and the finished glide was reported at the refused frame
-        /// it was read back at, as macOS reports every finished glide.
         Reported,
     }
 
-    /// The moves two refusing tiles ask for once window 2 rests at the size
-    /// it refused, and whether window 2 was settled after the first of them.
     fn refused_after_glide(arrival: Arrival) -> (Engine, Vec<Move>, bool) {
         let (mut engine, screens, mut windows, config) = refusing();
         if arrival != Arrival::Instant {
-            // Both windows read exactly at their tiles while gliding.
             windows[0].frame = rect(0, 0, 500, 500);
             windows[1].frame = rect(500, 0, 500, 500);
             engine.gliding = [1, 2].into();
@@ -4355,8 +3972,6 @@ mod tests {
         let (glided, glided_moves, _) = refused_after_glide(Arrival::Glided);
         assert_eq!(glided.minimums.get(&2), Some(&(600, 0)));
         assert_eq!(glided.minimums, plain.minimums);
-        // The same retries and the same neighbour giving way: the reading at
-        // the target during the glide never became a hand resize.
         assert_eq!(glided_moves, plain_moves);
     }
 
@@ -4364,19 +3979,15 @@ mod tests {
     fn a_finished_glide_read_off_its_tile_is_not_settled_and_learns_like_animation_off() {
         let (plain, plain_moves, _) = refused_after_glide(Arrival::Instant);
         let (glided, glided_moves, settled) = refused_after_glide(Arrival::Reported);
-        // Finished at a frame the app refused, not at its tile: it is not
-        // settled there, so resting at that frame is no hand resize.
         assert!(!settled);
         assert_eq!(glided.minimums.get(&2), Some(&(600, 0)));
         assert_eq!(glided.minimums, plain.minimums);
-        // The same retries and the same neighbour giving way as animation off.
         assert_eq!(glided_moves, plain_moves);
     }
 
     #[test]
     fn a_gliding_window_is_never_settled_or_read_as_a_hand_move() {
         let (mut engine, screens, mut windows, config) = two_tiles();
-        // A new layout sends window 2 somewhere; it glides, read part way.
         engine.gliding = [2].into();
         windows[1].frame = rect(700, 0, 300, 500);
         for _ in 0..4 {
@@ -4384,7 +3995,6 @@ mod tests {
         }
         assert!(!engine.windows[&2].settled);
         assert!(engine.minimums.is_empty());
-        // Not held by anything: still gliding after the steps.
         assert!(engine.gliding.contains(&2));
     }
 
@@ -4392,11 +4002,9 @@ mod tests {
     fn a_window_pressed_on_mid_glide_is_on_its_tile_and_can_be_dropped_to_swap() {
         let (mut engine, screens, mut windows, config) = pair();
         let tile = windows[0].frame;
-        // Gliding, read part way; then the press finishes it on its tile.
         engine.gliding = [1].into();
         windows[0].frame = rect(120, 0, 380, 500);
         assert!(engine.step(&screens, &windows, &config).is_empty());
-        // The press finishes it on its tile, and it is dragged at once.
         engine.gliding.clear();
         engine.finished = vec![(1, tile)];
         windows[0].frame = rect(600, 100, 500, 500);
@@ -4442,7 +4050,6 @@ mod tests {
         engine.gliding = [1, 2].into();
         windows[1].frame = rect(650, 0, 350, 500);
         engine.step(&screens, &windows, &config);
-        // The press finishes both on their exact tiles.
         engine.gliding.clear();
         windows[1].frame = rect(500, 0, 500, 500);
         engine.button = true;
@@ -4474,7 +4081,6 @@ mod tests {
         let mut engine = Engine::default();
         let moves = engine.step(&screens, &windows, &config);
         settle(&mut windows, &moves);
-        // Group windows 2 and 3 vertically beside window 1.
         let tree = engine.trees.get_mut("A").unwrap();
         tree.children.truncate(1);
         tree.children.push(tree::Child {
@@ -4572,7 +4178,6 @@ mod tests {
         let config = no_gaps();
         let mut engine = Engine::default();
         engine.step(&screens, &windows, &config);
-        // Window 1 beside a group of windows 2 and 3.
         let tree = engine.trees.get_mut("A").unwrap();
         tree.children.truncate(1);
         tree.children.push(tree::Child {
@@ -4594,7 +4199,6 @@ mod tests {
         });
         engine.invalidate();
         engine.step(&screens, &windows, &config);
-        // Window 2 needs 600 wide and 400 tall, more than its 500 by 300.
         windows[0].frame = rect(0, 0, 500, 600);
         windows[1].frame = rect(400, 0, 600, 400);
         windows[2].frame = rect(500, 300, 500, 300);
@@ -4617,7 +4221,6 @@ mod tests {
         }));
     }
 
-    /// Two 500-wide tiles on one 1000-wide display, placed and settled.
     fn pair() -> (Engine, [Screen; 1], Vec<Observed>, TilingConfig) {
         let screens = [screen("A", "Built-in", rect(0, 0, 1000, 500), true)];
         let mut windows = vec![
@@ -4635,8 +4238,6 @@ mod tests {
     #[test]
     fn a_drop_recorded_at_release_swaps_whatever_the_pointer_does_next() {
         let (mut engine, screens, mut windows, config) = pair();
-        // Released over the middle of window 2's tile, then the pointer moves
-        // on: the step uses what was recorded, not where the pointer is now.
         windows[0].frame = rect(600, 100, 500, 500);
         engine.record_drop(1, windows[0].frame, 750, 250);
         assert!(engine.step(&screens, &windows, &config).is_empty());
@@ -4727,7 +4328,6 @@ mod tests {
         );
     }
 
-    /// Frames from a larger external display to a smaller built-in one.
     fn mixed_display_drag(occupied: bool) -> (Engine, [Screen; 2], Vec<Observed>, TilingConfig) {
         let screens = [
             screen("built-in", "Built-in", rect(0, 38, 2056, 1291), true),
@@ -4752,8 +4352,6 @@ mod tests {
         windows[0].frame = rect(-3037, 82, 3176, 1776);
         assert!(engine.track_drag(1, windows[0].frame));
         assert!(engine.step(&screens, &windows, &config).is_empty());
-        // macOS resized the window at mouse-up, but its centre is still left
-        // of the seam. The title bar was let go on the built-in display.
         windows[0].frame = rect(-461, 82, 600, 432);
         engine.button = false;
         assert!(engine.step(&screens, &windows, &config).is_empty());
@@ -4841,7 +4439,6 @@ mod tests {
         assert_eq!(engine.tiled(), 3);
     }
 
-    /// Windows 1 and 2 on display A, window 3 on display B, placed and settled.
     fn three() -> (Engine, [Screen; 2], Vec<Observed>, TilingConfig) {
         let screens = [
             screen("A", "Built-in", rect(0, 0, 1000, 500), true),
@@ -4887,7 +4484,6 @@ mod tests {
         windows[0].frame = rect(600, 100, 500, 500);
         engine.button = true;
         engine.record_drop(1, windows[0].frame, 750, 250);
-        // Held at rest for many ticks: no retile and no minimums.
         for _ in 0..6 {
             assert!(engine.step(&screens, &windows, &config).is_empty());
         }
@@ -4916,8 +4512,6 @@ mod tests {
         for _ in 0..4 {
             assert!(engine.step(&screens, &windows, &config).is_empty());
         }
-        // A tick between release and the watcher recording the drop: the
-        // window waits instead of tiling back.
         engine.button = false;
         assert!(engine.step(&screens, &windows, &config).is_empty());
         engine.record_drop(1, windows[0].frame, 750, 250);
@@ -4962,17 +4556,13 @@ mod tests {
         windows[0].frame = rect(0, 0, 700, 500);
         engine.button = true;
         assert!(!engine.track_drag(1, windows[0].frame));
-        // Held at its new size for many ticks: nothing moves and the tiles
-        // keep their split.
         for _ in 0..6 {
             assert!(engine.step(&screens, &windows, &config).is_empty());
         }
         assert_eq!(engine.tiles(), tiles);
         assert!(engine.minimums.is_empty());
-        // Even over the next tile, an edge resize is not a drop.
         engine.record_drop(1, windows[0].frame, 700, 250);
         assert!(engine.dropped.is_none());
-        // Let go: the shared edge it moved becomes the new split at once.
         engine.button = false;
         let moves = engine.step(&screens, &windows, &config);
         assert!(moves.contains(&Move {

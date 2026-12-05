@@ -367,7 +367,6 @@ describe("Workspaces", () => {
     const enterSec = await screen.findByRole("region", { name: "When you switch to Mail" });
     const leaveSec = screen.getByRole("region", { name: "When you leave Mail" });
 
-    // Last results show on their respective rows; failure does not hide other rows.
     expect(within(enterSec).getByText("Switch to Bench Inbox zero")).toBeVisible();
     expect(within(enterSec).getByText("Switched")).toBeVisible();
     expect(within(enterSec).getByText('shortcuts run "Focus: Mail"')).toBeVisible();
@@ -378,14 +377,12 @@ describe("Workspaces", () => {
     expect(within(enterSec).getByRole("list")).toHaveAccessibleDescription("Reorder with ⌥ ↑ or ⌥ ↓.");
     expect(within(enterSec).getAllByTitle("Reorder with ⌥ ↑ or ⌥ ↓.")).toHaveLength(3);
 
-    // Keyboard reorder with Alt+ArrowUp on the second enter action.
     const secondItem = within(enterSec).getByLabelText(/Run a command, action 2 of 3/);
     fireEvent.keyDown(secondItem, { key: "ArrowUp", altKey: true });
     await waitFor(() => expect(edits).toHaveBeenCalledWith({
       kind: "reorderAction", name: "Mail", trigger: "enter", from: 1, to: 0,
     }));
 
-    // Drag and drop reorder in enter section.
     const items = within(enterSec).getAllByRole("listitem");
     const dataTransfer = { effectAllowed: "", setData: vi.fn() };
     fireEvent.dragStart(items[0], { dataTransfer });
@@ -395,13 +392,11 @@ describe("Workspaces", () => {
       kind: "reorderAction", name: "Mail", trigger: "enter", from: 0, to: 2,
     }));
 
-    // Remove an action.
     fireEvent.click(within(enterSec).getByRole("button", { name: "Remove Open Spotify" }));
     await waitFor(() => expect(edits).toHaveBeenCalledWith({
       kind: "removeAction", name: "Mail", trigger: "enter", index: 1,
     }));
 
-    // Add a URL action with validation, then valid submission.
     fireEvent.click(within(enterSec).getByRole("button", { name: "Add action" }));
     fireEvent.click(within(enterSec).getByRole("menuitem", { name: "Open a URL" }));
     const urlInput = within(enterSec).getByRole("textbox", { name: "URL" });
@@ -417,7 +412,6 @@ describe("Workspaces", () => {
       kind: "addAction", name: "Mail", trigger: "enter", action: { url: "https://mail.example.com" },
     }));
 
-    // Add a Bench action on leave.
     fireEvent.click(within(leaveSec).getByRole("button", { name: "Add action" }));
     fireEvent.click(within(leaveSec).getByRole("menuitem", { name: "Switch to a Bench" }));
     fireEvent.change(within(leaveSec).getByRole("combobox", { name: "Bench" }), { target: { value: "Morning" } });
@@ -426,7 +420,6 @@ describe("Workspaces", () => {
       kind: "addAction", name: "Mail", trigger: "leave", action: { bench: "Morning" },
     }));
 
-    // Add an app action via AppPicker.
     fireEvent.click(within(enterSec).getByRole("button", { name: "Add action" }));
     fireEvent.click(within(enterSec).getByRole("menuitem", { name: "Open an app" }));
     fireEvent.click(await within(enterSec).findByRole("button", { name: /Spotify/ }));
@@ -434,7 +427,6 @@ describe("Workspaces", () => {
       kind: "addAction", name: "Mail", trigger: "enter", action: { app: "com.spotify.client", label: "Spotify" },
     }));
 
-    // Add a command action on leave with empty validation.
     fireEvent.click(within(leaveSec).getByRole("button", { name: "Add action" }));
     fireEvent.click(within(leaveSec).getByRole("menuitem", { name: "Run a command" }));
     fireEvent.click(within(leaveSec).getByRole("button", { name: "Add" }));

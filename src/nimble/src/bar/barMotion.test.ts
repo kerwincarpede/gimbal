@@ -33,7 +33,6 @@ it("moves a panel that replaces another across from the old place, scaled by spe
     ],
     { duration: 360, easing: "cubic-bezier(.3, .7, .1, 1)" },
   );
-  // The remembered place is used once.
   expect(movePanelFromLast(panelAt(100), 1.5)).toBe(false);
 });
 
@@ -81,6 +80,5 @@ it("keeps native glass off a panel while it moves and gives it back when the mov
   await Promise.resolve();
   await Promise.resolve();
   expect(next).not.toHaveClass(PANEL_MOVING);
-  // It eases out without a spring, so it never passes its place.
   expect(animate.mock.calls[0][1].easing).toBe("cubic-bezier(.3, .7, .1, 1)");
 });

@@ -31,7 +31,6 @@ const WINDOW_NAMES: Record<WindowCommand, string> = {
   "toggle-nimble": "Show or hide Nimble",
 };
 
-/** What each single window key does, under its name. */
 const WINDOW_HINTS: Partial<Record<WindowCommand, string>> = {
   previous: "In layout order", next: "In layout order", "resize shrink": "By 50 points", "resize grow": "By 50 points",
   "toggle-layout": "For the focused window’s group", "toggle-float": "Takes it out of the layout, or puts it back",
@@ -59,22 +58,15 @@ function cellName(cell: KeyCell): string {
 
 const HELD = [["ctrlKey", "Control"], ["altKey", "Alt"], ["shiftKey", "Shift"], ["metaKey", "Super"]] as const;
 
-/**
- * A key cell: shows its chord, and records a new one when chosen. While it
- * listens it takes every key from the window, so recording works even where
- * a click doesn't focus the button, as in WebKit on macOS.
- */
 function ChordButton({ cell, chords, platform, recording, refused, disabled, onStart, onStop, onKeep, onRecord, onClear }: {
   cell: KeyCell;
   chords: string[];
   platform: Platform;
   recording: boolean;
-  /** The system refused to register this cell's chord. */
   refused: boolean;
   disabled: boolean;
   onStart: () => void;
   onStop: () => void;
-  /** A key went down without finishing a chord: keep listening. */
   onKeep: () => void;
   onRecord: (chord: string) => void;
   onClear: () => void;
@@ -88,7 +80,6 @@ function ChordButton({ cell, chords, platform, recording, refused, disabled, onS
   useEffect(() => {
     if (!recording) return;
     const listen = (event: KeyboardEvent) => {
-      // While recording, every key is the cell's, Tab and Esc included.
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat) return;
@@ -107,7 +98,6 @@ function ChordButton({ cell, chords, platform, recording, refused, disabled, onS
       }
       onRecord(shortChord(chord));
     };
-    // A click anywhere else stops listening.
     const away = (event: PointerEvent) => {
       if (!button.current?.contains(event.target as Node)) handlers.current.onStop();
     };
@@ -144,7 +134,6 @@ function ChordButton({ cell, chords, platform, recording, refused, disabled, onS
   );
 }
 
-/** One group of suggestions in the dialog: what each key does and its key, or why it was skipped. */
 function PlanTable({ title, plan, platform }: { title: string; plan: Planned[]; platform: Platform }) {
   if (!plan.length) return null;
   return (
@@ -163,10 +152,8 @@ function PlanTable({ title, plan, platform }: { title: string; plan: Planned[]; 
   );
 }
 
-/** How long the recorder listens without a key, just under the manager's 15 seconds. */
 const RECORD_FOR_MS = 14_000;
 
-/** Switch and send-and-follow keys for each Workspace, and stepping between them. */
 export default function KeysSetup({ snapshot, disabled, save, saveStatus }: SetupProps) {
   const { platform } = useHost();
   const tiling = snapshot.tiling;
@@ -185,9 +172,6 @@ export default function KeysSetup({ snapshot, disabled, save, saveStatus }: Setu
   const refused = refusedChords(snapshot.status.shortcutError);
   const mac = platform === "macos";
 
-  // Nimble's keys let go while recording, so pressing one records it. The
-  // manager takes them back after 15 seconds (`RECORD_KEYS_FOR`), so the
-  // recorder stops a little sooner unless keys keep coming.
   const [armed, setArmed] = useState(0);
   const holding = useRef(false);
   const holdKeys = (recording: boolean) => {
@@ -245,7 +229,6 @@ export default function KeysSetup({ snapshot, disabled, save, saveStatus }: Setu
         holdKeys(true);
       },
       onRecord: (chord: string) => record(cell, chord),
-      // The built-in key has nothing saved to clear.
       onClear: () => { if (saved.length) void apply((current) => unbind(current, cell), id); },
     };
   };

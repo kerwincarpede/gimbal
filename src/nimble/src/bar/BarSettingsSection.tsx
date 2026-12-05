@@ -123,7 +123,6 @@ function AiUsageChoices() {
   );
 }
 
-/** The bar's opt-in and the preference Nimble needs from macOS. */
 export default function BarSettingsSection() {
   const [status, setStatus] = useState<BarSettingsStatus | null>(null);
   const [saving, setSaving] = useState(false);

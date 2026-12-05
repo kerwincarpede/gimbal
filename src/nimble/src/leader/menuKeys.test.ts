@@ -13,12 +13,10 @@ describe("menuKeyOf", () => {
   it("tells a numpad digit from the digit above the letters", () => {
     expect(menuKeyOf({ key: "5", code: "Digit5" })).toBe("5");
     expect(menuKeyOf({ key: "5", code: "Numpad5" })).toBe("Numpad5");
-    // With Num Lock off the key reports a navigation key, but it is still the numpad key.
     expect(menuKeyOf({ key: "ArrowLeft", code: "Numpad4" })).toBe("Numpad4");
     expect(menuKeyOf({ key: "Enter", code: "NumpadEnter" })).toBe("NumpadEnter");
     expect(menuKeyOf({ key: "+", code: "NumpadAdd" })).toBe("NumpadAdd");
     expect(menuKeyOf({ key: "Enter", code: "Enter" })).toBe("Enter");
-    // The Mac numpad's = is not the = beside the top-row 0.
     expect(menuKeyOf({ key: "=", code: "NumpadEqual" })).toBe("NumpadEqual");
     expect(menuKeyOf({ key: "=", code: "Equal" })).toBe("=");
   });

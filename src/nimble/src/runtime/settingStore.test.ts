@@ -72,7 +72,6 @@ describe("settingStore", () => {
         });
       },
     });
-    // One read per setting the page keeps, and as many again after a change.
     const keys = 4;
     startSettings();
     await waitFor(() => expect(requests(calls).filter((r) => r.kind === "setting")).toHaveLength(keys));
@@ -80,7 +79,6 @@ describe("settingStore", () => {
     await waitFor(() => expect(finish).toHaveLength(1));
     const saves = [first, ...[2, 3, 4].map((width) => saveSetting("highlight", { width }))];
     expect(setting("highlight")).toEqual({ width: 4 });
-    // The configuration changes while a save is still on its way, and the read finds the old value.
     await emit(CONFIG_CHANGED_EVENT, { revision: "r1", file: "settings" });
     await waitFor(() => expect(requests(calls).filter((r) => r.kind === "setting")).toHaveLength(2 * keys));
     await new Promise((resolve) => setTimeout(resolve, 0));

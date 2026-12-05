@@ -45,7 +45,6 @@ describe("Workspace bar", () => {
     expect(nav.children[1].children).toHaveLength(3);
     const code = screen.getByRole("button", { name: "Workspace Code" });
     expect(code).toHaveAttribute("aria-current", "true");
-    // The current Workspace shows only its number; the name stays in the label and tooltip.
     expect(code.querySelector("span:not([hidden])")).toHaveTextContent(/^7$/);
     expect(code.querySelectorAll("span:not([hidden])")).toHaveLength(1);
     expect(code).toHaveAttribute("title", expect.stringContaining("Workspace Code"));
@@ -75,7 +74,6 @@ describe("Workspace bar", () => {
     expect(nav.children[0].children).toHaveLength(4);
     unmount();
 
-    // Auto keeps them at the notch on a notched display and moves them left elsewhere.
     const auto = storedPreset({ ...DEFAULT_PRESET, wsPlace: "auto" });
     mockCommands({ bar_state: () => ({ ...state, display: { ...state.display, preset: auto } }) });
     const notched = render(<BarWindow />);
@@ -102,7 +100,6 @@ describe("Workspace bar", () => {
     expect(overflow).toHaveTextContent("+3");
     fireEvent.click(overflow);
     await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_panel_open" })));
-    // The bar no longer offers Open Workspaces or Close Workspace bar.
     expect(screen.queryByRole("button", { name: "Close Workspace bar" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open Workspaces" })).not.toBeInTheDocument();
   });
@@ -148,7 +145,6 @@ describe("Workspace bar", () => {
     expect(screen.queryByRole("button", { name: /^CPU/ })).not.toBeInTheDocument();
     closeTab();
 
-    // A tab follows the display's Workspaces widget setting.
     const off = displayState(4, false, "notch-tab", [{ id: "workspaces", enabled: false }]);
     mockCommands({ bar_state: () => off });
     render(<BarWindow />);
@@ -182,7 +178,6 @@ describe("Workspace bar", () => {
     expect(bar).not.toHaveAttribute("data-keyboard");
     await act(() => emit(BAR_FOCUS_EVENT));
     await waitFor(() => expect(bar).toHaveAttribute("data-keyboard", "true"));
-    // Focus starts on the current Workspace and selection stays where it was.
     const current = screen.getByRole("button", { name: "Workspace Code" });
     expect(current).toHaveFocus();
     fireEvent.keyDown(current, { key: "ArrowRight" });
@@ -209,7 +204,6 @@ describe("Workspace bar", () => {
   });
 
   it("passes the keyboard from a rail's notch tab to the rail's readings and back", async () => {
-    // The notch tab takes the keyboard first and Tab moves on from its last Workspace.
     const tabCalls = mockCommands({
       bar_state: () => displayState(4, false, "notch-tab"),
       bar_release: () => null,
@@ -219,7 +213,6 @@ describe("Workspace bar", () => {
     const tab = await screen.findByRole("main");
     await act(() => emit(BAR_FOCUS_EVENT));
     await waitFor(() => expect(tab).toHaveAttribute("data-keyboard", "true"));
-    // Arrows stay among the Workspaces and wrap.
     fireEvent.keyDown(document.activeElement as Element, { key: "End" });
     const last = screen.getByRole("button", { name: "Workspace Code" });
     expect(last).toHaveFocus();
@@ -230,12 +223,10 @@ describe("Workspace bar", () => {
     fireEvent.keyDown(last, { key: "Tab" });
     await waitFor(() => expect(tabCalls).toContainEqual({ cmd: "bar_focus_pass", payload: { forward: true } }));
     await waitFor(() => expect(tab).not.toHaveAttribute("data-keyboard"));
-    // The rail now has the keyboard, so this window's blur does not release it.
     fireEvent(window, new Event("blur"));
     expect(tabCalls.some((call) => call.cmd === "bar_release")).toBe(false);
     unmount();
 
-    // The rail's first reading takes focus, and Enter opens its panel.
     let passes = true;
     const railCalls = mockCommands({
       bar_state: () => displayState(4, false, "rail-left"),
@@ -255,14 +246,11 @@ describe("Workspace bar", () => {
     fireEvent.keyDown(readings[1], { key: "Enter" });
     await waitFor(() => expect(railCalls).toContainEqual(expect.objectContaining({ cmd: "bar_panel_open" })));
 
-    // Shift+Tab from the first reading goes back to the notch tab.
     readings[0].focus();
     fireEvent.keyDown(readings[0], { key: "Tab", shiftKey: true });
     await waitFor(() => expect(railCalls).toContainEqual({ cmd: "bar_focus_pass", payload: { forward: false } }));
     await waitFor(() => expect(rail).not.toHaveAttribute("data-keyboard"));
 
-    // Coming back from the notch tab backwards lands on the last reading; with
-    // no notch tab to take it, Tab wraps around the rail.
     passes = false;
     await act(() => emit(BAR_FOCUS_EVENT, "last"));
     await waitFor(() => expect(rail).toHaveAttribute("data-keyboard", "true"));
@@ -296,7 +284,6 @@ describe("Workspace bar", () => {
     const first = document.activeElement as HTMLElement;
     fireEvent.keyDown(first, { key: " " });
     await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "live_workspace_request" })));
-    // Activating gives the keyboard back.
     await waitFor(() => expect(bar).not.toHaveAttribute("data-keyboard"));
     await act(() => emit(BAR_FOCUS_EVENT));
     await waitFor(() => expect(bar).toHaveAttribute("data-keyboard", "true"));
@@ -338,7 +325,6 @@ describe("Workspace bar", () => {
     expect(calls.some((call) => call.cmd === "bar_release")).toBe(false);
   });
 });
-
 
 const systemReading = {
   revision: 1,
@@ -497,7 +483,6 @@ describe("Panel shape", () => {
       const panel = getComputedStyle(await screen.findByRole("dialog", { name: "CPU" }));
       expect(panel.getPropertyValue("--panel-gap")).toBe("6px");
       expect(panel.getPropertyValue(offset)).toContain("calc(100% + var(--panel-gap))");
-      // The preset's panel radius, 16 points by default, and one hairline-and-lift shadow.
       expect(panel.borderRadius).toBe("var(--panel-r, 16px)");
       expect(panel.boxShadow).toContain("var(--panel-lift)");
     } finally {
@@ -544,7 +529,6 @@ describe("System panel", () => {
     expect(within(cpu).getByText("now · average 22%")).toBeInTheDocument();
     expect(within(cpu).getByText("peak 41%")).toBeInTheDocument();
     expect(within(cpu).getByText(/2 performance · 1 efficiency/)).toBeInTheDocument();
-    // Performance and efficiency cores sit in their own labelled groups.
     expect(within(cpu).getByText("Performance")).toBeInTheDocument();
     expect(within(cpu).getByText("Efficiency")).toBeInTheDocument();
     expect(within(cpu).getByRole("img", { name: "Core 1: 33%" })).toBeInTheDocument();
@@ -602,7 +586,6 @@ describe("System panel", () => {
     await screen.findByRole("dialog", { name: "Memory" });
     expect(calls).toContainEqual({ cmd: "bar_panel_open", payload: { id: "memory", hover: true } });
 
-    // Resting on the panel keeps it; leaving both closes it.
     fireEvent.pointerMove(screen.getByRole("dialog", { name: "Memory" }));
     fireEvent.pointerMove(bar);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -619,7 +602,6 @@ describe("System panel", () => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(screen.getByRole("dialog", { name: "CPU" })).toBeInTheDocument();
     expect(calls.some(({ cmd }) => cmd === "bar_panel_close")).toBe(false);
-    // A second click closes it.
     fireEvent.click(cpu);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
@@ -636,7 +618,6 @@ describe("System panel", () => {
     expect(within(history).getByText("50%")).toBeInTheDocument();
     expect(within(history).getByText("1 min ago")).toBeInTheDocument();
     expect(within(history).getByText("now · average 22%")).toBeInTheDocument();
-    // The scale is fixed at 100%, not rounded up from the 41% peak.
     expect(chart.querySelector("polyline")?.getAttribute("points")).toContain(`114,${98 - 96 * 41 / 100}`);
     expect(chart.querySelector(".bar-system-average")).toHaveAttribute("y1", String(98 - 0.96 * 22));
     expect(within(chart).getByText("peak 41%")).toBeInTheDocument();
@@ -697,7 +678,6 @@ describe("System panel", () => {
       ...state, display: { ...state.display, narrow: true }, workspaces: { managing: false, rows: [] },
     });
     await screen.findByRole("button", { name: "CPU: 18%" });
-    // On narrow displays Memory sits icon-only beside CPU.
     const memoryButton = screen.getByRole("button", { name: "Memory" });
     expect(memoryButton).not.toHaveTextContent("%");
     await act(() => emit(BAR_FOCUS_EVENT));
@@ -818,9 +798,8 @@ describe("Centre wing", () => {
     const disconnect = vi.fn();
     vi.stubGlobal("ResizeObserver", class {
       constructor(private report: () => void) {}
-      // Only the wing's own observer is driven; the glass one watches capsules.
       observe(target: Element) { if (target.closest(".centre-wing")) resize = this.report; }
-      unobserve() { /* Nothing to stop. */ }
+      unobserve() {  }
       disconnect = disconnect;
     });
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, width, 32));
@@ -915,7 +894,6 @@ describe("Centre wing", () => {
     expect(numbers(left.getAllByRole("button", { name: /^Workspace / }))).toEqual(["1", "2", "3", "4"]);
     expect(numbers(right.getAllByRole("button", { name: /^Workspace / }))).toEqual(["5", "6", "7"]);
     expect(right.getByRole("button", { name: "CPU: 18%" })).toBeInTheDocument();
-    // The focused app is not a menu and adds no tab stop.
     expect(within(widget).queryByRole("button")).not.toBeInTheDocument();
     expect(bar.querySelector("[aria-haspopup='menu']")).toBeNull();
     expect(screen.queryByRole("button", { name: /Apple/ })).not.toBeInTheDocument();
@@ -935,7 +913,6 @@ describe("Centre wing", () => {
         expect(half(side).getPropertyValue("inline-size")).toBe("max-content");
         expect(half(side).getPropertyValue("max-inline-size")).toBe("100%");
       }
-      // Each half hugs the camera; the shorter side gets no matching spacer.
       expect(half("left").getPropertyValue("margin-inline-start")).toBe("auto");
       expect(half("right").getPropertyValue("margin-inline-end")).toBe("auto");
       for (const scroller of bar.querySelectorAll(".centre-wing-scroller")) {
@@ -1146,7 +1123,6 @@ describe("Empty Workspace dimming", () => {
     });
     render(<BarWindow />);
     const empty = await screen.findByRole("button", { name: "Workspace 3" });
-    // One dimming method: the muted ink, with no extra opacity on top.
     expect(getComputedStyle(empty).color).toBe("var(--bar-ink-muted)");
     expect(getComputedStyle(empty).opacity).toBe("1");
     expect(getComputedStyle(screen.getByRole("button", { name: "Workspace 1" })).color).toBe("var(--bar-ink)");
@@ -1171,8 +1147,6 @@ describe("Empty Workspace dimming", () => {
     const pill = getComputedStyle(current);
     expect(pill.backgroundColor).toBe("rgb(255, 255, 255)");
     expect(pill.color).toBe("rgb(0, 0, 0)");
-    // jsdom resolves neither the `font: inherit` shorthand against this
-    // weight nor pseudo-elements, so read the pill's own rules for those.
     const rules = Array.from(document.styleSheets).flatMap((sheet) => Array.from(sheet.cssRules)) as CSSStyleRule[];
     expect(rules.find((rule) => rule.selectorText === ".bar-slot[aria-current]")?.style.fontWeight).toBe("750");
     expect(rules.find((rule) => rule.selectorText === ".bar-slot[aria-current]::after")?.style.content).toBe("none");
@@ -1235,7 +1209,6 @@ describe("Capsule motion", () => {
     const state = displayState(4);
     mockCommands({ bar_state: () => state });
     render(<BarWindow />);
-    // jsdom puts every slot at 0; the new current slot reports 100.
     await screen.findByRole("button", { name: "Workspace Code" });
     const moved = { ...state, revision: 2, workspaces: { ...state.workspaces, rows: state.workspaces.rows.map((row) => ({ ...row, showing: row.name === "1" || row.name === "2", displayId: row.name === "1" ? "local" : row.displayId })) } };
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 4, 26, 22));
@@ -1262,7 +1235,6 @@ describe("Capsule motion", () => {
     await act(() => emit(BAR_STATE_EVENT, moved));
     const sweep = animate.mock.calls.filter((_, index) => animate.mock.contexts[index] === light);
     expect(sweep).toHaveLength(1);
-    // The marker moved right (from 0 to 100), so the light runs left to right.
     expect(sweep[0][0][0]).toMatchObject({ transform: "translateX(-100%)", opacity: 0 });
     expect(sweep[0][0][2]).toMatchObject({ transform: "translateX(250%)", opacity: 0 });
     unmount();

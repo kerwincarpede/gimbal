@@ -1,5 +1,3 @@
-//! Preserve the existing macOS LaunchAgent when adding its first-launch marker.
-
 use std::{path::Path, process::Command};
 
 pub(super) const ARG: &str = "--nimble-login-item";

@@ -1,26 +1,16 @@
-//! Opening the configuration in an editor: Visual Studio Code when it is
-//! installed, otherwise the system's own text editor.
-
 use std::path::{Path, PathBuf};
 
 use super::action::Platform;
 use super::config;
 use super::executor::Launcher;
 
-/// The folders Visual Studio Code is looked for in. Each is a field so a
-/// test can point them at a folder of its own.
 pub struct Machine {
-    /// Where macOS apps are installed.
     pub applications: Vec<PathBuf>,
-    /// Where Windows programs are installed, one folder above `Microsoft VS Code`.
     pub programs: Vec<PathBuf>,
-    /// Where Linux commands are found: `PATH`, plus the places Visual Studio
-    /// Code's package, Snap and Flatpak put it.
     pub commands: Vec<PathBuf>,
 }
 
 impl Machine {
-    /// This computer's folders.
     pub fn here() -> Self {
         let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
         let home = config::home_folder();
@@ -55,11 +45,9 @@ impl Machine {
     }
 }
 
-/// How to start an installed Visual Studio Code.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Vscode {
     program: String,
-    /// What comes before the file or folder to open.
     leading: Vec<String>,
 }
 
@@ -71,7 +59,6 @@ impl Vscode {
     }
 }
 
-/// Visual Studio Code on this computer, if it is installed.
 pub fn vscode(platform: Platform, machine: &Machine) -> Option<Vscode> {
     let found = |folders: &[PathBuf], names: &[PathBuf]| {
         folders
@@ -106,7 +93,6 @@ pub fn vscode(platform: Platform, machine: &Machine) -> Option<Vscode> {
     }
 }
 
-/// The program and arguments that open `path` in the system's text editor.
 pub fn system_editor(platform: Platform, path: &str) -> (String, Vec<String>) {
     match platform {
         Platform::Macos => ("open".into(), vec!["-t".into(), path.into()]),
@@ -115,8 +101,6 @@ pub fn system_editor(platform: Platform, path: &str) -> (String, Vec<String>) {
     }
 }
 
-/// Opens `file` in Visual Studio Code if it is installed and starts, and
-/// otherwise in the system's text editor.
 pub fn open_file(
     file: &Path,
     platform: Platform,
@@ -134,8 +118,6 @@ pub fn open_file(
         .map_err(|e| format!("The file could not be opened. {e}"))
 }
 
-/// Opens `folder` in Visual Studio Code, creating it first so a folder
-/// nothing was saved in yet can still be opened.
 pub fn open_folder(
     folder: &Path,
     platform: Platform,
@@ -157,7 +139,6 @@ mod tests {
     #[derive(Default)]
     struct Recorder {
         calls: Mutex<Vec<(String, Vec<String>)>>,
-        /// Programs that fail to start.
         failing: Vec<String>,
     }
 

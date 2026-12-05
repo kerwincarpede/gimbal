@@ -1,5 +1,3 @@
-//! The app's editor for named groups of live windows. Benches keep their own
-//! request and configuration namespace.
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -22,14 +20,10 @@ use crate::{
 
 const MIGRATION: &str = "named-workspaces-v1.json";
 
-/// How this computer settled the Workspaces earlier releases implied, by
-/// configuration folder.
 #[derive(Default, Serialize, Deserialize)]
 struct Migration {
-    /// Folders that were brand new here, so they start with no Workspaces.
     #[serde(default)]
     fresh: BTreeSet<String>,
-    /// Folders Nimble wrote the earlier built-in Workspaces to.
     #[serde(default)]
     seeded: BTreeSet<String>,
 }
@@ -56,23 +50,18 @@ fn remember(data: &Path, update: impl FnOnce(&mut Migration) -> bool) -> Result<
     )
 }
 
-/// Whether the folder has never held anything, on this computer or before.
 fn brand_new(store: &ConfigStore, data: &Path) -> bool {
     store.is_new()
         && !store.folder().join("tiling.schema.json").exists()
         && !data.join("desk-recovery.json").exists()
 }
 
-/// Whether the folder still relies on the seven Workspaces earlier releases
-/// implied: it holds an earlier configuration but no Workspace list.
 fn implied(store: &ConfigStore, data: &Path, desks: Option<&Value>) -> bool {
     desks.is_none_or(|desks| desks.get("named").is_none())
         && !migration(data).fresh.contains(&folder_key(store))
         && !brand_new(store, data)
 }
 
-/// Adds the earlier built-in Workspaces and overlay to a `desks` table that
-/// has no Workspace list.
 fn seed_rows(desks: &mut Value) -> Result<(), ConfigError> {
     let desks = object(desks)?;
     let legacy = Config::legacy();
@@ -85,9 +74,6 @@ fn seed_rows(desks: &mut Value) -> Result<(), ConfigError> {
     Ok(())
 }
 
-/// The `desks` namespace as Nimble uses it. A folder that still relies on
-/// the Workspaces earlier releases implied keeps them in memory until they
-/// are saved, so keys and Bench targets keep working.
 pub(crate) fn with_implied(
     store: &ConfigStore,
     data: &Path,
@@ -100,11 +86,6 @@ pub(crate) fn with_implied(
     seed_rows(&mut seeded).map_or(desks, |()| Some(seeded))
 }
 
-/// Writes the Workspaces earlier releases implied to a folder that still
-/// relies on them, and remembers a brand-new folder so it starts with none.
-/// An empty list in tiling.toml is an explicit decision and is kept. Until
-/// the write succeeds, [`with_implied`] supplies them and the editor tries
-/// again.
 pub(crate) fn seed(store: &ConfigStore, data: &Path) -> Result<(), ConfigError> {
     let key = folder_key(store);
     if brand_new(store, data) {
@@ -131,16 +112,12 @@ pub(crate) fn seed(store: &ConfigStore, data: &Path) -> Result<(), ConfigError> 
     remember(data, |record| record.seeded.insert(key))
 }
 
-/// Carries a brand-new folder's empty start to the folder it moved to, when
-/// that folder took its tiling.toml.
 pub(crate) fn relocated(from: &ConfigStore, to: &ConfigStore, data: &Path, copied_tiling: bool) {
     if copied_tiling && migration(data).fresh.contains(&folder_key(from)) {
         let _ = remember(data, |record| record.fresh.insert(folder_key(to)));
     }
 }
 
-/// Settles an edit a crash interrupted, then writes the earlier implicit
-/// Workspaces to an existing configuration that relies on them.
 pub(crate) fn initialise(store: &ConfigStore, data: &Path) -> Result<(), ConfigError> {
     if let Some(notice) = store.recover_workspace_edit()? {
         eprintln!("{notice}");
@@ -148,7 +125,6 @@ pub(crate) fn initialise(store: &ConfigStore, data: &Path) -> Result<(), ConfigE
     seed(store, data)
 }
 
-/// Mirrors `WorkspaceEdit` in src/live-workspaces/api.ts.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Edit {
@@ -198,8 +174,6 @@ pub(crate) enum Edit {
         trigger: ActionTrigger,
         index: usize,
     },
-    /// Chooses the overlay app, by name or bundle ID, or turns it off with
-    /// an empty one.
     Overlay {
         app: String,
     },
@@ -519,7 +493,6 @@ fn points_to(binding: &str, name: &str) -> bool {
     DeskCommand::parse(binding).is_some_and(|parsed| parsed.desk.as_deref() == Some(name))
 }
 
-/// Mirrors `LiveWorkspaceRequest` in src/live-workspaces/api.ts.
 #[derive(Deserialize)]
 #[serde(
     tag = "kind",
@@ -537,21 +510,16 @@ pub(crate) enum Request {
     Manage {
         action: Management,
     },
-    /// Runs a `[hooks]` command once now and reports how it ended.
     RunHook {
         hook: String,
-        /// The command was just saved, so a run that save started counts.
         #[serde(default)]
         saved: bool,
     },
-    /// Releases Nimble's keys while the app records a key, so the chord
-    /// reaches the recorder.
     RecordKeys {
         recording: bool,
     },
 }
 
-/// Mirrors `Management` in src/live-workspaces/api.ts.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Management {
@@ -559,17 +527,12 @@ pub(crate) enum Management {
     Disable,
     Pause,
     Resume,
-    /// Brings back every window and lets go, even with management off.
     Recover,
-    /// Tries a blocked release of an excluded app's parked windows again.
     RetryRelease,
-    /// Puts windows back where they were before Nimble tiled them, then
-    /// turns management off.
     Restore,
     Switch(String),
 }
 
-/// Runs configuration and manager operations off the UI thread.
 #[tauri::command]
 pub(crate) async fn live_workspace_request(
     app: AppHandle,
@@ -660,7 +623,6 @@ fn handle(app: &AppHandle, request: Request) -> Result<Value, String> {
     }
 }
 
-/// The live manager an edit remaps, where there is one.
 #[cfg(unix)]
 type Host = super::Manager;
 #[cfg(not(unix))]
@@ -683,8 +645,6 @@ fn save(
     commit(manager, runtime, folder, based_on, edit)
 }
 
-/// Saves `edit`, first bringing back the windows a removed Workspace has
-/// parked, then carries the change into the live manager's memory.
 pub(super) fn commit(
     manager: Option<&Host>,
     runtime: &RuntimeState,
@@ -694,7 +654,6 @@ pub(super) fn commit(
 ) -> Result<String, String> {
     #[cfg(not(unix))]
     let _ = manager;
-    // Do not let a sample taken before the edit replace the remapped live state.
     #[cfg(unix)]
     let _observe = manager.map(|manager| manager.observe.lock().unwrap());
     #[cfg(unix)]
@@ -848,13 +807,11 @@ pub(super) fn commit(
     Ok(revision)
 }
 
-/// The files a Workspace edit saves to, by namespace.
 const EDITED: [&str; 3] = ["desks", "workspace", "settings"];
 
 fn snapshot(app: &AppHandle, runtime: &RuntimeState) -> Result<Value, String> {
     let store = runtime.store();
     let data = runtime.workspace_data();
-    // Try again to save the Workspaces earlier releases implied.
     let seed_error = seed(&store, data).err().map(|error| error.to_string());
     let snapshot = store.load().map_err(|error| error.to_string())?;
     let values = &snapshot.document.namespaces;
@@ -874,7 +831,6 @@ fn snapshot(app: &AppHandle, runtime: &RuntimeState) -> Result<Value, String> {
     Ok(json!({
         "folder": snapshot.folder,
         "revision": snapshot.revision,
-        // Only a problem in a file an edit saves to stops editing.
         "problem": store.problem_with(&EDITED).map_err(|error| error.to_string())?,
         "notice": workspace_edit_notice(),
         "upgraded": pending || migration(data).seeded.contains(&folder_key(&store)),
@@ -882,15 +838,12 @@ fn snapshot(app: &AppHandle, runtime: &RuntimeState) -> Result<Value, String> {
         "upgradeError": seed_error.filter(|_| pending),
         "workspaces": config.named.iter().map(|desk| describe(desk, &config.named, values, overrides)).collect::<Vec<_>>(),
         "overlay": config.overlay,
-        // The setup screens edit these through the namespace save.
         "tiling": values.get("tiling"),
         "leaderKeys": leader_keys(values.get("leader")),
         "status": status(app),
     }))
 }
 
-/// The Leader Cuts that open on a shortcut, so the Keys screen never takes
-/// one of their keys.
 fn leader_keys(leader: Option<&Value>) -> Vec<Value> {
     leader
         .and_then(|value| value["leaders"].as_array())
@@ -947,8 +900,6 @@ fn status(app: &AppHandle) -> Value {
     status
 }
 
-/// Give the Spacing preview the same area the tiler starts from, without
-/// changing the system work area used for display membership and recovery.
 fn add_available_areas(
     displays: &mut Value,
     available: impl Fn(&str, crate::tiling::Rect) -> crate::tiling::Rect,
@@ -1085,8 +1036,6 @@ fn command_links(items: &Value, name: &str, path: &str, found: &mut Vec<String>)
     }
 }
 
-/// Whether a shell command names the Workspace as a whole word or argument,
-/// so a Workspace called `1` is not found inside `sleep 10`.
 fn mentions(command: &str, name: &str) -> bool {
     let name = name.trim();
     if name.is_empty() {
@@ -1252,7 +1201,6 @@ mod tests {
         fs::create_dir_all(fresh.folder()).unwrap();
         fs::write(fresh.file("tiling"), "inner = 5\n").unwrap();
 
-        // An earlier release's folder, chosen later on this computer.
         let old = ConfigStore::new(root.path().join("dotfiles"));
         fs::create_dir_all(old.folder()).unwrap();
         fs::write(old.file("leaders"), "version = 1\n").unwrap();
@@ -1264,7 +1212,6 @@ mod tests {
             7
         );
 
-        // A brand-new folder's empty start moves with its tiling.toml.
         let moved = ConfigStore::new(root.path().join("moved"));
         fs::create_dir_all(moved.folder()).unwrap();
         fs::copy(fresh.file("tiling"), moved.file("tiling")).unwrap();
@@ -1465,7 +1412,6 @@ mod tests {
         .unwrap();
         assert!(apply(&store, local.path(), remove(None)).is_err());
         let edit = remove(Some("Mail"));
-        // Failed physical recovery must happen before the first config write.
         let before = store.current_revision().unwrap();
         assert!(
             store
@@ -1640,7 +1586,6 @@ display = \"built-in\"
 ";
         fs::write(store.file("tiling"), initial).unwrap();
 
-        // Add all 4 action types to Mail (enter + leave).
         for (trigger, action) in [
             (
                 ActionTrigger::Enter,
@@ -1686,7 +1631,6 @@ display = \"built-in\"
             .unwrap();
         }
 
-        // Reorder enter actions: move index 3 (URL) to index 0.
         apply(
             &store,
             local.path(),
@@ -1699,7 +1643,6 @@ display = \"built-in\"
         )
         .unwrap();
 
-        // Every byte outside Mail's actions is kept.
         let url = "\n[[workspaces.named.enter]]\nurl = \"https://mail.example.com\"\n";
         let enter = "\n[[workspaces.named.enter]]\nbench = \"Inbox zero\"\n\
             \n[[workspaces.named.enter]]\ncommand = \"echo enter Mail\"\n\
@@ -1721,7 +1664,6 @@ display = \"built-in\"
         );
         assert_eq!(parsed.named[0].leave.len(), 1);
 
-        // Describe reports command actions mentioning the Workspace name.
         let values = store.load().unwrap().document.namespaces;
         let desc = describe(&parsed.named[0], &parsed.named, &values, None);
         assert!(
@@ -1732,7 +1674,6 @@ display = \"built-in\"
                 .any(|c| c == "Workspace Mail enter action")
         );
 
-        // Rename Mail -> Inbox carries all enter and leave actions in the same revision-checked save.
         apply(
             &store,
             local.path(),
@@ -1742,7 +1683,6 @@ display = \"built-in\"
             },
         )
         .unwrap();
-        // Only the name and the key that switches to it change.
         let renamed_toml = fs::read_to_string(store.file("tiling")).unwrap();
         assert_eq!(
             renamed_toml,
@@ -1755,7 +1695,6 @@ display = \"built-in\"
         assert_eq!(renamed.named[0].enter, parsed.named[0].enter);
         assert_eq!(renamed.named[0].leave, parsed.named[0].leave);
 
-        // Remove one enter action and the only leave action (omitting empty leave key).
         apply(
             &store,
             local.path(),
@@ -1781,7 +1720,6 @@ display = \"built-in\"
             renamed_toml.replacen(url, "", 1).replacen(leave, "", 1)
         );
 
-        // Remove Inbox -> Code drops Inbox's actions completely in the same revision-checked save.
         apply(
             &store,
             local.path(),
@@ -1791,7 +1729,6 @@ display = \"built-in\"
             },
         )
         .unwrap();
-        // Inbox goes with its actions, comment and key; nothing else changes.
         assert_eq!(
             fs::read_to_string(store.file("tiling")).unwrap(),
             initial

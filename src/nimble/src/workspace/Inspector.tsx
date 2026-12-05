@@ -26,7 +26,6 @@ interface Props {
   save: SaveState;
   health: (item: Profile["items"][number]) => Health;
   activation: Activation | null;
-  /** A launch or rearrange is running anywhere. */
   running: boolean;
   busy: boolean;
   arrive: boolean;
@@ -57,7 +56,6 @@ function saveText(save: SaveState): { text: string; bad: boolean } {
   }
 }
 
-/** The selected workspace, maintained in place: changes save as you go. */
 export default function Inspector(props: Props) {
   const { profile, profiles, displays, save, activation, running, busy, arrive, suggestion } = props;
   const { platform, wayland } = useHost();

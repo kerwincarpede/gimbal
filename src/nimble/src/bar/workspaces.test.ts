@@ -9,6 +9,5 @@ it("labels named Workspaces by their configured position across displays", () =>
   expect(workspaceSlots(external, "external").map((slot) => slot.number)).toEqual(["3", "4"]);
   const builtIn = [row("Mail", "built-in", 1), row("Code", "built-in", 2)];
   expect(workspaceSlots(builtIn, "built-in").map((slot) => slot.number)).toEqual(["1", "2"]);
-  // A numeric name is its own label.
   expect(workspaceSlots([row("7", "external", 3)], "external")[0].number).toBe("7");
 });

@@ -1,4 +1,3 @@
-//! Display-free checks of the same bench adapters used by Switch and Reapply.
 use std::cell::{Cell, RefCell};
 
 use super::*;
@@ -286,7 +285,6 @@ fn stale_late_windows_route_but_do_not_finish_the_old_switch() {
     );
     let current = activations.current().unwrap();
     activations.cancel(current.id);
-    // A currently cancelled run must not place another slot.
     assert!(check_switch_placement(&activations, current.id, generation + 1, || Ok(())).is_err());
 }
 
@@ -387,8 +385,6 @@ fn bench_placement_capture_and_focus_gate_excluded_apps_across_platforms() {
         app_kit: None,
     };
 
-    // 1. Capture marks excluded windows without invoking capture_assignment, while still
-    // capturing a managed app with the exact same window title ("Shared").
     let mac_managed = AppId::BundleId {
         id: "com.apple.Notes".into(),
     };
@@ -465,8 +461,6 @@ fn bench_placement_capture_and_focus_gate_excluded_apps_across_platforms() {
         CapturedAssignment::Managed { .. }
     ));
 
-    // 2. macOS Bench Launch, Switch (including no-placement focus gate), Rearrange & Reapply:
-    // excluded Grab-it is skipped without moving or focusing while same-title Notes succeeds.
     let slot_notes = Placement {
         id: "p-notes".into(),
         item_id: "notes".into(),
@@ -526,7 +520,6 @@ fn bench_placement_capture_and_focus_gate_excluded_apps_across_platforms() {
         tiling: Box::new(mac_tiling.clone()),
     };
 
-    // Switch: Notes preserved + focused; Grab-it skipped with EXCLUDED_PLACEMENT and no focus.
     let (notes_res, notes_focus) = switch_item_placements(
         &mac_plan,
         &notes_item,
@@ -551,7 +544,6 @@ fn bench_placement_capture_and_focus_gate_excluded_apps_across_platforms() {
     assert_eq!(grabit_res, [PlacementResult::skipped(EXCLUDED_PLACEMENT)]);
     assert!(grabit_focus.is_none());
 
-    // Switch with NO saved placement for Grab-it must still refuse activation focus!
     let empty_plan = LayoutPlan::Selected {
         desktop: BenchDesktop {
             desktop: IdentityDesktop {
@@ -587,12 +579,10 @@ fn bench_placement_capture_and_focus_gate_excluded_apps_across_platforms() {
     );
     assert!(no_slot_focus.is_none());
 
-    // Reapply / Rearrange: Grab-it reports Unavailable + EXCLUDED_PLACEMENT without touching desktop.
     let (reapply_status, reapply_res) =
         restore_existing_item(&mac_plan, &grabit_item, Platform::Macos, || Ok(()));
     assert_eq!(reapply_status, ItemResult::Unavailable);
     assert_eq!(reapply_res, [PlacementResult::skipped(EXCLUDED_PLACEMENT)]);
-    // Launch shortfall reports Excluded · not positioned for Activity & Leader overlay.
     let bench = Profile {
         id: "work".into(),
         name: "Work".into(),
@@ -646,7 +636,6 @@ fn bench_placement_capture_and_focus_gate_excluded_apps_across_platforms() {
     assert!(desktop.desktop.sent.borrow().iter().all(|(h, _)| *h != 2));
     assert!(desktop.desktop.focused.borrow().iter().all(|&h| h != 2));
 
-    // 3. Removing the rule lets the preserved Bench slot place Grab-it again!
     let rejoined_plan = LayoutPlan::Selected {
         desktop: BenchDesktop {
             desktop: IdentityDesktop {
@@ -680,8 +669,6 @@ fn bench_placement_capture_and_focus_gate_excluded_apps_across_platforms() {
         [PlacementResult::Restored { .. } | PlacementResult::Fallback { .. }]
     ));
 
-    // 4. Windows (exe + AUMID) and Linux X11 (desktopId + WM_CLASS) placement gating,
-    // plus cross-platform isolation (macOS rule does not match Windows or Linux).
     let win_exe = AppId::Exe {
         path: "C:\\Tools\\GrabIt.exe".into(),
     };
@@ -822,7 +809,6 @@ fn bench_placement_capture_and_focus_gate_excluded_apps_across_platforms() {
     };
     assert!(desktop.placed.borrow().is_empty());
 
-    // 5. read_tiling_config loads [[exclude]] from tiling.toml even when management is off.
     let dir = tempfile::tempdir().unwrap();
     let store = ConfigStore::new(dir.path().to_path_buf());
     std::fs::write(
@@ -870,17 +856,14 @@ fn app_rules_save_on_the_current_file_keep_its_spelling_and_refuse_stale_or_brok
     assert_eq!(after.exclude[0].label.as_deref(), Some("Rider"));
     let saved = std::fs::read_to_string(dir.path().join("tiling.toml")).unwrap();
     assert!(saved.contains("inner = 6 # snug"), "{saved}");
-    // Bench runs and the manager read the same rule.
     assert!(read_tiling_config(&store).excludes_macos(Some("com.jetbrains.rider"), "Rider"));
 
-    // A save from an older read is refused instead of undoing the newer one.
     let stale = save_app_rule(
         &store,
         &before.revision,
         &change(AppPlacementRule::UseWorkspaceLayout),
     );
     assert!(stale.unwrap_err().contains("changed outside Nimble"));
-    // A bad request says what is wrong, without the configuration prefix.
     let empty = RuleChange {
         apps: Vec::new(),
         ..change(AppPlacementRule::FloatOnWorkspace)
@@ -890,7 +873,6 @@ fn app_rules_save_on_the_current_file_keep_its_spelling_and_refuse_stale_or_brok
         "Choose an app for the rule."
     );
 
-    // A broken file shows the rules from its last good copy and can't be saved over.
     std::fs::write(dir.path().join("tiling.toml"), "version = 1\n[[exclude]\n").unwrap();
     let broken = app_rules(&store, Vec::new()).unwrap();
     assert!(
@@ -911,7 +893,6 @@ fn app_rules_save_on_the_current_file_keep_its_spelling_and_refuse_stale_or_brok
         .is_err()
     );
 
-    // Settings Nimble can't read give no rules and say why.
     std::fs::write(
         dir.path().join("tiling.toml"),
         "version = 1\ninner = 'wide'\n",

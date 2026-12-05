@@ -3,17 +3,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CONFIG_CHANGED_EVENT } from "../runtime/api";
 import { workspace, type AppRulesSnapshot, type RuleChange } from "../workspace/api";
 
-/** Runs a save after the ones before it. */
 export type SaveQueue = <T>(task: () => Promise<T>) => Promise<T>;
 
 const now: SaveQueue = (task) => task();
 
-/**
- * The app rules on disk, read again whenever the configuration changes.
- * Saves wait in `queue` behind other tiling.toml saves, build on the
- * revision `revision` gives when it has one, and call `saved` before the next
- * save starts, so a page that writes the whole file reads the new rules first.
- */
 export function useAppRules({ queue = now, revision, saved }: {
   queue?: SaveQueue;
   revision?: () => string | undefined;
@@ -22,7 +15,6 @@ export function useAppRules({ queue = now, revision, saved }: {
   const [rules, setRules] = useState<AppRulesSnapshot | null>(null);
   const [error, setError] = useState<{ message: string; kind: "load" | "save" } | null>(null);
   const [saving, setSaving] = useState(false);
-  // A newer read or a save makes older reads stale.
   const generation = useRef(0);
   const current = useRef(rules);
   useEffect(() => {
@@ -54,7 +46,6 @@ export function useAppRules({ queue = now, revision, saved }: {
       window.removeEventListener("focus", read);
     };
   }, [reload]);
-  /** Saves one app's rule on the newest revision. Resolves to whether it saved. */
   const save = useCallback((change: RuleChange) => {
     if (!current.current) return Promise.resolve(false);
     setSaving(true);

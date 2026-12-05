@@ -1,15 +1,9 @@
-//! Drop zones: where a window dragged over a tile would go, and how the
-//! tree changes when it is dropped. Platform neutral.
-
 use serde::Serialize;
 
 use super::tree::{Child, Container, Mode, Node, Orientation, Rect, WindowId};
 
-/// How much of a tile's width and height, from each edge, counts as that
-/// edge. The rest in the middle swaps.
 const EDGE_SHARE: f64 = 0.25;
 
-/// A side of a tile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Edge {
@@ -27,13 +21,11 @@ impl Edge {
         }
     }
 
-    /// Whether the dropped window goes after the target in layout order.
     fn after(self) -> bool {
         matches!(self, Self::Right | Self::Bottom)
     }
 }
 
-/// What a drop does: the middle swaps, an edge inserts beside, above or below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Zone {
@@ -41,23 +33,17 @@ pub enum Zone {
     Insert(Edge),
 }
 
-/// The tile under the pointer and what dropping there does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hit {
     pub target: WindowId,
     pub zone: Zone,
-    /// The part of the tile to light up: all of it to swap, the half on the
-    /// edge's side to insert.
     pub rect: Rect,
 }
 
-/// The zone of `tile` the point `(x, y)` is in, or `None` outside it.
 pub fn zone_in(tile: Rect, x: i32, y: i32) -> Option<Zone> {
     if !tile.contains(x, y) || tile.width <= 0 || tile.height <= 0 {
         return None;
     }
-    // Distance from each edge as a share of the tile, so a corner goes to
-    // the nearer edge.
     let left = f64::from(x - tile.x) / f64::from(tile.width);
     let right = 1.0 - left;
     let top = f64::from(y - tile.y) / f64::from(tile.height);
@@ -78,7 +64,6 @@ pub fn zone_in(tile: Rect, x: i32, y: i32) -> Option<Zone> {
     })
 }
 
-/// The part of `tile` a zone lights up.
 pub fn zone_rect(tile: Rect, zone: Zone) -> Rect {
     let Zone::Insert(edge) = zone else {
         return tile;
@@ -106,8 +91,6 @@ pub fn zone_rect(tile: Rect, zone: Zone) -> Rect {
     }
 }
 
-/// The tile under `(x, y)` among `tiles`, never the dragged window's own.
-/// Callers list tiled windows only, so floats and excluded windows never match.
 pub fn hit(tiles: &[(WindowId, Rect)], dragged: WindowId, x: i32, y: i32) -> Option<Hit> {
     tiles
         .iter()
@@ -122,8 +105,6 @@ pub fn hit(tiles: &[(WindowId, Rect)], dragged: WindowId, x: i32, y: i32) -> Opt
         })
 }
 
-/// Swaps the places of two windows that are in the same tree or in two.
-/// `first` and `second` are `a`'s tree and `b`'s; they may be one tree.
 pub fn swap(first: &mut Container, second: Option<&mut Container>, a: WindowId, b: WindowId) {
     fn replace(c: &mut Container, from: WindowId, to: WindowId) {
         for child in &mut c.children {
@@ -136,7 +117,6 @@ pub fn swap(first: &mut Container, second: Option<&mut Container>, a: WindowId, 
     }
     match second {
         None => {
-            // One traversal, since a temporary value could collide with a real ID.
             fn both(c: &mut Container, a: WindowId, b: WindowId) {
                 for child in &mut c.children {
                     match &mut child.node {
@@ -156,11 +136,6 @@ pub fn swap(first: &mut Container, second: Option<&mut Container>, a: WindowId, 
     }
 }
 
-/// Puts `id` beside `target` on `edge`. Where `target`'s group runs the edge's
-/// way, or is an accordion, `id` joins that group in order. Otherwise both go
-/// in a new group across it, as `join` makes. `root` is the orientation of
-/// the tree's root for its display. False, changing nothing, when `target`
-/// isn't in the tree.
 pub fn insert(
     tree: &mut Container,
     root: Orientation,
@@ -242,7 +217,6 @@ mod tests {
         assert_eq!(zone_in(t, 380, 200), Some(Zone::Insert(Edge::Right)));
         assert_eq!(zone_in(t, 200, 10), Some(Zone::Insert(Edge::Top)));
         assert_eq!(zone_in(t, 200, 390), Some(Zone::Insert(Edge::Bottom)));
-        // A corner goes to the nearer edge.
         assert_eq!(zone_in(t, 10, 50), Some(Zone::Insert(Edge::Left)));
         assert_eq!(zone_in(t, 50, 10), Some(Zone::Insert(Edge::Top)));
         assert_eq!(zone_in(t, 400, 200), None);
@@ -302,7 +276,6 @@ mod tests {
             panic!("a new group");
         };
         assert_eq!(group.orientation, Some(Orientation::Vertical));
-        // Dropping on the group's own axis joins the group.
         assert!(insert(&mut t, Orientation::Horizontal, 2, 5, Edge::Bottom));
         assert_eq!(t.windows(), vec![1, 3, 4, 2, 5]);
         assert!(!insert(&mut t, Orientation::Horizontal, 9, 6, Edge::Left));

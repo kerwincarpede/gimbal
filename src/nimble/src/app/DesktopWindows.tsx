@@ -10,7 +10,6 @@ import { followTheme } from "./theme";
 
 followTheme();
 
-/** The main window and the overlays that follow its theme. */
 export default function DesktopWindows({ which }: { which: string | null }) {
   if (which === "overlay") return <OverlayWindow />;
   if (which === "highlight") return <HighlightWindow />;

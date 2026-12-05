@@ -1,44 +1,29 @@
-/** The focus highlight's settings, presets and the text Focus shows. Pure logic, no React. */
-
 export type Mark = "frame" | "aura" | "corners" | "tag" | "none";
 export type Placement = "outside" | "inside" | "center";
 export type Motion = "jump" | "glide" | "flash";
 
-/** Mirrors `HighlightSettings` in src-tauri/src/highlight/mod.rs: the `highlight` setting in settings.toml. */
 export interface HighlightSettings {
   enabled: boolean;
   mark: Mark;
-  /** `accent`, `system`, `desk` or `#rrggbb`. */
   color: string;
-  /** 0 to 100: how much the colour fades into a soft gradient. */
   blend: number;
-  /** 1 to 12 pixels. */
   width: number;
-  /** 10 to 100 percent. */
   opacity: number;
-  /** `auto` follows the window's own corners; otherwise 0 to 24 pixels. */
   roundness: "auto" | number;
   placement: Placement;
-  /** 0 to 60 percent. */
   dimOthers: number;
   motion: Motion;
   signals: boolean;
   hideInFullScreen: boolean;
-  /** No mark while the focused window moves or resizes; it comes back once the window is still. */
   hideWhileMoving: boolean;
-  /** Apps the highlight skips, by bundle ID, program or window class. */
   ignore: string[];
-  /** The user's own presets. */
   presets: SavedPreset[];
-  /** The look last tuned by hand, kept while a preset is tried; null when there is none. */
   custom: Look | null;
 }
 
-/** What a preset sets: how the mark looks and moves, but not when it shows. */
 export const LOOK_KEYS = ["mark", "color", "blend", "width", "opacity", "roundness", "placement", "dimOthers", "motion"] as const;
 export type Look = Pick<HighlightSettings, (typeof LOOK_KEYS)[number]>;
 
-/** One of the user's own presets. Mirrors an entry of `presets` in src-tauri/src/highlight/mod.rs. */
 export interface SavedPreset extends Look {
   name: string;
 }
@@ -50,23 +35,17 @@ export interface HighlightRect {
   height: number;
 }
 
-/** Mirrors the `highlight://state` payload in src-tauri/src/highlight/mod.rs. */
 export interface HighlightState {
   visible: boolean;
   rect: HighlightRect | null;
   settings: HighlightSettings;
-  /** `#rrggbb` or `var(--c1)` to `var(--c6)`; null when the window has no desk. */
   deskColor: string | null;
   signal: "leader" | "paused" | null;
   solid: boolean;
   dim: boolean;
-  /** The window is being dragged or resized: the mark keeps up instead of gliding. */
   moving?: boolean;
-  /** Whether this window draws the mark; a macOS display overlay only dims. */
   mark?: boolean;
-  /** The mark's own window (macOS): the mark fills it, this far in from each edge. */
   fill?: number | null;
-  /** The window this state is for: every overlay hears every state and keeps its own. */
   label?: string;
   serial: number;
 }
@@ -74,14 +53,12 @@ export interface HighlightState {
 export type Backend = "macos" | "windows" | "x11" | "wayland" | "none";
 export type Compositor = "hyprland" | "sway" | "niri" | "other";
 
-/** Where the highlight can be drawn. Mirrors the `support` reply in src-tauri/src/highlight/mod.rs. */
 export interface HighlightSupport {
   backend: Backend;
   compositor: Compositor | null;
   composited: boolean;
 }
 
-/** The default look: a thin frame in the accent, just outside the window. */
 const FRAME: Look = { mark: "frame", color: "accent", blend: 0, width: 2, opacity: 100, roundness: 16, placement: "outside", dimOthers: 0, motion: "jump" };
 
 export const DEFAULT_HIGHLIGHT: HighlightSettings = {
@@ -104,7 +81,6 @@ export interface Preset {
   look: Look;
 }
 
-/** The built-in presets. Each sets the whole look; Frame is the default. */
 export const PRESETS: Preset[] = [
   { id: "frame", name: "Frame", hint: "A thin line around the window.", look: FRAME },
   { id: "aura", name: "Aura", hint: "A soft glow that spills past the edge.", look: { ...FRAME, mark: "aura", width: 4, opacity: 65 } },
@@ -114,20 +90,16 @@ export const PRESETS: Preset[] = [
   { id: "flash", name: "Flash", hint: "A bold frame that pulses when focus moves.", look: { ...FRAME, width: 5, motion: "flash" } },
 ];
 
-/** The longest name a preset of your own can have. */
 export const MAX_PRESET_NAME = 32;
 
-/** The look part of the settings. */
 export function lookOf(settings: Look): Look {
   return Object.fromEntries(LOOK_KEYS.map((key) => [key, settings[key]])) as unknown as Look;
 }
 
-/** Whether two looks draw the same mark. */
 export function sameLook(a: Look, b: Look): boolean {
   return LOOK_KEYS.every((key) => a[key] === b[key]);
 }
 
-/** Which preset the settings show now. */
 export type Choice = { kind: "preset"; id: PresetId } | { kind: "saved"; name: string } | { kind: "custom" };
 
 function presetFor(settings: HighlightSettings, look: Look): Choice | null {
@@ -137,42 +109,29 @@ function presetFor(settings: HighlightSettings, look: Look): Choice | null {
   return saved ? { kind: "saved", name: saved.name } : null;
 }
 
-/** The preset the look matches, or Custom once it has been tuned away from every one. */
 export function currentChoice(settings: HighlightSettings): Choice {
   return presetFor(settings, settings) ?? { kind: "custom" };
 }
 
-/**
- * The look the Custom card holds, or null when there is none to show: the
- * current look when it matches no preset, or the look last tuned by hand
- * while a preset is being tried.
- */
 export function customLook(settings: HighlightSettings): Look | null {
   if (!presetFor(settings, settings)) return lookOf(settings);
   return settings.custom && !presetFor(settings, settings.custom) ? settings.custom : null;
 }
 
-/** Shows `look`, keeping when the mark shows, your presets and your custom look. */
 export function applyLook(settings: HighlightSettings, look: Look): HighlightSettings {
   return { ...settings, ...lookOf(look) };
 }
 
-/** Applies a built-in preset. */
 export function applyPreset(settings: HighlightSettings, id: PresetId): HighlightSettings {
   const preset = PRESETS.find((p) => p.id === id);
   return preset ? applyLook(settings, preset.look) : settings;
 }
 
-/**
- * Changes part of the look by hand. The result is remembered as the custom
- * look, so trying a preset afterwards never loses it.
- */
 export function tune(settings: HighlightSettings, change: Partial<Look>): HighlightSettings {
   const next = { ...settings, ...change };
   return { ...next, custom: lookOf(next) };
 }
 
-/** Why `name` can't name a preset of your own, or null when it can. */
 export function presetNameProblem(name: string): string | null {
   const trimmed = name.trim();
   if (!trimmed) return "Give the preset a name.";
@@ -181,7 +140,6 @@ export function presetNameProblem(name: string): string | null {
   return null;
 }
 
-/** Saves the current look as a preset of your own, replacing one of the same name. */
 export function savePreset(settings: HighlightSettings, name: string): HighlightSettings {
   const trimmed = name.trim();
   if (presetNameProblem(trimmed)) return settings;
@@ -189,7 +147,6 @@ export function savePreset(settings: HighlightSettings, name: string): Highlight
   return { ...settings, presets: [...others, { name: trimmed, ...lookOf(settings) }], custom: null };
 }
 
-/** Deletes a preset of your own. A look still in use stays, as Custom. */
 export function deletePreset(settings: HighlightSettings, name: string): HighlightSettings {
   const presets = settings.presets.filter((preset) => preset.name !== name);
   const next = { ...settings, presets };
@@ -209,7 +166,6 @@ function oneOf<T extends string>(value: unknown, options: T[], fallback: T): T {
   return options.includes(value as T) ? (value as T) : fallback;
 }
 
-/** Whether `color` is a setting the highlight understands. */
 export function validColor(color: string): boolean {
   return color === "accent" || color === "system" || color === "desk" || HEX.test(color);
 }
@@ -218,7 +174,6 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
-/** A look as read from the file, with anything missing or out of range set to the default's. */
 function normaliseLook(raw: Record<string, unknown>): Look {
   const d = DEFAULT_HIGHLIGHT;
   return {
@@ -234,7 +189,6 @@ function normaliseLook(raw: Record<string, unknown>): Look {
   };
 }
 
-/** Your presets as read from the file: each with a usable name, the first of each name kept. */
 function normalisePresets(value: unknown): SavedPreset[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
@@ -249,7 +203,6 @@ function normalisePresets(value: unknown): SavedPreset[] {
   return presets;
 }
 
-/** Settings as read from the file, with anything missing or out of range set to its default. */
 export function normalise(value: unknown): HighlightSettings {
   const raw = record(value);
   const d = DEFAULT_HIGHLIGHT;
@@ -265,10 +218,6 @@ export function normalise(value: unknown): HighlightSettings {
   };
 }
 
-/**
- * The CSS colour the mark is drawn in. A leader menu turns it amber and the
- * desk colour falls back to the accent for a window on no desk.
- */
 export function markColor(settings: HighlightSettings, deskColor: string | null, signal: HighlightState["signal"] = null): string {
   if (settings.signals && signal === "leader") return "var(--signal)";
   if (settings.color === "accent") return "var(--accent)";
@@ -277,7 +226,6 @@ export function markColor(settings: HighlightSettings, deskColor: string | null,
   return settings.color;
 }
 
-/** The corner radius in pixels: `auto` matches the platform's window corners. */
 export function radius(settings: HighlightSettings, platform: string): number {
   if (settings.roundness !== "auto") return settings.roundness;
   if (platform === "macos") return 10;
@@ -285,17 +233,14 @@ export function radius(settings: HighlightSettings, platform: string): number {
   return 6;
 }
 
-/** Splits the ignore field's text into app names, one per line or comma. */
 export function parseIgnore(text: string): string[] {
   return [...new Set(text.split(/[\n,]/).map((item) => item.trim()).filter(Boolean))];
 }
 
-/** `#rrggbb` without the alpha, for the colour picker. */
 export function hexOf(color: string): string {
   return HEX.test(color) ? color.toLowerCase() : "#4b62e3";
 }
 
-/** The compositor config that draws the focused window's border, or null where Nimble has none. */
 export function waylandSnippet(compositor: Compositor | null, settings: HighlightSettings): string | null {
   const hex = HEX.test(settings.color) ? settings.color.slice(1).toLowerCase() : "4b62e3";
   const alpha = Math.round((settings.opacity / 100) * 255).toString(16).padStart(2, "0");
@@ -339,10 +284,8 @@ export function waylandSnippet(compositor: Compositor | null, settings: Highligh
 
 export const COMPOSITOR_NAMES: Record<Compositor, string> = { hyprland: "Hyprland", sway: "sway", niri: "niri", other: "This compositor" };
 
-/** The size Focus's preview is laid out for; a preview of another size scales its windows to fit. */
 export const PREVIEW_SIZE = { width: 446, height: 260 };
 
-/** The focused window and the one behind it in a preview `width` by `height` pixels. */
 export function previewRects(width: number, height: number): { focused: HighlightRect; other: HighlightRect } {
   const sx = width / PREVIEW_SIZE.width;
   const sy = height / PREVIEW_SIZE.height;
@@ -355,22 +298,18 @@ export function previewRects(width: number, height: number): { focused: Highligh
   return { focused: scale({ x: 70, y: 58, width: 270, height: 160 }), other: scale({ x: 236, y: 26, width: 210, height: 130 }) };
 }
 
-/** Which of Focus's controls apply to a look: the rest change nothing you can see, so Focus hides them. */
 export function controlsFor(look: Look): { mark: boolean; blend: boolean; dimming: boolean } {
   return {
     mark: look.mark !== "none",
-    // Only Frame and Tag fade their edge out; Aura is a glow already.
     blend: look.mark === "frame" || look.mark === "tag",
     dimming: look.dimOthers > 0,
   };
 }
 
-/** What Focus calls each style, placement and motion. */
 export const MARK_NAMES: Record<Mark, string> = { frame: "Frame", aura: "Aura", corners: "Corners", tag: "Tag", none: "None" };
 export const PLACEMENT_NAMES: Record<Placement, string> = { outside: "Outside", center: "On the edge", inside: "Inside" };
 export const MOTION_NAMES: Record<Motion, string> = { jump: "Jump", glide: "Glide", flash: "Flash" };
 
-/** The colour setting as Focus names it: Accent, System, Workspace or the hex code. */
 export function colorName(color: string): string {
   if (color === "accent") return "Accent";
   if (color === "system") return "System";
@@ -378,7 +317,6 @@ export function colorName(color: string): string {
   return color.toLowerCase();
 }
 
-/** One line each for Customise's closed sections, so you see what they hold without opening them. */
 export function lookSummary(look: Look): { shape: string; colour: string; effects: string } {
   const shown = controlsFor(look);
   const shape = shown.mark ? [MARK_NAMES[look.mark], `${look.width} px`, PLACEMENT_NAMES[look.placement]] : [MARK_NAMES.none];
@@ -388,7 +326,6 @@ export function lookSummary(look: Look): { shape: string; colour: string; effect
   return { shape: shape.join(" · "), colour: colour.join(" · "), effects: effects.join(" · ") };
 }
 
-/** How far `value` sits along `min`–`max`, as a percentage for the track's fill. */
 export function rangeFill(value: number, min: number, max: number): number {
   if (max <= min) return 0;
   return Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));

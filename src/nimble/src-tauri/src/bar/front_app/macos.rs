@@ -1,5 +1,3 @@
-//! The macOS side of the front app: who is in front, and their icon.
-
 use objc2::AnyThread;
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{
@@ -10,11 +8,9 @@ use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize};
 
 use super::{FrontApp, cached_icon};
 
-/// How large an app's icon is drawn, in points. The bar shows it at 16 to 20.
 const ICON_POINTS: f64 = 32.0;
 
-/// The app's icon as a small PNG.
-#[allow(deprecated)] // `lockFocus` is the short way to draw into a new image.
+#[allow(deprecated)]
 fn icon_png(app: &NSRunningApplication) -> Option<Vec<u8>> {
     autoreleasepool(|_| {
         let icon = app.icon()?;
@@ -30,7 +26,6 @@ fn icon_png(app: &NSRunningApplication) -> Option<Vec<u8>> {
         small.unlockFocus();
         let tiff = small.TIFFRepresentation()?;
         let bitmap = NSBitmapImageRep::imageRepWithData(&tiff)?;
-        // SAFETY: The empty dictionary needs no keys of any type.
         let png = unsafe {
             bitmap.representationUsingType_properties(
                 NSBitmapImageFileType::PNG,
@@ -45,13 +40,11 @@ fn icon(app: &NSRunningApplication, bundle_id: &str) -> Option<String> {
     cached_icon(bundle_id, || icon_png(app))
 }
 
-/// Whether the app with this process ID is still running.
 pub(in crate::bar) fn is_running(pid: i32) -> bool {
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
         .is_some_and(|app| !app.isTerminated())
 }
 
-/// The app in front, with its icon.
 pub(in crate::bar) fn current_front_app() -> Option<FrontApp> {
     autoreleasepool(|_| {
         let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;

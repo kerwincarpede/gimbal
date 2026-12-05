@@ -1,24 +1,13 @@
-//! The system permissions Nimble needs on macOS, where window placement
-//! needs Accessibility and native leader keys need Input Monitoring. Other
-//! platforms need neither.
-
 use serde::{Deserialize, Serialize};
 
-/// Whether a permission is granted.
-///
-/// Mirrors `PermissionState` in `src/runtime/types.ts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PermissionState {
     Allowed,
     Needed,
-    /// This platform does not ask for it.
     NotNeeded,
 }
 
-/// The permissions Settings shows.
-///
-/// Mirrors `Permissions` in `src/runtime/types.ts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Permissions {
@@ -26,9 +15,6 @@ pub struct Permissions {
     pub input_monitoring: PermissionState,
 }
 
-/// A permission the page can ask the system to grant.
-///
-/// Mirrored by `PermissionName` in `src/runtime/types.ts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Permission {
@@ -36,10 +22,8 @@ pub enum Permission {
     InputMonitoring,
 }
 
-/// Refused where the platform has no permission to grant.
 pub const NOTHING_TO_ALLOW: &str = "Nothing to allow here.";
 
-/// The System Settings pane that grants `which`.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn settings_url(which: Permission) -> &'static str {
     match which {
@@ -60,7 +44,6 @@ fn state(granted: bool) -> PermissionState {
     }
 }
 
-/// Reads both permissions without prompting.
 pub fn current() -> Permissions {
     #[cfg(target_os = "macos")]
     {
@@ -79,9 +62,6 @@ pub fn current() -> Permissions {
     }
 }
 
-/// Asks macOS for `which` where its API can prompt, then opens the System
-/// Settings pane that grants it. Both are local: the pane's URL is handed
-/// to `open`, not to the network.
 pub fn request(which: Permission) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
@@ -128,17 +108,13 @@ mod macos {
         fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
     }
 
-    /// `RTLD_DEFAULT`: search every image already loaded.
     const DEFAULT: *mut c_void = -2isize as *mut c_void;
 
     pub(super) fn accessibility() -> bool {
-        // SAFETY: Reads this process's permission without prompting.
         unsafe { AXIsProcessTrusted() }
     }
 
     pub(super) fn prompt_accessibility() {
-        // SAFETY: The key is Apple's constant and the dictionary lives for
-        // the call. The result is read again by `accessibility` later.
         unsafe {
             let key = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
             let options = CFDictionary::from_CFType_pairs(&[(key, CFBoolean::true_value())]);
@@ -146,28 +122,21 @@ mod macos {
         }
     }
 
-    /// Looks up a CoreGraphics `() -> bool` function added in macOS 10.15,
-    /// so older systems, which have no Input Monitoring, still start.
     fn listen_function(name: &CStr) -> Option<unsafe extern "C" fn() -> bool> {
-        // SAFETY: dlsym only reads the nul-terminated name.
         let symbol = unsafe { dlsym(DEFAULT, name.as_ptr()) };
         if symbol.is_null() {
             return None;
         }
-        // SAFETY: Both functions are declared `bool f(void)` by CoreGraphics.
         Some(unsafe { std::mem::transmute::<*mut c_void, unsafe extern "C" fn() -> bool>(symbol) })
     }
 
-    /// Whether Input Monitoring is granted, or `None` before macOS 10.15.
     pub(super) fn input_monitoring() -> Option<bool> {
         let preflight = listen_function(c"CGPreflightListenEventAccess")?;
-        // SAFETY: Reads this process's permission without prompting.
         Some(unsafe { preflight() })
     }
 
     pub(super) fn prompt_input_monitoring() {
         if let Some(request) = listen_function(c"CGRequestListenEventAccess") {
-            // SAFETY: Asks once for access; macOS shows its own prompt.
             unsafe { request() };
         }
     }

@@ -83,7 +83,6 @@ describe("Segmented", () => {
     fireEvent.keyDown(list, { key: "ArrowRight" });
     expect(onChange).toHaveBeenLastCalledWith("two");
     expect(screen.getByRole("tab", { name: "Two" })).toHaveFocus();
-    // Three is disabled, so going back from One wraps round to Two.
     fireEvent.keyDown(list, { key: "ArrowLeft" });
     expect(onChange).toHaveBeenLastCalledWith("two");
     fireEvent.keyDown(list, { key: "Enter" });

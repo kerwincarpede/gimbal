@@ -1,5 +1,3 @@
-//! Detail panels in the existing bar webview, keyed by bar window label.
-
 #[cfg(any(test, target_os = "macos"))]
 use std::collections::BTreeMap;
 
@@ -8,7 +6,6 @@ use serde::Deserialize;
 use serde::Serialize;
 use tauri::WebviewWindow;
 
-/// Whether any visible bar has this detail open, for sampling on demand.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn is_open(app: &tauri::AppHandle, id: PanelId) -> bool {
     #[cfg(target_os = "macos")]
@@ -20,7 +17,6 @@ pub(crate) fn is_open(app: &tauri::AppHandle, id: PanelId) -> bool {
     }
 }
 
-/// Mirrors `BarPanelId` in `src/bar/api.ts`.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(any(test, target_os = "macos"), derive(Serialize))]
 #[serde(rename_all = "camelCase")]
@@ -35,20 +31,17 @@ pub(crate) enum PanelId {
 }
 
 impl PanelId {
-    /// The CPU and Memory panels share the System sampler's detail.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn is_system(self) -> bool {
         matches!(self, Self::Cpu | Self::Memory)
     }
 
-    /// The Battery, Volume and Clock panels share the device reading.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn is_device(self) -> bool {
         matches!(self, Self::Battery | Self::Volume | Self::Clock)
     }
 }
 
-/// Mirrors `BarPanel` in `src/bar/api.ts`. The detail lives only as long as the panel.
 #[cfg(any(test, target_os = "macos"))]
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,7 +65,6 @@ impl Panels {
         self.0.get(label)
     }
 
-    /// The open panel, only when it is still the one from `session`.
     pub fn get_session(&self, label: &str, session: u64) -> Option<&OpenPanel> {
         self.get(label).filter(|panel| panel.session == session)
     }
@@ -89,7 +81,6 @@ impl Panels {
         self.0.values().any(|panel| panel.id == id)
     }
 
-    /// Whether any bar shows a panel that needs the System sampler's detail.
     pub fn any_system(&self) -> bool {
         self.0.values().any(|panel| panel.id.is_system())
     }
@@ -102,7 +93,6 @@ impl Panels {
             .collect()
     }
 
-    /// Applies an overview to the same open session, only when it changed.
     pub fn update(
         &mut self,
         label: &str,
@@ -120,8 +110,6 @@ impl Panels {
     }
 }
 
-/// Opens a detail in the caller's bar and waits for the new snapshot. A
-/// detail opened by hovering leaves the keyboard with the app in front.
 #[tauri::command]
 pub(crate) async fn bar_panel_open(
     window: WebviewWindow,
@@ -145,9 +133,6 @@ pub(crate) async fn bar_panel_open(
     }
 }
 
-/// Sizes the caller's open detail to its content's height, in points. The
-/// request names the panel's session, so one from a panel that has since been
-/// replaced cannot resize its successor.
 #[tauri::command]
 pub(crate) async fn bar_panel_fit(
     window: WebviewWindow,
@@ -166,7 +151,6 @@ pub(crate) async fn bar_panel_fit(
     }
 }
 
-/// Closes the detail in the caller's bar.
 #[tauri::command]
 pub(crate) async fn bar_panel_close(window: WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -227,7 +211,6 @@ mod tests {
         let mut panels = Panels::default();
         panels.open("local", panel(1));
         assert!(panels.get_session("local", 1).is_some());
-        // The panel was replaced; a late fit from session 1 must not resize it.
         panels.open("local", panel(2));
         assert!(panels.get_session("local", 1).is_none());
         assert!(panels.get_session("local", 2).is_some());

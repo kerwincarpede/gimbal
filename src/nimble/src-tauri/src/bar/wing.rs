@@ -1,15 +1,11 @@
-//! The centre wing's motion handshake between AppKit and the webview.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use std::time::Duration;
 
 use serde::Serialize;
 
-/// An unresponsive webview must never keep the panel on screen.
 pub(super) const FOLD_CAP: Duration = Duration::from_millis(300);
 
-/// Mirrors `WingPresentation` in `src/bar/api.ts`. A new cue starts out hidden
-/// until the webview has measured its wing and AppKit has set the frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Presentation {
@@ -17,7 +13,6 @@ pub(super) struct Presentation {
     pub appeared: bool,
 }
 
-/// A reply or timeout belongs only to the fold that started it.
 #[derive(Default)]
 pub(super) struct Fold(Option<u64>);
 

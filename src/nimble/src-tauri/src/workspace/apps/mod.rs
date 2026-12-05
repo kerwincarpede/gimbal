@@ -1,6 +1,3 @@
-//! Local, platform-specific checks for an exact configured app identity,
-//! and the list of apps a user can launch on this computer.
-
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,20 +13,14 @@ pub(in crate::workspace) mod macos;
 #[cfg(target_os = "windows")]
 pub(in crate::workspace) mod windows;
 
-/// The most app IDs one lookup request may ask about.
 pub(super) const MAX_CHECKS: usize = 1000;
 
-/// An app a user can launch, with the ID this platform launches it by.
-///
-/// Mirrors `InstalledApp` in `src/workspace/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(in crate::workspace) struct InstalledApp {
     pub(in crate::workspace) name: String,
     pub(in crate::workspace) app: AppId,
 }
 
-/// The apps installed on this computer, sorted by name. Reading them never
-/// fails: whatever could not be read is left out.
 pub(super) fn installed() -> Vec<InstalledApp> {
     #[cfg(target_os = "linux")]
     let found = linux::installed();
@@ -42,8 +33,6 @@ pub(super) fn installed() -> Vec<InstalledApp> {
     sorted(found)
 }
 
-/// Whether each app ID resolves to an installed app here, in the same order.
-/// An ID of a kind this platform does not launch is never installed.
 pub(super) fn check(apps: &[AppId]) -> Vec<bool> {
     #[cfg(target_os = "linux")]
     let found = linux::check(apps);
@@ -56,7 +45,6 @@ pub(super) fn check(apps: &[AppId]) -> Vec<bool> {
     found
 }
 
-/// The names of registered macOS bundles, with a miss for each unknown ID.
 pub(super) fn bundle_names(bundle_ids: &[String]) -> Vec<Option<String>> {
     #[cfg(target_os = "macos")]
     let found = macos::bundle_names(bundle_ids);
@@ -65,8 +53,6 @@ pub(super) fn bundle_names(bundle_ids: &[String]) -> Vec<Option<String>> {
     found
 }
 
-/// Sorts apps by name, ignoring case, and keeps the first of each identity,
-/// so one app reached by several shortcuts or entries is listed once.
 pub(super) fn sorted(mut apps: Vec<InstalledApp>) -> Vec<InstalledApp> {
     apps.retain(|app| !app.name.trim().is_empty());
     for app in &mut apps {
@@ -83,7 +69,6 @@ pub(super) fn sorted(mut apps: Vec<InstalledApp>) -> Vec<InstalledApp> {
     apps
 }
 
-/// A key equal for two IDs exactly when [`same_identity`] holds for them.
 pub(super) fn identity_key(app: &AppId) -> String {
     match app {
         AppId::DesktopId { id } => format!("desktop:{}", desktop_id(id)),
@@ -93,8 +78,6 @@ pub(super) fn identity_key(app: &AppId) -> String {
     }
 }
 
-/// Whether an app's name says it is an uninstaller, readme or other helper
-/// rather than an app a user would start a workspace with.
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(super) fn is_helper(name: &str) -> bool {
     let name = name.to_lowercase();
@@ -147,8 +130,6 @@ fn desktop_id(value: &str) -> &str {
     value.strip_suffix(".desktop").unwrap_or(value)
 }
 
-/// The `.app` bundles directly in each folder or one folder further down,
-/// such as `/Applications/Utilities`. Bundles are not searched inside.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(super) fn app_bundles(folders: &[PathBuf]) -> Vec<PathBuf> {
     fn scan(folder: &Path, nested: bool, found: &mut Vec<PathBuf>) {
@@ -175,7 +156,6 @@ pub(super) fn app_bundles(folders: &[PathBuf]) -> Vec<PathBuf> {
     found
 }
 
-/// The name Finder shows for a bundle: its file name without `.app`.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(super) fn bundle_name(path: &Path) -> Option<String> {
     path.file_stem()

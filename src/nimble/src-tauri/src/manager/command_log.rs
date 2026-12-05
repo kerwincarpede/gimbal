@@ -1,5 +1,3 @@
-//! A small local history of completed manager commands and key registration.
-
 use crate::tiling::actions::{Action, desk_verb};
 use serde::Serialize;
 use std::{
@@ -83,7 +81,6 @@ impl From<Action> for Verb {
 }
 
 impl Verb {
-    /// Translate only known, complete verbs. No user-supplied string is logged.
     pub(super) fn from_cli(command: &str) -> Option<Self> {
         if let Some(action) = Action::parse(command) {
             return Some(action.into());
@@ -247,7 +244,6 @@ mod tests {
         assert_eq!(fs::read_to_string(&second).unwrap(), "first\n");
         assert_eq!(fs::read_to_string(&first).unwrap(), full);
 
-        // A new writer continues the existing history on disk.
         Log::new(temp.path().into(), "0.4.1".into())
             .write(Source::Keyboard, Verb::Reload, Code::Refused)
             .unwrap();

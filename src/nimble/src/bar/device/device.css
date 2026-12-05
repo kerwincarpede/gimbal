@@ -1,7 +1,6 @@
 .bar-device-widget { color: var(--bar-ink); }
 .bar-device-date { color: var(--bar-ink); }
 
-/* Readings use full ink; only the battery's state adds colour. */
 .bar-device-battery[data-power="full"] .bar-battery-level,
 .bar-device-battery[data-power="charging"] .bar-battery-level { fill: var(--good, #30d158); }
 .bar-device-battery[data-power="low"],
@@ -9,8 +8,6 @@
 .bar-device-clock { gap: 8px; }
 .bar-device-icon { flex: none; width: 16px; height: 16px; }
 .bar-battery-icon { width: 19px; }
-/* Outranks .bar-slot's muted ink in bar.css, which loads later. The cup sits
-   apart from the battery and volume it leads. */
 .bar-slot.bar-device-cup { color: var(--signal); margin-inline: 4px; }
 .bar-rail .bar-slot.bar-device-cup { margin: 4px 0; }
 

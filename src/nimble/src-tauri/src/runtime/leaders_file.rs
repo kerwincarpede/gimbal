@@ -1,29 +1,6 @@
-//! The layout of `leaders.toml`: each leader is a `[leaders.<id>]` table,
-//! its submenus sit in `[leaders.<id>.menus]` (prefix to label) and every
-//! item that does something sits in `[leaders.<id>.keys]` under its whole
-//! chord, keys separated by spaces:
-//!
-//! ```toml
-//! [leaders.main]
-//! name = "Main"
-//!
-//! [leaders.main.menus]
-//! o = "Open"
-//!
-//! [leaders.main.keys]
-//! "o b" = { type = "action", action = { ... } }
-//! ```
-//!
-//! The `leader` namespace keeps its nested `items` tree; this module turns
-//! one into the other, in order.
-
 use serde_json::{Map, Value as Json, json};
 use toml::{Table, Value};
 
-/// The `leaders` table written for the `leader` namespace. A namespace
-/// without a `leaders` list is written as it is. A chord whose entry in
-/// `existing` (the file as it was) means the same is written as it was, so
-/// short forms stay short and omitted IDs stay omitted.
 pub fn to_file(namespace: &Json, existing: Option<&Table>) -> Table {
     let Some(leaders) = namespace.get("leaders").and_then(Json::as_array) else {
         return match super::config::to_toml(namespace) {
@@ -77,7 +54,6 @@ pub fn to_file(namespace: &Json, existing: Option<&Table>) -> Table {
     root
 }
 
-/// Where [`Flat::flatten`] writes one leader's chords.
 struct Flat<'a> {
     leader: &'a str,
     old_keys: Option<&'a Table>,
@@ -86,7 +62,6 @@ struct Flat<'a> {
 }
 
 impl Flat<'_> {
-    /// The entry as the file had it, when it still means `long`.
     fn kept(&self, chord: &str, long: &Map<String, Json>) -> Option<Value> {
         let old = self.old_keys?.get(chord)?;
         let Ok(Json::Object(entry)) = serde_json::to_value(old) else {
@@ -132,8 +107,6 @@ impl Flat<'_> {
                         self.menus.insert(path.clone(), entry);
                         self.flatten(children, &path);
                     }
-                    // An empty submenu has no item to hold its place, so it is
-                    // listed with the items, in order.
                     None => {
                         let mut table = match entry {
                             Value::Table(table) => table,
@@ -161,20 +134,14 @@ impl Flat<'_> {
     }
 }
 
-/// The ID an action written without one gets: stable for its leader and
-/// chord, so reading the file again gives the same ID.
 pub fn generated_id(leader: &str, chord: &str) -> String {
     format!("{leader}:{}", chord.replace(' ', "+"))
 }
 
-/// The same target on every platform.
 fn everywhere(target: Json) -> Json {
     json!({ "windows": target.clone(), "macos": target.clone(), "linux": target })
 }
 
-/// A `keys` entry in its long form: short forms (`url`, `run`, `app`,
-/// `folder`) become an action with the same target on every platform, and an
-/// action without an `id` or `label` gets one.
 pub fn expand(leader: &str, chord: &str, mut entry: Map<String, Json>) -> Map<String, Json> {
     if !entry.contains_key("type") && !entry.contains_key("action") {
         let short = ["url", "run", "app", "folder"]
@@ -235,7 +202,6 @@ pub fn expand(leader: &str, chord: &str, mut entry: Map<String, Json>) -> Map<St
     entry
 }
 
-/// One entry of a menu being rebuilt from chords.
 enum Node {
     Menu {
         key: String,
@@ -282,7 +248,6 @@ impl Node {
     }
 }
 
-/// The submenu at `path`, created (in order) where it is missing.
 fn menu_at<'a>(nodes: &'a mut Vec<Node>, path: &[&str]) -> &'a mut Vec<Node> {
     let Some((first, rest)) = path.split_first() else {
         return nodes;
@@ -308,8 +273,6 @@ fn menu_at<'a>(nodes: &'a mut Vec<Node>, path: &[&str]) -> &'a mut Vec<Node> {
     }
 }
 
-/// The `leader` namespace read from the file's top-level table. A file
-/// without a `[leaders]` table is read as it is.
 pub fn from_file(root: Table) -> Json {
     let Some(Value::Table(leaders)) = root.get("leaders").cloned() else {
         return serde_json::to_value(root).unwrap_or(Json::Null);
@@ -327,8 +290,6 @@ pub fn from_file(root: Table) -> Json {
             fields.insert(key, serde_json::to_value(value).unwrap_or(Json::Null));
         }
         let mut items = Vec::new();
-        // Items first, so a submenu sits where its first item does; an empty
-        // submenu is listed among the items.
         if let Some(Value::Table(keys)) = keys {
             for (chord, entry) in keys {
                 let parts: Vec<&str> = chord.split_whitespace().collect();

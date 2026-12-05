@@ -1,15 +1,11 @@
-//! Workspace overview details computed from the manager's in-memory layout.
-
 use crate::tiling::Rect;
 use serde::Serialize;
 
-/// Mirrors `BarOverview` in `src/bar/api.ts`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub(crate) struct Overview {
     pub displays: Vec<OverviewDisplay>,
 }
 
-/// Mirrors `BarOverviewDisplay` in `src/bar/api.ts`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct OverviewDisplay {
     pub id: Option<String>,
@@ -17,7 +13,6 @@ pub(crate) struct OverviewDisplay {
     pub workspaces: Vec<OverviewWorkspace>,
 }
 
-/// Mirrors `BarOverviewWorkspace` in `src/bar/api.ts`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OverviewWorkspace {
@@ -28,8 +23,6 @@ pub(crate) struct OverviewWorkspace {
     pub tiles: Vec<Tile>,
 }
 
-/// Mirrors `BarOverviewTile` in `src/bar/api.ts`. Coordinates are fractions of
-/// the display's usable area, with the origin at its top left.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Tile {
     pub id: u64,
@@ -41,7 +34,6 @@ pub(crate) struct Tile {
 }
 
 impl Tile {
-    /// Clips a projected tile to the display and drops it if fully outside.
     pub(crate) fn new(id: u64, app: String, frame: Rect, display: Rect) -> Option<Self> {
         if display.width <= 0 || display.height <= 0 {
             return None;

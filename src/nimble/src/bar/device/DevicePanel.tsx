@@ -10,7 +10,6 @@ import { PanelHeader } from "../panels/PanelHeader";
 import "./device-panel.css";
 import { useDeviceReading, useDeviceReadings } from "./useDeviceReading";
 
-/** The time and date large, then a Monday-first month with ISO week numbers. */
 export function ClockPanel() {
   const reading = useDeviceReading();
   const [months, setMonths] = useState(0);
@@ -38,7 +37,6 @@ export function ClockPanel() {
             <svg className="bar-glyph" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" /></svg>
           </button>
         </div>
-        {/* Remounting the grid crossfades the new month in, as the title does. */}
         <table key={month.title} className="bar-device-month-grid bar-device-month-fade">
           <thead>
             <tr>
@@ -64,7 +62,6 @@ export function ClockPanel() {
 
 const conditionLabel = { normal: "Normal", serviceRecommended: "Service recommended" } as const;
 
-/** Reads the battery's wear once each time the panel opens. */
 function useBatteryHealth() {
   const [health, setHealth] = useState<DeviceBatteryHealth | null | undefined>(undefined);
   useEffect(() => {
@@ -75,7 +72,6 @@ function useBatteryHealth() {
   return health;
 }
 
-/** Reads the last 12 hours of charge each time the panel opens. */
 function useBatteryHistory() {
   const [samples, setSamples] = useState<DeviceBatterySample[]>([]);
   useEffect(() => {
@@ -86,7 +82,6 @@ function useBatteryHistory() {
   return samples;
 }
 
-/** The last 12 hours as half-hour bars: charging, on battery, or low. */
 function BatteryHistory() {
   const samples = useBatteryHistory();
   if (!samples.length) return null;
@@ -112,7 +107,6 @@ const powerChip = { low: "Low battery", charging: "Charging", full: "On power", 
 function BatteryDetails() {
   const health = useBatteryHealth();
   const capacity = health?.maxCapacity;
-  // A fact the Mac does not report is left out rather than shown as a dash.
   const facts: { name: string; value: string | null; extra?: React.ReactNode; condition?: string }[] = [
     {
       name: "Maximum capacity",
@@ -141,7 +135,6 @@ function BatteryDetails() {
   );
 }
 
-/** The charge, its state, its health and whether the display is kept awake. */
 export function BatteryPanel() {
   const reading = useDeviceReading();
   if (!reading) return null;
@@ -175,7 +168,6 @@ export function BatteryPanel() {
   );
 }
 
-/** The current output, its volume and mute, and the other outputs to switch to. */
 export function VolumePanel() {
   const audio = useDeviceReading()?.audio ?? null;
   const root = useRef<HTMLDivElement>(null);
@@ -192,7 +184,6 @@ export function VolumePanel() {
   );
 }
 
-/** A circular glyph for an output, from its name. */
 function OutputGlyph({ name }: { name: string }) {
   const path = /airpods|headphone|buds|beats|headset/i.test(name)
     ? "M5 3a2.2 2.2 0 0 0-2.2 2.2c0 1.6 1.4 2.4 2.2 2.4v5.4M11 3a2.2 2.2 0 0 1 2.2 2.2c0 1.6-1.4 2.4-2.2 2.4v5.4"

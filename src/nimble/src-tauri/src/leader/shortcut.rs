@@ -1,6 +1,3 @@
-//! Configurable shortcut activation for desktops that can register global
-//! keys, with menu-specific destinations and conflict reporting.
-
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_global_shortcut::{
     Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutEvent, ShortcutState,
@@ -8,7 +5,6 @@ use tauri_plugin_global_shortcut::{
 
 use super::model::{LeaderTrigger, TriggerMode};
 
-/// Shortcut choices for someone configuring their first leader.
 pub fn suggestions() -> Vec<&'static str> {
     if cfg!(target_os = "macos") {
         vec!["Alt+Space", "Super+Shift+Space", "Control+Alt+Space"]
@@ -21,16 +17,12 @@ pub fn suggestions() -> Vec<&'static str> {
     }
 }
 
-/// Parses a shortcut as the editor records it, such as `Control+Alt+Space`.
-/// `Hyper` stands for all four modifiers, as Caps Lock sends them on macOS,
-/// so `Hyper+KeyK` and `Control+Alt+Shift+Super+KeyK` are the same shortcut.
 pub fn parse(text: &str) -> Result<Shortcut, String> {
     expand_hyper(text)
         .parse::<Shortcut>()
         .map_err(|_| format!("\"{text}\" is not a shortcut Nimble can register."))
 }
 
-/// Spells `Hyper` out as Control, Alt, Shift and Super.
 pub fn expand_hyper(text: &str) -> String {
     text.split('+')
         .map(|part| {
@@ -54,8 +46,6 @@ pub(super) fn bindings(
         .collect()
 }
 
-/// Keeps unchanged registrations and preserves the old shortcuts if a new
-/// shortcut is taken. The caller publishes the new destinations after save.
 pub fn replace<R: Runtime>(
     app: &AppHandle<R>,
     old: &[Shortcut],
@@ -90,24 +80,19 @@ pub fn replace<R: Runtime>(
     Ok(())
 }
 
-/// Dispatches the saved destination for a pressed global shortcut.
 pub fn on_shortcut<R: Runtime>(app: &AppHandle<R>, shortcut: &Shortcut, event: ShortcutEvent) {
     if event.state() == ShortcutState::Pressed {
         super::activate_shortcut(app, shortcut.id());
     }
 }
 
-/// One Nimble Hyper shortcut that needs a Right-Control Carbon hotkey fallback
-/// while macOS Secure Input is active.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecureHyperBinding {
     pub key: Code,
-    /// User also holds Shift alongside Hyper (only possible when Include Shift is off).
     pub extra_shift: bool,
     pub path: Vec<String>,
 }
 
-/// Finds every leader shortcut that the user triggers by holding Hyper + `key`.
 pub fn secure_hyper_bindings(
     triggers: &[LeaderTrigger],
     include_shift: bool,
@@ -140,8 +125,6 @@ pub fn secure_hyper_bindings(
         .collect()
 }
 
-/// Synchronises the set of Nimble Hyper shortcuts that should register as
-/// Control fallback hotkeys while macOS Secure Input is active.
 #[cfg(target_os = "macos")]
 pub fn sync_secure_hotkeys<R: Runtime>(app: &AppHandle<R>, entries: Vec<SecureHyperBinding>) {
     macos_secure::set_entries(app, entries);
@@ -150,9 +133,6 @@ pub fn sync_secure_hotkeys<R: Runtime>(app: &AppHandle<R>, entries: Vec<SecureHy
 #[cfg(not(target_os = "macos"))]
 pub fn sync_secure_hotkeys<R: Runtime>(_app: &AppHandle<R>, _entries: Vec<SecureHyperBinding>) {}
 
-/// Updates whether macOS Secure Event Input is currently active. Carbon
-/// fallback hotkeys are only registered while Secure Input is active so
-/// ordinary Control shortcuts (like `Ctrl+K`) are never intercepted elsewhere.
 #[cfg(target_os = "macos")]
 pub fn set_secure_input_active<R: Runtime>(app: &AppHandle<R>, active: bool) {
     macos_secure::set_active(app, active);
@@ -243,7 +223,6 @@ mod macos_secure {
     }
 
     struct RegisteredHotKey(EventHotKeyRef);
-    // SAFETY: EventHotKeyRef is only registered and unregistered on the main thread.
     unsafe impl Send for RegisteredHotKey {}
 
     type FireCallback = Box<dyn Fn(Vec<String>) + Send + Sync>;
@@ -280,7 +259,6 @@ mod macos_secure {
         _user_data: *mut c_void,
     ) -> i32 {
         let mut hotkey_id = EventHotKeyID::default();
-        // SAFETY: Reading EventHotKeyID from Carbon's direct object parameter.
         let status = unsafe {
             GetEventParameter(
                 event,
@@ -295,9 +273,6 @@ mod macos_secure {
         if status != 0 || hotkey_id.signature != SIGNATURE {
             return EVENT_NOT_HANDLED_ERR;
         }
-        // Only fire during Secure Input and when Right Control (the Hyper key)
-        // is physically held, never for Left Control.
-        // SAFETY: Carbon and CoreGraphics read-only input state queries.
         let right_ctrl_in_secure = unsafe {
             IsSecureEventInputEnabled()
                 && (CGEventSourceFlagsState(HID_SYSTEM_STATE) & RIGHT_CONTROL_FLAG) != 0
@@ -353,7 +328,6 @@ mod macos_secure {
             let mut guard = state().lock().unwrap_or_else(|p| p.into_inner());
             for hk in guard.hotkeys.drain(..) {
                 if !hk.0.is_null() {
-                    // SAFETY: Registered on the main thread below.
                     let _ = unsafe { UnregisterEventHotKey(hk.0) };
                 }
             }
@@ -373,7 +347,6 @@ mod macos_secure {
                     event_kind: EVENT_HOT_KEY_PRESSED,
                 };
                 let mut handler_ref: EventHandlerRef = ptr::null_mut();
-                // SAFETY: Installing a process-lifetime Carbon handler on the main thread.
                 let err = unsafe {
                     InstallEventHandler(
                         GetApplicationEventTarget(),
@@ -399,7 +372,6 @@ mod macos_secure {
                 guard.next_id = guard.next_id.wrapping_add(1).max(1);
                 let mods = CONTROL_KEY_MASK | if entry.extra_shift { SHIFT_KEY_MASK } else { 0 };
                 let mut hk_ref: EventHotKeyRef = ptr::null_mut();
-                // SAFETY: Registering a Carbon hotkey on the main thread while Secure Input is on.
                 let err = unsafe {
                     RegisterEventHotKey(
                         vk,
@@ -550,7 +522,6 @@ mod tests {
                 hold_ms: 300,
             },
         ];
-        // With Include Shift on, only four-modifier Hyper shortcuts match.
         assert_eq!(
             secure_hyper_bindings(&triggers, true),
             vec![SecureHyperBinding {
@@ -559,8 +530,6 @@ mod tests {
                 path: vec!["hyper-k".into()],
             }]
         );
-        // With Include Shift off, three-modifier shortcuts match directly and
-        // four-modifier shortcuts match with extra_shift=true.
         assert_eq!(
             secure_hyper_bindings(&triggers, false),
             vec![

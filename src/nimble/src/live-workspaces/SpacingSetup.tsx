@@ -12,12 +12,6 @@ const COLUMNS: [keyof Gaps, string][] = [
   ["top", "Top"], ["bottom", "Bottom"], ["left", "Left"], ["right", "Right"],
 ];
 
-/**
- * The chosen display drawn with the gaps in effect on it. Tiles show three
- * windows, one full height beside two stacked; Accordion shows three
- * overlapping windows, each offset by the accordion offset, as the manager
- * lays them out.
- */
 export function SpacingPreview({ display, gaps, layout = "tiles", accordion = DEFAULT_ACCORDION }: {
   display: DisplayInfo | undefined;
   gaps: Gaps;
@@ -41,7 +35,6 @@ export function SpacingPreview({ display, gaps, layout = "tiles", accordion = DE
     <text x={x} y={y} className="ws-gap-label" textAnchor="middle" dominantBaseline="middle" fontSize={Math.max(width, height) / 32}>{text}</text>
   );
   const edges = { top, bottom, left, right };
-  // Drawn wider than life when small, so a 30-point offset still shows; the label keeps the real value.
   const offset = accordion > 0 ? Math.min(Math.max(accordion, area.width / 16), area.width / 6) : 0;
   const described = layout === "accordion"
     ? `${display?.name ?? "Display"} with gaps: Accordion, ${accordion} offset, ${top} top, ${bottom} bottom, ${left} left, ${right} right`
@@ -53,7 +46,6 @@ export function SpacingPreview({ display, gaps, layout = "tiles", accordion = DE
         <rect className={available ? "ws-preview-screen reserved" : "ws-preview-screen"} x={0} y={0} width={width} height={height} rx={width / 80} />
         {available && <rect className="ws-preview-screen" {...free} rx={width / 80} />}
         {layout === "accordion" ? <>
-          {/* First window keeps the left edge, the last the right; the focused one sits on top in the middle. */}
           <rect className="ws-preview-tile back" x={area.x} y={area.y} width={Math.max(0, area.width - offset)} height={area.height} rx={radius} />
           <rect className="ws-preview-tile back" x={area.x + offset} y={area.y} width={Math.max(0, area.width - offset)} height={area.height} rx={radius} />
           <rect className="ws-preview-tile" x={area.x + offset} y={area.y} width={Math.max(0, area.width - 2 * offset)} height={area.height} rx={radius} />
@@ -70,14 +62,12 @@ export function SpacingPreview({ display, gaps, layout = "tiles", accordion = DE
   );
 }
 
-/** "8 between · 40 top · 16 bottom · 16 left · 16 right", or "8 side by side · 12 stacked · …". */
 function summary(gaps: Gaps): string {
   const between = gaps.horizontal === gaps.vertical ? `${gaps.horizontal} between` : `${gaps.horizontal} side by side · ${gaps.vertical} stacked`;
   const edges = SIDES.every((side) => gaps[side] === gaps.top) ? `${gaps.top} around the edge` : SIDES.map((side) => `${gaps[side]} ${side}`).join(" · ");
   return `${between} · ${edges}`;
 }
 
-/** Gaps between windows and around the edge, globally and per display. */
 export default function SpacingSetup({ snapshot, disabled, save, saveStatus }: SetupProps) {
   const tiling: TilingSettings = snapshot.tiling ?? {};
   const displays: DisplayInfo[] = snapshot.status.displays;
@@ -97,7 +87,6 @@ export default function SpacingSetup({ snapshot, disabled, save, saveStatus }: S
   const shared = effectiveGaps({ ...tiling, displays: [] }, undefined, displays);
   const away = rules.map((rule, index) => ({ rule, index })).filter(({ index }) => !displayOf(rules, index, displays));
   const setRule = (rule: DisplayRule, index: number, field: keyof Gaps) => (value: number | null) => setRules((now) => {
-    // A queued save may have moved the row, so find it again.
     const at = findRule(now, rule, index);
     return now.map((old, place) => (place === at ? setRuleValue(old, field, value) : old));
   });

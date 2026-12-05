@@ -1,17 +1,3 @@
-//! The whole configuration, as commented TOML files in one folder:
-//! `leaders.toml`, `benches.toml`, `tiling.toml` (with `[workspaces]`) and
-//! `settings.toml`. Features still read and save it by namespace
-//! (`leader`, `workspace`, ...); each namespace lives in one file.
-//!
-//! Saves are atomic (write a temporary file, then rename) and are made onto
-//! the file's parsed document, so comments and layout survive. Each file
-//! keeps its last good copy as `<name>.last-good.toml` in this computer's
-//! local data folder and has its own
-//! revision; the configuration's revision lists them all, and a save names
-//! the revision it was based on, so an edit made outside Nimble to the file
-//! being saved is reported as a conflict instead of being overwritten.
-//! Moving the folder, importing and exporting always cover every file.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -25,12 +11,8 @@ use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
 
 use super::action::fnv1a;
 
-/// The file format version this build writes and reads.
 pub const CONFIG_VERSION: u32 = 1;
 
-/// Each configuration file and the namespaces it holds. The first
-/// namespace's fields sit at the top of the file; any others sit under a
-/// table named after them.
 pub const FILES: &[(&str, &[&str])] = &[
     ("leaders", &["leader"]),
     (BENCHES, &["workspace"]),
@@ -39,25 +21,19 @@ pub const FILES: &[(&str, &[&str])] = &[
     ("settings", &["settings"]),
 ];
 
-/// The Bench recipe file name on a new install.
 pub const BENCHES: &str = "benches";
-/// The v1 spelling of the Bench recipe file.
 pub const LEGACY_BENCHES: &str = "workspaces";
 
 fn bench_file(name: &str) -> bool {
     matches!(name, BENCHES | LEGACY_BENCHES)
 }
 
-/// The namespaces features may store. A feature adds its name to [`FILES`].
 pub const NAMESPACES: &[&str] = &["leader", "workspace", "settings", "tiling", "desks"];
 
-/// A configuration file's name inside the folder, such as `leaders.toml`.
 pub fn file_name(name: &str) -> String {
     format!("{name}.toml")
 }
 
-/// The copy of a file that last loaded cleanly, such as
-/// `leaders.last-good.toml`.
 pub fn last_good_name(name: &str) -> String {
     format!("{name}.last-good.toml")
 }
@@ -73,7 +49,6 @@ fn check_file(name: &str) -> Result<(), ConfigError> {
     }
 }
 
-/// The file holding `namespace`.
 pub fn file_of(namespace: &str) -> Option<&'static str> {
     FILES
         .iter()
@@ -81,9 +56,6 @@ pub fn file_of(namespace: &str) -> Option<&'static str> {
         .map(|(name, _)| *name)
 }
 
-/// The configuration as features see it: one value per namespace.
-///
-/// Mirrored by `ConfigDocument` in `src/runtime/types.ts`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConfigDocument {
     pub version: u32,
@@ -100,37 +72,25 @@ impl Default for ConfigDocument {
     }
 }
 
-/// What a load found, with the revision a later save must name.
-///
-/// Mirrored by `ConfigSnapshot` in `src/runtime/types.ts`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigSnapshot {
     pub folder: String,
     pub revision: String,
     pub document: ConfigDocument,
-    /// Set when a file was unreadable and its last good copy was used.
     pub recovered_from: Option<String>,
-    /// Explains why the Bench namespace was omitted from this load.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bench_error: Option<String>,
 }
 
-/// Why the configuration could not be read or written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
     Io(String),
     Invalid(String),
-    /// The file changed on disk since the revision the save was based on.
-    Conflict {
-        on_disk: String,
-    },
+    Conflict { on_disk: String },
     UnknownNamespace(String),
-    /// Both Bench filenames are present, so neither can be chosen.
     BenchFileConflict,
     NewerVersion(u32),
-    /// The file on disk cannot be read, so a save would overwrite it; the
-    /// text says where its first problem is.
     Broken(String),
 }
 
@@ -164,13 +124,10 @@ fn io(error: std::io::Error) -> ConfigError {
     ConfigError::Io(error.to_string())
 }
 
-/// The revision of a file's bytes; `"none"` when there is no file.
 pub fn revision(bytes: Option<&[u8]>) -> String {
     bytes.map_or_else(|| "none".into(), |b| format!("{:016x}", fnv1a(b)))
 }
 
-/// One file's part of a configuration revision; `"none"` when the revision
-/// does not name it.
 pub fn revision_part(revision: &str, name: &str) -> String {
     revision
         .split(';')
@@ -179,8 +136,6 @@ pub fn revision_part(revision: &str, name: &str) -> String {
         .map_or_else(|| "none".into(), |(_, rev)| rev.into())
 }
 
-/// `revision` with one file's part replaced, keeping the others as given so
-/// an outside edit to another file is still noticed.
 pub fn with_revision_part(revision: &str, name: &str, value: &str) -> String {
     FILES
         .iter()
@@ -204,7 +159,6 @@ fn check_namespace(name: &str) -> Result<(), ConfigError> {
     }
 }
 
-/// Reads one file's text into its namespaces.
 fn parse(name: &str, bytes: &[u8]) -> Result<BTreeMap<String, Value>, ConfigError> {
     let text = std::str::from_utf8(bytes).map_err(|e| ConfigError::Invalid(e.to_string()))?;
     let root: toml::Table = toml::from_str(text)
@@ -278,8 +232,6 @@ fn normalize_names(name: &str, root: &mut toml::Table) -> Result<(), ConfigError
     super::workspace_names::read_aliases(name, root)
 }
 
-/// A JSON value as TOML; `None` for an unset (null) value, which is
-/// omitted, as are unset fields and array entries inside it.
 pub fn to_toml(value: &Value) -> Option<toml::Value> {
     Some(match value {
         Value::Null => return None,
@@ -299,7 +251,6 @@ pub fn to_toml(value: &Value) -> Option<toml::Value> {
     })
 }
 
-/// The top-level table a file's namespaces are written as.
 fn join(
     name: &str,
     namespaces: &BTreeMap<String, Value>,
@@ -344,23 +295,14 @@ fn join(
     Ok(root)
 }
 
-/// The text a new file starts with. `schema` is what its `#:schema` line
-/// points at, see [`super::schemas::reference`].
 fn new_file(schema: &str) -> String {
     format!("#:schema {schema}\nversion = {CONFIG_VERSION}\n")
 }
 
-/// Tables this deep or deeper are written inline, so a chord or an action
-/// stays on one line instead of opening headers of its own.
 const INLINE_DEPTH: usize = 4;
 
-/// Gap settings, written on one line when new at any depth, such as
-/// `inner = { vertical = 16 }` in a `[[displays]]` entry, instead of a
-/// `[displays.inner]` header.
 const INLINE_KEYS: [&str; 2] = ["inner", "outer"];
 
-/// The file's new text: `namespaces` saved onto `existing`, keeping its
-/// comments, order and layout wherever the values did not change.
 pub fn render(
     name: &str,
     schema: &str,
@@ -395,9 +337,6 @@ fn merge_table(table: &mut Table, fields: &toml::Table, depth: usize) {
     for (key, value) in fields {
         match table.get_mut(key) {
             Some(Item::Table(old)) if !value.is_table() => {
-                // A header or dotted table becomes one assignment, such as
-                // separate gaps linked back into one number. The header's
-                // comment moves to the end of the new line.
                 let comment = old
                     .decor()
                     .suffix()
@@ -423,7 +362,6 @@ fn merge_table(table: &mut Table, fields: &toml::Table, depth: usize) {
     }
 }
 
-/// A new item for `key`: gap settings stay on one line.
 fn new_field(key: &str, value: &toml::Value, depth: usize) -> Item {
     if value.is_table() && INLINE_KEYS.contains(&key) {
         Item::Value(new_value(value))
@@ -444,8 +382,6 @@ fn merge_item(item: &mut Item, value: &toml::Value, depth: usize) {
             if (value.is_table() && (old.is_inline_table() || old.is_integer()))
                 || (value.is_array() && old.is_array()) =>
         {
-            // Keep an assignment on the same line when editing an inline
-            // table or expanding a shared numeric gap into separate values.
             merge_value(old, value);
         }
         (item, value) => {
@@ -484,8 +420,6 @@ fn merge_value(old: &mut toml_edit::Value, value: &toml::Value) {
     }
 }
 
-/// Matches entries with an ID, a saved display setup or a name by their
-/// identity, so moving or removing one keeps every other entry's comments.
 fn merge_tables(tables: &mut ArrayOfTables, values: &[toml::Value], depth: usize) {
     let mut old: Vec<Option<Table>> = tables.iter().cloned().map(Some).collect();
     let mut merged = ArrayOfTables::new();
@@ -533,7 +467,6 @@ fn merge_tables(tables: &mut ArrayOfTables, values: &[toml::Value], depth: usize
                     .is_some_and(|t| t.get("id").is_none() && name_of(t).as_ref() == Some(name))
             })
         } else {
-            // A renamed entry keeps its place, unless its old name is still in use.
             old.get(index)
                 .and_then(Option::as_ref)
                 .is_some_and(|t| {
@@ -552,8 +485,6 @@ fn merge_tables(tables: &mut ArrayOfTables, values: &[toml::Value], depth: usize
         merge_table(&mut table, fields, depth);
         merged.push(table);
     }
-    // The file is written in table position order; moved entries drop
-    // their positions so each stays with its own nested tables.
     if reordered {
         for table in merged.iter_mut() {
             clear_positions(table);
@@ -562,14 +493,12 @@ fn merge_tables(tables: &mut ArrayOfTables, values: &[toml::Value], depth: usize
     *tables = merged;
 }
 
-/// Separate a new array entry from the preceding table.
 fn new_table_entry() -> Table {
     let mut table = Table::new();
     table.decor_mut().set_prefix("\n");
     table
 }
 
-/// An entry's `name`, read as a value.
 fn name_of(table: &Table) -> Option<toml::Value> {
     table.get("name").and_then(item_value)
 }
@@ -631,7 +560,6 @@ fn new_value(value: &toml::Value) -> toml_edit::Value {
     }
 }
 
-/// An item's value, ignoring its comments and layout.
 fn item_value(item: &Item) -> Option<toml::Value> {
     plain_value(item.as_value()?)
 }
@@ -643,7 +571,6 @@ fn plain_value(value: &toml_edit::Value) -> Option<toml::Value> {
     parsed.remove("x")
 }
 
-/// A problem found in a file's text, at a 1-based line and column.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TextError {
     pub line: usize,
@@ -651,7 +578,6 @@ pub struct TextError {
     pub message: String,
 }
 
-/// The 1-based line and column of byte `offset` in `text`.
 fn line_column(text: &str, offset: usize) -> (usize, usize) {
     let mut end = offset.min(text.len());
     while !text.is_char_boundary(end) {
@@ -667,7 +593,6 @@ fn line_column(text: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
-/// Whether a namespace's value reads as its feature reads it.
 fn check_value(namespace: &str, value: &Value) -> Result<(), String> {
     match namespace {
         "leader" => crate::leader::read_config(Some(value))?.validate(),
@@ -679,8 +604,6 @@ fn check_value(namespace: &str, value: &Value) -> Result<(), String> {
     }
 }
 
-/// The 1-based line of the first table header or key in `text` that
-/// mentions `word`, or of the first line that is not a comment.
 fn line_of(text: &str, word: &str) -> usize {
     let meaningful = |line: &str| {
         let line = line.trim_start();
@@ -692,9 +615,6 @@ fn line_of(text: &str, word: &str) -> usize {
         .map_or(1, |index| index + 1)
 }
 
-/// The word a feature's complaint quotes, such as `delayedx` in "unknown
-/// variant `delayedx`, expected ..." or `abc` in `invalid type: string
-/// "abc"`. A missing field is not in the text, so it points nowhere.
 fn quoted(message: &str) -> Option<&str> {
     if message.contains("missing field") {
         return None;
@@ -706,7 +626,6 @@ fn quoted(message: &str) -> Option<&str> {
     (!word.trim().is_empty()).then_some(word)
 }
 
-/// Where the keys and values in `text` that read as `word` start.
 #[derive(Default)]
 struct Found {
     keys: Vec<usize>,
@@ -763,7 +682,6 @@ impl Found {
                 }
             }
             _ => {
-                // A number, boolean or date as written, such as `-5`.
                 if let Some(span) = value.span()
                     && text.get(span.clone()).is_some_and(|raw| raw.trim() == word)
                 {
@@ -774,10 +692,6 @@ impl Found {
     }
 }
 
-/// The 1-based line and column of the key or value in `text` that a
-/// feature's complaint `message` quotes, looking only under the top-level
-/// table `within` when one is named. A complaint about a field points at a
-/// key; any other at a value first.
 fn locate(text: &str, within: &str, message: &str) -> Option<(usize, usize)> {
     let word = quoted(message)?;
     let document = toml_edit::Document::parse(text).ok()?;
@@ -803,15 +717,12 @@ fn locate(text: &str, within: &str, message: &str) -> Option<(usize, usize)> {
         .map(|start| line_column(text, start))
 }
 
-/// Why `bytes`, the file `name` as it is on disk, cannot be read, at its
-/// first problem: "leaders.toml has a mistake on line 9, column 12: ...".
 fn problem(name: &str, bytes: &[u8]) -> String {
     let first = std::str::from_utf8(bytes)
         .ok()
         .and_then(|text| check_text(name, text).into_iter().next());
     match first {
         Some(error) => {
-            // TOML's own messages can run over several lines.
             let message = error
                 .message
                 .lines()
@@ -831,9 +742,6 @@ fn problem(name: &str, bytes: &[u8]) -> String {
     }
 }
 
-/// What is wrong with `text` as the configuration file `name`: its TOML
-/// syntax, its version, then whether each feature can read it. Empty when it
-/// can be saved.
 pub fn check_text(name: &str, text: &str) -> Vec<TextError> {
     match toml::from_str::<toml::Table>(text) {
         Err(error) => {
@@ -853,7 +761,6 @@ pub fn check_text(name: &str, text: &str) -> Vec<TextError> {
                     check_value(namespace, value).err().map(|e| (namespace, e))
                 })
                 .map(|(namespace, message)| {
-                    // A secondary namespace sits under its own table.
                     let within = if held(name).first() == Some(&namespace.as_str()) {
                         ""
                     } else if namespace == "desks" && root.contains_key("workspaces") {
@@ -893,23 +800,14 @@ pub fn check_text(name: &str, text: &str) -> Vec<TextError> {
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Held across every check-then-write, so two saves based on one revision
-/// give one success and one conflict, never a silent overwrite.
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-/// The revision of the last file Nimble itself wrote at each path (as given,
-/// not resolved), so the watcher can tell Nimble's own saves from outside
-/// edits.
 static LAST_WRITTEN: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
 
 fn write_guard() -> MutexGuard<'static, ()> {
     WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Records that the watcher has seen `file` at `revision`, so the same
-/// bytes are not announced twice, while a later change back to bytes Nimble
-/// wrote earlier (such as a broken file repaired to its last good copy) still
-/// is.
 pub fn note_seen(file: &Path, revision: &str) {
     LAST_WRITTEN
         .lock()
@@ -917,7 +815,6 @@ pub fn note_seen(file: &Path, revision: &str) {
         .insert(file.to_path_buf(), revision.to_owned());
 }
 
-/// The revision of the last file Nimble itself wrote at `file`, if any.
 pub fn last_written(file: &Path) -> Option<String> {
     LAST_WRITTEN
         .lock()
@@ -925,14 +822,11 @@ pub fn last_written(file: &Path) -> Option<String> {
         .get(file)
         .cloned()
 }
-/// Writes `bytes` to `path` so a crash leaves either the old or the new file.
-/// A symlinked file is written through its link, so it stays a link.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
     let resolved = resolve_link(path)?;
     let path = resolved.as_path();
     let folder = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(folder).map_err(io)?;
-    // Unique per write, so two writers never share a temporary file.
     let unique = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = folder.join(format!(
         ".{}.{}.{unique}.tmp",
@@ -949,7 +843,6 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
     fs::rename(&temporary, path).map_err(io)
 }
 
-/// Where a symlinked file points, or `path` itself when it is not a link.
 fn resolve_link(path: &Path) -> Result<PathBuf, ConfigError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => fs::canonicalize(path).map_err(io),
@@ -959,7 +852,6 @@ fn resolve_link(path: &Path) -> Result<PathBuf, ConfigError> {
     }
 }
 
-/// The user's home folder: `HOME`, or `USERPROFILE` on Windows.
 pub fn home_folder() -> Option<PathBuf> {
     #[cfg(windows)]
     let home = std::env::var_os("USERPROFILE");
@@ -968,27 +860,19 @@ pub fn home_folder() -> Option<PathBuf> {
     home.filter(|h| !h.is_empty()).map(PathBuf::from)
 }
 
-/// The configuration folder used until another is chosen: `~/.config/nimble`
-/// on every system, ignoring `XDG_CONFIG_HOME` so one dotfiles layout works
-/// everywhere. A symlinked folder is kept as given, never resolved.
 pub fn default_folder(home: &Path) -> PathBuf {
     home.join(".config").join("nimble")
 }
 
-/// The configuration in one folder.
 #[derive(Debug, Clone)]
 pub struct ConfigStore {
     folder: PathBuf,
-    /// This computer's own data folder, which holds an unfinished Workspace
-    /// edit. `None` keeps no such record.
     local: Option<PathBuf>,
 }
 
-/// One file as loaded: its namespaces and why its last good copy was used.
 type Loaded = (BTreeMap<String, Value>, Option<String>);
 
 impl ConfigStore {
-    /// A store over `folder`. Nothing is read until [`Self::load`].
     pub fn new(folder: impl Into<PathBuf>) -> Self {
         Self {
             folder: folder.into(),
@@ -996,25 +880,20 @@ impl ConfigStore {
         }
     }
 
-    /// The same store, settling any unfinished Workspace edit recorded in
-    /// `local`, this computer's own data folder, before it reads or saves.
     pub(crate) fn with_local(mut self, local: impl Into<PathBuf>) -> Self {
         self.local = Some(local.into());
         self
     }
 
-    /// What the `#:schema` line of the file `name` points at.
     fn schema(&self, name: &str) -> String {
         let folder = self.local.as_deref().map(super::schemas::folder);
         super::schemas::reference(folder.as_deref(), name)
     }
 
-    /// The folder holding the configuration.
     pub fn folder(&self) -> &Path {
         &self.folder
     }
 
-    /// The path of the configuration file `name`, as given (never resolved).
     pub fn file(&self, name: &str) -> PathBuf {
         self.folder.join(file_name(name))
     }
@@ -1027,7 +906,6 @@ impl ConfigStore {
         }
     }
 
-    /// The Bench recipe filename stem in this folder, including a dangling link.
     pub fn bench_file(&self) -> Result<&'static str, ConfigError> {
         if self.present(LEGACY_BENCHES)? {
             if self.present(BENCHES)? {
@@ -1063,10 +941,6 @@ impl ConfigStore {
         }
     }
 
-    /// Where the last good copy of the file `name` is kept: in this
-    /// computer's local data folder, in a folder for each configuration
-    /// folder, so the files a user edits are the only ones in theirs. A store
-    /// with no local data folder keeps it beside the file.
     fn last_good(&self, name: &str) -> PathBuf {
         match &self.local {
             Some(local) => local
@@ -1080,8 +954,6 @@ impl ConfigStore {
         }
     }
 
-    /// Whether nothing was ever saved here: no configuration file and no
-    /// last good copy, as on the first run.
     pub fn is_new(&self) -> bool {
         FILES.iter().all(|(name, _)| {
             matches!(self.present(name), Ok(false)) && !self.last_good(name).exists()
@@ -1096,7 +968,6 @@ impl ConfigStore {
         }
     }
 
-    /// The revision of the file `name` on disk now.
     pub fn file_revision(&self, name: &str) -> Result<String, ConfigError> {
         match self.read(name) {
             Ok(bytes) => Ok(revision(bytes.as_deref())),
@@ -1105,7 +976,6 @@ impl ConfigStore {
         }
     }
 
-    /// The configuration's revision now: every file's revision.
     pub fn current_revision(&self) -> Result<String, ConfigError> {
         let mut combined = String::new();
         for (name, _) in FILES {
@@ -1142,8 +1012,6 @@ impl ConfigStore {
         }
     }
 
-    /// Reads every file. An unreadable file falls back to its last good
-    /// copy, which is reported; a missing file holds nothing.
     pub fn load(&self) -> Result<ConfigSnapshot, ConfigError> {
         let _guard = write_guard();
         self.check_workspace_edit()?;
@@ -1167,8 +1035,6 @@ impl ConfigStore {
         })
     }
 
-    /// Why a file holding one of `namespaces` opened from its last good copy
-    /// or cannot be chosen, for a feature that saves only to those files.
     pub(crate) fn problem_with(&self, namespaces: &[&str]) -> Result<Option<String>, ConfigError> {
         let _guard = write_guard();
         self.check_workspace_edit()?;
@@ -1188,8 +1054,6 @@ impl ConfigStore {
         Ok((!problems.is_empty()).then(|| problems.join(" ")))
     }
 
-    /// Reads every file without refreshing the last good copies, for callers
-    /// that poll often. A missing file holds nothing.
     pub fn peek(&self) -> Result<ConfigDocument, ConfigError> {
         let _guard = write_guard();
         self.check_workspace_edit()?;
@@ -1202,9 +1066,6 @@ impl ConfigStore {
         Ok(document)
     }
 
-    /// Reads one namespace from its own file only, without refreshing the
-    /// last good copy, for callers that poll often: a broken file elsewhere
-    /// never stops it. A missing file or namespace is `None`.
     pub fn peek_namespace(&self, namespace: &str) -> Result<Option<Value>, ConfigError> {
         let _guard = write_guard();
         self.check_workspace_edit()?;
@@ -1215,9 +1076,6 @@ impl ConfigStore {
         })
     }
 
-    /// Reads one namespace from its own file, falling back to that file's
-    /// last good copy when it is broken, without writing anything. A missing
-    /// file or namespace is `None`.
     pub fn read_namespace(&self, namespace: &str) -> Result<Option<Value>, ConfigError> {
         let _guard = write_guard();
         self.check_workspace_edit()?;
@@ -1225,10 +1083,6 @@ impl ConfigStore {
         Ok(self.load_file(file, false)?.0.remove(namespace))
     }
 
-    /// Changes one namespace as it is on disk now, under the write lock, so
-    /// nothing written between the read and the write is lost. A broken file
-    /// is refused rather than overwritten. Returns the configuration's
-    /// revision after the write.
     pub fn modify_namespace(
         &self,
         namespace: &str,
@@ -1248,10 +1102,6 @@ impl ConfigStore {
         self.current_revision()
     }
 
-    /// The namespaces the file `name` holds on disk now, for a save onto it.
-    /// A file that cannot be read is refused rather than overwritten: its
-    /// last good copy is only a fallback to read, so an edit someone is
-    /// making to it outside Nimble, comments and all, is never lost.
     fn writable(&self, name: &str) -> Result<BTreeMap<String, Value>, ConfigError> {
         let Some(bytes) = self.read(name)? else {
             return Ok(BTreeMap::new());
@@ -1262,9 +1112,6 @@ impl ConfigStore {
         })
     }
 
-    /// Writes one file's namespaces onto its current text, refusing a file
-    /// that cannot be read. The caller holds the write lock and has checked
-    /// the revision.
     fn write_file(
         &self,
         name: &str,
@@ -1291,8 +1138,6 @@ impl ConfigStore {
         Ok(written)
     }
 
-    /// Writes every namespace, if every file is still at `based_on`.
-    /// Files whose namespaces are all missing are left alone.
     pub fn save(&self, document: &ConfigDocument, based_on: &str) -> Result<String, ConfigError> {
         for name in document.namespaces.keys() {
             check_namespace(name)?;
@@ -1330,8 +1175,6 @@ impl ConfigStore {
         Ok(combined)
     }
 
-    /// Replaces one namespace, keeping the rest of its file as it is on
-    /// disk, if that file is still at its part of `based_on`.
     pub fn save_namespace(
         &self,
         name: &str,
@@ -1341,7 +1184,6 @@ impl ConfigStore {
         self.update_namespace(name, based_on, |_| Ok(value))
     }
 
-    /// Saves a namespace on its existing revision with access to its raw fields.
     pub fn update_namespace(
         &self,
         name: &str,
@@ -1374,7 +1216,6 @@ impl ConfigStore {
         Ok(with_revision_part(&current, file, &written))
     }
 
-    /// The configuration files this folder holds now, by name.
     fn files(&self) -> Result<BTreeMap<&'static str, Vec<u8>>, ConfigError> {
         let mut files = BTreeMap::new();
         for (name, _) in Self::active_files(Some(self.bench_file()?)) {
@@ -1385,7 +1226,6 @@ impl ConfigStore {
         Ok(files)
     }
 
-    /// Backs up every configuration file in one zip. A Bench filename conflict blocks export.
     pub fn export(&self, path: &Path) -> Result<(), ConfigError> {
         let _guard = write_guard();
         self.check_workspace_edit()?;
@@ -1407,8 +1247,6 @@ impl ConfigStore {
         write_atomic(path, &buffer.into_inner())
     }
 
-    /// Replaces every configuration file with the ones in the zip at `path`.
-    /// Nothing is run.
     pub fn import(&self, path: &Path, based_on: &str) -> Result<String, ConfigError> {
         let file = fs::File::open(path).map_err(io)?;
         let mut archive = zip::ZipArchive::new(file)
@@ -1425,16 +1263,11 @@ impl ConfigStore {
         self.replace_files(&files, based_on)
     }
 
-    /// Replaces every configuration file with the ones in `folder`.
-    /// Nothing is run.
     pub fn import_folder(&self, folder: &Path, based_on: &str) -> Result<String, ConfigError> {
         let files = ConfigStore::new(folder).files()?;
         self.replace_files(&files, based_on)
     }
 
-    /// Writes `files` as they are, comments and all, removing the files they
-    /// leave out, if every file is still at `based_on`. Every file is checked
-    /// before anything is written.
     fn replace_files(
         &self,
         files: &BTreeMap<&'static str, Vec<u8>>,
@@ -1505,7 +1338,6 @@ impl ConfigStore {
                 }
                 None => {
                     if self.is_link(name) {
-                        // Keep a link as given: empty the file it points to.
                         let bytes = new_file(&self.schema(name)).into_bytes();
                         let written = revision(Some(bytes.as_slice()));
                         LAST_WRITTEN
@@ -1526,8 +1358,6 @@ impl ConfigStore {
         Ok(combined)
     }
 
-    /// The text of the configuration file `name` and its revision, to open
-    /// it for editing. A missing file reads as the text a new one starts with.
     pub fn read_text(&self, name: &str) -> Result<(String, String), ConfigError> {
         check_file(name)?;
         let _guard = write_guard();
@@ -1543,10 +1373,6 @@ impl ConfigStore {
         }
     }
 
-    /// Saves `text` as the configuration file `name`, exactly as written, if
-    /// it has no problems and the file is still at `based_on` (the file's own
-    /// revision from [`Self::read_text`]). The problems are returned instead
-    /// when there are any; the configuration's revision when it was saved.
     pub fn save_text(
         &self,
         name: &str,
@@ -1585,13 +1411,10 @@ impl ConfigStore {
         Ok(Ok(self.current_revision()?))
     }
 
-    /// Whether a config file is linked into this folder.
     pub fn is_link(&self, name: &str) -> bool {
         fs::symlink_metadata(self.file(name)).is_ok_and(|m| m.file_type().is_symlink())
     }
 
-    /// Renames an existing v1 recipe file with its bytes intact. A Stow link
-    /// must be renamed by its owner so the source and link agree.
     pub fn rename_bench_file(&self, based_on: &str) -> Result<(), ConfigError> {
         let _guard = write_guard();
         self.check_workspace_edit()?;
@@ -1617,8 +1440,6 @@ impl ConfigStore {
         parse(LEGACY_BENCHES, &bytes)?;
         let old = self.file(LEGACY_BENCHES);
         let new = self.file(BENCHES);
-        // A hard link claims the new name without overwriting a file created
-        // after the revision check. Both names refer to the original bytes.
         fs::hard_link(&old, &new).map_err(io)?;
         if let Err(error) = fs::remove_file(&old) {
             let _ = fs::remove_file(&new);
@@ -1630,8 +1451,6 @@ impl ConfigStore {
         Ok(())
     }
 
-    /// Moves to `to`. Files `to` already holds are used as they are; only
-    /// the missing ones are copied there.
     pub fn relocate(&self, to: &Path) -> Result<ConfigStore, ConfigError> {
         let target = ConfigStore {
             folder: to.to_path_buf(),
@@ -1655,18 +1474,13 @@ impl ConfigStore {
     }
 }
 
-/// One file in a Workspace edit, with its bytes before and after, so replay
-/// can finish the edit, undo it or recognise a change made outside Nimble.
 #[derive(Serialize, Deserialize)]
 struct WorkspaceWrite {
     name: String,
-    /// `None` when the file did not exist.
     before: Option<Vec<u8>>,
     after: Vec<u8>,
 }
 
-/// An unfinished Workspace edit. It lives in this computer's own data folder
-/// beside the parked-window journal, never in a shared configuration folder.
 #[derive(Serialize, Deserialize)]
 struct WorkspaceIntent {
     folder: PathBuf,
@@ -1676,11 +1490,8 @@ struct WorkspaceIntent {
 const WORKSPACE_EDITS: &str = "workspace-edit.json";
 const RECOVERY_JOURNAL: &str = "desk-recovery.json";
 
-/// Why Nimble last undid or set aside an unfinished Workspace edit.
 static EDIT_NOTICE: Mutex<Option<String>> = Mutex::new(None);
 
-/// Why Nimble last undid or set aside an unfinished Workspace edit, for the
-/// editor to show until the next Workspace edit succeeds.
 pub(crate) fn workspace_edit_notice() -> Option<String> {
     EDIT_NOTICE
         .lock()
@@ -1692,16 +1503,12 @@ fn set_edit_notice(notice: Option<String>) {
     *EDIT_NOTICE.lock().unwrap_or_else(|p| p.into_inner()) = notice;
 }
 
-/// How an unfinished Workspace edit is settled.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Replay {
-    /// After a crash: finish it, or undo it when it cannot finish.
     Finish,
-    /// While running: undo it, since memory still holds the old state.
     Undo,
 }
 
-/// Which of its two versions a file in an unfinished edit holds now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Holds {
     Before,
@@ -1711,12 +1518,9 @@ enum Holds {
 
 #[cfg(test)]
 thread_local! {
-    /// Durable writes to allow, then how many to fail, to test faults.
     static WRITE_FAULTS: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
 }
 
-/// Lets `allowed` durable writes on this thread succeed, then fails the
-/// next `failures`; `None` stops the faults.
 #[cfg(test)]
 pub(crate) fn fail_durable_writes(faults: Option<(usize, usize)>) {
     WRITE_FAULTS.with(|cell| cell.set(faults));
@@ -1749,17 +1553,12 @@ fn edit_file_label(name: &str) -> String {
 }
 
 impl ConfigStore {
-    /// Whether an unfinished Workspace edit is waiting to be settled.
     pub(crate) fn has_workspace_edit(&self) -> bool {
         self.local
             .as_ref()
             .is_some_and(|local| fs::symlink_metadata(local.join(WORKSPACE_EDITS)).is_ok())
     }
 
-    /// Settles an unfinished Workspace edit before anything reads or saves,
-    /// so a partial edit is never served. While Nimble runs, memory holds the
-    /// old state, so the edit is undone. Only a failure to write the old
-    /// files back keeps it waiting, and the next read tries again.
     fn check_workspace_edit(&self) -> Result<(), ConfigError> {
         let Some(local) = &self.local else {
             return Ok(());
@@ -1774,10 +1573,6 @@ impl ConfigStore {
         Ok(())
     }
 
-    /// Settles an edit interrupted by a crash, at startup before the manager
-    /// opens the parked-window journal. It finishes the edit, or undoes it
-    /// when it cannot. A file changed outside Nimble since keeps that change.
-    /// Returns why the edit was undone or set aside.
     pub(crate) fn recover_workspace_edit(&self) -> Result<Option<String>, ConfigError> {
         let Some(local) = &self.local else {
             return Ok(None);
@@ -1805,13 +1600,10 @@ impl ConfigStore {
         {
             Ok(current) if current == write.before => Holds::Before,
             Ok(Some(current)) if current == write.after => Holds::After,
-            // An unreadable file is treated as changed outside Nimble and left alone.
             _ => Holds::Outside,
         }
     }
 
-    /// Writes every file still at its old version. A file at neither version
-    /// is a conflict.
     fn finish_workspace_edit(
         &self,
         data: &Path,
@@ -1834,14 +1626,11 @@ impl ConfigStore {
             after_write()?;
         }
         for write in writes.iter().filter(|write| write.name != RECOVERY_JOURNAL) {
-            // The last good copy is only a fallback, so a failure here keeps the edit.
             let _ = write_atomic(&self.last_good(&write.name), &write.after);
         }
         Ok(())
     }
 
-    /// Puts back the old version of every file that holds the new one. A
-    /// file changed outside Nimble is left as it is.
     fn undo_workspace_edit(
         &self,
         data: &Path,
@@ -1874,8 +1663,6 @@ impl ConfigStore {
         failure.map_or(Ok(()), Err)
     }
 
-    /// Checks that every file in an edit can be replaced before recording
-    /// the edit, so a read-only file or folder refuses the edit up front.
     fn check_writable(&self, data: &Path, writes: &[WorkspaceWrite]) -> Result<(), ConfigError> {
         for write in writes {
             let refused = || {
@@ -1885,7 +1672,6 @@ impl ConfigStore {
                 ))
             };
             let target = resolve_link(&self.workspace_path(&write.name, data)?)?;
-            // Replacing a read-only file fails on Windows; elsewhere only the folder matters.
             #[cfg(windows)]
             if fs::metadata(&target).is_ok_and(|metadata| metadata.permissions().readonly()) {
                 return Err(refused());
@@ -1911,11 +1697,6 @@ impl ConfigStore {
         Ok(())
     }
 
-    /// Checks and edits the relevant files together. `data` is this
-    /// computer's own data folder, holding the parked-window journal and the
-    /// record of the edit. The record is the commit point: an edit that fails
-    /// after it is undone at once, and startup settles one cut short by a
-    /// crash before the configuration or the journal is read.
     pub(crate) fn edit_workspaces(
         &self,
         based_on: &str,
@@ -2012,8 +1793,6 @@ impl ConfigStore {
             writes,
         };
         if let Err(error) = self.commit_workspace_edit(data, &intent, || Ok(())) {
-            // Memory still holds the old state, so put the old files back.
-            // If that fails too, the record stays and the next read retries.
             let _ = settle_workspace_edit(data, Replay::Undo);
             return Err(error);
         }
@@ -2035,11 +1814,6 @@ impl ConfigStore {
     }
 }
 
-/// Settles the unfinished Workspace edit recorded in `local`, if any. It is
-/// finished (with [`Replay::Finish`]) or undone, and the record removed. A
-/// file changed outside Nimble keeps that change while the rest is undone.
-/// Returns why the edit was undone or set aside. Only a failure to put the
-/// old files back keeps the record, so nothing is left half-applied.
 fn settle_workspace_edit(local: &Path, replay: Replay) -> Result<Option<String>, ConfigError> {
     let record = local.join(WORKSPACE_EDITS);
     let bytes = match fs::read(&record) {
@@ -2060,8 +1834,6 @@ fn settle_workspace_edit(local: &Path, replay: Replay) -> Result<Option<String>,
         .iter()
         .map(|write| store.found(write, local))
         .collect();
-    // Recovering parked windows rewrites the journal, so only the
-    // configuration files can have changed outside Nimble.
     let outside: Vec<_> = intent
         .writes
         .iter()
@@ -2070,7 +1842,6 @@ fn settle_workspace_edit(local: &Path, replay: Replay) -> Result<Option<String>,
         .map(|(write, _)| file_name(&write.name))
         .collect();
     let notice = if found.iter().all(|found| *found == Holds::Before) {
-        // Nothing was written yet.
         None
     } else if !outside.is_empty() {
         store.undo_workspace_edit(local, &intent.writes)?;
@@ -2096,7 +1867,6 @@ fn settle_workspace_edit(local: &Path, replay: Replay) -> Result<Option<String>,
     Ok(notice)
 }
 
-/// A file's bytes, or `None` when there is no file (not even a dangling link).
 fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, ConfigError> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
@@ -2128,8 +1898,6 @@ fn write_durable(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
     Ok(())
 }
 
-/// Align named entries before the general TOML merge so comments follow
-/// their Workspace even when the position or name changes.
 fn align_workspace_tables(
     text: String,
     desks: Option<&Value>,
@@ -2174,8 +1942,6 @@ fn align_workspace_tables(
             *item = toml_edit::value(toml_edit::Array::new());
             doc.to_string()
         } else {
-            // Empty placeholder tables have no fields to render. Fill in the
-            // edited fields before re-parsing the aligned document.
             let values = to_toml(&Value::Array(named.clone())).expect("named rows are TOML");
             merge_item(item, &values, 2);
             doc.to_string()
@@ -2207,8 +1973,6 @@ fn align_workspace_tables(
     text
 }
 
-/// Keep Workspace headers in their original part of the document when their
-/// order changes. Each moved row carries its own comments and nested tables.
 fn place_workspace_tables(mut entries: Vec<Table>) -> ArrayOfTables {
     let mut positions: Vec<_> = entries.iter().filter_map(Table::position).collect();
     if !positions.is_sorted() {
@@ -2229,8 +1993,6 @@ fn place_workspace_tables(mut entries: Vec<Table>) -> ArrayOfTables {
         if table.position().is_some() {
             previous = last_table_position(&table);
         } else {
-            // Unpositioned tables otherwise inherit whichever section the
-            // serializer visited last, which can be outside Workspaces.
             table.set_position(previous);
         }
         result.push(table);
@@ -2238,7 +2000,6 @@ fn place_workspace_tables(mut entries: Vec<Table>) -> ArrayOfTables {
     result
 }
 
-/// A new sibling can share this position and follow the row's last child.
 fn last_table_position(table: &Table) -> Option<isize> {
     table.iter().fold(table.position(), |position, (_, item)| {
         let child = match item {
@@ -2250,7 +2011,6 @@ fn last_table_position(table: &Table) -> Option<isize> {
     })
 }
 
-/// Moves the TOML key's comments along with a renamed display override.
 fn align_override_keys(text: String, old: &str, new: &str) -> String {
     let Ok(mut doc) = text.parse::<DocumentMut>() else {
         return text;
@@ -2273,7 +2033,6 @@ fn align_override_keys(text: String, old: &str, new: &str) -> String {
     doc.to_string()
 }
 
-/// Where the chosen folder is remembered, in the app's own config folder.
 pub const LOCATION_FILE: &str = "config-location.json";
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -2281,7 +2040,6 @@ struct Location {
     folder: PathBuf,
 }
 
-/// The chosen configuration folder, or `default` when none was chosen.
 pub fn read_location(app_config: &Path, default: &Path) -> PathBuf {
     fs::read(app_config.join(LOCATION_FILE))
         .ok()
@@ -2289,7 +2047,6 @@ pub fn read_location(app_config: &Path, default: &Path) -> PathBuf {
         .map_or_else(|| default.to_path_buf(), |l| l.folder)
 }
 
-/// Remembers the chosen configuration folder.
 pub fn write_location(app_config: &Path, folder: &Path) -> Result<(), ConfigError> {
     let bytes = serde_json::to_vec(&Location {
         folder: folder.to_path_buf(),
@@ -2335,8 +2092,6 @@ mod tests {
         assert_eq!(Some(problem), store.problem_with(&["tiling"]).unwrap());
     }
 
-    /// A rename across the three files and the parked-window journal, set up
-    /// at its old versions.
     fn rename_edit(store: &ConfigStore, local: &Path) -> WorkspaceIntent {
         let mut writes = Vec::new();
         for (name, before, after) in [
@@ -2376,7 +2131,6 @@ mod tests {
         }
     }
 
-    /// Commits `intent` and stops the process after `files` replacements.
     fn crash_after(store: &ConfigStore, local: &Path, intent: &WorkspaceIntent, files: usize) {
         let mut written = 0;
         let _lock = write_guard();
@@ -2449,7 +2203,6 @@ mod tests {
             let (dir, store) = store();
             let local = tempfile::tempdir().unwrap();
             let intent = rename_edit(&store, local.path());
-            // tiling.toml and the Bench file were replaced before the crash.
             crash_after(&store, local.path(), &intent, 2);
             let pulled = "[workspaces]\nnamed = [{ name = 'Pulled' }]\n# from dotfiles\n";
             fs::write(store.file(outside), pulled).unwrap();
@@ -2518,7 +2271,6 @@ mod tests {
         fs::rename(store.file(name), &target).unwrap();
         std::os::unix::fs::symlink(&target, store.file(name)).unwrap();
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
-        // Root can write anywhere, so the folder would not be read-only.
         if fs::File::create(locked.join("probe")).is_ok() {
             fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
             return None;
@@ -2649,13 +2401,11 @@ mod tests {
                 || Ok(Some(intent.writes[3].after.clone())),
             )
         };
-        // The record and tiling.toml are written, then the journal fails.
         fail_durable_writes(Some((2, 1)));
         assert!(rename(&store).is_err());
         assert!(!store.has_workspace_edit(), "undone at once");
         assert_eq!(holds(&store, local.path(), &intent), [Holds::Before; 4]);
 
-        // Undoing fails too, so the record waits and reads keep retrying.
         fail_durable_writes(Some((2, usize::MAX)));
         assert!(rename(&store).is_err());
         assert!(store.has_workspace_edit());
@@ -2692,7 +2442,6 @@ mod tests {
         let output = dir.path().join("export.zip");
         store.export(&output).unwrap();
         let mut archived = zip::ZipArchive::new(fs::File::open(output).unwrap()).unwrap();
-        // computers.toml, which v1 kept, is no longer part of a configuration.
         assert_eq!(archived.len(), 3);
         for file in ["workspaces", "tiling", "leaders"] {
             let name = file_name(file);
@@ -2702,7 +2451,6 @@ mod tests {
         }
         assert!(!store.file(BENCHES).exists());
 
-        // Explicit migration is byte for byte and changes the optimistic revision.
         store.rename_bench_file(&rev).unwrap();
         assert!(!store.file(LEGACY_BENCHES).exists());
         assert_eq!(
@@ -2883,8 +2631,6 @@ workspaceChanged = "sketchybar --trigger nimble" # bar
         std::os::unix::fs::symlink(dotfiles.join("tiling.toml"), store.file("tiling")).unwrap();
         let revision = store.current_revision().unwrap();
         let mut namespace = store.peek_namespace("tiling").unwrap().unwrap();
-        // What the Keys and Events screens send: one new key pair, one
-        // rebound key and the other hook.
         let direct = namespace["shortcuts"]["direct"].as_object_mut().unwrap();
         direct.insert("Alt+2".into(), json!("workspace-switch Web"));
         direct.insert("Alt+Shift+2".into(), json!("workspace-send-and-follow Web"));
@@ -2904,12 +2650,10 @@ workspaceChanged = "sketchybar --trigger nimble" # bar
                 )
                 .replace("# bar\n", "# bar\nfocusChanged = \"echo $NIMBLE_FOCUSED_APP\"\n")
         );
-        // Reloading gives back exactly what was saved.
         assert_eq!(
             store.peek_namespace("tiling").unwrap(),
             Some(namespace.clone())
         );
-        // An unchanged save writes the same bytes.
         store
             .save_namespace("tiling", namespace, &revision)
             .unwrap();
@@ -2981,7 +2725,6 @@ name = 'HISENSE' # by name
 inner = 6 # tight
 "
         );
-        // A renamed entry keeps its comments where it is.
         namespace["displays"][0]["name"] = json!("HISENSE 55");
         store
             .save_namespace("tiling", namespace.clone(), &revision)
@@ -3030,7 +2773,6 @@ inner = 7
             Some(namespace.clone())
         );
 
-        // And back to separate values, on the same lines.
         namespace["inner"] = json!({"horizontal": 5, "vertical": 9});
         namespace["displays"][0]["inner"] = json!({"vertical": 3});
         store
@@ -3158,7 +2900,6 @@ vertical = 12 # rows
         let (_dir, store) = self::store();
         super::super::settings::save(&store, "deskDisplays", json!({"Code":"built-in"})).unwrap();
         let (saved, _) = store.read_text("settings").unwrap();
-        // A new file takes the Workspace spelling.
         assert!(saved.contains("workspaceDisplays"), "{saved}");
     }
 
@@ -3501,7 +3242,6 @@ vertical = 12 # rows
         assert!(!recovered.contains('\n'), "{recovered}");
         assert_eq!(snapshot.document.namespaces["leader"], json!({"v": "good"}));
 
-        // Every way of saving leaves the file, comment and all, as it is.
         let refused = store.save_namespace("leader", json!({"v": "mine"}), &snapshot.revision);
         assert!(
             matches!(&refused, Err(ConfigError::Broken(p)) if p == &recovered),
@@ -3528,7 +3268,6 @@ vertical = 12 # rows
         assert_eq!(fs::read_to_string(&path).unwrap(), broken);
         assert!(!dir.path().join("settings.toml").exists());
 
-        // Fixed outside Nimble, it saves again.
         fs::write(&path, format!("{good}# Mine\n")).unwrap();
         let rev = with_revision_part(&rev, "leaders", &store.file_revision("leaders").unwrap());
         store
@@ -3694,7 +3433,6 @@ vertical = 12 # rows
         assert!(!dir.path().join(last_good_name("leaders")).exists());
         let errors = check_text("tiling", "version = 1\ninner = 4\n[desks]\nnamed = 3\n");
         assert_eq!(errors.len(), 1, "{errors:?}");
-        // The complaint quotes the value, so it points at it.
         assert_eq!((errors[0].line, errors[0].column), (4, 9), "{errors:?}");
     }
 
@@ -3747,13 +3485,11 @@ vertical = 12 # rows
         assert!(store.last_good("leaders").starts_with(local.path()));
         assert!(store.last_good("leaders").exists());
         assert!(!dir.path().join(last_good_name("leaders")).exists());
-        // Each configuration folder has its own, so switching folders keeps them apart.
         let elsewhere = tempfile::tempdir().unwrap();
         let other = ConfigStore::new(elsewhere.path()).with_local(local.path());
         assert_ne!(store.last_good("leaders"), other.last_good("leaders"));
         assert!(other.is_new());
         assert!(!store.is_new());
-        // A broken file recovers from it.
         fs::write(store.file("leaders"), "version = ").unwrap();
         assert!(store.load().unwrap().recovered_from.is_some());
     }

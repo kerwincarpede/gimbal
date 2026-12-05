@@ -22,7 +22,6 @@ import {
 } from "./types";
 import "./runtime.css";
 
-/** An app's initials on a coloured tile. */
 export function AppTile({ name, size = 28 }: { name: string; size?: number }) {
   return (
     <span className={`tile t${tileTone(name)}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.44) }} aria-hidden="true">
@@ -34,19 +33,14 @@ export function AppTile({ name, size = 28 }: { name: string; size?: number }) {
 interface PickerProps {
   platform: Platform;
   title: string;
-  /** Apps already in the list, shown as added. */
   taken?: AppId[];
   onPick: (name: string, app: AppId) => void;
   onClose: () => void;
-  /** A word beside an app, such as the rule it already has. */
   note?: (app: InstalledApp) => string | undefined;
-  /** Offer the picker's own way to enter an app ID by hand. Defaults to true. */
   manualEntry?: boolean;
-  /** Search box label. */
   searchLabel?: string;
 }
 
-/** A searchable picker of installed apps, with a small link to enter an ID by hand. */
 export function AppPicker({ platform, title, taken = [], onPick, onClose, note, manualEntry = true, searchLabel = "Search apps" }: PickerProps) {
   const apps = useInstalledApps();
   const [query, setQuery] = useState("");
@@ -56,7 +50,6 @@ export function AppPicker({ platform, title, taken = [], onPick, onClose, note, 
   const [name, setName] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const ids = useId();
-  // The picker opens under its field, often at the bottom of a scrolled panel: bring all of it into view.
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     root.current?.scrollIntoView?.({ block: "nearest" });
@@ -65,7 +58,6 @@ export function AppPicker({ platform, title, taken = [], onPick, onClose, note, 
   const shown = (apps ?? []).filter((app) => app.name.toLowerCase().includes(q));
   const isTaken = (app: InstalledApp) => taken.some((other) => sameAppIdentity(other, app.app));
   const highlighted = cursor >= 0 && cursor < shown.length ? cursor : -1;
-  // Arrow keys move the highlight and Enter chooses it; focus stays in the search box.
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (step && shown.length) {
@@ -154,7 +146,6 @@ const TYPE_NAMES: Record<Target["type"], string> = {
   command: "Command",
 };
 
-/** The types the type menu offers: a list of websites is a Website with more addresses. */
 const TYPE_CHOICES = (Object.keys(TYPE_NAMES) as Target["type"][]).filter((type) => type !== "urls");
 
 const APP_KIND_NAMES: Record<AppId["kind"], string> = {
@@ -168,11 +159,9 @@ interface FieldsProps {
   target: Target;
   platform: Platform;
   onChange: (target: Target, pickedName?: string) => void;
-  /** Let the user choose what kind of target this is. */
   typeChoice?: boolean;
 }
 
-/** Edits this computer's target: an app, a folder, a website or a command. */
 export function TargetFields({ target, platform, onChange, typeChoice = true }: FieldsProps) {
   const ids = useId();
   const [picking, setPicking] = useState(false);
@@ -248,15 +237,10 @@ export function TargetFields({ target, platform, onChange, typeChoice = true }: 
   );
 }
 
-/**
- * One website's address, or several opened in order: add, reorder and
- * remove addresses, or paste a list with one address per line.
- */
 function LinksField({ links, invalid, suffix, onChange }: { links: string[]; invalid: boolean; suffix: string; onChange: (links: string[]) => void }) {
   const ids = useId();
   const many = links.length > 1;
   const root = useRef<HTMLDivElement>(null);
-  // Focus follows a newly added address.
   const added = useRef(false);
   useEffect(() => {
     if (!added.current) return;
@@ -288,7 +272,6 @@ function LinksField({ links, invalid, suffix, onChange }: { links: string[]; inv
               autoComplete="off"
               onChange={(e) => set(index, e.target.value)}
               onPaste={(e) => {
-                // A pasted list of addresses, one per line, fills one row each.
                 const lines = e.clipboardData.getData("text").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
                 if (lines.length < 2) return;
                 e.preventDefault();
@@ -315,7 +298,6 @@ function LinksField({ links, invalid, suffix, onChange }: { links: string[]; inv
   );
 }
 
-/** The script and its folder, with the limits under an advanced disclosure. */
 export function CommandFields({ command, onChange }: { command: CommandSpec; onChange: (command: CommandSpec) => void }) {
   const ids = useId();
   const envText = command.env.map((v) => `${v.name}=${v.value}`).join("\n");

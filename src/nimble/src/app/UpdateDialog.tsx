@@ -29,7 +29,6 @@ function Changes({ info }: { info: UpdateInfo }) {
   );
 }
 
-/** The heading of each state: Nimble's mark in a pose for the state, or an icon when something went wrong. */
 function Head({ title, lead, icon }: { title: string; lead?: string; icon: ReactNode }) {
   return (
     <div className="upd-head">
@@ -42,17 +41,10 @@ function Head({ title, lead, icon }: { title: string; lead?: string; icon: React
   );
 }
 
-/** The mark in a pose, at a size that shows its slot. */
 const mark = (pose: MarkPose, fill: number | null = null) => <NimbleMark size={44} pose={pose} fill={fill} />;
 
-/** An icon in a soft square, for when something went wrong. */
 const warn = <span className="upd-icon" aria-hidden="true"><Icon name="warn" /></span>;
 
-/**
- * What the updater is doing, and the choices it needs from the user:
- * checking, up to date, an update with what it brings, its install's
- * progress, or why a check or install failed.
- */
 export default function UpdateDialog({ updates }: { updates: Updates }) {
   const { version, available, state, error, installing, installError, closeDialog } = updates;
   const current = available?.info.current ?? version ?? "";

@@ -24,7 +24,6 @@ function expectReading(label: string, glyphs: string) {
   const display = widget.querySelector(".bar-system-value");
   expect(display).toHaveAttribute("aria-hidden", "true");
 
-  // jsdom doesn't paint the clips; check which real glyph occupies each clip's first row.
   const strips = display?.querySelectorAll<HTMLElement>(".bar-system-glyph-strip") ?? [];
   const selected = Array.from(strips, (strip) => {
     const offset = /^translate3d\(0, (-?\d+)em, 0\)$/.exec(strip.style.transform);

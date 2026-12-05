@@ -1,60 +1,42 @@
-//! What the bar and its panel show: balances, pace, age and warnings.
-
 use serde::Serialize;
 
 use super::model::{Limit, Provider, Readings};
 
-/// Minimum time before a reading without a failed check becomes stale.
 pub(super) const STALE_AFTER: i64 = 900;
 
-/// How a balance or a pace is shown. Mirrors `AiTone` in `src/bar/ai-usage/api.ts`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Tone {
-    /// A healthy balance.
     #[default]
     Ok,
-    /// Below 30%. Being behind pace shows as the pace mark and a warning,
-    /// so a full balance never reads as low.
     Warn,
-    /// Below 10%.
     Bad,
 }
 
-/// The bar's ring. Mirrors `AiSummary` in `src/bar/ai-usage/api.ts`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Summary {
-    /// The lowest provider balance (see `Balance`). `None` is no reading.
     pub percent: Option<u8>,
     pub tone: Tone,
     pub stale: bool,
-    /// Whole minutes since the lowest balance's provider was checked, when stale.
     pub age_minutes: Option<u64>,
     pub provider: Option<String>,
     pub limit: Option<String>,
-    /// Each provider's lowest balance, in provider-id order, for By provider.
     pub balances: Vec<Balance>,
 }
 
-/// What one provider has left to use now: its session window, or 0 once any
-/// of its limits has run out. Mirrors `AiBalance` in `src/bar/ai-usage/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Balance {
     pub id: String,
     pub name: String,
-    /// `None` when the provider has no reading.
     pub percent: Option<u8>,
     pub tone: Tone,
     pub stale: bool,
-    /// Whole minutes since the provider was checked, when stale.
     pub age_minutes: Option<u64>,
-    /// The limiting window's name.
     pub limit: Option<String>,
 }
 
-/// Whether a limit is a provider's short session window, such as "5-hour".
 fn is_session(name: &str) -> bool {
     name == "Session"
         || name
@@ -62,8 +44,6 @@ fn is_session(name: &str) -> bool {
             .is_some_and(|hours| !hours.is_empty() && hours.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The limit a provider's balance shows: one that has run out, since nothing
-/// is left to use then; else its lowest session window; else its lowest limit.
 fn shown_limit(limits: &[LimitView]) -> Option<&LimitView> {
     limits
         .iter()
@@ -91,28 +71,21 @@ fn balance(provider: &ProviderView) -> Balance {
     }
 }
 
-/// Mirrors `AiProvider` in `src/bar/ai-usage/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ProviderView {
     pub id: String,
     pub name: String,
     pub detail: Option<String>,
-    /// `fresh`, `stale` or `none` for a provider without a reading.
     pub status: &'static str,
     pub age_minutes: Option<u64>,
-    /// The provider's own error, if it reported one.
     pub message: Option<String>,
     pub limits: Vec<LimitView>,
-    /// The limit furthest behind pace.
     pub warning: Option<Warning>,
-    /// Resets the provider reports; `None` hides the resets chip.
     pub resets: Option<u32>,
-    /// Unix seconds when a provider that is limiting checks is next checked.
     pub retry_at: Option<i64>,
 }
 
-/// Mirrors `AiLimit` in `src/bar/ai-usage/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct LimitView {
@@ -120,33 +93,26 @@ pub(super) struct LimitView {
     pub group: Option<String>,
     pub remaining: u8,
     pub tone: Tone,
-    /// Unix seconds.
     pub resets_at: Option<i64>,
     pub resets_in_minutes: Option<u64>,
-    /// The balance left if used evenly until the reset.
     pub pace: Option<u8>,
-    /// How far the balance is under the pace line, in points, when it is.
     pub behind: Option<u8>,
 }
 
-/// Mirrors `AiWarning` in `src/bar/ai-usage/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Warning {
     pub limit: String,
     pub behind: u8,
-    /// Unix seconds, when the balance runs out at the rate used so far.
     pub runs_out_at: Option<i64>,
 }
 
-/// Everything shown, at one moment.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct View {
     pub summary: Summary,
     pub providers: Vec<ProviderView>,
 }
 
-/// A limit with its pace worked out.
 struct Paced {
     remaining: f64,
     pace: Option<f64>,
@@ -166,8 +132,6 @@ fn pace(limit: &Limit, now: i64) -> Paced {
     let left = (resets_at - now).clamp(0, window);
     let pace = 100.0 * left as f64 / window as f64;
     let behind = pace - limit.remaining;
-    // Only a limit under its line runs out early. What was used so far,
-    // spread over the time gone, projects the rest.
     let elapsed = window - left;
     let used = 100.0 - limit.remaining;
     let runs_out_at = (behind >= 0.5 && elapsed > 0 && used > 0.0)
@@ -294,7 +258,6 @@ fn summary(providers: &[ProviderView]) -> Summary {
     }
 }
 
-/// Works out the view of the latest readings at `now`, in Unix seconds.
 pub(super) fn build(readings: &Readings, now: i64, stale_after: i64) -> View {
     let providers: Vec<ProviderView> = readings
         .iter()
@@ -337,13 +300,11 @@ mod tests {
 
     #[test]
     fn pace_is_the_balance_left_if_used_evenly() {
-        // Half the week left, so an even pace has half the balance left.
         let on_pace = one(limit("Weekly", 50.0, Some(WEEK / 2)));
         assert_eq!(on_pace.limits[0].pace, Some(50));
         assert_eq!(on_pace.limits[0].behind, None);
         assert_eq!(on_pace.limits[0].tone, Tone::Ok);
         assert!(on_pace.warning.is_none());
-        // Ahead of the line: more left than an even pace.
         assert_eq!(
             one(limit("Weekly", 70.0, Some(WEEK / 2))).limits[0].behind,
             None
@@ -352,7 +313,6 @@ mod tests {
 
     #[test]
     fn a_limit_under_its_line_is_behind_and_projects_its_run_out() {
-        // 40% left with half the week gone: 18 points behind a 58% line.
         let left = WEEK * 58 / 100;
         let view = one(limit("Weekly", 40.0, Some(left)));
         let limit = &view.limits[0];
@@ -362,7 +322,6 @@ mod tests {
         let warning = view.warning.unwrap();
         assert_eq!(warning.limit, "Weekly");
         assert_eq!(warning.behind, 18);
-        // 60% used in 42% of the week: 40% more lasts 28% of the week.
         let elapsed = WEEK - left;
         let expected = NOW + (40.0 * elapsed as f64 / 60.0) as i64;
         assert_eq!(warning.runs_out_at, Some(expected));
@@ -483,11 +442,8 @@ mod tests {
         assert_eq!(view.summary.percent, Some(35));
         assert_eq!(view.summary.provider.as_deref(), Some("gemini"));
         assert_eq!(view.summary.limit.as_deref(), Some("Daily"));
-        // The lowest reading is stale, so the ring dims and shows its age.
         assert!(view.summary.stale);
         assert_eq!(view.summary.age_minutes, Some(33));
-        // By provider: each provider's session window in provider-id order,
-        // or its lowest limit when it has no session window.
         let balances = &view.summary.balances;
         assert_eq!(
             balances

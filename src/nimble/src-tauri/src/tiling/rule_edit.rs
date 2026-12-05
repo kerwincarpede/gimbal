@@ -1,33 +1,18 @@
-//! Changes one app's `[[float]]` or `[[exclude]]` rule for the App rules
-//! editor, on the `tiling` namespace as it is on disk, so every other rule
-//! and setting stays as written.
-
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::rules::{AppPlacementRule, AppRule, TilingConfig};
 
-/// The most IDs one app's rule may cover, such as an app and its helpers.
 pub const MAX_IDS: usize = 16;
-/// The longest ID or name a rule may hold.
 const MAX_TEXT: usize = 512;
 
-/// One app's new rule from the App rules editor.
-///
-/// Mirrors `RuleChange` in `src/workspace/api.ts`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuleChange {
-    /// The name the rule shows; never used to match windows.
     #[serde(default)]
     pub label: Option<String>,
-    /// Every ID of the app the rule covers.
     pub apps: Vec<AppRule>,
-    /// The new rule. `UseWorkspaceLayout` removes the app's rules instead of
-    /// storing a default one.
     pub rule: AppPlacementRule,
-    /// IDs to take out of the app's rule, such as a helper ID removed from
-    /// its row. They lose every rule.
     #[serde(default)]
     pub remove: Vec<AppRule>,
 }
@@ -41,7 +26,6 @@ fn checked_text(value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The rule's identity, without its label, so labels never decide a match.
 fn identity(rule: &AppRule) -> AppRule {
     let trim = |value: &Option<String>| value.as_deref().map(|value| value.trim().to_owned());
     AppRule {
@@ -56,8 +40,6 @@ fn identity(rule: &AppRule) -> AppRule {
     }
 }
 
-/// Whether two rules name the same app the same way. App names and Windows
-/// executables ignore case, as matching does.
 fn same_identity(left: &AppRule, right: &AppRule) -> bool {
     let (left, right) = (identity(left), identity(right));
     let exact = |a: &Option<String>, b: &Option<String>| a == b;
@@ -76,7 +58,6 @@ fn same_identity(left: &AppRule, right: &AppRule) -> bool {
         && exact(&left.wm_class, &right.wm_class)
 }
 
-/// A change's label and IDs once checked, without labels on the IDs.
 struct Checked {
     label: Option<String>,
     apps: Vec<AppRule>,
@@ -84,7 +65,6 @@ struct Checked {
 }
 
 impl RuleChange {
-    /// Checks the page's request and returns the identities to write.
     fn checked(&self) -> Result<Checked, String> {
         if self.apps.is_empty() && self.remove.is_empty() {
             return Err("Choose an app for the rule.".into());
@@ -129,9 +109,6 @@ impl RuleChange {
         })
     }
 
-    /// Applies the change to the `tiling` namespace. Entries for the app's
-    /// IDs leave the other table, stay where they are in the chosen one, and
-    /// new IDs are added at its end. A table left empty is removed.
     pub fn apply(&self, namespace: Option<Value>) -> Result<Value, String> {
         let Checked {
             label,
@@ -246,7 +223,6 @@ mod tests {
         );
         let config = TilingConfig::from_namespace(Some(&saved)).unwrap();
         assert!(config.excludes_macos(Some("com.grabit.helper"), "Grab-it Helper"));
-        // The label never matches: only the IDs do.
         assert!(!config.excludes_macos(Some("com.other"), "Grab-it"));
     }
 

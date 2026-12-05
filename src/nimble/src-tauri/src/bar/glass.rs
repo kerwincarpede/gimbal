@@ -1,14 +1,7 @@
-//! Native glass behind a bar's capsules, notch extension and open panel.
-//!
-//! CSS blur cannot see the desktop, so each bar reports the rectangles that
-//! should be glass and Nimble places one native view behind the webview for
-//! each: `NSGlassEffectView` on macOS 26 and later, `NSVisualEffectView`
-//! before. Views that a report no longer lists are removed.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use serde::Deserialize;
 
-/// One glass area in the bar's webview, in points from its top-left corner.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GlassRect {
@@ -16,15 +9,10 @@ pub(crate) struct GlassRect {
     pub y: f64,
     pub width: f64,
     pub height: f64,
-    /// Bottom corner radius in points.
     #[serde(default)]
     pub radius: f64,
-    /// Top corner radius in points. Tabs and the notch extension are square
-    /// at the top edge of the display.
     #[serde(default)]
     pub top_radius: f64,
-    /// How opaque the glass is, from 0 to 1, so it fades in and out with the
-    /// capsule or panel it sits behind.
     #[serde(default = "opaque")]
     pub alpha: f64,
 }
@@ -33,10 +21,8 @@ fn opaque() -> f64 {
     1.0
 }
 
-/// The most rectangles one bar may ask for: capsules, the sleeve and a panel.
 const LIMIT: usize = 32;
 
-/// Drops empty or invalid rectangles and caps how many a bar can ask for.
 fn sanitised(rects: Vec<GlassRect>) -> Vec<GlassRect> {
     rects
         .into_iter()
@@ -68,7 +54,6 @@ fn sanitised(rects: Vec<GlassRect>) -> Vec<GlassRect> {
         .collect()
 }
 
-/// The view's AppKit origin: `y` counts from the bottom unless the parent is flipped.
 fn origin(rect: &GlassRect, parent_height: f64, flipped: bool) -> (f64, f64) {
     let y = if flipped {
         rect.y
@@ -78,7 +63,6 @@ fn origin(rect: &GlassRect, parent_height: f64, flipped: bool) -> (f64, f64) {
     (rect.x, y)
 }
 
-/// Places glass behind this bar's webview, replacing what it reported before.
 #[tauri::command]
 pub(crate) fn bar_glass_update(
     window: tauri::WebviewWindow,
@@ -105,7 +89,6 @@ fn update(window: tauri::WebviewWindow, rects: Vec<GlassRect>) -> Result<(), Str
         .map_err(|error| error.to_string())
 }
 
-/// Forgets a closed bar's views.
 pub(crate) fn forget(label: &str) {
     #[cfg(target_os = "macos")]
     native::forget(label);
@@ -125,44 +108,26 @@ mod native {
 
     use super::{GlassRect, origin};
 
-    /// `NSWindowBelow`.
     const BELOW: isize = -1;
-    /// `NSVisualEffectMaterialPopover`, which follows the light or dark appearance
-    /// as the text does under Glass Auto.
     const MATERIAL: isize = 6;
-    /// `NSVisualEffectBlendingModeBehindWindow`.
     const BEHIND_WINDOW: isize = 0;
-    /// `NSVisualEffectStateActive`, so the glass stays live in a background app.
     const ACTIVE: isize = 1;
-    /// `NSViewMinYMargin`: keeps a view's distance from the top of a
-    /// non-flipped parent while the bar window grows and shrinks for panels.
     const PIN_TOP: usize = 8;
-    /// `kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner`, the bottom corners
-    /// of a layer in a non-flipped view.
     const BOTTOM_CORNERS: usize = 1 | 2;
-    /// All four corners.
     const ALL_CORNERS: usize = 1 | 2 | 4 | 8;
 
     struct Placed {
         rects: Vec<GlassRect>,
         height: f64,
         views: Vec<Retained<AnyObject>>,
-        /// macOS 26's container, and the view inside it that holds the glass.
-        /// Glass views in one container share a single render pass, instead
-        /// of each sampling the desktop and drawing on its own.
         container: Option<(Retained<AnyObject>, Retained<AnyObject>)>,
     }
 
-    /// `NSViewWidthSizable | NSViewHeightSizable`.
     const FILL: usize = 2 | 16;
 
-    /// A glass container with a plain host view, when this macOS has one.
-    /// Returns `None`, leaving the glass views loose, if any step is missing.
     fn make_container(bounds: NSRect) -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
         let class = AnyClass::get(c"NSGlassEffectContainerView")?;
         let view_class = AnyClass::get(c"NSView")?;
-        // SAFETY: Both classes are NSView subclasses with a plain `new`; the
-        // selectors are checked before they are sent.
         unsafe {
             let container: Retained<AnyObject> = msg_send![class, new];
             let host: Retained<AnyObject> = msg_send![view_class, new];
@@ -177,7 +142,6 @@ mod native {
             let sets_spacing: Bool =
                 msg_send![&*container, respondsToSelector: objc2::sel!(setSpacing:)];
             if sets_spacing.as_bool() {
-                // Capsules never merge into one another.
                 let _: () = msg_send![&*container, setSpacing: 0.0f64];
             }
             let _: () = msg_send![&*container, setFrame: bounds];
@@ -199,14 +163,10 @@ mod native {
             .is_some_and(|class| unsafe { msg_send![view, isKindOfClass: class] })
     }
 
-    /// A new glass view, configured but not yet placed.
     fn make_view() -> Option<Retained<AnyObject>> {
         let class = glass_class()?;
-        // SAFETY: Both classes are NSView subclasses with a plain `new`.
         let view: Option<Retained<AnyObject>> = unsafe { msg_send![class, new] };
         let view = view?;
-        // SAFETY: These setters exist on NSVisualEffectView; NSGlassEffectView
-        // needs none of them. Both take a layer for the corner mask.
         unsafe {
             if !is_glass_effect(&view) {
                 let _: () = msg_send![&*view, setMaterial: MATERIAL];
@@ -222,8 +182,6 @@ mod native {
         let (x, y) = origin(rect, parent_height, flipped);
         let frame = NSRect::new(NSPoint::new(x, y), NSSize::new(rect.width, rect.height));
         let uniform = (rect.radius - rect.top_radius).abs() < 0.5;
-        // SAFETY: `view` is a live NSView on the main thread; the layer, if
-        // any, is its backing CALayer.
         unsafe {
             let _: () = msg_send![view, setFrame: frame];
             let _: () = msg_send![view, setAlphaValue: rect.alpha];
@@ -232,7 +190,6 @@ mod native {
             }
             let glass = is_glass_effect(view);
             if glass {
-                // A glass view draws its own shape; per-corner shapes go on its layer.
                 let radius = if uniform { rect.radius } else { 0.0 };
                 let _: () = msg_send![view, setCornerRadius: radius];
             }
@@ -250,7 +207,6 @@ mod native {
 
     fn remove(views: &[Retained<AnyObject>]) {
         for view in views {
-            // SAFETY: Removing a live NSView from its superview on the main thread.
             let _: () = unsafe { msg_send![&**view, removeFromSuperview] };
         }
     }
@@ -260,13 +216,10 @@ mod native {
         let Ok(pointer) = window.ns_window() else {
             return;
         };
-        // SAFETY: Tauri returns this webview's live NSWindow, used on the main thread.
         let Some(ns_window) = (unsafe { pointer.cast::<AnyObject>().as_ref() }) else {
             return;
         };
-        // SAFETY: Every NSWindow has a content view.
         let content: *mut AnyObject = unsafe { msg_send![ns_window, contentView] };
-        // SAFETY: A live content view or null.
         let Some(content) = (unsafe { content.as_ref() }) else {
             return;
         };
@@ -277,11 +230,9 @@ mod native {
                 views: Vec::new(),
                 container: None,
             });
-            // SAFETY: Reading the content view's geometry on the main thread.
             let (bounds, flipped): (NSRect, bool) = unsafe {
                 (msg_send![content, bounds], msg_send![content, isFlipped])
             };
-            // The same rects in a resized window still need placing again.
             if entry.rects == rects && entry.height == bounds.size.height {
                 return;
             }
@@ -291,24 +242,19 @@ mod native {
                 }
             }
             if rects.is_empty() {
-                // Nothing to draw: let the container go too.
                 if let Some((container, _)) = entry.container.take() {
-                    // SAFETY: Removing a live NSView from its superview on the main thread.
                     let _: () = unsafe { msg_send![&*container, removeFromSuperview] };
                 }
             } else if entry.container.is_none()
                 && AnyClass::get(c"NSGlassEffectView").is_some()
                 && let Some((container, host)) = make_container(bounds)
             {
-                // SAFETY: Adds the container behind every other subview, so it
-                // sits under the transparent webview.
                 let _: () = unsafe {
                     msg_send![content, addSubview: &*container, positioned: BELOW, relativeTo: std::ptr::null::<AnyObject>()]
                 };
                 entry.container = Some((container, host));
             }
             if let Some((container, host)) = &entry.container {
-                // SAFETY: Both are live views on the main thread.
                 unsafe {
                     let _: () = msg_send![&**container, setFrame: bounds];
                     let _: () = msg_send![&**host, setFrame: bounds];
@@ -318,8 +264,6 @@ mod native {
                 let Some(view) = make_view() else {
                     break;
                 };
-                // SAFETY: Adds the view inside the glass container, or behind
-                // every other subview, so it sits under the transparent webview.
                 unsafe {
                     if let Some((_, host)) = &entry.container {
                         let _: () = msg_send![&**host, addSubview: &*view];
@@ -342,7 +286,6 @@ mod native {
             if let Some(entry) = placed.remove(label) {
                 remove(&entry.views);
                 if let Some((container, _)) = entry.container {
-                    // SAFETY: Removing a live NSView from its superview on the main thread.
                     let _: () = unsafe { msg_send![&*container, removeFromSuperview] };
                 }
             }

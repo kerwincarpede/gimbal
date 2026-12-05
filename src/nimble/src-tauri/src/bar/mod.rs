@@ -1,5 +1,3 @@
-//! The Workspace bar and its desktop integration.
-
 pub(crate) mod ai_usage;
 pub(crate) mod device;
 #[cfg(any(test, target_os = "macos"))]
@@ -27,7 +25,6 @@ use serde::Serialize;
 use tauri::Manager;
 use tauri::{AppHandle, WebviewWindow, Window, WindowEvent};
 
-/// Mirrors `BarDisplay` in `src/bar/api.ts`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Display {
@@ -35,40 +32,28 @@ pub(crate) struct Display {
     notch_width: f64,
     notch_height: f64,
     notch_offset: f64,
-    /// The resolved layout, including the opt-in `centre-wing`.
     layout: &'static str,
-    /// The widest centred window this display can fit without touching the Dock.
     #[serde(skip_serializing_if = "Option::is_none")]
     wing_limit: Option<f64>,
-    /// Below about 1,500 points.
     narrow: bool,
     widgets: Vec<settings::WidgetSetting>,
-    /// The active preset, the same on every display.
     preset: preset::Preset,
-    /// The main display, whose bar also lists Workspaces without a display.
     #[serde(skip)]
     primary: bool,
-    /// How far tiled windows sit from the display's left and right edges, so
-    /// the capsules line up with them. `None` until the tiler has worked it out.
     #[serde(skip_serializing_if = "Option::is_none")]
     window_sides: Option<WindowSides>,
 }
 
-/// Points from a display's side edges to its tiling area. Mirrors
-/// `BarWindowSides` in `src/bar/api.ts`.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub(crate) struct WindowSides {
     pub left: f64,
     pub right: f64,
 }
 
-/// Each display's tiling area, left and right, in global points, from the tiler.
 #[cfg(target_os = "macos")]
 static WINDOW_EDGES: std::sync::Mutex<std::collections::BTreeMap<String, (i32, i32)>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-/// Records where tiled windows start and end on each display, by display id,
-/// and redraws the bars when that changed.
 #[cfg(target_os = "macos")]
 pub(crate) fn publish_window_edges(
     app: &AppHandle,
@@ -86,7 +71,6 @@ pub(crate) fn publish_window_edges(
     macos::redraw(app);
 }
 
-/// The sides of the tiling area on a display spanning `x` to `x + width`.
 #[cfg(target_os = "macos")]
 fn window_sides(id: &str, x: f64, width: f64) -> Option<WindowSides> {
     let edges = WINDOW_EDGES
@@ -99,8 +83,6 @@ fn window_sides(id: &str, x: f64, width: f64) -> Option<WindowSides> {
     })
 }
 
-/// Whether a display's widget list shows the Workspaces. A list that does not
-/// mention them keeps their default, which is on.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn shows_workspaces(widgets: &[settings::WidgetSetting]) -> bool {
     widgets
@@ -109,7 +91,6 @@ fn shows_workspaces(widgets: &[settings::WidgetSetting]) -> bool {
         .is_none_or(|widget| widget.enabled)
 }
 
-/// Mirrors `BarWorkspace` in `src/bar/api.ts`.
 #[cfg(any(target_os = "macos", all(unix, test)))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,20 +102,15 @@ pub(crate) struct Workspace {
     pub windows: usize,
 }
 
-/// A Workspace in one display's bar, with its place in the configured order.
-/// Mirrors `BarWorkspace` in `src/bar/api.ts`.
 #[cfg(any(target_os = "macos", all(unix, test)))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DisplayWorkspace {
     #[serde(flatten)]
     pub workspace: Workspace,
-    /// 1 for the first configured Workspace, counted before filtering by display.
     pub position: usize,
 }
 
-/// The rows one display's bar lists: its own Workspaces, and on the main
-/// display any Workspace without one. Each keeps its configured position.
 #[cfg(any(target_os = "macos", all(unix, test)))]
 pub(crate) fn rows_for_display(
     rows: &[Workspace],
@@ -154,7 +130,6 @@ pub(crate) fn rows_for_display(
         .collect()
 }
 
-/// One display's Workspaces. Mirrors `BarWorkspaces` in `src/bar/api.ts`.
 #[cfg(target_os = "macos")]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -163,7 +138,6 @@ pub(crate) struct DisplayWorkspaces {
     pub rows: Vec<DisplayWorkspace>,
 }
 
-/// Mirrors `BarWorkspaces` in `src/bar/api.ts`.
 #[cfg(target_os = "macos")]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -172,7 +146,6 @@ pub(crate) struct Workspaces {
     pub rows: Vec<Workspace>,
 }
 
-/// Mirrors `BarState` in `src/bar/api.ts`.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Snapshot {
@@ -192,13 +165,11 @@ pub(crate) struct Snapshot {
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{has_visible_panels, open_sessions, publish, publish_overview};
 
-/// Connected displays as id, name and whether they have a camera notch.
 #[cfg(target_os = "macos")]
 pub(crate) fn connected_displays(app: &AppHandle) -> Vec<(String, String, bool)> {
     macos::connected(app)
 }
 
-/// Starts the bar lifecycle on platforms that provide a native panel.
 pub(crate) fn start(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     macos::start(app);
@@ -206,7 +177,6 @@ pub(crate) fn start(app: &AppHandle) {
     let _ = app;
 }
 
-/// Releases the display's bar when its window closes.
 pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
     #[cfg(target_os = "macos")]
     if matches!(event, WindowEvent::Destroyed) {
@@ -217,7 +187,6 @@ pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
     let _ = (window, event);
 }
 
-/// Clips the visible tiling area to the bar's edges on this display.
 pub(crate) fn available_area(id: &str, visible: crate::tiling::Rect) -> crate::tiling::Rect {
     #[cfg(target_os = "macos")]
     if let Some(reservation) = macos::reservation(id) {
@@ -228,16 +197,12 @@ pub(crate) fn available_area(id: &str, visible: crate::tiling::Rect) -> crate::t
     visible
 }
 
-/// Sent to a bar's webview when `bar-focus` gives it the keyboard.
 #[cfg(target_os = "macos")]
 const FOCUS_EVENT: &str = "bar://focus";
 
-/// Sent to a bar's webview when its panel lost the keyboard.
 #[cfg(target_os = "macos")]
 const RESIGNED_EVENT: &str = "bar://resigned";
 
-/// Makes the bar on the focused display take the keyboard without activating
-/// Nimble, for the `bar-focus` command.
 pub(crate) fn focus(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     return macos::focus(app);
@@ -248,14 +213,11 @@ pub(crate) fn focus(app: &AppHandle) -> Result<(), String> {
     }
 }
 
-/// Gives the keyboard back to the app in front before a command runs. Does
-/// nothing when no bar has it.
 pub(crate) fn release_keyboard() {
     #[cfg(target_os = "macos")]
     macos::release_keyboard();
 }
 
-/// Gives the keyboard back to the app in front.
 #[tauri::command]
 pub(crate) fn bar_release(window: WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -268,8 +230,6 @@ pub(crate) fn bar_release(window: WebviewWindow) -> Result<(), String> {
     Err("This window has no Workspace bar.".into())
 }
 
-/// Moves the keyboard between a rail and its notch tab when it steps past the
-/// last stop, forwards, or the first, backwards. Answers whether it moved.
 #[tauri::command]
 pub(crate) fn bar_focus_pass(window: WebviewWindow, forward: bool) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
@@ -281,7 +241,6 @@ pub(crate) fn bar_focus_pass(window: WebviewWindow, forward: bool) -> Result<boo
     }
 }
 
-/// Gives a bar its own display when the page first mounts.
 #[tauri::command]
 pub(crate) fn bar_state(window: WebviewWindow) -> Result<Snapshot, String> {
     #[cfg(target_os = "macos")]
@@ -293,7 +252,6 @@ pub(crate) fn bar_state(window: WebviewWindow) -> Result<Snapshot, String> {
     Err("This window has no Workspace bar.".into())
 }
 
-/// Accepts a centre wing's measured width or the end of its fold animation.
 #[tauri::command]
 pub(crate) async fn bar_wing_update(
     window: WebviewWindow,
@@ -312,14 +270,12 @@ pub(crate) async fn bar_wing_update(
     }
 }
 
-/// Closes this display's bar and releases the space it uses.
 #[tauri::command]
 pub(crate) async fn bar_close(window: WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if macos::snapshot(window.app_handle(), window.label()).is_some() {
         let app = window.app_handle().clone();
         let label = window.label().to_owned();
-        // Hide rather than destroy: see `Desktop::parked`.
         return window
             .app_handle()
             .run_on_main_thread(move || macos::close(&app, &label))
@@ -330,13 +286,11 @@ pub(crate) async fn bar_close(window: WebviewWindow) -> Result<(), String> {
     Err("This window has no Workspace bar.".into())
 }
 
-/// Opens Nimble on the Workspaces page from a bar.
 #[tauri::command]
 pub(crate) fn bar_open_workspaces(window: WebviewWindow) -> Result<(), String> {
     open_main_at(&window, "bar://open-workspaces")
 }
 
-/// Opens Nimble on the Bar page from a bar.
 #[tauri::command]
 pub(crate) fn bar_open_page(window: WebviewWindow) -> Result<(), String> {
     open_main_at(&window, "bar://open-bar-page")

@@ -19,10 +19,8 @@ const ALIASES: Record<string, keyof (typeof MODIFIERS)["macos"]> = {
   hyper: "hyper",
 };
 
-/** The shortcut spelling Hyper stands for all four modifiers. */
 export const HYPER_PARTS = ["Control", "Alt", "Shift", "Super"] as const;
 
-/** One physical key as it is engraved on this platform's keyboard. */
 export function keyName(code: string, platform: Platform): string {
   const sided = /^(Meta|Alt|Control|Shift)(Left|Right)$/.exec(code);
   if (sided) {
@@ -49,13 +47,10 @@ export function keyName(code: string, platform: Platform): string {
   return code;
 }
 
-/** A recorded key or shortcut, such as `Control+Alt+Space`, as this platform writes it. */
 export function keyLabel(key: string, platform: Platform): string {
   if (!key) return "No key";
   const all = key.split("+").filter(Boolean);
   const main = all.pop() ?? "";
-  // On a Mac, where Caps Lock can send Hyper, all four modifiers read as
-  // Hyper however they were spelled. Elsewhere Hyper is spelled out.
   const lower: string[] = all.map((part) => ALIASES[part.toLowerCase()] ?? part);
   const four = lower.length === 4 && ["control", "alt", "shift", "meta"].every((mod) => lower.includes(mod));
   const parts = platform === "macos"
@@ -69,7 +64,6 @@ export function keyLabel(key: string, platform: Platform): string {
   return [...mods, keyName(main, platform)].join(mods.length ? names.join : "");
 }
 
-/** The Settings shortcut as this platform writes it. */
 export function settingsShortcut(platform: Platform): string {
   return platform === "macos" ? "⌘ ," : "Ctrl ,";
 }

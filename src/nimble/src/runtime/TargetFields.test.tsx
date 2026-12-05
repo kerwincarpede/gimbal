@@ -13,7 +13,6 @@ const APPS: InstalledApp[] = [
   { name: "Visual Studio Code", app: { kind: "bundleId", id: "com.microsoft.VSCode" } },
 ];
 
-/** A backend with these installed apps. */
 function backend(extra: CommandHandlers = {}, apps: InstalledApp[] | Error = APPS) {
   return mockCommands({
     workspace_request: ({ request }) => {
@@ -35,7 +34,6 @@ function requests(calls: ReturnType<typeof mockCommands>, kind: string) {
     .filter((request) => request?.kind === kind);
 }
 
-/** The installed app's button in the picker, once the list has loaded. */
 async function appButton(name: string): Promise<HTMLButtonElement> {
   const list = screen.getByRole("list", { name: "Installed apps" });
   const button = (await within(list).findByText(name)).closest("button");
@@ -137,7 +135,6 @@ describe("AppPicker", () => {
   });
 });
 
-/** TargetFields with its own state, so typing changes what it shows. */
 function Editable({ start, platform = "macos", typeChoice, onChange = () => {} }: {
   start: Target;
   platform?: Platform;
@@ -195,14 +192,11 @@ describe("TargetFields", () => {
     fireEvent.click(screen.getByRole("button", { name: "Move address 1 down" }));
     expect(onChange).toHaveBeenLastCalledWith({ type: "urls", urls: ["https://a.example", "https://b.example"] });
 
-    // A pasted list fills one row per line.
     fireEvent.paste(screen.getByLabelText("Address 2"), { clipboardData: { getData: () => "https://c.example\n\n https://d.example \r\n" } });
     expect(onChange).toHaveBeenLastCalledWith({ type: "urls", urls: ["https://a.example", "https://c.example", "https://d.example"] });
-    // A single line pastes as usual.
     fireEvent.paste(screen.getByLabelText("Address 1"), { clipboardData: { getData: () => "https://e.example" } });
     expect(onChange).toHaveBeenCalledTimes(5);
 
-    // Down to one address, it is an ordinary website again.
     fireEvent.click(screen.getByRole("button", { name: "Remove address 3" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove address 1" }));
     expect(onChange).toHaveBeenLastCalledWith({ type: "url", url: "https://c.example" });
@@ -294,7 +288,6 @@ describe("TargetFields", () => {
   });
 });
 
-/** CommandFields with its own state. */
 function EditableCommand({ start, onChange }: { start: CommandSpec; onChange: (command: CommandSpec) => void }) {
   const [command, setCommand] = useState(start);
   return (

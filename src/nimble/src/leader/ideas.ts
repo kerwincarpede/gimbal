@@ -33,10 +33,6 @@ function action(key: string, label: string, targets: PlatformTargets, autoLabel 
   return { type: "action", key, autoLabel, action: { id: newActionId(), label, targets } };
 }
 
-/**
- * The starter menu an idea card fills. Keys follow names; whatever a card
- * cannot know, such as a project's folder, is left for the user to choose.
- */
 export function ideaItems(idea: IdeaName, profiles: Profile[], platform: Platform, wayland: boolean): MenuItem[] {
   if (idea === "workspaces") {
     const used = new Set<string>();
@@ -69,7 +65,6 @@ export function ideaItems(idea: IdeaName, profiles: Profile[], platform: Platfor
   return links;
 }
 
-/** The keys a card shows as a preview of what it fills. */
 export function ideaKeys(idea: IdeaName, profiles: Profile[], platform: Platform, wayland: boolean): string[] {
   return ideaItems(idea, profiles, platform, wayland).map((item) => item.key).slice(0, 6);
 }

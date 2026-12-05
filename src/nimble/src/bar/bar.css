@@ -17,9 +17,6 @@
   user-select: none;
 }
 
-/* Nothing in the bar or its panels selects as text, and the pointer stays an
-   arrow over readings, as in the macOS menu bar. Zero specificity, so any
-   control's own cursor still wins. */
 :where(.workspace-bar, .workspace-bar *) {
   -webkit-user-select: none;
   user-select: none;
@@ -54,8 +51,6 @@
   translate: var(--bar-camera-offset) 0;
 }
 
-/* Capsules: readings float in capsules from the active preset, beside a
-   black notch extension, or a notch tab on a display without a camera. */
 .bar-capsules { align-items: start; }
 
 .bar-capsules :is(.bar-leading, .bar-trailing) {
@@ -63,15 +58,9 @@
   padding-inline: 0;
 }
 
-/* The first capsule lines up with the tiled windows' left edge. On the right
-   the capsules keep at least the preset's distance, clear of the dot macOS
-   draws in that corner while recording. */
 .bar-capsules .bar-leading { margin-inline-start: var(--cap-side-start, var(--cap-edge, 8px)); }
 .bar-capsules .bar-trailing { margin-inline-end: max(var(--cap-side-end, 0px), var(--cap-edge, 8px)); }
 
-/* Beside the notch: the capsules gather at the Workspaces instead of the
-   display's edges. The middle column keeps the camera's width even when the
-   Workspaces sit elsewhere, so no capsule goes under it. */
 .bar-capsules[data-cap-align="notch"] { grid-template-columns: 1fr minmax(var(--bar-camera-width, 0px), auto) 1fr; }
 .bar-capsules[data-cap-align="notch"] .bar-leading { justify-self: end; margin-inline: 0 var(--cap-gap, 6px); }
 .bar-capsules[data-cap-align="notch"] .bar-trailing-track { justify-content: start; }
@@ -95,12 +84,8 @@
 
 .bar-cap:empty { display: none; }
 
-/* Panels follow the theme: see panels/panels.css. */
-
-/* A panel floats 6 points under the capsules, as detail_frame in macos.rs expects. */
 .bar-capsules .bar-panel { inset-block-start: calc(var(--cap-inset, 4px) + var(--cap-h, 32px) + var(--panel-gap)); }
 
-/* A rail is a column of capsules. */
 .bar-rail .bar-cap {
   flex-direction: column;
   width: calc(var(--cap-h, 32px) + 8px);
@@ -111,7 +96,6 @@
   border-radius: min(var(--cap-r, 10px), calc((var(--cap-h, 32px) + 8px) / 2));
 }
 
-/* Tabs hang from the top edge like the notch extension. */
 .bar-cap.bar-tab {
   height: calc(var(--cap-inset, 4px) + var(--cap-h, 32px));
   margin-block-start: 0;
@@ -119,9 +103,6 @@
   box-shadow: none;
 }
 
-/* Glass: native glass (bar/glass.rs) sits behind each capsule, the sleeve
-   and the panel; CSS adds the tint, rim, edge, highlight and shadow. Text is
-   light, dark, or follows the macOS appearance under Auto. */
 .workspace-bar[data-bar-theme="glass"] { --glass-rgb: 18 20 24; }
 
 .workspace-bar[data-bar-theme="glass"][data-ink="dark"] {
@@ -161,7 +142,6 @@
 
 .bar-capsules[data-bar-theme="glass"] .bar-cap.bar-tab { box-shadow: none; }
 
-/* The notch extension hangs from the top edge, flares out, then rounds in. */
 .bar-capsules .bar-centre {
   align-self: start;
   box-sizing: border-box;
@@ -199,7 +179,6 @@
   background: rgb(var(--glass-rgb, 18 20 24) / var(--glass-tint, 0.2));
 }
 
-/* Split: two glass capsules beside the camera instead of one sleeve. */
 .bar-capsules[data-sleeve="split"] .bar-centre { background: none; }
 .bar-capsules[data-sleeve="split"] .bar-centre.bar-split .bar-workspace-row {
   height: var(--cap-h, 32px);
@@ -220,7 +199,6 @@
   border-radius: var(--slot-r, 6px);
 }
 
-/* Other current-Workspace markers than the default pill. */
 .bar-capsules[data-marker="ring"] .bar-slot[aria-current] {
   background: transparent;
   color: var(--bar-ink);
@@ -252,9 +230,6 @@
   border-radius: 50%;
 }
 
-/* Hairlines between readings. */
-/* The hairline sits in the gap between readings, so each reading keeps all
-   four rounded corners when it is hovered or open. */
 .bar-capsules[data-dividers] .bar-cap:not(.bar-workspaces-capsule) > * + * { position: relative; }
 
 .bar-capsules[data-dividers] .bar-cap:not(.bar-workspaces-capsule) > * + *::before {
@@ -302,7 +277,6 @@
 
 .bar-slot[data-occupied] { color: var(--bar-ink); }
 
-/* Readings use full ink in every theme. */
 .workspace-bar :is(.bar-device-widget, .bar-system-reading, .bar-ai-reading) { color: var(--bar-ink); }
 
 .bar-slot[data-occupied]::after {
@@ -321,7 +295,6 @@
   color: var(--bar-ink);
 }
 
-/* The current Workspace is a white pill with a bold black number and no dot. */
 .bar-slot[aria-current] {
   border-color: #fff;
   background: #fff;
@@ -331,8 +304,6 @@
 
 .bar-slot[aria-current]::after { content: none; }
 
-/* Empty Workspaces keep only the muted ink from .bar-slot, so they stay
-   legible, and brighten under the pointer or keyboard focus. */
 .workspace-bar[data-hover] .bar-workspace:not([aria-current]):hover,
 .workspace-bar[data-keyboard] .bar-workspace:not([aria-current]):focus { color: var(--bar-ink); }
 
@@ -342,10 +313,7 @@
   outline-offset: 1px;
 }
 
-
 .workspace-bar[data-hover] .bar-slot:hover { background: var(--surface); }
-/* Inside a capsule, a hovered or open reading takes a light tint of the
-   capsule's own ink, never the app's dark surface. */
 .workspace-bar[data-hover] .bar-cap .bar-slot:not([aria-current]):hover,
 .bar-cap .bar-slot[aria-expanded="true"] {
   background: color-mix(in oklab, var(--bar-ink) 12%, transparent);
@@ -371,24 +339,17 @@
   overflow: hidden;
 }
 
-/* Keep both side tracks equally wide at the camera. On compact screens the
-   Workspace labels give up width before device controls can overlap them. */
 .bar-narrow:not(.bar-rail) {
   --bar-side-room: min(252px, 27vw);
   grid-template-columns: minmax(var(--bar-side-room), 1fr) minmax(0, max-content) minmax(var(--bar-side-room), 1fr);
 }
 .bar-narrow:not(.bar-rail) :is(.bar-trailing, .bar-centre) { box-sizing: border-box; max-inline-size: 100%; padding-inline: 7px; }
 .bar-narrow:not(.bar-rail) .bar-workspace-row { min-inline-size: 0; }
-/* Keep the same specificity as the trailing container overrides below. */
 .bar-narrow:where(:not(.bar-rail)) .bar-slot { min-inline-size: 23px; padding-inline: 3px; }
 .bar-narrow:where(:not(.bar-rail)) .bar-device-widget { font-size: 12px; gap: 3px; }
 .bar-narrow:where(:not(.bar-rail)) :is(.bar-device-widget, .bar-device-cup) .bar-device-icon { width: 13px; }
-/* The battery only shrinks as the bar narrows: 19 px, then 16, 14 and 13. */
 .bar-narrow:where(:not(.bar-rail)) .bar-device-widget .bar-battery-icon { width: 16px; }
 
-/* The readings keep their text whole and their icons, which tell them apart:
-   the date goes first, then icons, type and padding shrink. The display-awake
-   cup is only an icon, so its icon shrinks with theirs. */
 .bar-trailing :is(.bar-device-widget, .bar-device-cup) { flex: none; white-space: nowrap; }
 @container bar-trailing (max-width: 292px) {
   .bar-trailing .bar-system-cpu .i { width: 13px; height: 13px; }
@@ -396,7 +357,6 @@
   .bar-trailing .bar-device-widget { font-size: 11px; gap: 2px; }
 }
 @container bar-trailing (max-width: 256px) {
-  /* Outranks the narrow bar's padding above. */
   .workspace-bar .bar-trailing-track .bar-trailing { padding-inline: 4px; }
   .bar-trailing .bar-slot { min-inline-size: 18px; padding-inline: 2px; border-width: 0; }
   .bar-trailing .bar-slot.bar-system-reading { gap: 2px; padding-inline: 2px; font-size: 11px; }
@@ -407,7 +367,6 @@
   .bar-trailing .bar-device-widget .bar-battery-icon { width: 14px; }
 }
 @container bar-trailing (max-width: 220px) {
-  /* The icons still name the readings once their percent signs go. */
   .bar-trailing .bar-device-widget { gap: 0; }
   .bar-trailing .bar-device-unit { display: none; }
   .bar-trailing .bar-device-widget,
@@ -424,7 +383,6 @@
   .bar-narrow:not(.bar-rail, .bar-centre-wing) .bar-workspace-row .bar-slot { min-inline-size: 0; }
 }
 
-/* A rail is 48 points wide and full height. Labels stay upright. */
 .bar-rail {
   display: flex;
   flex-direction: column;
@@ -453,7 +411,6 @@
 .bar-rail .bar-slot { width: 36px; min-width: 0; padding-inline: 0; }
 .bar-rail .bar-status { font-size: 11px; }
 
-/* Capsule columns float on a clear rail; the Workspaces keep a black column. */
 .bar-rail:has(.bar-cap) {
   border: 0;
   background: none;
@@ -463,7 +420,6 @@
 .bar-rail:has(.bar-cap) .bar-rail-middle { border-radius: var(--cap-r, 10px); background: var(--bar-bg); }
 .bar-rail:has(.bar-cap) .bar-divider { display: none; }
 
-/* Rail sits: centred on the display, or just under the camera row. */
 .bar-rail[data-rail-align]:has(.bar-cap) .bar-rail-middle { flex: 0 1 auto; }
 .bar-rail[data-rail-align="centre"]:has(.bar-cap) { justify-content: center; }
 .bar-rail[data-rail-align="top"]:has(.bar-cap) {

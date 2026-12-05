@@ -7,7 +7,6 @@ import { useLanded } from "./useLanded";
 
 const run = (state: ActivationState): Activation => ({ id: 1, profileName: "Desk", state, items: [] });
 
-/** Lets `listen` register before the test emits. */
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
 function start(states: (ActivationState | null)[]) {

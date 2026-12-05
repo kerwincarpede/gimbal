@@ -30,7 +30,6 @@ interface Backend {
   update?: string | null;
   leaders?: LeaderConfig;
   textScale?: number;
-  /** Makes every leader save fail. */
   saveFails?: boolean;
 }
 
@@ -38,12 +37,9 @@ function offer(version: string): UpdateInfo {
   return { current: "0.4.0", version, date: "2026-11-12T09:00:00Z", changes: [{ version, items: ["Choose a text size"] }] };
 }
 
-/** A whole backend: an empty set of workspaces and the given leaders. */
 const DEFAULT_LEADERS = { leaders: [MAIN, DEV] };
 
 function backend({ platform = "linux", firstRun = false, update = null, leaders = DEFAULT_LEADERS, textScale = 110, saveFails = false }: Backend = {}): CommandCall[] {
-  // Setup opens on any computer that hasn't dismissed it; `firstRun` stands
-  // for one that hasn't, with nothing saved yet.
   localStorage.setItem("nimble.view", "workspaces");
   if (!firstRun) localStorage.setItem("nimble.setupDismissed", "1");
   if (firstRun && leaders === DEFAULT_LEADERS) leaders = { leaders: [] };
@@ -141,7 +137,6 @@ function sections() {
   return screen.getByRole("navigation", { name: "Sections" });
 }
 
-/** Waits until the host platform has arrived, which the gear's title names. */
 async function ready(shortcut: string) {
   await waitFor(() => expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("title", `Settings (${shortcut})`));
 }
@@ -281,7 +276,6 @@ describe("App", () => {
     expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
     expect(leaderRequests(calls, "saveConfig").length).toBeGreaterThan(0);
 
-    // The next launch doesn't open setup again, even while the backend still reports a first run.
     unmount();
     backend({ firstRun: true });
     render(<App />);
@@ -319,7 +313,6 @@ describe("App", () => {
     render(<App />);
     await ready("Ctrl ,");
     fireEvent.click(await screen.findByRole("button", { name: "Get started" }));
-    // X11 has nothing to allow, so the leader comes next.
     expect(await screen.findByRole("heading", { name: "Choose your main leader" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
@@ -400,7 +393,6 @@ describe("App", () => {
     fireEvent.keyDown(window, { key: "-", ctrlKey: true });
     await waitFor(() => expect(screen.getByRole("slider", { name: "Text size" })).toHaveValue("110"));
     fireEvent.keyDown(window, { key: "0", ctrlKey: true });
-    // A field recording a key press keeps it: the window does not resize.
     const field = document.createElement("input");
     document.body.append(field);
     field.addEventListener("keydown", (event) => event.preventDefault());

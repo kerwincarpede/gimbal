@@ -1,26 +1,14 @@
-//! The drop-zone overlay: while a tiled window is dragged over another tile,
-//! one click-through panel per display lights up the part of the tile the
-//! drop would fill. It is its own overlay, independent of the focus
-//! highlight, and sits above the target and below the dragged window.
-//!
-//! The zone comes from the tiler (`tiling::dropzone`); this module only
-//! shows it. Only macOS tiles windows, so elsewhere nothing is shown.
-
 use serde::Serialize;
 
 use crate::tiling::Rect;
 use crate::tiling::dropzone::Zone;
 
-/// The prefix of every drop-zone window label.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const LABEL_PREFIX: &str = "dropzone-";
 
-/// Sent to each drop-zone window with what to draw.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const STATE_EVENT: &str = "dropzone://state";
 
-/// What one display's overlay draws: the zone relative to the display, or
-/// nothing when the zone is on another display or there is none.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZoneState {
@@ -29,8 +17,6 @@ pub struct ZoneState {
     pub swap: bool,
 }
 
-/// Each display's state for `zone`, given the displays' areas in desktop
-/// points. The zone is drawn on the display holding its centre.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn states_for(displays: &[(String, Rect)], zone: Option<(Rect, Zone)>) -> Vec<ZoneState> {
     let home = zone.and_then(|(rect, _)| {
@@ -55,12 +41,9 @@ pub fn states_for(displays: &[(String, Rect)], zone: Option<(Rect, Zone)>) -> Ve
         .collect()
 }
 
-/// What each overlay draws now, so a page that has just loaded can ask
-/// instead of relying on an event it may have missed.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 static CURRENT: std::sync::Mutex<Vec<ZoneState>> = std::sync::Mutex::new(Vec::new());
 
-/// The state of the overlay `label`: what it should draw now.
 #[tauri::command]
 pub fn dropzone_state(label: String) -> ZoneState {
     CURRENT
@@ -88,18 +71,14 @@ mod macos {
     use crate::tiling::Rect;
     use crate::tiling::dropzone::Zone;
 
-    /// What is on screen now, so an unchanged zone is not sent again.
     static SHOWN: Mutex<Option<(Rect, Zone, Option<u64>)>> = Mutex::new(None);
 
-    /// The app, kept so the watcher thread can show the overlay.
     static APP: OnceLock<AppHandle<tauri::Wry>> = OnceLock::new();
 
     pub fn install(app: AppHandle<tauri::Wry>) {
         let _ = APP.set(app);
     }
 
-    /// While the button is down on a dragged window the overlay follows the
-    /// pointer; when the drag ends it clears.
     pub fn follow(dragging: bool) {
         let Some(app) = APP.get() else {
             return;
@@ -107,7 +86,6 @@ mod macos {
         let zone = if dragging {
             match crate::manager::drop_zone_now() {
                 Ok(zone) => zone,
-                // A busy manager is mid-step: keep what is shown.
                 Err(crate::manager::Busy) => return,
             }
         } else {
@@ -127,7 +105,6 @@ mod macos {
         let _ = app.run_on_main_thread(move || show(&handle, zone, below));
     }
 
-    /// Main thread: makes the overlays match `zone`.
     fn show<R: Runtime>(app: &AppHandle<R>, zone: Option<(Rect, Zone)>, below: Option<u64>) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
@@ -141,7 +118,6 @@ mod macos {
         for (index, monitor) in monitors.iter().enumerate() {
             let scale = monitor.scale_factor().max(f64::MIN_POSITIVE);
             let (position, size) = (monitor.position(), monitor.size());
-            // AppKit's points are one space across displays of any scale.
             let area = Rect {
                 x: (f64::from(position.x) / scale).round() as i32,
                 y: (f64::from(position.y) / scale).round() as i32,
@@ -164,7 +140,6 @@ mod macos {
             Vec::new()
         };
         *super::CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = states.clone();
-        // Every overlay already made is told, so a hidden one clears.
         for (label, window) in app.webview_windows() {
             if !label.starts_with(LABEL_PREFIX) {
                 continue;
@@ -181,8 +156,6 @@ mod macos {
         }
     }
 
-    /// Shows the overlay just under the dragged window, which is above the
-    /// tile it covers, or hides it.
     fn order<R: Runtime>(
         _: MainThreadMarker,
         window: &WebviewWindow<R>,
@@ -195,14 +168,11 @@ mod macos {
         if pointer.is_null() {
             return;
         }
-        // SAFETY: Tauri returns the live NSWindow of this webview window, and
-        // this runs on the main thread.
         let ns: &NSWindow = unsafe { &*pointer.cast::<NSWindow>() };
         if !visible {
             ns.orderOut(None);
             return;
         }
-        // An ordinary level, so it stacks with the windows it sits between.
         ns.setLevel(0);
         match below.and_then(|n| isize::try_from(n).ok()) {
             Some(number) => ns.orderWindow_relativeTo(NSWindowOrderingMode::Below, number),
@@ -211,13 +181,11 @@ mod macos {
     }
 }
 
-/// Keeps the app, so the window watcher can show the overlay.
 #[cfg(target_os = "macos")]
 pub fn install(app: tauri::AppHandle<tauri::Wry>) {
     macos::install(app);
 }
 
-/// A drag is under way or ended: shows or clears the drop zone.
 #[cfg(target_os = "macos")]
 pub fn follow(dragging: bool) {
     macos::follow(dragging);

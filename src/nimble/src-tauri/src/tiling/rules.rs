@@ -1,6 +1,3 @@
-//! The `tiling` namespace, at the top of `tiling.toml`: gaps, per-display overrides,
-//! app placement rules (`[[float]]`, `[[exclude]]`) and the root layout.
-
 use serde::{Deserialize, Serialize};
 
 use crate::runtime::action::{AppId, Platform};
@@ -10,17 +7,12 @@ use super::tree::{InnerGaps, Mode, Rect};
 
 const DEFAULT_INNER: i32 = 8;
 
-/// A gap in points for both axes, or separate side-by-side and stacked gaps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum InnerGapInput {
-    /// One gap for both axes.
     All(i32),
-    /// Gaps by axis. An omitted axis keeps the default for that axis.
     Axes {
-        /// Gap between side-by-side tiles.
         horizontal: Option<i32>,
-        /// Gap between stacked tiles.
         vertical: Option<i32>,
     },
 }
@@ -40,7 +32,6 @@ impl InnerGapInput {
     }
 }
 
-/// Gaps on each side of a display's visible area, in points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(from = "EdgesInput")]
 pub struct Edges {
@@ -61,7 +52,6 @@ impl Edges {
     }
 }
 
-/// One number for every side, or each side named.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(untagged)]
 enum EdgesInput {
@@ -97,7 +87,6 @@ impl From<EdgesInput> for Edges {
     }
 }
 
-/// Sides a display rule changes; the others keep the default outer gap.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct EdgeOverrides {
@@ -107,7 +96,6 @@ pub struct EdgeOverrides {
     pub right: Option<i32>,
 }
 
-/// Gaps for one display, matched by its stable ID first and then by name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DisplayRule {
@@ -117,13 +105,6 @@ pub struct DisplayRule {
     pub outer: EdgeOverrides,
 }
 
-/// Identifies an app on one platform for `[[float]]` and `[[exclude]]` rules.
-///
-/// Mirrors `AppRule` in `src/workspace/api.ts`.
-///
-/// Each rule applies only to one platform: its explicit `platform`, or the
-/// platform implied by its identity fields (`bundleId`/`appName` on macOS,
-/// `exe`/`aumid` on Windows, `desktopId`/`wmClass` on Linux).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppRule {
@@ -141,17 +122,12 @@ pub struct AppRule {
     pub desktop_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wm_class: Option<String>,
-    /// The name App rules shows for the app, which also groups an app's
-    /// several IDs into one row. Never used to match a window.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
 }
 
-/// Alias for app rules in `[[float]]`.
 pub type FloatRule = AppRule;
 
-/// Effective placement rule for an app. Removing a rule restores
-/// `UseWorkspaceLayout` rather than storing a default rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum AppPlacementRule {
@@ -160,22 +136,13 @@ pub enum AppPlacementRule {
     ExcludeFromManagement,
 }
 
-/// Where returning an excluded app's parked window stands.
-///
-/// Mirrors `ReleaseState` in `src/workspace/api.ts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReleaseState {
-    /// Nimble is bringing the window back into view and still manages it.
     Releasing,
-    /// The window could not come back yet; `reason` says why.
     Blocked,
 }
 
-/// A parked window belonging to an excluded app that still needs to return to
-/// view before Nimble releases ownership of it.
-///
-/// Mirrors `PendingExclusionRelease` in `src/workspace/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingExclusionRelease {
@@ -211,8 +178,6 @@ fn same_windows_exe(rule: &str, target: &str) -> bool {
 }
 
 impl AppRule {
-    /// The single platform this rule applies to, from `platform` or its
-    /// platform-specific identity fields.
     pub fn effective_platform(&self) -> Option<Platform> {
         if let Some(platform) = self.platform {
             return Some(platform);
@@ -228,8 +193,6 @@ impl AppRule {
         }
     }
 
-    /// Rejects empty identity strings, missing identities and cross-platform
-    /// field combinations so rules never match on the wrong host.
     pub fn validate(&self) -> Result<(), String> {
         for value in [
             self.bundle_id.as_deref(),
@@ -271,7 +234,6 @@ impl AppRule {
         Ok(())
     }
 
-    /// Whether this rule matches a macOS app by exact bundle ID or app name.
     pub fn matches_macos(&self, bundle_id: Option<&str>, app_name: &str) -> bool {
         if self.effective_platform() != Some(Platform::Macos) || self.validate().is_err() {
             return false;
@@ -283,7 +245,6 @@ impl AppRule {
                 .is_some_and(|name| !app_name.is_empty() && name.eq_ignore_ascii_case(app_name))
     }
 
-    /// Whether this rule matches a Windows app by executable path/name or AUMID.
     pub fn matches_windows(&self, exe: Option<&str>, aumid: Option<&str>) -> bool {
         if self.effective_platform() != Some(Platform::Windows) || self.validate().is_err() {
             return false;
@@ -294,7 +255,6 @@ impl AppRule {
                 .is_some_and(|rule| aumid.is_some_and(|candidate| candidate.trim() == rule))
     }
 
-    /// Whether this rule matches an X11 app by desktop entry ID or WM_CLASS.
     pub fn matches_linux(&self, desktop_id: Option<&str>, wm_class: Option<&str>) -> bool {
         if self.effective_platform() != Some(Platform::Linux) || self.validate().is_err() {
             return false;
@@ -305,7 +265,6 @@ impl AppRule {
             .is_some_and(|rule| wm_class.is_some_and(|candidate| candidate.trim() == rule))
     }
 
-    /// Whether this rule matches a Bench app identity on `platform`.
     pub fn matches_app(
         &self,
         platform: Platform,
@@ -334,19 +293,13 @@ impl AppRule {
     }
 }
 
-/// What a direct shortcut does: a window or desk command, or a shell
-/// command it runs on each press.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum ShortcutValue {
-    /// A window command such as `focus left`, or a desk command such as
-    /// `desk-switch 1`.
     Command(String),
-    /// A shell command, such as `{ run = "open -a Terminal" }`.
     Run(RunCommand),
 }
 
-/// A shell command run with `sh -c` when its key is pressed.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RunCommand {
@@ -359,7 +312,6 @@ impl From<&str> for ShortcutValue {
     }
 }
 
-/// Direct chords and the temporary bindings active in one-shot service mode.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShortcutConfig {
@@ -367,22 +319,14 @@ pub struct ShortcutConfig {
     pub service: std::collections::BTreeMap<String, String>,
 }
 
-/// Shell commands Nimble runs when the focused desk or window changes, for a
-/// status bar such as SketchyBar. Each runs with the focused desk and app in
-/// its environment.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct HookConfig {
-    /// Runs when another desk becomes the focused desk.
     #[serde(rename = "workspaceChanged", alias = "deskChanged")]
     pub desk_changed: Option<String>,
-    /// Runs when another window or app takes focus.
     pub focus_changed: Option<String>,
 }
 
-/// The display a configured name means: one named exactly, ignoring case,
-/// else the only display whose name contains it, ignoring case. A part that
-/// matches several displays matches none, so a rule never lands by chance.
 pub fn named_display<'a, T>(
     wanted: &str,
     displays: &'a [T],
@@ -407,7 +351,6 @@ pub fn named_display<'a, T>(
     }
 }
 
-/// The whole `tiling` namespace.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TilingConfig {
@@ -415,15 +358,12 @@ pub struct TilingConfig {
     pub outer: Edges,
     pub layout: Mode,
     pub accordion_padding: i32,
-    /// Whether retiling glides windows to their tiles.
     pub animation: AnimationConfig,
     pub displays: Vec<DisplayRule>,
     pub float: Vec<AppRule>,
     pub exclude: Vec<AppRule>,
     pub shortcuts: ShortcutConfig,
     pub hooks: HookConfig,
-    /// Why each unusable `[[float]]` or `[[exclude]]` entry matches nothing,
-    /// found while reading the namespace.
     #[serde(skip)]
     #[schemars(skip)]
     pub problems: Vec<String>,
@@ -448,12 +388,6 @@ impl Default for TilingConfig {
 }
 
 impl TilingConfig {
-    /// Reads the namespace; a missing one gives the defaults.
-    ///
-    /// Each `[[float]]` and `[[exclude]]` entry is read on its own. An entry
-    /// that can't be read, or that names no usable app, matches nothing and
-    /// is listed in `problems`; it never invalidates the other rules or
-    /// settings, so one typo can't switch off every exclusion.
     pub fn from_namespace(value: Option<&serde_json::Value>) -> Result<Self, String> {
         let Some(value) = value else {
             return Ok(Self::default());
@@ -496,33 +430,28 @@ impl TilingConfig {
         Ok(config)
     }
 
-    /// Why each unusable `[[float]]` or `[[exclude]]` entry matches nothing.
     pub fn rule_problems(&self) -> Vec<String> {
         self.problems.clone()
     }
 
-    /// Whether a macOS app is excluded from window management and Bench placement.
     pub fn excludes_macos(&self, bundle_id: Option<&str>, app_name: &str) -> bool {
         self.exclude
             .iter()
             .any(|rule| rule.matches_macos(bundle_id, app_name))
     }
 
-    /// Whether a Windows app is excluded from Bench placement.
     pub fn excludes_windows(&self, exe: Option<&str>, aumid: Option<&str>) -> bool {
         self.exclude
             .iter()
             .any(|rule| rule.matches_windows(exe, aumid))
     }
 
-    /// Whether an X11 app is excluded from Bench placement.
     pub fn excludes_linux(&self, desktop_id: Option<&str>, wm_class: Option<&str>) -> bool {
         self.exclude
             .iter()
             .any(|rule| rule.matches_linux(desktop_id, wm_class))
     }
 
-    /// Whether a Bench app is excluded on `platform`.
     pub fn excludes_app(
         &self,
         platform: Platform,
@@ -535,8 +464,6 @@ impl TilingConfig {
             .any(|rule| rule.matches_app(platform, app, app_name, wm_class))
     }
 
-    /// Whether an app's windows float on their Workspace instead of tiling.
-    /// Exclusion always wins over float rules.
     pub fn floats(&self, bundle_id: Option<&str>, app_name: &str) -> bool {
         !self.excludes_macos(bundle_id, app_name)
             && self
@@ -545,8 +472,6 @@ impl TilingConfig {
                 .any(|rule| rule.matches_macos(bundle_id, app_name))
     }
 
-    /// The effective placement rule for a macOS app: Exclude wins over Float,
-    /// and no matching rule means Use Workspace layout.
     pub fn placement_rule_macos(
         &self,
         bundle_id: Option<&str>,
@@ -561,11 +486,6 @@ impl TilingConfig {
         }
     }
 
-    /// Gives each display rule that names part of a connected display's
-    /// name that display's full name, so the rule matches it. A rule whose
-    /// name matches exactly, or matches no display or several, is unchanged,
-    /// and so is one for a display another rule names exactly: the exact
-    /// rule wins wherever it is listed.
     pub fn with_display_names(mut self, names: &[&str]) -> Self {
         let exact: Vec<String> = self
             .displays
@@ -602,7 +522,6 @@ impl TilingConfig {
             })
     }
 
-    /// The inner gaps on a display, with each unset axis inherited globally.
     pub fn inner_for(&self, id: &str, name: &str) -> InnerGaps {
         let global = self.inner.resolve(InnerGaps::all(DEFAULT_INNER));
         self.rule(id, name)
@@ -610,9 +529,6 @@ impl TilingConfig {
             .map_or(global, |inner| inner.resolve(global))
     }
 
-    /// The area windows tile into after reserving the bar and outer gaps.
-    /// Gaps on one axis never take more than half of it, so a small display
-    /// still gets usable tiles inside its visible area.
     pub fn tiling_area(&self, id: &str, name: &str, visible: Rect) -> Rect {
         let visible = crate::bar::available_area(id, visible);
         let overrides = self.rule(id, name).map(|rule| &rule.outer);
@@ -632,8 +548,6 @@ impl TilingConfig {
     }
 }
 
-/// Scales two opposite gaps down so together they leave at least half of
-/// `length`, keeping their proportion.
 fn bounded(first: i32, second: i32, length: i32) -> (i32, i32) {
     let limit = (length / 2).max(0);
     let total = first + second;
@@ -760,7 +674,6 @@ mod tests {
             }
         );
         assert_eq!(config.inner_for("UUID-3", "SAMSUNG"), InnerGaps::all(8));
-        // The ID rule wins for that display and keeps the default outer gaps.
         assert_eq!(config.inner_for("UUID-2", "SAMSUNG"), InnerGaps::all(4));
         assert_eq!(
             config.tiling_area("UUID-2", "SAMSUNG", visible(1000, 1000)),
@@ -799,20 +712,17 @@ mod tests {
             "LG UltraFine",
         ];
         let resolved = config.with_display_names(&names);
-        // The exact name wins over the display that only contains it.
         assert_eq!(resolved.inner_for("a", "HISENSE"), InnerGaps::all(1));
         assert_eq!(resolved.inner_for("b", "HISENSE 2"), InnerGaps::all(8));
         assert_eq!(
             resolved.inner_for("c", "Samsung Odyssey"),
             InnerGaps::all(2)
         );
-        // A part two displays share matches neither.
         assert_eq!(resolved.inner_for("d", "DELL U2720Q"), InnerGaps::all(8));
         assert_eq!(
             resolved.inner_for("e", "Built-in Retina Display"),
             InnerGaps::all(4)
         );
-        // A rule with an ID matches by its ID only.
         assert_eq!(resolved.inner_for("f", "LG UltraFine"), InnerGaps::all(8));
         assert_eq!(
             resolved.inner_for("UUID-1", "LG UltraFine"),
@@ -875,7 +785,6 @@ mod tests {
         assert!(config.floats(Some("com.apple.systempreferences"), "System Settings"));
         assert!(config.floats(None, "calculator"));
         assert!(!config.floats(Some("com.apple.Safari"), "Safari"));
-        // Partial app names or bundle IDs never match.
         assert!(!config.floats(Some("com.apple.systempreferences.extra"), "System Settings"));
         assert!(!config.floats(None, "Calculator Plus"));
     }
@@ -900,7 +809,6 @@ mod tests {
         })))
         .unwrap();
 
-        // Exclude wins over float, and duplicate rules parse and match cleanly.
         assert!(config.excludes_macos(Some("com.grabit.app"), "Grab-it"));
         assert!(!config.floats(Some("com.grabit.app"), "Grab-it"));
         assert_eq!(
@@ -918,7 +826,6 @@ mod tests {
         assert!(config.excludes_macos(None, "bentobox"));
         assert!(!config.excludes_macos(None, "BentoBox Helper"));
 
-        // Windows exact exe path, bare exe filename and AUMID.
         assert!(config.excludes_windows(Some("c:/program files/grabit/grabit.exe"), None));
         assert!(!config.excludes_windows(Some("D:\\Other\\GrabIt.exe"), None));
         assert!(config.excludes_windows(Some("D:\\Tools\\tool.EXE"), None));
@@ -926,14 +833,12 @@ mod tests {
         assert!(config.excludes_windows(None, Some("Contoso.GrabIt_8wekyb3d8bbwe!App")));
         assert!(!config.excludes_windows(None, Some("Contoso.GrabIt_8wekyb3d8bbwe!Other")));
 
-        // Linux X11 desktop ID (with or without .desktop) and exact WM_CLASS.
         assert!(config.excludes_linux(Some("org.grabit.App"), None));
         assert!(config.excludes_linux(Some("org.grabit.App.desktop"), None));
         assert!(!config.excludes_linux(Some("org.grabit.Other"), None));
         assert!(config.excludes_linux(None, Some("GrabIt")));
         assert!(!config.excludes_linux(None, Some("grabit")));
 
-        // Cross-host rules never match another platform.
         assert!(!config.excludes_app(
             Platform::Windows,
             &AppId::BundleId {
@@ -975,8 +880,6 @@ mod tests {
             Some("GrabIt"),
         ));
 
-        // An unusable rule matches nothing and is reported, while the
-        // settings and every other rule keep working.
         for invalid in [
             json!({}),
             json!({"bundleId": "   "}),
@@ -1000,7 +903,6 @@ mod tests {
         }
         assert!(config.rule_problems().is_empty());
 
-        // A wrongly typed entry is reported and dropped; the rest still apply.
         let config = TilingConfig::from_namespace(Some(&json!({
             "inner": 4,
             "float": [{"appName": "Calculator"}, {"bundleId": 5}],
@@ -1022,7 +924,6 @@ mod tests {
             TilingConfig::from_namespace(Some(&json!({"exclude": "com.grabit.app"}))).unwrap();
         assert!(not_a_list.exclude.is_empty());
         assert_eq!(not_a_list.rule_problems().len(), 1);
-        // Any other mistake still makes the settings invalid.
         assert!(TilingConfig::from_namespace(Some(&json!({"inner": "wide"}))).is_err());
     }
 }

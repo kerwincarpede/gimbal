@@ -1,5 +1,3 @@
-//! Maps public TOML spellings onto the existing runtime vocabulary.
-
 use std::collections::BTreeSet;
 
 use toml::{Table, Value};
@@ -11,9 +9,6 @@ const DISPLAYS: (&str, &str) = ("workspaceDisplays", "deskDisplays");
 const LANDING: (&str, &str) = ("landingWorkspace", "landingDesk");
 const SLOT: (&str, &str) = ("workspace", "desk");
 
-/// Treat the two spellings as one field on read. Each visit is scoped to
-/// its declaring table, so a Bench ID, workspace name or unknown setting
-/// that happens to match a spelling is never rewritten.
 pub(super) fn read_aliases(name: &str, root: &mut Table) -> Result<(), ConfigError> {
     visit(name, root, None, |table, _, (canonical, legacy)| {
         if let Some(value) = table.remove(canonical) {
@@ -28,7 +23,6 @@ pub(super) fn read_aliases(name: &str, root: &mut Table) -> Result<(), ConfigErr
     })
 }
 
-/// Keep existing spellings and default unmarked files to the legacy format.
 pub(super) fn file_spelling(name: &str, root: &mut Table, before: Option<&Table>) {
     let legacy_file = match name {
         LEGACY_BENCHES => true,
@@ -117,7 +111,6 @@ fn same_id(entry: &Table, other: &Table) -> bool {
         .is_some_and(|id| other.get("id") == Some(id))
 }
 
-/// The display set, together with the platform, identifies a saved layout.
 pub(super) fn display_set(value: &Value) -> Option<BTreeSet<&str>> {
     value.as_array()?.iter().map(Value::as_str).collect()
 }

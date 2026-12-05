@@ -1,11 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { BackgroundStatus, ConfigFile, ConfigSnapshot, PermissionName, Permissions, Platform } from "./types";
 
-/**
- * Mirrors `RuntimeRequest` in src-tauri/src/runtime/mod.rs. Add a variant on
- * both sides for a new operation; the one `runtime_request` command carries
- * them all.
- */
 export type RuntimeRequest =
   | { kind: "platform" }
   | { kind: "load" }
@@ -35,7 +30,6 @@ export type RuntimeRequest =
   | { kind: "permissions" }
   | { kind: "openPermission"; which: PermissionName };
 
-/** What each runtime request returns. */
 export interface RuntimeResults {
   platform: Platform;
   load: ConfigSnapshot;
@@ -66,10 +60,8 @@ export interface RuntimeResults {
   openPermission: null;
 }
 
-/** Announced with `{ revision }` when the configuration is replaced; from `CONFIG_CHANGED_EVENT` in Rust. */
 export const CONFIG_CHANGED_EVENT = "runtime://config-changed";
 
-/** Sends one request to the shared runtime. */
 export function runtime<K extends RuntimeRequest["kind"]>(
   request: Extract<RuntimeRequest, { kind: K }>,
 ): Promise<RuntimeResults[K]> {

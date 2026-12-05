@@ -16,7 +16,6 @@ describe("gaps", () => {
     expect(innerAxes({ horizontal: -3 }, { horizontal: 1, vertical: 2 })).toEqual({ horizontal: 0, vertical: 2 });
     expect(outerSides(undefined)).toEqual({ top: 10, bottom: 10, left: 10, right: 10 });
     expect(outerSides(4)).toEqual({ top: 4, bottom: 4, left: 4, right: 4 });
-    // A table's missing side is 0, as `EdgesInput` reads it.
     expect(outerSides({ top: 50 })).toEqual({ top: 50, bottom: 0, left: 0, right: 0 });
     expect([linked(undefined), linked(3), linked({ top: 1 })]).toEqual([true, true, false]);
   });
@@ -58,7 +57,6 @@ describe("display rules", () => {
 
   it("saves only the values a rule sets", () => {
     expect(ownValues({ name: "HISENSE", inner: 6, outer: { top: 50 } })).toEqual({ horizontal: 6, vertical: 6, top: 50 });
-    // A single number stays one number while both axes agree.
     expect(setRuleValue({ name: "A", inner: 6 }, "vertical", 6)).toEqual({ name: "A", inner: 6 });
     expect(setRuleValue({ name: "A", inner: 6 }, "vertical", 9)).toEqual({ name: "A", inner: { horizontal: 6, vertical: 9 } });
     expect(setRuleValue({ name: "A", inner: { vertical: 9 } }, "vertical", null)).toEqual({ name: "A" });

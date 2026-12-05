@@ -1,5 +1,3 @@
-//! The cheap CPU and VM counters used while the Workspace bar is visible.
-
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
@@ -14,13 +12,10 @@ use super::processes::{Pid, Process, ProcessSample};
 use super::sampler::{CpuTicks, DetailSample, MemoryPages, Sample, pressure_level};
 use super::{CoreCounts, Swap};
 
-/// Monotonic time that includes system sleep, so old readings expire on wake.
 pub(super) fn now() -> Duration {
     let mut time = MaybeUninit::<libc::timespec>::uninit();
-    // SAFETY: CLOCK_MONOTONIC_RAW is a valid Darwin clock and time is writable.
     let result = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC_RAW, time.as_mut_ptr()) };
     assert_eq!(result, 0, "Could not read the monotonic clock");
-    // SAFETY: A successful call initialises the timespec.
     let time = unsafe { time.assume_init() };
     Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
 }
@@ -56,11 +51,8 @@ struct Host {
 
 impl Host {
     fn new() -> Self {
-        // SAFETY: These take no pointers. The sampler keeps one host send right
-        // and reuses it for its lifetime.
         #[allow(deprecated)]
         let port = unsafe { libc::mach_host_self() };
-        // SAFETY: _SC_PAGESIZE is a valid selector with no other arguments.
         let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
         Self {
             port,
@@ -74,8 +66,6 @@ impl Host {
         let mut processors = 0;
         let mut counters = ptr::null_mut();
         let mut count = 0;
-        // SAFETY: All outputs point to the expected types. On success Mach
-        // allocates the returned array in this task's address space.
         let result = unsafe {
             libc::host_processor_info(
                 self.port,
@@ -91,8 +81,6 @@ impl Host {
 
         let len = count as usize;
         let ticks = (processors > 0 && len == processors as usize * STATES).then(|| {
-            // SAFETY: The successful call returned `count` initialised words.
-            // Only the copied ticks survive releasing the Mach allocation.
             unsafe { slice::from_raw_parts(counters, len) }
                 .as_chunks::<STATES>()
                 .0
@@ -105,7 +93,6 @@ impl Host {
                 })
                 .collect()
         });
-        // SAFETY: This is the buffer (and byte length) Mach allocated above.
         #[allow(deprecated)]
         unsafe {
             libc::vm_deallocate(
@@ -125,11 +112,7 @@ impl Host {
         }
 
         let mut count = libc::HOST_VM_INFO64_COUNT;
-        // SAFETY: The statistics struct contains only integers. Zeroing also
-        // initialises the tail when an older kernel returns a shorter revision.
         let mut stats: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
-        // SAFETY: The buffer is aligned for the statistics struct and large
-        // enough for the number of integer words passed in `count`.
         let result = unsafe {
             libc::host_statistics64(
                 self.port,
@@ -154,19 +137,14 @@ impl Host {
 }
 
 fn process_sample() -> Option<ProcessSample> {
-    // SAFETY: libproc accepts a null buffer to report the required PID count.
     let count = unsafe { libc::proc_listallpids(ptr::null_mut(), 0) };
     let count = usize::try_from(count).ok().filter(|&count| count > 0)?;
-    // New processes may appear between the two calls.
     let mut pids = vec![0; count + 64];
     let bytes = i32::try_from(pids.len() * size_of::<Pid>()).ok()?;
-    // SAFETY: The buffer holds exactly `bytes` bytes of pid_t storage.
     let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
     let count = usize::try_from(count).ok().filter(|&count| count > 0)?;
     pids.truncate(count);
 
-    // SAFETY: The clock takes no arguments. libproc task CPU times use the
-    // same absolute ticks, so the ratio needs no timebase conversion.
     #[allow(deprecated)]
     let time = unsafe { libc::mach_absolute_time() };
     let processes = pids
@@ -186,7 +164,6 @@ fn process(pid: Pid) -> Option<Process> {
     }
     let mut info = MaybeUninit::<libc::proc_taskallinfo>::uninit();
     let size = size_of::<libc::proc_taskallinfo>() as i32;
-    // SAFETY: The buffer is sized for PROC_PIDTASKALLINFO's output.
     let count = unsafe {
         libc::proc_pidinfo(
             pid,
@@ -199,7 +176,6 @@ fn process(pid: Pid) -> Option<Process> {
     if count != size {
         return None;
     }
-    // SAFETY: libproc filled the complete structure.
     let info = unsafe { info.assume_init() };
     Some(Process {
         parent: info.pbsd.pbi_ppid as Pid,
@@ -212,13 +188,10 @@ fn process(pid: Pid) -> Option<Process> {
     })
 }
 
-/// The memory footprint Activity Monitor shows for a process.
 fn footprint(pid: Pid) -> Option<u64> {
     let mut usage = MaybeUninit::<libc::rusage_info_v2>::uninit();
-    // SAFETY: The buffer is sized for RUSAGE_INFO_V2, which libproc fills on success.
     let result =
         unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, usage.as_mut_ptr().cast()) };
-    // SAFETY: A successful call initialises the structure.
     (result == 0).then(|| unsafe { usage.assume_init() }.ri_phys_footprint)
 }
 
@@ -236,8 +209,6 @@ fn regular_apps() -> HashMap<Pid, String> {
     })
 }
 
-/// Swap in use from `vm.swapusage`: a `struct xsw_usage` of total, available
-/// and used bytes, then the page size and whether it is encrypted.
 fn swap() -> Option<Swap> {
     let mut usage = [0; 32];
     if sysctl(c"vm.swapusage", &mut usage)? < 24 {
@@ -286,8 +257,6 @@ fn sysctl_u32(name: &CStr) -> Option<u32> {
 
 fn sysctl(name: &CStr, output: &mut [u8]) -> Option<usize> {
     let mut len = output.len();
-    // SAFETY: The name is terminated and the writable buffer is `len`
-    // bytes long. Nothing is written to the sysctl.
     let result = unsafe {
         libc::sysctlbyname(
             name.as_ptr(),

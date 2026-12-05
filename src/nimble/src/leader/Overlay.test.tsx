@@ -39,13 +39,11 @@ function open(leader: Leader, props: { revision?: string; initialPath?: string[]
   const press = (key: string) => fireEvent.keyDown(menu, { key });
   const allRequests = () => calls.filter(({ cmd }) => cmd === "leader_request").map(({ payload }) => (payload as { request: unknown }).request);
   const isReveal = (request: unknown) => (request as { kind?: string }).kind === "reveal";
-  // Revealing the menu is checked on its own; other tests look at what runs.
   const requests = () => allRequests().filter((request) => !isReveal(request));
   const reveals = () => allRequests().filter(isReveal).length;
   return { menu, press, requests, reveals };
 }
 
-// Let the event listeners register before emitting to them.
 const settle = () => act(async () => {});
 
 describe("Overlay", () => {
@@ -206,7 +204,6 @@ describe("Overlay", () => {
     await fire(" ", "Space");
     await fire("/", "Slash");
     expect(requests().map((request) => (request as { keys: string[] }).keys)).toEqual([["F5"], ["Numpad5"], ["5"], ["Tab"], ["Space"], ["/"]]);
-    // Shifted / is still the hints key, and an unbound numpad key says which key it was.
     fireEvent.keyDown(menu, { key: "?", code: "Slash" });
     fireEvent.keyDown(menu, { key: "7", code: "Numpad7" });
     expect(screen.getByRole("status")).toHaveTextContent("Nothing on Num 7");
@@ -379,11 +376,9 @@ describe("Overlay", () => {
       expect(s.style.left).toBe("98px");
       expect(s.style.top).toBe("112px");
       expect(s.style.getPropertyValue("--i")).toBe("4");
-      // A key with no place on the keyboard goes in the area below.
       expect(within(screen.getByRole("list", { name: "More options" })).getByRole("button", { name: "F5, Restore" })).toBeInTheDocument();
       expect(within(options).queryByRole("button", { name: "F5, Restore" })).not.toBeInTheDocument();
       expect(within(options).getByRole("button", { name: "m, Tools" })).toHaveTextContent("▸");
-      // The keyboard's other keys show as outlines.
       expect(menu.querySelectorAll(".ov-ghost")).toHaveLength(36);
       fireEvent.click(within(options).getByRole("button", { name: "m, Tools" }));
       expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Tools");
@@ -399,7 +394,6 @@ describe("Overlay", () => {
       expect(more.parentElement).toHaveClass("ov-gmore");
       fireEvent.click(within(more).getByRole("button", { name: "F24, Desk 24" }));
       expect(within(more).getByRole("button", { name: "F24, Desk 24" })).toHaveClass("fire");
-      // Feedback sits in the header, beside the path.
       press("x");
       expect(within(menu.querySelector(".ov-head") as HTMLElement).getByRole("status")).toHaveTextContent("Opening Desk 24");
     });
@@ -478,10 +472,8 @@ describe("Overlay", () => {
       const report = screen.getByRole("status");
       expect(report.textContent).toBe(reason);
       expect(report.parentElement).toHaveClass("ov-report");
-      // None of the one-line or clamped feedback spots hold it.
       expect(menu.querySelector(".ov-head, .ov-desc, .ov-hub")).toBeNull();
       expect(screen.queryByRole("list", { name: "Options" })).not.toBeInTheDocument();
-      // A key never runs anything from the report; Escape closes it.
       press("s");
       press("Escape");
       await act(async () => {});

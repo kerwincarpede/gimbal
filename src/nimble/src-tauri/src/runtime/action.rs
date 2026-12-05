@@ -1,14 +1,5 @@
-//! Portable actions: one logical action with a target for each platform.
-//!
-//! Leader menus and workspace profiles both store `Action`s, so the shapes
-//! here are a shared contract. Change them together with their TypeScript
-//! mirrors in `src/runtime/types.ts`.
-
 use serde::{Deserialize, Serialize};
 
-/// The platforms an action can target.
-///
-/// Mirrored by `Platform` in `src/runtime/types.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Platform {
@@ -18,7 +9,6 @@ pub enum Platform {
 }
 
 impl Platform {
-    /// The platform this binary was built for. Other Unixes use Linux targets.
     pub fn current() -> Self {
         if cfg!(target_os = "windows") {
             Self::Windows
@@ -30,10 +20,6 @@ impl Platform {
     }
 }
 
-/// How an application is identified on each platform: a macOS bundle ID,
-/// a Windows executable path or AUMID, or a Linux desktop-entry ID.
-///
-/// Mirrored by `AppId` in `src/runtime/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AppId {
@@ -44,7 +30,6 @@ pub enum AppId {
 }
 
 impl AppId {
-    /// Whether this kind of ID can launch an app on `platform`.
     pub fn fits(&self, platform: Platform) -> bool {
         matches!(
             (self, platform),
@@ -62,35 +47,22 @@ impl AppId {
     }
 }
 
-/// Whether a command runs as an argument list or through the system shell.
-///
-/// Mirrored by `CommandMode` in `src/runtime/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "mode", rename_all = "camelCase")]
 pub enum CommandMode {
-    /// Runs `program` directly with `args`; nothing is interpreted by a shell.
     Argv { program: String, args: Vec<String> },
-    /// Runs `script` with `sh -c` or `cmd /C`.
     Shell { script: String },
 }
 
-/// One environment variable a command sets.
-///
-/// Mirrored by `EnvVar` in `src/runtime/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct EnvVar {
     pub name: String,
     pub value: String,
 }
 
-/// The longest a command may run, and the most output kept from it.
 pub const MAX_TIMEOUT_MS: u64 = 60 * 60 * 1000;
-/// The most output a command may keep, per stream.
 pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 
-/// A shell or argv command with its working folder, environment and bounds.
-///
-/// Mirrored by `CommandSpec` in `src/runtime/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandSpec {
@@ -104,38 +76,17 @@ pub struct CommandSpec {
     pub max_output_bytes: usize,
 }
 
-/// What an action does on one platform.
-///
-/// Mirrored by `Target` in `src/runtime/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Target {
-    /// The action does nothing on this platform, and says so.
     Unavailable,
-    App {
-        app: AppId,
-    },
-    Folder {
-        path: String,
-    },
-    /// Kept byte for byte, including `raycast://` deeplinks and their
-    /// encoded arguments.
-    Url {
-        url: String,
-    },
-    /// Several links opened one after another, in this order, each kept
-    /// byte for byte like [`Target::Url`].
-    Urls {
-        urls: Vec<String>,
-    },
-    Command {
-        command: CommandSpec,
-    },
+    App { app: AppId },
+    Folder { path: String },
+    Url { url: String },
+    Urls { urls: Vec<String> },
+    Command { command: CommandSpec },
 }
 
-/// One target for each platform.
-///
-/// Mirrored by `PlatformTargets` in `src/runtime/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PlatformTargets {
     pub windows: Target,
@@ -154,7 +105,6 @@ impl Default for PlatformTargets {
 }
 
 impl PlatformTargets {
-    /// The target for `platform`.
     pub fn for_platform(&self, platform: Platform) -> &Target {
         match platform {
             Platform::Windows => &self.windows,
@@ -164,9 +114,6 @@ impl PlatformTargets {
     }
 }
 
-/// A logical action with a stable ID, a label and a target per platform.
-///
-/// Mirrored by `Action` in `src/runtime/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Action {
     pub id: String,
@@ -174,7 +121,6 @@ pub struct Action {
     pub targets: PlatformTargets,
 }
 
-/// Why an action or target was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActionError {
     EmptyId,
@@ -199,10 +145,8 @@ fn invalid(platform: Platform, reason: &str) -> ActionError {
     }
 }
 
-/// The most links one action may open.
 pub const MAX_URLS: usize = 50;
 
-/// Checks a URL is absolute with a scheme, without changing it.
 pub fn valid_url(url: &str) -> bool {
     let Some((scheme, rest)) = url.split_once(':') else {
         return false;
@@ -218,7 +162,6 @@ pub fn valid_url(url: &str) -> bool {
 }
 
 impl Target {
-    /// Checks the target makes sense on `platform`.
     pub fn validate(&self, platform: Platform) -> Result<(), ActionError> {
         match self {
             Self::Unavailable => Ok(()),
@@ -256,7 +199,6 @@ impl Target {
 }
 
 impl CommandSpec {
-    /// Checks the command has something to run and sane bounds.
     pub fn validate(&self, platform: Platform) -> Result<(), ActionError> {
         let empty = match &self.mode {
             CommandMode::Argv { program, .. } => program.trim().is_empty(),
@@ -285,7 +227,6 @@ impl CommandSpec {
     }
 }
 
-/// FNV-1a: stable across Rust versions, unlike `DefaultHasher`.
 pub fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
@@ -293,7 +234,6 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
 }
 
 impl Action {
-    /// Checks the action and every platform's target.
     pub fn validate(&self) -> Result<(), ActionError> {
         if self.id.trim().is_empty() {
             return Err(ActionError::EmptyId);

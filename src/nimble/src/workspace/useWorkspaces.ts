@@ -4,7 +4,6 @@ import { CONFIG_CHANGED_EVENT } from "../runtime/api";
 import { workspace, type Profile, type WorkspaceConfig, type WorkspaceSnapshot } from "./api";
 import { profileProblem } from "./profile";
 
-/** Changes the profiles; it runs against the latest saved list. */
 export type ProfilesChange = (profiles: Profile[]) => Profile[];
 
 export type SaveState =
@@ -15,22 +14,15 @@ export type SaveState =
 
 export interface Workspaces {
   snapshot: WorkspaceSnapshot | null;
-  /** The profiles as shown: the saved ones with any edit not saved yet. */
   profiles: Profile[];
   error: string | null;
   save: SaveState;
-  /** Applies a change at once and saves it; `quiet` waits for typing to pause. */
   change: (change: ProfilesChange, options?: { quiet?: boolean }) => void;
   reload: () => Promise<WorkspaceSnapshot | null>;
 }
 
 const QUIET_MS = 450;
 
-/**
- * Workspace profiles, saved as you go. Changes queue in order and each save
- * names the revision the previous one produced; a change that would save an
- * invalid profile waits, shown, until it is fixed.
- */
 export function useWorkspaceStore(): Workspaces {
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -45,7 +37,6 @@ export function useWorkspaceStore(): Workspaces {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const busy = useRef(false);
   const again = useRef(false);
-  // The flush after a save that overlapped another edit; set once flush exists.
   const flushAgain = useRef<() => void>(() => {});
 
   const adopt = useCallback((next: WorkspaceSnapshot) => {
@@ -59,11 +50,7 @@ export function useWorkspaceStore(): Workspaces {
   const reload = useCallback(async () => {
     try {
       const next = await workspace({ kind: "load" });
-      // Edits not saved yet stay on screen. When only another part of the
-      // file changed (a Leader Cuts save), they carry on against its revision.
       const clean = shown.current === latest.current?.config.profiles;
-      // A file readable again ends a refused save: with nothing left to
-      // save it is simply saved, and edits still on screen try again.
       const readable = !next.recoveredFrom;
       if (!busy.current && !timer.current && (clean || !latest.current)) {
         adopt(next);
@@ -115,7 +102,6 @@ export function useWorkspaceStore(): Workspaces {
       setSave({ state: "saved" });
     } catch (reason) {
       setSave({ state: "failed", message: String(reason) });
-      // The file may have changed outside Nimble: start again from it.
       const fresh = await workspace({ kind: "load" }).catch(() => null);
       if (fresh) adopt(fresh);
     } finally {
@@ -174,16 +160,10 @@ export const WorkspacesContext = createContext<Workspaces>({
   reload: async () => null,
 });
 
-/**
- * Whether workspace edits have settled, so the file may be opened in an
- * editor or replaced. A refused save counts as settled: nothing can save
- * until the file is fixed, and an editor is how to fix it.
- */
 export function workspacesSettled(save: SaveState): boolean {
   return save.state === "saved" || save.state === "failed";
 }
 
-/** The window's workspace profiles, shared by every page. */
 export function useWorkspaces(): Workspaces {
   return useContext(WorkspacesContext);
 }

@@ -2,7 +2,6 @@ import { Icon } from "../../app/icons";
 import type { BarFrontApp } from "../api";
 import "./front-app.css";
 
-/** The app in front, as plain content. On a narrow display or a rail only its icon shows, so the bar keeps its room. */
 export function FrontAppWidget({ app, iconOnly }: { app: BarFrontApp; iconOnly: boolean }) {
   return (
     <div className="bar-front-app" role="group" aria-label="Front app" title={app.name}>

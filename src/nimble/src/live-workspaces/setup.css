@@ -1,4 +1,3 @@
-/* The Workspaces setup screens: layout, keys, spacing and events. */
 .ws-hidden { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
 .ws-warn { color: var(--warn); }
 .ws-ok { color: var(--ok); }
@@ -23,7 +22,6 @@
 .ws-choice span { display: grid; gap: 3px; }
 .ws-choice small { color: var(--ink-2); }
 .ws-choice input { accent-color: var(--accent); margin-top: 3px; }
-
 
 .ws-key-table { width: 100%; box-sizing: border-box; overflow-x: auto; }
 .ws-key-table table { border-collapse: collapse; width: 100%; }

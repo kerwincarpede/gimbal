@@ -1,4 +1,3 @@
-//! Register only the chords used by the current mode. Dispatch events on the manager thread.
 use super::Event;
 use crate::{
     leader::shortcut::parse,
@@ -14,18 +13,15 @@ use std::{
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-/// What a pressed shortcut does.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum Binding {
     Window(Action),
     Desk(DeskCommand),
-    /// A shell command from `{ run = "..." }`.
     Run(String),
     Escape,
 }
 type Bindings = BTreeMap<u32, (Shortcut, Binding)>;
 
-/// A window or desk command, named the same way as on the command line.
 fn command(text: &str) -> Result<Binding, String> {
     if let Some(action) = Action::parse(text) {
         return Ok(Binding::Window(action));
@@ -35,16 +31,12 @@ fn command(text: &str) -> Result<Binding, String> {
         .ok_or_else(|| format!("Unknown window command: {text}"))
 }
 
-/// The key that shows or hides Nimble's main window until tiling.toml binds
-/// `toggle-nimble` itself or gives the key to another command: ⌥ ` on macOS.
 pub(crate) const DEFAULT_TOGGLE_NIMBLE: Option<&str> = if cfg!(target_os = "macos") {
     Some("Alt+Backquote")
 } else {
     None
 };
 
-/// The built-in `toggle-nimble` key, unless the settings bind the command
-/// anywhere or `taken` already holds the chord.
 fn default_toggle(
     config: &ShortcutConfig,
     taken: impl Fn(u32) -> bool,
@@ -105,8 +97,6 @@ fn bindings(config: &ShortcutConfig, service: bool) -> Result<Bindings, String> 
     Ok(out)
 }
 
-/// The keys that work while Nimble does not manage windows: those that show
-/// or hide Nimble. A mistake elsewhere in the settings does not stop them.
 fn standing(config: &ShortcutConfig) -> Bindings {
     let mut out = Bindings::new();
     let mut taken = BTreeSet::new();
@@ -126,21 +116,15 @@ fn standing(config: &ShortcutConfig) -> Bindings {
     out
 }
 
-/// Which keys Nimble holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Scope {
-    /// None, such as while the person records a key.
     Off,
-    /// Only the keys that show or hide Nimble, while it manages no windows.
     Nimble,
-    /// Every configured key, while Nimble manages windows.
     All,
 }
 
-/// How often a chord the system refused is tried again.
 const RETRY_REFUSED: Duration = Duration::from_secs(10);
 
-/// Where chords are registered: the system, or a stand-in in tests.
 pub(super) trait Registrar {
     fn register(&self, key: Shortcut, tx: &Sender<Event>) -> Result<(), String>;
     fn unregister(&self, key: Shortcut) -> Result<(), String>;
@@ -171,11 +155,8 @@ impl Registrar for tauri::AppHandle {
 
 #[derive(Default)]
 pub(super) struct Shortcuts {
-    /// The chords registered now, with what each does.
     registered: Bindings,
-    /// The chords the current mode asks for, registered or not.
     wanted: Bindings,
-    /// Which chords the system refused, and when to try them again.
     refused: Option<String>,
     retry_at: Option<Instant>,
     service: bool,
@@ -187,7 +168,6 @@ impl Shortcuts {
         !self.registered.is_empty()
     }
 
-    /// A currently registered direct key for the action, if there is one.
     #[cfg(any(test, target_os = "macos"))]
     pub(super) fn direct_chord(&self, action: Action) -> Option<Shortcut> {
         if self.service {
@@ -210,13 +190,6 @@ impl Shortcuts {
         self.repeat = None;
         self.held.clear();
     }
-    /// Registers the chords the current mode uses and releases the rest.
-    ///
-    /// Keys are registered one at a time: when the system refuses a chord,
-    /// the others still work, and the refused ones are reported as
-    /// `Ok(Some(..))` and retried every few seconds. A settings error, or a
-    /// refusal while a one-shot service key waits, is an `Err`; the caller
-    /// then releases every key.
     pub fn sync(
         &mut self,
         keys: &impl Registrar,
@@ -285,8 +258,6 @@ impl Shortcuts {
         }
         let message = format!("Cannot register {}: {reason}", refused.join(", "));
         if self.service {
-            // Reconcile temporary registrations even when the normal
-            // bindings are empty or agree with the last wanted set.
             self.retry_at = Some(now);
             return Err(message);
         }
@@ -294,8 +265,6 @@ impl Shortcuts {
         self.retry_at = Some(now + RETRY_REFUSED);
         Ok(self.refused.clone())
     }
-    /// What a key event does: a press runs its binding once until the key
-    /// is released, and a resize key repeats while held.
     pub fn key(&mut self, id: u32, pressed: bool, now: Instant) -> Option<Binding> {
         if !pressed {
             self.held.remove(&id);
@@ -338,7 +307,6 @@ mod tests {
     use super::*;
     use std::{cell::RefCell, sync::mpsc};
 
-    /// Registers every chord except the refused ones, and keeps a log.
     #[derive(Default)]
     struct Fake {
         refused: RefCell<BTreeSet<String>>,
@@ -378,7 +346,6 @@ mod tests {
             Some(Binding::Desk(DeskCommand::parse("desk-back").unwrap()))
         );
         assert_eq!(keys.key(taken.id(), true, now), None);
-        // The same refusal is reported without asking the system again.
         fake.refused.borrow_mut().clear();
         assert!(
             keys.sync(&fake, &tx, &config(), Scope::All, now)
@@ -386,14 +353,12 @@ mod tests {
                 .is_some()
         );
         assert!(!fake.live.borrow().contains(&taken.to_string()));
-        // A few seconds later the chord is tried again.
         let later = now + RETRY_REFUSED;
         assert_eq!(
             keys.sync(&fake, &tx, &config(), Scope::All, later).unwrap(),
             None
         );
         assert!(fake.live.borrow().contains(&taken.to_string()));
-        // Turning keys off releases every one.
         assert_eq!(
             keys.sync(&fake, &tx, &config(), Scope::Off, later).unwrap(),
             None
@@ -653,7 +618,6 @@ mod tests {
             .collect();
         assert_eq!(toggles(&keys), expected);
         assert_eq!(cfg!(target_os = "macos"), DEFAULT_TOGGLE_NIMBLE.is_some());
-        // Service mode has only its own keys.
         assert!(toggles(&bindings(&ShortcutConfig::default(), true).unwrap()).is_empty());
     }
 
@@ -701,7 +665,6 @@ mod tests {
         keys.sync(&fake, &tx, &config, Scope::Off, now).unwrap();
         assert!(fake.live.borrow().is_empty());
 
-        // With nothing configured, the default key stays on macOS.
         keys.sync(&fake, &tx, &ShortcutConfig::default(), Scope::Nimble, now)
             .unwrap();
         assert_eq!(

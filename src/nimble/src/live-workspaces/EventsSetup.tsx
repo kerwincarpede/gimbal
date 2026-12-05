@@ -11,7 +11,6 @@ const EVENTS = [
   { hook: "focusChanged", field: "focusChanged", title: "When another window takes focus", placeholder: "sketchybar --trigger nimble_front_app_change" },
 ] as const satisfies { hook: HookName; field: keyof NonNullable<TilingSettings["hooks"]>; title: string; placeholder: string }[];
 
-/** How recent a save must be for Run now to report the run it started, as `JUST_SAVED` in hooks.rs. */
 const JUST_SAVED_MS = 10_000;
 
 function LastResult({ result }: { result: HookResult | undefined }) {
@@ -26,7 +25,6 @@ function LastResult({ result }: { result: HookResult | undefined }) {
   return <span className="ws-warn"><Icon name="warn" /> Failed{code}</span>;
 }
 
-/** One event's card: its command, the variables it gets, Run now and the last result. */
 function HookCard({ hook, field, title, placeholder, tiling, disabled, save, result, canRun }: {
   hook: HookName;
   field: "deskChanged" | "focusChanged";
@@ -49,9 +47,6 @@ function HookCard({ hook, field, title, placeholder, tiling, disabled, save, res
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
-  // The command last saved or being saved, so leaving the field and then
-  // pressing Run now saves once.
-  // `at` is when it last changed the command, since saving runs it.
   const committed = useRef<{ text: string; done: Promise<boolean>; at: number }>({ text: saved.trim(), done: Promise.resolve(true), at: 0 });
   const id = useId();
   useEffect(() => {
@@ -88,8 +83,6 @@ function HookCard({ hook, field, title, placeholder, tiling, disabled, save, res
   };
   const runNow = async () => {
     setError(null);
-    // A command saved just now already runs once for the save; the manager
-    // reports that run instead of starting another.
     const fresh = draft.trim() !== committed.current.text || Date.now() - committed.current.at < JUST_SAVED_MS;
     if (!(await commit())) return;
     setRunning(true);
@@ -139,9 +132,7 @@ function HookCard({ hook, field, title, placeholder, tiling, disabled, save, res
   );
 }
 
-/** The hooks Nimble already runs, set up without editing a file. */
 export default function EventsSetup({ snapshot, disabled, save, saveStatus, openWorkspace }: SetupProps & {
-  /** Opens a Workspace in the inspector, where its own actions are. */
   openWorkspace: (name: string) => void;
 }) {
   const { platform } = useHost();

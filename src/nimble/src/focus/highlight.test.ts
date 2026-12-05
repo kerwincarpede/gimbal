@@ -65,9 +65,7 @@ describe("highlight settings", () => {
     expect(customLook(trying)).toMatchObject({ width: 7, color: "#ff8800" });
     const back = applyLook(trying, customLook(trying)!);
     expect(lookOf(back)).toEqual(lookOf(tuned));
-    // Tuned back onto a preset, Custom has nothing of its own to show.
     expect(customLook(tune(tuned, { width: 2, color: "accent" }))).toBeNull();
-    // A look edited by hand into the file is Custom too.
     expect(customLook({ ...DEFAULT_HIGHLIGHT, opacity: 50 })).toMatchObject({ opacity: 50 });
   });
 
@@ -81,18 +79,15 @@ describe("highlight settings", () => {
     const replaced = savePreset(tune(saved, { width: 8 }), "bold corners");
     expect(replaced.presets).toHaveLength(1);
     expect(replaced.presets[0]).toMatchObject({ name: "bold corners", width: 8 });
-    // A built-in name or an empty one is refused.
     expect(savePreset(tuned, "Frame")).toBe(tuned);
     expect(presetNameProblem("frame")).toMatch(/built-in/);
     expect(presetNameProblem("  ")).toMatch(/name/);
     expect(presetNameProblem("x".repeat(40))).toMatch(/32/);
     expect(presetNameProblem("Mine")).toBeNull();
-    // Deleting the preset in use keeps its look, as Custom.
     const deleted = deletePreset(replaced, "bold corners");
     expect(deleted.presets).toEqual([]);
     expect(currentChoice(deleted)).toEqual({ kind: "custom" });
     expect(deleted.custom).toMatchObject({ width: 8 });
-    // Deleting one not in use leaves the rest alone.
     const two = savePreset(savePreset(tuned, "A"), "B");
     expect(deletePreset(applyPreset(two, "frame"), "A")).toMatchObject({ presets: [expect.objectContaining({ name: "B" })], custom: null });
   });
@@ -171,7 +166,6 @@ describe("highlight settings", () => {
       colour: "#aa0000 · 60% · 30% blend",
       effects: "Dims others 45% · Glide",
     });
-    // Aura draws no blend, so its summary leaves it out.
     expect(lookSummary({ ...DEFAULT_HIGHLIGHT, mark: "aura", blend: 30 }).colour).toBe("Accent · 100%");
     expect(lookSummary({ ...DEFAULT_HIGHLIGHT, mark: "none", dimOthers: 40 })).toMatchObject({ shape: "None", effects: "Dims others 40%" });
     expect([colorName("system"), colorName("desk")]).toEqual(["System", "Workspace"]);

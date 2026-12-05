@@ -1,5 +1,3 @@
-//! Selects the saved display layout and restores identified windows.
-
 use std::collections::{BTreeMap, HashSet};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -37,15 +35,11 @@ const POLL: Duration = Duration::from_millis(125);
 
 pub(super) const WAYLAND_GUIDANCE: &str = "Native window placement is unavailable on Wayland. Configure a compositor command to arrange windows.";
 
-/// Why a capture of open windows is unavailable on Wayland.
 pub(super) const WAYLAND_CAPTURE: &str =
     "Wayland doesn't let Nimble see other apps' windows. Start blank instead.";
 
-/// Why a Bench or Capture skips an excluded app without positioning or recording it.
 pub(super) const EXCLUDED_PLACEMENT: &str = "Excluded · not positioned";
 
-/// Live or resolved identity details for an app or window, used to match
-/// platform-qualified `[[exclude]]` rules.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct WindowIdentity {
     pub(super) app: Option<AppId>,
@@ -77,9 +71,6 @@ pub(super) fn is_app_excluded(
     })
 }
 
-/// Whether each Bench app is excluded on this computer, resolving its name or
-/// window class as placement does, so the Benches page marks exactly the apps
-/// a run will leave alone.
 pub(super) fn excluded_apps(apps: &[AppId], tiling: &crate::tiling::TilingConfig) -> Vec<bool> {
     let platform = Platform::current();
     apps.iter()
@@ -97,18 +88,14 @@ fn resolve_identity(app: &AppId) -> WindowIdentity {
     x11::app_identity(app)
 }
 
-/// Windows rules match the exe path or AUMID the Bench item names itself.
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn resolve_identity(_app: &AppId) -> WindowIdentity {
     WindowIdentity::default()
 }
 
-/// How long a capture of open windows may spend listing apps' windows.
 const CAPTURE_TIME: Duration = Duration::from_secs(5);
-/// The most running apps a capture lists windows for.
 const MAX_CAPTURED_APPS: usize = 100;
 
-/// Mirrors `SavedLayout` in `src/workspace/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedLayout {
@@ -119,7 +106,6 @@ pub struct SavedLayout {
     pub(super) placements: Vec<Placement>,
 }
 
-/// Mirrors `Placement` in `src/workspace/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Placement {
@@ -128,13 +114,11 @@ pub(super) struct Placement {
     pub(super) title: String,
     pub(super) display_id: String,
     pub(super) rect: RelativeRect,
-    /// Optional named workspace (`[workspaces]` in `tiling.toml`) for this window.
     #[serde(default, skip_serializing_if = "Option::is_none", alias = "workspace")]
     #[schemars(rename = "workspace")]
     pub(super) desk: Option<String>,
 }
 
-/// Mirrors `RelativeRect` in `src/workspace/api.ts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub(super) struct RelativeRect {
     pub(super) x: u8,
@@ -143,8 +127,6 @@ pub(super) struct RelativeRect {
     pub(super) height: u8,
 }
 
-/// Mirrors `DisplayRect` in `src/workspace/api.ts`. Units are native desktop
-/// coordinates (points on macOS, pixels on Windows and X11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Rect {
     pub(super) x: i32,
@@ -153,7 +135,6 @@ pub(super) struct Rect {
     pub(super) height: i32,
 }
 
-/// Mirrors `WorkspaceDisplay` in `src/workspace/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Display {
@@ -166,7 +147,6 @@ pub(super) struct Display {
     pub(super) app_kit: Option<(usize, bool)>,
 }
 
-/// Mirrors `Displays` in `src/workspace/api.ts`.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Displays {
@@ -176,17 +156,12 @@ pub(super) struct Displays {
     pub(super) unavailable: Option<String>,
 }
 
-/// A running app a capture lists windows for, with the ID that launches it
-/// and finds its windows again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RunningApp {
     pub(super) app: AppId,
     pub(super) name: String,
 }
 
-/// A window open now, as a placement would restore it.
-///
-/// Mirrors `OpenWindow` in `src/workspace/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct OpenWindow {
@@ -201,12 +176,9 @@ pub(super) struct OpenWindow {
     pub(super) excluded: bool,
 }
 
-/// Read-only live capture metadata, never persisted. Mirrors `CapturedAssignment`
-/// in `src/workspace/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub(super) enum CapturedAssignment {
-    // Only the macOS manager reads live membership.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Managed {
         desk: String,
@@ -226,9 +198,6 @@ impl CapturedAssignment {
     }
 }
 
-/// The windows open now, or why they cannot be read.
-///
-/// Mirrors `OpenWindows` in `src/workspace/api.ts`.
 #[derive(Debug, Serialize)]
 pub(super) struct OpenWindows {
     pub(super) available: bool,
@@ -248,7 +217,6 @@ impl OpenWindows {
     }
 }
 
-/// Mirrors `LayoutOutcome` in `src/workspace/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub(super) enum LayoutOutcome {
@@ -298,8 +266,6 @@ pub(super) fn inspect(app: &AppHandle) -> Displays {
     }
 }
 
-/// Reads the windows of running apps, so a profile can start from what is
-/// open. Blocks for up to a few seconds; call it from a worker.
 pub(super) fn open_windows(app: &AppHandle, tiling: &crate::tiling::TilingConfig) -> OpenWindows {
     if wayland() {
         return OpenWindows::unavailable(WAYLAND_CAPTURE);
@@ -328,10 +294,6 @@ pub(super) fn open_windows(app: &AppHandle, tiling: &crate::tiling::TilingConfig
     read().unwrap_or_else(OpenWindows::unavailable)
 }
 
-/// Lists each running app's windows through [`WindowAccess::windows`], the
-/// same lookup a restore uses, so every captured window is found again.
-/// `key` names a window uniquely and leaves out any that is not a normal,
-/// visible top-level window. Stops listing apps at `deadline`.
 pub(super) fn capture<D: WindowAccess>(
     desktop: &D,
     displays: &[Display],
@@ -350,16 +312,12 @@ pub(super) fn capture<D: WindowAccess>(
     let mut apps_seen = HashSet::new();
     running.retain(|running| apps_seen.insert(apps::identity_key(&running.app)));
     let mut windows_seen = HashSet::new();
-    // Keys can be built from handle addresses (macOS), so every counted
-    // handle stays alive until the capture ends and no address is reused.
     let mut kept = Vec::new();
     let mut found = Vec::new();
     for running in running.iter().take(MAX_CAPTURED_APPS) {
         if Instant::now() >= deadline {
             break;
         }
-        // An app that is busy or closing is left out rather than failing
-        // the whole capture.
         let Ok(windows) = desktop.windows(&running.app) else {
             continue;
         };
@@ -378,8 +336,6 @@ pub(super) fn capture<D: WindowAccess>(
                 identity.app_name = Some(running.name.clone());
             }
             let excluded = is_app_excluded(tiling, platform, &running.app, &identity);
-            // A window parked off-screen on an inactive workspace is placed
-            // by its logical frame, never by where it is parked.
             let (assignment, logical) = if excluded {
                 (
                     CapturedAssignment::Skipped {
@@ -410,13 +366,9 @@ pub(super) fn capture<D: WindowAccess>(
     found
 }
 
-/// `frame` in whole percent of `area`: sizes 1–100 and offsets 0–100, with
-/// the offset clamped so the window stays inside the area, as a restore
-/// would place it.
 pub(super) fn relative_rect(area: Rect, frame: Rect) -> RelativeRect {
     let percent = |part: i64, whole: i32| -> i64 {
         let whole = i64::from(whole.max(1));
-        // Round half away from zero, for negative offsets too.
         let scaled = part * 100;
         if scaled >= 0 {
             (scaled + whole / 2) / whole
@@ -428,7 +380,6 @@ pub(super) fn relative_rect(area: Rect, frame: Rect) -> RelativeRect {
     let height = percent(i64::from(frame.height), area.height).clamp(1, 100);
     let x = percent(i64::from(frame.x) - i64::from(area.x), area.width).clamp(0, 100 - width);
     let y = percent(i64::from(frame.y) - i64::from(area.y), area.height).clamp(0, 100 - height);
-    // Each value is clamped to 0..=100 above.
     RelativeRect {
         x: x as u8,
         y: y as u8,
@@ -437,8 +388,6 @@ pub(super) fn relative_rect(area: Rect, frame: Rect) -> RelativeRect {
     }
 }
 
-/// Finds saved selectors that could match the same window. Keep them editable,
-/// but skip them when opening, inspecting or restoring a bench.
 pub(super) fn ambiguous_placements(profile: &Profile, layout: &SavedLayout) -> HashSet<String> {
     let mut seen: Vec<(&Placement, &AppId)> = Vec::new();
     let mut ambiguous = HashSet::new();
@@ -534,8 +483,6 @@ fn display_set<'a>(ids: impl Iterator<Item = &'a str>) -> HashSet<&'a str> {
     ids.collect()
 }
 
-/// Gives exact setups priority, then uses the uniquely closest saved setup by
-/// symmetric difference. Ties are reported so arbitrary windows aren't moved.
 pub(super) fn select<'a>(
     layouts: &'a [SavedLayout],
     platform: Platform,
@@ -632,8 +579,6 @@ pub(super) struct Window<T> {
 }
 
 pub(super) trait WindowAccess {
-    /// Reads membership without registering or moving this window, with the
-    /// logical frame of a window the manager parked off-screen.
     fn capture_assignment(&self, _: &Self::Handle) -> (CapturedAssignment, Option<Rect>) {
         (CapturedAssignment::unsupported(), None)
     }
@@ -659,7 +604,6 @@ pub(super) trait WindowAccess {
             "Landing workspace '{desk}' is not supported on this platform."
         ))
     }
-    /// Places a slot and returns any reason its Workspace target was not used.
     fn place_slot(
         &self,
         window: &Self::Handle,
@@ -684,8 +628,6 @@ pub(super) trait WindowAccess {
     }
 }
 
-/// Only Switch and session Reapply route slots. Launch and explicit Restore
-/// retain their per-monitor recipe behaviour on every platform.
 pub(super) struct BenchDesktop<D> {
     pub desktop: D,
     pub routing: bool,
@@ -803,7 +745,6 @@ pub(super) fn unsupported_desk_note(desk: Option<&str>) -> Option<String> {
     ))
 }
 
-/// Mirrors `PlacementResult` in `src/workspace/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub(super) enum PlacementResult {
@@ -912,8 +853,6 @@ pub(super) fn restore_with_focus<D: WindowAccess>(
         let deadline = Instant::now() + wait;
         let windows = loop {
             check()?;
-            // A starting app can fail to list its windows; that counts as
-            // "not ready yet" until the deadline, when the error is reported.
             let listing = desktop.windows(app);
             let ready = listing.as_ref().is_ok_and(|windows| {
                 !placements.iter().any(|placement| {
@@ -1002,9 +941,6 @@ pub(super) fn restore_with_focus<D: WindowAccess>(
     }
 }
 
-/// Inspects an already-running app's open windows during a warm bench switch
-/// without moving, resizing or opening windows, reporting missing or ambiguous
-/// slots.
 pub(super) fn inspect_existing_on<D: WindowAccess>(
     desktop: &D,
     app: &AppId,
@@ -1530,14 +1466,12 @@ mod tests {
                 height: 1048,
             }
         );
-        // Oversized offset+size stays strictly inside the work area.
         let clamped = left_monitor.scaled(rect(80, 90, 50, 40));
         assert_eq!(clamped.x + clamped.width, 0);
         assert_eq!(clamped.y + clamped.height, 32 + 1048);
         assert!(clamped.x >= left_monitor.x);
         assert!(clamped.y >= left_monitor.y);
 
-        // HiDPI/scaled fractional work areas round cleanly without leaving bounds.
         let hidpi = Rect {
             x: 0,
             y: 25,
@@ -1582,7 +1516,6 @@ mod tests {
         let p = placement("p1", "editor", "Main", "DP-1", rect(0, 0, 50, 100));
         let displays = vec![display("DP-1", "Desk", 0, 0, 2000, 1000, true)];
 
-        // Appears on the second poll.
         let appearing = FakeDesktop::new(vec![
             Ok(Vec::new()),
             Ok(vec![Window {
@@ -1624,7 +1557,6 @@ mod tests {
             )]
         );
 
-        // A listing error while the app starts is retried until the deadline.
         let starting = FakeDesktop::new(vec![
             Err("Accessibility could not read the application's windows (-25204).".into()),
             Ok(vec![Window {
@@ -1656,7 +1588,6 @@ mod tests {
         assert_eq!(starting.placed.borrow().len(), 1);
         assert_eq!(starting.placed.borrow()[0].0, 43);
 
-        // A listing error that persists past the deadline is reported.
         let broken = FakeDesktop::new(vec![Err("Window list failed.".into())]);
         let results = restore_with(
             &broken,
@@ -1674,7 +1605,6 @@ mod tests {
             }]
         );
 
-        // Times out cleanly when window never appears.
         let missing = FakeDesktop::new(vec![Ok(Vec::new())]);
         let start = Instant::now();
         let results = restore_with(
@@ -1768,7 +1698,6 @@ mod tests {
             display("HDMI-1", "Side", 1440, 0, 1920, 1080, false),
         ];
 
-        // Window sits on Side display -> falls back to Side display.
         let on_side = FakeDesktop::new(vec![Ok(vec![Window {
             handle: 7,
             title: "Main".into(),
@@ -1804,7 +1733,6 @@ mod tests {
             }
         );
 
-        // Window off-screen -> falls back to Primary display (Laptop).
         let offscreen = FakeDesktop::new(vec![Ok(vec![Window {
             handle: 8,
             title: "Main".into(),
@@ -1831,7 +1759,6 @@ mod tests {
             }]
         );
 
-        // Adapter unavailable / permission denied.
         let denied = restore_with(
             &on_side,
             &app,
@@ -1848,7 +1775,6 @@ mod tests {
             }]
         );
 
-        // Place rejection (e.g. elevated/minimised window).
         *on_side.place_error.borrow_mut() = Some("Windows denied the window move.".into());
         let rejected = restore_with(
             &on_side,
@@ -1866,7 +1792,6 @@ mod tests {
             }]
         );
 
-        // Check callback aborts bounded wait immediately (e.g. cancel/folder switch).
         let checks = Cell::new(0);
         let aborted = restore_with(
             &FakeDesktop::new(vec![Ok(Vec::new())]),
@@ -1901,7 +1826,6 @@ mod tests {
         assert_eq!(relative_rect(area, half), rect(50, 0, 50, 100));
         let inset = area.scaled(rect(10, 20, 30, 40));
         assert_eq!(relative_rect(area, inset), rect(10, 20, 30, 40));
-        // Partly off the work area: the size is kept and the offset clamped.
         let overhang = Rect {
             x: -200,
             y: -100,
@@ -1989,7 +1913,6 @@ mod tests {
                     "browser".to_string(),
                     Ok(vec![
                         window(4, "Docs", 1250, 0, 750, 500),
-                        // Also matched through another identity: listed once.
                         window(1, "main.rs", 0, 0, 500, 1000),
                     ]),
                 ),
@@ -2005,7 +1928,6 @@ mod tests {
                 running("browser", "browser"),
                 running("editor.desktop", "Editor again"),
             ],
-            // Window 2 is a dialog, not a normal window.
             |handle| (*handle != 2).then(|| handle.to_string()),
             Instant::now() + Duration::from_secs(5),
             Platform::Linux,
@@ -2067,7 +1989,6 @@ mod tests {
                 desk: "Mail".into(),
                 order: 0,
             };
-            // Window 1 is parked; its logical frame is on the side display.
             let logical = (*handle == 1).then_some(Rect {
                 x: 1500,
                 y: 0,
@@ -2079,7 +2000,6 @@ mod tests {
 
         fn windows(&self, _: &AppId) -> Result<Vec<Window<Self::Handle>>, String> {
             Ok(vec![
-                // Parked entirely left of the leftmost display.
                 window(1, "Inbox", -2500, 0, 500, 500),
                 window(2, "Draft", 250, 250, 500, 500),
             ])

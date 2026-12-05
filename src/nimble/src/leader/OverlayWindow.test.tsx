@@ -35,8 +35,6 @@ function start(load: () => LoadedConfig, platform: () => Platform = () => "macos
     ...handlers,
   });
   render(<OverlayWindow />);
-  // Reading the menu settings happens once on every start, and revealing the
-  // menu is the overlay's own concern; the tests below follow the menu.
   const allRequests = () => calls.filter(({ cmd }) => cmd === "leader_request").map(({ payload }) => (payload as { request: { kind: string } }).request);
   const leaderRequests = () => allRequests().filter((request) => request.kind !== "menuSettings" && request.kind !== "reveal");
   return { leaderRequests, allRequests };
@@ -74,7 +72,6 @@ describe("OverlayWindow", () => {
     expect(screen.getByRole("dialog", { name: "Code leader menu" })).toHaveFocus();
     expect(screen.getByRole("navigation", { name: "Menu path" })).toHaveTextContent("Code › Tools");
 
-    // Focus after an activation keeps the leader it named.
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
     });

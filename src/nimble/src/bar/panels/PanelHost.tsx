@@ -46,17 +46,12 @@ const panels: Record<BarPanelId, { title: string; content: (props: ContentProps)
   },
 };
 
-/** Panels whose controls keep focus on the reading or move it themselves. */
 const keepsFocus = new Set<BarPanelId>(["overview", "volume", "clock", "battery"]);
 
-/** Anchors the registered detail to the control's owning wing, band or rail. */
 export function PanelHost({ panel, displayId, layout, trigger: openedBy, onSwitch }: ContentProps & {
   layout: BarLayout;
   trigger: HTMLButtonElement | null;
 }) {
-  // The reading that opened this panel. The bar points at the next reading
-  // before its panel replaces this one, and this panel must stay where it was
-  // until then, so the next one can glide from it.
   const [trigger] = useState(openedBy);
   const titleId = useId();
   const element = useRef<HTMLElement>(null);
@@ -70,12 +65,9 @@ export function PanelHost({ panel, displayId, layout, trigger: openedBy, onSwitc
     if (!host || !bar) return;
     const bounds = bar.getBoundingClientRect();
     const owner = trigger?.closest("[data-panel-owner]") ?? bar.querySelector(".centre-wing") ?? bar;
-    // In capsules a panel grows from the capsule that holds its reading.
     const capsule = trigger?.closest(".bar-cap");
     const anchor = (layout === "capsules" ? capsule ?? owner : trigger ?? owner).getBoundingClientRect();
     const rail = layout === "rail-left" || layout === "rail-right";
-    // A click during the grow-out still anchors to the control's resting
-    // position. Only the half's horizontal translation is temporary.
     const half = layout === "centre-wing" ? trigger?.closest(".centre-wing-half") : null;
     const transform = half ? getComputedStyle(half).transform : "";
     const shift = transform && transform !== "none" ? new DOMMatrixReadOnly(transform).m41 : 0;
@@ -88,8 +80,6 @@ export function PanelHost({ panel, displayId, layout, trigger: openedBy, onSwitc
   }, [trigger, layout, width, height, inset, lastStart]);
 
   const takesFocus = !keepsFocus.has(panel.id);
-  // A panel that replaces another glides and resizes from it, and leaves
-  // its place for the next one when it goes.
   useLayoutEffect(() => {
     const host = element.current;
     const bar = host?.closest<HTMLElement>(".workspace-bar");
@@ -100,8 +90,6 @@ export function PanelHost({ panel, displayId, layout, trigger: openedBy, onSwitc
     return () => rememberPanel(host);
   }, [layout]);
 
-  // Nothing scrolls while a panel grows in; the native glass follows its
-  // fade, scale and clip frame by frame.
   useLayoutEffect(() => {
     const host = element.current;
     const running = host && typeof host.getAnimations === "function" ? host.getAnimations() : [];
@@ -120,8 +108,6 @@ export function PanelHost({ panel, displayId, layout, trigger: openedBy, onSwitc
     if (takesFocus) title_.current?.focus({ preventScroll: true });
   }, [takesFocus]);
 
-  // The native window follows the content: the panel reports its natural
-  // height, and AppKit sizes the window to it, within the display.
   const body = useRef<HTMLDivElement>(null);
   const fits = panel.id !== "overview";
   useLayoutEffect(() => {
@@ -130,8 +116,6 @@ export function PanelHost({ panel, displayId, layout, trigger: openedBy, onSwitc
     if (!fits || !host || !content || typeof ResizeObserver !== "function") return;
     let last = 0;
     const fit = () => {
-      // The window keeps its size until a move or resize has played, so the
-      // panel is not cut off mid-glide.
       const moving = (typeof host.getAnimations === "function" ? host.getAnimations() : []).filter((animation) => animation.playState === "running" || animation.pending);
       if (moving.length > 0) {
         void Promise.allSettled(moving.map((animation) => animation.finished)).then(fit);
@@ -139,7 +123,6 @@ export function PanelHost({ panel, displayId, layout, trigger: openedBy, onSwitc
       }
       if (content.offsetHeight <= 0) return;
       const style = getComputedStyle(host);
-      // One more point, so a fractional layout never leaves a scrollbar.
       const natural = 1 + Math.ceil(content.offsetHeight + (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0));
       if (natural !== last) {
         last = natural;

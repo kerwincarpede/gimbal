@@ -27,7 +27,6 @@
 .bar-system-value {
   display: flex;
   flex: none;
-  /* Three tabular digits and a wider clip for either the percent sign or em dash. */
   inline-size: calc(3ch + 1em);
   block-size: 1em;
   contain: strict;

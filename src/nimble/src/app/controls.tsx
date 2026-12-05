@@ -5,7 +5,6 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEve
 export interface SegmentOption<T extends string> {
   value: T;
   label: ReactNode;
-  /** Why the option cannot be chosen; disables it. */
   disabled?: string;
 }
 
@@ -16,18 +15,10 @@ interface SegmentedProps<T extends string> {
   onChange: (value: T) => void;
   size?: "sm";
   full?: boolean;
-  /**
-   * `nav` marks the current page instead of a checked radio. `tablist` makes
-   * each option a tab that shows the panel `tabIds(id, value)` names, and the
-   * arrow keys move between them.
-   */
   role?: "radiogroup" | "nav" | "tablist";
-  /** With `tablist`: the prefix of each tab's and panel's id. */
   id?: string;
 }
 
-
-/** A segmented control whose thumb slides into its detent. */
 export function Segmented<T extends string>({ label, options, value, onChange, size, full, role = "radiogroup", id = "seg" }: SegmentedProps<T>) {
   const root = useRef<HTMLDivElement>(null);
   const [thumb, setThumb] = useState<{ width: number; left: number } | null>(null);
@@ -74,7 +65,6 @@ export function Segmented<T extends string>({ label, options, value, onChange, s
   const thumbEl = (
     <span className="seg-thumb" aria-hidden="true" style={thumb ? { width: thumb.width, transform: `translateX(${thumb.left - 3}px)` } : undefined} />
   );
-  // Tabs take one stop in the tab order; the arrow keys choose the next one.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     if (!step) return;
@@ -106,7 +96,6 @@ export function Segmented<T extends string>({ label, options, value, onChange, s
   );
 }
 
-/** A hardware switch. */
 export function Switch({ label, checked, onChange, disabled, describedBy }: {
   label: string;
   checked: boolean;
@@ -120,19 +109,16 @@ export function Switch({ label, checked, onChange, disabled, describedBy }: {
 
 interface FaderProps {
   label: string;
-  /** Milliseconds. */
   min: number;
   max: number;
   step: number;
   value: number;
-  /** Tick spacing and major tick spacing, in milliseconds. */
   tick: number;
   major: number;
   disabled?: boolean;
   onChange: (value: number) => void;
 }
 
-/** A slider with tick marks and a seconds readout. No millisecond fields anywhere. */
 export function Fader({ label, min, max, step, value, tick, major, disabled, onChange }: FaderProps) {
   const ticks = Array.from({ length: Math.round((max - min) / tick) + 1 }, (_, i) => min + i * tick);
   const percent = ((value - min) / (max - min)) * 100;

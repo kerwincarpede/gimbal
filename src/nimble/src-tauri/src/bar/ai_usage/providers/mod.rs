@@ -1,5 +1,3 @@
-//! Built-in quota integrations. No provider runs until it is selected.
-
 mod antigravity;
 mod claude;
 mod codex;
@@ -18,7 +16,6 @@ const WEEK: i64 = 7 * 24 * 60 * 60;
 pub(super) struct Reading {
     pub detail: Option<String>,
     pub limits: Vec<Limit>,
-    /// Limit resets the provider says you can use now, when it reports them.
     pub resets: Option<u32>,
 }
 

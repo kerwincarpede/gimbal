@@ -1,12 +1,3 @@
-//! Watches the configuration folder for edits made outside Nimble.
-//!
-//! The folder is watched, not the file, because atomic saves and most
-//! editors replace the file by renaming. Nimble's own saves are told apart
-//! by their revision. Each outside change is announced once as
-//! [`super::CONFIG_CHANGED_EVENT`]; the page's focus-time revision check
-//! stays as a backstop where notifications are missed (network or synced
-//! folders). A watcher that cannot start never stops Nimble.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -15,18 +6,12 @@ use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer,
 
 use super::config::{self, ConfigStore, FILES};
 
-/// How long changes settle before one announcement.
 pub const DEBOUNCE: Duration = Duration::from_millis(250);
 
-/// A running watch; dropping it stops watching.
 pub struct ConfigWatch {
     _debouncer: Debouncer<RecommendedWatcher>,
 }
 
-/// The configuration files a batch touched in `folder`, by name (such as
-/// `leaders`). inotify reports paths as watched (through a symlinked
-/// folder); FSEvents reports resolved ones, so either form counts. A batch
-/// the watcher could not describe touches every file.
 pub fn touched_files(batch: &DebouncedEventBatch, folder: &Path) -> Vec<&'static str> {
     let resolved = std::fs::canonicalize(folder).ok();
     FILES
@@ -46,18 +31,14 @@ pub fn touched_files(batch: &DebouncedEventBatch, folder: &Path) -> Vec<&'static
         .collect()
 }
 
-/// Whether a batch touched any configuration file in `folder`.
 pub fn touches_config(batch: &DebouncedEventBatch, folder: &Path) -> bool {
     !touched_files(batch, folder).is_empty()
 }
 
-/// The revision to announce, unless it is the one Nimble just wrote.
 pub fn outside_revision(on_disk: String, written: Option<&str>) -> Option<String> {
     (written != Some(on_disk.as_str())).then_some(on_disk)
 }
 
-/// The configuration's revision to announce when the file `name` changed
-/// since Nimble last wrote or saw it, remembering what it saw.
 pub fn outside_change(store: &ConfigStore, name: &str) -> Option<String> {
     let file = store.file(name);
     let on_disk = store.file_revision(name).ok()?;
@@ -66,8 +47,6 @@ pub fn outside_change(store: &ConfigStore, name: &str) -> Option<String> {
     store.current_revision().ok()
 }
 
-/// Starts watching `folder`. `changed` gets the name of each file edited
-/// outside Nimble and the configuration's revision after it.
 pub fn start(
     folder: PathBuf,
     changed: impl Fn(&str, String) + Send + 'static,
@@ -162,7 +141,6 @@ mod tests {
         std::fs::write(&file, &broken).unwrap();
         let first = outside_change(&store, "leaders");
         assert!(first.is_some());
-        // Seen once, not announced again.
         assert_eq!(outside_change(&store, "leaders"), None);
         std::fs::write(&file, &good).unwrap();
         let repaired = outside_change(&store, "leaders");

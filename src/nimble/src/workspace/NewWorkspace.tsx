@@ -18,7 +18,6 @@ interface Props {
   profiles: Profile[];
   displays: Displays | null;
   deskNames?: string[] | null;
-  /** Where to begin: the start screen, or straight into one way of starting. */
   start?: Start;
   onCreate: (profile: Profile) => void;
   onClose: () => void;
@@ -31,7 +30,6 @@ function nextColour(profiles: Profile[]): number {
   return 3;
 }
 
-/** New workspace: start blank or from what's open now, then Name, What opens and Arrange windows. */
 export default function NewWorkspace({ profiles, displays, deskNames, start = "start", onCreate, onClose }: Props) {
   const { platform } = useHost();
   const ids = useId();

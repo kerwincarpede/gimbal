@@ -1,5 +1,3 @@
-//! Lists macOS app bundles and resolves bundle IDs through Launch Services.
-
 use std::{env, path::PathBuf};
 
 use objc2::rc::autoreleasepool;
@@ -10,8 +8,6 @@ use crate::runtime::action::AppId;
 
 use super::{InstalledApp, app_bundles, bundle_name, is_helper};
 
-/// The folders apps are installed in, searched one folder deep so
-/// `Utilities` and vendor folders are included.
 fn search_folders() -> Vec<PathBuf> {
     let mut folders = vec![
         PathBuf::from("/Applications"),
@@ -23,8 +19,6 @@ fn search_folders() -> Vec<PathBuf> {
     folders
 }
 
-/// The app bundles in the usual folders that have a bundle ID, which
-/// `open -b` launches.
 pub(super) fn installed() -> Vec<InstalledApp> {
     app_bundles(&search_folders())
         .into_iter()
@@ -46,7 +40,6 @@ pub(super) fn installed() -> Vec<InstalledApp> {
         .collect()
 }
 
-/// Whether Launch Services knows an app for each bundle ID.
 pub(super) fn check(apps: &[AppId]) -> Vec<bool> {
     autoreleasepool(|_| {
         let workspace = NSWorkspace::sharedWorkspace();
@@ -61,7 +54,6 @@ pub(super) fn check(apps: &[AppId]) -> Vec<bool> {
     })
 }
 
-/// The bundle names Launch Services can resolve, in request order.
 pub(super) fn bundle_names(bundle_ids: &[String]) -> Vec<Option<String>> {
     autoreleasepool(|_| {
         let workspace = NSWorkspace::sharedWorkspace();

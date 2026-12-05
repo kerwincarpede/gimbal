@@ -1,12 +1,3 @@
-//! Leader menus: each leader's trigger opens an overlay, and keys walk that
-//! leader's menu tree to an action.
-//!
-//! The leaders live in the `leader` configuration namespace. The overlay
-//! only sends the keys pressed; the backend finds the stored action itself,
-//! so the page can never run a command it made up. Requests arrive through
-//! the one `leader_request` command; add a [`LeaderRequest`] variant for a
-//! new operation instead of a new command.
-
 pub mod hyper;
 pub mod input;
 pub mod menu;
@@ -30,21 +21,12 @@ use crate::runtime::executor::RunOutcome;
 use crate::runtime::{self, RuntimeState};
 use model::{Leader, LeaderConfig, LeaderTrigger, MenuItem};
 
-/// The overlay window's label, which `capabilities/overlay.json` names.
 pub const OVERLAY: &str = "overlay";
-/// The event the overlay listens for to open an assigned menu.
 pub const ACTIVATE_EVENT: &str = "leader://activate";
-/// Shortcut registrations or native capture availability changed.
 pub const TRIGGER_STATUS_EVENT: &str = "leader://trigger-status";
-/// The event that shows an action's failure in the overlay.
 pub const ERROR_EVENT: &str = "leader://error";
-/// The argument that opens the first leader when Nimble is launched again,
-/// for a desktop shortcut where no global shortcut can be registered.
 pub const ACTIVATE_ARG: &str = "--leader";
 
-/// The leader the overlay opens, the revision it was read at and the
-/// submenu path inside it, normally the root. Mirrored by `Activation` in
-/// `src/leader/types.ts`. The revision prevents stale key paths executing.
 #[derive(Debug, Clone, Serialize)]
 struct Activation {
     leader: Leader,
@@ -52,7 +34,6 @@ struct Activation {
     path: Vec<String>,
 }
 
-/// The configuration as read at one revision.
 #[derive(Debug, Clone)]
 struct Snapshot {
     config: LeaderConfig,
@@ -60,9 +41,6 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    /// What the overlay shows for a binding's path: the first entry names
-    /// the leader and the rest a submenu inside it. Nothing for a leader or
-    /// submenu that is gone.
     fn opening(&self, path: &[String]) -> Option<Activation> {
         let (id, rest) = path.split_first()?;
         let leader = self.config.leader(id)?;
@@ -74,7 +52,6 @@ impl Snapshot {
         })
     }
 
-    /// A Hyper chord runs a leaf directly; roots and submenus still open.
     fn shortcut_item(&self, path: &[String]) -> Option<MenuItem> {
         let (id, keys) = path.split_first()?;
         if self.config.leader(id)?.trigger.mode != model::TriggerMode::Hyper {
@@ -83,8 +60,6 @@ impl Snapshot {
         self.find_item(id, keys, None).ok()
     }
 
-    /// The menu keys each trigger's menu offers, by the path it opens, so
-    /// they can be pressed while the trigger is held.
     fn chords(&self, triggers: &[LeaderTrigger]) -> HashMap<Vec<String>, HashSet<String>> {
         triggers
             .iter()
@@ -97,13 +72,10 @@ impl Snapshot {
             .collect()
     }
 
-    /// The path that opens the first leader's root, if there is a leader.
     fn first(&self) -> Option<Vec<String>> {
         Some(vec![self.config.leaders.first()?.id.clone()])
     }
 
-    /// The item `keys` lead to in the named leader, refusing a stale
-    /// revision or a leader that is gone.
     fn find_item(
         &self,
         leader_id: &str,
@@ -122,7 +94,6 @@ impl Snapshot {
             .ok_or_else(|| "That key does not lead to an action.".into())
     }
 
-    /// The path that opens a saved leader for "Try it" in the editor.
     fn try_path(&self, leader_id: &str) -> Result<Vec<String>, String> {
         self.config
             .leader(leader_id)
@@ -142,37 +113,23 @@ struct Bindings {
     hyper_shift: bool,
 }
 
-/// The currently configured shortcuts and native capture.
 #[derive(Default)]
 pub struct LeaderState {
     native: input::NativeInput,
-    /// Installed at startup so generic input adapters share the same executor.
     shortcut_runner: std::sync::OnceLock<Box<dyn Fn(MenuItem) + Send + Sync>>,
-    /// Caps Lock as Hyper on this computer.
     hyper: Mutex<hyper::HyperState>,
-    /// How the menu looks and where it opens on this computer.
     menu: Mutex<menu::MenuState>,
     bindings: Mutex<Bindings>,
-    /// Serialises save, import/watch refresh and recording without holding the
-    /// binding lock while the shortcut plugin calls into the main thread.
     update: Mutex<()>,
-    /// When the overlay last reopened to report a result, if it has not
-    /// opened as a menu since.
     reported: Mutex<Option<Instant>>,
 }
 
-/// How long a reopened report ignores losing focus. Hiding the menu before
-/// a run, or a click on Nimble's own window during it, can deliver a focus
-/// change after the report is shown; without this the report closes at once.
 pub const REPORT_GRACE: Duration = Duration::from_millis(1000);
 
-/// Whether a focus loss at `now` belongs to the report shown at `reported`
-/// rather than to the user clicking away from it.
 fn within_grace(reported: Option<Instant>, now: Instant) -> bool {
     reported.is_some_and(|shown| now.saturating_duration_since(shown) < REPORT_GRACE)
 }
 
-/// The overlay lost focus: close the menu, unless a report has just opened.
 pub fn on_blur<R: Runtime>(app: &AppHandle<R>) {
     let reported = *lock(&app.state::<LeaderState>().reported);
     if !within_grace(reported, Instant::now()) {
@@ -184,22 +141,15 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Reads the `leader` namespace, migrating one saved before several
-/// leaders with this platform's default trigger.
 pub fn read_config(namespace: Option<&Value>) -> Result<LeaderConfig, String> {
     LeaderConfig::from_namespace(namespace, model::default_trigger())
 }
 
-/// The configuration as the editor loads it: migrated exactly as the
-/// overlay and bindings read it, so the page never parses older shapes.
-///
-/// Mirrored by `LoadedConfig` in `src/leader/types.ts`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Loaded {
     config: LeaderConfig,
     revision: String,
-    /// Set when the file was unreadable and the last good copy was used.
     recovered_from: Option<String>,
 }
 
@@ -224,8 +174,6 @@ fn load_config<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, String> {
     })
 }
 
-/// Opens the first leader's root menu, for desktop shortcuts and tray
-/// actions. With no leaders it does nothing.
 pub fn activate<R: Runtime>(app: &AppHandle<R>) {
     let state = app.state::<LeaderState>();
     let bindings = lock(&state.bindings);
@@ -237,8 +185,6 @@ pub fn activate<R: Runtime>(app: &AppHandle<R>) {
     if let Some(live) = live {
         present_first(app, live);
     } else {
-        // A desktop shortcut can be the first launch, before startup has
-        // loaded the configuration on the blocking worker.
         let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             if let Ok(live) = load_config(&app) {
@@ -250,8 +196,6 @@ pub fn activate<R: Runtime>(app: &AppHandle<R>) {
 
 impl LeaderState {
     fn with_committed_bindings<T>(&self, select: impl FnOnce(&Bindings) -> Option<T>) -> Option<T> {
-        // A registration update can be waiting on the main thread or hook.
-        // Drop activations during the update instead of blocking either one.
         let _update = self.update.try_lock().ok()?;
         let bindings = lock(&self.bindings);
         if bindings.recording.is_some() {
@@ -264,8 +208,6 @@ impl LeaderState {
 fn activate_native<R: Runtime>(app: &AppHandle<R>, path: &[String], generation: u64) {
     let state = app.state::<LeaderState>();
     let live = state.with_committed_bindings(|bindings| {
-        // An OS edge may have queued this callback just before a swap or
-        // rollback. Its path belongs only to the native generation it saw.
         bindings
             .live
             .as_ref()
@@ -277,10 +219,6 @@ fn activate_native<R: Runtime>(app: &AppHandle<R>, path: &[String], generation: 
     }
 }
 
-/// A menu key pressed while a native trigger was held: picks `key` in the
-/// menu at `path` as if typed into it, without showing the menu first. A
-/// submenu opens there; an action or workspace runs, reporting a problem in
-/// the overlay.
 fn choose_native(app: &AppHandle, path: Vec<String>, key: String, generation: u64) {
     let state = app.state::<LeaderState>();
     let live = state.with_committed_bindings(|bindings| {
@@ -308,8 +246,6 @@ fn choose_native(app: &AppHandle, path: Vec<String>, key: String, generation: u6
         Ok(item) => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
-                // The menu never opened, so there is nothing to close, and
-                // closing would end the hold before the next key.
                 if let Err(error) = run_item(&app, item, false).await {
                     show_error(&app, &error);
                 }
@@ -319,10 +255,6 @@ fn choose_native(app: &AppHandle, path: Vec<String>, key: String, generation: u6
     }
 }
 
-/// Runs an action or workspace item, first closing the menu when
-/// `close_menu` says it is open. A refusal comes back before anything runs,
-/// while an open overlay still shows; a failure after that is shown in the
-/// overlay as well as returned.
 async fn run_item(app: &AppHandle, item: MenuItem, close_menu: bool) -> Result<Value, String> {
     let action = match item {
         MenuItem::Action { action, .. } => *action,
@@ -403,7 +335,6 @@ fn present_first<R: Runtime>(app: &AppHandle<R>, live: Snapshot) {
     }
 }
 
-/// Opens the menu a binding's path names: a leader's ID, then any submenu.
 fn present_menu<R: Runtime>(app: &AppHandle<R>, live: Snapshot, path: &[String]) {
     if let Some(item) = live.shortcut_item(path) {
         if let Some(run) = app.state::<LeaderState>().shortcut_runner.get() {
@@ -418,37 +349,24 @@ fn present_menu<R: Runtime>(app: &AppHandle<R>, live: Snapshot, path: &[String])
         app.state::<LeaderState>().native.menu(true);
         crate::highlight::report_leader(app, true);
         let _ = overlay.emit(ACTIVATE_EVENT, activation);
-        // Out of sight until the overlay asks to be seen.
         panel::reveal(&overlay, false);
         present(&overlay);
     }
 }
 
-/// Whether the overlay has been shown in this process. GTK may not know
-/// the window's size before its first showing, so it is placed again once
-/// it is shown.
 #[cfg(target_os = "linux")]
 static PRESENTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Shows the overlay where the menu settings say and gives it keyboard
-/// focus, the first time in a new process as well as every later one. Each
-/// showing is placed again, since the pointer moves and the window manager
-/// may put a re-mapped window where it likes.
 fn present<R: Runtime>(overlay: &WebviewWindow<R>) {
     let app = overlay.app_handle().clone();
     #[cfg(target_os = "linux")]
     {
-        // The overlay is created unfocused so startup never takes focus,
-        // which on GTK leaves it unable to take focus until it is first
-        // drawn: the first activation would map it without focus.
         let _ = overlay.set_focusable(true);
         let first = !PRESENTED.swap(true, std::sync::atomic::Ordering::SeqCst);
         if !first {
             menu::place(&app, overlay);
         }
         let _ = overlay.show();
-        // Showing is queued on GTK, and focusing a window that is not yet
-        // shown does nothing, so focus once it is.
         let window = overlay.clone();
         std::thread::spawn(move || {
             let shown = wait_for(
@@ -465,8 +383,6 @@ fn present<R: Runtime>(overlay: &WebviewWindow<R>) {
     #[cfg(not(target_os = "linux"))]
     {
         menu::place(&app, overlay);
-        // Showing a panel makes it key without activating Nimble; focusing
-        // a window activates the app.
         let _ = overlay.show();
         if !panel::is_panel() {
             let _ = overlay.set_focus();
@@ -474,8 +390,6 @@ fn present<R: Runtime>(overlay: &WebviewWindow<R>) {
     }
 }
 
-/// Checks `ready` every `every` until it holds or `limit` passes, and says
-/// whether it held.
 pub fn wait_for(ready: impl Fn() -> bool, limit: Duration, every: Duration) -> bool {
     let deadline = Instant::now() + limit;
     loop {
@@ -489,10 +403,7 @@ pub fn wait_for(ready: impl Fn() -> bool, limit: Duration, every: Duration) -> b
     }
 }
 
-/// Closes the menu and gives focus back to the app the user was in.
 pub fn dismiss<R: Runtime>(app: &AppHandle<R>) {
-    // Any still-deferred press was never delivered. The hooks suppress
-    // its matching release, while ordinary keyboard input keeps passing.
     app.state::<LeaderState>().native.menu(false);
     crate::highlight::report_leader(app, false);
     if let Some(overlay) = app.get_webview_window(OVERLAY) {
@@ -500,8 +411,6 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>) {
     }
     #[cfg(target_os = "macos")]
     if !panel::is_panel() {
-        // Hiding the app hands focus back to the previous one, unless the
-        // main window is in use. A panel never took focus from it.
         let main_visible = app
             .get_webview_window("main")
             .and_then(|w| w.is_visible().ok())
@@ -512,17 +421,9 @@ pub fn dismiss<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// The longest an action waits for the closing menu to go.
 const CLOSE_LIMIT: Duration = Duration::from_millis(500);
-/// Time after the menu has gone for keyboard focus to return to the window
-/// under it, and for a window manager that follows focus, such as
-/// AeroSpace, to see that, before the action moves focus itself.
 const CLOSE_SETTLE: Duration = Duration::from_millis(50);
 
-/// Closes the menu and waits until it has gone. Hiding is asynchronous;
-/// an action started while the menu still has the keyboard (switching a
-/// window manager's workspace, bringing an app forward) is undone when
-/// the keyboard returns from it. Blocks, so call it off the async workers.
 fn dismiss_and_wait<R: Runtime>(app: &AppHandle<R>) {
     dismiss(app);
     if let Some(overlay) = app.get_webview_window(OVERLAY) {
@@ -535,7 +436,6 @@ fn dismiss_and_wait<R: Runtime>(app: &AppHandle<R>) {
     std::thread::sleep(CLOSE_SETTLE);
 }
 
-/// Watches the saved trigger configuration and starts native capture.
 pub fn start(app: &AppHandle) {
     let handle = app.clone();
     let _ = app
@@ -557,8 +457,6 @@ pub fn start(app: &AppHandle) {
     app.listen(runtime::CONFIG_CHANGED_EVENT, move |_| {
         refresh_saved(&handle)
     });
-    // Register the capture listener before starting native capture so an early
-    // capability notification can never be missed.
     let handle = app.clone();
     app.listen(TRIGGER_STATUS_EVENT, move |_| {
         let app = handle.clone();
@@ -672,10 +570,6 @@ fn replace_triggers<R: Runtime>(
         .copied()
         .filter(|key| requested.iter().any(|(new, _)| key == new))
         .collect();
-    // Release obsolete shortcut grabs before installing native bindings,
-    // and wait for the native backend to release its obsolete grabs before
-    // registering new shortcuts. Both X11 clients can own the same key in
-    // different configurations, but they cannot own it at the same time.
     set_shortcuts(app, &retained)?;
     if let Err(error) = state
         .native
@@ -729,9 +623,6 @@ fn live_triggers(
     }
 }
 
-/// Whether leaders.toml changed between `based_on` and `on_disk`. Other
-/// files changing, such as settings.toml after a keyboard pick, is no
-/// conflict for a leader save.
 fn leaders_changed(on_disk: &str, based_on: &str) -> bool {
     runtime::config::revision_part(on_disk, "leaders")
         != runtime::config::revision_part(based_on, "leaders")
@@ -747,8 +638,6 @@ fn save_config<R: Runtime>(
     let state = app.state::<LeaderState>();
     let _update = lock(&state.update);
     let store = app.state::<RuntimeState>().store();
-    // Only leaders.toml matters: a settings or workspace save made since
-    // the page loaded is not a conflict.
     let revision = store.current_revision().map_err(|e| e.to_string())?;
     if leaders_changed(&revision, based_on) {
         return Err(runtime::config::ConfigError::Conflict { on_disk: revision }.to_string());
@@ -768,8 +657,6 @@ fn save_config<R: Runtime>(
         (old, old_error, was_recording)
     };
     if was_recording {
-        // End any racing trigger-recording session before verifying and
-        // installing the saved triggers so conflicts cannot bypass checks.
         state.native.pause(false);
     }
     if let Err(error) = replace_triggers(app, &triggers) {
@@ -802,7 +689,6 @@ fn save_config<R: Runtime>(
         None,
         include_shift,
     );
-    // The workspace page keeps its own copy of the file's revision.
     runtime::announce_change(app, &revision);
     Ok(json!({ "revision": revision }))
 }
@@ -849,8 +735,6 @@ fn record<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<(), String> {
     };
     state.native.pause(true);
     sync_secure_input(app, None);
-    // The page also stops capture on blur and Escape. This lease keeps
-    // shortcuts from staying paused if the page closes or fails to reply.
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(16));
@@ -859,13 +743,6 @@ fn record<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Shows an action's failure where the user is looking: in the overlay.
-///
-/// A result can arrive while the menu's own hide is still queued, so the
-/// report waits for that hide, then ignores the focus loss it may still
-/// deliver for [`REPORT_GRACE`]. If it has no focus when the grace ends, it
-/// closes rather than taking focus back. Off the caller's thread, which may
-/// be an async worker.
 fn show_error<R: Runtime>(app: &AppHandle<R>, message: &str) {
     let Some(overlay) = app.get_webview_window(OVERLAY) else {
         return;
@@ -895,14 +772,10 @@ fn show_error<R: Runtime>(app: &AppHandle<R>, message: &str) {
     });
 }
 
-/// Whether a report still showing when its grace ends should close. One
-/// without focus closes: the user moved to another window, on purpose or
-/// because the report never got focus, and Nimble never takes focus back.
 fn closes_after_grace(visible: bool, focused: bool) -> bool {
     visible && !focused
 }
 
-/// Native and shortcut availability, mirrored by `LeaderStatus` in `src/leader/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LeaderStatus {
@@ -915,9 +788,6 @@ pub struct LeaderStatus {
     pub hyper: hyper::HyperStatus,
 }
 
-/// One request to the leader feature.
-///
-/// Mirrored by `LeaderRequest` in `src/leader/api.ts`.
 #[derive(Debug, Deserialize)]
 #[serde(
     tag = "kind",
@@ -926,46 +796,33 @@ pub struct LeaderStatus {
 )]
 pub enum LeaderRequest {
     Status,
-    /// Reads every leader, migrated from an older file if need be.
     Load,
-    /// Checks a menu tree before it is saved.
     Validate {
         items: Vec<MenuItem>,
     },
-    /// Saves every leader with shared conflict handling.
     SaveConfig {
         config: LeaderConfig,
         based_on: String,
     },
-    /// Suspends global captures while the editor records a key.
     RecordTrigger {
         enabled: bool,
     },
-    /// Updates the Hyper key settings on this computer.
     SetHyper {
         #[serde(flatten)]
         config: hyper::HyperConfig,
     },
-    /// Reads how the menu looks and where it opens on this computer.
     MenuSettings,
-    /// Saves how the menu looks and where it opens on this computer.
     SetMenuSettings {
         settings: menu::MenuSettings,
     },
-    /// Runs the stored action the keys lead to in one leader.
     Run {
         leader_id: String,
         keys: Vec<String>,
         revision: Option<String>,
     },
-    /// Closes the overlay.
     Dismiss,
-    /// Brings the open overlay into sight: its hints are due, or a key
-    /// needs an answer. Until then a menu takes keys out of sight.
     Reveal,
-    /// Opens the overlay on the first leader, as a desktop shortcut does.
     Activate,
-    /// Opens the overlay on a saved leader's root, for "Try it" in the editor.
     Open {
         leader_id: String,
     },
@@ -1023,13 +880,6 @@ fn command_failure(outcome: &RunOutcome) -> Option<String> {
     }
 }
 
-/// Starts a workspace profile through the workspace feature's own path, so
-/// a leader gets the same progress, cancellation, duplicate-run guard and
-/// layout results as the workspace page. A refusal (removed profile, run
-/// already active, no layout to restore) comes back while the overlay is
-/// open; otherwise the overlay closes before anything launches, so focus
-/// returns to the window the user was in, and a partial result reopens it
-/// with the reason.
 async fn run_workspace(
     app: &AppHandle,
     profile_id: &str,
@@ -1089,7 +939,6 @@ async fn run_bench(
     .await
 }
 
-/// Handles one [`LeaderRequest`].
 #[tauri::command]
 pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Value, String> {
     match request {
@@ -1165,7 +1014,6 @@ pub async fn leader_request(app: AppHandle, request: LeaderRequest) -> Result<Va
     }
 }
 
-/// Reads the saved configuration off the async worker.
 async fn fresh(app: &AppHandle) -> Result<Snapshot, String> {
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || load_config(&handle))
@@ -1350,7 +1198,6 @@ mod tests {
             live.find_item("apps", &keys(&["h"]), None),
             Ok(workspace_item("h", "home"))
         );
-        // Keys from one leader do not reach into another.
         assert_eq!(
             live.find_item("apps", &keys(&["p", "w"]), None)
                 .unwrap_err(),
@@ -1420,7 +1267,6 @@ mod tests {
             unrevised,
             LeaderRequest::Run { revision: None, .. }
         ));
-        // A run must name its leader.
         assert!(
             serde_json::from_value::<LeaderRequest>(json!({ "kind": "run", "keys": ["o"] }))
                 .is_err()
@@ -1562,7 +1408,6 @@ mod tests {
                 Ok(())
             }
         }
-        // Verify URL handoff works cross-platform and keeps Launcher used on every OS.
         let raycast = Action {
             id: "rc".into(),
             label: "Raycast".into(),
@@ -1637,7 +1482,6 @@ mod tests {
                 &first.revision,
             )
             .unwrap();
-        // A save against a stale revision fails with a conflict.
         assert!(matches!(
             store.save_namespace(
                 "leader",
@@ -1647,7 +1491,6 @@ mod tests {
             Err(ConfigError::Conflict { .. })
         ));
 
-        // Export and re-import into a fresh config store; imported commands can run.
         store.export(&export_file).unwrap();
         let target_dir = tempfile::tempdir().unwrap();
         let imported_store = ConfigStore::new(target_dir.path().to_path_buf());
@@ -1699,8 +1542,6 @@ mod tests {
         let parsed =
             read_config(imported.load().unwrap().document.namespaces.get("leader")).unwrap();
 
-        // The bound leader's trigger opens its root, where its keys reach
-        // the item, which carries only the stored profile ID.
         assert_eq!(parsed, config);
         let bindings = parsed.bindings(true);
         assert_eq!(bindings.len(), 1);
@@ -1730,17 +1571,13 @@ mod tests {
             now + REPORT_GRACE - Duration::from_millis(1)
         ));
         assert!(!within_grace(Some(now), now + REPORT_GRACE));
-        // A clock that reads earlier than the report still counts as within.
         assert!(within_grace(Some(now + Duration::from_millis(5)), now));
     }
 
     #[test]
     fn a_report_left_without_focus_closes_and_never_refocuses() {
-        // The user clicked back into another app during the grace: close.
         assert!(closes_after_grace(true, false));
-        // Still focused: the user is reading it, so it stays.
         assert!(!closes_after_grace(true, true));
-        // Already closed by Escape or a later blur: nothing to do.
         assert!(!closes_after_grace(false, false));
         assert!(!closes_after_grace(false, true));
     }

@@ -1,12 +1,3 @@
-//! Nimble's own settings, in `settings.toml`: the text size, theme, menu,
-//! Hyper key, update channel, Start at login, autosave, focus highlight, the
-//! keyboard Leader Cuts draws and each Workspace's preferred display on this
-//! setup. Every setting is optional; a missing one is the feature's default.
-//!
-//! Earlier releases kept the settings that belonged to one computer in
-//! `computers.toml`. [`absorb_computers`] copies this computer's entry into
-//! `settings.toml` once and leaves the old file alone.
-
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -15,42 +6,26 @@ use serde_json::{Map, Value};
 
 use super::config::{self, ConfigError, ConfigStore};
 
-/// The namespace holding the settings, in `settings.toml`.
 pub const SETTINGS: &str = "settings";
 
-/// The settings `settings.toml` may hold, for its schema and for checking
-/// it. Every field is optional: a missing one is the feature's default.
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedSettings {
-    /// The text size, as a percentage from 85 to 130.
     pub text_scale: Option<u8>,
-    /// Light, dark, or following the computer (`system`).
     pub theme: Option<crate::appearance::Theme>,
-    /// How the leader menu looks.
     pub menu: Option<crate::leader::menu::MenuSettings>,
-    /// The Hyper key.
     pub hyper: Option<crate::leader::hyper::HyperConfig>,
-    /// Which releases Nimble updates to.
     pub update_channel: Option<crate::update::UpdateChannel>,
-    /// Whether Nimble starts at login.
     pub start_at_login: Option<bool>,
-    /// Whether Leader Cuts saves each change on its own.
     pub autosave: Option<bool>,
-    /// How the focused window is marked.
     pub highlight: Option<crate::highlight::HighlightSettings>,
-    /// Whether to show the Workspace bar.
     pub bar: Option<crate::bar::settings::BarSettings>,
-    /// AI usage providers, check interval and display.
     pub ai_usage: Option<crate::bar::ai_usage::AiUsageSettings>,
-    /// The keyboard Leader Cuts draws.
     pub keyboard: Option<String>,
-    /// The display each workspace prefers, by workspace name.
     #[serde(rename = "workspaceDisplays", alias = "deskDisplays")]
     pub desk_displays: Option<std::collections::BTreeMap<String, String>>,
 }
 
-/// The keys of `settings.toml`, as Nimble reads them.
 const KEYS: [&str; 12] = [
     "textScale",
     "theme",
@@ -66,15 +41,12 @@ const KEYS: [&str; 12] = [
     "deskDisplays",
 ];
 
-/// Whether `value` reads as `settings.toml`.
 pub fn check_settings(value: &Value) -> Result<(), String> {
     serde_json::from_value::<SharedSettings>(value.clone())
         .map(|_| ())
         .map_err(|e| format!("A setting is not valid: {e}"))
 }
 
-/// One namespace as its file holds it, or its last good copy when the file
-/// is broken; an unreadable file counts as empty.
 fn namespace(store: &ConfigStore) -> Map<String, Value> {
     match store.read_namespace(SETTINGS) {
         Ok(Some(Value::Object(fields))) => fields,
@@ -82,13 +54,10 @@ fn namespace(store: &ConfigStore) -> Map<String, Value> {
     }
 }
 
-/// The setting `key`. `None` means the feature's default.
 pub fn resolve(store: &ConfigStore, key: &str) -> Option<Value> {
     namespace(store).remove(key)
 }
 
-/// Saves the setting `key` to `settings.toml`. Returns the configuration's
-/// revision.
 pub fn save(store: &ConfigStore, key: &str, value: Value) -> Result<String, ConfigError> {
     store.modify_namespace(SETTINGS, |current| {
         let mut settings = match current.take() {
@@ -101,10 +70,7 @@ pub fn save(store: &ConfigStore, key: &str, value: Value) -> Result<String, Conf
 }
 
 const COMPUTERS_FILE: &str = "computers";
-/// Where this computer's earlier name was kept, beside `config-location.json`.
 const COMPUTER_FILE: &str = "computer.json";
-/// Which folders already had this computer's entry copied, in the app's data
-/// folder.
 const MERGED: &str = "computers-merged-v1.json";
 
 #[derive(Default, Serialize, Deserialize)]
@@ -118,8 +84,6 @@ struct EarlierName {
     name: String,
 }
 
-/// The name this computer's entry had in `computers.toml`: the one chosen in
-/// an earlier release's Settings, or its host name.
 fn earlier_name(app_config: &Path) -> String {
     std::fs::read(app_config.join(COMPUTER_FILE))
         .ok()
@@ -139,11 +103,6 @@ fn earlier_name(app_config: &Path) -> String {
         })
 }
 
-/// Copies this computer's entry from an earlier release's `computers.toml`
-/// into `settings.toml`, once for each folder, so nothing it kept there is
-/// lost. Its values win over `settings.toml`'s, as they did on this
-/// computer. The old file is left as it is and no longer read. `data` is
-/// this computer's own data folder, which remembers the folders done.
 pub fn absorb_computers(
     store: &ConfigStore,
     app_config: &Path,
@@ -226,10 +185,8 @@ mod tests {
         save(&store, "textScale", json!(110)).unwrap();
         std::fs::write(dir.path().join("settings.toml"), "textScale = ").unwrap();
         assert_eq!(resolve(&store, "textScale"), Some(json!(110)));
-        // Without a last good copy, the broken file counts as empty.
         std::fs::remove_file(dir.path().join("settings.last-good.toml")).unwrap();
         assert_eq!(resolve(&store, "textScale"), None);
-        // A broken file is refused, not overwritten.
         assert!(save(&store, "keyboard", json!("ansi")).is_err());
         assert_eq!(
             std::fs::read_to_string(dir.path().join("settings.toml")).unwrap(),
@@ -301,7 +258,6 @@ mod tests {
             Some(json!({"Code": "DELL"}))
         );
         assert_eq!(resolve(&store, "unknown"), None);
-        // The old file stays, and a later change is not undone by a restart.
         assert_eq!(
             std::fs::read_to_string(dir.path().join("computers.toml")).unwrap(),
             old

@@ -1,5 +1,3 @@
-//! CoreAudio's default output and its main volume and mute controls.
-
 use std::ffi::c_void;
 use std::mem::{MaybeUninit, size_of};
 use std::ptr::{addr_of, null};
@@ -46,12 +44,9 @@ impl Address {
     }
 }
 
-// CoreAudio passes a pointer to the changed addresses. The callback only
-// uses the registration's identity, so it does not dereference the pointer.
 type ListenerBlock = dyn Fn(u32, *const c_void);
 
 unsafe extern "C" {
-    // dispatch_get_main_queue() is an inline accessor for this static.
     static _dispatch_main_q: c_void;
 }
 
@@ -116,15 +111,12 @@ impl Output {
     }
 
     fn volume_address(self) -> Option<Address> {
-        // The virtual control keeps the balance of multi-channel devices. A
-        // hardware main element is equivalent when no virtual one is exposed.
         [VIRTUAL_VOLUME, MAIN_VOLUME]
             .into_iter()
             .find(|address| self.has(address))
     }
 
     fn has(self, address: &Address) -> bool {
-        // SAFETY: The address is valid for this call. A vanished device reports false.
         (unsafe { AudioObjectHasProperty(self.0, address) }) != 0
     }
 
@@ -167,10 +159,8 @@ impl Output {
     }
 }
 
-/// Every device that can play sound, for the Volume panel's picker.
 pub(super) fn outputs() -> Vec<OutputChoice> {
     let mut size = 0;
-    // SAFETY: The address is valid and no qualifier is needed.
     let status =
         unsafe { AudioObjectGetPropertyDataSize(SYSTEM_OBJECT, &DEVICES, 0, null(), &mut size) };
     if status != 0 {
@@ -178,7 +168,6 @@ pub(super) fn outputs() -> Vec<OutputChoice> {
     }
     let mut ids = vec![0_u32; size as usize / size_of::<u32>()];
     let mut size = (ids.len() * size_of::<u32>()) as u32;
-    // SAFETY: The buffer holds `size` bytes of AudioObjectID storage.
     let status = unsafe {
         AudioObjectGetPropertyData(
             SYSTEM_OBJECT,
@@ -192,7 +181,6 @@ pub(super) fn outputs() -> Vec<OutputChoice> {
     if status != 0 {
         return Vec::new();
     }
-    // Devices may disappear between the two calls.
     ids.truncate(size as usize / size_of::<u32>());
     ids.into_iter()
         .filter(|&id| has_output_streams(id))
@@ -207,14 +195,11 @@ pub(super) fn outputs() -> Vec<OutputChoice> {
 
 fn has_output_streams(device: u32) -> bool {
     let mut size = 0;
-    // SAFETY: The address is valid and a vanished device reports an error.
     let status =
         unsafe { AudioObjectGetPropertyDataSize(device, &OUTPUT_STREAMS, 0, null(), &mut size) };
     status == 0 && size > 0
 }
 
-/// Makes `id` the default output. CoreAudio then announces the change,
-/// which publishes the new output's reading to every bar.
 pub(super) fn set_default_output(id: u32) -> Result<(), DeviceError> {
     if !outputs().iter().any(|output| output.id == id) {
         return Err(DeviceError::NoOutput);
@@ -225,17 +210,12 @@ pub(super) fn set_default_output(id: u32) -> Result<(), DeviceError> {
 fn name(object: u32) -> Option<String> {
     get::<CFStringRef>(object, &NAME)
         .filter(|name| !name.is_null())
-        .map(|name| {
-            // SAFETY: kAudioObjectPropertyName returns an owned CFString.
-            unsafe { CFString::wrap_under_create_rule(name) }.to_string()
-        })
+        .map(|name| unsafe { CFString::wrap_under_create_rule(name) }.to_string())
 }
 
-// The only callers use the CoreAudio-declared scalar or CF pointer type for the address.
 fn get<T: Copy>(object: u32, address: &Address) -> Option<T> {
     let mut value = MaybeUninit::<T>::uninit();
     let mut size = size_of::<T>() as u32;
-    // SAFETY: The initialized size is the extent of the destination and no qualifier is needed.
     let status = unsafe {
         AudioObjectGetPropertyData(
             object,
@@ -247,7 +227,6 @@ fn get<T: Copy>(object: u32, address: &Address) -> Option<T> {
         )
     };
     if status == 0 && size == size_of::<T>() as u32 {
-        // SAFETY: The successful call filled the entire destination with the property's type.
         Some(unsafe { value.assume_init() })
     } else {
         None
@@ -256,7 +235,6 @@ fn get<T: Copy>(object: u32, address: &Address) -> Option<T> {
 
 fn settable(object: u32, address: &Address) -> bool {
     let mut writable = 0;
-    // SAFETY: Both pointers are valid for the duration of the call.
     (unsafe { AudioObjectIsPropertySettable(object, address, &mut writable) }) == 0 && writable != 0
 }
 
@@ -264,7 +242,6 @@ fn set<T>(object: u32, address: &Address, value: T, name: &'static str) -> Resul
     if !settable(object, address) {
         return Err(DeviceError::NoControl(name));
     }
-    // SAFETY: The callers pass the CoreAudio-declared type for the address and its full size.
     let status = unsafe {
         AudioObjectSetPropertyData(
             object,
@@ -282,7 +259,6 @@ fn set<T>(object: u32, address: &Address, value: T, name: &'static str) -> Resul
     }
 }
 
-/// Keeps exactly one registration alive, removed with the same queue and block.
 pub(super) struct Listener {
     object: u32,
     address: Address,
@@ -296,8 +272,6 @@ impl Listener {
 
     fn new(object: u32, address: Address, callback: impl Fn() + 'static) -> Option<Self> {
         let callback: RcBlock<ListenerBlock> = RcBlock::new(move |_, _| callback());
-        // SAFETY: The block has the CoreAudio signature and captures no borrowed data.
-        // These properties dispatch asynchronously on the given main queue.
         let status = unsafe {
             AudioObjectAddPropertyListenerBlock(
                 object,
@@ -316,7 +290,6 @@ impl Listener {
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        // SAFETY: The address, queue and block match the original registration.
         unsafe {
             AudioObjectRemovePropertyListenerBlock(
                 self.object,

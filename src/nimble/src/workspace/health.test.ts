@@ -46,7 +46,6 @@ describe("useHealthChecks", () => {
     const { result } = renderHook(() => useHealthChecks([app("figma", figmaId), app("slack", slackId), command, site], "macos"));
     await waitFor(() => expect(result.current.installed.size).toBe(2));
     expect(result.current.installed.get(JSON.stringify(figmaId))).toBe(false);
-    // An answer the backend left out counts as installed.
     expect(result.current.installed.get(JSON.stringify(slackId))).toBe(true);
     expect(calls).toEqual([{ cmd: "workspace_request", payload: { request: { kind: "checkApps", apps: [figmaId, slackId] } } }]);
   });

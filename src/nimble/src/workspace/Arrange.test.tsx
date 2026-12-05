@@ -84,7 +84,6 @@ describe("Arrange", () => {
   it("selects the matching setup instead of adding a second one", () => {
     const onChange = vi.fn();
     render(<Harness initial={profile({ layouts: [desk, laptopOnly] })} displays={connected([builtIn])} onChange={onChange} />);
-    // The connected setup opens first.
     expect(screen.getByRole("tab", { name: /^Built-in(?! \+)/ })).toHaveAttribute("aria-selected", "true");
     const deskTab = screen.getByRole("tab", { name: /Built-in \+ Studio/ });
     expect(deskTab).toHaveTextContent("2 displays");
@@ -117,7 +116,6 @@ describe("Arrange", () => {
     const presets = within(screen.getByRole("group", { name: "Where the window goes" }));
     expect(presets.getByRole("button", { name: "Right half" })).toBeDisabled();
     expect(screen.getByText("Pick an app first.")).toBeInTheDocument();
-    // Only apps can be placed.
     expect(screen.queryByRole("button", { name: /Notes/ })).not.toBeInTheDocument();
     const slackButton = screen.getByRole("button", { name: /Slack/ });
     expect(slackButton).toHaveTextContent("not placed");
@@ -146,7 +144,6 @@ describe("Arrange", () => {
     expect(figmaButton).toHaveTextContent("Studio");
     expect(screen.getByRole("button", { name: "Figma window" })).toHaveAttribute("aria-pressed", "false");
 
-    // A display click does nothing before a window is picked.
     fireEvent.click(screen.getByRole("button", { name: "Move the window to Built-in" }));
     expect(onChange).not.toHaveBeenCalled();
 
@@ -274,16 +271,13 @@ describe("Arrange", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Figma is excluded. Nimble opens it but won't place it here. Its saved spot is kept.");
     const figmaRect = screen.getByRole("button", { name: "Figma window, Excluded · not positioned" });
     expect(figmaRect).toHaveClass("wrect", "ex");
-    // Unplaced excluded app cannot have a new placement created.
     expect(screen.getByRole("button", { name: /Slack/ })).toBeDisabled();
-    // Selecting the excluded placement keeps presets disabled and preserves its stored rect.
     fireEvent.click(figmaRect);
     expect(screen.getByRole("button", { name: "Right half" })).toBeDisabled();
     expect(screen.getByText("Excluded · not positioned. Its saved spot is kept.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Move the window to Built-in" }));
     expect(onChange).not.toHaveBeenCalled();
     expect(container.querySelectorAll(".wrect.ex")).toHaveLength(1);
-    // Without a way to open App rules, the warning offers no link.
     expect(screen.queryByRole("button", { name: "Open App rules" })).not.toBeInTheDocument();
   });
 

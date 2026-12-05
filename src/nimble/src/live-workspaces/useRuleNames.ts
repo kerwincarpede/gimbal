@@ -3,10 +3,8 @@ import type { Platform } from "../runtime/types";
 import { workspace, type AppRulesSnapshot, type InstalledApp } from "../workspace/api";
 import { bundleIdForName, catalogBundleName, ruleRows } from "./ruleModel";
 
-// Matches the workspace API's per-request limit.
 const BATCH_SIZE = 1000;
 
-/** Shares in-flight lookups and remembers misses while this panel is open. */
 function createBundleLookup() {
   const cache = new Map<string, Promise<string | null>>();
   return async (ids: string[]) => {
@@ -25,12 +23,10 @@ function createBundleLookup() {
   };
 }
 
-/** Resolves names for App rules independently of the picker search. */
 export function useRuleNames(rules: AppRulesSnapshot | null, platform: Platform, apps: InstalledApp[] | null) {
   const [lookup] = useState(createBundleLookup);
   const [names, setNames] = useState(() => new Map<string, string>());
   const rows = useMemo(() => rules ? ruleRows(rules, platform, apps) : [], [rules, platform, apps]);
-  // Form groups before resolving names so a shared label stays together.
   const candidates = useMemo(() => rows.map((row) =>
     row.ids.length === 1 ? bundleIdForName(row.ids[0], platform) : undefined), [rows, platform]);
   useEffect(() => {

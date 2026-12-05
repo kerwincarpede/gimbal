@@ -1,21 +1,11 @@
-/**
- * Workspace keys in `[shortcuts.direct]` of tiling.toml: which chord does
- * what, clashes, reserved chords and the suggested set. Only the bindings a
- * change is about are touched; every other key keeps its spelling and line.
- */
 import type { Platform } from "../runtime/types";
 import type { ShortcutValue, TilingSettings } from "./tiling";
 
-/** A row and column of the Keys screen. */
 export type KeyCell =
   | { kind: "switch" | "send"; workspace: string }
   | { kind: "previous" | "next" | "back" }
   | { kind: "window"; command: WindowCommand };
 
-/**
- * The window commands the Keys screen binds, spelled as `Action::parse` in
- * src-tauri/src/tiling/actions.rs reads them.
- */
 export const WINDOW_COMMANDS = [
   "focus left", "focus down", "focus up", "focus right",
   "move left", "move down", "move up", "move right",
@@ -26,7 +16,6 @@ export const WINDOW_COMMANDS = [
 ] as const;
 export type WindowCommand = typeof WINDOW_COMMANDS[number];
 
-/** A Workspace command, read as `DeskCommand::parse` in src-tauri/src/tiling/actions.rs reads it. */
 export interface DeskBinding {
   prefix: "workspace-" | "desk-";
   verb: "switch" | "next" | "previous" | "back" | "send" | "send-and-follow" | "move-all-then-switch";
@@ -58,11 +47,9 @@ const MODIFIER_ALIASES: Record<string, string> = {
   control: "control", ctrl: "control", alt: "alt", option: "alt", shift: "shift",
   super: "super", meta: "super", cmd: "super", command: "super", cmdorctrl: "super", commandorcontrol: "super",
 };
-/** The order Nimble writes a chord's modifiers in, everywhere it shows one. */
 export const MODIFIER_ORDER = ["control", "alt", "shift", "super"];
 const SHORT_KEYS: Record<string, string> = { comma: ",", period: ".", slash: "/", semicolon: ";", quote: "'", minus: "-", equal: "=", bracketleft: "[", bracketright: "]", backquote: "`" };
 
-/** The main key of a chord, the same however it is spelled: `KeyJ` and `j` are `j`. */
 function mainKey(key: string): string {
   const lower = key.toLowerCase();
   const letter = /^key([a-z])$/.exec(lower);
@@ -72,10 +59,6 @@ function mainKey(key: string): string {
   return SHORT_KEYS[lower] ?? lower;
 }
 
-/**
- * One identity for every spelling of a chord, so `Option+KeyJ` and `Alt+J`
- * clash as they do when Nimble registers them.
- */
 export function chordId(chord: string): string {
   const parts = chord.split("+").map((part) => part.trim()).filter(Boolean);
   const main = parts.pop() ?? "";
@@ -88,7 +71,6 @@ export function chordId(chord: string): string {
   return [...MODIFIER_ORDER.filter((mod) => mods.has(mod)), ...[...mods].filter((mod) => !MODIFIER_ORDER.includes(mod)).sort(), mainKey(main)].join("+");
 }
 
-/** A recorded chord (`Alt+Digit1`) as tiling.toml usually spells it (`Alt+1`). */
 export function shortChord(recorded: string): string {
   const parts = recorded.split("+");
   const main = parts.pop() ?? "";
@@ -100,7 +82,6 @@ function hasModifier(chord: string): boolean {
   return chordId(chord).includes("+");
 }
 
-/** Chords the system keeps for itself on each platform. */
 const RESERVED: Record<Platform, Record<string, string>> = {
   macos: {
     "super+tab": "⌘ Tab", "shift+super+tab": "⌘ ⇧ Tab", "super+space": "⌘ Space", "control+space": "⌃ Space",
@@ -117,7 +98,6 @@ const RESERVED: Record<Platform, Record<string, string>> = {
   },
 };
 
-/** Why the system keeps `chord`, or null. */
 export function reservedBy(chord: string, platform: Platform): string | null {
   const id = chordId(chord);
   if (!(id in RESERVED[platform])) return null;
@@ -139,7 +119,6 @@ function fits(cell: Exclude<KeyCell, { kind: "window" }>, binding: DeskBinding):
   }
 }
 
-/** Whether a key's value is what `cell` does. */
 function holds(cell: KeyCell, value: ShortcutValue): boolean {
   if (typeof value !== "string") return false;
   if (cell.kind === "window") return value.trim().replace(/\s+/g, " ") === cell.command;
@@ -147,14 +126,12 @@ function holds(cell: KeyCell, value: ShortcutValue): boolean {
   return !!binding && fits(cell, binding);
 }
 
-/** The chords bound to a cell, as the file spells them. */
 export function chordsFor(settings: TilingSettings | null, cell: KeyCell): string[] {
   return Object.entries(directKeys(settings))
     .filter(([, value]) => holds(cell, value))
     .map(([chord]) => chord);
 }
 
-/** The prefix new Workspace commands use: the one the file already uses, else `workspace-`. */
 export function commandPrefix(settings: TilingSettings | null): DeskBinding["prefix"] {
   const bindings = [...Object.values(directKeys(settings)), ...Object.values(settings?.shortcuts?.service ?? {})]
     .filter((value): value is string => typeof value === "string")
@@ -164,7 +141,6 @@ export function commandPrefix(settings: TilingSettings | null): DeskBinding["pre
   return legacy && !current ? "desk-" : "workspace-";
 }
 
-/** Whether previous and next stop at the ends: `stop`, `wrap`, `mixed`, or null with no step keys. */
 export function wrapState(settings: TilingSettings | null): "stop" | "wrap" | "mixed" | null {
   const steps = Object.values(directKeys(settings))
     .map((value) => (typeof value === "string" ? parseDesk(value) : null))
@@ -199,7 +175,6 @@ const WINDOW_WORDS: Record<string, string> = {
 };
 const DIRECTION_WORDS: Record<string, string> = { left: "to the left", right: "to the right", up: "above", down: "below" };
 
-/** What a binding does, as the end of a sentence: "focuses the window to the left". */
 export function describe(value: ShortcutValue): string {
   if (typeof value !== "string") return "runs a command";
   const desk = parseDesk(value);
@@ -223,14 +198,8 @@ export function describe(value: ShortcutValue): string {
   return `runs ${value}`;
 }
 
-/**
- * The key that shows or hides Nimble while tiling.toml binds no key to
- * `toggle-nimble`, as `DEFAULT_TOGGLE_NIMBLE` in
- * src-tauri/src/manager/shortcuts.rs sets it: ⌥ ` on macOS only.
- */
 export const DEFAULT_TOGGLE_NIMBLE = "Alt+Backquote";
 
-/** Whether the built-in `toggle-nimble` key is in use on `platform`. */
 export function defaultToggleActive(settings: TilingSettings | null, platform: Platform): boolean {
   if (platform !== "macos") return false;
   const named = (value: ShortcutValue) => typeof value === "string" && value.trim() === "toggle-nimble";
@@ -240,7 +209,6 @@ export function defaultToggleActive(settings: TilingSettings | null, platform: P
     && !Object.keys(directKeys(settings)).some((chord) => chordId(chord) === id);
 }
 
-/** What recording a chord into a cell would do. */
 export type Assessment =
   | { kind: "ok" }
   | { kind: "same" }
@@ -277,11 +245,6 @@ function withDirect(settings: TilingSettings | null, direct: Record<string, Shor
   return { ...base, shortcuts: { ...base.shortcuts, direct } };
 }
 
-/**
- * Binds `chord` to a cell, replacing the cell's own chords. A chord another
- * key already uses keeps its spelling and moves here, leaving that action
- * unbound; only do that once the person chose to.
- */
 export function bind(settings: TilingSettings | null, cell: KeyCell, chord: string, stop = true): TilingSettings {
   const prefix = commandPrefix(settings);
   const own = new Set(chordsFor(settings, cell));
@@ -305,13 +268,11 @@ function keepStop(value: ShortcutValue, stop: boolean): boolean {
   return binding && STEPS.has(binding.verb) ? binding.noWrap : stop;
 }
 
-/** Removes a cell's chords. */
 export function unbind(settings: TilingSettings | null, cell: KeyCell): TilingSettings {
   const own = new Set(chordsFor(settings, cell));
   return withDirect(settings, Object.fromEntries(Object.entries(directKeys(settings)).filter(([chord]) => !own.has(chord))));
 }
 
-/** Sets whether direct previous and next stop at the ends, keeping each command's spelling. */
 export function setWrap(settings: TilingSettings | null, stop: boolean): TilingSettings {
   return withDirect(settings, Object.fromEntries(Object.entries(directKeys(settings)).map(([chord, value]) => {
     const binding = typeof value === "string" ? parseDesk(value) : null;
@@ -320,7 +281,6 @@ export function setWrap(settings: TilingSettings | null, stop: boolean): TilingS
   })));
 }
 
-/** Every Workspace cell of the Keys screen for these Workspaces, in reading order. */
 export function cells(workspaces: string[]): KeyCell[] {
   return [
     ...workspaces.flatMap((workspace): KeyCell[] => [{ kind: "switch", workspace }, { kind: "send", workspace }]),
@@ -328,12 +288,10 @@ export function cells(workspaces: string[]): KeyCell[] {
   ];
 }
 
-/** Every window cell of the Keys screen, in reading order. */
 export function windowCells(): KeyCell[] {
   return WINDOW_COMMANDS.map((command) => ({ kind: "window", command }));
 }
 
-/** Removes every Workspace chord the Keys screen shows; window keys stay. */
 export function clearAll(settings: TilingSettings | null, workspaces: string[]): TilingSettings {
   return cells(workspaces).reduce<TilingSettings | null>((next, cell) => unbind(next, cell), settings) ?? {};
 }
@@ -341,15 +299,9 @@ export function clearAll(settings: TilingSettings | null, workspaces: string[]):
 export interface Planned {
   cell: KeyCell;
   chord: string;
-  /** Why the chord was left out, when it was. */
   skipped?: string;
 }
 
-/**
- * The suggested window keys, after AeroSpace's defaults: ⌥ H J K L to focus,
- * with ⇧ to move, ⌥ [ ] to step through windows, ⌥ - = to resize and a few
- * layout keys.
- */
 const WINDOW_SUGGESTIONS: [WindowCommand, string][] = [
   ["focus left", "Alt+H"], ["focus down", "Alt+J"], ["focus up", "Alt+K"], ["focus right", "Alt+L"],
   ["move left", "Alt+Shift+H"], ["move down", "Alt+Shift+J"], ["move up", "Alt+Shift+K"], ["move right", "Alt+Shift+L"],
@@ -359,13 +311,6 @@ const WINDOW_SUGGESTIONS: [WindowCommand, string][] = [
   ["bar-focus", "Alt+B"], ["toggle-display-awake", "Alt+C"],
 ];
 
-/**
- * The suggested keys for empty cells. Workspaces get ⌥ and ⌥ ⇧ with each of
- * the first nine Workspaces' numbers, and ⌥ , ⌥ . ⌥ Tab to step and go
- * back; `window` gets the window keys instead. A suggestion that is already
- * taken, reserved or a Leader Cut's is skipped with its reason; nothing is
- * replaced.
- */
 export function suggestions(
   settings: TilingSettings | null,
   workspaces: string[],
@@ -394,16 +339,10 @@ export function suggestions(
     });
 }
 
-/** Binds every planned chord that wasn't skipped. */
 export function applyPlan(settings: TilingSettings | null, plan: Planned[], stop: boolean): TilingSettings {
   return plan.filter((step) => !step.skipped).reduce<TilingSettings | null>((next, step) => bind(next, step.cell, step.chord, stop), settings) ?? {};
 }
 
-/**
- * Renumbers digit keys so each of the first nine Workspaces' switch and
- * send keys use its position, keeping their modifiers. A digit key held by
- * something else stays where it was and is listed.
- */
 export function renumber(settings: TilingSettings | null, workspaces: string[]): { settings: TilingSettings; skipped: Planned[] } {
   const prefix = commandPrefix(settings);
   const moves: { from: string; to: string; value: string; cell: KeyCell }[] = [];
@@ -434,7 +373,6 @@ export function renumber(settings: TilingSettings | null, workspaces: string[]):
       direct[move.to] = move.value;
     }
   }
-  // A key that couldn't move keeps its old chord, unless another move took it.
   for (const move of kept) {
     if (!held(move.from)) direct[move.from] = directKeys(settings)[move.from];
     else skipped.push({ cell: move.cell, chord: move.from, skipped: "Removed, because another Workspace now uses it." });
@@ -442,7 +380,6 @@ export function renumber(settings: TilingSettings | null, workspaces: string[]):
   return { settings: withDirect(settings, direct), skipped };
 }
 
-/** Whether any of the first nine Workspaces has a digit key that doesn't match its position. */
 export function digitsOutOfOrder(settings: TilingSettings | null, workspaces: string[]): boolean {
   return workspaces.slice(0, 9).some((workspace, index) => (["switch", "send"] as const).some((kind) =>
     chordsFor(settings, { kind, workspace }).some((chord) => {
@@ -451,11 +388,6 @@ export function digitsOutOfOrder(settings: TilingSettings | null, workspaces: st
     })));
 }
 
-/**
- * The chords the system refused to register, from the manager's shortcut
- * error (`Cannot register alt+Digit7, alt+Digit8: …`), as chord identities.
- * The manager skips only these; every other key still works.
- */
 export function refusedChords(error: string | null | undefined): string[] {
   const match = /^Cannot register (\S+(?:, \S+)*):/.exec(error ?? "");
   return match ? match[1].split(", ").map(chordId) : [];

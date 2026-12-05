@@ -9,7 +9,6 @@ function commandKey(direct: Record<string, unknown>, command: string) {
   return Object.entries(direct).find(([, value]) => value === command)?.[0];
 }
 
-/** Layout, retile animation and floating windows: the defaults every Workspace uses. */
 export default function LayoutSetup({ snapshot, disabled, save, saveStatus, openSpacing, openAppRules }: SetupProps & {
   openSpacing: () => void;
   openAppRules: () => void;

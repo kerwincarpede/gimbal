@@ -1,6 +1,3 @@
-//! Matches running Linux apps by their configured desktop entry and session,
-//! and lists the desktop entries a user can launch.
-
 use std::{collections::HashSet, env, fs};
 
 use gio::{
@@ -13,10 +10,6 @@ use crate::runtime::action::AppId;
 
 use super::{InstalledApp, desktop_id};
 
-/// The desktop entries shown in app launchers, as desktop-entry IDs without
-/// the `.desktop` suffix, which `gtk-launch` starts. Hidden and `NoDisplay`
-/// entries, such as URL handlers and helpers, are left out. Works on X11 and
-/// Wayland alike, since it reads only the installed entries.
 pub(super) fn installed() -> Vec<InstalledApp> {
     AppInfo::all()
         .into_iter()
@@ -33,7 +26,6 @@ pub(super) fn installed() -> Vec<InstalledApp> {
         .collect()
 }
 
-/// The IDs of every installed desktop entry, including those launchers hide.
 pub(in crate::workspace) fn entry_ids() -> HashSet<String> {
     AppInfo::all()
         .into_iter()
@@ -51,8 +43,6 @@ pub(super) fn check(apps: &[AppId]) -> Vec<bool> {
         .collect()
 }
 
-/// The desktop entry GLib recorded when it launched process `pid`, if that
-/// process is the one it launched rather than a child that inherited it.
 pub(in crate::workspace) fn launched_entry(pid: u32) -> Option<String> {
     let bytes = fs::read(format!("/proc/{pid}/environ")).ok()?;
     launched_entry_in(&bytes, &pid.to_string())
@@ -129,8 +119,6 @@ fn dbus_matches(
 
 fn bus_owner_environment(id: &str) -> Option<Vec<u8>> {
     let address = env::var("DBUS_SESSION_BUS_ADDRESS").ok()?;
-    // Only query an existing local session bus. Never autolaunch a bus or
-    // fall back to another transport if the local connection fails.
     if !address.split(';').all(|entry| entry.starts_with("unix:")) {
         return None;
     }
@@ -141,8 +129,6 @@ fn bus_owner_environment(id: &str) -> Option<Vec<u8>> {
         Cancellable::NONE,
     )
     .ok()?;
-    // The bus daemon returns the PID of an existing name owner. This does
-    // not send an activation or any other method call to the app itself.
     let (pid,): (u32,) = bus
         .call_sync(
             Some("org.freedesktop.DBus"),
@@ -177,8 +163,6 @@ impl<'a> Desktop<'a> {
     }
 
     fn matches(self, other: Self) -> bool {
-        // Any conflicting signal rules out a match. A matching display can
-        // corroborate identity when a service did not inherit a session ID.
         let pairs = [
             (self.session, other.session),
             (self.wayland, other.wayland),
@@ -205,7 +189,6 @@ fn variable<'a>(bytes: &'a [u8], prefix: &str) -> Option<&'a str> {
 }
 
 fn matches_process(bytes: &[u8], pid: &str, desktop: Desktop<'_>, id: &str) -> bool {
-    // Children inherit the launcher's environment, but their PID differs.
     launched_entry_in(bytes, pid).is_some_and(|entry| entry == id)
         && desktop.matches(Desktop::from_process(bytes))
 }
@@ -245,7 +228,6 @@ mod tests {
 
     #[test]
     fn checks_only_desktop_ids() {
-        // Other kinds never resolve here, whatever is installed.
         assert_eq!(
             check(&[
                 AppId::BundleId {

@@ -1,22 +1,8 @@
-//! When a bar steps under the macOS menu bar so the menu bar can show.
-//!
-//! The bar sits above the menu bar's window, which macOS keeps over the top of
-//! the display even while it hides the menu bar, so clicks reach the bar. When
-//! the pointer touches a display's top edge, macOS reveals the menu bar there,
-//! and that display's bar steps under it until the pointer moves well below.
-
 use super::layout::Frame;
 
-/// How close to a display's top edge, in points, the pointer must come.
 pub(super) const EDGE: f64 = 1.0;
-/// How far below the top, in points, the pointer must move before the bar
-/// comes back. A little more than the tallest menu bar, under a camera.
 pub(super) const REVEALED: f64 = 44.0;
 
-/// The bar that should sit under the menu bar, if any: the one on the display
-/// under `pointer` once the pointer has touched its top edge, until the
-/// pointer moves `REVEALED` points below it or onto another display.
-/// `displays` pairs each bar's label with its display's full frame.
 pub(super) fn aside<'a>(
     current: Option<&str>,
     pointer: (f64, f64),
@@ -30,11 +16,6 @@ pub(super) fn aside<'a>(
     (depth <= EDGE || current == Some(label) && depth < REVEALED).then_some(label)
 }
 
-/// Whether macOS still shows the menu bar on `display`: one of its menu bar
-/// windows reaches below the display's top. macOS slides a hidden menu bar
-/// above the display, so the bar waits for that before it comes back.
-/// `menu_bars` are in top-left global points; `display` is an AppKit frame,
-/// and `primary_height` the main display's height that turns one into the other.
 pub(super) fn menu_bar_showing(menu_bars: &[Frame], display: Frame, primary_height: f64) -> bool {
     let top = primary_height - (display.y + display.height);
     menu_bars.iter().any(|bar| {
@@ -111,7 +92,6 @@ mod tests {
         assert!(menu_bar_showing(&[bar(-20.0)], MAIN, 1329.0));
         assert!(!menu_bar_showing(&[bar(-39.0)], MAIN, 1329.0));
         assert!(!menu_bar_showing(&[], MAIN, 1329.0));
-        // The side display's top is 529 points below the main display's.
         let side = Frame {
             x: -1280.0,
             y: 529.0,

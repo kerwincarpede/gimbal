@@ -2,15 +2,10 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
 
 const EASE = "cubic-bezier(.3,.7,.1,1)";
 
-/** Whether the user asked for less motion. */
 export function reducedMotion(): boolean {
   return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-/**
- * Animates keyed children (`data-k`) of `container` from where they were to
- * where they are after a render, so reordered rows glide into place.
- */
 export function useFlip(container: RefObject<HTMLElement | null>, order: unknown, rows = ":scope > [data-k]") {
   const last = useRef(new Map<string, DOMRect>());
   useLayoutEffect(() => {

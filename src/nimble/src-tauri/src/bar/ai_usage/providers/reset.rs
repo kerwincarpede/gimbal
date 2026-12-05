@@ -1,5 +1,3 @@
-//! Provider reset times are Unix seconds, UTC dates or RFC 3339 timestamps.
-
 use serde_json::Value;
 
 pub(super) fn timestamp(value: &Value) -> Option<i64> {
@@ -34,7 +32,6 @@ fn parse(value: &str) -> Option<i64> {
     if !(1..=month_days).contains(&day) {
         return None;
     }
-    // Count days from 1970, starting the leap-year cycle in March.
     let year = year - i64::from(month <= 2);
     let era = year.div_euclid(400);
     let year_of_era = year.rem_euclid(400);

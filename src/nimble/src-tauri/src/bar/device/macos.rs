@@ -1,5 +1,3 @@
-//! A single main-run-loop observer, attached only while a bar is visible.
-
 use std::{
     cell::{Cell, RefCell},
     ffi::c_void,
@@ -80,7 +78,6 @@ impl Session {
             copyDescription: None,
         };
         let timer = CFRunLoopTimer::new(next_minute(), 60.0, 0, 0, minute_changed, &mut context);
-        // SAFETY: Both are owned here and scheduled on the main run loop only.
         unsafe {
             run_loop.add_timer(&timer, kCFRunLoopCommonModes);
             if let Some(source) = &power {
@@ -115,7 +112,6 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        // SAFETY: These are the live timer and source attached on this run loop.
         unsafe {
             CFRunLoop::get_main().remove_timer(&self.timer, kCFRunLoopCommonModes);
             if let Some(source) = &self.power {
@@ -125,12 +121,10 @@ impl Drop for Session {
     }
 }
 
-/// Makes cached device readings available even before the first bar appears.
 pub(in crate::bar) fn start(app: &AppHandle) {
     app.manage(State::default());
 }
 
-/// Attaches all device observers on first show, and removes them on last hide.
 pub(in crate::bar) fn set_visible(app: &AppHandle, visible: bool) {
     if visible {
         SESSION.set(Some(Session::attach(app.clone())));
@@ -194,7 +188,6 @@ pub(super) fn with_bar<T>(
     task(window.app_handle())
 }
 
-/// Orders a write and its readback with the shared observer's revisions.
 pub(super) async fn change_audio(
     window: &WebviewWindow,
     output_id: u32,
@@ -207,8 +200,6 @@ pub(super) async fn change_audio(
             let result = with_bar(&bar, |app| {
                 let output = Output::matching(output_id).map_err(|error| error.to_string())?;
                 change(&Reader(Some(output))).map_err(|error| error.to_string())?;
-                // Read what CoreAudio reports, not the requested value. This also
-                // returns the current revision for no-ops that emit no event.
                 Ok(read_and_publish(
                     app,
                     &Reader(Output::current()),
@@ -224,7 +215,6 @@ pub(super) async fn change_audio(
         .ok_or_else(|| "The sound control closed.".to_string())?
 }
 
-/// Brings a reused webview up to date after changes on the other displays.
 pub(in crate::bar) fn send_current(app: &AppHandle, label: &str) {
     deliver_current(
         label,
@@ -268,7 +258,6 @@ fn read_and_publish(app: &AppHandle, reader: &Reader, change: Refresh) -> Snapsh
     reading
 }
 
-/// Applies a change under the lock, publishes it, and returns the new reading.
 fn update<E>(
     app: &AppHandle,
     change: impl FnOnce(&mut DeviceState) -> Result<Changes, E>,
@@ -288,7 +277,6 @@ fn update<E>(
     Ok(reading)
 }
 
-/// The current charge as a history sample.
 fn battery_sample(state: &DeviceState) -> Option<BatterySample> {
     let battery = state.reading.sample.battery.as_ref()?;
     let at = std::time::SystemTime::now()
@@ -301,14 +289,12 @@ fn battery_sample(state: &DeviceState) -> Option<BatterySample> {
     })
 }
 
-/// Keeps the current charge in the Battery panel's history.
 fn record_battery(state: &mut DeviceState) {
     if let Some(sample) = battery_sample(state) {
         state.history.record(sample);
     }
 }
 
-/// The Battery panel's history, ending with the current charge.
 pub(super) fn battery_history(app: &AppHandle) -> Vec<BatterySample> {
     let state = app.state::<State>();
     let mut state = state.0.lock().unwrap();
@@ -322,14 +308,11 @@ extern "C" fn power_changed(_: *mut c_void) {
 }
 
 fn audio_changed(generation: u64) {
-    // CoreAudio can already have enqueued a callback when a listener is removed.
     refresh(Refresh::Audio, Some(generation));
 }
 
 extern "C" fn minute_changed(timer: CFRunLoopTimerRef, _: *mut c_void) {
     refresh(Refresh::Clock, None);
-    // SAFETY: The run loop passes its live repeating timer. Re-align after sleep
-    // or a manual clock change rather than accumulating time spent in callbacks.
     unsafe { CFRunLoopTimerSetNextFireDate(timer, next_minute()) };
 }
 
@@ -366,6 +349,5 @@ impl reading::Reader for Reader {
 }
 
 fn now() -> f64 {
-    // SAFETY: This CoreFoundation clock has no arguments or preconditions.
     unsafe { CFAbsoluteTimeGetCurrent() }
 }

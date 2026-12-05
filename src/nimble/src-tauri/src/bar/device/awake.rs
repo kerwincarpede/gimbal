@@ -1,5 +1,3 @@
-//! Owns the display-sleep assertion independently of the bar's visibility.
-
 pub(super) trait Assertion {
     fn release(&mut self) -> Result<(), AwakeError>;
 }
@@ -61,7 +59,6 @@ impl<A: Assertion> Awake<A> {
 
     pub(super) fn stop(&mut self) -> Result<(), AwakeError> {
         if let Some((assertion, _)) = &mut self.held {
-            // Keep the handle and its original start time if release fails.
             assertion.release()?;
             self.held = None;
         }

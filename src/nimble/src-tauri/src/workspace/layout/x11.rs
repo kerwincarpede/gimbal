@@ -1,5 +1,3 @@
-//! X11 work areas and EWMH placement. Wayland never uses the XWayland root.
-
 use std::{
     collections::{BTreeMap, HashSet},
     env, thread,
@@ -61,8 +59,6 @@ fn error(error: impl std::fmt::Display) -> String {
 
 impl Desktop {
     pub(in crate::workspace) fn open(_: &AppHandle) -> Result<Self, String> {
-        // Avoid remote X servers and XWayland. The workspace operates only
-        // within the user's local desktop.
         let display = env::var("DISPLAY").unwrap_or_default();
         if super::wayland() || !display.starts_with(':') {
             return Err("Native placement needs a local X11 display.".into());
@@ -232,15 +228,10 @@ impl Desktop {
         }
         class.is_some_and(|class| {
             let values = self.text(window, AtomEnum::WM_CLASS.into(), AtomEnum::STRING.into());
-            // The second WM_CLASS string is the class, the first the instance.
             values.split(|byte| *byte == 0).nth(1) == Some(class.as_bytes())
         })
     }
 
-    /// The apps with a window on the current desktop, by the desktop
-    /// entries their windows name: the GTK application ID, the entry GLib
-    /// launched the process from, or a `StartupWMClass` or matching ID for
-    /// the window class. [`WindowAccess::windows`] then confirms each one.
     pub(in crate::workspace) fn running_apps(&self) -> Vec<RunningApp> {
         let Ok(clients) = self.values(self.root, self.atoms._NET_CLIENT_LIST, AtomEnum::WINDOW)
         else {
@@ -309,8 +300,6 @@ impl Desktop {
             .collect()
     }
 
-    /// Names a window a capture lists: one that is not minimised, hidden from
-    /// the taskbar, a dialog or another window's transient.
     pub(in crate::workspace) fn window_key(&self, (window, _): &(u32, String)) -> Option<String> {
         let states = self
             .values(*window, self.atoms._NET_WM_STATE, AtomEnum::ATOM)
@@ -360,8 +349,6 @@ fn xywh(values: &[u32]) -> Option<Rect> {
     })
 }
 
-/// An app's `StartupWMClass` from its desktop entry, for matching `wmClass`
-/// exclusion rules without an X11 connection.
 pub(super) fn app_identity(app: &AppId) -> super::WindowIdentity {
     super::WindowIdentity {
         wm_class: desktop_id(app).ok().and_then(startup_class),
@@ -388,7 +375,6 @@ fn startup_class(id: &str) -> Option<String> {
         .filter(|class| !class.is_empty())
 }
 
-/// The installed entries by their `StartupWMClass`.
 fn startup_classes(installed: &HashSet<String>) -> BTreeMap<String, Vec<String>> {
     let mut classes: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for id in installed {
@@ -491,7 +477,6 @@ impl WindowAccess for Desktop {
             *window,
             self.atoms._NET_MOVERESIZE_WINDOW,
             [
-                // Static gravity, all rectangle fields, pager/utility source.
                 10 | (0b1111 << 8) | (2 << 12),
                 (rect.x + left) as u32,
                 (rect.y + top) as u32,
@@ -511,7 +496,6 @@ impl WindowAccess for Desktop {
             .map_err(error)?;
         for _ in 0..5 {
             let frame = self.frame(*window)?;
-            // Some clients (such as terminals) size to a grid and round down.
             if frame.near(rect, 2)
                 || (frame.x.abs_diff(rect.x) <= 2
                     && frame.y.abs_diff(rect.y) <= 2

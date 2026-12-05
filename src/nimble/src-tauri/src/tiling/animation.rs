@@ -1,10 +1,3 @@
-//! Optional retile animation: the settings, the easing curves and a
-//! retargetable interpolation of window frames.
-//!
-//! Everything here is platform-neutral. The macOS desktop feeds it the
-//! frames it wants and writes the frames it returns; the final frame of
-//! every tween is exactly the target, so animation never changes the layout.
-
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -13,26 +6,19 @@ use serde::Deserialize;
 
 use super::tree::{Rect, WindowId};
 
-/// The longest animation, in milliseconds.
 pub const MAX_DURATION_MS: u32 = 500;
-/// The default animation length, in milliseconds.
 pub const DEFAULT_DURATION_MS: u32 = 180;
 
-/// How a window's speed changes over an animation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Easing {
-    /// Fast at first, settling gently.
     #[default]
     EaseOut,
-    /// Gentle at both ends.
     EaseInOut,
-    /// A constant speed.
     Linear,
 }
 
 impl Easing {
-    /// Progress `t` (0 to 1) mapped through the curve; 0 gives 0 and 1 gives 1.
     pub fn apply(self, t: f64) -> f64 {
         let t = t.clamp(0.0, 1.0);
         match self {
@@ -49,13 +35,10 @@ impl Easing {
     }
 }
 
-/// The `[animation]` table of tiling.toml.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AnimationConfig {
-    /// Whether retiling glides windows to their tiles. Off by default.
     pub retile: bool,
-    /// Milliseconds, 0 to 500.
     #[schemars(range(min = 0, max = 500))]
     pub duration: u32,
     pub easing: Easing,
@@ -72,12 +55,10 @@ impl Default for AnimationConfig {
 }
 
 impl AnimationConfig {
-    /// The animation length, kept within 0 to 500 ms.
     pub fn length(&self) -> Duration {
         Duration::from_millis(u64::from(self.duration.min(MAX_DURATION_MS)))
     }
 
-    /// Whether retiling should glide at all.
     pub fn enabled(&self) -> bool {
         self.retile && self.duration > 0
     }
@@ -87,32 +68,22 @@ fn lerp(from: i32, to: i32, progress: f64) -> i32 {
     (f64::from(from) + (f64::from(to) - f64::from(from)) * progress).round() as i32
 }
 
-/// One window moving between two frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Tween {
     from: Rect,
     to: Rect,
     start: Instant,
-    /// Which retarget made this tween, so a write meant for an older one is
-    /// never made once a newer one has replaced it.
     generation: u64,
-    /// The app could not keep up: land on the target at the next step.
     jump: bool,
-    /// The exact final placement has been handed out.
     finishing: bool,
 }
 
-/// What to write for one window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// An in-between frame, written lightly.
     Write(Rect),
-    /// The exact placement an instant retile would make. The window stays
-    /// gliding until [`Animator::complete`] reports it written.
     Finish(Rect),
 }
 
-/// One write the caller should make, if its tween is still current.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Step {
     pub id: WindowId,
@@ -120,8 +91,6 @@ pub struct Step {
     pub action: Action,
 }
 
-/// The windows in flight and where each is headed: every decision about a
-/// glide, apart from the writes themselves.
 #[derive(Debug, Default)]
 pub struct Animator {
     tweens: BTreeMap<WindowId, Tween>,
@@ -133,33 +102,24 @@ impl Animator {
         self.tweens.is_empty()
     }
 
-    /// Whether a window is gliding: from its first frame until its exact
-    /// final placement has been written. Such a window has not reached its
-    /// tile, wherever a read finds it.
     pub fn is_gliding(&self, id: WindowId) -> bool {
         self.tweens.contains_key(&id)
     }
 
-    /// Where a window is headed, when it is moving.
     pub fn target(&self, id: WindowId) -> Option<Rect> {
         self.tweens.get(&id).map(|tween| tween.to)
     }
 
-    /// Whether `generation` is still the window's tween: the check every
-    /// write makes, under the caller's guard, before it writes.
     pub fn current(&self, id: WindowId, generation: u64) -> bool {
         self.tweens
             .get(&id)
             .is_some_and(|tween| tween.generation == generation)
     }
 
-    /// Ends the window's glide because something else placed it exactly.
     pub fn stop(&mut self, id: WindowId) {
         self.tweens.remove(&id);
     }
 
-    /// Ends a glide that has written its exact final frame. Does nothing,
-    /// and says so, when a newer tween has replaced it.
     pub fn complete(&mut self, id: WindowId, generation: u64) -> bool {
         let current = self.current(id, generation);
         if current {
@@ -168,7 +128,6 @@ impl Animator {
         current
     }
 
-    /// An app too slow to follow lands on its tile at the next step.
     pub fn jump(&mut self, id: WindowId, generation: u64) {
         if let Some(tween) = self.tweens.get_mut(&id)
             && tween.generation == generation
@@ -177,18 +136,12 @@ impl Animator {
         }
     }
 
-    /// Where a window is at `now`, when it is moving.
     pub fn frame_at(&self, id: WindowId, config: &AnimationConfig, now: Instant) -> Option<Rect> {
         self.tweens
             .get(&id)
             .map(|tween| Self::interpolate(tween, config, now).0)
     }
 
-    /// Sends a window to `to` from where it is now: from its in-flight frame
-    /// when it is moving, else from `current`. A new target restarts the
-    /// clock, so a window never jumps when the layout changes mid-flight.
-    /// Returns the new tween's generation, or `None` when the window is
-    /// already there and needs no glide.
     pub fn retarget(
         &mut self,
         id: WindowId,
@@ -236,10 +189,6 @@ impl Animator {
         (frame, false)
     }
 
-    /// The writes to make at `now`. When the user presses the mouse button
-    /// (`pressed`), every glide finishes at once: each window gets its exact
-    /// final frame, so none is ever left part way for a drag, a drop or a
-    /// click to find.
     pub fn tick(&mut self, config: &AnimationConfig, now: Instant, pressed: bool) -> Vec<Step> {
         let mut steps = Vec::new();
         for (id, tween) in &mut self.tweens {
@@ -355,8 +304,6 @@ mod tests {
                 action: Action::Finish(rect(100, 50, 200, 100)),
             }]
         );
-        // Still gliding until the exact placement is written, and never
-        // handed out twice.
         assert!(animator.is_gliding(1));
         assert!(animator.tick(&config, ms(start, 200), false).is_empty());
         assert!(animator.complete(1, generation));
@@ -384,7 +331,6 @@ mod tests {
             &config,
             later,
         );
-        // No jump: the new tween begins where the old one had got to.
         assert_eq!(
             animator.frame_at(1, &config, later),
             Some(rect(50, 0, 100, 100))
@@ -403,7 +349,6 @@ mod tests {
             .unwrap();
         let steps = animator.tick(&config, ms(start, 100), false);
         assert_eq!(steps[0].generation, old);
-        // A retarget lands while the old final placement is being written.
         let new = animator
             .retarget(
                 1,
@@ -433,7 +378,6 @@ mod tests {
         assert_eq!(animator.retarget(1, frame, frame, &config, now), None);
         assert!(animator.is_empty());
         animator.retarget(1, rect(0, 0, 3, 4), frame, &config, now);
-        // An exact placement elsewhere ends it.
         animator.stop(1);
         assert!(!animator.is_gliding(1));
         assert_eq!(animator.target(1), None);
@@ -493,7 +437,6 @@ mod tests {
                 },
             ]
         );
-        // Each finishes once, and stays gliding until written.
         assert!(animator.tick(&config, ms(start, 30), true).is_empty());
         assert!(animator.is_gliding(1));
         assert!(animator.complete(1, one));

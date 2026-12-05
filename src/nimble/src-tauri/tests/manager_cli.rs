@@ -79,7 +79,6 @@ fn desk_commands_check_their_desk_name_before_reaching_nimble() {
             "{args:?}"
         );
     }
-    // A well-formed command reaches the endpoint, which is not running here.
     for args in [
         &["desk-switch", "1"][..],
         &["desk-previous"],

@@ -1,5 +1,3 @@
-//! IOKit battery notifications and display-sleep assertions.
-
 use std::{ffi::c_void, ptr::null_mut};
 
 use core_foundation::{
@@ -46,7 +44,6 @@ unsafe extern "C" {
     fn IOObjectRelease(object: u32) -> i32;
 }
 
-/// The IOKit assertion used by `caffeinate -d`, not a system-sleep assertion.
 pub(super) struct DisplayAssertion(Option<u32>);
 
 impl DisplayAssertion {
@@ -55,7 +52,6 @@ impl DisplayAssertion {
         let kind = CFString::new("PreventUserIdleDisplaySleep");
         let name = CFString::new("Nimble: Keep the display awake");
         let mut id = 0;
-        // SAFETY: Both strings live through the call and `id` is writable.
         let result = unsafe {
             IOPMAssertionCreateWithName(
                 kind.as_concrete_TypeRef(),
@@ -75,7 +71,6 @@ impl DisplayAssertion {
 impl Assertion for DisplayAssertion {
     fn release(&mut self) -> Result<(), AwakeError> {
         if let Some(id) = self.0 {
-            // SAFETY: The ID was acquired by this handle and has not been released.
             let result = unsafe { IOPMAssertionRelease(id) };
             if result != 0 {
                 return Err(AwakeError::Release(result));
@@ -93,13 +88,10 @@ impl Drop for DisplayAssertion {
 }
 
 pub(super) fn notification_source(callback: extern "C" fn(*mut c_void)) -> Option<CFRunLoopSource> {
-    // SAFETY: The callback carries no borrowed context. IOKit returns an owned source.
     let source = unsafe { IOPSNotificationCreateRunLoopSource(callback, null_mut()) };
     (!source.is_null()).then(|| unsafe { CFRunLoopSource::wrap_under_create_rule(source) })
 }
 
-/// Cycle count and capacity from the smart battery, and the condition macOS
-/// reports for the power source. Read only when the Battery panel opens.
 pub(super) fn battery_health() -> Option<BatteryHealth> {
     let (health, health_condition) = internal_battery(|description| {
         let text = |key| {
@@ -111,16 +103,12 @@ pub(super) fn battery_health() -> Option<BatteryHealth> {
         Some((text("BatteryHealth"), text("BatteryHealthCondition")))
     })?;
     let smart = smart_battery();
-    // Newer macOS moves the capacities into a nested `BatteryData` dictionary.
     let nested = smart
         .as_ref()
         .and_then(|smart| smart.find(CFString::new("BatteryData")))
         .and_then(|value| value.downcast::<CFDictionary>())
-        .map(|untyped| {
-            // SAFETY: The registry's dictionaries are keyed by strings and hold CF objects.
-            unsafe {
-                CFDictionary::<CFString, CFType>::wrap_under_get_rule(untyped.as_concrete_TypeRef())
-            }
+        .map(|untyped| unsafe {
+            CFDictionary::<CFString, CFType>::wrap_under_get_rule(untyped.as_concrete_TypeRef())
         });
     let read = |dictionary: Option<&CFDictionary<CFString, CFType>>, key: &str| {
         dictionary?
@@ -137,27 +125,20 @@ pub(super) fn battery_health() -> Option<BatteryHealth> {
 }
 
 fn smart_battery() -> Option<CFDictionary<CFString, CFType>> {
-    // SAFETY: IOServiceMatching returns a dictionary that
-    // IOServiceGetMatchingService consumes. The service is released below.
     let service =
         unsafe { IOServiceGetMatchingService(0, IOServiceMatching(c"AppleSmartBattery".as_ptr())) };
     if service == 0 {
         return None;
     }
     let mut properties: CFDictionaryRef = std::ptr::null();
-    // SAFETY: `properties` is writable and receives an owned dictionary on success.
     let status =
         unsafe { IORegistryEntryCreateCFProperties(service, &mut properties, null_mut(), 0) };
-    // SAFETY: The service came from IOServiceGetMatchingService and is released once.
     unsafe { IOObjectRelease(service) };
     (status == 0 && !properties.is_null())
         .then(|| unsafe { CFDictionary::wrap_under_create_rule(properties) })
 }
 
-/// Runs `read` on the internal battery's power source description.
 fn internal_battery<T>(read: impl Fn(&CFDictionary<CFString, CFType>) -> Option<T>) -> Option<T> {
-    // SAFETY: Both Copy functions return owned CF objects or null. The info
-    // and source stay alive while we look up the borrowed description.
     let info = unsafe { IOPSCopyPowerSourcesInfo() };
     if info.is_null() {
         return None;

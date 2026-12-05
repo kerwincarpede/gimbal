@@ -129,8 +129,6 @@ fn parse(usage: &Value) -> Result<Reading, Error> {
     Ok(reading)
 }
 
-/// Free limit resets you can use now: the count Codex gives, or else the
-/// credits it lists as available. `None` when it reports none at all.
 fn resets(credits: &Value) -> Option<u32> {
     if let Some(count) = credits["availableCount"].as_u64() {
         return u32::try_from(count).ok();

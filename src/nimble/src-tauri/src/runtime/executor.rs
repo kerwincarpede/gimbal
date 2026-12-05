@@ -1,8 +1,3 @@
-//! Runs an action's target for this platform, off the main thread.
-//!
-//! Every run starts from an action the backend loaded from the stored
-//! configuration, never from a command string the page sends.
-
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -13,16 +8,10 @@ use serde::Serialize;
 
 use super::action::{Action, AppId, CommandMode, CommandSpec, Platform, Target};
 
-/// How a run ended.
-///
-/// Mirrored by `RunOutcome` in `src/runtime/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum RunOutcome {
-    /// The app, folder or URL was handed to the system. For URLs, including
-    /// Raycast deeplinks, this does not mean the target finished its work.
     HandedOff,
-    /// The command exited.
     Exited {
         code: Option<i32>,
         stdout: String,
@@ -32,7 +21,6 @@ pub enum RunOutcome {
     TimedOut,
 }
 
-/// Why a run did not start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunError {
     Unavailable(Platform),
@@ -50,24 +38,16 @@ impl std::fmt::Display for RunError {
     }
 }
 
-/// Starts processes. Faked in tests so nothing real is launched.
 pub trait Launcher {
-    /// Starts `program` with `args` and returns once it is handed off,
-    /// without waiting for whatever it opened. An opener that fails at
-    /// once is reported as an error.
     fn spawn_detached(&self, program: &str, args: &[String]) -> Result<(), String>;
 
-    /// Waits between two hand-offs that must arrive in order.
     fn pause(&self, gap: Duration) {
         thread::sleep(gap);
     }
 }
 
-/// The real launcher.
 pub struct SystemLauncher;
 
-/// How long an opener is watched for an early failure, such as `xdg-open`
-/// finding no app for a link. One still running after this is handed off.
 pub const OPENER_GRACE: Duration = Duration::from_millis(1500);
 
 impl Launcher for SystemLauncher {
@@ -76,9 +56,6 @@ impl Launcher for SystemLauncher {
     }
 }
 
-/// Starts `program`, waits up to `grace` for it to fail, and otherwise
-/// leaves a thread to reap it, so no opener is left as a zombie. Returns
-/// the child's process ID.
 pub fn spawn_watched(program: &str, args: &[String], grace: Duration) -> Result<u32, String> {
     let mut child = Command::new(program)
         .args(args)
@@ -100,8 +77,6 @@ pub fn spawn_watched(program: &str, args: &[String], grace: Duration) -> Result<
                 };
             }
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
-            // Still running (an opener that stays with the app it started):
-            // it is handed off, and reaped whenever it exits.
             Ok(None) | Err(_) => {
                 thread::spawn(move || {
                     let _ = child.wait();
@@ -112,13 +87,10 @@ pub fn spawn_watched(program: &str, args: &[String], grace: Duration) -> Result<
     }
 }
 
-/// Whether a non-zero exit from `program` means the target did not open.
-/// `explorer.exe` exits with 1 even when it opened the folder.
 fn reports_failure_by_exit(program: &str) -> bool {
     !program.eq_ignore_ascii_case("explorer.exe")
 }
 
-/// Why an opener that exited with `code` did not open its target.
 pub fn exit_problem(program: &str, code: i32) -> String {
     let reason = match (program, code) {
         ("xdg-open", 1) => "the link or path was not understood",
@@ -135,8 +107,6 @@ pub fn exit_problem(program: &str, code: i32) -> String {
     }
 }
 
-/// The program and arguments that open `target` on `platform`, for every
-/// target except commands.
 pub fn opener(platform: Platform, target: &Target) -> Option<(String, Vec<String>)> {
     let s = |v: &str| v.to_string();
     match (platform, target) {
@@ -164,7 +134,6 @@ pub fn opener(platform: Platform, target: &Target) -> Option<(String, Vec<String
         (Platform::Windows, Target::Folder { path }) => {
             Some((s("explorer.exe"), vec![path.clone()]))
         }
-        // rundll32 hands the URL over unchanged, unlike `cmd /c start`.
         (Platform::Windows, Target::Url { url }) => Some((
             s("rundll32.exe"),
             vec![s("url.dll,FileProtocolHandler"), url.clone()],
@@ -185,9 +154,6 @@ pub fn opener(platform: Platform, target: &Target) -> Option<(String, Vec<String
     }
 }
 
-/// Launches an app in the background when the platform supports it, so a bench
-/// switch superseded mid-flight does not steal focus when the app finishes
-/// starting.
 pub fn opener_background(platform: Platform, target: &Target) -> Option<(String, Vec<String>)> {
     match (platform, target) {
         (
@@ -200,8 +166,6 @@ pub fn opener_background(platform: Platform, target: &Target) -> Option<(String,
     }
 }
 
-/// Runs `action` on `platform`. Blocks until a command exits, so call it
-/// from a worker thread.
 pub fn run(
     action: &Action,
     platform: Platform,
@@ -210,8 +174,6 @@ pub fn run(
     run_with(action, platform, launcher, opener)
 }
 
-/// Runs `action` on `platform`, opening macOS apps in the background so a
-/// superseded switch does not hand focus to a late window.
 pub fn run_background(
     action: &Action,
     platform: Platform,
@@ -247,13 +209,8 @@ fn run_with(
     }
 }
 
-/// The pause between links handed over one at a time, so the browser
-/// receives them in their order.
 pub const LINK_GAP: Duration = Duration::from_millis(250);
 
-/// Opens `urls` in their order. macOS hands them to one `open`, which
-/// passes them to the browser in order; elsewhere each goes to its own
-/// opener in turn, a short pause apart.
 fn open_in_order(
     urls: &[String],
     platform: Platform,
@@ -300,11 +257,8 @@ fn read_bounded(
     receive
 }
 
-/// How long a command's output is read after it exits, for output a
-/// background child still holds open.
 const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(250);
 
-/// Runs a command with its bounds.
 pub fn run_command(spec: &CommandSpec, platform: Platform) -> Result<RunOutcome, RunError> {
     let mut command = match &spec.mode {
         CommandMode::Argv { program, args } => {
@@ -326,7 +280,6 @@ pub fn run_command(spec: &CommandSpec, platform: Platform) -> Result<RunOutcome,
     if let Some(cwd) = spec.cwd.as_deref().filter(|c| !c.is_empty()) {
         command.current_dir(cwd);
     }
-    // Before the command's own variables, so a PATH set there still wins.
     #[cfg(unix)]
     command.env(
         "PATH",
@@ -338,7 +291,6 @@ pub fn run_command(spec: &CommandSpec, platform: Platform) -> Result<RunOutcome,
     for var in &spec.env {
         command.env(&var.name, &var.value);
     }
-    // Its own process group on Unix, so a timeout stops the children too.
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -366,9 +318,6 @@ pub fn run_command(spec: &CommandSpec, platform: Platform) -> Result<RunOutcome,
             None => thread::sleep(Duration::from_millis(10)),
         }
     };
-    // A background child can keep the pipes open after the command exits.
-    // What the command wrote is already in the pipe, so wait only briefly
-    // for it, never until the deadline.
     let drained = Instant::now() + DRAIN_AFTER_EXIT;
     let collect = |receiver: mpsc::Receiver<(Vec<u8>, bool)>| {
         let left = deadline
@@ -386,8 +335,6 @@ pub fn run_command(spec: &CommandSpec, platform: Platform) -> Result<RunOutcome,
     })
 }
 
-/// Folders package managers install command-line tools into, `~` for the
-/// home folder.
 #[cfg(unix)]
 const TOOL_FOLDERS: &[&str] = &[
     "/opt/homebrew/bin",
@@ -404,13 +351,6 @@ const TOOL_FOLDERS: &[&str] = &[
     "/snap/bin",
 ];
 
-/// The search path a command runs with.
-///
-/// An app opened from the Dock, Finder or a desktop launcher inherits a
-/// short system PATH (on macOS, `/usr/bin:/bin:/usr/sbin:/sbin`) that leaves
-/// out where Homebrew and other package managers put tools, so a program
-/// that runs in a terminal would not be found. Those folders are added after
-/// the inherited ones, which keep their order and still win.
 #[cfg(unix)]
 pub fn command_search_path(
     inherited: Option<&std::ffi::OsStr>,
@@ -433,11 +373,9 @@ pub fn command_search_path(
     std::env::join_paths(folders).unwrap_or_else(|_| inherited.unwrap_or_default().to_owned())
 }
 
-/// Stops a timed-out command and everything it started.
 fn kill_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
     {
-        // The command leads its own group, so this reaches its children.
         let _ = Command::new("kill")
             .args(["-KILL", "--", &format!("-{}", child.id())])
             .stdout(Stdio::null())
@@ -456,8 +394,6 @@ fn kill_tree(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
-/// Checks an action can run here before anything is hidden or started, so
-/// the overlay can still show why it cannot.
 pub fn preflight(action: &Action, platform: Platform) -> Result<(), RunError> {
     let target = action.targets.for_platform(platform);
     target
@@ -475,7 +411,6 @@ mod tests {
     use crate::runtime::action::PlatformTargets;
     use std::cell::RefCell;
 
-    /// Records what it would start and how often it paused, starting nothing.
     #[derive(Default)]
     struct FakeLauncher(RefCell<Vec<(String, Vec<String>)>>, RefCell<usize>);
 
@@ -675,7 +610,6 @@ mod tests {
         let id = spawn_watched("sh", &args, Duration::from_millis(20)).unwrap();
         let entry = format!("/proc/{id}");
         let gone = Instant::now() + Duration::from_secs(5);
-        // A zombie keeps its /proc entry until it is waited for.
         while std::path::Path::new(&entry).exists() {
             assert!(Instant::now() < gone, "the opener was never reaped");
             thread::sleep(Duration::from_millis(20));

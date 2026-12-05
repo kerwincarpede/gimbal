@@ -3,7 +3,6 @@ import type { Profile } from "../workspace/api";
 import { menuKeyProblem } from "./menuKeys";
 import type { MenuItem } from "./types";
 
-/** What one key press does in an open menu. */
 export type Step =
   | { kind: "enter"; path: string[] }
   | { kind: "run"; keys: string[]; label: string }
@@ -12,7 +11,6 @@ export type Step =
   | { kind: "help" }
   | { kind: "unknown"; key: string };
 
-/** The items shown at `path`, or null when the path no longer exists. */
 export function itemsAt(items: MenuItem[], path: string[]): MenuItem[] | null {
   let current = items;
   for (const key of path) {
@@ -23,7 +21,6 @@ export function itemsAt(items: MenuItem[], path: string[]): MenuItem[] | null {
   return current;
 }
 
-/** The labels from the root to `path`, for the breadcrumbs. */
 export function breadcrumbs(items: MenuItem[], path: string[]): string[] {
   const labels: string[] = [];
   let current = items;
@@ -36,15 +33,12 @@ export function breadcrumbs(items: MenuItem[], path: string[]): string[] {
   return labels;
 }
 
-/** Keys that only modify another key, such as Shift while typing `?`. */
 const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "OS", "Super", "Hyper", "Fn"]);
 
-/** Whether `key` only modifies another key, so a menu should ignore it. */
 export function isModifierKey(key: string): boolean {
   return MODIFIER_KEYS.has(key);
 }
 
-/** What pressing `key` at `path` does. Never runs anything itself. */
 export function step(items: MenuItem[], path: string[], key: string): Step {
   if (key === "Escape") return { kind: "cancel" };
   if (key === "?") return { kind: "help" };
@@ -56,7 +50,6 @@ export function step(items: MenuItem[], path: string[], key: string): Step {
   return { kind: "run", keys: [...path, key], label: itemLabel(item) };
 }
 
-/** The label a menu shows for `item`, with `…` after a submenu's. */
 export function itemLabel(item: MenuItem): string {
   switch (item.type) {
     case "action":
@@ -69,17 +62,10 @@ export function itemLabel(item: MenuItem): string {
   }
 }
 
-/** Whether `profile` has a layout Rearrange could use on some platform, as `check_restore` in Rust accepts. */
 export function restorable(profile: Profile): boolean {
   return (profile.layouts ?? []).some((layout) => layout.placements.length > 0) || !!profile.waylandCommand;
 }
 
-/**
- * Why `items` cannot be saved, or null. Mirrors `validate` in leader/model.rs.
- * With the saved workspaces, an item whose workspace was removed, or that
- * rearranges a workspace with no layout anywhere, is refused too, so it is
- * fixed before it reaches the overlay.
- */
 export function menuProblem(items: MenuItem[], profiles?: readonly Profile[]): string | null {
   const seen = new Set<string>();
   for (const item of items) {

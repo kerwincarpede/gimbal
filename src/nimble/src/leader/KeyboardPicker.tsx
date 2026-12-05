@@ -3,7 +3,6 @@ import { Icon } from "../app/icons";
 import { PLATFORM_NAMES, type Platform } from "../runtime/types";
 import { KEYBOARDS, type Keyboard } from "./layout";
 
-/** A chip naming the map's keyboard that opens a menu of the keyboards this platform offers. */
 export default function KeyboardPicker({ platform, keyboard, onChange }: { platform: Platform; keyboard: Keyboard; onChange: (keyboard: Keyboard) => void }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);

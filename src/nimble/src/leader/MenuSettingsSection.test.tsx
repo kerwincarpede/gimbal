@@ -13,7 +13,6 @@ function section({ wayland = false, saved = DEFAULT_MENU_SETTINGS, refuse = fals
       if (request.kind === "menuSettings") return saved;
       if (request.kind === "setMenuSettings") {
         if (refuse) throw "Could not save the menu settings.";
-        // The backend brings values into range.
         return { ...request.settings, roundness: Math.min(request.settings.roundness, 28) };
       }
       throw new Error(`Unexpected ${request.kind}`);
@@ -72,7 +71,6 @@ describe("Settings › Leader menu", () => {
     fireEvent.change(screen.getByRole("slider", { name: "See-through" }), { target: { value: "55" } });
     fireEvent.change(screen.getByRole("slider", { name: "Roundness" }), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("radio", { name: "Off" }));
-    // Changes made while a save is out wait for it, and only the newest is sent.
     await waitFor(() => expect(saves()[saves().length - 1]).toEqual({ style: "glassList", place: "pointer", screen: "main", seeThrough: 55, roundness: 4, motion: "off", toggleApps: true }));
     expect(screen.getByText("55%")).toBeInTheDocument();
     expect(screen.getByText("The menu appears at once.")).toBeInTheDocument();
@@ -154,7 +152,6 @@ describe("Settings › Leader menu", () => {
     fireEvent.change(slider, { target: { value: "65" } });
     await waitFor(() => expect(sent).toHaveLength(1));
     await act(async () => {});
-    // Nothing more goes out until the first save is answered.
     expect(sent.map((settings) => settings.seeThrough)).toEqual([55]);
     expect(slider).toHaveValue("65");
     await act(async () => replies[0]());

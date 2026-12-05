@@ -45,7 +45,6 @@ function colorChoice(color: string): ColorChoice {
   return color === "accent" || color === "system" || color === "desk" ? color : "custom";
 }
 
-/** One setting: its name (and a hint) on the left, its control on the right. */
 function Row({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
     <div className="focus-row">
@@ -56,8 +55,6 @@ function Row({ title, hint, children }: { title: string; hint?: string; children
   );
 }
 
-/** A part of Customise: a header that opens it, with a line saying what it holds while it is closed. */
-/** A switch with its name and what it does on the left. */
 function Toggle({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
   return (
     <div className="focus-toggle">
@@ -99,7 +96,6 @@ function Range({ label, min, max, step = 1, value, unit, onChange }: { label: st
         max={max}
         step={step}
         value={value}
-        // The track fills up to the thumb, as the app's other sliders do.
         style={{ "--p": `${rangeFill(value, min, max)}%` } as CSSProperties}
         onChange={(event) => onChange(Number(event.target.value))}
       />
@@ -108,12 +104,10 @@ function Range({ label, min, max, step = 1, value, unit, onChange }: { label: st
   );
 }
 
-/** A window's place in the preview, as CSS. */
 function placed(rect: HighlightRect): CSSProperties {
   return { left: rect.x, top: rect.y, width: rect.width, height: rect.height };
 }
 
-/** The element's size once laid out, kept up to date; null before then, or where nothing lays it out. */
 function useSize(ref: RefObject<HTMLElement | null>): { width: number; height: number } | null {
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   useLayoutEffect(() => {
@@ -133,12 +127,10 @@ function useSize(ref: RefObject<HTMLElement | null>): { width: number; height: n
 
 const THUMB = { focused: { x: 22, y: 18, width: 70, height: 42 }, other: { x: 66, y: 8, width: 56, height: 34 } };
 
-/** The live preview: a desk with the focused window marked as the overlay draws it. */
 function Preview({ settings, platform, small = false }: { settings: HighlightSettings; platform: string; small?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const size = useSize(box);
   const { focused, other } = small ? THUMB : previewRects(size?.width ?? PREVIEW_SIZE.width, size?.height ?? PREVIEW_SIZE.height);
-  // Drawn once measured, so a gliding mark doesn't slide in from the unmeasured size.
   const ready = small || size !== null || typeof ResizeObserver === "undefined";
   return (
     <div ref={small ? undefined : box} className={small ? "focus-thumb" : "focus-preview"} aria-hidden={small || undefined} data-testid={small ? undefined : "focus-preview"}>
@@ -146,9 +138,7 @@ function Preview({ settings, platform, small = false }: { settings: HighlightSet
         <>
           <div className="focus-window other" style={placed(other)} />
           <Dim settings={settings} rect={focused} platform={platform} />
-          {/* Rounded as the mark is, as real windows are. */}
           <div className="focus-window" style={{ ...placed(focused), borderRadius: radius(settings, platform) }} data-testid={small ? undefined : "focus-window"} />
-          {/* After the window, so a mark inside or on its edge stays in view, as the overlay draws it. */}
           <Mark settings={{ ...settings, width: small ? Math.min(settings.width, 3) : settings.width }} rect={focused} deskColor="var(--c1)" signal={null} platform={platform} />
         </>
       )}
@@ -168,7 +158,6 @@ interface CardProps {
   onDelete?: () => void;
 }
 
-/** A preset to choose: a small preview, its name and what it looks like. */
 function PresetCard({ name, hint, look, settings, platform, checked, badge, onChoose, onDelete }: CardProps) {
   return (
     <div className="focus-preset" data-checked={checked || undefined}>
@@ -195,14 +184,12 @@ function choiceName(choice: Choice): string {
   return "Custom";
 }
 
-/** What the look being shown is, in a line under the preview. */
 function choiceHint(choice: Choice): string {
   if (choice.kind === "preset") return PRESETS.find((preset) => preset.id === choice.id)?.hint ?? "";
   if (choice.kind === "saved") return "Your own preset.";
   return "Your own changes. Save them to keep them as a preset.";
 }
 
-/** Names the current look as a preset of your own. */
 function SaveForm({ settings, onSave, onCancel }: { settings: HighlightSettings; onSave: (name: string) => void; onCancel: () => void }) {
   const [name, setName] = useState("");
   const [tried, setTried] = useState(false);
@@ -232,7 +219,6 @@ function SaveForm({ settings, onSave, onCancel }: { settings: HighlightSettings;
   );
 }
 
-/** Where the highlight cannot be drawn: a Wayland snippet to copy, or a note. */
 function SupportNote({ support, settings }: { support: HighlightSupport | null; settings: HighlightSettings }) {
   const toast = useToast();
   if (!support || support.backend === "macos" || support.backend === "windows") return null;
@@ -276,7 +262,6 @@ const TABS: { value: Tab; label: string }[] = [
   { value: "when", label: "When it shows" },
 ];
 
-/** Where this computer remembers the tab, and the part of Customise, last open. */
 export const FOCUS_TAB_KEY = "nimble.focus.tab";
 export const FOCUS_PART_KEY = "nimble.focus.part";
 
@@ -290,7 +275,6 @@ function rememberedPart(): Part {
   return part === "colour" || part === "effects" ? part : "shape";
 }
 
-/** Focus: turn the focus highlight on, pick a preset and tune it with a live preview. */
 export default function FocusPage() {
   const { platform } = useHost();
   const toast = useToast();
@@ -324,7 +308,6 @@ export default function FocusPage() {
   const colour = colorChoice(settings.color);
   const shown = controlsFor(settings);
   const summary = lookSummary(settings);
-  // With no mark, the colour has nothing to colour: Effects opens instead.
   const showing: Part = !shown.mark && part === "colour" ? "effects" : part;
   const drawn = support?.backend !== "wayland" && support?.backend !== "none";
   const card = { settings, platform };

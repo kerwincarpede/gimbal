@@ -1,5 +1,3 @@
-//! Workspace's part of the shared configuration document.
-
 use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
@@ -13,7 +11,6 @@ use super::layout::{self, SavedLayout};
 
 const NAMESPACE: &str = "workspace";
 
-/// Mirrors `Profile` in `src/workspace/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct Profile {
     pub id: String,
@@ -27,14 +24,10 @@ pub struct Profile {
         rename = "waylandCommand"
     )]
     pub wayland_command: Option<CommandSpec>,
-    /// The plate colour, 1 to 6, so the bench is recognisable in lists
-    /// and leader menus.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<i64>,
-    /// The plate shape, one of [`GLYPHS`], so colour is never the only cue.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glyph: Option<String>,
-    /// Named workspace (`[workspaces]` in `tiling.toml`) to switch to when this bench finishes.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -43,7 +36,6 @@ pub struct Profile {
     )]
     #[schemars(rename = "landingWorkspace")]
     pub landing_desk: Option<String>,
-    /// Item IDs (folders, websites or commands) to run again on a warm bench switch.
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
@@ -52,18 +44,14 @@ pub struct Profile {
     pub rerun_on_switch: Vec<String>,
 }
 
-/// The glyph shapes a bench can show. Mirrors `GlyphShape` in
-/// `src/workspace/api.ts`.
 pub const GLYPHS: &[&str] = &["ring", "square", "tri", "diamond", "bars", "cross"];
 
-/// Mirrors `WorkspaceConfig` in `src/workspace/api.ts`.
 #[derive(Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct WorkspaceConfig {
     #[serde(default)]
     pub profiles: Vec<Profile>,
 }
 
-/// Mirrors `WorkspaceSnapshot` in `src/workspace/api.ts`.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct WorkspaceSnapshot {
@@ -165,7 +153,6 @@ impl WorkspaceConfig {
     }
 }
 
-/// Whether `value` reads as benches with unique IDs and names.
 pub(super) fn check_namespace(value: &serde_json::Value) -> Result<(), String> {
     serde_json::from_value::<WorkspaceConfig>(value.clone())
         .map_err(|error| format!("Benches could not be read. {error}"))?
@@ -186,7 +173,6 @@ pub(super) fn load(store: &ConfigStore) -> Result<WorkspaceSnapshot, String> {
         .transpose()
         .map_err(|error| format!("Benches could not be read. {error}"))?
         .unwrap_or_default();
-    // IDs must resolve to a single stored profile and render as stable keys.
     config.validate_structure()?;
     let profile_errors = config.profile_errors();
     Ok(WorkspaceSnapshot {
@@ -210,8 +196,6 @@ pub(super) fn save(
     config.validate_structure()?;
     let profile_errors = config.profile_errors();
     if !profile_errors.is_empty() {
-        // Preserve unchanged damaged profiles so each can be repaired or removed
-        // independently, without accepting new invalid actions from the page.
         let previous = load(store)?.config;
         for profile in &config.profiles {
             if let Some(error) = profile_errors.get(&profile.id)
@@ -234,9 +218,6 @@ pub(super) fn save(
     })
 }
 
-/// Applies the typed editor's changes to the raw configuration. Comparing
-/// with the old typed projection distinguishes a deleted known property
-/// from one this version of the editor never saw.
 fn preserve_unknown(
     raw: Option<serde_json::Value>,
     edited: serde_json::Value,
@@ -588,7 +569,6 @@ futureSlot = false
             "Choose one of the glyph shapes."
         );
         assert!(!loaded.profile_errors.contains_key("d"));
-        // Unset values stay out of the saved file.
         let saved = serde_json::to_value(&loaded.config.profiles[3]).unwrap();
         assert!(saved.get("color").is_none() && saved.get("glyph").is_none());
         let mut next = config();

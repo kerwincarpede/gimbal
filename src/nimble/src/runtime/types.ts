@@ -1,33 +1,26 @@
-/** Mirrors `Platform` in src-tauri/src/runtime/action.rs. */
 export type Platform = "windows" | "macos" | "linux";
 
-/** The platforms in the order the editor shows them. */
 export const PLATFORMS: Platform[] = ["macos", "windows", "linux"];
 
-/** Each platform's name as the editor shows it. */
 export const PLATFORM_NAMES: Record<Platform, string> = {
   macos: "macOS",
   windows: "Windows",
   linux: "Linux",
 };
 
-/** Mirrors `AppId` in src-tauri/src/runtime/action.rs. */
 export type AppId =
   | { kind: "bundleId"; id: string }
   | { kind: "exe"; path: string }
   | { kind: "aumid"; id: string }
   | { kind: "desktopId"; id: string };
 
-/** Mirrors `EnvVar` in src-tauri/src/runtime/action.rs. */
 export interface EnvVar {
   name: string;
   value: string;
 }
 
-/** Mirrors `CommandMode` in src-tauri/src/runtime/action.rs. */
 export type CommandMode = { mode: "argv"; program: string; args: string[] } | { mode: "shell"; script: string };
 
-/** Mirrors `CommandSpec` in src-tauri/src/runtime/action.rs. */
 export type CommandSpec = CommandMode & {
   cwd: string | null;
   env: EnvVar[];
@@ -35,33 +28,27 @@ export type CommandSpec = CommandMode & {
   maxOutputBytes: number;
 };
 
-/** Mirrors `Target` in src-tauri/src/runtime/action.rs. */
 export type Target =
   | { type: "unavailable" }
   | { type: "app"; app: AppId }
   | { type: "folder"; path: string }
   | { type: "url"; url: string }
-  /** Several links, opened one after another in this order. */
   | { type: "urls"; urls: string[] }
   | { type: "command"; command: CommandSpec };
 
-/** Mirrors `PlatformTargets` in src-tauri/src/runtime/action.rs. */
 export type PlatformTargets = Record<Platform, Target>;
 
-/** Mirrors `Action` in src-tauri/src/runtime/action.rs. */
 export interface Action {
   id: string;
   label: string;
   targets: PlatformTargets;
 }
 
-/** Mirrors `ConfigDocument` in src-tauri/src/runtime/config.rs. */
 export interface ConfigDocument {
   version: number;
   namespaces: Record<string, unknown>;
 }
 
-/** Mirrors `ConfigSnapshot` in src-tauri/src/runtime/config.rs. */
 export interface ConfigSnapshot {
   folder: string;
   revision: string;
@@ -70,9 +57,7 @@ export interface ConfigSnapshot {
   benchError?: string;
 }
 
-/** Mirrors `ConfigFileInfo` in src-tauri/src/runtime/mod.rs. */
 export interface ConfigFile {
-  /** The file's name, such as `leaders.toml`. */
   name: string;
   path: string;
   exists: boolean;
@@ -80,42 +65,34 @@ export interface ConfigFile {
   canRename: boolean;
 }
 
-/** Mirrors `RunOutcome` in src-tauri/src/runtime/executor.rs. */
 export type RunOutcome =
   | { status: "handedOff" }
   | { status: "exited"; code: number | null; stdout: string; stderr: string; truncated: boolean }
   | { status: "timedOut" };
 
-/** Mirrors `BackgroundStatus` in src-tauri/src/background.rs. */
 export interface BackgroundStatus {
   tray: boolean;
 }
 
-/** Mirrors `PermissionState` in src-tauri/src/runtime/permissions.rs. */
 export type PermissionState = "allowed" | "needed" | "notNeeded";
 
-/** Mirrors `Permissions` in src-tauri/src/runtime/permissions.rs. */
 export interface Permissions {
   accessibility: PermissionState;
   inputMonitoring: PermissionState;
 }
 
-/** A permission Settings can open the system pane for. */
 export type PermissionName = keyof Permissions;
 
-/** The app ID kinds each platform accepts, matching `AppId::fits` in Rust. */
 export const APP_ID_KINDS: Record<Platform, AppId["kind"][]> = {
   macos: ["bundleId"],
   windows: ["exe", "aumid"],
   linux: ["desktopId"],
 };
 
-/** A target that does nothing anywhere, for a new action. */
 export function unavailableTargets(): PlatformTargets {
   return { windows: { type: "unavailable" }, macos: { type: "unavailable" }, linux: { type: "unavailable" } };
 }
 
-/** A new, empty target of `type` for `platform`. */
 export function blankTarget(type: Target["type"], platform: Platform): Target {
   switch (type) {
     case "unavailable":
@@ -138,28 +115,20 @@ export function blankTarget(type: Target["type"], platform: Platform): Target {
   }
 }
 
-/** Mirrors `MAX_URLS` in src-tauri/src/runtime/action.rs. */
 export const MAX_URLS = 50;
 
-/**
- * One website or several, as the target that opens them: a single link
- * stays a `url` target, and two or more become a `urls` list.
- */
 export function linksTarget(urls: string[]): Target {
   return urls.length === 1 ? { type: "url", url: urls[0] } : { type: "urls", urls };
 }
 
-/** The links a website target opens, in order. */
 export function linksOf(target: Extract<Target, { type: "url" | "urls" }>): string[] {
   return target.type === "url" ? [target.url] : target.urls;
 }
 
-/** Mirrors `valid_url` in src-tauri/src/runtime/action.rs. */
 export function validUrl(url: string): boolean {
   return /^[A-Za-z][A-Za-z0-9+.-]*:\S+$/.test(url);
 }
 
-/** Why `target` cannot be saved, or null. Mirrors `Target::validate`. */
 export function targetProblem(target: Target, platform: Platform): string | null {
   switch (target.type) {
     case "unavailable":
@@ -189,12 +158,10 @@ export function targetProblem(target: Target, platform: Platform): string | null
   }
 }
 
-/** A new shell command with Nimble's default limits. */
 export function newShellCommand(script = ""): CommandSpec {
   return { mode: "shell", script, cwd: null, env: [], timeoutMs: 60000, maxOutputBytes: 65536 };
 }
 
-/** Whether a website address is complete enough to add. */
 export function addressProblem(url: string): string | null {
   return validUrl(url.trim()) ? null : "Enter a full address, such as https://example.com";
 }

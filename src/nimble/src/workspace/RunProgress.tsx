@@ -10,7 +10,6 @@ interface Props {
   onDone: () => void;
 }
 
-/** A launch or rearrange in place: a tick rail filling item by item, and each item's result. */
 export default function RunProgress({ activation, busy, onCancel, onDone }: Props) {
   const restore = activation.mode === "restore";
   const switching = activation.mode === "switch";

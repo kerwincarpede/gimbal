@@ -155,7 +155,6 @@ describe("MenuTree", () => {
   });
 
   describe("dragging", () => {
-    // jsdom has no layout, so each row stands 20 px tall in document order.
     function layout() {
       vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
         const rows = [...document.querySelectorAll(".node[data-path]")];
@@ -165,7 +164,6 @@ describe("MenuTree", () => {
     }
     const grip = (label: string) => screen.getByRole("button", { name: `Move ${label}. Use the arrow keys.` });
 
-    // Rows: a 0–20, b 20–40, m 40–60, x 60–80, y 80–100, o 100–120, e 120–140.
     it("drops an item after another", () => {
       const { onMove } = show();
       layout();

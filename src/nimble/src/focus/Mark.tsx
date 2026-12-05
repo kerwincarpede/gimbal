@@ -4,35 +4,22 @@ import "./focus.css";
 
 interface Props {
   settings: HighlightSettings;
-  /** The focused window, in this surface's pixels. */
   rect: HighlightRect;
   deskColor: string | null;
   signal: HighlightState["signal"];
   platform: string;
-  /** No compositor: no glow, no see-through. */
   solid?: boolean;
-  /** Changes on each focus change, so Flash plays again. */
   serial?: number;
-  /** The window is being dragged or resized: the mark keeps up instead of gliding. */
   moving?: boolean;
-  /**
-   * The mark's own window: the mark fills it, this far in from each edge,
-   * so it follows the window's size without the page drawing again.
-   */
   fill?: number;
 }
 
-/** How far the mark's box sits from the window's edge: outside, centred on it, or inside. */
 function offset(settings: HighlightSettings): number {
   if (settings.placement === "outside") return settings.width;
   if (settings.placement === "center") return settings.width / 2;
   return 0;
 }
 
-/**
- * The mark around the focused window, drawn the same in the overlay and in
- * Focus's preview. Every look is CSS on one box.
- */
 export default function Mark({ settings, rect, deskColor, signal, platform, solid = false, serial = 0, moving = false, fill }: Props) {
   if (settings.mark === "none") return null;
   const out = offset(settings);
@@ -75,15 +62,10 @@ export default function Mark({ settings, rect, deskColor, signal, platform, soli
 
 interface DimProps {
   settings: HighlightSettings;
-  /** The focused window, or null when it is on another display: then the whole surface dims. */
   rect: HighlightRect | null;
   platform: string;
 }
 
-/**
- * Dims everything but the focused window by `dimOthers`. Drawn below the
- * mark, so the mark stays bright over the window's edge.
- */
 export function Dim({ settings, rect, platform }: DimProps) {
   if (settings.dimOthers <= 0) return null;
   const style = {

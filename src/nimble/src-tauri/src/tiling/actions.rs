@@ -1,5 +1,3 @@
-//! Commands shared by CLI and file-configured shortcuts.
-
 use super::tree::{Container, InnerGaps, Mode, Node, Orientation, Rect, WindowId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,16 +25,12 @@ pub enum Action {
     CloseOthers,
     Reload,
     Service,
-    /// Gives keyboard focus to this display's Workspace bar.
     BarFocus,
-    /// Starts or stops keeping the display awake, without editing a layout.
     ToggleDisplayAwake,
-    /// Shows Nimble's main window, or hides it when it already has focus.
     ToggleNimble,
 }
 
 impl Action {
-    /// Parse the same words whether they came from argv or a shortcut.
     pub fn parse(command: &str) -> Option<Self> {
         use Action::*;
         Some(match command {
@@ -75,7 +69,6 @@ impl Action {
     }
 }
 
-/// Internal names for the Workspace commands and their v1 CLI spellings.
 pub const DESK_COMMANDS: [&str; 7] = [
     "desk-switch",
     "desk-next",
@@ -86,7 +79,6 @@ pub const DESK_COMMANDS: [&str; 7] = [
     "desk-move-all-then-switch",
 ];
 
-/// The internal command behind either public CLI spelling.
 pub fn desk_verb(verb: &str) -> Option<&'static str> {
     if let Some(suffix) = verb.strip_prefix("workspace-") {
         return DESK_COMMANDS
@@ -96,7 +88,6 @@ pub fn desk_verb(verb: &str) -> Option<&'static str> {
     DESK_COMMANDS.into_iter().find(|command| *command == verb)
 }
 
-/// Whether a desk command acts on a desk it names, such as `desk-switch 1`.
 pub fn desk_needs_name(command: &str) -> bool {
     matches!(
         desk_verb(command),
@@ -104,14 +95,10 @@ pub fn desk_needs_name(command: &str) -> bool {
     )
 }
 
-/// Whether a Workspace command steps through the configured order and accepts
-/// `--no-wrap`.
 pub fn desk_steps(command: &str) -> bool {
     matches!(desk_verb(command), Some("desk-next" | "desk-previous"))
 }
 
-/// A Workspace command, the Workspace it names when it acts on one, and
-/// whether step navigation stops at the ends (`--no-wrap`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeskCommand {
     pub command: &'static str,
@@ -120,9 +107,6 @@ pub struct DeskCommand {
 }
 
 impl DeskCommand {
-    /// Reads a command and its CLI arguments. Named commands take one
-    /// Workspace name; step commands accept an optional `--no-wrap`; other
-    /// commands take no arguments.
     pub fn from_args(verb: &str, args: &[&str]) -> Option<Self> {
         let command = desk_verb(verb)?;
         if desk_needs_name(command) {
@@ -155,9 +139,6 @@ impl DeskCommand {
         })
     }
 
-    /// Reads a command and, after a space, the Workspace name or flag it
-    /// takes. A command given an unsupported argument, or missing a Workspace
-    /// name, is not read.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
         let (verb, rest) = match text.split_once(char::is_whitespace) {
@@ -216,10 +197,6 @@ impl Container {
                 Node::Container(c) => c.parent_of(id, orientation.opposite()),
             })
     }
-    /// In an accordion, the windows overlap, so direction follows the
-    /// group's order along its axis, as in AeroSpace: the window before or
-    /// after this one. None at either end or across the axis, where the
-    /// spatial search applies.
     fn accordion_sibling(
         &mut self,
         id: WindowId,
@@ -264,7 +241,6 @@ impl Container {
             }
         }
     }
-    /// Apply an edit on one display, returning the window to focus if needed.
     pub(super) fn edit(
         &mut self,
         action: Action,
@@ -298,7 +274,6 @@ impl Container {
                 match action {
                     Focus(_) => return Ok(Some(other)),
                     Move(_) => {
-                        // A temporary leaf value would collide with a real ID. Use a single traversal.
                         fn swap(c: &mut Container, a: WindowId, b: WindowId) {
                             for child in &mut c.children {
                                 match &mut child.node {
@@ -349,7 +324,6 @@ impl Container {
                 } else {
                     pos - 1
                 };
-                // Tile lengths are proportional to weights inside this container.
                 let (_, frame) = frames.iter().find(|(w, _)| *w == id).unwrap();
                 let length = match axis {
                     Orientation::Horizontal => frame.width,
@@ -425,7 +399,6 @@ mod tests {
         for id in 1..=4 {
             tree.insert(id);
         }
-        // Frames overlap almost entirely, so centres alone would skip 3.
         assert_eq!(
             tree.edit(Focus(Direction::Left), 4, AREA, NO_GAPS, 30),
             Ok(Some(3))

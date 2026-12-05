@@ -21,10 +21,8 @@ interface Props {
   leader: Leader;
   leaders: Leader[];
   path: string[];
-  /** The selected item's key at this level, or the free key being added. */
   selectedKey: string | null;
   adding: string | null;
-  /** -1 going up, 1 going down, 0 staying: the map slides that way. */
   direction: number;
   onPath: (path: string[]) => void;
   onSelect: (key: string) => void;
@@ -32,29 +30,19 @@ interface Props {
   onFree: (key: string | null) => void;
   onAdd: (key: string, kind: Kind) => void;
   onLeader: (leaderId: string) => void;
-  /** Hyper key is on for this computer: `true` highlights Caps Lock, or a specific `HyperKey` highlights that key. */
   hyper?: boolean | HyperKey;
-  /** Whether Shift is included in the Hyper modifier chord. */
   hyperIncludeShift?: boolean;
-  /** Open the Hyper assignments from its physical key on the map. */
   onHyper?: () => void;
-  /** The key last copied or cut, which a free key can take. */
   clipboard?: MenuItem | null;
-  /** Copies or cuts the item on `key` in this menu. */
   onCopy?: (key: string) => void;
   onCut?: (key: string) => void;
-  /** Pastes the clipboard on `key`, replacing what is there, or on a free key the page picks when null. */
   onPaste?: (key: string | null) => void;
-  /** Deletes the item on `key` in this menu. */
   onDelete?: (key: string) => void;
-  /** Moves the item on `from` to `to`, swapping with whatever is there. */
   onMoveKey?: (from: string, to: string) => void;
 }
 
-/** How far the pointer moves before a press on a key becomes a drag. */
 const DRAG_START = 6;
 
-/** A key being dragged to another key. */
 interface Dragging {
   from: string;
   label: string;
@@ -65,14 +53,12 @@ interface Dragging {
   y: number;
 }
 
-/** A leader whose trigger ends on a key of the map. */
 interface Mark {
   leader: Leader;
   me: boolean;
   text: string;
 }
 
-/** The modifiers of a shortcut trigger as this platform writes them, such as `⌃⌥` or `Ctrl+Alt`. */
 function chordModifiers(trigger: Leader["trigger"], platform: Platform): string {
   if (trigger.mode !== "shortcut" || !trigger.key.includes("+")) return "";
   const main = trigger.key.split("+").pop() ?? "";
@@ -81,18 +67,14 @@ function chordModifiers(trigger: Leader["trigger"], platform: Platform): string 
   return (label.endsWith(name) ? label.slice(0, -name.length) : "").replace(/\+$/, "");
 }
 
-/** A legend too long for a narrow keycap, such as the numpad's `Enter` or `clear`, is set smaller to fit inside it. */
 function tight(cap: string, width = 1): string {
   return width <= 1.5 && [...cap].length > 4 ? " tight" : "";
 }
 
-/** A slot's size classes: wide keys, and short ones such as a laptop's function row and arrows, which show only their legend. */
 function sized(slot: Slot | undefined, cap: string): string {
   if (!slot) return tight(cap);
   return `${slot.w > 1.5 ? " wide" : ""}${slot.h < 1 ? " short" : ""}${tight(cap, slot.w)}`;
 }
-
-/** The keyboard map for the current menu level, with its menu path as crumbs, a filter tag for each kind and a keyboard picker. */
 
 export default function KeyboardMap({ leader, leaders, path, selectedKey, adding, direction, onPath, onSelect, onOpen, onFree, onAdd, onLeader, hyper = false, hyperIncludeShift = true, onHyper, clipboard = null, onCopy, onCut, onPaste, onDelete, onMoveKey }: Props) {
   const { platform } = useHost();
@@ -114,21 +96,16 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
     const text = `${mods ? `${mods} ` : ""}${me ? "Leader" : other.name}`;
     marks.set(code, [...(marks.get(code) ?? []), { leader: other, me, text }]);
   }
-  // A kind tag picked above the map dims the keys that do something else.
   const [only, setOnly] = useState<Kind | null>(null);
   const popover = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState<Dragging | null>(null);
-  // The right-click menu on a set key, where the pointer was.
   const [context, setContext] = useState<{ key: string; x: number; y: number } | null>(null);
   const contextMenu = useRef<HTMLDivElement>(null);
-  // A drop ends with a click on the key it started on, which must not select it.
   const dropped = useRef(false);
   const selectedItem = selectedKey ? level.find((item) => item.key === selectedKey) : undefined;
   let index = 0;
 
-  // The add menu floats over the page, below its key or above it when the
-  // window has no room below, and always inside the window.
   useLayoutEffect(() => {
     const pop = popover.current;
     if (!pop || !adding) return;
@@ -155,7 +132,6 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
     popover.current?.querySelector<HTMLButtonElement>("button")?.focus();
   }, [adding]);
 
-  // ⌘C, ⌘X and ⌘V (Ctrl elsewhere) copy, cut and paste keys, unless the user is typing or has text selected.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const command = clipboardCommand(event, platform === "macos");
@@ -170,8 +146,6 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  // The right-click menu sits at the pointer, kept inside the window, and
-  // closes on a click elsewhere or Escape, which returns focus to its key.
   useLayoutEffect(() => {
     const menu = contextMenu.current;
     if (!menu || !context) return;
@@ -199,8 +173,6 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
     };
   }, [context]);
 
-  // A click anywhere but the add menu or another free key, or Escape, closes
-  // the add menu without adding anything. A free key's own click opens its menu.
   useEffect(() => {
     if (!adding) return;
     const away = (event: Event) => {
@@ -222,10 +194,6 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
     };
   }, [adding, onFree]);
 
-  /**
-   * Starts watching a press on a set key: once the pointer moves a few
-   * pixels it drags the key, and letting go over another key moves it there.
-   */
   const pressKey = (event: ReactPointerEvent<HTMLButtonElement>, ch: string, item: MenuItem, cap: string) => {
     if (!onMoveKey || !event.isPrimary || event.button !== 0) return;
     const start = { x: event.clientX, y: event.clientY, id: event.pointerId };
@@ -312,10 +280,8 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
         }}
         onDoubleClick={() => item?.type === "submenu" && onOpen(ch)}
         onContextMenu={(event) => {
-          // A set key offers copy and cut; a free key opens its add menu, which offers paste.
           if (!onCopy && !onPaste && !onDelete) return;
           event.preventDefault();
-          // A right-click can still select a word in some webviews; clear it so ⌘C copies the key.
           window.getSelection()?.removeAllRanges();
           if (item) {
             onSelect(ch);
@@ -339,15 +305,12 @@ export default function KeyboardMap({ leader, leaders, path, selectedKey, adding
   const hyperSlot = hyper === true ? "CapsLock" : hyper ? hyperKeySlotCode(hyper) : null;
   const hyperMods = hyperModifiersLabel(hyperIncludeShift, platform);
 
-  /** A key menus cannot use: kept for the overlay, or not a menu key at all. */
   const fixed = (slot: Slot) => {
     const found = marks.get(slot.code);
     const why = slot.reserved ? `kept in every menu: ${slot.reserved}` : "not used in menus";
-    // A leader's own key, or the configured Hyper key, is not faded like other keys menus can't use.
     const isHyper = hyperSlot !== null && slot.code === hyperSlot;
     const trigger = !slot.reserved && (!!found?.length || isHyper);
     const cap = trigger && slot.code === "CapsLock" ? keyName(slot.code, platform) : slot.cap;
-    // The Hyper key opens the Hyper leader, so it is outlined like any leader's own key while that leader is shown.
     const hyperLead = isHyper && leader.trigger.mode === "hyper";
     return (
       <button

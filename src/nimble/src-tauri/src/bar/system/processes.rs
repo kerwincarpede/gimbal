@@ -1,5 +1,3 @@
-//! Attribute process CPU deltas to the closest regular app.
-
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
@@ -11,18 +9,15 @@ pub(super) struct Process {
     pub parent: Pid,
     pub started: (u64, u64),
     pub cpu_time: u64,
-    /// The memory footprint in bytes, as Activity Monitor shows it.
     pub memory_bytes: u64,
 }
 
 pub(super) struct ProcessSample {
-    /// Mach absolute ticks, the same units as each process's CPU time.
     pub time: u64,
     pub processes: HashMap<Pid, Process>,
     pub apps: HashMap<Pid, String>,
 }
 
-/// How many apps each panel list ranks, as the studio draws it.
 const TOP_APPS: usize = 10;
 
 impl ProcessSample {
@@ -39,7 +34,6 @@ impl ProcessSample {
                 .get(&pid)
                 .filter(|old| old.started == process.started)
                 .and_then(|old| process.cpu_time.checked_sub(old.cpu_time));
-            // Idle apps count too, at 0%, so the list fills to ten.
             if let Some(delta) = delta
                 && let Some(app) = self.app_for(pid)
             {
@@ -61,7 +55,6 @@ impl ProcessSample {
         )
     }
 
-    /// The regular apps using the most memory, counting their helpers.
     pub(super) fn largest(&self) -> Vec<MemoryApp> {
         let mut app_bytes = HashMap::<Pid, u64>::new();
         for (&pid, process) in &self.processes {
@@ -87,7 +80,6 @@ impl ProcessSample {
     }
 
     fn app_for(&self, mut pid: Pid) -> Option<Pid> {
-        // Bound the walk even if the process table changed during capture.
         for _ in 0..=self.processes.len() {
             if self.apps.contains_key(&pid) {
                 return Some(pid);
@@ -158,8 +150,6 @@ mod tests {
         after.processes.get_mut(&11).unwrap().started = (2, 0);
 
         let result = after.busiest(&before, 10).unwrap();
-        // The Browser is itself regular and gets its helper even though its
-        // parent is Editor. Reused PIDs and processes without an app are ignored.
         assert_eq!(
             result
                 .iter()
@@ -168,7 +158,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("Editor", 90), ("Browser", 90), ("Terminal", 30)]
         );
-        // Low users follow, up to the list's length.
         assert!(result.len() <= TOP_APPS);
         assert!(after.busiest(&before, 0).is_none());
     }

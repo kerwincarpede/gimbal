@@ -1,10 +1,7 @@
 import type { BarPanelId } from "./api";
 
-/** How long the pointer rests on a reading before its panel opens, in milliseconds. */
 export const HOVER_OPEN_MS = 140;
-/** How long the pointer rests on another reading before the open panel moves to it. */
 export const HOVER_SWITCH_MS = 60;
-/** How long a panel opened on hover waits after the pointer leaves before it closes. */
 export const HOVER_CLOSE_MS = 280;
 
 const READINGS: [string, BarPanelId][] = [
@@ -16,7 +13,6 @@ const READINGS: [string, BarPanelId][] = [
   [".bar-device-clock", "clock"],
 ];
 
-/** The panel a reading opens on hover, or null for anything else, such as a Workspace. */
 export function hoverPanel(target: EventTarget | null): { id: BarPanelId; trigger: HTMLButtonElement } | null {
   if (!(target instanceof Element)) return null;
   const trigger = target.closest<HTMLButtonElement>("button[data-panel-trigger]");
