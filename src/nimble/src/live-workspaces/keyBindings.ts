@@ -404,3 +404,12 @@ export function freeDigits(settings: TilingSettings | null, leaderKeys: { name: 
 export function bindDigit(settings: TilingSettings | null, workspace: string, digit: string): TilingSettings {
   return bind(bind(settings, { kind: "switch", workspace }, `Alt+${digit}`), { kind: "send", workspace }, `Alt+Shift+${digit}`);
 }
+
+/** The digit a Workspace's switch key ends with, if any. */
+export function switchDigit(tiling: TilingSettings | null, workspace: string): string | null {
+  for (const chord of chordsFor(tiling, { kind: "switch", workspace })) {
+    const key = chord.split("+").pop()?.trim() ?? "";
+    if (/^\d$/.test(key)) return key;
+  }
+  return null;
+}

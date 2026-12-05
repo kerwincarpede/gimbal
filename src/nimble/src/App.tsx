@@ -82,6 +82,10 @@ function App() {
   }, [host.platform, stepText]);
 
   const [start, setStart] = useState<Start>(savedStart);
+  useEffect(() => {
+    // Use an old Focus or Bar view once; later launches keep the remembered map selection.
+    if (savedStart()) remember("nimble.view", "live-workspaces");
+  }, []);
   const go = useCallback((next: View) => {
     setStart(null);
     remember("nimble.view", next);

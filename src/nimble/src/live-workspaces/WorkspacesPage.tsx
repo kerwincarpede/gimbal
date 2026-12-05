@@ -22,10 +22,11 @@ import SpacingSetup from "./SpacingSetup";
 import WorkspaceDialog, { type WorkspaceDialogue } from "./WorkspaceDialog";
 import WorkspaceInspector, { WorkspaceStatus } from "./WorkspaceInspector";
 import { useAppRules } from "./useAppRules";
-import { displayState, plateStyle, reorderHint } from "./presentation";
+import { plateStyle, reorderHint } from "./presentation";
 import DesktopMap from "./map/DesktopMap";
 import MapPane from "./map/Panes";
-import Guide, { guideHidden, guideSteps, setGuideHidden } from "./map/Guide";
+import Guide from "./map/Guide";
+import { guideHidden, guideSteps, setGuideHidden } from "./map/guideSteps";
 import { rememberSelection, rememberedSelection, type Selection as MapSelectionAll } from "./selection";
 import { barSettings } from "../bar/api";
 import { forgetKnownDisplay, forgetRule, notConnected, noteDisplays, type NotConnected } from "./map/remembered";
@@ -116,6 +117,7 @@ export default function WorkspacesPage({ start = null }: {
   const installed = useInstalledApps();
   const [selection, setSelection] = useState<Selection>(() => initialSelection(start));
   const [barOn, setBarOn] = useState(true);
+  const [barKept, setBarKept] = useState<string[]>([]);
   const [barRevision, setBarRevision] = useState(0);
   const [hideGuide, setHideGuide] = useState(guideHidden);
   const [moved, setMoved] = useState<{ name: string; from: string; to: string } | null>(null);
@@ -158,7 +160,11 @@ export default function WorkspacesPage({ start = null }: {
   useEffect(() => {
     if (platform !== "macos") return;
     let gone = false;
-    void barSettings().then((settings) => { if (!gone) setBarOn(settings.enabled); }).catch(() => {});
+    void barSettings().then((settings) => {
+      if (gone) return;
+      setBarOn(settings.enabled);
+      setBarKept(settings.kept ?? []);
+    }).catch(() => {});
     return () => { gone = true; };
   }, [platform, barRevision]);
   useEffect(() => {
@@ -323,10 +329,14 @@ export default function WorkspacesPage({ start = null }: {
   const tiling = snapshot.tiling;
   const steps = guideSteps(rows, tiling, platform === "macos", barOn);
   const guiding = !hideGuide && steps.some((step) => !step.done);
-  const away = notConnected(noteDisplays(snapshot.status.displays), snapshot.status, tiling, rows);
+  const away = notConnected(noteDisplays(snapshot.status.displays), snapshot.status, tiling, rows, barKept);
   const forgetDisplay = (display: NotConnected) => {
     forgetKnownDisplay(display.id);
-    void saveSettings((settings) => forgetRule(settings, display));
+    if (display.layout || display.gaps) void saveSettings((settings) => forgetRule(settings, display));
+    if (display.bar) {
+      setBarKept((kept) => kept.filter((id) => id !== display.id));
+      void barSettings({ forget: display.id }).then((settings) => setBarKept(settings.kept ?? [])).catch((error: unknown) => toast(String(error), "warn"));
+    }
     for (const name of display.workspaces) void queueEdit(() => saveEdit({ kind: "display", name, display: "" }, latest.current));
     setSelection(null);
     setDetail(false);

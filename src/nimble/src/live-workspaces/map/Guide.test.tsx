@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import Guide, { guideHidden, guideSteps, setGuideHidden } from "./Guide";
+import Guide from "./Guide";
+import { guideHidden, guideSteps, setGuideHidden } from "./guideSteps";
 
 const row = { name: "Mail", color: null, display: "", enter: [], leave: [], keys: [], benches: [], commands: [] };
 

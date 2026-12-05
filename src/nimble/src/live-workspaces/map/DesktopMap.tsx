@@ -3,11 +3,11 @@ import type { Platform } from "../../runtime/types";
 import type { ManagementStatus, NamedWorkspace } from "../api";
 import { displayState, plateStyle } from "../presentation";
 import { BAR_PART_NAMES, type BarPart, type Selection } from "../selection";
-import { innerAxes, ruleFor, type DisplayInfo, type TilingSettings } from "../tiling";
+import type { TilingSettings } from "../tiling";
 import KeysStrip from "./KeysStrip";
 import { NotConnectedRow } from "./NotConnected";
 import type { NotConnected } from "./remembered";
-import { placeDisplays, sampleWindows, type MapLayout } from "./layout";
+import { displayLayout, placeDisplays, sampleWindows } from "./layout";
 
 export interface DesktopMapProps {
   status: ManagementStatus;
@@ -28,14 +28,6 @@ export interface DesktopMapProps {
 
 const READINGS: BarPart[] = ["frontApp", "aiUsage", "cpu", "memory", "battery", "volume", "clock"];
 
-export function displayLayout(tiling: TilingSettings | null, display: DisplayInfo | undefined, displays: DisplayInfo[]): { layout: MapLayout; gap: number; own: boolean } {
-  const rules = tiling?.displays ?? [];
-  const index = display ? ruleFor(rules, display, displays) : -1;
-  const rule = index >= 0 ? rules[index] : undefined;
-  const layout = rule?.layout === "accordion" || rule?.layout === "tiles" ? rule.layout : tiling?.layout === "accordion" ? "accordion" : "tiles";
-  const gap = innerAxes(rule?.inner ?? tiling?.inner).horizontal;
-  return { layout, gap, own: rule?.layout !== undefined };
-}
 
 function same(a: Selection, b: Selection) {
   return JSON.stringify(a) === JSON.stringify(b);

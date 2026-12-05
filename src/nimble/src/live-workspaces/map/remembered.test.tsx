@@ -22,7 +22,11 @@ describe("remembered displays", () => {
     expect(knownDisplays()).toEqual([{ id: "1", name: "Built-in" }, { id: "H1", name: "HISENSE 55" }]);
     expect(notConnected(knownDisplays(), { ownership: "manager", displays: [builtIn, hisense] }, tiling, rows)).toEqual([]);
     const away = notConnected(noteDisplays([builtIn]), unplugged, tiling, rows);
-    expect(away).toEqual([{ id: "H1", name: "HISENSE 55", workspaces: ["Code"], layout: true, gaps: true }]);
+    expect(away).toEqual([{ id: "H1", name: "HISENSE 55", workspaces: ["Code"], layout: true, gaps: true, bar: false }]);
+    expect(notConnected(knownDisplays(), unplugged, null, [], ["H1", "LG-7"])).toEqual([
+      { id: "H1", name: "HISENSE 55", workspaces: [], layout: false, gaps: false, bar: true },
+      { id: "LG-7", name: "LG-7", workspaces: [], layout: false, gaps: false, bar: true },
+    ]);
     expect(notConnected(knownDisplays(), unplugged, null, [row("Mail", "")])).toEqual([]);
     expect(forgetRule(tiling, away[0])).toEqual({});
     expect(forgetRule({ displays: [...tiling.displays, { name: "LG", inner: 2 }] }, away[0])).toEqual({ displays: [{ name: "LG", inner: 2 }] });
@@ -38,7 +42,7 @@ describe("remembered displays", () => {
   });
 
   it("draws the Not connected row and forgets from its pane", () => {
-    const away = [{ id: "H1", name: "HISENSE", workspaces: ["Code"], layout: true, gaps: false }];
+    const away = [{ id: "H1", name: "HISENSE", workspaces: ["Code"], layout: true, gaps: false, bar: true }];
     const onSelect = vi.fn();
     render(<DesktopMap status={unplugged} rows={rows} tiling={tiling} platform="linux" selection={{ kind: "desktop" }}
       barOn paused={false} onSelect={onSelect} away={away} />);
@@ -51,6 +55,7 @@ describe("remembered displays", () => {
       selection={{ kind: "display", display: "H1" }} away={away} onForget={onForget} />);
     expect(screen.getByRole("heading", { name: "HISENSE · Not connected" })).toBeVisible();
     expect(screen.getByText("Code waits on Built-in")).toBeVisible();
+    expect(screen.getByText("Its bar layout and readings")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Forget…" }));
     const dialog = screen.getByRole("dialog", { name: "Forget HISENSE?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));

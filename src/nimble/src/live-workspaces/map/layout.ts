@@ -1,4 +1,5 @@
 import type { Displays } from "../presentation";
+import { innerAxes, ruleFor, type DisplayInfo, type TilingSettings } from "../tiling";
 
 export const MIN_SCALE = 0.42;
 export const COMPACT_BAR = 300;
@@ -64,4 +65,14 @@ export function sampleWindows(area: Rect, layout: MapLayout, gap: number, small:
     { x: inner.x + main + g, y: inner.y, width: side, height: half },
     { x: inner.x + main + g, y: inner.y + half + g, width: side, height: half },
   ];
+}
+
+/** A display's layout and gap: its own rule when it has one, else the defaults. */
+export function displayLayout(tiling: TilingSettings | null, display: DisplayInfo | undefined, displays: DisplayInfo[]): { layout: MapLayout; gap: number; own: boolean } {
+  const rules = tiling?.displays ?? [];
+  const index = display ? ruleFor(rules, display, displays) : -1;
+  const rule = index >= 0 ? rules[index] : undefined;
+  const layout = rule?.layout === "accordion" || rule?.layout === "tiles" ? rule.layout : tiling?.layout === "accordion" ? "accordion" : "tiles";
+  const gap = innerAxes(rule?.inner ?? tiling?.inner).horizontal;
+  return { layout, gap, own: rule?.layout !== undefined };
 }

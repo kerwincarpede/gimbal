@@ -36,6 +36,7 @@ export function NotConnectedPane({ display, mainName, onForget }: {
   const kept = [
     display.layout && "Its own layout",
     display.gaps && "Its own gaps",
+    display.bar && "Its bar layout and readings",
     display.workspaces.length > 0 && `${display.workspaces.join(", ")} ${display.workspaces.length === 1 ? "waits" : "wait"} on ${mainName}`,
   ].filter(Boolean) as string[];
   return (

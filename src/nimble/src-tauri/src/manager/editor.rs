@@ -262,8 +262,8 @@ fn edit_file(namespaces: &mut BTreeMap<String, Value>, edit: &Edit) -> Result<Co
     if let Edit::Create {
         name,
         color,
-        display,
         position,
+        ..
     } = edit
     {
         let name = checked_name(name, rows, None)?;
@@ -1260,6 +1260,86 @@ mod tests {
         let names =
             crate::manager::desk_names(store.peek_namespace("desks").unwrap().as_ref()).unwrap();
         assert_eq!(names, ["1", "2", "3", "4", "5", "6", "7", "Mail"]);
+    }
+
+    #[test]
+    fn a_workspace_display_is_saved_on_this_computer_only() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(root.path());
+        fs::write(
+            store.file("tiling"),
+            "version = 1\n[workspaces]\nnamed = [{ name = 'Code', display = 'HISENSE' }]\n",
+        )
+        .unwrap();
+        let displays = |store: &ConfigStore| {
+            store
+                .load()
+                .unwrap()
+                .document
+                .namespaces
+                .get("settings")
+                .and_then(|settings| settings.get(crate::manager::DESK_DISPLAYS).cloned())
+        };
+        apply(
+            &store,
+            root.path(),
+            Edit::Create {
+                name: " Mail ".into(),
+                color: None,
+                display: "DELL-ID".into(),
+                position: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(displays(&store), Some(json!({"Mail": "DELL-ID"})));
+        let tiling = fs::read_to_string(store.file("tiling")).unwrap();
+        assert!(!tiling.contains("display"), "{tiling}");
+
+        apply(
+            &store,
+            root.path(),
+            Edit::Display {
+                name: "Code".into(),
+                display: "built-in".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            displays(&store),
+            Some(json!({"Mail": "DELL-ID", "Code": "built-in"}))
+        );
+        let values = store.load().unwrap().document.namespaces;
+        let config = Config::parse(values.get("desks")).unwrap();
+        let overrides = values
+            .get("settings")
+            .and_then(|value| value.get(crate::manager::DESK_DISPLAYS));
+        assert_eq!(
+            describe(&config.named[0], &config.named, &values, overrides)["display"],
+            "built-in"
+        );
+
+        apply(
+            &store,
+            root.path(),
+            Edit::Display {
+                name: "Mail".into(),
+                display: " ".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(displays(&store), Some(json!({"Code": "built-in"})));
+        apply(
+            &store,
+            root.path(),
+            Edit::Create {
+                name: "Notes".into(),
+                color: None,
+                display: String::new(),
+                position: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(displays(&store), Some(json!({"Code": "built-in"})));
     }
 
     #[test]

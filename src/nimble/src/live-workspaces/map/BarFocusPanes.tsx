@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Dialog from "../../app/Dialog";
 import { Switch } from "../../app/controls";
 import { useToast } from "../../app/toast";
-import { barSettings } from "../../bar/api";
+import { barSettings, type BarDisplayStatus } from "../../bar/api";
+import { arrangeWidgets, moveWidget, setWidgetEnabled } from "../../bar/widgets";
+import { BAR_PART_NAMES, type BarPart } from "../selection";
 import BarSettingsSection from "../../bar/BarSettingsSection";
 import FocusPage, { FOCUS_TAB_KEY } from "../../focus/FocusPage";
 import { remember } from "../../leader/storage";
@@ -10,12 +12,14 @@ import "../../app/settings.css";
 import "../../bar/bar-page.css";
 
 /** The bar's switch inline, and its look and readings in dialogs. */
-export function BarControls({ barOn, onChanged, place, look = true, readings = true }: {
+export function BarControls({ barOn, onChanged, place, look = true, readings = true, toggle = true }: {
   barOn: boolean;
   onChanged: () => void;
   place: string;
   look?: boolean;
   readings?: boolean;
+  /** Shows the switch for the bar on every display. */
+  toggle?: boolean;
 }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -27,8 +31,10 @@ export function BarControls({ barOn, onChanged, place, look = true, readings = t
   return (
     <>
       <section className="ws-card">
-        <Switch label="Workspace bar" checked={barOn} disabled={busy} onChange={turn} />
-        <p className="ws-muted">{barOn ? `Showing on ${place}.` : "Off. Its place stays on the map as a dashed strip."}</p>
+        {toggle && <>
+          <Switch label="Workspace bar" checked={barOn} disabled={busy} onChange={turn} />
+          <p className="ws-muted">{barOn ? `Showing on ${place}.` : "Off. Its place stays on the map as a dashed strip."}</p>
+        </>}
         <div className="ws-buttons">
           {look && <button type="button" className="btn" onClick={() => setDialog("look")}>Edit look…</button>}
           {readings && <button type="button" className="btn" onClick={() => setDialog("readings")}>Readings…</button>}
@@ -39,6 +45,46 @@ export function BarControls({ barOn, onChanged, place, look = true, readings = t
         <div className="dlg-body set bar-page"><BarSettingsSection /></div>
       </Dialog>}
     </>
+  );
+}
+
+/** A reading on one display's bar: show or hide it there, and move it left or right. */
+export function ReadingControls({ part, displayId, place, onChanged }: {
+  part: Exclude<BarPart, "numbers">;
+  displayId: string;
+  place: string;
+  onChanged: () => void;
+}) {
+  const toast = useToast();
+  const [display, setDisplay] = useState<BarDisplayStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let gone = false;
+    barSettings().then((status) => { if (!gone) setDisplay(status.displays.find((entry) => entry.id === displayId) ?? null); }).catch(() => {});
+    return () => { gone = true; };
+  }, [displayId]);
+  if (!display) return null;
+  const id = part === "aiUsage" ? "ai" : part;
+  const choices = arrangeWidgets(display.widgets);
+  const choice = choices.find((entry) => entry.id === id);
+  if (!choice) return null;
+  const save = (widgets: BarDisplayStatus["widgets"]) => {
+    setBusy(true);
+    barSettings({ display: { id: displayId, widgets } })
+      .then((status) => { setDisplay(status.displays.find((entry) => entry.id === displayId) ?? null); onChanged(); })
+      .catch((error: unknown) => toast(String(error), "warn"))
+      .finally(() => setBusy(false));
+  };
+  const index = choices.indexOf(choice);
+  return (
+    <section className="ws-card">
+      <Switch label={`Show ${BAR_PART_NAMES[part]} on ${place}`} checked={choice.enabled} disabled={busy}
+        onChange={(enabled) => save(setWidgetEnabled(choices, id, enabled))} />
+      <div className="ws-buttons">
+        <button type="button" className="btn" disabled={busy || index === 0} onClick={() => save(moveWidget(choices, id, -1))}>Move left</button>
+        <button type="button" className="btn" disabled={busy || index === choices.length - 1} onClick={() => save(moveWidget(choices, id, 1))}>Move right</button>
+      </div>
+    </section>
   );
 }
 

@@ -503,7 +503,8 @@ describe("Layout", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Accordion/ }));
     await waitFor(() => expect(saves).toHaveLength(1));
     expect(saves[0].layout).toBe("accordion");
-    expect(screen.queryByRole("spinbutton", { name: "Accordion offset" })).not.toBeInTheDocument();
+    // Spacing sits below Layout on the same page, so the offset is already there.
+    expect(screen.getByRole("spinbutton", { name: "Accordion offset" })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Edit in Spacing" }));
     await waitFor(() => expect(screen.getByRole("heading", { name: "Accordion offset" })).toHaveFocus());
     const offset = await screen.findByRole("spinbutton", { name: "Accordion offset" });

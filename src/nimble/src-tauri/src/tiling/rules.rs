@@ -530,11 +530,11 @@ impl TilingConfig {
             .unwrap_or(self.layout)
     }
 
-    /// Each display rule's own layout, so a change to one retiles without reacting to gap edits.
-    pub fn display_layouts(&self) -> Vec<(Option<&str>, Option<&str>, Option<Mode>)> {
+    /// The display rules that set a layout, so adding or editing a gap-only rule never retiles.
+    pub fn display_layouts(&self) -> Vec<(Option<&str>, Option<&str>, Mode)> {
         self.displays
             .iter()
-            .map(|rule| (rule.id.as_deref(), rule.name.as_deref(), rule.layout))
+            .filter_map(|rule| Some((rule.id.as_deref(), rule.name.as_deref(), rule.layout?)))
             .collect()
     }
 
@@ -683,10 +683,7 @@ mod tests {
         assert_eq!(config.layout_for("UUID-3", "LG"), Mode::Tiles);
         assert_eq!(
             config.display_layouts(),
-            [
-                (Some("UUID-1"), None, Some(Mode::Accordion)),
-                (None, Some("DELL"), None)
-            ]
+            [(Some("UUID-1"), None, Mode::Accordion)]
         );
     }
 

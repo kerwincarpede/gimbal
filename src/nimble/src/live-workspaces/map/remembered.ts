@@ -11,6 +11,7 @@ export interface NotConnected extends KnownDisplay {
   workspaces: string[];
   layout: boolean;
   gaps: boolean;
+  bar: boolean;
 }
 
 export function knownDisplays(): KnownDisplay[] {
@@ -47,9 +48,10 @@ function names(display: KnownDisplay, wanted: string) {
   return wanted === display.id || wanted.toLowerCase() === display.name.toLowerCase();
 }
 
-/** Displays Nimble has seen that aren't connected now and still have settings: Workspaces placed on them, or their own layout or gaps. */
-export function notConnected(known: KnownDisplay[], status: ManagementStatus, tiling: TilingSettings | null, rows: NamedWorkspace[]): NotConnected[] {
-  return known
+/** Displays that aren't connected now and still have settings: Workspaces placed on them, their own layout or gaps, or bar settings. */
+export function notConnected(known: KnownDisplay[], status: ManagementStatus, tiling: TilingSettings | null, rows: NamedWorkspace[], barKept: string[] = []): NotConnected[] {
+  const unnamed = barKept.filter((id) => !known.some((display) => display.id === id)).map((id) => ({ id, name: id }));
+  return [...known, ...unnamed]
     .filter((display) => !status.displays.some((screen) => screen.id === display.id))
     .map((display) => {
       const rule = tiling?.displays?.find((entry) => entry.id === display.id
@@ -59,9 +61,10 @@ export function notConnected(known: KnownDisplay[], status: ManagementStatus, ti
         workspaces: rows.filter((row) => row.display && !matchDisplay(row.display, status.displays) && names(display, row.display)).map((row) => row.name),
         layout: rule?.layout !== undefined,
         gaps: rule?.inner !== undefined || rule?.outer !== undefined,
+        bar: barKept.includes(display.id),
       };
     })
-    .filter((display) => display.workspaces.length || display.layout || display.gaps);
+    .filter((display) => display.workspaces.length || display.layout || display.gaps || display.bar);
 }
 
 /** Removes what tiling.toml keeps for a display: its own layout and gaps. */

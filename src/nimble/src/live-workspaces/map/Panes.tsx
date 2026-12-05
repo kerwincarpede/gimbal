@@ -3,8 +3,8 @@ import type { ManagementStatus, NamedWorkspace } from "../api";
 import { displayState, plateStyle } from "../presentation";
 import { BAR_PART_NAMES, guidance, type Selection } from "../selection";
 import { setDisplayLayout, type TilingSettings } from "../tiling";
-import { displayLayout } from "./DesktopMap";
-import { BarControls, FocusControls } from "./BarFocusPanes";
+import { displayLayout } from "./layout";
+import { BarControls, FocusControls, ReadingControls } from "./BarFocusPanes";
 import { NotConnectedPane } from "./NotConnected";
 import type { NotConnected } from "./remembered";
 
@@ -86,7 +86,9 @@ export default function MapPane({ selection, status, rows, tiling, macos, saveSt
     case "barPart":
       return <>
         <PaneHeader title={selection.kind === "bar" ? "Workspace bar" : BAR_PART_NAMES[selection.part]} selection={selection} saveStatus={saveStatus} />
-        <BarControls barOn={barOn} onChanged={onBarChanged} place={name}
+        {selection.kind === "barPart" && selection.part !== "numbers" && selection.display
+          && <ReadingControls key={`${selection.display} ${selection.part}`} part={selection.part} displayId={selection.display} place={name} onChanged={onBarChanged} />}
+        <BarControls barOn={barOn} onChanged={onBarChanged} place={name} toggle={selection.kind === "bar"}
           look={selection.kind === "bar" || selection.part === "numbers"} readings={selection.kind === "bar" || selection.part !== "numbers"} />
       </>;
     case "focus":

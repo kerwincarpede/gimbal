@@ -1,19 +1,11 @@
 import type { NamedWorkspace } from "../api";
-import { chordsFor } from "../keyBindings";
+import { switchDigit } from "../keyBindings";
 import { plateStyle } from "../presentation";
 import type { Selection } from "../selection";
 import type { TilingSettings } from "../tiling";
 
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
 
-/** The digit a Workspace's switch key ends with, if any. */
-export function switchDigit(tiling: TilingSettings | null, workspace: string): string | null {
-  for (const chord of chordsFor(tiling, { kind: "switch", workspace })) {
-    const key = chord.split("+").pop()?.trim() ?? "";
-    if (/^\d$/.test(key)) return key;
-  }
-  return null;
-}
 
 /** The Workspace keys keyboard under the map: one keycap per digit, with its Workspace's plate. */
 export default function KeysStrip({ rows, tiling, onSelect, onCreate }: {
