@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>First run: empty desktop and setup checklist · Nimble design study</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+</head>
+<body>
+<nav class="export-nav" aria-label="Design study pages"><a href="index.html">Index</a><a href="first-run.html" class=cur>01 First run</a><a href="workspaces.html">02 Workspaces</a><a href="bar.html">03 Bar</a><a href="bar-presets.html">04 Bar preset</a><a href="focus.html">05 Focus</a><a href="keys.html">06 Keys</a><a href="layout-spacing.html">07 Layout</a><a href="app-rules.html">08 App rules</a><a href="events.html">09 Events</a><a href="dialogs.html">10 Dialogs</a><a href="confirmations.html">11 Confirmations</a><a href="disconnected.html">12 Disconnected</a><a href="states.html">13 States</a><a href="narrow.html">14 Narrow</a><a href="platforms.html">15 Platforms</a><span class="sep"></span><a href="index.html">← Previous</a><a href="workspaces.html">Next →</a><a class="theme-link" href="first-run.dark.html">View dark</a></nav>
+<div class="nb" data-theme="light">
+<div class="board-wrap">
+
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">01 · First run · empty state and live setup checklist</p>
+      <h1>Empty desktop with live setup beside your own displays</h1>
+      <p class="lede">Opens directly on the empty desktop with accurate zero counts in the rail. Instead of a modal covering a dimmed screen, the 5-step checklist lives in the inspector beside your displays: clicking each step updates the map live. Returning users see a Setup n of 5 chip until finished, and upgrades start with the first steps already ticked.</p>
+    </div>
+    <div class="issues"><span class="issue">Empty state</span><span class="issue">Live 5-step checklist</span><span class="issue">Upgrade path</span></div>
+  </div>
+
+  <div class="win">
+    
+    <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span style="margin:0 auto;padding-right:42px">Nimble</span></div>
+    <header class="toolbar">
+      <div class="logo">
+  <svg viewBox="0 0 120 120" role="img" aria-label="Nimble">
+    <rect x="14" y="16" width="42" height="88" rx="11" fill="currentColor"></rect>
+    <rect x="64" y="64" width="42" height="40" rx="11" fill="currentColor" opacity="0.34"></rect>
+    <rect x="64" y="16" width="42" height="40" rx="11" fill="var(--accent)" transform="translate(6 -7) rotate(-13 85 36)"></rect>
+  </svg>
+  <span aria-hidden="true">n<span class="ni">ı</span>mble</span>
+</div>
+      <nav class="seg" aria-label="Sections">
+        <button type="button" aria-current="page">Workspaces</button>
+        <button type="button" aria-current="false">Benches</button>
+        <button type="button" aria-current="false">Leader Cuts</button>
+      </nav>
+      
+      <div class="tb-right">
+        <span class="tb-status"><span>Leaders</span><span class="live"></span><kbd class="kc xs">Right ⌘</kbd></span>
+        <button type="button" class="gear" aria-label="Settings"><span class="ic ic-gear"></span></button>
+        <span class="tb-ver"><span class="mono">0.37.0</span><span class="chan">Edge</span></span>
+      </div>
+    </header>
+    
+        <div class="mgr" style="position:relative">
+          <div class="mgr-state"><span class="live off"></span><b>Window management is off</b><span class="why">With no Workspaces, each display tiles as one group.</span></div>
+          <div class="mgr-acts">
+            <button type="button" class="btn ink sm">Turn on</button>
+            <button type="button" class="btn sm">More <span class="ic ic-down sm faint"></span></button>
+          </div><span class="ann at" style="right:10px;top:-10px">1</span>
+        </div>
+    <div class="notice info" style="margin:10px 14px 0;justify-content:space-between;align-items:center">
+      <span class="row" style="gap:7px"><span class="ic ic-info"></span><span><b>Upgrading from built-in Workspaces:</b> Your previous built-in Workspaces were saved to <code>tiling.toml</code>. Setup starts at step 4 (Bar) with steps 1 to 3 ticked. <button type="button" class="link-btn">Open tiling.toml</button></span></span>
+      <button type="button" class="btn xs">Dismiss</button>
+    </div>
+    <div class="studio">
+      
+    <aside class="list-pane" aria-label="Workspaces and desktop layers">
+      <div class="lp-head">
+        <h1>Workspaces</h1>
+        <div class="row" style="gap:4px">
+          <a class="btn ink xs" href="dialogs.html#new-workspace" style="text-decoration:none"><span class="ic ic-plus sm"></span>New</a>
+          <button type="button" class="icon-btn" aria-label="Fold sidebar" title="Fold sidebar"><span class="ic ic-chevback"></span></button>
+        </div>
+      </div>
+      <p class="lp-sub"><span>No Workspaces yet</span><a href="first-run.html" class="tag info" style="text-decoration:none" id="ob-setup-chip">Setup 0 of 5</a></p>
+      
+        <a href="dialogs.html#new-workspace" class="btn sm" style="width:100%;justify-content:flex-start;border-style:dashed;height:auto;padding:8px 9px;text-decoration:none">
+          <span class="ic ic-plus sm"></span><span><b>Add a Workspace</b><small class="faint" style="display:block;font-weight:400">Name, colour, display and key</small></span>
+        </a>
+      
+      <p class="lp-group">Appearance</p>
+      <ul class="wkl">
+        
+        <li><a class="navr" href="bar.html">
+          <span class="navic"><span class="ic ic-bar"></span></span>
+          <span><b>Workspace bar <span class="live off" style="width:6px;height:6px"></span></b><small>Off</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="focus.html">
+          <span class="navic"><span class="ic ic-focus"></span></span>
+          <span><b>Focus highlight <span class="live off" style="width:6px;height:6px"></span></b><small>Off</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+      </ul>
+      <p class="lp-group">Behaviour</p>
+      <ul class="wkl">
+        <li><a class="navr" href="keys.html">
+          <span class="navic"><span class="ic ic-key"></span></span>
+          <span><b>Keys</b><small>None set</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="layout-spacing.html">
+          <span class="navic"><span class="ic ic-tiles"></span></span>
+          <span><b>Layout and spacing</b><small>Tiles · 8 pt</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="app-rules.html">
+          <span class="navic"><span class="ic ic-float"></span></span>
+          <span><b>App rules</b><small>No rules</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="events.html">
+          <span class="navic"><span class="ic ic-play"></span></span>
+          <span><b>Events</b><small>None set</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+      </ul>
+    </aside>
+      <div class="lc-resizer"></div>
+
+      <!-- Centre: Live Desktop Map that responds as you click steps 1..5 -->
+      <section class="centre-col" style="position:relative">
+        <span class="ann at" style="right:10px;top:-10px">2</span>
+        <div class="stage-head">
+          <div>
+            <h2>Your desktop</h2>
+            <p class="faint small">Click steps 1 to 5 in the checklist to see each step land on your displays.</p>
+          </div>
+          <span class="tag line">2 displays detected</span>
+        </div>
+
+        <div class="desk-map">
+          <div class="disp-unit">
+            <div class="disp-unit-head"><b><span class="ic ic-display sm"></span>HISENSE <span class="tag info" style="height:17px;font-size:10px">Main</span></b><span class="faint small">Ready</span></div>
+            <div class="disp-bezel"><div class="disp-screen">
+              <div class="mini-bar" data-ob-show-from="4" hidden>
+                <span>Code</span>
+                <span class="mb-ws"><span class="mb-slot on">1</span><span class="mb-slot">2</span><span class="mb-slot">3</span></span>
+                <span>18% · 13:49</span>
+              </div>
+              <div class="mini-tiles">
+                <div id="ob-map-focus" class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Zed</span></div></div>
+                <div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Safari</span></div></div>
+              </div>
+            </div></div>
+            <div class="disp-dock">
+              <span id="ob-empty-map-note" class="faint small">No Workspaces assigned yet</span>
+              <span class="ws-pill sel" data-ob-show-from="1" hidden><span class="plate xs c1">1</span>Code <kbd class="kc xs" data-ob-show-from="2" hidden>⌥1</kbd></span>
+              <span class="ws-pill" data-ob-show-from="1" hidden><span class="plate xs c2">2</span>Web <kbd class="kc xs" data-ob-show-from="2" hidden>⌥2</kbd></span>
+              <span class="ws-pill" data-ob-show-from="1" hidden><span class="plate xs c3">3</span>Chat <kbd class="kc xs" data-ob-show-from="2" hidden>⌥3</kbd></span>
+            </div>
+          </div>
+
+          <div class="disp-unit">
+            <div class="disp-unit-head"><b><span class="ic ic-laptop sm"></span>Built-in Retina Display</b><span class="faint small">Notch</span></div>
+            <div class="disp-bezel"><div class="disp-screen">
+              <div class="mini-bar" data-ob-show-from="4" hidden>
+                <span>Mail</span>
+                <span class="mb-notch"><span class="mb-slot act">4</span><span class="mb-cam"></span></span>
+                <span>94% · 13:49</span>
+              </div>
+              <div class="mini-tiles single">
+                <div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Mail</span></div></div>
+              </div>
+            </div></div>
+            <div class="disp-dock">
+              <span class="ws-pill" data-ob-show-from="3" hidden><span class="plate xs c5">4</span>Mail <kbd class="kc xs" data-ob-show-from="2" hidden>⌥4</kbd></span>
+              <a href="dialogs.html#new-workspace" class="ws-pill-add" aria-label="New Workspace"><span class="ic ic-plus sm"></span></a>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="background:var(--bg)">
+          <div class="row" style="justify-content:space-between">
+            <span class="sub small">Changes save to <code>tiling.toml</code> in your Nimble folder.</span>
+            <button type="button" class="link-btn">Open tiling.toml</button>
+          </div>
+        </div>
+      </section>
+
+      <div class="col-rule"></div>
+
+      <!-- Right: Inline 5-step setup checklist beside the map -->
+      <aside class="insp-col" style="position:relative">
+        <span class="ann at" style="right:10px;top:-10px">3</span>
+        <div class="stage-head">
+          <div>
+            <h2 style="font-size:17px">Set up your desktop</h2>
+            <p class="faint small">Five optional steps. Returning users keep a Setup chip until done.</p>
+          </div>
+          <a href="workspaces.html" class="btn ghost xs">Not now</a>
+        </div>
+
+        <div style="display:grid;gap:6px">
+          <button type="button" class="ob-step cur" data-ob-step="1"><span class="dot">1</span><span><b>Workspaces</b><small class="faint" style="display:block">Pick a starter set or add your own</small></span><span class="ic ic-chev sm faint"></span></button>
+          <button type="button" class="ob-step" data-ob-step="2"><span class="dot">2</span><span><b>Keys</b><small class="faint" style="display:block">Suggested switch and window keys</small></span><span class="ic ic-chev sm faint"></span></button>
+          <button type="button" class="ob-step" data-ob-step="3"><span class="dot">3</span><span><b>Displays</b><small class="faint" style="display:block">Assign each Workspace to a display</small></span><span class="ic ic-chev sm faint"></span></button>
+          <button type="button" class="ob-step" data-ob-step="4"><span class="dot">4</span><span><b>Workspace bar</b><small class="faint" style="display:block">Show Workspaces along the top (macOS)</small></span><span class="ic ic-chev sm faint"></span></button>
+          <button type="button" class="ob-step" data-ob-step="5"><span class="dot">5</span><span><b>Focus highlight</b><small class="faint" style="display:block">Mark the window you type into</small></span><span class="ic ic-chev sm faint"></span></button>
+        </div>
+
+        <div class="card" style="background:var(--surface)">
+          <div data-ob-panel="1" style="display:grid;gap:9px">
+            <b>Step 1: Choose a starting point</b>
+            <p class="sub small">Pick a template to populate the displays beside this panel, or start with one blank Workspace.</p>
+            <div class="choices cols2" role="radiogroup">
+              <button type="button" class="choice" role="radio" aria-checked="true"><span class="radio"></span><b>Developer (4)</b><p>Code, Web, Chat and Mail.</p></button>
+              <button type="button" class="choice" role="radio" aria-checked="false"><span class="radio"></span><b>Two displays (5)</b><p>3 on main, 2 on Built-in.</p></button>
+            </div>
+            <div class="row" style="justify-content:space-between">
+              <a href="dialogs.html#new-workspace" class="btn sm">Start blank</a>
+              <button type="button" class="btn ink sm" data-ob-goto="2">Use template and continue</button>
+            </div>
+          </div>
+
+          <div data-ob-panel="2" hidden style="display:grid;gap:9px">
+            <b>Step 2: Keys</b>
+            <p class="sub small">Apply suggested keys (<kbd class="kc xs">⌥1</kbd> to <kbd class="kc xs">⌥4</kbd> switch, <kbd class="kc xs">⌥⇧1</kbd> to <kbd class="kc xs">⌥⇧4</kbd> send, <kbd class="kc xs">⌥ H J K L</kbd> windows). Leader Cut keys are never taken.</p>
+            <div class="row" style="justify-content:space-between">
+              <button type="button" class="btn sm" data-ob-goto="1">Back</button>
+              <button type="button" class="btn ink sm" data-ob-goto="3">Apply keys and continue</button>
+            </div>
+          </div>
+
+          <div data-ob-panel="3" hidden style="display:grid;gap:9px">
+            <b>Step 3: Displays</b>
+            <p class="sub small">Code, Web and Chat prefer HISENSE; Mail prefers Built-in Retina Display. If HISENSE unplugs, its Workspaces wait on Built-in.</p>
+            <div class="row" style="justify-content:space-between">
+              <button type="button" class="btn sm" data-ob-goto="2">Back</button>
+              <button type="button" class="btn ink sm" data-ob-goto="4">Continue to Bar</button>
+            </div>
+          </div>
+
+          <div data-ob-panel="4" hidden style="display:grid;gap:9px">
+            <b>Step 4: Workspace bar (macOS)</b>
+            <p class="sub small">Look at the top of each display on the map: the bar shows your Workspaces and system readings. Skipped on Windows and Linux.</p>
+            <div class="row" style="justify-content:space-between">
+              <button type="button" class="btn sm" data-ob-goto="3">Back</button>
+              <button type="button" class="btn ink sm" data-ob-goto="5">Turn on bar and continue</button>
+            </div>
+          </div>
+
+          <div data-ob-panel="5" hidden style="display:grid;gap:9px">
+            <b>Step 5: Focus highlight</b>
+            <p class="sub small">The focused window on HISENSE now wears the Frame highlight. Finish with management on or leave it off.</p>
+            <div class="row" style="justify-content:space-between">
+              <button type="button" class="btn sm" data-ob-goto="4">Back</button>
+              <a href="workspaces.html" class="btn ink sm">Turn on management</a>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>Accurate fresh-install rail</b><p>Every count reflects an unconfigured install: No Workspaces yet, Workspace bar Off, Focus highlight Off, Keys None set, App rules No rules, Events None set. Turn on works with zero Workspaces.</p><span class="st changed">changed</span></div>
+    <div class="note"><span class="ann">2</span><b>Map updates on every step</b><p>No dimmed modal blocking the screen. Clicking steps 1 to 5 in the checklist progressively populates Workspaces, keys, display assignment, bar and focus ring directly on the user’s displays.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">3</span><b>Checklist, templates and upgrades</b><p>Combines starter templates in step 1 with a persistent Setup 0 of 5 chip for returning users. Upgrades keep their existing Workspaces and begin at step 4 with earlier steps ticked.</p><span class="st new">new</span></div>
+  </aside>
+</div>
+</div>
+</div>
+<script src="study.js"></script>
+</body>
+</html>

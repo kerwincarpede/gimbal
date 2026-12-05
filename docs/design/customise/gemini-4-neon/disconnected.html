@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Display disconnected: ghost monitor and fallback · Nimble design study</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+</head>
+<body>
+<nav class="export-nav" aria-label="Design study pages"><a href="index.html">Index</a><a href="first-run.html">01 First run</a><a href="workspaces.html">02 Workspaces</a><a href="bar.html">03 Bar</a><a href="bar-presets.html">04 Bar preset</a><a href="focus.html">05 Focus</a><a href="keys.html">06 Keys</a><a href="layout-spacing.html">07 Layout</a><a href="app-rules.html">08 App rules</a><a href="events.html">09 Events</a><a href="dialogs.html">10 Dialogs</a><a href="confirmations.html">11 Confirmations</a><a href="disconnected.html" class=cur>12 Disconnected</a><a href="states.html">13 States</a><a href="narrow.html">14 Narrow</a><a href="platforms.html">15 Platforms</a><span class="sep"></span><a href="confirmations.html">← Previous</a><a href="states.html">Next →</a><a class="theme-link" href="disconnected.dark.html">View dark</a></nav>
+<div class="nb" data-theme="light">
+<div class="board-wrap">
+
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">12 · Display disconnected · ghost monitor and fallback</p>
+      <h1>Unplugged displays stay visible as dashed fallbacks</h1>
+      <p class="lede">When HISENSE is unplugged, its Workspaces are never silently reassigned. The Desktop Map draws HISENSE as a dashed ghost monitor, marks its Workspaces as Waiting with fallback arrows, and shows Built-in Retina Display carrying the focused Workspace until HISENSE returns.</p>
+    </div>
+    <div class="issues"><span class="issue">HISENSE unplugged</span><span class="issue">Fallback preserved</span><span class="issue">No displays state</span></div>
+  </div>
+
+  <div class="win">
+    
+    <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span style="margin:0 auto;padding-right:42px">Nimble</span></div>
+    <header class="toolbar">
+      <div class="logo">
+  <svg viewBox="0 0 120 120" role="img" aria-label="Nimble">
+    <rect x="14" y="16" width="42" height="88" rx="11" fill="currentColor"></rect>
+    <rect x="64" y="64" width="42" height="40" rx="11" fill="currentColor" opacity="0.34"></rect>
+    <rect x="64" y="16" width="42" height="40" rx="11" fill="var(--accent)" transform="translate(6 -7) rotate(-13 85 36)"></rect>
+  </svg>
+  <span aria-hidden="true">n<span class="ni">ı</span>mble</span>
+</div>
+      <nav class="seg" aria-label="Sections">
+        <button type="button" aria-current="page">Workspaces</button>
+        <button type="button" aria-current="false">Benches</button>
+        <button type="button" aria-current="false">Leader Cuts</button>
+      </nav>
+      
+      <div class="tb-right">
+        <span class="tb-status"><span>Leaders</span><span class="live"></span><kbd class="kc xs">Right ⌘</kbd></span>
+        <button type="button" class="gear" aria-label="Settings"><span class="ic ic-gear"></span></button>
+        <span class="tb-ver"><span class="mono">0.37.0</span><span class="chan">Edge</span></span>
+      </div>
+    </header>
+    
+        <div class="mgr" style="position:relative">
+          <div class="mgr-state"><span class="live"></span><b>Managing windows</b><span class="why">1 display · 6 windows tiled · HISENSE disconnected</span></div>
+          <div class="mgr-acts">
+            <button type="button" class="btn sm"><span class="ic ic-pause sm"></span>Pause</button>
+            <button type="button" class="btn sm">More <span class="ic ic-down sm faint"></span></button>
+          </div>
+        </div>
+    <div class="studio">
+      
+    <aside class="list-pane" aria-label="Workspaces and desktop layers">
+      <div class="lp-head">
+        <h1>Workspaces</h1>
+        <div class="row" style="gap:4px">
+          <a class="btn ink xs" href="dialogs.html#new-workspace" style="text-decoration:none"><span class="ic ic-plus sm"></span>New</a>
+          <button type="button" class="icon-btn" aria-label="Fold sidebar" title="Fold sidebar"><span class="ic ic-chevback"></span></button>
+        </div>
+      </div>
+      <p class="lp-sub"><span>7 Workspaces</span></p>
+      <ul class="wkl" aria-label="Workspace order"><li><button type="button" class="wkr sel" data-ws-pick="Code" aria-current="true"><span class="ic ic-grip grip"></span><span class="plate c1">1</span><span class="wkr-txt"><b>Code</b><small><span class="state focused"><span class="mark-focused"></span>Focused · Built-in</span></small></span><kbd class="kc xs">⌥1</kbd></button></li><li><button type="button" class="wkr" data-ws-pick="Web" aria-current="false"><span class="ic ic-grip grip"></span><span class="plate c2">2</span><span class="wkr-txt"><b>Web</b><small><span class="state warn"><span class="mark-fallback">↪</span>Waiting · Built-in</span></small></span><kbd class="kc xs">⌥2</kbd></button></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">3</span><span class="wkr-txt"><b>Chat</b><small><span class="state warn"><span class="mark-fallback">↪</span>Waiting · Built-in</span></small></span><kbd class="kc xs">⌥3</kbd></a></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c6">4</span><span class="wkr-txt"><b>Design</b><small><span class="state warn"><span class="mark-fallback">↪</span>Waiting · Built-in</span></small></span><kbd class="kc xs">⌥4</kbd></a></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c4">5</span><span class="wkr-txt"><b>Docs</b><small><span class="state warn"><span class="mark-fallback">↪</span>Waiting · Built-in</span></small></span><kbd class="kc xs">⌥5</kbd></a></li><li><button type="button" class="wkr" data-ws-pick="Mail" aria-current="false"><span class="ic ic-grip grip"></span><span class="plate c5">6</span><span class="wkr-txt"><b>Mail</b><small>Built-in</small></span><kbd class="kc xs">⌥6</kbd></button></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">7</span><span class="wkr-txt"><b>Notes</b><small>Built-in</small></span><kbd class="kc xs">⌥7</kbd></a></li></ul>
+      <small class="faint" style="padding:0 5px;font-size:10.5px">Reorder with ⌥ ↑ or ⌥ ↓.</small>
+      <p class="lp-group">Appearance</p>
+      <ul class="wkl">
+        
+        <li><a class="navr" href="bar.html">
+          <span class="navic"><span class="ic ic-bar"></span></span>
+          <span><b>Workspace bar <span class="live" style="width:6px;height:6px;box-shadow:none"></span></b><small>On · Night Glass · 2 displays</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="focus.html">
+          <span class="navic"><span class="ic ic-focus"></span></span>
+          <span><b>Focus highlight <span class="live" style="width:6px;height:6px;box-shadow:none"></span></b><small>On · Frame</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+      </ul>
+      <p class="lp-group">Behaviour</p>
+      <ul class="wkl">
+        <li><a class="navr" href="keys.html">
+          <span class="navic"><span class="ic ic-key"></span></span>
+          <span><b>Keys</b><small>31 set</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="layout-spacing.html">
+          <span class="navic"><span class="ic ic-tiles"></span></span>
+          <span><b>Layout and spacing</b><small>Tiles · 8 pt · Animated</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="app-rules.html">
+          <span class="navic"><span class="ic ic-float"></span></span>
+          <span><b>App rules</b><small>6 rules · OpenWhispr</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="events.html">
+          <span class="navic"><span class="ic ic-play"></span></span>
+          <span><b>Events</b><small>2 hooks · 1 failed</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+      </ul>
+    </aside>
+      <div class="lc-resizer"></div>
+
+      <section class="centre-col">
+        
+    <div class="stage-head">
+      <div>
+        <h2>Your desktop</h2>
+        <p class="faint small">Selecting a Workspace here does not switch to it.</p>
+      </div>
+      
+    </div>
+    <div data-panel="mapview:visual" class="desk-map">
+      
+        <div class="disp-unit disconnected">
+          <div class="disp-unit-head"><b><span class="ic ic-unplug sm"></span>HISENSE</b><span class="tag warn">Not connected</span></div>
+          <div class="disp-bezel"><div class="disp-screen">
+            <span class="ic ic-unplug lg faint"></span>
+            <b style="font-size:11.5px;margin-top:3px">Waiting for HISENSE</b>
+            <p class="small faint">5 Workspaces fall back to Built-in Retina Display until it returns.</p>
+          </div></div>
+          <div class="disp-dock">
+            <span class="ws-pill fallback"><span class="plate xs c1">1</span>Code ↪</span>
+            <span class="ws-pill fallback"><span class="plate xs c2">2</span>Web ↪</span>
+            <span class="ws-pill fallback"><span class="plate xs c3">3</span>Chat ↪</span>
+            <span class="ws-pill fallback"><span class="plate xs c6">4</span>Design ↪</span>
+            <span class="ws-pill fallback"><span class="plate xs c4">5</span>Docs ↪</span>
+          </div>
+        </div>
+      <div class="disp-unit">
+        <div class="disp-unit-head"><b><span class="ic ic-laptop sm"></span>Built-in Retina Display</b><span class="tag ok">Active fallback</span></div>
+        <div class="disp-bezel"><div class="disp-screen">
+          <a href="bar.html" class="mini-bar" title="Inspect Workspace bar on Built-in">
+            <span>Code</span>
+            <span class="mb-notch"><span class="mb-slot on">1</span><span class="mb-slot">2</span><span class="mb-cam"></span><span class="mb-slot">6</span><span class="mb-slot">7</span></span>
+            <span>94% · 13:49</span>
+          </a>
+          <div class="mini-tiles"><div class="mini-win focused-ring"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Zed</span></div></div><div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Ghostty</span></div></div></div>
+        </div></div>
+        <div class="disp-dock"><span class="ws-pill sel"><span class="plate xs c1">1</span>Code <span class="mark-focused"></span></span><span class="ws-pill"><span class="plate xs c5">6</span>Mail</span><span class="ws-pill"><span class="plate xs c3">7</span>Notes</span></div>
+      </div>
+    </div>
+    
+        <div id="no-displays" class="lens-card">
+          <h3 style="font-size:12.5px">No connected displays state</h3>
+          <p class="sub small">If the system reports zero displays, the map area shows: <b>No connected displays were reported.</b></p>
+        </div>
+      </section>
+
+      <div class="col-rule"></div>
+
+      <aside class="insp-col">
+        <div class="wi-head">
+          <span class="plate lg c1">1</span>
+          <div><b style="font-size:19px">Code</b><div class="wi-meta"><span class="state focused"><span class="mark-focused"></span>Focused · Built-in</span><span>·</span><span>Workspace 1 of 7</span></div></div>
+          <button type="button" class="btn xs" disabled>Switch to</button>
+        </div>
+        <section class="card">
+          <div class="card-head"><h3>Display</h3><span class="tag warn">Fallback active</span></div>
+          <label class="field"><span class="lbl">Preferred display</span><select><option selected>HISENSE · Not connected</option><option>Built-in Retina Display</option><option>Main display</option></select><small class="faint">Shared with your other computers</small></label>
+          <label class="field"><span class="lbl">On this Mac</span><select><option selected>Same as preferred</option><option>Built-in Retina Display</option></select></label>
+          <div class="notice warn"><span class="ic ic-unplug"></span><div><b>Showing on Built-in Retina Display</b><p>HISENSE is disconnected. This Workspace falls back to Built-in Retina Display.</p></div></div>
+          <p class="faint small">When HISENSE reconnects, Built-in returns to its last active Workspace (Mail).</p>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><b>Waiting versus showing</b><p>Code is currently showing on Built-in (Focused · Built-in). Web, Chat, Design and Docs show ↪ Waiting · on Built-in Retina Display when selected.</p><span class="st existing">existing</span></div>
+    <div class="note"><b>Preference untouched</b><p>The Preferred display picker retains HISENSE · Not connected so plugging the monitor back in restores the layout automatically.</p><span class="st existing">existing</span></div>
+  </aside>
+</div>
+</div>
+</div>
+<script src="study.js"></script>
+</body>
+</html>

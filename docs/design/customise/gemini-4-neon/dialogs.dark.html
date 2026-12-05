@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guided creation and setup dialogs · Nimble design study</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+</head>
+<body>
+<nav class="export-nav" aria-label="Design study pages"><a href="index.dark.html">Index</a><a href="first-run.dark.html">01 First run</a><a href="workspaces.dark.html">02 Workspaces</a><a href="bar.dark.html">03 Bar</a><a href="bar-presets.dark.html">04 Bar preset</a><a href="focus.dark.html">05 Focus</a><a href="keys.dark.html">06 Keys</a><a href="layout-spacing.dark.html">07 Layout</a><a href="app-rules.dark.html">08 App rules</a><a href="events.dark.html">09 Events</a><a href="dialogs.dark.html" class=cur>10 Dialogs</a><a href="confirmations.dark.html">11 Confirmations</a><a href="disconnected.dark.html">12 Disconnected</a><a href="states.dark.html">13 States</a><a href="narrow.dark.html">14 Narrow</a><a href="platforms.dark.html">15 Platforms</a><span class="sep"></span><a href="events.dark.html">← Previous</a><a href="confirmations.dark.html">Next →</a><a class="theme-link" href="dialogs.html">View light</a></nav>
+<div class="nb" data-theme="dark">
+<div class="board-wrap">
+
+<div class="board solo" style="gap:20px">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">10 · Dialogs · guided creation and setup</p>
+      <h1>Guided creation and setup dialogs</h1>
+      <p class="lede">Every creation and widget-specific dialog shown visibly side-by-side with its own link anchor. Rule across every dialog: Cancel and Esc never apply the draft.</p>
+    </div>
+    <div class="issues"><span class="issue">6 dialogs</span><span class="issue">Cancel never applies draft</span><span class="issue">Anchorable</span></div>
+  </div>
+
+  <div class="gallery" style="--cols:2">
+    <figure id="new-workspace">
+      <div class="dlg" role="dialog" aria-label="New Workspace">
+        <div class="dlg-head"><div><p class="eyebrow" style="margin-bottom:2px">Workspaces</p><h2>New Workspace</h2></div><button type="button" class="icon-btn" aria-label="Close"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body">
+          <label class="field"><span class="lbl">Name</span><input type="text" value="Research"></label>
+          <div class="field"><span class="lbl">Colour</span><div class="swatches"><button type="button" class="plate auto sel">A</button><button type="button" class="plate c1"></button><button type="button" class="plate c2"></button><button type="button" class="plate c3"></button><button type="button" class="plate c4"></button><button type="button" class="plate c5"></button><button type="button" class="plate c6"></button></div></div>
+          <div class="cards-2col">
+            <label class="field"><span class="lbl">Preferred display</span><select><option selected>HISENSE · Main</option><option>Built-in Retina Display</option><option>Main display</option></select></label>
+            <label class="field"><span class="lbl">Place it</span><select><option selected>At the end</option><option>At the start</option><option>After Code</option></select></label>
+          </div>
+          <div class="card" style="padding:8px 10px">
+            <div class="row" style="justify-content:space-between">
+              <div><b class="small">Switch key (optional)</b><p class="faint small">Pre-filled with the next free digit; click to record or clear.</p></div>
+              <span class="chord"><kbd class="kc">⌥ 8</kbd><button type="button" class="btn xs ghost">Clear</button></span>
+            </div>
+          </div>
+        </div>
+        <div class="dlg-foot"><button type="button" class="btn ghost">Cancel</button><button type="button" class="btn ink">Create</button></div>
+      </div>
+      <figcaption><span class="st changed">changed</span> <b>New Workspace.</b> Adds an optional pre-filled switch key to the existing Name, Colour, Preferred display and Place it fields.</figcaption>
+    </figure>
+
+    <figure id="add-action">
+      <div class="dlg" role="dialog" aria-label="Add Workspace action">
+        <div class="dlg-head"><div><p class="eyebrow" style="margin-bottom:2px">Workspace · Code</p><h2>Add action</h2></div><button type="button" class="icon-btn" aria-label="Close"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body">
+          <div class="seg sm full"><button type="button" aria-pressed="true">When you switch to Code</button><button type="button">When you leave Code</button></div>
+          <div class="choices cols2" role="radiogroup">
+            <button type="button" class="choice" role="radio" aria-checked="true"><span class="radio"></span><b>Run a command</b><p>Runs with <code>sh -c</code>, 60-second limit.</p></button>
+            <button type="button" class="choice" role="radio" aria-checked="false"><span class="radio"></span><b>Switch to a Bench</b><p>Opens missing apps; when none exist: Make a Bench first.</p></button>
+            <button type="button" class="choice" role="radio" aria-checked="false"><span class="radio"></span><b>Open an app</b><p>App picker on macOS; bundle ID or name elsewhere.</p></button>
+            <button type="button" class="choice" role="radio" aria-checked="false"><span class="radio"></span><b>Open a URL</b><p>Only http, https and mailto URLs.</p></button>
+          </div>
+          <label class="field"><span class="lbl">Command</span><input type="text" class="mono" value='shortcuts run "Focus: Code"'></label>
+          <p class="faint small">On Windows and Linux: “Workspace actions run on macOS.”</p>
+        </div>
+        <div class="dlg-foot"><button type="button" class="btn ghost">Cancel</button><button type="button" class="btn ink">Add</button></div>
+      </div>
+      <figcaption><span class="st changed">changed</span> <b>Add Workspace action.</b> Moves the inline action adder into a guided dialog. Shows the disabled Make a Bench first rule and macOS note.</figcaption>
+    </figure>
+
+    <figure id="assign-display">
+      <div class="dlg" role="dialog" aria-label="Display assignment">
+        <div class="dlg-head"><div><p class="eyebrow" style="margin-bottom:2px">Workspace · Code</p><h2>Display assignment</h2></div><button type="button" class="icon-btn" aria-label="Close"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body">
+          <label class="field"><span class="lbl">Preferred display</span><select><option selected>HISENSE · Main</option><option>Built-in Retina Display</option><option>Main display</option></select><small class="faint">Shared with your other computers</small></label>
+          <label class="field"><span class="lbl">On this Mac</span><select><option>Same as preferred</option><option selected>Built-in Retina Display</option></select></label>
+          <div class="notice info"><span class="ic ic-info"></span><span>Showing on <b>Built-in Retina Display</b> on this Mac.</span></div>
+        </div>
+        <div class="dlg-foot"><button type="button" class="btn ghost why">Clear this display override</button><button type="button" class="btn ghost">Cancel</button><button type="button" class="btn ink">Save</button></div>
+      </div>
+      <figcaption><span class="st new">new</span> <b>Display assignment.</b> Opened by dragging a Workspace between displays or clicking Change in dialog, clarifying shared preference versus local override.</figcaption>
+    </figure>
+
+    <figure id="new-bar-preset">
+      <div class="dlg" role="dialog" aria-label="New bar preset">
+        <div class="dlg-head"><div><p class="eyebrow" style="margin-bottom:2px">Workspace bar</p><h2>New bar preset</h2></div><button type="button" class="icon-btn" aria-label="Close"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body">
+          <label class="field"><span class="lbl">Name</span><input type="text" value="Default copy" maxlength="40"><small class="faint">Up to 40 characters.</small></label>
+          <label class="field"><span class="lbl">Start from</span><select><option selected>Default (Read-only)</option><option>Night Glass</option></select></label>
+          <p class="sub small">Default stays read-only. Your new preset becomes active and editable immediately.</p>
+        </div>
+        <div class="dlg-foot"><button type="button" class="btn ghost">Cancel</button><button type="button" class="btn ink">Create preset</button></div>
+      </div>
+      <figcaption><span class="st changed">changed</span> <b>New bar preset.</b> Replaces immediate silent duplication with an explicit name and starting preset.</figcaption>
+    </figure>
+
+    <figure id="ai-usage">
+      <div class="dlg" role="dialog" aria-label="AI usage">
+        <div class="dlg-head"><div><p class="eyebrow" style="margin-bottom:2px">Workspace bar · AI usage widget</p><h2>AI usage</h2></div><button type="button" class="icon-btn" aria-label="Close"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body">
+          <div class="set-row" style="padding-top:0"><div><b>AI usage display</b><p>Each provider’s mark and its lowest remaining balance.</p></div><div class="seg sm"><button type="button">Lowest balance</button><button type="button" aria-pressed="true">By provider</button></div></div>
+          <div class="set-row"><div><b>Check interval</b><p>Checks added providers using your existing logins while the widget is visible.</p></div><select style="width:124px"><option>1 minute</option><option>2 minutes</option><option selected>5 minutes</option><option>10 minutes</option><option>15 minutes</option><option>30 minutes</option></select></div>
+          <div class="card" style="padding:2px 10px">
+            <div class="set-row"><div><b>Claude</b><p>Uses your Claude Code sign-in.</p></div><button type="button" class="btn xs">Remove</button></div>
+            <div class="set-row"><div><b>Codex</b><p>Uses your Codex CLI sign-in.</p></div><button type="button" class="btn xs">Remove</button></div>
+            <div class="set-row"><div><b>GitHub Copilot</b><p>Uses your GitHub CLI sign-in.</p></div><button type="button" class="btn xs ink">Add</button></div>
+            <div class="set-row"><div><b>Antigravity</b><p>Uses your Antigravity CLI sign-in.</p></div><button type="button" class="btn xs ink">Add</button></div>
+          </div>
+        </div>
+        <div class="dlg-foot"><span class="why">Reachable even when the bar is off.</span><button type="button" class="btn ink">Done</button></div>
+      </div>
+      <figcaption><span class="st changed">changed</span> <b>AI usage.</b> Moves the 7 widget-specific provider controls into a focused dialog opened from the AI usage widget row.</figcaption>
+    </figure>
+
+    <figure id="add-rule">
+      <div class="dlg" role="dialog" aria-label="Rule for JetBrains Rider">
+        <div class="dlg-head"><div><p class="eyebrow" style="margin-bottom:2px">Add rule · Step 2 of 2 (after Last used, Search or Manual ID)</p><h2>Rule for JetBrains Rider</h2></div><button type="button" class="icon-btn" aria-label="Close"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body">
+          <p class="mono faint small">com.jetbrains.rider</p>
+          <div class="choices cols2" role="radiogroup">
+            <button type="button" class="choice" role="radio" aria-checked="true"><span class="radio"></span><b>Float on its Workspace</b><p>Stays in its Workspace, where you put it.</p></button>
+            <button type="button" class="choice" role="radio" aria-checked="false"><span class="radio"></span><b>Exclude from management</b><p>Nimble never moves, sizes or hides it.</p></button>
+          </div>
+          <div class="card" style="padding:8px 10px">
+            <b class="small">What each rule means</b>
+            <table class="tbl">
+              <thead><tr><th>Effect</th><th>Use layout</th><th>Float</th><th>Exclude</th></tr></thead>
+              <tbody>
+                <tr><td>Tiled</td><td>Yes</td><td>No</td><td>No</td></tr>
+                <tr><td>Hides with its Workspace</td><td>Yes</td><td>Yes</td><td>No</td></tr>
+                <tr><td>Send to a Workspace</td><td>Yes</td><td>Yes</td><td>No</td></tr>
+                <tr><td>Bench opens it</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+                <tr><td>Bench places it</td><td>Yes</td><td>Keeps size</td><td>Not positioned</td></tr>
+                <tr><td>Status bar shows it</td><td>Yes</td><td>Yes</td><td>App name only</td></tr>
+              </tbody>
+            </table>
+            <p class="faint small">Exclude from management takes priority over Float on its Workspace and saved Bench placements.</p>
+          </div>
+        </div>
+        <div class="dlg-foot"><span class="why">Applies within a second.</span><button type="button" class="btn xs">Back</button><button type="button" class="btn xs ghost">Cancel</button><button type="button" class="btn ink xs">Add rule</button></div>
+      </div>
+      <figcaption><span class="st existing">existing</span> <b>Add App rule.</b> Step 1 picks last-used app, installed app search or manual ID; Step 2 chooses Float or Exclude with the full 6-row comparison table.</figcaption>
+    </figure>
+  </div>
+</div>
+</div>
+</div>
+<script src="study.js"></script>
+</body>
+</html>

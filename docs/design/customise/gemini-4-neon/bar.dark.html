@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workspace bar: persistent map, bar lens and widgets · Nimble design study</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+</head>
+<body>
+<nav class="export-nav" aria-label="Design study pages"><a href="index.dark.html">Index</a><a href="first-run.dark.html">01 First run</a><a href="workspaces.dark.html">02 Workspaces</a><a href="bar.dark.html" class=cur>03 Bar</a><a href="bar-presets.dark.html">04 Bar preset</a><a href="focus.dark.html">05 Focus</a><a href="keys.dark.html">06 Keys</a><a href="layout-spacing.dark.html">07 Layout</a><a href="app-rules.dark.html">08 App rules</a><a href="events.dark.html">09 Events</a><a href="dialogs.dark.html">10 Dialogs</a><a href="confirmations.dark.html">11 Confirmations</a><a href="disconnected.dark.html">12 Disconnected</a><a href="states.dark.html">13 States</a><a href="narrow.dark.html">14 Narrow</a><a href="platforms.dark.html">15 Platforms</a><span class="sep"></span><a href="workspaces.dark.html">← Previous</a><a href="bar-presets.dark.html">Next →</a><a class="theme-link" href="bar.html">View light</a></nav>
+<div class="nb" data-theme="dark">
+<div class="board-wrap">
+
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">03 · Workspace bar · macOS only</p>
+      <h1>Workspace bar with the desktop map kept in view</h1>
+      <p class="lede">The Live Desktop Map stays in the centre column with the bar highlighted across both displays, and a real-size clickable bar lens opens beneath it. Click any reading on the bar lens to highlight its widget row beside it. All six preset sections keep their exact source names and order, with every control drawn on page 04.</p>
+    </div>
+    <div class="issues"><span class="issue">Persistent map</span><span class="issue">Clickable bar lens</span><span class="issue">Source section names</span></div>
+  </div>
+
+  <div class="win">
+    
+    <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span style="margin:0 auto;padding-right:42px">Nimble</span></div>
+    <header class="toolbar">
+      <div class="logo">
+  <svg viewBox="0 0 120 120" role="img" aria-label="Nimble">
+    <rect x="14" y="16" width="42" height="88" rx="11" fill="currentColor"></rect>
+    <rect x="64" y="64" width="42" height="40" rx="11" fill="currentColor" opacity="0.34"></rect>
+    <rect x="64" y="16" width="42" height="40" rx="11" fill="var(--accent)" transform="translate(6 -7) rotate(-13 85 36)"></rect>
+  </svg>
+  <span aria-hidden="true">n<span class="ni">ı</span>mble</span>
+</div>
+      <nav class="seg" aria-label="Sections">
+        <button type="button" aria-current="page">Workspaces</button>
+        <button type="button" aria-current="false">Benches</button>
+        <button type="button" aria-current="false">Leader Cuts</button>
+      </nav>
+      
+      <div class="tb-right">
+        <span class="tb-status"><span>Leaders</span><span class="live"></span><kbd class="kc xs">Right ⌘</kbd></span>
+        <button type="button" class="gear" aria-label="Settings"><span class="ic ic-gear"></span></button>
+        <span class="tb-ver"><span class="mono">0.37.0</span><span class="chan">Edge</span></span>
+      </div>
+    </header>
+    
+        <div class="mgr" style="position:relative">
+          <div class="mgr-state"><span class="live"></span><b>Managing windows</b><span class="why">2 displays · 14 windows tiled</span></div>
+          <div class="mgr-acts">
+            <button type="button" class="btn sm"><span class="ic ic-pause sm"></span>Pause</button>
+            <button type="button" class="btn sm">More <span class="ic ic-down sm faint"></span></button>
+          </div>
+        </div>
+    <div class="studio">
+      
+    <aside class="list-pane" aria-label="Workspaces and desktop layers">
+      <div class="lp-head">
+        <h1>Workspaces</h1>
+        <div class="row" style="gap:4px">
+          <a class="btn ink xs" href="dialogs.dark.html#new-workspace" style="text-decoration:none"><span class="ic ic-plus sm"></span>New</a>
+          <button type="button" class="icon-btn" aria-label="Fold sidebar" title="Fold sidebar"><span class="ic ic-chevback"></span></button>
+        </div>
+      </div>
+      <p class="lp-sub"><span>7 Workspaces</span></p>
+      <ul class="wkl" aria-label="Workspace order"><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c1">1</span><span class="wkr-txt"><b>Code</b><small><span class="state focused"><span class="mark-focused"></span>Focused · HISENSE</span></small></span><kbd class="kc xs">⌥1</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c2">2</span><span class="wkr-txt"><b>Web</b><small>HISENSE</small></span><kbd class="kc xs">⌥2</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">3</span><span class="wkr-txt"><b>Chat</b><small>HISENSE</small></span><kbd class="kc xs">⌥3</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c6">4</span><span class="wkr-txt"><b>Design</b><small>HISENSE</small></span><kbd class="kc xs">⌥4</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c4">5</span><span class="wkr-txt"><b>Docs</b><small>HISENSE</small></span><kbd class="kc xs">⌥5</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c5">6</span><span class="wkr-txt"><b>Mail</b><small><span class="state"><span class="mark-active"></span>Active · Built-in</span></small></span><kbd class="kc xs">⌥6</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">7</span><span class="wkr-txt"><b>Notes</b><small>Built-in</small></span><kbd class="kc xs">⌥7</kbd></a></li></ul>
+      <small class="faint" style="padding:0 5px;font-size:10.5px">Reorder with ⌥ ↑ or ⌥ ↓.</small>
+      <p class="lp-group">Appearance</p>
+      <ul class="wkl">
+        
+        <li><a class="navr sel" href="bar.dark.html">
+          <span class="navic"><span class="ic ic-bar"></span></span>
+          <span><b>Workspace bar <span class="live" style="width:6px;height:6px;box-shadow:none"></span></b><small>On · Night Glass · 2 displays</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="focus.dark.html">
+          <span class="navic"><span class="ic ic-focus"></span></span>
+          <span><b>Focus highlight <span class="live" style="width:6px;height:6px;box-shadow:none"></span></b><small>On · Frame</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+      </ul>
+      <p class="lp-group">Behaviour</p>
+      <ul class="wkl">
+        <li><a class="navr" href="keys.dark.html">
+          <span class="navic"><span class="ic ic-key"></span></span>
+          <span><b>Keys</b><small>31 set</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="layout-spacing.dark.html">
+          <span class="navic"><span class="ic ic-tiles"></span></span>
+          <span><b>Layout and spacing</b><small>Tiles · 8 pt · Animated</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="app-rules.dark.html">
+          <span class="navic"><span class="ic ic-float"></span></span>
+          <span><b>App rules</b><small>6 rules · OpenWhispr</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="events.dark.html">
+          <span class="navic"><span class="ic ic-play"></span></span>
+          <span><b>Events</b><small>2 hooks · 1 failed</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+      </ul>
+    </aside>
+      <div class="lc-resizer"></div>
+
+      <!-- Centre: Persistent Desktop Map + Real-size Bar Lens -->
+      <section class="centre-col" style="position:relative">
+        <span class="ann at" style="right:10px;top:-10px">1</span>
+        
+    <div class="stage-head">
+      <div>
+        <h2>Your desktop</h2>
+        <p class="faint small">Selecting a Workspace here does not switch to it.</p>
+      </div>
+      
+    </div>
+    <div data-panel="mapview:visual" class="desk-map">
+      
+        <div class="disp-unit">
+          <div class="disp-unit-head"><b><span class="ic ic-display sm"></span>HISENSE <span class="tag info" style="height:17px;font-size:10px">Main</span></b><span class="faint small">Tiles · 8 pt</span></div>
+          <div class="disp-bezel"><div class="disp-screen">
+            <a href="bar.dark.html" class="mini-bar sel-ring" title="Inspect Workspace bar on HISENSE">
+              <span>Code</span>
+              <span class="mb-ws"><span class="mb-slot on">1</span><span class="mb-slot">2</span><span class="mb-slot">3</span><span class="mb-slot">4</span><span class="mb-slot">5</span></span>
+              <span>18% · 13:49</span>
+            </a>
+            <div class="mini-tiles">
+              <a href="focus.dark.html" class="mini-win focused-ring" title="Inspect Focus highlight">
+                <div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Zed</span></div>
+              </a>
+              <div class="mini-stack">
+                <div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Ghostty</span></div></div>
+                <div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Safari</span></div></div>
+              </div>
+            </div>
+          </div></div>
+          <div class="disp-dock">
+            <a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c1">1</span>Code <span class="mark-focused"></span></a>
+            <a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c2">2</span>Web</a>
+            <a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c3">3</span>Chat</a>
+            <a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c6">4</span>Design</a>
+            <a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c4">5</span>Docs</a>
+            <a href="dialogs.dark.html#new-workspace" class="ws-pill-add" aria-label="New Workspace on HISENSE"><span class="ic ic-plus sm"></span></a>
+          </div>
+        </div>
+      <div class="disp-unit active-layer">
+        <div class="disp-unit-head"><b><span class="ic ic-laptop sm"></span>Built-in Retina Display</b><span class="faint small">Notch</span></div>
+        <div class="disp-bezel"><div class="disp-screen">
+          <a href="bar.dark.html" class="mini-bar sel-ring" title="Inspect Workspace bar on Built-in">
+            <span>Mail</span>
+            <span class="mb-notch"><span class="mb-slot act">6</span><span class="mb-cam"></span><span class="mb-slot">7</span></span>
+            <span>94% · 13:49</span>
+          </a>
+          <div class="mini-tiles single"><div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Mail</span></div></div></div>
+        </div></div>
+        <div class="disp-dock"><a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c5">6</span>Mail <span class=mark-active></span></a><a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c3">7</span>Notes</a><a href="dialogs.dark.html#new-workspace" class="ws-pill-add" aria-label="New Workspace on Built-in"><span class="ic ic-plus sm"></span></a></div>
+      </div>
+    </div>
+    
+
+        <div class="lens-card" style="position:relative">
+          <span class="ann at" style="right:-8px;top:-8px">2</span>
+          <div class="stage-head">
+            <h3 style="font-size:12.5px;font-weight:650">Bar close-up</h3>
+            <div class="seg sm" data-tabs="bardisp" role="tablist">
+              <button type="button" data-tab="builtin" aria-selected="true">Built-in (Notch)</button>
+              <button type="button" data-tab="hisense" aria-selected="false">HISENSE (External)</button>
+            </div>
+          </div>
+
+          <div id="bar-live-stage" class="bar-stage">
+            <div data-panel="bardisp:builtin" class="live-bar">
+              <div class="bar-cap">
+                <button type="button" class="bar-item" data-bar-widget="frontApp">Zed</button>
+                <span class="bar-div"></span>
+                <button type="button" class="bar-item" data-bar-widget="ai">AI 84%</button>
+              </div>
+              <div class="bar-notch">
+                <button type="button" class="bar-item ws-cur" data-bar-widget="workspaces">1</button>
+                <button type="button" class="bar-item" data-bar-widget="workspaces">2</button>
+                <span class="bar-cam" aria-hidden="true"></span>
+                <button type="button" class="bar-item" data-bar-widget="workspaces">6</button>
+                <button type="button" class="bar-item" data-bar-widget="workspaces">7</button>
+              </div>
+              <div class="bar-cap">
+                <button type="button" class="bar-item" data-bar-widget="cpu">CPU 18%</button>
+                <span class="bar-div"></span>
+                <button type="button" class="bar-item" data-bar-widget="memory">62%</button>
+                <span class="bar-div"></span>
+                <button type="button" class="bar-item" data-bar-widget="battery">94%</button>
+                <span class="bar-div"></span>
+                <button type="button" class="bar-item" data-bar-widget="volume">65%</button>
+                <span class="bar-div"></span>
+                <button type="button" class="bar-item" data-bar-widget="clock">13:49</button>
+              </div>
+            </div>
+
+            <div data-panel="bardisp:hisense" hidden class="live-bar">
+              <div class="bar-cap"><button type="button" class="bar-item" data-bar-widget="frontApp">Zed</button></div>
+              <div class="bar-notch">
+                <button type="button" class="bar-item ws-cur" data-bar-widget="workspaces">1</button>
+                <button type="button" class="bar-item" data-bar-widget="workspaces">2</button>
+                <button type="button" class="bar-item" data-bar-widget="workspaces">3</button>
+                <button type="button" class="bar-item" data-bar-widget="workspaces">4</button>
+                <button type="button" class="bar-item" data-bar-widget="workspaces">5</button>
+              </div>
+              <div class="bar-cap">
+                <button type="button" class="bar-item" data-bar-widget="cpu">CPU 18%</button>
+                <span class="bar-div"></span>
+                <button type="button" class="bar-item" data-bar-widget="clock">13:49</button>
+              </div>
+            </div>
+
+            <div class="bar-stage-hint">
+              <span id="bar-selection-hint">Click any reading above to highlight its widget row beside the map.</span>
+              <span>Reserves room above tiled windows</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="col-rule"></div>
+
+      <!-- Right: Bar Inspector -->
+      <aside class="insp-col" style="position:relative">
+        <span class="ann at" style="right:10px;top:-10px">3</span>
+        <div class="stage-head">
+          <div>
+            <h2 style="font-size:18px">Workspace bar</h2>
+            <p class="faint small">Switch Workspaces from the top of each display.</p>
+          </div>
+          <div class="row" style="gap:7px">
+            <span class="small"><b>Show Workspace bar</b></span>
+            <button type="button" class="sw" role="switch" aria-checked="true" aria-label="Show Workspace bar"></button>
+          </div>
+        </div>
+
+        <div class="notice warn" style="align-items:center;justify-content:space-between">
+          <span><b>Hide the macOS menu bar:</b> set Automatically hide and show the menu bar to Always.</span>
+          <button type="button" class="btn xs">Open System Settings</button>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><h3>Preset</h3><p class="faint small">Changes show on every bar as you make them.</p></div>
+            <a href="bar-presets.dark.html" class="btn ink xs">Edit all 6 sections</a>
+          </div>
+          <div class="row" style="gap:6px">
+            <select aria-label="Preset" style="flex:1;min-width:120px">
+              <option>Default (Read-only)</option>
+              <option selected>Night Glass</option>
+              <option>Minimal</option>
+            </select>
+            <a href="dialogs.dark.html#new-bar-preset" class="btn xs">Duplicate</a>
+            <a href="confirmations.dark.html#bar-preset-rename" class="btn xs">Rename</a>
+            <a href="confirmations.dark.html#bar-preset-delete" class="btn xs danger">Delete</a>
+          </div>
+          <div class="set-row" style="padding-bottom:2px">
+            <div><b>Theme</b></div>
+            <div class="seg sm"><button type="button" data-bar-theme="glass" aria-pressed="true">Glass</button><button type="button" data-bar-theme="black">Black</button></div>
+          </div>
+          <div class="set-row" style="padding-bottom:0">
+            <div><b>Current</b></div>
+            <div class="seg sm"><button type="button" data-bar-marker="pill" aria-pressed="true">Pill</button><button type="button" data-bar-marker="ring">Ring</button><button type="button" data-bar-marker="bar">Bar</button><button type="button" data-bar-marker="dot">Dot</button></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><h3>Built-in Retina Display</h3><p class="faint small">Capsules by default, with Workspaces beside the camera.</p></div>
+          </div>
+          <div class="seg sm" style="flex-wrap:wrap">
+            <button type="button" aria-pressed="true">Default</button>
+            <button type="button">Capsules</button>
+            <button type="button">Centre wing</button>
+            <button type="button">Full bar</button>
+            <button type="button">Left rail</button>
+            <button type="button">Right rail</button>
+          </div>
+          <div style="display:grid;gap:5px;margin-top:2px">
+            <div class="act-row" data-widget-row="frontApp"><span class="ic ic-grip sm faint"></span><span class="tag info" style="justify-content:center">L</span><span><b>Front app</b></span><div class="row" style="gap:4px"><button type="button" class="btn xs" disabled>Up</button><button type="button" class="btn xs">Down</button><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Show Front app"></button></div></div>
+            <div class="act-row" data-widget-row="workspaces"><span class="ic ic-grip sm faint"></span><span class="tag info" style="justify-content:center">C</span><span><b>Workspaces</b></span><div class="row" style="gap:4px"><button type="button" class="btn xs">Up</button><button type="button" class="btn xs">Down</button><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Show Workspaces"></button></div></div>
+            <div class="act-row" data-widget-row="ai"><span class="ic ic-grip sm faint"></span><span class="tag info" style="justify-content:center">L</span><span><b>AI usage</b><small><a href="dialogs.dark.html#ai-usage">Providers and interval</a></small></span><div class="row" style="gap:4px"><button type="button" class="btn xs">Up</button><button type="button" class="btn xs">Down</button><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Show AI usage"></button></div></div>
+            <div class="act-row" data-widget-row="cpu"><span class="ic ic-grip sm faint"></span><span class="tag line" style="justify-content:center">R</span><span><b>CPU</b></span><div class="row" style="gap:4px"><button type="button" class="btn xs">Up</button><button type="button" class="btn xs">Down</button><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Show CPU"></button></div></div>
+            <div class="act-row" data-widget-row="memory"><span class="ic ic-grip sm faint"></span><span class="tag line" style="justify-content:center">R</span><span><b>Memory</b></span><div class="row" style="gap:4px"><button type="button" class="btn xs">Up</button><button type="button" class="btn xs">Down</button><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Show Memory"></button></div></div>
+            <div class="act-row" data-widget-row="battery"><span class="ic ic-grip sm faint"></span><span class="tag line" style="justify-content:center">R</span><span><b>Battery</b></span><div class="row" style="gap:4px"><button type="button" class="btn xs">Up</button><button type="button" class="btn xs">Down</button><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Show Battery"></button></div></div>
+            <div class="act-row" data-widget-row="volume"><span class="ic ic-grip sm faint"></span><span class="tag line" style="justify-content:center">R</span><span><b>Volume</b></span><div class="row" style="gap:4px"><button type="button" class="btn xs">Up</button><button type="button" class="btn xs">Down</button><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Show Volume"></button></div></div>
+            <div class="act-row" data-widget-row="clock"><span class="ic ic-grip sm faint"></span><span class="tag line" style="justify-content:center">R</span><span><b>Clock</b></span><div class="row" style="gap:4px"><button type="button" class="btn xs">Up</button><button type="button" class="btn xs" disabled>Down</button><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Show Clock"></button></div></div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>Desktop map stays visible</b><p>Selecting Workspace bar keeps the same desktop map in the centre so the relationship between the bar, displays and window spacing remains clear.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">2</span><b>Clickable readings</b><p>Click Zed, AI 84%, 1, CPU 18%, 62%, 94%, 65% or 13:49 on the close-up bar to highlight its exact widget row on the right. Every reading fits cleanly without clipping.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">3</span><b>Everyday inline, deep tuning in editor</b><p>Everyday preset selection, Theme, Current, per-display layout and widgets live here. AI usage opens in a focused dialog; all 6 preset sections (46 fields) open in page 04.</p><span class="st changed">changed</span></div>
+  </aside>
+</div>
+</div>
+</div>
+<script src="study.js"></script>
+</body>
+</html>

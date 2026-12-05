@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Layout and spacing: preview, animation and gaps · Nimble design study</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+</head>
+<body>
+<nav class="export-nav" aria-label="Design study pages"><a href="index.dark.html">Index</a><a href="first-run.dark.html">01 First run</a><a href="workspaces.dark.html">02 Workspaces</a><a href="bar.dark.html">03 Bar</a><a href="bar-presets.dark.html">04 Bar preset</a><a href="focus.dark.html">05 Focus</a><a href="keys.dark.html">06 Keys</a><a href="layout-spacing.dark.html" class=cur>07 Layout</a><a href="app-rules.dark.html">08 App rules</a><a href="events.dark.html">09 Events</a><a href="dialogs.dark.html">10 Dialogs</a><a href="confirmations.dark.html">11 Confirmations</a><a href="disconnected.dark.html">12 Disconnected</a><a href="states.dark.html">13 States</a><a href="narrow.dark.html">14 Narrow</a><a href="platforms.dark.html">15 Platforms</a><span class="sep"></span><a href="keys.dark.html">← Previous</a><a href="app-rules.dark.html">Next →</a><a class="theme-link" href="layout-spacing.html">View light</a></nav>
+<div class="nb" data-theme="dark">
+<div class="board-wrap">
+
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">07 · Behaviour · Layout and spacing</p>
+      <h1>Layout, animation and spacing around one measured preview</h1>
+      <p class="lede">Merges Layout and animation with Spacing so switching between Tiles and Accordion updates the live spacing diagram immediately. Draws all three Easing options, Floating windows, linked and split inner/outer gaps, Accordion offset, per-display overrides and disconnected rules.</p>
+    </div>
+    <div class="issues"><span class="issue">Merged screen</span><span class="issue">Measured preview</span><span class="issue">Per-display gaps</span></div>
+  </div>
+
+  <div class="win">
+    
+    <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span style="margin:0 auto;padding-right:42px">Nimble</span></div>
+    <header class="toolbar">
+      <div class="logo">
+  <svg viewBox="0 0 120 120" role="img" aria-label="Nimble">
+    <rect x="14" y="16" width="42" height="88" rx="11" fill="currentColor"></rect>
+    <rect x="64" y="64" width="42" height="40" rx="11" fill="currentColor" opacity="0.34"></rect>
+    <rect x="64" y="16" width="42" height="40" rx="11" fill="var(--accent)" transform="translate(6 -7) rotate(-13 85 36)"></rect>
+  </svg>
+  <span aria-hidden="true">n<span class="ni">ı</span>mble</span>
+</div>
+      <nav class="seg" aria-label="Sections">
+        <button type="button" aria-current="page">Workspaces</button>
+        <button type="button" aria-current="false">Benches</button>
+        <button type="button" aria-current="false">Leader Cuts</button>
+      </nav>
+      
+      <div class="tb-right">
+        <span class="tb-status"><span>Leaders</span><span class="live"></span><kbd class="kc xs">Right ⌘</kbd></span>
+        <button type="button" class="gear" aria-label="Settings"><span class="ic ic-gear"></span></button>
+        <span class="tb-ver"><span class="mono">0.37.0</span><span class="chan">Edge</span></span>
+      </div>
+    </header>
+    
+        <div class="mgr" style="position:relative">
+          <div class="mgr-state"><span class="live"></span><b>Managing windows</b><span class="why">2 displays · 14 windows tiled</span></div>
+          <div class="mgr-acts">
+            <button type="button" class="btn sm"><span class="ic ic-pause sm"></span>Pause</button>
+            <button type="button" class="btn sm">More <span class="ic ic-down sm faint"></span></button>
+          </div>
+        </div>
+    <div class="studio">
+      
+    <aside class="list-pane" aria-label="Workspaces and desktop layers">
+      <div class="lp-head">
+        <h1>Workspaces</h1>
+        <div class="row" style="gap:4px">
+          <a class="btn ink xs" href="dialogs.dark.html#new-workspace" style="text-decoration:none"><span class="ic ic-plus sm"></span>New</a>
+          <button type="button" class="icon-btn" aria-label="Fold sidebar" title="Fold sidebar"><span class="ic ic-chevback"></span></button>
+        </div>
+      </div>
+      <p class="lp-sub"><span>7 Workspaces</span></p>
+      <ul class="wkl" aria-label="Workspace order"><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c1">1</span><span class="wkr-txt"><b>Code</b><small><span class="state focused"><span class="mark-focused"></span>Focused · HISENSE</span></small></span><kbd class="kc xs">⌥1</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c2">2</span><span class="wkr-txt"><b>Web</b><small>HISENSE</small></span><kbd class="kc xs">⌥2</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">3</span><span class="wkr-txt"><b>Chat</b><small>HISENSE</small></span><kbd class="kc xs">⌥3</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c6">4</span><span class="wkr-txt"><b>Design</b><small>HISENSE</small></span><kbd class="kc xs">⌥4</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c4">5</span><span class="wkr-txt"><b>Docs</b><small>HISENSE</small></span><kbd class="kc xs">⌥5</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c5">6</span><span class="wkr-txt"><b>Mail</b><small><span class="state"><span class="mark-active"></span>Active · Built-in</span></small></span><kbd class="kc xs">⌥6</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">7</span><span class="wkr-txt"><b>Notes</b><small>Built-in</small></span><kbd class="kc xs">⌥7</kbd></a></li></ul>
+      <small class="faint" style="padding:0 5px;font-size:10.5px">Reorder with ⌥ ↑ or ⌥ ↓.</small>
+      <p class="lp-group">Appearance</p>
+      <ul class="wkl">
+        
+        <li><a class="navr" href="bar.dark.html">
+          <span class="navic"><span class="ic ic-bar"></span></span>
+          <span><b>Workspace bar <span class="live" style="width:6px;height:6px;box-shadow:none"></span></b><small>On · Night Glass · 2 displays</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="focus.dark.html">
+          <span class="navic"><span class="ic ic-focus"></span></span>
+          <span><b>Focus highlight <span class="live" style="width:6px;height:6px;box-shadow:none"></span></b><small>On · Frame</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+      </ul>
+      <p class="lp-group">Behaviour</p>
+      <ul class="wkl">
+        <li><a class="navr" href="keys.dark.html">
+          <span class="navic"><span class="ic ic-key"></span></span>
+          <span><b>Keys</b><small>31 set</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr sel" href="layout-spacing.dark.html">
+          <span class="navic"><span class="ic ic-tiles"></span></span>
+          <span><b>Layout and spacing</b><small>Tiles · 8 pt · Animated</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="app-rules.dark.html">
+          <span class="navic"><span class="ic ic-float"></span></span>
+          <span><b>App rules</b><small>6 rules · OpenWhispr</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="events.dark.html">
+          <span class="navic"><span class="ic ic-play"></span></span>
+          <span><b>Events</b><small>2 hooks · 1 failed</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+      </ul>
+    </aside>
+      <div class="lc-resizer"></div>
+
+      <!-- Centre: Persistent Desktop Map + Measured Spacing Diagram Lens -->
+      <section class="centre-col">
+        
+    <div class="stage-head">
+      <div>
+        <h2>Your desktop</h2>
+        <p class="faint small">Selecting a Workspace here does not switch to it.</p>
+      </div>
+      
+    </div>
+    <div data-panel="mapview:visual" class="desk-map">
+      
+        <div class="disp-unit active-layer">
+          <div class="disp-unit-head"><b><span class="ic ic-display sm"></span>HISENSE <span class="tag info" style="height:17px;font-size:10px">Main</span></b><span class="faint small">Tiles · 8 pt</span></div>
+          <div class="disp-bezel"><div class="disp-screen">
+            <a href="bar.dark.html" class="mini-bar" title="Inspect Workspace bar on HISENSE">
+              <span>Code</span>
+              <span class="mb-ws"><span class="mb-slot on">1</span><span class="mb-slot">2</span><span class="mb-slot">3</span><span class="mb-slot">4</span><span class="mb-slot">5</span></span>
+              <span>18% · 13:49</span>
+            </a>
+            <div class="mini-tiles">
+              <a href="focus.dark.html" class="mini-win focused-ring" title="Inspect Focus highlight">
+                <div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Zed</span></div>
+              </a>
+              <div class="mini-stack">
+                <div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Ghostty</span></div></div>
+                <div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Safari</span></div></div>
+              </div>
+            </div>
+          </div></div>
+          <div class="disp-dock">
+            <a href="workspaces.dark.html" class="ws-pill sel"><span class="plate xs c1">1</span>Code <span class="mark-focused"></span></a>
+            <a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c2">2</span>Web</a>
+            <a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c3">3</span>Chat</a>
+            <a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c6">4</span>Design</a>
+            <a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c4">5</span>Docs</a>
+            <a href="dialogs.dark.html#new-workspace" class="ws-pill-add" aria-label="New Workspace on HISENSE"><span class="ic ic-plus sm"></span></a>
+          </div>
+        </div>
+      <div class="disp-unit">
+        <div class="disp-unit-head"><b><span class="ic ic-laptop sm"></span>Built-in Retina Display</b><span class="faint small">Notch</span></div>
+        <div class="disp-bezel"><div class="disp-screen">
+          <a href="bar.dark.html" class="mini-bar" title="Inspect Workspace bar on Built-in">
+            <span>Mail</span>
+            <span class="mb-notch"><span class="mb-slot act">6</span><span class="mb-cam"></span><span class="mb-slot">7</span></span>
+            <span>94% · 13:49</span>
+          </a>
+          <div class="mini-tiles single"><div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Mail</span></div></div></div>
+        </div></div>
+        <div class="disp-dock"><a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c5">6</span>Mail <span class=mark-active></span></a><a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c3">7</span>Notes</a><a href="dialogs.dark.html#new-workspace" class="ws-pill-add" aria-label="New Workspace on Built-in"><span class="ic ic-plus sm"></span></a></div>
+      </div>
+    </div>
+    
+        <div class="lens-card">
+          <div class="stage-head">
+            <div><h3 style="font-size:12.5px;font-weight:650">Spacing preview</h3><p class="faint small">HISENSE has its own spacing. Nimble’s own window isn’t tiled.</p></div>
+            <select style="width:170px" aria-label="Preview display"><option selected>HISENSE · Main</option><option>Built-in Retina Display</option></select>
+          </div>
+          <svg viewBox="0 0 600 170" style="width:100%;height:auto" role="img" aria-label="HISENSE with Workspace bar reserved and window gaps">
+            <rect x="0" y="0" width="600" height="170" rx="9" fill="var(--surface-2)" stroke="var(--line-2)"/>
+            <rect x="8" y="6" width="584" height="18" rx="4" fill="var(--disp-bezel)" opacity="0.82"/>
+            <text x="300" y="18" fill="#fff" font-size="9.5" text-anchor="middle" font-family="var(--mono)">Workspace bar space reserved</text>
+            <text x="300" y="34" fill="var(--ink-3)" font-size="9.5" text-anchor="middle" font-family="var(--mono)">14 top</text>
+            <rect x="18" y="40" width="276" height="114" rx="6" fill="var(--bg)" stroke="var(--accent)" stroke-width="1.5"/>
+            <rect x="306" y="40" width="276" height="52" rx="6" fill="var(--bg)" stroke="var(--line-2)"/>
+            <rect x="306" y="102" width="276" height="52" rx="6" fill="var(--bg)" stroke="var(--line-2)"/>
+            <text x="300" y="100" fill="var(--accent)" font-size="10" font-weight="600" text-anchor="middle" font-family="var(--mono)">8</text>
+            <text x="444" y="100" fill="var(--accent)" font-size="10" font-weight="600" text-anchor="middle" font-family="var(--mono)">10</text>
+            <text x="300" y="165" fill="var(--ink-3)" font-size="9.5" text-anchor="middle" font-family="var(--mono)">12 bottom · 12 left · 12 right</text>
+          </svg>
+        </div>
+      </section>
+
+      <div class="col-rule"></div>
+
+      <!-- Right: Full Layout, Animation and Spacing Inspector -->
+      <aside class="insp-col">
+        <div class="stage-head">
+          <div><h2 style="font-size:18px">Layout and spacing</h2><p class="faint small">In points. Changes apply within a second while Nimble manages windows.</p></div>
+        </div>
+
+        <section id="layout" class="card">
+          <h3>Layout</h3>
+          <p class="faint small">The default for every Workspace.</p>
+          <div class="choices cols2" role="radiogroup">
+            <button type="button" class="choice" role="radio" aria-checked="true"><span class="radio"></span><b>Tiles</b><p>Windows share the display side by side, splitting again as more open.</p></button>
+            <button type="button" class="choice" role="radio" aria-checked="false"><span class="radio"></span><b>Accordion</b><p>Windows overlap, each offset so its edge stays in reach.</p></button>
+          </div>
+          <p class="faint small"><kbd class="kc xs">⌥ T</kbd> switches the focused group between the two until management restarts. It doesn’t change this setting.</p>
+        </section>
+
+        <section id="animation" class="card">
+          <div class="card-head"><h3>Animation</h3><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Animate retiling"></button></div>
+          <p class="faint small">Windows glide to their tiles when the layout changes. Workspace switches don’t animate.</p>
+          <div class="set-row" style="padding:4px 0"><div><b>Duration</b><p>0 to 500 ms</p></div><input type="number" value="180" style="width:90px" aria-label="Duration in ms"></div>
+          <div class="field">
+            <span class="lbl">Easing</span>
+            <div class="choices cols3" role="radiogroup">
+              <button type="button" class="choice" role="radio" aria-checked="true"><span class="radio"></span><b>Ease out</b><p>Quick to start, settling gently.</p></button>
+              <button type="button" class="choice" role="radio" aria-checked="false"><span class="radio"></span><b>Ease in-out</b><p>Gentle at both ends.</p></button>
+              <button type="button" class="choice" role="radio" aria-checked="false"><span class="radio"></span><b>Linear</b><p>A constant speed.</p></button>
+            </div>
+          </div>
+          <p class="faint small">Windows that can’t keep up jump to their tiles, and nothing animates while macOS is set to Reduce motion.</p>
+        </section>
+
+        <section id="floating" class="card">
+          <h3>Floating windows</h3>
+          <p class="sub small">A floating window stays in its Workspace, above the tiles, where you put it. It hides and returns with its Workspace like any other window.</p>
+          <div class="row" style="justify-content:space-between">
+            <span class="small"><kbd class="kc xs">⌥ F</kbd> floats or tiles the focused window</span>
+            <a href="app-rules.dark.html" class="link-btn">Floats · 4</a>
+          </div>
+          <p class="faint small">OpenWhispr follows focus instead.</p>
+        </section>
+
+        <section id="gaps" class="card">
+          <h3>Between windows</h3>
+          <div class="row" style="justify-content:space-between"><span class="small">Same both ways</span><button type="button" class="sw" role="switch" aria-checked="false" aria-label="Same both ways"></button></div>
+          <div class="cards-2col">
+            <label class="field"><span class="lbl">Side by side (pt)</span><input type="number" value="8"></label>
+            <label class="field"><span class="lbl">Stacked (pt)</span><input type="number" value="10"></label>
+          </div>
+          <h3 style="padding-top:6px;border-top:1px solid var(--line)">Around the edge</h3>
+          <div class="row" style="justify-content:space-between"><span class="small">Same on every side</span><button type="button" class="sw" role="switch" aria-checked="false" aria-label="Same on every side"></button></div>
+          <div class="edge-grid">
+            <div style="grid-column:2;grid-row:1;width:72px"><input type="number" value="14" aria-label="Top gap"></div>
+            <div style="grid-column:1;grid-row:2;width:72px"><input type="number" value="12" aria-label="Left gap"></div>
+            <div class="edge-screen">Screen</div>
+            <div style="grid-column:3;grid-row:2;width:72px"><input type="number" value="12" aria-label="Right gap"></div>
+            <div style="grid-column:2;grid-row:3;width:72px"><input type="number" value="12" aria-label="Bottom gap"></div>
+          </div>
+          <div class="set-row" style="padding-bottom:0"><div><b>Accordion offset</b></div><input type="number" value="30" style="width:84px" aria-label="Accordion offset"></div>
+        </section>
+
+        <section id="per-display" class="card">
+          <h3>Each display</h3>
+          <p class="faint small">Window gaps start at the edge of the area left by the Workspace bar.</p>
+          <div class="set-row"><div><b>HISENSE · Main</b><p>Own spacing (empty fields use the shared value, shown in grey)</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Own spacing for HISENSE"></button></div>
+          <div class="set-row"><div><b>Built-in Retina Display</b><p>Shared spacing · 8 side by side · 10 stacked · 14 top · 12 bottom · 12 left · 12 right</p></div><button type="button" class="sw" role="switch" aria-checked="false" aria-label="Own spacing for Built-in"></button></div>
+          <div class="set-row"><div><b>Dell 27"</b><p>Not connected · kept for when it is · 16 top</p></div><button type="button" class="btn xs ghost">Remove</button></div>
+          <p class="faint small">When no displays are reported: “No connected displays were reported.”</p>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><b>Merged without losing a field</b><p>Combines Layout, Animation (Ease out, Ease in-out, Linear), Floating windows, Between windows, Around the edge, Accordion offset and Each display overrides in one view.</p><span class="st changed">changed</span></div>
+  </aside>
+</div>
+</div>
+</div>
+<script src="study.js"></script>
+</body>
+</html>

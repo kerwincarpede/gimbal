@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Management, map, file and save states · Nimble design study</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+</head>
+<body>
+<nav class="export-nav" aria-label="Design study pages"><a href="index.html">Index</a><a href="first-run.html">01 First run</a><a href="workspaces.html">02 Workspaces</a><a href="bar.html">03 Bar</a><a href="bar-presets.html">04 Bar preset</a><a href="focus.html">05 Focus</a><a href="keys.html">06 Keys</a><a href="layout-spacing.html">07 Layout</a><a href="app-rules.html">08 App rules</a><a href="events.html">09 Events</a><a href="dialogs.html">10 Dialogs</a><a href="confirmations.html">11 Confirmations</a><a href="disconnected.html">12 Disconnected</a><a href="states.html" class=cur>13 States</a><a href="narrow.html">14 Narrow</a><a href="platforms.html">15 Platforms</a><span class="sep"></span><a href="disconnected.html">← Previous</a><a href="narrow.html">Next →</a><a class="theme-link" href="states.dark.html">View dark</a></nav>
+<div class="nb" data-theme="light">
+<div class="board-wrap">
+
+<div class="board solo" style="gap:22px">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">13 · States · map states, management strip, file and save notices</p>
+      <h1>Every management, map, file and save state in one reference</h1>
+      <p class="lede">Every state from <code>managementState.ts</code>, <code>ManagementStrip.tsx</code> and <code>WorkspacesPage.tsx</code> drawn visibly with its own link anchor, alongside how the Desktop Map looks in each mode.</p>
+    </div>
+    <div class="issues"><span class="issue">6 map states</span><span class="issue">10 strip states</span><span class="issue">File and save lines</span></div>
+  </div>
+
+  <h2 style="font-size:15px">The desktop map in each state</h2>
+  <div class="gallery" style="--cols:3">
+    <figure id="map-off">
+      <div class="disp-unit">
+        <div class="disp-unit-head"><b><span class="ic ic-display sm"></span>HISENSE</b><span class="tag line">Off</span></div>
+        <div class="disp-bezel"><div class="disp-screen"><div class="mini-loose">
+          <div class="mini-win" style="left:4px;top:6px;z-index:2"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-title">Zed</span></div></div>
+          <div class="mini-win" style="left:30%;top:22px;z-index:1"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-title">Safari</span></div></div>
+        </div></div></div>
+      </div>
+      <figcaption><b>Off.</b> Windows sit overlapping where you left them; no bar space is reserved.</figcaption>
+    </figure>
+
+    <figure id="map-paused">
+      <div class="disp-unit">
+        <div class="disp-unit-head"><b><span class="ic ic-display sm"></span>HISENSE</b><span class="tag line">Paused</span></div>
+        <div class="disp-bezel"><div class="disp-screen">
+          <div class="mini-bar"><span>Code</span><span class="mb-ws"><span class="mb-slot on">1</span><span class="mb-slot">2</span></span><span>13:49</span></div>
+          <div class="mini-tiles"><div class="mini-win focused-ring paused"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-title">Zed</span></div></div><div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-title">Ghostty</span></div></div></div>
+        </div></div>
+      </div>
+      <figcaption><b>Paused.</b> Windows stay put; Focus highlight becomes dashed when Signals is on.</figcaption>
+    </figure>
+
+    <figure id="map-leader">
+      <div class="disp-unit">
+        <div class="disp-unit-head"><b><span class="ic ic-display sm"></span>HISENSE</b><span class="tag signal">Leader open</span></div>
+        <div class="disp-bezel"><div class="disp-screen">
+          <div class="mini-bar"><span>Code</span><span class="mb-ws"><span class="mb-slot on">1</span><span class="mb-slot">2</span></span><span>13:49</span></div>
+          <div class="mini-tiles"><div class="mini-win focused-ring amber"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-title">Zed</span></div></div><div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-title">Ghostty</span></div></div></div>
+        </div></div>
+      </div>
+      <figcaption><b>Leader menu open.</b> Focus highlight shifts to amber signal colour.</figcaption>
+    </figure>
+
+    <figure id="map-zero">
+      <div class="disp-unit">
+        <div class="disp-unit-head"><b><span class="ic ic-display sm"></span>HISENSE</b><span class="tag ok">0 Workspaces</span></div>
+        <div class="disp-bezel"><div class="disp-screen">
+          <div class="mini-bar"><span>Zed</span><span class="mb-ws"></span><span>13:49</span></div>
+          <div class="mini-tiles"><div class="mini-win focused-ring"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-title">Zed</span></div></div><div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-title">Safari</span></div></div></div>
+        </div></div>
+      </div>
+      <figcaption><b>Managing, no Workspaces.</b> Each display tiles as one group; bar shows no numbers.</figcaption>
+    </figure>
+
+    <figure id="map-nobar">
+      <div class="disp-unit">
+        <div class="disp-unit-head"><b><span class="ic ic-display sm"></span>HISENSE</b><span class="tag line">Bar and Focus off</span></div>
+        <div class="disp-bezel"><div class="disp-screen">
+          <div class="mini-tiles"><div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-title">Zed</span></div></div><div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-title">Ghostty</span></div></div></div>
+        </div></div>
+      </div>
+      <figcaption><b>Bar and Focus off.</b> Tiling fills the full work area with no bar or ring.</figcaption>
+    </figure>
+
+    <figure id="map-accordion">
+      <div class="disp-unit">
+        <div class="disp-unit-head"><b><span class="ic ic-display sm"></span>HISENSE</b><span class="tag info">Accordion</span></div>
+        <div class="disp-bezel"><div class="disp-screen">
+          <div class="mini-bar"><span>Code</span><span class="mb-ws"><span class="mb-slot on">1</span><span class="mb-slot">2</span></span><span>13:49</span></div>
+          <div class="mini-acc">
+            <div class="mini-win" style="left:0;opacity:0.6"></div>
+            <div class="mini-win" style="left:11%;opacity:0.8"></div>
+            <div class="mini-win focused-ring" style="left:22%"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-title">Zed</span></div></div>
+          </div>
+        </div></div>
+      </div>
+      <figcaption><b>Accordion.</b> Overlapping windows offset by the Accordion offset value.</figcaption>
+    </figure>
+  </div>
+
+  <h2 style="font-size:15px">Management strip states (all 10)</h2>
+  <div class="gallery" style="--cols:2">
+    <figure id="strip-managing"><div class="win"><div class="mgr"><div class="mgr-state"><span class="live"></span><b>Managing windows</b><span class="why">2 displays · 14 windows tiled (or 3 windows hidden on other Workspaces)</span></div><div class="mgr-acts"><button type="button" class="btn xs">Pause</button><button type="button" class="btn xs">More</button></div></div></div><figcaption><span class="st existing">existing</span> Managing windows.</figcaption></figure>
+    <figure id="strip-off"><div class="win"><div class="mgr"><div class="mgr-state"><span class="live off"></span><b>Window management is off</b><span class="why">Nothing moves until you turn it on.</span></div><div class="mgr-acts"><button type="button" class="btn ink xs">Turn on</button><button type="button" class="btn xs">More</button></div></div></div><figcaption><span class="st existing">existing</span> Off (with or without Workspaces).</figcaption></figure>
+    <figure id="strip-paused"><div class="win"><div class="mgr"><div class="mgr-state"><span class="live pause"></span><b>Paused</b><span class="why">Hidden windows are back and windows stay where you put them. Workspace and window keys are released until you resume; events keep running.</span></div><div class="mgr-acts"><button type="button" class="btn ink xs">Resume</button><button type="button" class="btn xs">More</button></div></div></div><figcaption><span class="st existing">existing</span> Paused.</figcaption></figure>
+    <figure id="strip-perm"><div class="win"><div class="mgr warn"><div class="mgr-state"><span class="live warn"></span><b>Needs Accessibility access</b><span class="why">macOS must allow Nimble to move windows. Nothing moves until it does.</span></div><div class="mgr-acts"><button type="button" class="btn ink xs">Open permissions</button><button type="button" class="btn xs" disabled>Turn on</button></div></div></div><figcaption><span class="st existing">existing</span> Permission required.</figcaption></figure>
+    <figure id="strip-conflict"><div class="win"><div class="mgr warn"><div class="mgr-state"><span class="live warn"></span><b>AeroSpace is managing windows</b><span class="why">Nimble stays out of the way while it runs. Quit it to use Workspaces.</span></div><div class="mgr-acts"><button type="button" class="btn xs">Check again</button></div></div></div><figcaption><span class="st existing">existing</span> Competing window manager.</figcaption></figure>
+    <figure id="strip-bench"><div class="win"><div class="mgr"><div class="mgr-state"><span class="live work"></span><b>A Bench is placing windows</b><span class="why">Tiling waits until it finishes.</span></div></div></div><figcaption><span class="st existing">existing</span> Bench recipe running.</figcaption></figure>
+    <figure id="strip-toml"><div class="win"><div class="mgr bad"><div class="mgr-state"><span class="live bad"></span><b>tiling.toml has a problem</b><span class="why">Line 14: expected string. Using the last settings that worked.</span></div><div class="mgr-acts"><button type="button" class="btn xs">Open tiling.toml</button></div></div></div><figcaption><span class="st existing">existing</span> Broken tiling.toml while enabled.</figcaption></figure>
+    <figure id="strip-recovery"><div class="win"><div class="mgr bad"><div class="mgr-state"><span class="live bad"></span><b>Waiting for windows to come back</b><span class="why">Nimble won’t place windows until they do. It retries after a display or permission change.</span></div><div class="mgr-acts"><button type="button" class="btn ink xs">Bring all windows back</button></div></div></div><figcaption><span class="st existing">existing</span> Recovery pending.</figcaption></figure>
+    <figure id="strip-some-back"><div class="win"><div class="mgr warn"><div class="mgr-state"><span class="live warn"></span><b>Some windows couldn’t come back</b><span class="why">Safari did not respond. Their frames are still saved.</span></div><div class="mgr-acts"><button type="button" class="btn ink xs">Bring all windows back</button></div></div></div><figcaption><span class="st existing">existing</span> Partial recovery error.</figcaption></figure>
+    <figure id="strip-unsupported"><div class="win"><div class="mgr"><div class="mgr-state"><span class="live off"></span><b>Window management is available on macOS</b><span class="why">Workspaces, keys, spacing and events set here are kept for your Mac.</span></div></div></div><figcaption><span class="st existing">existing</span> Windows and Linux strip.</figcaption></figure>
+  </div>
+
+  <h2 style="font-size:15px">Key warnings, file notices and save lines</h2>
+  <div class="gallery" style="--cols:3">
+    <figure id="strip-keys">
+      <div class="card" style="background:var(--bg)">
+        <div class="notice warn"><span class="ic ic-warn"></span><span>Another app holds some keys. Nimble’s other keys still work. ⌥ ⇧ 6 <button type="button" class="link-btn">Keys</button></span></div>
+        <div class="notice bad"><span class="ic ic-warn"></span><span>Nimble’s keys are off until this is fixed. Accessibility tap unavailable. <button type="button" class="link-btn">Keys</button></span></div>
+        <div class="notice bad"><span class="ic ic-warn"></span><span>Key action failed. No window to move.</span></div>
+      </div>
+      <figcaption><span class="st existing">existing</span> Shortcut registration and key action alerts under the strip.</figcaption>
+    </figure>
+
+    <figure id="file-states">
+      <div class="card" style="background:var(--bg)">
+        <p class="sub small" role="status"><b>Loading Workspaces…</b></p>
+        <div class="notice bad"><span class="ic ic-warn"></span><div>Could not read tiling.toml. <button type="button" class="btn xs">Reload</button> <button type="button" class="link-btn">Open tiling.toml</button></div></div>
+        <div class="notice bad"><span class="ic ic-warn"></span><div>Nimble is using your previous built-in Workspaces but couldn’t save them to tiling.toml yet. <button type="button" class="btn xs">Try again</button></div></div>
+      </div>
+      <figcaption><span class="st existing">existing</span> Initial loading, load failure and upgrade write error.</figcaption>
+    </figure>
+
+    <figure id="save-states">
+      <div class="card" style="background:var(--bg)">
+        <p class="small faint">Changes save as you go.</p>
+        <p class="small faint"><b>Saving…</b></p>
+        <p class="small" style="color:var(--warn)"><b>Changes not saved.</b></p>
+        <p class="small" style="color:var(--warn)"><b>Saving unavailable.</b></p>
+      </div>
+      <figcaption><span class="st existing">existing</span> All four save status lines shown in every inspector header.</figcaption>
+    </figure>
+  </div>
+</div>
+</div>
+</div>
+<script src="study.js"></script>
+</body>
+</html>
