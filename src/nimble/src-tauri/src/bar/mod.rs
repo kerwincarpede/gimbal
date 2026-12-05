@@ -63,11 +63,13 @@ pub(crate) struct WindowSides {
 }
 
 /// Each display's tiling area, left and right, in global points, from the tiler.
+#[cfg(target_os = "macos")]
 static WINDOW_EDGES: std::sync::Mutex<std::collections::BTreeMap<String, (i32, i32)>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// Records where tiled windows start and end on each display, by display id,
 /// and redraws the bars when that changed.
+#[cfg(target_os = "macos")]
 pub(crate) fn publish_window_edges(
     app: &AppHandle,
     edges: std::collections::BTreeMap<String, (i32, i32)>,
@@ -81,14 +83,11 @@ pub(crate) fn publish_window_edges(
         }
         *current = edges;
     }
-    #[cfg(target_os = "macos")]
     macos::redraw(app);
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
 }
 
 /// The sides of the tiling area on a display spanning `x` to `x + width`.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(target_os = "macos")]
 fn window_sides(id: &str, x: f64, width: f64) -> Option<WindowSides> {
     let edges = WINDOW_EDGES
         .lock()
