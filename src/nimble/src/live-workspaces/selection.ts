@@ -26,10 +26,10 @@ export function guidance(selection: Selection): string {
   switch (selection.kind) {
     case "desktop": return "Select a display, the bar, a window or a Workspace to change it.";
     case "workspace": return "A Workspace groups windows on one display. Switch to it with its keys or the bar.";
-    case "display": return "This display's Workspaces, layout and bar. Nimble keeps them while it's unplugged.";
+    case "display": return "This display's Workspaces, layout and bar. Nimble keeps its settings while it's unplugged.";
     case "bar": return "The Workspace bar shows your Workspaces and readings at the top of each display.";
     case "barPart": return selection.part === "numbers"
-      ? "Each number is a Workspace on this display. Select one in the bar to switch to it."
+      ? "Each number is a Workspace on this display. On the real bar, click a number to switch to it."
       : `${BAR_PART_NAMES[selection.part]} is a reading on the bar. Show it or hide it on this display.`;
     case "focus": return "The focus highlight marks the window that has the keyboard.";
     case "layout": return "How windows share this display, and the space between them.";

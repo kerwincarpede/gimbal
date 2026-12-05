@@ -6,7 +6,6 @@ import type { TilingSettings } from "../tiling";
 
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
 
-
 /** The Workspace keys keyboard under the map: one keycap per digit, with its Workspace's plate. */
 export default function KeysStrip({ rows, tiling, onSelect, onCreate }: {
   rows: NamedWorkspace[];
@@ -27,7 +26,8 @@ export default function KeysStrip({ rows, tiling, onSelect, onCreate }: {
         const label = owner ? `${digit}: ${owner.row.name}` : `${digit}: free`;
         return (
           <button key={digit} type="button" className={`kc map-key${owner ? " set" : ""}`} aria-label={label} title={label}
-            onClick={() => {
+            onClick={(event) => {
+              event.stopPropagation();
               if (owner) onSelect({ kind: "workspace", workspace: owner.row.name, index: owner.index });
               else if (onCreate && digit !== "0") onCreate({ digit });
               else onSelect({ kind: "setup", page: "keys" });

@@ -100,6 +100,7 @@ function backend(workspaces: NamedWorkspace[] = [], overrides: Partial<Workspace
 
 const button = (name: string) => screen.getByRole("button", { name });
 const list = () => screen.getByRole("listbox", { name: "Workspaces" });
+const openWorkspace = async (name: string) => fireEvent.click(await screen.findByRole("option", { name: new RegExp(name) }));
 
 describe("Workspaces", () => {
   beforeEach(() => localStorage.clear());
@@ -114,8 +115,9 @@ describe("Workspaces", () => {
     fireEvent.click(button("Pause"));
     expect(await screen.findByText("Paused", { exact: false })).toBeVisible();
     fireEvent.click(button("Resume"));
-    await waitFor(() => expect(button("New Workspace")).toBeEnabled());
-    fireEvent.click(button("New Workspace"));
+    const create = () => screen.getAllByRole("button", { name: "New Workspace" })[0];
+    await waitFor(() => expect(create()).toBeEnabled());
+    fireEvent.click(create());
     const dialog = screen.getByRole("dialog", { name: "New Workspace" });
     const name = within(dialog).getByRole("textbox", { name: "Name" });
     expect(name).toHaveFocus();
@@ -151,6 +153,7 @@ describe("Workspaces", () => {
   it("explains why switching is unavailable while management is paused", async () => {
     backend([first], { status: { ...initial.status, ownership: "manager", enabled: true, paused: true } });
     render(<WorkspacesPage />);
+    await openWorkspace("Code");
     const change = await screen.findByRole("button", { name: "Switch to" });
     expect(change).toBeDisabled();
     expect(change).toHaveAccessibleDescription("Resume window management to switch.");
@@ -167,24 +170,44 @@ describe("Workspaces", () => {
     render(<WorkspacesPage />);
     expect(await screen.findByRole("option", { name: /Code.*Waiting.*Built-in/ })).toBeVisible();
     expect(screen.getByRole("option", { name: /Mail.*Active.*Built-in/ })).toBeVisible();
+    await openWorkspace("Code");
     expect(screen.getByText("HISENSE is disconnected. This Workspace falls back to Built-in.")).toBeVisible();
     fireEvent.click(screen.getByRole("option", { name: /Mail/ }));
-    expect(screen.getByLabelText("Display")).toHaveValue("DELL");
+    expect(screen.getByLabelText("Preferred display")).toHaveValue("DELL");
     expect(screen.queryByLabelText("On this Mac")).toBeNull();
     expect(screen.getByText("Changes save as you go.")).toBeVisible();
-    fireEvent.change(screen.getByLabelText("Display"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Preferred display"), { target: { value: "" } });
     expect(screen.getByText("Saving…")).toBeVisible();
-    await waitFor(() => expect(screen.getByLabelText("Display")).toHaveValue(""));
+    await waitFor(() => expect(screen.getByLabelText("Preferred display")).toHaveValue(""));
     expect(edits).toHaveBeenCalledWith({ kind: "display", name: "Mail", display: "" });
+  });
+
+  it("opens on Your desktop, starts each pane at its top and words each key", async () => {
+    backend([first, second]);
+    render(<WorkspacesPage />);
+    expect(await screen.findAllByRole("heading", { name: "Your desktop", level: 2 })).toHaveLength(2);
+    const pane = screen.getByRole("article");
+    Object.defineProperty(pane, "scrollTop", { value: 640, writable: true });
+    await openWorkspace("Code");
+    expect(pane.scrollTop).toBe(0);
+    expect(screen.getByText("Switches to Code")).toBeVisible();
+    expect(screen.getByText("Shows on")).toBeVisible();
+    pane.scrollTop = 640;
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(await screen.findAllByRole("heading", { name: "Your desktop", level: 2 })).toHaveLength(2);
+    expect(pane.scrollTop).toBe(0);
+    expect(within(list()).queryByRole("option", { selected: true })).toBeNull();
   });
 
   it("selects only the Behaviour row while its page is open", async () => {
     backend([first, second]);
     render(<WorkspacesPage />);
-    expect(await screen.findByRole("option", { name: /Code/, selected: true })).toBeInTheDocument();
+    expect(await screen.findAllByRole("heading", { name: "Your desktop", level: 2 })).toHaveLength(2);
+    await openWorkspace("Code");
+    expect(screen.getByRole("option", { name: /Code/, selected: true })).toBeInTheDocument();
 
     expect(screen.queryByRole("button", { name: /^Displays/ })).toBeNull();
-    const spacing = screen.getByRole("button", { name: /^Layout and spacing/ });
+    const spacing = screen.getAllByRole("button", { name: /^Layout and spacing/ })[0];
     fireEvent.click(spacing);
 
     expect(spacing).toHaveAttribute("aria-current", "page");
@@ -210,6 +233,7 @@ describe("Workspaces", () => {
   it("guards duplicate names and previews rename links before any save", async () => {
     const { edits, calls } = backend([first, second]);
     render(<ToastProvider><WorkspacesPage /></ToastProvider>);
+    await openWorkspace("Code");
     fireEvent.click(await screen.findByRole("button", { name: "Rename Code" }));
     const name = screen.getByRole("textbox", { name: "Name" });
     fireEvent.change(name, { target: { value: " mAIL " } });
@@ -239,6 +263,7 @@ describe("Workspaces", () => {
     const { edits, reject } = backend([first, second]);
     render(<ToastProvider><WorkspacesPage /></ToastProvider>);
     const remove = async (name: string) => {
+      await openWorkspace(name);
       fireEvent.click(await screen.findByLabelText(`More actions for ${name}`));
       fireEvent.click(screen.getByRole("menuitem", { name: "Remove…" }));
     };
@@ -298,6 +323,7 @@ describe("Workspaces", () => {
     backend([first], { upgraded: true, problem: "tiling.toml has a mistake" });
     render(<WorkspacesPage />);
     expect(await screen.findByRole("alert")).toHaveTextContent("tiling.toml has a mistake");
+    await openWorkspace("Code");
     expect(button("New")).toBeDisabled();
     expect(button("Rename Code")).toBeDisabled();
     expect(screen.getByText("Saving unavailable.")).toBeVisible();
@@ -361,6 +387,7 @@ describe("Workspaces", () => {
       },
     });
     render(<WorkspacesPage />);
+    await openWorkspace("Mail");
     const enterSec = await screen.findByRole("region", { name: "When you switch to Mail" });
     const leaveSec = screen.getByRole("region", { name: "When you leave Mail" });
 
@@ -438,6 +465,7 @@ describe("Workspaces", () => {
   it("explains why a Bench action is unavailable when there are no Benches", async () => {
     backend([first], { benches: [] });
     render(<WorkspacesPage />);
+    await openWorkspace("Code");
     const enter = within(await screen.findByRole("region", { name: "When you switch to Code" }));
     fireEvent.click(enter.getByRole("button", { name: "Add action" }));
     expect(enter.getByRole("menuitem", { name: /Switch to a Bench.*Make a Bench first/ })).toBeDisabled();
@@ -452,6 +480,7 @@ describe("Workspaces", () => {
         <WorkspacesPage />
       </HostContext.Provider>,
     );
+    await openWorkspace("Mail");
     const enter = within(await screen.findByRole("region", { name: "When you switch to Mail" }));
     expect(screen.getByText("Workspace actions run on macOS.")).toBeVisible();
     fireEvent.click(enter.getByRole("button", { name: "Remove Run a command" }));

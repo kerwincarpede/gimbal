@@ -192,3 +192,8 @@ export function setDisplayLayout(settings: TilingSettings, display: DisplayInfo,
   delete others.displays;
   return others;
 }
+
+export const LAYOUT_CHOICES: { value: "tiles" | "accordion"; title: string; text: string }[] = [
+  { value: "tiles", title: "Tiles", text: "Windows share the display side by side, splitting again as more open." },
+  { value: "accordion", title: "Accordion", text: "Windows overlap, each offset so its edge stays in reach." },
+];

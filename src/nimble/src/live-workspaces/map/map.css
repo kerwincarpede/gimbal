@@ -1,11 +1,14 @@
 .ws-centre { min-width: 0; min-height: 0; display: flex; position: relative; }
-.ws-pane-row { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 9px var(--panel-width, 340px); }
+.ws-pane-row { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 9px var(--panel-width, 340px); grid-template-rows: minmax(0, 1fr); }
 .ws-pane-head h2 { margin: 0; }
 .ws-guide { margin: 4px 0 12px; color: var(--ink-3); }
 
 .ws-map { min-width: 0; overflow: auto; padding: 16px; }
-.ws-map-title { margin: 0 0 12px; font-size: 13px; font-weight: 600; color: var(--ink-3); }
-.map-stage { overflow-x: auto; padding: 16px; border-radius: 12px; background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 14px 14px; }
+.ws-map-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 12px; }
+.ws-map-head .btn { margin-inline-start: auto; align-self: center; }
+.ws-map-title { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-3); }
+.map-board { padding-bottom: 16px; border-radius: 12px; background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 14px 14px; }
+.map-stage { overflow-x: auto; padding: 16px; }
 .map-canvas { display: flex; align-items: flex-start; justify-content: center; gap: 24px; width: max-content; min-width: 100%; margin: 0 auto; padding: 8px 0; }
 .map-display { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .map-frame { position: relative; flex: none; }
@@ -22,6 +25,7 @@
 .map-numbers i.on { background: var(--bg); color: var(--ink); }
 .map-reading { position: relative; padding: 2px 4px; border-radius: 3px; background: rgb(255 255 255 / 14%); color: inherit; font-size: 9px; white-space: nowrap; }
 .map-reading.r-frontApp, .map-reading.r-aiUsage { order: -1; }
+.map-reading.off { background: none; box-shadow: inset 0 0 0 1px currentColor; opacity: 0.45; text-decoration: line-through; }
 .map-bar.compact .map-reading.r-clock { order: 2; }
 .map-bar-off { flex: none; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--ink-3); color: var(--ink-3); font-size: 9px; }
 .map-windows { position: relative; flex: 1; }
@@ -36,16 +40,18 @@
 .map-shelf.drop { box-shadow: 0 0 0 2px var(--accent-edge); background: var(--accent-soft); }
 .map-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px 2px 2px; border-radius: 999px; background: var(--bg); box-shadow: 0 0 0 1px var(--line); font-size: 11px; }
 
-.map-keys { display: flex; gap: 6px; justify-content: center; margin-top: 16px; flex-wrap: wrap; }
+.map-keys { display: flex; gap: 6px; justify-content: center; margin: 16px 16px 0; flex-wrap: wrap; }
+.map-shortcuts { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 16px 16px 0; }
 .map-key { display: inline-flex; align-items: center; gap: 4px; min-width: 32px; justify-content: center; }
 .map-key:not(.set) { opacity: 0.6; }
 
-.map-away { margin-top: 16px; }
+.map-away { margin: 16px 16px 0; }
 .map-away h3 { font-size: 12px; color: var(--ink-3); margin: 0 0 6px; }
 .map-away ul { list-style: none; margin: 0; padding: 0; display: flex; gap: 8px; flex-wrap: wrap; }
 .map-away-display { display: flex; flex-direction: column; align-items: flex-start; padding: 8px 12px; border: 1px dashed var(--line-2); border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; }
 .map-away-display[aria-pressed="true"] { border-color: var(--accent); }
 
+.ws-pane-shelf { justify-content: flex-start; padding: 0; }
 .map-add { justify-content: center; min-width: 22px; padding: 2px 6px; color: var(--ink-3); }
 .ws-display-cards, .ws-key-digits { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
 .ws-display-card { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
@@ -61,5 +67,6 @@
 
 @media (max-width: 859px) {
   .ws-pane-row { display: block; position: relative; }
+  .ws-centre.sheet .ws-map { margin-inline-end: min(420px, 100%); }
   .ws-centre.sheet .ws-inspector { position: absolute; inset: 0 0 0 auto; width: min(100%, 420px); z-index: 2; background: var(--bg); box-shadow: -8px 0 24px rgb(0 0 0 / 0.15); overflow-y: auto; }
 }

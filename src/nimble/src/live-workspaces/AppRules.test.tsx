@@ -104,7 +104,7 @@ function backend({ float = [], exclude = [], pending = [], problem = null, probl
 
 async function openRules(platform: Platform = "macos") {
   render(<HostContext.Provider value={{ platform, wayland: false }}><WorkspacesPage /></HostContext.Provider>);
-  fireEvent.click(await screen.findByRole("button", { name: /App rules/ }));
+  fireEvent.click((await screen.findAllByRole("button", { name: /App rules/ }))[0]);
   return await screen.findByRole("heading", { name: "App rules" });
 }
 

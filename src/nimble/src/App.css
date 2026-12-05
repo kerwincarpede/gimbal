@@ -292,6 +292,7 @@ button.kc { cursor: pointer; }
 .kc.press, button.kc:active { transform: translateY(2px); box-shadow: 0 0 0 var(--key-edge), 0 1px 2px -1px var(--key-shade); }
 .kc.xl.press, button.kc.xl:active { transform: translateY(5px); box-shadow: 0 2px 0 var(--key-edge), 0 6px 12px -8px var(--key-shade); }
 .kc.bad { border-color: var(--bad); color: var(--bad); }
+button.kc:disabled { opacity: 0.38; cursor: not-allowed; transform: none; box-shadow: none; border-style: dashed; }
 .kc.empty { color: var(--ink-3); border-style: dashed; }
 .kc.listening { border-color: var(--accent); animation: listen 1.3s ease-in-out infinite; }
 @keyframes listen { 0%, 100% { outline: 0 solid var(--accent-soft); outline-offset: 0; } 50% { outline: 8px solid var(--accent-soft); outline-offset: 2px; } }
@@ -484,6 +485,7 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .dlg-scrim { position: absolute; inset: 0; background: var(--scrim); animation: fade var(--d2) var(--ease); }
 @keyframes fade { from { opacity: 0; } }
 .dlg { position: relative; width: min(800px, 100%); height: min(640px, 100%); display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--pop); overflow: hidden; animation: dlgIn 200ms var(--ease); }
+.dlg:focus { outline: none; }
 @keyframes dlgIn { from { opacity: 0; transform: translateY(8px) scale(0.985); } }
 .dlg-head { flex: none; display: flex; align-items: flex-start; gap: 12px; padding: 16px 20px 12px; }
 .dlg-head h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.005em; line-height: 1.3; }

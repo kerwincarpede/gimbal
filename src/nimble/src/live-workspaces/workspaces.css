@@ -7,7 +7,7 @@
 .ws-strip { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 22px; border-bottom: 1px solid var(--line); background: var(--chrome); }
 .ws-state { color: var(--ok); }
 .ws-muted, .ws-row small, .ws-add small { color: var(--ink-3); }
-.ws-panel-row { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--panel-width) 9px minmax(0, 1fr); }
+.ws-panel-row { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--panel-width) 9px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .ws-panel-row.folded { grid-template-columns: 38px minmax(0, 1fr); }
 .ws-panel-row .lc-rail { border-left: 0; border-right: 1px solid var(--line); }
 .ws-list-pane, .ws-inspector { min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 20px 14px; }
@@ -60,7 +60,9 @@
 .ws-colours { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .ws-colours legend { margin-bottom: 8px; }
 .ws-custom { display: flex; gap: 5px; align-items: center; color: var(--ink-2); }
-.dlg.ws-dialogue { width: min(640px, 100%); height: auto; max-height: 100%; }
+.dlg.ws-dialogue { width: min(480px, 100%); height: auto; max-height: calc(100% - min(12vh, 96px)); align-self: start; margin-top: min(12vh, 96px); }
+.ws-form .ws-field :is(input, select) { width: 100%; }
+.ws-form .ws-display-cards { align-self: stretch; }
 .ws-form { padding: 4px 20px 16px; }
 .ws-links { margin: 0; padding-inline-start: 1.2em; }
 .ws-links:empty { display: none; }

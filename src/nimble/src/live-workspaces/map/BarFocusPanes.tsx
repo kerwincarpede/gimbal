@@ -4,7 +4,8 @@ import { Switch } from "../../app/controls";
 import { useToast } from "../../app/toast";
 import { barSettings, type BarDisplayStatus } from "../../bar/api";
 import { arrangeWidgets, moveWidget, setWidgetEnabled } from "../../bar/widgets";
-import { BAR_PART_NAMES, type BarPart } from "../selection";
+import { BAR_PART_NAMES } from "../selection";
+import { widgetId, type Reading } from "./readings";
 import BarSettingsSection from "../../bar/BarSettingsSection";
 import FocusPage, { FOCUS_TAB_KEY } from "../../focus/FocusPage";
 import { remember } from "../../leader/storage";
@@ -32,7 +33,7 @@ export function BarControls({ barOn, onChanged, place, look = true, readings = t
     <>
       <section className="ws-card">
         {toggle && <>
-          <Switch label="Workspace bar" checked={barOn} disabled={busy} onChange={turn} />
+          <div className="ws-toggle"><Switch label="Workspace bar" checked={barOn} disabled={busy} onChange={turn} /> <span aria-hidden="true">Workspace bar</span></div>
           <p className="ws-muted">{barOn ? `Showing on ${place}.` : "Off. Its place stays on the map as a dashed strip."}</p>
         </>}
         <div className="ws-buttons">
@@ -50,7 +51,7 @@ export function BarControls({ barOn, onChanged, place, look = true, readings = t
 
 /** A reading on one display's bar: show or hide it there, and move it left or right. */
 export function ReadingControls({ part, displayId, place, onChanged }: {
-  part: Exclude<BarPart, "numbers">;
+  part: Reading;
   displayId: string;
   place: string;
   onChanged: () => void;
@@ -64,7 +65,7 @@ export function ReadingControls({ part, displayId, place, onChanged }: {
     return () => { gone = true; };
   }, [displayId]);
   if (!display) return null;
-  const id = part === "aiUsage" ? "ai" : part;
+  const id = widgetId(part);
   const choices = arrangeWidgets(display.widgets);
   const choice = choices.find((entry) => entry.id === id);
   if (!choice) return null;
@@ -78,12 +79,13 @@ export function ReadingControls({ part, displayId, place, onChanged }: {
   const index = choices.indexOf(choice);
   return (
     <section className="ws-card">
-      <Switch label={`Show ${BAR_PART_NAMES[part]} on ${place}`} checked={choice.enabled} disabled={busy}
-        onChange={(enabled) => save(setWidgetEnabled(choices, id, enabled))} />
+      <div className="ws-toggle"><Switch label={`Show ${BAR_PART_NAMES[part]} on ${place}`} checked={choice.enabled} disabled={busy}
+        onChange={(enabled) => save(setWidgetEnabled(choices, id, enabled))} /> <span aria-hidden="true">Show on {place}</span></div>
       <div className="ws-buttons">
-        <button type="button" className="btn" disabled={busy || index === 0} onClick={() => save(moveWidget(choices, id, -1))}>Move left</button>
-        <button type="button" className="btn" disabled={busy || index === choices.length - 1} onClick={() => save(moveWidget(choices, id, 1))}>Move right</button>
+        <button type="button" className="btn" disabled={busy || !choice.enabled || index === 0} onClick={() => save(moveWidget(choices, id, -1))}>Move left</button>
+        <button type="button" className="btn" disabled={busy || !choice.enabled || index === choices.length - 1} onClick={() => save(moveWidget(choices, id, 1))}>Move right</button>
       </div>
+      {!choice.enabled && <p className="ws-muted">Hidden. Show it to move it.</p>}
     </section>
   );
 }

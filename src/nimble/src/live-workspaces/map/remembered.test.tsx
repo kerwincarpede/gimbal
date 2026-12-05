@@ -53,11 +53,13 @@ describe("remembered displays", () => {
     const onForget = vi.fn();
     render(<MapPane status={unplugged} rows={rows} tiling={tiling} macos saveStatus={null} onCreate={vi.fn()} onSelect={onSelect}
       selection={{ kind: "display", display: "H1" }} away={away} onForget={onForget} />);
-    expect(screen.getByRole("heading", { name: "HISENSE · Not connected" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "HISENSE" })).toBeVisible();
+    expect(screen.getByText(/^Not connected\. Nimble keeps these settings/)).toBeVisible();
     expect(screen.getByText("Code waits on Built-in")).toBeVisible();
     expect(screen.getByText("Its bar layout and readings")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Forget…" }));
     const dialog = screen.getByRole("dialog", { name: "Forget HISENSE?" });
+    expect(dialog).toHaveTextContent("Nimble forgets its own layout and its bar layout and readings. Code moves to the main display.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(onForget).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Forget…" }));

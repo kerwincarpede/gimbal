@@ -43,10 +43,14 @@ describe("New Workspace", () => {
     const { onSave, onKeys, name } = open({ kind: "create", digit: "5" });
     fireEvent.click(screen.getByRole("button", { name: "Step by step…" }));
     expect(screen.getByText("Step 1 of 3 · Name")).toBeInTheDocument();
+    expect(name).toHaveFocus();
+    expect(screen.queryByLabelText("Place it")).toBeNull();
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
     fireEvent.change(name, { target: { value: "Design" } });
     fireEvent.submit(name.closest("form")!);
-    expect(screen.getByText("Step 2 of 3 · Display")).toBeInTheDocument();
+    expect(screen.getByText("Step 2 of 3 · Display and place")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Main display/ })).toHaveFocus();
+    expect(screen.getByLabelText("Place it")).toHaveValue("1");
     fireEvent.click(screen.getByRole("radio", { name: /DELL/ }));
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Design");
@@ -59,6 +63,17 @@ describe("New Workspace", () => {
     fireEvent.submit(document.querySelector("form")!);
     expect(onSave).toHaveBeenCalledWith({ kind: "create", name: "Design", color: null, display: "D", position: 1 });
     expect(onKeys).not.toHaveBeenCalled();
+  });
+
+  it("goes back to one page from the first step, keeping what was typed", () => {
+    const { name } = open();
+    fireEvent.click(screen.getByRole("button", { name: "Step by step…" }));
+    fireEvent.change(name, { target: { value: "Notes" } });
+    fireEvent.click(screen.getByRole("button", { name: "All on one page" }));
+    expect(screen.queryByText(/Step 1 of/)).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Notes");
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "1, in use" })).toHaveAttribute("title", "In use");
   });
 
   it("opens with a shelf's display, and Cancel creates nothing", () => {

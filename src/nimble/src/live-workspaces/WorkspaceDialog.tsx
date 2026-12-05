@@ -9,7 +9,8 @@ import { ColourPicker, DisplayPicker, WorkspaceLinks } from "./WorkspaceInspecto
 /** A New Workspace dialog can open with a display (the + on a shelf) or a free key filled in. */
 export type WorkspaceDialogue = { kind: "create"; display?: string; digit?: string } | { kind: "rename" | "remove"; row: NamedWorkspace };
 
-const STEPS = ["Name", "Display", "Keys"] as const;
+const STEPS = ["Name", "Display and place", "Keys"] as const;
+const FIRST_FIELD = 'input:not([type="radio"]):not([type="checkbox"]), input[type="radio"]:checked, select, button.kc:not([disabled])';
 
 export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onSave, onClose, onReload, onRecover, onKeys }: {
   dialogue: WorkspaceDialogue;
@@ -42,7 +43,17 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
   const formId = useId();
   const nameErrorId = useId();
   const primaryButton = useRef<HTMLButtonElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const stepped = useRef(false);
   useEffect(() => { if (confirm) primaryButton.current?.focus(); }, [confirm]);
+  useEffect(() => {
+    if (!stepped.current) return;
+    form.current?.querySelector<HTMLElement>(FIRST_FIELD)?.focus();
+  }, [step]);
+  const goTo = (next: number | null) => {
+    stepped.current = true;
+    setStep(next);
+  };
   const trimmed = name.trim();
   const duplicate = names.find((other) => other !== row?.name && other.trim().toLowerCase() === trimmed.toLowerCase());
   const nameError = duplicate ? `${duplicate} already uses that name. Names ignore case.`
@@ -58,14 +69,15 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
     <Dialog title={title} className="ws-dialogue" onClose={() => { if (!saving) onClose(); }} scrimCloses={!saving}
       footer={<>
         <button type="button" className="btn ghost" disabled={saving} onClick={onClose}>Cancel</button>
-        {kind === "create" && step === null && <button type="button" className="btn" disabled={saving} onClick={() => setStep(0)}>Step by step…</button>}
-        {kind === "create" && step !== null && step > 0 && <button type="button" className="btn" disabled={saving} onClick={() => setStep(step - 1)}>Back</button>}
+        {kind === "create" && step === null && <button type="button" className="btn" disabled={saving} onClick={() => goTo(0)}>Step by step…</button>}
+        {kind === "create" && step === 0 && <button type="button" className="btn" disabled={saving} onClick={() => goTo(null)}>All on one page</button>}
+        {kind === "create" && step !== null && step > 0 && <button type="button" className="btn" disabled={saving} onClick={() => goTo(step - 1)}>Back</button>}
         <button ref={primaryButton} type="submit" form={formId} className="btn ink" disabled={!allowed || stale}>{saving ? "Saving…" : primary}</button>
       </>}>
-      <form id={formId} className="dlg-body ws-form" onSubmit={(event) => {
+      <form ref={form} id={formId} className="dlg-body ws-form" onSubmit={(event) => {
         event.preventDefault();
         if (!allowed || stale) return;
-        if (kind === "create" && stepping) setStep((step ?? 0) + 1);
+        if (kind === "create" && stepping) goTo((step ?? 0) + 1);
         else if (kind === "create") {
           onSave({ kind, name: trimmed, color, display, position });
           if (keysShown && digit) onKeys?.(trimmed, digit);
@@ -102,14 +114,14 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
           <legend>Keys</legend>
           <div className="ws-digits">
             {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((value) => (
-              <button key={value} type="button" className="kc" aria-pressed={digit === value} disabled={!free.includes(value)}
+              <button key={value} type="button" className="kc" aria-pressed={digit === value} disabled={!free.includes(value)} title={free.includes(value) ? undefined : "In use"}
                 aria-label={free.includes(value) ? value : `${value}, in use`} onClick={() => setDigit(value)}>{value}</button>
             ))}
           </div>
           <p className="ws-muted">{digit ? `⌥${digit} switches to it; ⌥⇧${digit} sends the front window there.` : "No keys for now. Add them later in Keys."}</p>
           <label><input type="checkbox" checked={!digit} onChange={(event) => setDigit(event.currentTarget.checked ? null : free[0] ?? null)} /> No keys for now</label>
         </fieldset>}
-        {kind === "create" && (step === null || step === 0) && <>
+        {kind === "create" && (step === null || step === 1) && <>
           {names.length > 0 && <label className="ws-field"><span>Place it</span>
             <select value={position} onChange={(event) => setPosition(Number(event.currentTarget.value))} disabled={saving}>
               <option value={names.length}>At the end</option>

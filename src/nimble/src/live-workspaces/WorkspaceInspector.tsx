@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from "react";
 import { keyLabel } from "../app/keys";
+import { describe } from "./keyBindings";
 import Menu from "../app/Menu";
 import { useHost } from "../app/platform";
 import type { ManagementStatus, NamedWorkspace, WorkspaceEdit, WorkspaceState } from "./api";
@@ -66,12 +67,17 @@ export function DisplayPicker({ label, value, displays, automatic, onChange, dis
   );
 }
 
+function keyMeaning(key: NamedWorkspace["keys"][number]): string {
+  const meaning = describe(key.command);
+  return `${meaning[0].toUpperCase()}${meaning.slice(1)}${key.scope === "service" ? " in service mode" : ""}`;
+}
+
 export function WorkspaceLinks({ row, state, includeActionCount = false }: { row: NamedWorkspace; state?: WorkspaceState; includeActionCount?: boolean }) {
   const { platform } = useHost();
   const actionsCount = row.enter.length + row.leave.length;
   return (
     <ul className="ws-links">
-      {row.keys.map((key) => <li key={`${key.scope} ${key.chord}`}><kbd className="kc xs">{keyLabel(key.chord, platform)}</kbd> {key.scope === "service" ? "Service" : "Direct"} · {key.command}</li>)}
+      {row.keys.map((key) => <li key={`${key.scope} ${key.chord}`}><kbd className="kc xs">{keyLabel(key.chord, platform)}</kbd> {keyMeaning(key)}</li>)}
       {row.benches.map((bench, index) => <li key={index}>Bench <strong>{bench.name}</strong>{bench.landing ? " · Lands here" : ""}{bench.placements ? ` · ${bench.placements} placements` : ""}</li>)}
       {includeActionCount && actionsCount > 0 && <li>{actionsCount} {actionsCount === 1 ? "Workspace action" : "Workspace actions"}</li>}
       {!!state?.members && <li>{state.members} {state.members === 1 ? "window" : "windows"}{state.parked > 0 ? ` · ${state.parked} parked` : ""}</li>}
@@ -113,7 +119,7 @@ export default function WorkspaceInspector({ row, index, total, status, benches,
             <button type="button" className="btn" disabled={!!switchReason} aria-describedby={switchReason ? switchReasonId : undefined} onClick={switchTo}>Switch to</button>
             {switchReason && <small className="ws-muted" id={switchReasonId}>{switchReason}</small>}
           </div>}
-          <Menu label={`More actions for ${row.name}`} align="end" items={[
+          <Menu label={`More actions for ${row.name}`} items={[
             { label: "Rename", disabled, onSelect: rename },
             { label: "Move up", disabled: disabled || index === 0, onSelect: () => edit({ kind: "reorder", name: row.name, position: index - 1 }) },
             { label: "Move down", disabled: disabled || index === total - 1, onSelect: () => edit({ kind: "reorder", name: row.name, position: index + 1 }) },
@@ -123,10 +129,10 @@ export default function WorkspaceInspector({ row, index, total, status, benches,
       </header>
       <section className="ws-card">
         <h3>Display</h3>
-        <DisplayPicker label="Display" value={row.display} displays={status.displays} automatic="Main display" local disabled={disabled}
+        <DisplayPicker label="Preferred display" value={row.display} displays={status.displays} automatic="Main display" local disabled={disabled}
           onChange={(display) => edit({ kind: "display", name: row.name, display })} />
         <div className="ws-field">
-          <span>{state?.active ? "Showing on" : "Display when selected"}</span>
+          <span>Shows on</span>
           <strong>{label}</strong>
           {fallback && <small>{wanted} is disconnected. This Workspace falls back to {label}.</small>}
         </div>

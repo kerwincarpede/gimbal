@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import type { Platform } from "../../runtime/types";
 import type { ManagementStatus, NamedWorkspace } from "../api";
 import { displayState, plateStyle } from "../presentation";
@@ -24,6 +24,7 @@ export interface DesktopMapProps {
   away?: NotConnected[];
   /** Opens New Workspace, from a shelf's + (with its display) or a free key. */
   onCreate?: (prefill: { display?: string; digit?: string }) => void;
+  hiddenReadings?: Record<string, BarPart[]>;
 }
 
 const READINGS: BarPart[] = ["frontApp", "aiUsage", "cpu", "memory", "battery", "volume", "clock"];
@@ -41,13 +42,17 @@ function readingText(part: BarPart, now: Date): string {
     default: return "";
   }
 }
-
-
 function same(a: Selection, b: Selection) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-export default function DesktopMap({ status, rows, tiling, platform, selection, barOn, paused, onSelect, onMove, away = [], onCreate }: DesktopMapProps) {
+function summary(displays: ManagementStatus["displays"]): string {
+  if (!displays.length) return "";
+  const main = displays.find((display) => display.primary) ?? displays[0];
+  return `${displays.length} ${displays.length === 1 ? "display" : "displays"} · ${main.name} is main`;
+}
+
+export default function DesktopMap({ status, rows, tiling, platform, selection, barOn, paused, onSelect, onMove, away = [], onCreate, hiddenReadings = {} }: DesktopMapProps) {
   const stage = useRef<HTMLDivElement>(null);
   const dragging = useRef<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
@@ -70,10 +75,14 @@ export default function DesktopMap({ status, rows, tiling, platform, selection, 
   );
   return (
     <section className="ws-map" aria-label="Your desktop">
-      <h2 className="ws-map-title">Your desktop</h2>
+      <header className="ws-map-head">
+        <h2 className="ws-map-title">Your desktop</h2>
+        <span className="ws-muted">{summary(status.displays)}</span>
+        {selection.kind !== "desktop" && <button type="button" className="btn ghost sm" onClick={() => onSelect({ kind: "desktop" })}>Clear selection</button>}
+      </header>
       {!placed.length && <p className="ws-muted">No connected displays were reported.</p>}
-      <div ref={stage} className={`map-stage${scrolls ? " scrolls" : ""}`} data-scale={Math.round(scale * 100)}
-        onClick={() => onSelect({ kind: "desktop" })}>
+      <div className="map-board" onClick={() => onSelect({ kind: "desktop" })}>
+      <div ref={stage} className={`map-stage${scrolls ? " scrolls" : ""}`} data-scale={Math.round(scale * 100)}>
         <div className="map-canvas">
           {placed.map(({ display, rect, portrait, bar }) => {
             const { layout, gap } = displayLayout(tiling, display, status.displays);
@@ -95,8 +104,11 @@ export default function DesktopMap({ status, rows, tiling, platform, selection, 
                         shelf.slice(0, 9).map(({ row, index, id }) => (
                           <i key={row.name} className={id.state?.focused || id.state?.active ? "on" : undefined}>{index + 1}</i>
                         )))}
-                      {bar !== "numbers" && (bar === "compact" ? READINGS.filter((id) => id === "frontApp" || id === "clock") : READINGS).map((id) =>
-                        part(`${BAR_PART_NAMES[id]} on ${display.name}`, { kind: "barPart", part: id, display: display.id }, `map-reading r-${id}`, undefined, readingText(id, now)))}
+                      {bar !== "numbers" && (bar === "compact" ? READINGS.filter((id) => id === "frontApp" || id === "clock") : READINGS).map((id) => {
+                        const hidden = hiddenReadings[display.id]?.includes(id);
+                        return part(`${BAR_PART_NAMES[id]} on ${display.name}${hidden ? ", hidden" : ""}`, { kind: "barPart", part: id, display: display.id },
+                          `map-reading r-${id}${hidden ? " off" : ""}`, undefined, readingText(id, now));
+                      })}
                     </div>
                   ) : part(`Workspace bar is off on ${display.name}. Select to turn it on.`, { kind: "bar", display: display.id }, "map-bar-off",
                     { height: barHeight }, bar === "full" ? "Workspace bar is off" : null))}
@@ -140,6 +152,28 @@ export default function DesktopMap({ status, rows, tiling, platform, selection, 
       </div>
       <NotConnectedRow displays={away} selection={selection} onSelect={onSelect} />
       {macos && <KeysStrip rows={rows} tiling={tiling} onSelect={onSelect} onCreate={onCreate} />}
+      <MapShortcuts macos={macos} barOn={barOn} onSelect={onSelect} onCreate={onCreate} />
+      </div>
     </section>
+  );
+}
+
+function MapShortcuts({ macos, barOn, onSelect, onCreate }: {
+  macos: boolean;
+  barOn: boolean;
+  onSelect: (selection: Selection) => void;
+  onCreate?: (prefill: { display?: string; digit?: string }) => void;
+}) {
+  const go = (selection: Selection) => (event: MouseEvent) => { event.stopPropagation(); onSelect(selection); };
+  return (
+    <nav className="map-shortcuts" aria-label="Go to">
+      {onCreate && <button type="button" className="btn sm" onClick={(event) => { event.stopPropagation(); onCreate({}); }}>New Workspace</button>}
+      {macos && <button type="button" className="btn sm" onClick={go({ kind: "bar", display: null })}>{barOn ? "Workspace bar" : "Workspace bar · Off"}</button>}
+      <button type="button" className="btn sm" onClick={go({ kind: "focus" })}>Focus highlight</button>
+      <button type="button" className="btn sm" onClick={go({ kind: "setup", page: "layout" })}>Layout and spacing</button>
+      <button type="button" className="btn sm" onClick={go({ kind: "setup", page: "keys" })}>Keys</button>
+      <button type="button" className="btn sm" onClick={go({ kind: "setup", page: "rules" })}>App rules</button>
+      <button type="button" className="btn sm" onClick={go({ kind: "setup", page: "events" })}>Events</button>
+    </nav>
   );
 }

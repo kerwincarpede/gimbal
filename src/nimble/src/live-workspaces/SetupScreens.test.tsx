@@ -567,6 +567,7 @@ describe("Management strip", () => {
   it.each(["switch", "recover", "pause"] as const)("does not report a failed %s as an unsaved change", async (action) => {
     backend({ manageError: "Window action failed" });
     page();
+    fireEvent.click(await screen.findByRole("option", { name: /Code/ }));
     await screen.findByRole("button", { name: "Switch to" });
     if (action === "recover") {
       fireEvent.click(screen.getByRole("button", { name: "More window management actions" }));
@@ -630,7 +631,7 @@ describe("Management strip", () => {
     backend({ status: { shortcutError: "Cannot register alt+Digit7: taken" } });
     page();
     expect(await screen.findByText(/Another app holds some keys. Nimble’s other keys still work./)).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Keys" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Keys" })[0]);
     expect(await screen.findByRole("heading", { name: "Keys" })).toBeVisible();
   });
 

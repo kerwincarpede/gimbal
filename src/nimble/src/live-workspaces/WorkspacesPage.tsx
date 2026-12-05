@@ -30,6 +30,7 @@ import { guideHidden, guideSteps, setGuideHidden } from "./map/guideSteps";
 import { rememberSelection, rememberedSelection, type Selection as MapSelectionAll } from "./selection";
 import { barSettings } from "../bar/api";
 import { forgetKnownDisplay, forgetRule, notConnected, noteDisplays, type NotConnected } from "./map/remembered";
+import { hiddenReadings, type Reading } from "./map/readings";
 import "./workspaces.css";
 import "./map/map.css";
 import "./setup.css";
@@ -118,6 +119,7 @@ export default function WorkspacesPage({ start = null }: {
   const [selection, setSelection] = useState<Selection>(() => initialSelection(start));
   const [barOn, setBarOn] = useState(true);
   const [barKept, setBarKept] = useState<string[]>([]);
+  const [hidden, setHidden] = useState<Record<string, Reading[]>>({});
   const [barRevision, setBarRevision] = useState(0);
   const [hideGuide, setHideGuide] = useState(guideHidden);
   const [moved, setMoved] = useState<{ name: string; from: string; to: string } | null>(null);
@@ -147,6 +149,11 @@ export default function WorkspacesPage({ start = null }: {
   const [upgradeDismissed, setUpgradeDismissed] = useState(() => remembered(UPGRADE_DISMISSED_KEY) === "true");
   const [dismissedNotice, setDismissedNotice] = useState<string | null>(null);
   const id = useId();
+  const inspector = useRef<HTMLElement>(null);
+  const paneKey = selection && "workspace" in selection ? `workspace ${selection.workspace}` : JSON.stringify(selection);
+  useEffect(() => {
+    if (inspector.current) inspector.current.scrollTop = 0;
+  }, [paneKey]);
 
   useEffect(() => {
     const resize = () => setCompact(window.innerWidth < 860);
@@ -166,6 +173,7 @@ export default function WorkspacesPage({ start = null }: {
       if (gone) return;
       setBarOn(settings.enabled);
       setBarKept(settings.kept ?? []);
+      setHidden(hiddenReadings(settings.displays ?? []));
     }).catch(() => {});
     return () => { gone = true; };
   }, [platform, barRevision, connectedIds]);
@@ -185,7 +193,8 @@ export default function WorkspacesPage({ start = null }: {
   const rules = useAppRules({ queue, revision: rulesRevision, saved: rulesSaved });
 
   const rows = snapshot?.workspaces ?? [];
-  let selected = selection || compact ? -1 : 0;
+  const paneMap = selection && "map" in selection ? selection.map : !selection && rows.length ? { kind: "desktop" as const } : null;
+  let selected = -1;
   if (selection && "workspace" in selection) {
     selected = rows.findIndex((row) => row.name === selection.workspace);
     if (selected < 0) {
@@ -463,7 +472,7 @@ export default function WorkspacesPage({ start = null }: {
       </div>}
       <PanelRow panel="workspaces" first={drawList} compact={compact} second={<div className={`ws-centre${compact && detail ? " sheet" : ""}`}><PanelRow panel="pane" compact={compact} first={
         <DesktopMap status={snapshot.status} rows={rows} tiling={tiling} platform={platform} selection={asMapSelection(selection)}
-          barOn={barOn} paused={!!snapshot.status.paused} onSelect={select} away={away}
+          barOn={barOn} paused={!!snapshot.status.paused} onSelect={select} away={away} hiddenReadings={hidden}
           onCreate={saving || snapshot.problem ? undefined : (prefill) => openDialog({ kind: "create", ...prefill })}
           onMove={saving || snapshot.problem ? undefined : (name, display) => {
             const row = rows.find((candidate) => candidate.name === name);
@@ -472,7 +481,7 @@ export default function WorkspacesPage({ start = null }: {
             void save({ kind: "display", name, display });
           }} />
       } second={
-        <article className="ws-inspector" hidden={compact && !detail}
+        <article ref={inspector} className="ws-inspector" hidden={compact && !detail}
           onKeyDown={(event) => { if (compact && event.key === "Escape") back(); }}>
           <div className="ws-inspector-content">
             {compact && detail && <button ref={backButton} type="button" className="btn" onClick={back}><Icon name="back" /> Workspaces</button>}
@@ -480,7 +489,7 @@ export default function WorkspacesPage({ start = null }: {
               onOpen={select} onCreate={() => openDialog({ kind: "create" })} canCreate={!saving && !snapshot.problem}
               footer={<div className="ws-card"><p>Changes save to tiling.toml in your Nimble folder.</p>{codeButton}</div>}
               onHide={() => { setGuideHidden(true); setHideGuide(true); setSelection(null); }} />
-              : selection && "map" in selection ? <MapPane selection={selection.map} status={snapshot.status} rows={rows} tiling={tiling}
+              : paneMap ? <MapPane selection={paneMap} status={snapshot.status} rows={rows} tiling={tiling}
               macos={platform === "macos"} saveStatus={saveStatus} onSelect={select} onCreate={(prefill) => openDialog({ kind: "create", ...prefill })}
               barOn={barOn} onBarChanged={() => setBarRevision((n) => n + 1)}
               saveTiling={snapshot.problem ? undefined : (update) => void saveSettings(update)}

@@ -28,7 +28,11 @@ describe("a reading's pane", () => {
     expect(saved?.display?.widgets?.find((widget) => widget.id === "clock")?.enabled).toBe(false);
     expect(saved).not.toHaveProperty("enabled");
     await waitFor(() => expect(screen.getByRole("switch", { name: "Show Clock on DELL" })).toHaveAttribute("aria-checked", "false"));
+    expect(screen.getByRole("button", { name: "Move left" })).toBeDisabled();
+    expect(screen.getByText("Hidden. Show it to move it.")).toBeVisible();
+    fireEvent.click(screen.getByRole("switch", { name: "Show Clock on DELL" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Move left" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Move left" }));
-    await waitFor(() => expect(requests.filter((request) => request.display)).toHaveLength(2));
+    await waitFor(() => expect(requests.filter((request) => request.display)).toHaveLength(3));
   });
 });
