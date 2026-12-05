@@ -14,8 +14,9 @@ use crate::{
     runtime::{
         RuntimeState, announce_change,
         config::{ConfigError, ConfigStore, workspace_edit_notice, write_atomic},
+        known_displays::KnownDisplay,
     },
-    tiling::actions::DeskCommand,
+    tiling::{actions::DeskCommand, tree::Mode},
 };
 
 const MIGRATION: &str = "named-workspaces-v1.json";
@@ -150,13 +151,14 @@ pub(crate) enum Edit {
         name: String,
         color: Option<String>,
     },
-    Preferred {
+    Layout {
+        name: String,
+        layout: Option<Mode>,
+    },
+    /// Sets the Workspace's display on this computer. An empty name uses the main display.
+    Display {
         name: String,
         display: String,
-    },
-    Override {
-        name: String,
-        display: Option<String>,
     },
     AddAction {
         name: String,
@@ -183,7 +185,7 @@ impl Edit {
     fn files(&self) -> &[&str] {
         match self {
             Self::Rename { .. } | Self::Remove { .. } => &["desks", "workspace", "settings"],
-            Self::Override { .. } => &["desks", "settings"],
+            Self::Display { .. } | Self::Create { .. } => &["desks", "settings"],
             _ => &["desks"],
         }
     }
@@ -195,8 +197,8 @@ impl Edit {
             | Self::Remove { name, .. }
             | Self::Reorder { name, .. }
             | Self::Color { name, .. }
-            | Self::Preferred { name, .. }
-            | Self::Override { name, .. }
+            | Self::Layout { name, .. }
+            | Self::Display { name, .. }
             | Self::AddAction { name, .. }
             | Self::ReorderAction { name, .. }
             | Self::RemoveAction { name, .. } => Some(name),
@@ -266,19 +268,22 @@ fn edit_file(namespaces: &mut BTreeMap<String, Value>, edit: &Edit) -> Result<Co
     if let Edit::Create {
         name,
         color,
-        display,
         position,
+        ..
     } = edit
     {
         let name = checked_name(name, rows, None)?;
         let mut row = json!({"name": name});
-        if !display.is_empty() {
-            row["display"] = json!(display);
-        }
         if color.is_some() {
             row["color"] = checked_color(color)?;
         }
         rows.insert((*position).min(rows.len()), row);
+    }
+    // A Workspace's display is saved on this computer only; drop any left in tiling.toml.
+    for row in rows.iter_mut() {
+        if let Some(row) = row.as_object_mut() {
+            row.remove("display");
+        }
     }
     if let Some(index) = index {
         match edit {
@@ -312,11 +317,11 @@ fn edit_file(namespaces: &mut BTreeMap<String, Value>, edit: &Edit) -> Result<Co
                     object(&mut rows[index])?.remove("color");
                 }
             }
-            Edit::Preferred { display, .. } => {
-                if display.is_empty() {
-                    object(&mut rows[index])?.remove("display");
+            Edit::Layout { layout, .. } => {
+                if let Some(layout) = layout {
+                    rows[index]["layout"] = json!(layout);
                 } else {
-                    rows[index]["display"] = json!(display);
+                    object(&mut rows[index])?.remove("layout");
                 }
             }
             Edit::AddAction {
@@ -370,7 +375,7 @@ fn edit_file(namespaces: &mut BTreeMap<String, Value>, edit: &Edit) -> Result<Co
                     row.remove(field);
                 }
             }
-            Edit::Override { .. } | Edit::Create { .. } | Edit::Overlay { .. } => {}
+            Edit::Display { .. } | Edit::Create { .. } | Edit::Overlay { .. } => {}
         }
     }
     if let Edit::Overlay { app } = edit {
@@ -391,23 +396,37 @@ fn edit_file(namespaces: &mut BTreeMap<String, Value>, edit: &Edit) -> Result<Co
     match edit {
         Edit::Rename { name, target } => retarget(namespaces, name, Some(target.trim()), false)?,
         Edit::Remove { name, target } => retarget(namespaces, name, target.as_deref(), true)?,
-        Edit::Override { name, display } => {
-            let settings = namespaces
-                .entry("settings".into())
-                .or_insert_with(|| json!({}));
-            let overrides = object(settings)?
-                .entry(super::DESK_DISPLAYS)
-                .or_insert_with(|| json!({}));
-            let overrides = object(overrides)?;
-            if let Some(display) = display {
-                overrides.insert(name.clone(), json!(display));
-            } else {
-                overrides.remove(name);
-            }
-        }
+        Edit::Display { name, display } => set_display(namespaces, name, display)?,
+        Edit::Create { name, display, .. } => set_display(namespaces, name.trim(), display)?,
         _ => {}
     }
     Ok(config)
+}
+
+fn set_display(
+    namespaces: &mut BTreeMap<String, Value>,
+    name: &str,
+    display: &str,
+) -> Result<(), ConfigError> {
+    let display = display.trim();
+    if display.is_empty() {
+        if let Some(displays) = namespaces
+            .get_mut("settings")
+            .and_then(|settings| settings.get_mut(super::DESK_DISPLAYS))
+            .and_then(Value::as_object_mut)
+        {
+            displays.remove(name);
+        }
+        return Ok(());
+    }
+    let settings = namespaces
+        .entry("settings".into())
+        .or_insert_with(|| json!({}));
+    let displays = object(settings)?
+        .entry(super::DESK_DISPLAYS)
+        .or_insert_with(|| json!({}));
+    object(displays)?.insert(name.into(), json!(display));
+    Ok(())
 }
 
 fn each(value: Option<&mut Value>) -> impl Iterator<Item = &mut Value> {
@@ -481,7 +500,7 @@ fn retarget(
     {
         if target != old && displays.contains_key(target) {
             return Err(ConfigError::Invalid(format!(
-                "There is already a display override for {target}."
+                "There is already a display saved for {target}."
             )));
         }
         displays.insert(target.into(), display);
@@ -531,6 +550,8 @@ pub(crate) enum Management {
     RetryRelease,
     Restore,
     Switch(String),
+    ForgetDisplay(String),
+    RememberDisplays(Vec<KnownDisplay>),
 }
 
 #[tauri::command]
@@ -548,6 +569,25 @@ fn handle(app: &AppHandle, request: Request) -> Result<Value, String> {
     match request {
         Request::Load => snapshot(app, &runtime),
         Request::Status => Ok(status(app)),
+        Request::Manage {
+            action: Management::ForgetDisplay(id),
+        } => {
+            let id = id.trim();
+            if id.is_empty() || id.len() > 512 {
+                return Err("Choose a display to forget.".into());
+            }
+            runtime.forget_display(id)?;
+            snapshot(app, &runtime)
+        }
+        Request::Manage {
+            action: Management::RememberDisplays(earlier),
+        } => {
+            if earlier.len() > 256 {
+                return Err("There are too many displays to remember.".into());
+            }
+            runtime.adopt_displays(&earlier)?;
+            snapshot(app, &runtime)
+        }
         Request::Manage { action } => {
             if let Management::Switch(name) = &action
                 && name.trim().is_empty()
@@ -571,6 +611,7 @@ fn handle(app: &AppHandle, request: Request) -> Result<Value, String> {
                     Management::Switch(name) => {
                         manager.desk_command("desk-switch", Some(&name), false)?
                     }
+                    Management::ForgetDisplay(_) | Management::RememberDisplays(_) => {}
                 }
                 snapshot(app, &runtime)
             }
@@ -865,13 +906,14 @@ fn status(app: &AppHandle) -> Value {
         let state = manager.state.lock().unwrap();
         let mut status = state.snapshot();
         let screens = crate::tiling::screens(&state.observation.displays);
+        let apps = manager.tiler.lock().unwrap().window_apps();
         if let Some(rows) = status["workspaces"].as_array_mut() {
             for row in rows {
                 let parked = row["name"]
                     .as_str()
                     .map_or(0, |name| state.isolation.count_for(name));
                 row["parked"] = json!(parked);
-                state.desks.describe(row, &screens);
+                state.desks.describe(row, &screens, &apps);
             }
         }
         status["actionResults"] = manager
@@ -897,6 +939,9 @@ fn status(app: &AppHandle) -> Value {
         }
     }
     add_available_areas(&mut status["displays"], crate::bar::available_area);
+    let runtime = app.state::<RuntimeState>();
+    runtime.note_displays(&status["displays"]);
+    status["knownDisplays"] = json!(runtime.known_displays());
     status
 }
 
@@ -1001,8 +1046,8 @@ fn describe(
         }
     }
     json!({
-        "name": desk.name, "color": desk.color, "display": desk.display,
-        "computerDisplay": overrides.and_then(|value| value.get(&desk.name)),
+        "name": desk.name, "color": desk.color, "layout": desk.layout,
+        "display": overrides.and_then(|value| value.get(&desk.name)).and_then(Value::as_str).unwrap_or_default(),
         "enter": desk.enter, "leave": desk.leave,
         "keys": keys, "benches": benches, "commands": commands,
     })
@@ -1110,6 +1155,70 @@ mod tests {
             apply(&store, &local, edit("bad\napp")),
             Err(ConfigError::Invalid(message)) if message.contains("control characters")
         ));
+    }
+
+    #[test]
+    fn display_name_actions_arrive_as_manage_requests() {
+        let forget: Request =
+            serde_json::from_value(json!({"kind": "manage", "action": {"forgetDisplay": "H1"}}))
+                .unwrap();
+        assert!(matches!(
+            forget,
+            Request::Manage { action: Management::ForgetDisplay(id) } if id == "H1"
+        ));
+        let remember: Request = serde_json::from_value(json!({
+            "kind": "manage",
+            "action": {"rememberDisplays": [{"id": "H1", "name": "HISENSE"}]}
+        }))
+        .unwrap();
+        assert!(matches!(
+            remember,
+            Request::Manage { action: Management::RememberDisplays(earlier) }
+                if earlier == [KnownDisplay { id: "H1".into(), name: "HISENSE".into() }]
+        ));
+    }
+
+    #[test]
+    fn layout_edits_set_or_remove_a_workspace_layout_and_keep_the_file() {
+        let root = tempfile::tempdir().unwrap();
+        let local = root.path().join("local");
+        let store = ConfigStore::new(root.path().join("folder"));
+        fs::create_dir_all(store.folder()).unwrap();
+        let text = "version = 1\nlayout = 'tiles'\n\n# my desks\n[[workspaces.named]]\nname = 'Code' # main\ncolor = '#112233'\n\n[[workspaces.named]]\nname = 'Mail'\n";
+        fs::write(store.file("tiling"), text).unwrap();
+        let edit = |value: serde_json::Value| -> Edit {
+            serde_json::from_value(json!({"kind": "layout", "name": "Code", "layout": value}))
+                .unwrap()
+        };
+        apply(&store, &local, edit(json!("accordion"))).unwrap();
+        let raw = fs::read_to_string(store.file("tiling")).unwrap();
+        assert!(raw.contains("# my desks"), "{raw}");
+        assert!(raw.contains("name = 'Code' # main"), "{raw}");
+        assert!(raw.contains("layout = \"accordion\""), "{raw}");
+        let read = || Config::parse(store.peek_namespace("desks").unwrap().as_ref()).unwrap();
+        assert_eq!(read().named[0].layout, Some(Mode::Accordion));
+        assert_eq!(read().named[0].color.as_deref(), Some("#112233"));
+        assert_eq!(read().named[1].layout, None);
+        let described = describe(&read().named[0], &read().named, &BTreeMap::new(), None);
+        assert_eq!(described["layout"], "accordion");
+        apply(&store, &local, edit(json!("tiles"))).unwrap();
+        assert_eq!(read().named[0].layout, Some(Mode::Tiles));
+        apply(&store, &local, edit(serde_json::Value::Null)).unwrap();
+        assert_eq!(read().named[0].layout, None);
+        let raw = fs::read_to_string(store.file("tiling")).unwrap();
+        assert!(!raw.contains("layout = \"tiles\""), "{raw}");
+        assert!(raw.contains("layout = 'tiles'"), "{raw}");
+        assert_eq!(
+            describe(&read().named[1], &read().named, &BTreeMap::new(), None)["layout"],
+            serde_json::Value::Null
+        );
+        assert!(
+            serde_json::from_value::<Edit>(
+                json!({"kind": "layout", "name": "Code", "layout": "grid"})
+            )
+            .is_err()
+        );
+        assert!(Config::parse(Some(&json!({"named": [{"name": "A", "layout": "grid"}]}))).is_err());
     }
 
     #[test]
@@ -1257,6 +1366,86 @@ mod tests {
     }
 
     #[test]
+    fn a_workspace_display_is_saved_on_this_computer_only() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(root.path());
+        fs::write(
+            store.file("tiling"),
+            "version = 1\n[workspaces]\nnamed = [{ name = 'Code', display = 'HISENSE' }]\n",
+        )
+        .unwrap();
+        let displays = |store: &ConfigStore| {
+            store
+                .load()
+                .unwrap()
+                .document
+                .namespaces
+                .get("settings")
+                .and_then(|settings| settings.get(crate::manager::DESK_DISPLAYS).cloned())
+        };
+        apply(
+            &store,
+            root.path(),
+            Edit::Create {
+                name: " Mail ".into(),
+                color: None,
+                display: "DELL-ID".into(),
+                position: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(displays(&store), Some(json!({"Mail": "DELL-ID"})));
+        let tiling = fs::read_to_string(store.file("tiling")).unwrap();
+        assert!(!tiling.contains("display"), "{tiling}");
+
+        apply(
+            &store,
+            root.path(),
+            Edit::Display {
+                name: "Code".into(),
+                display: "built-in".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            displays(&store),
+            Some(json!({"Mail": "DELL-ID", "Code": "built-in"}))
+        );
+        let values = store.load().unwrap().document.namespaces;
+        let config = Config::parse(values.get("desks")).unwrap();
+        let overrides = values
+            .get("settings")
+            .and_then(|value| value.get(crate::manager::DESK_DISPLAYS));
+        assert_eq!(
+            describe(&config.named[0], &config.named, &values, overrides)["display"],
+            "built-in"
+        );
+
+        apply(
+            &store,
+            root.path(),
+            Edit::Display {
+                name: "Mail".into(),
+                display: " ".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(displays(&store), Some(json!({"Code": "built-in"})));
+        apply(
+            &store,
+            root.path(),
+            Edit::Create {
+                name: "Notes".into(),
+                color: None,
+                display: String::new(),
+                position: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(displays(&store), Some(json!({"Code": "built-in"})));
+    }
+
+    #[test]
     fn names_differing_in_case_still_load_but_new_ones_must_differ() {
         let root = tempfile::tempdir().unwrap();
         let store = ConfigStore::new(root.path());
@@ -1317,6 +1506,7 @@ mod tests {
         let desk = Named {
             name: "1".into(),
             color: None,
+            layout: None,
             display: String::new(),
             enter: Vec::new(),
             leave: Vec::new(),
@@ -1648,7 +1838,11 @@ display = \"built-in\"
             \n[[workspaces.named.enter]]\ncommand = \"echo enter Mail\"\n\
             \n[[workspaces.named.enter]]\napp = \"com.spotify.client\"\nlabel = \"Spotify\"\n";
         let leave = "\n[[workspaces.named.leave]]\ncommand = \"echo leave\"\n";
-        let mail = "name = \"Mail\"\ndisplay = \"HISENSE\"\n";
+        // Nimble drops a Workspace `display` from tiling.toml the next time it writes the file.
+        let initial = initial
+            .replace("\ndisplay = \"HISENSE\"", "")
+            .replace("\ndisplay = \"built-in\"", "");
+        let mail = "name = \"Mail\"\n";
         let after_actions = fs::read_to_string(store.file("tiling")).unwrap();
         assert_eq!(
             after_actions,

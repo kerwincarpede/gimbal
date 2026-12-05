@@ -1,4 +1,4 @@
-import type { BarWidgetSetting } from "./api";
+import type { BarDisplayStatus, BarWidgetSetting } from "./api";
 
 export type WidgetGroup = "left" | "centre" | "right";
 
@@ -65,3 +65,12 @@ export function moveWidget(choices: WidgetChoice[], id: string, by: -1 | 1): Bar
 export function setWidgetEnabled(choices: WidgetChoice[], id: string, enabled: boolean): BarWidgetSetting[] {
   return choices.map((widget) => ({ id: widget.id, enabled: widget.id === id ? enabled : widget.enabled }));
 }
+
+export const BAR_LAYOUTS: { value: BarDisplayStatus["layout"]; label: string }[] = [
+  { value: "auto", label: "Default" },
+  { value: "capsules", label: "Capsules" },
+  { value: "centre-wing", label: "Centre wing" },
+  { value: "full", label: "Full bar" },
+  { value: "rail-left", label: "Left rail" },
+  { value: "rail-right", label: "Right rail" },
+];

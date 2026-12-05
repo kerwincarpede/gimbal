@@ -162,6 +162,8 @@ export interface BarSettingsStatus {
   enabled: boolean;
   menuBarAutoHide: boolean;
   displays: BarDisplayStatus[];
+  /** Displays that aren't connected but still have saved bar settings. */
+  kept?: string[];
   preset?: string;
   presets?: BarPresetEntry[];
 }
@@ -192,6 +194,8 @@ export interface BarSettingsRequest {
   openMenuBarSettings?: boolean;
   display?: { id: string; layout?: BarLayout | "auto"; widgets?: BarWidgetSetting[] };
   preset?: BarPresetChange;
+  /** Deletes one display's bar settings. */
+  forget?: string;
 }
 
 export function barSettings(request: BarSettingsRequest = {}): Promise<BarSettingsStatus> {

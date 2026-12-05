@@ -3,7 +3,7 @@ import { useHost } from "../app/platform";
 import { SHORT_RULE_NAMES } from "./ruleModel";
 import { Switch } from "../app/controls";
 import { ChoiceCards, NumberField, type SetupProps } from "./SetupControls";
-import { DEFAULT_ACCORDION, DEFAULT_ANIMATION_MS, MAX_ANIMATION_MS, type Easing, type TilingSettings } from "./tiling";
+import { DEFAULT_ACCORDION, DEFAULT_ANIMATION_MS, LAYOUT_CHOICES, MAX_ANIMATION_MS, type Easing, type TilingSettings } from "./tiling";
 
 function commandKey(direct: Record<string, unknown>, command: string) {
   return Object.entries(direct).find(([, value]) => value === command)?.[0];
@@ -27,7 +27,7 @@ export default function LayoutSetup({ snapshot, disabled, save, saveStatus, open
   return (
     <>
       <header>
-        <h2>Layout and animation</h2>
+        <h2>Layout and spacing</h2>
         {saveStatus}
       </header>
       <section className="ws-card" aria-labelledby="ws-layout-title">
@@ -35,10 +35,7 @@ export default function LayoutSetup({ snapshot, disabled, save, saveStatus, open
         <p className="ws-muted">The default for every Workspace</p>
         <ChoiceCards label="Layout" value={layout} disabled={disabled}
           onChange={(next) => void save((current) => ({ ...current, layout: next }))}
-          options={[
-            { value: "tiles", title: "Tiles", text: "Windows share the display side by side, splitting again as more open." },
-            { value: "accordion", title: "Accordion", text: "Windows overlap, each offset so its edge stays in reach." },
-          ]} />
+          options={LAYOUT_CHOICES} />
         {layout === "accordion" && <p className="ws-muted">
           Accordion offset · {tiling.accordionPadding ?? DEFAULT_ACCORDION} pt{" "}
           <button type="button" className="ws-link" onClick={openSpacing}>Edit in Spacing</button>

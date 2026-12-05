@@ -150,30 +150,36 @@ it("opens Workspaces when the bar's overflow button reopens Nimble", async () =>
   expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
 });
 
-it("opens the Bar page after Focus on macOS, from the toolbar or a bar", async () => {
+it("has no Focus or Bar tab, and opens the bar on the Workspaces page when a bar asks", async () => {
   localStorage.clear();
   backend({ platform: "macos" });
   render(<App />);
   await ready("⌘ ,");
   const names = within(sections()).getAllByRole("button").map((button) => button.textContent);
-  expect(names.slice(-2)).toEqual(["Focus", "Bar"]);
-  fireEvent.click(within(sections()).getByRole("button", { name: "Bar" }));
-  expect(await screen.findByRole("heading", { name: "Workspace bar" })).toBeInTheDocument();
-  expect(within(sections()).getByRole("button", { name: "Bar" })).toHaveAttribute("aria-current", "page");
+  expect(names).toEqual(["Workspaces", "Benches", "Leader Cuts"]);
 
-  fireEvent.click(within(sections()).getByRole("button", { name: "Benches" }));
   await act(() => emit(BAR_OPEN_PAGE_EVENT));
-  expect(within(sections()).getByRole("button", { name: "Bar" })).toHaveAttribute("aria-current", "page");
+  expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
+  expect(await screen.findByRole("heading", { name: "Workspace bar" })).toBeInTheDocument();
 });
 
-it("has no Bar page off macOS, even when one was remembered", async () => {
+it("opens a saved Focus view as Workspaces with the focus highlight selected", async () => {
+  localStorage.clear();
+  backend({ platform: "linux" });
+  localStorage.setItem("nimble.view", "focus");
+  render(<App />);
+  await ready("Ctrl ,");
+  expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
+  expect(await screen.findByRole("heading", { name: "Focus highlight" })).toBeInTheDocument();
+});
+
+it("opens a saved Bar view as Workspaces off macOS without the bar", async () => {
   localStorage.clear();
   backend({ platform: "linux" });
   localStorage.setItem("nimble.view", "bar");
   render(<App />);
   await ready("Ctrl ,");
   expect(within(sections()).queryByRole("button", { name: "Bar" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("heading", { name: "Workspace bar" })).not.toBeInTheDocument();
   expect(within(sections()).getByRole("button", { name: "Workspaces" })).toHaveAttribute("aria-current", "page");
 });
 
@@ -194,14 +200,15 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
   });
 
-  it("opens Focus from the toolbar", async () => {
+  it("opens the focus highlight's settings from its pane on the Workspaces page", async () => {
     backend();
+    localStorage.setItem("nimble.view", "focus");
     render(<App />);
-    await screen.findByRole("heading", { name: "Open a whole project in one go" });
-    fireEvent.click(within(sections()).getByRole("button", { name: "Focus" }));
-    expect(await screen.findByRole("heading", { name: "Focus" })).toBeInTheDocument();
-    expect(within(sections()).getByRole("button", { name: "Focus" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("switch", { name: "Highlight the focused window" })).toHaveAttribute("aria-checked", "false");
+    expect(await screen.findByRole("heading", { name: "Focus highlight" })).toBeInTheDocument();
+    expect(localStorage.getItem("nimble.view")).toBe("live-workspaces");
+    fireEvent.click(screen.getByRole("button", { name: "More options…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Focus highlight" });
+    expect(await within(dialog).findByRole("switch", { name: "Highlight the focused window" })).toHaveAttribute("aria-checked", "false");
   });
 
   it("shows each saved leader's key in the toolbar and opens that leader in Leader Cuts", async () => {

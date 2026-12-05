@@ -279,6 +279,12 @@ impl Desks {
                 .iter()
                 .filter_map(|s| Some((s.id.clone(), self.active_on(&s.id, screens)?.to_owned())))
                 .collect(),
+            layouts: self
+                .config
+                .named
+                .iter()
+                .filter_map(|d| Some((d.name.clone(), d.layout?)))
+                .collect(),
         }
     }
 
@@ -421,16 +427,24 @@ impl Desks {
             .collect()
     }
 
-    pub fn describe(&self, row: &mut Value, screens: &[Screen]) {
+    pub fn describe(&self, row: &mut Value, screens: &[Screen], apps: &[(WindowId, String)]) {
         let Some(name) = row["name"].as_str() else {
             return;
         };
         if let Some(desk) = self.config.named.iter().find(|desk| desk.name == name) {
-            let members = self
+            let mut windows: Vec<(usize, WindowId, &str)> = self
                 .members
-                .values()
-                .filter(|member| *member == name)
-                .count();
+                .iter()
+                .filter(|(_, member)| *member == name)
+                .map(|(id, _)| {
+                    apps.iter()
+                        .position(|(known, _)| known == id)
+                        .map_or((usize::MAX, *id, ""), |at| (at, *id, apps[at].1.as_str()))
+                })
+                .collect();
+            windows.sort_unstable();
+            let members = windows.len();
+            row["apps"] = json!(windows.iter().map(|(_, _, app)| *app).collect::<Vec<_>>());
             row["fallback"] = json!(
                 !desk.display.is_empty()
                     && desk.preferred_screen(screens).is_none()
@@ -949,6 +963,37 @@ mod tests {
     }
 
     #[test]
+    fn describe_lists_member_apps_in_tiling_order_and_the_view_carries_layouts() {
+        let screens = screens();
+        let mut config = Config::legacy();
+        config.named[1].layout = Some(crate::tiling::tree::Mode::Accordion);
+        let mut desks = Desks {
+            config,
+            ..Desks::default()
+        };
+        for (id, desk) in [(1, "1"), (2, "1"), (3, "1"), (4, "2")] {
+            desks.assign(id, desk);
+        }
+        let apps = [
+            (3, "Mail".to_owned()),
+            (1, "Safari".to_owned()),
+            (4, "Notes".to_owned()),
+        ];
+        let mut row = json!({"name": "1"});
+        desks.describe(&mut row, &screens, &apps);
+        assert_eq!(row["members"], 3);
+        assert_eq!(row["apps"], json!(["Mail", "Safari", ""]));
+        let mut row = json!({"name": "3"});
+        desks.describe(&mut row, &screens, &[]);
+        assert_eq!(row["apps"], json!([]));
+        let view = desks.view(&screens);
+        assert_eq!(
+            view.layouts,
+            BTreeMap::from([("2".to_owned(), crate::tiling::tree::Mode::Accordion)])
+        );
+    }
+
+    #[test]
     fn desks_remember_their_focus_order_and_raise_their_windows_under_it() {
         let windows = [
             window(1, "Edge", 10),
@@ -1001,6 +1046,7 @@ mod tests {
                 name: "1".into(),
                 display: name.into(),
                 color: None,
+                layout: None,
                 enter: Vec::new(),
                 leave: Vec::new(),
             }

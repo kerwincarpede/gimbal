@@ -1,7 +1,6 @@
 import "./App.css";
 import { listen } from "@tauri-apps/api/event";
 import { BAR_OPEN_PAGE_EVENT, BAR_OPEN_WORKSPACES_EVENT } from "./bar/api";
-import BarPage from "./bar/BarPage";
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { HostContext, type Host } from "./app/platform";
 import { OpenAppRulesContext } from "./app/openAppRules";
@@ -9,7 +8,6 @@ import { OpenSettingsContext, type SettingsSection } from "./app/openSettings";
 import Settings from "./app/Settings";
 import Toolbar, { type View } from "./app/Toolbar";
 import { ToastProvider } from "./app/toasts";
-import FocusPage from "./focus/FocusPage";
 import { textSizeStep } from "./app/textSize";
 import UpdateDialog from "./app/UpdateDialog";
 import { useTextSize } from "./app/useTextSize";
@@ -28,7 +26,15 @@ import { useLanded } from "./workspace/useLanded";
 import { WorkspacesContext, useWorkspaceStore } from "./workspace/useWorkspaces";
 import WorkspacePage from "./workspace/WorkspacePage";
 
-const ORDER: View[] = ["live-workspaces", "workspaces", "leaders", "focus", "bar"];
+const ORDER: View[] = ["live-workspaces", "workspaces", "leaders"];
+
+type Start = "rules" | "bar" | "focus" | null;
+
+/** A saved Focus or Bar view opens Workspaces with that part selected. */
+function savedStart(): Start {
+  const saved = remembered("nimble.view");
+  return saved === "focus" || saved === "bar" ? saved : null;
+}
 
 function App() {
   const [host, setHost] = useState<Host>({ platform: "macos", wayland: false });
@@ -36,6 +42,7 @@ function App() {
   const landed = useLanded();
   const leaders = useLeaderStore();
   const [view, setView] = useState<View>(() => ORDER.find((view) => view === remembered("nimble.view")) ?? "live-workspaces");
+  const [rulesRequest, setRulesRequest] = useState(0);
   const [from, setFrom] = useState(0);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [setup, setSetup] = useState<SetupExisting | null>(null);
@@ -74,9 +81,13 @@ function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [host.platform, stepText]);
 
-  const [startRules, setStartRules] = useState(false);
+  const [start, setStart] = useState<Start>(savedStart);
+  useEffect(() => {
+    // Use an old Focus or Bar view once; later launches keep the remembered map selection.
+    if (savedStart()) remember("nimble.view", "live-workspaces");
+  }, []);
   const go = useCallback((next: View) => {
-    setStartRules(false);
+    setStart(null);
     remember("nimble.view", next);
     setView((current) => {
       if (current !== next) setFrom(ORDER.indexOf(next) > ORDER.indexOf(current) ? 14 : -14);
@@ -92,20 +103,21 @@ function App() {
     }, { target: "main" });
     const stopPage = listen(BAR_OPEN_PAGE_EVENT, () => {
       setSettings(null);
-      go("bar");
+      go("live-workspaces");
+      setStart("bar");
+      setRulesRequest((n) => n + 1);
     }, { target: "main" });
     return () => {
       void stop.then((unlisten) => unlisten()).catch(() => {});
       void stopPage.then((unlisten) => unlisten()).catch(() => {});
     };
   }, [go, host.platform]);
-  const shown: View = view === "bar" && host.platform !== "macos" ? "live-workspaces" : view;
+  const shown: View = view;
 
   const openSettings = useCallback((section: SettingsSection = "general") => setSettings(section), []);
-  const [rulesRequest, setRulesRequest] = useState(0);
   const openAppRules = useCallback(() => {
     go("live-workspaces");
-    setStartRules(true);
+    setStart("rules");
     setRulesRequest((n) => n + 1);
   }, [go]);
 
@@ -126,7 +138,7 @@ function App() {
               <Toolbar view={shown} onView={go} onLeader={(leaderId) => showLeader({ leaderId })} onSettings={() => openSettings()} updates={updates} onUpdates={() => openSettings("updates")} landed={landed} />
               <main className="content">
                 <div key={shown} className="view enter" style={{ "--from": `${from}px` } as CSSProperties}>
-                  {shown === "live-workspaces" ? <WorkspacesPage key={rulesRequest} start={startRules ? "rules" : null} /> : shown === "workspaces" ? <WorkspacePage onShowLeader={showLeader} /> : shown === "focus" ? <FocusPage /> : shown === "bar" ? <BarPage /> : <LeaderPage key={focusCount} focus={focus} />}
+                  {shown === "live-workspaces" ? <WorkspacesPage key={rulesRequest} start={start === "bar" && host.platform !== "macos" ? null : start} /> : shown === "workspaces" ? <WorkspacePage onShowLeader={showLeader} /> : <LeaderPage key={focusCount} focus={focus} />}
                 </div>
               </main>
               {setup && (

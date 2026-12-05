@@ -2,11 +2,19 @@ import { useEffect, useId, useRef, useState } from "react";
 import Dialog from "../app/Dialog";
 import { Icon } from "../app/icons";
 import type { NamedWorkspace, WorkspaceEdit, WorkspaceSnapshot } from "./api";
+import { useHost } from "../app/platform";
+import { DIGITS, freeDigits } from "./keyBindings";
 import { ColourPicker, DisplayPicker, WorkspaceLinks } from "./WorkspaceInspector";
 
-export type WorkspaceDialogue = { kind: "create" } | { kind: "rename" | "remove"; row: NamedWorkspace };
+/** A New Workspace dialog can open with a display (the + on a shelf) or a free key filled in. */
+export type WorkspaceDialogue = { kind: "create"; display?: string; digit?: string } | { kind: "rename" | "remove"; row: NamedWorkspace };
 
-export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onSave, onClose, onReload, onRecover }: {
+const SUGGESTIONS = ["Code", "Web", "Chat", "Mail", "Design", "Docs", "Notes", "Music"];
+
+const STEPS = ["Name", "Display and place", "Keys"] as const;
+const FIRST_FIELD = 'input:not([type="radio"]):not([type="checkbox"]), input[type="radio"]:checked, select, button.kc:not([disabled])';
+
+export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onSave, onClose, onReload, onRecover, onKeys }: {
   dialogue: WorkspaceDialogue;
   snapshot: WorkspaceSnapshot;
   saving: boolean;
@@ -15,21 +23,39 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
   onClose: () => void;
   onReload: () => void;
   onRecover: () => void;
+  /** Gives a newly created Workspace its switch and send keys. */
+  onKeys?: (name: string, digit: string) => void;
 }) {
   const { kind } = dialogue;
+  const { platform } = useHost();
+  const keysShown = platform === "macos" && !!onKeys;
+  const free = freeDigits(snapshot.tiling, snapshot.leaderKeys, platform);
+  const prefill = dialogue.kind === "create" ? dialogue : undefined;
+  const [digit, setDigit] = useState<string | null>(() => prefill?.digit && free.includes(prefill.digit) ? prefill.digit : free[0] ?? null);
+  const [step, setStep] = useState<number | null>(null);
   const row = "row" in dialogue ? dialogue.row : undefined;
   const names = snapshot.workspaces.map((workspace) => workspace.name);
   const index = row ? names.indexOf(row.name) : -1;
   const [name, setName] = useState(row?.name ?? "");
   const [color, setColor] = useState<string | null>(null);
-  const [display, setDisplay] = useState("");
+  const [display, setDisplay] = useState(prefill?.display ?? "");
   const [position, setPosition] = useState(names.length);
   const [target, setTarget] = useState(names[index > 0 ? index - 1 : 1] ?? "");
   const [confirm, setConfirm] = useState(false);
   const formId = useId();
   const nameErrorId = useId();
   const primaryButton = useRef<HTMLButtonElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const stepped = useRef(false);
   useEffect(() => { if (confirm) primaryButton.current?.focus(); }, [confirm]);
+  useEffect(() => {
+    if (!stepped.current) return;
+    form.current?.querySelector<HTMLElement>(FIRST_FIELD)?.focus();
+  }, [step]);
+  const goTo = (next: number | null) => {
+    stepped.current = true;
+    setStep(next);
+  };
   const trimmed = name.trim();
   const duplicate = names.find((other) => other !== row?.name && other.trim().toLowerCase() === trimmed.toLowerCase());
   const nameError = duplicate ? `${duplicate} already uses that name. Names ignore case.`
@@ -38,24 +64,34 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
   const state = snapshot.status.workspaces?.find((workspace) => workspace.name === row?.name);
   const stale = error?.includes("Reload") || error?.includes("changed");
   const title = kind === "create" ? "New Workspace" : kind === "rename" ? "Rename Workspace" : "Remove Workspace";
-  const primary = kind === "create" ? "Create" : kind === "rename" ? (confirm ? "Rename" : "Continue") : `Remove ${row?.name}`;
+  const lastStep = keysShown ? STEPS.length - 1 : STEPS.length - 2;
+  const stepping = kind === "create" && step !== null && step < lastStep;
+  const primary = kind === "create" ? (stepping ? "Next" : "Create") : kind === "rename" ? (confirm ? "Rename" : "Continue") : `Remove ${row?.name}`;
   return (
     <Dialog title={title} className="ws-dialogue" onClose={() => { if (!saving) onClose(); }} scrimCloses={!saving}
       footer={<>
         <button type="button" className="btn ghost" disabled={saving} onClick={onClose}>Cancel</button>
+        {kind === "create" && step === null && <button type="button" className="btn" disabled={saving} onClick={() => goTo(0)}>Step by step…</button>}
+        {kind === "create" && step === 0 && <button type="button" className="btn" disabled={saving} onClick={() => goTo(null)}>All on one page</button>}
+        {kind === "create" && step !== null && step > 0 && <button type="button" className="btn" disabled={saving} onClick={() => goTo(step - 1)}>Back</button>}
         <button ref={primaryButton} type="submit" form={formId} className="btn ink" disabled={!allowed || stale}>{saving ? "Saving…" : primary}</button>
       </>}>
-      <form id={formId} className="dlg-body ws-form" onSubmit={(event) => {
+      <form ref={form} id={formId} className="dlg-body ws-form" onSubmit={(event) => {
         event.preventDefault();
         if (!allowed || stale) return;
-        if (kind === "create") onSave({ kind, name: trimmed, color, display, position });
+        if (kind === "create" && stepping) goTo((step ?? 0) + 1);
+        else if (kind === "create") {
+          onSave({ kind, name: trimmed, color, display, position });
+          if (keysShown && digit) onKeys?.(trimmed, digit);
+        }
         if (kind === "rename" && row) {
           if (confirm) onSave({ kind, name: row.name, target: trimmed });
           else setConfirm(true);
         }
         if (kind === "remove" && row) onSave({ kind, name: row.name, target: target || null });
       }}>
-        {kind !== "remove" && !confirm && (
+        {kind === "create" && step !== null && <p className="ws-muted" aria-live="polite">Step {step + 1} of {lastStep + 1} · {STEPS[step]}</p>}
+        {kind !== "remove" && !confirm && (step === null || step === 0) && (
           <label className="ws-field">
             <span>Name</span>
             <input value={name} data-autofocus onChange={(event) => setName(event.currentTarget.value)}
@@ -63,9 +99,36 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
             {nameError && <span id={nameErrorId} role="alert">{nameError}</span>}
           </label>
         )}
-        {kind === "create" && <>
-          <ColourPicker color={color} onChange={setColor} disabled={saving} />
-          <DisplayPicker label="Preferred display" value={display} displays={snapshot.status.displays} automatic="Main display" onChange={setDisplay} disabled={saving} />
+        {kind === "create" && !trimmed && (step === null || step === 0) && <div className="ws-suggest" role="group" aria-label="Suggested names">
+          {SUGGESTIONS.filter((suggestion) => !names.some((taken) => taken.toLowerCase() === suggestion.toLowerCase())).slice(0, 4).map((suggestion) => (
+            <button key={suggestion} type="button" className="btn sm ghost" disabled={saving} onClick={() => setName(suggestion)}>{suggestion}</button>
+          ))}
+        </div>}
+        {kind === "create" && (step === null || step === 0) && <ColourPicker color={color} onChange={setColor} disabled={saving} />}
+        {kind === "create" && step === null && <DisplayPicker label="Display" local value={display} displays={snapshot.status.displays} automatic="Main display" onChange={setDisplay} disabled={saving} />}
+        {kind === "create" && step === 1 && <fieldset className="ws-display-cards" disabled={saving}>
+          <legend>Display</legend>
+          {[{ id: "", name: "Main display", hint: "Follows whichever display is main" }, ...snapshot.status.displays.map((screen) => ({
+            id: screen.id, name: screen.name, hint: `${screen.workArea.width} × ${screen.workArea.height}${screen.primary ? " · Main" : ""}`,
+          }))].map((card) => (
+            <label key={card.id || "main"} className="ws-display-card">
+              <input type="radio" name="ws-new-display" checked={display === card.id} onChange={() => setDisplay(card.id)} />
+              <strong>{card.name}</strong><small>{card.hint}</small>
+            </label>
+          ))}
+        </fieldset>}
+        {kind === "create" && keysShown && (step === null || step === 2) && <fieldset className="ws-key-digits" disabled={saving}>
+          <legend>Keys</legend>
+          <div className="ws-digits">
+            {DIGITS.map((value) => (
+              <button key={value} type="button" className="kc" aria-pressed={digit === value} disabled={!free.includes(value)} title={free.includes(value) ? undefined : "In use"}
+                aria-label={free.includes(value) ? value : `${value}, in use`} onClick={() => setDigit(value)}>{value}</button>
+            ))}
+          </div>
+          <p className="ws-muted">{digit ? `⌥${digit} switches to it; ⌥⇧${digit} sends the front window there.` : "No keys for now. Add them later in Keys."}</p>
+          <label><input type="checkbox" checked={!digit} onChange={(event) => setDigit(event.currentTarget.checked ? null : free[0] ?? null)} /> No keys for now</label>
+        </fieldset>}
+        {kind === "create" && (step === null || step === 1) && <>
           {names.length > 0 && <label className="ws-field"><span>Place it</span>
             <select value={position} onChange={(event) => setPosition(Number(event.currentTarget.value))} disabled={saving}>
               <option value={names.length}>At the end</option>
@@ -76,7 +139,7 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
         </>}
         {kind === "rename" && confirm && row && <>
           <h3>{row.name} → {trimmed}</h3>
-          <p>Workspace links, display overrides and window history move to the new name together.</p>
+          <p>Workspace links, its display and window history move to the new name together.</p>
           <WorkspaceLinks row={row} state={state} includeActionCount />
           {row.commands.length > 0 && <div className="notice warn">
             <Icon name="warn" />
@@ -96,7 +159,7 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
           </label> : <p>Windows stay on their displays. With management on, each display tiles as one group.</p>}
           <ol className="ws-links">
             <li>{saving ? "Recovering parked windows before removal…" : "Parked windows come back first."}</li>
-            <li>{target ? `Windows and Bench targets move to ${target}.` : "Bench targets are cleared."} Keys and display overrides are removed.</li>
+            <li>{target ? `Windows and Bench targets move to ${target}.` : "Bench targets are cleared."} Its keys and display are removed.</li>
           </ol>
           <WorkspaceLinks row={row} state={state} includeActionCount />
         </>}

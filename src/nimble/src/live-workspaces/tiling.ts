@@ -12,6 +12,7 @@ export interface DisplayRule {
   name?: string;
   inner?: InnerGap;
   outer?: Partial<Record<Side, number>>;
+  layout?: "tiles" | "accordion";
   [field: string]: unknown;
 }
 
@@ -172,3 +173,59 @@ export function newRule(display: DisplayInfo, displays: DisplayInfo[]): DisplayR
   const shared = displays.filter((other) => other.name.toLowerCase() === display.name.toLowerCase()).length > 1;
   return shared ? { id: display.id } : { name: display.name };
 }
+
+/** Gives one display its own layout, or returns it to the default with `null`. A rule left with only its match is removed. */
+export function setDisplayLayout(settings: TilingSettings, display: DisplayInfo, displays: DisplayInfo[], layout: "tiles" | "accordion" | null): TilingSettings {
+  const rules = [...(settings.displays ?? [])];
+  const index = ruleFor(rules, display, displays);
+  if (index < 0) {
+    if (!layout) return settings;
+    return { ...settings, displays: [...rules, { id: display.id, layout }] };
+  }
+  const next: DisplayRule = { ...rules[index] };
+  if (layout) next.layout = layout;
+  else delete next.layout;
+  if (Object.keys(next).every((field) => field === "id" || field === "name")) rules.splice(index, 1);
+  else rules[index] = next;
+  if (rules.length) return { ...settings, displays: rules };
+  const others = { ...settings };
+  delete others.displays;
+  return others;
+}
+
+export function setDisplayGap(settings: TilingSettings, display: DisplayInfo, displays: DisplayInfo[], field: keyof Gaps, value: number | null): TilingSettings {
+  const rules = [...(settings.displays ?? [])];
+  const index = ruleFor(rules, display, displays);
+  if (index < 0) {
+    if (value === null) return settings;
+    return { ...settings, displays: [...rules, setRuleValue(newRule(display, displays), field, value)] };
+  }
+  rules[index] = setRuleValue(rules[index], field, value);
+  return { ...settings, displays: rules };
+}
+
+export function clearDisplayGaps(settings: TilingSettings, display: DisplayInfo, displays: DisplayInfo[]): TilingSettings {
+  const rules = [...(settings.displays ?? [])];
+  const index = ruleFor(rules, display, displays);
+  if (index < 0) return settings;
+  const next: DisplayRule = { ...rules[index] };
+  delete next.inner;
+  delete next.outer;
+  if (Object.keys(next).every((field) => field === "id" || field === "name")) rules.splice(index, 1);
+  else rules[index] = next;
+  if (rules.length) return { ...settings, displays: rules };
+  const others = { ...settings };
+  delete others.displays;
+  return others;
+}
+
+export function hasOwnGaps(settings: TilingSettings | null, display: DisplayInfo, displays: DisplayInfo[]): boolean {
+  const rules = settings?.displays ?? [];
+  const index = ruleFor(rules, display, displays);
+  return index >= 0 && Object.keys(ownValues(rules[index])).length > 0;
+}
+
+export const LAYOUT_CHOICES: { value: "tiles" | "accordion"; title: string; text: string }[] = [
+  { value: "tiles", title: "Tiles", text: "Windows share the display side by side, splitting again as more open." },
+  { value: "accordion", title: "Accordion", text: "Windows overlap, each offset so its edge stays in reach." },
+];

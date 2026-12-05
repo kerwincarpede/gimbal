@@ -103,6 +103,8 @@ pub struct DisplayRule {
     pub name: Option<String>,
     pub inner: Option<InnerGapInput>,
     pub outer: EdgeOverrides,
+    /// This display's own layout; `None` uses the top-level `layout`. Zones join later as a third value.
+    pub layout: Option<Mode>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -522,6 +524,20 @@ impl TilingConfig {
             })
     }
 
+    pub fn layout_for(&self, id: &str, name: &str) -> Mode {
+        self.rule(id, name)
+            .and_then(|rule| rule.layout)
+            .unwrap_or(self.layout)
+    }
+
+    /// The display rules that set a layout, so adding or editing a gap-only rule never retiles.
+    pub fn display_layouts(&self) -> Vec<(Option<&str>, Option<&str>, Mode)> {
+        self.displays
+            .iter()
+            .filter_map(|rule| Some((rule.id.as_deref(), rule.name.as_deref(), rule.layout?)))
+            .collect()
+    }
+
     pub fn inner_for(&self, id: &str, name: &str) -> InnerGaps {
         let global = self.inner.resolve(InnerGaps::all(DEFAULT_INNER));
         self.rule(id, name)
@@ -650,6 +666,25 @@ mod tests {
                 "{invalid}"
             );
         }
+    }
+
+    #[test]
+    fn a_display_can_have_its_own_layout() {
+        let config = TilingConfig::from_namespace(Some(&json!({
+            "layout": "tiles",
+            "displays": [
+                {"id": "UUID-1", "layout": "accordion"},
+                {"name": "DELL", "inner": 4}
+            ]
+        })))
+        .unwrap();
+        assert_eq!(config.layout_for("UUID-1", "HISENSE"), Mode::Accordion);
+        assert_eq!(config.layout_for("UUID-2", "DELL"), Mode::Tiles);
+        assert_eq!(config.layout_for("UUID-3", "LG"), Mode::Tiles);
+        assert_eq!(
+            config.display_layouts(),
+            [(Some("UUID-1"), None, Mode::Accordion)]
+        );
     }
 
     #[test]

@@ -64,6 +64,8 @@ pub struct Status {
     enabled: bool,
     menu_bar_auto_hide: bool,
     displays: Vec<DisplayStatus>,
+    /// Displays that aren't connected but still have saved bar settings.
+    kept: Vec<String>,
     preset: String,
     presets: Vec<preset::Entry>,
 }
@@ -89,6 +91,22 @@ impl BarSettings {
         if let Some(widgets) = change.widgets {
             entry.widgets = widgets;
         }
+    }
+
+    /// Deletes what the bar kept for one display: its layout and readings.
+    fn forget(&mut self, id: &str) {
+        self.displays.remove(id);
+    }
+
+    /// Saved displays missing from `connected`.
+    fn kept(&self, connected: &[&str]) -> Vec<String> {
+        self.displays
+            .iter()
+            .filter(|(id, choice)| {
+                !connected.contains(&id.as_str()) && **choice != DisplaySettings::default()
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     pub fn active_preset(&self) -> Preset {
@@ -147,6 +165,7 @@ pub(crate) async fn bar_settings(
     open_menu_bar_settings: Option<bool>,
     display: Option<serde_json::Value>,
     preset: Option<serde_json::Value>,
+    forget: Option<String>,
 ) -> Result<Status, String> {
     if window.label() != crate::background::MAIN {
         return Err("Open Nimble Settings to change the Workspace bar.".into());
@@ -165,7 +184,7 @@ pub(crate) async fn bar_settings(
                 };
                 SystemLauncher.spawn_detached("open", &[pane.into()])?;
             }
-            if enabled.is_some() || display.is_some() || preset.is_some() {
+            if enabled.is_some() || display.is_some() || preset.is_some() || forget.is_some() {
                 let runtime = app.state::<crate::runtime::RuntimeState>();
                 let mut settings = load(&app);
                 if let Some(enabled) = enabled {
@@ -175,6 +194,9 @@ pub(crate) async fn bar_settings(
                     let change: DisplayChange =
                         serde_json::from_value(display).map_err(|e| e.to_string())?;
                     settings.change(change);
+                }
+                if let Some(id) = &forget {
+                    settings.forget(id);
                 }
                 if let Some(preset) = preset {
                     let change: preset::Change =
@@ -189,7 +211,10 @@ pub(crate) async fn bar_settings(
             }
             let saved = load(&app);
             let ai_configured = super::ai_usage::configured(&app);
-            let displays = super::connected_displays(&app)
+            let connected = super::connected_displays(&app);
+            let ids: Vec<&str> = connected.iter().map(|(id, _, _)| id.as_str()).collect();
+            let kept = saved.kept(&ids);
+            let displays = connected
                 .into_iter()
                 .map(|(id, name, notched)| {
                     let choice = saved.displays.get(&id).cloned().unwrap_or_default();
@@ -206,6 +231,7 @@ pub(crate) async fn bar_settings(
                 enabled: saved.enabled,
                 menu_bar_auto_hide: menu_bar_auto_hide(),
                 displays,
+                kept,
                 preset: preset::active_name(&saved.preset, &saved.presets).into(),
                 presets: preset::entries(&saved.presets),
             })
@@ -215,11 +241,12 @@ pub(crate) async fn bar_settings(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (enabled, open_menu_bar_settings, display, preset);
+        let _ = (enabled, open_menu_bar_settings, display, preset, forget);
         Ok(Status {
             enabled: false,
             menu_bar_auto_hide: false,
             displays: Vec::new(),
+            kept: Vec::new(),
             preset: preset::DEFAULT_NAME.into(),
             presets: preset::entries(&BTreeMap::new()),
         })
@@ -306,6 +333,23 @@ mod tests {
         assert!(
             settings::check_settings(&json!({"bar": {"displays": {"x": {"layout": 3}}}})).is_err()
         );
+    }
+
+    #[test]
+    fn forgetting_a_display_deletes_its_bar_settings() {
+        let mut bar = BarSettings::default();
+        for id in ["external", "built-in", "plain"] {
+            bar.change(DisplayChange {
+                id: id.into(),
+                layout: (id != "plain").then(|| "rail-left".into()),
+                widgets: None,
+            });
+        }
+        assert_eq!(bar.kept(&["built-in"]), ["external"]);
+        bar.forget("external");
+        assert!(!bar.displays.contains_key("external"));
+        assert!(bar.kept(&["built-in"]).is_empty());
+        assert!(bar.displays.contains_key("built-in"));
     }
 
     #[test]

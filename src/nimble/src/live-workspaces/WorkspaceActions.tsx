@@ -331,7 +331,7 @@ function ActionSection({ heading, workspace, trigger, actions, results, benches,
       <header className="ws-card-head">
         <h3>{heading}</h3>
         {!adding && (
-          <Menu label="Add action" className="btn ink sm" align="end" disabled={disabled} items={MENU_ITEMS.map(({ kind, label, icon }) => {
+          <Menu label="Add action" className="btn sm" align="end" disabled={disabled} items={MENU_ITEMS.map(({ kind, label, icon }) => {
             const needsBench = kind === "bench" && benches.length === 0;
             return {
               label: needsBench ? `${label} · Make a Bench first` : label,

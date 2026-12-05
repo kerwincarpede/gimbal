@@ -5,7 +5,7 @@ import ManagementStrip from "./ManagementStrip";
 import WorkspaceInspector from "./WorkspaceInspector";
 
 const row: NamedWorkspace = {
-  name: "Code", color: null, display: "", computerDisplay: null,
+  name: "Code", color: null, display: "",
   enter: [], leave: [], keys: [], benches: [], commands: [],
 };
 const status: ManagementStatus = { ownership: "manager", permission: true, displays: [] };
@@ -53,5 +53,16 @@ describe("Disabled action reasons", () => {
     expect(screen.getByRole("button", { name: "Turn on" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Turn on" })).not.toHaveAttribute("aria-describedby");
     expect(screen.queryByText(saving)).not.toBeInTheDocument();
+  });
+
+  it("puts the Workspace pane's actions on their own row under the plate and title", () => {
+    render(inspector({ workspaces: focused }));
+    const header = screen.getByRole("button", { name: "Rename Code" }).closest("header")!;
+    expect(header).toHaveClass("ws-workspace-head");
+    const [plate, title, actions] = Array.from(header.children);
+    expect(plate).toHaveClass("ws-plate");
+    expect(title).toHaveTextContent("Workspace 1 of 1 · Focused");
+    expect(actions).toHaveClass("ws-actions");
+    expect(actions).toHaveTextContent("This Workspace is already focused.");
   });
 });

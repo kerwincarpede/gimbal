@@ -6,7 +6,7 @@ import { useOpenSettings } from "../app/openSettings";
 import type { Management, ManagementStatus } from "./api";
 import { SHAPES, stripState } from "./managementState";
 
-export default function ManagementStrip({ status, empty, busy, manage, refresh, openCode, openKeys }: {
+export default function ManagementStrip({ status, empty, busy, manage, refresh, openCode, openKeys, showGuide }: {
   status: ManagementStatus;
   empty: boolean;
   busy: boolean;
@@ -14,6 +14,8 @@ export default function ManagementStrip({ status, empty, busy, manage, refresh, 
   refresh: () => void;
   openCode: () => void;
   openKeys: () => void;
+  /** Brings back the setup guide after Not now. */
+  showGuide?: () => void;
 }) {
   const openSettings = useOpenSettings();
   const [restoring, setRestoring] = useState(false);
@@ -77,6 +79,7 @@ export default function ManagementStrip({ status, empty, busy, manage, refresh, 
             { label: "Restore positions…", disabled: busy, onSelect: () => setRestoring(true) },
           ] : []),
           { label: "Bring all windows back", disabled: busy, onSelect: () => manage("recover") },
+          ...(showGuide ? [{ label: "Show setup guide", onSelect: showGuide }] : []),
         ]}>More</Menu>
       </div>
       {restoring && <Dialog title="Restore positions?" onClose={() => setRestoring(false)} footer={<>

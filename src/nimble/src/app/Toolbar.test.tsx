@@ -58,12 +58,10 @@ describe("Toolbar", () => {
     expect(onView).toHaveBeenCalledWith("leaders");
   });
 
-  it("moves to Focus and marks it when it is open", () => {
-    const { onView } = toolbar({ view: "focus" });
+  it("has no Focus or Bar tab; both live on the Workspaces page", () => {
+    toolbar({ platform: "macos", view: "live-workspaces" });
     const nav = screen.getByRole("navigation", { name: "Sections" });
-    expect(within(nav).getByRole("button", { name: "Focus" })).toHaveAttribute("aria-current", "page");
-    fireEvent.click(within(nav).getByRole("button", { name: "Benches" }));
-    expect(onView).toHaveBeenCalledWith("workspaces");
+    expect(within(nav).getAllByRole("button").map((button) => button.textContent)).toEqual(["Workspaces", "Benches", "Leader Cuts"]);
   });
 
   it("shows no leader keys before any leader is saved", () => {
