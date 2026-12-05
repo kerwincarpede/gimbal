@@ -51,13 +51,8 @@
 }
 
 .bar-ai-tile svg {
-  width: 12px;
-  height: 12px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  width: 14px;
+  height: 14px;
 }
 
 .bar-ai-provider-head h3 {

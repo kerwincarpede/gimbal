@@ -24,6 +24,14 @@ export interface BarDisplay {
   widgets: BarWidgetSetting[];
   /** The active preset as stored; read it with `presetValues`, which fills gaps from Default. */
   preset?: StoredPreset;
+  /** Where tiled windows sit from the display's sides, once the tiler has worked it out. */
+  windowSides?: BarWindowSides;
+}
+
+/** Mirrors `WindowSides` in src-tauri/src/bar/mod.rs. Points from each side edge. */
+export interface BarWindowSides {
+  left: number;
+  right: number;
 }
 
 /** Mirrors `Workspace` in src-tauri/src/bar/mod.rs. */

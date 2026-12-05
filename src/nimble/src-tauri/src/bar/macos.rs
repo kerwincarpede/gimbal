@@ -742,6 +742,7 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings, ai_configured: bool) -> V
                 (0.0, 0.0)
             };
             let choice = saved.displays.get(&id).cloned().unwrap_or_default();
+            let id_for_sides = id.clone();
             let layout = Layout::resolve(&choice.layout);
             let Geometry { frame, reservation } = layout::geometry_with_row(
                 layout,
@@ -766,6 +767,7 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings, ai_configured: bool) -> V
                 widgets: settings::with_ai_default(choice.widgets, ai_configured),
                 preset: preset.clone(),
                 primary: index == 0,
+                window_sides: super::window_sides(&id_for_sides, full.origin.x, full.size.width),
             };
             let name = screen.localizedName().to_string();
             Some(Screen {
@@ -843,6 +845,16 @@ pub(super) fn connected(app: &AppHandle) -> Vec<(String, String, bool)> {
     receiver
         .recv_timeout(std::time::Duration::from_secs(2))
         .unwrap_or_default()
+}
+
+/// Lays the bars out again with the current settings, from any thread.
+pub(super) fn redraw(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(mtm) = MainThreadMarker::new() {
+            reconcile(&handle, mtm);
+        }
+    });
 }
 
 fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
@@ -2289,6 +2301,7 @@ mod tests {
             widgets: Vec::new(),
             preset: super::super::preset::Preset::default(),
             primary: false,
+            window_sides: None,
         };
         (
             label(id),

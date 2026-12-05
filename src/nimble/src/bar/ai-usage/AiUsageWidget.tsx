@@ -2,6 +2,7 @@ import { useContext, type MouseEventHandler, type ReactNode } from "react";
 import type { AiBalance } from "./api";
 import { balanceText, summaryText } from "./format";
 import { AiDisplayContext, AiSummaryContext, AiUsagePanelContext, useAiUsage } from "./useAiUsage";
+import { ProviderMark } from "./ProviderMark";
 import "./ai-usage.css";
 
 const RADIUS = 6;
@@ -16,23 +17,6 @@ export function AiUsageReadings({ children }: { children: ReactNode }) {
         <AiUsagePanelContext value={usage}>{children}</AiUsagePanelContext>
       </AiSummaryContext>
     </AiDisplayContext>
-  );
-}
-
-/** Compact provider marks for the bar's By provider display. */
-const MARKS: Record<string, ReactNode> = {
-  claude: <path d="M8 1.5v13M1.5 8h13M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2" />,
-  codex: <path d="M8 1.8 13.4 5v6L8 14.2 2.6 11V5zM5.5 6.5 7.5 8l-2 1.5M8.5 10h2.5" />,
-  copilot: <path d="M2 7V5a2 2 0 0 1 2-2h2l2 1 2-1h2a2 2 0 0 1 2 2v2l-2 2H9L8 8 7 9H4zM3 10v1l3 2h4l3-2v-1M5 6h1m4 0h1" />,
-  antigravity: <path d="M2 13 7 3h2l5 10M5 10a4 4 0 0 1 6 0" />,
-};
-
-export function ProviderMark({ id, name }: { id: string; name: string }) {
-  const mark = MARKS[id];
-  return mark ? (
-    <svg className="bar-ai-mark" viewBox="0 0 16 16" aria-hidden="true">{mark}</svg>
-  ) : (
-    <span className="bar-ai-mark bar-ai-monogram" aria-hidden="true">{name.trim().charAt(0).toUpperCase() || "?"}</span>
   );
 }
 

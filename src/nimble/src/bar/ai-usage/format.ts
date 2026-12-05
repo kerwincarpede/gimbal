@@ -64,6 +64,11 @@ export function runsOutText(at: number, now: Date = new Date()): string {
   return `on ${when.toLocaleDateString(undefined, { weekday: "long" })}`;
 }
 
+/** "Next check at 14:20." for a provider that is limiting checks. */
+export function nextCheckText(at: number): string {
+  return `Next check at ${new Date(at * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}.`;
+}
+
 /** "Weekly is 18% behind pace. At this rate it runs out on Saturday." */
 export function warningText(warning: AiWarning, now: Date = new Date()): string {
   const head = `${warning.limit} is ${warning.behind}% behind pace.`;

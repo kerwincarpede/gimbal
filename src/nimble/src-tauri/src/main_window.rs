@@ -10,8 +10,10 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager as _, Runtime, Webv
 /// A display's visible frame and the part of it windows are tiled in, after
 /// the Workspace bar's reservation and the outer gaps, in global points with
 /// the origin at the top left of the main display.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Area {
+    /// The display's id, the same one the Workspace bar uses.
+    pub id: String,
     pub work_area: Rect,
     pub tiling: Rect,
     pub primary: bool,
@@ -316,6 +318,7 @@ mod tests {
     /// Workspace bar and 10-point outer gaps.
     fn laptop() -> Area {
         Area {
+            id: "laptop".into(),
             work_area: rect(0, 25, 1440, 875),
             tiling: rect(10, 75, 1420, 815),
             primary: true,
@@ -324,6 +327,7 @@ mod tests {
 
     fn external() -> Area {
         Area {
+            id: "external".into(),
             work_area: rect(1440, 0, 2560, 1440),
             tiling: rect(1450, 10, 2540, 1420),
             primary: false,

@@ -555,6 +555,7 @@ impl Manager {
         crate::tiling::screens(&state.observation.displays)
             .into_iter()
             .map(|screen| crate::main_window::Area {
+                id: screen.id.clone(),
                 work_area: screen.work_area,
                 tiling: config.tiling_area(&screen.id, &screen.name, screen.work_area),
                 primary: screen.primary,
@@ -2252,9 +2253,21 @@ fn run_loop(
             #[cfg(target_os = "macos")]
             // The window may show after the first areas arrive, so its
             // first placement is retried until it happens.
-            if crate::main_window::publish(manager.main_window_areas(&config))
-                || crate::main_window::awaits_placement()
-            {
+            let areas = manager.main_window_areas(&config);
+            // Capsules line up with the windows' left and right edges.
+            crate::bar::publish_window_edges(
+                app,
+                areas
+                    .iter()
+                    .map(|area| {
+                        (
+                            area.id.clone(),
+                            (area.tiling.x, area.tiling.x + area.tiling.width),
+                        )
+                    })
+                    .collect(),
+            );
+            if crate::main_window::publish(areas) || crate::main_window::awaits_placement() {
                 crate::main_window::place(app);
             }
             tick = Instant::now() + Duration::from_secs(1);

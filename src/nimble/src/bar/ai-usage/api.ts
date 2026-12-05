@@ -65,6 +65,8 @@ export interface AiProvider {
   warning: AiWarning | null;
   /** Resets the provider reports. The panel shows a resets chip only when set. */
   resets?: number | null;
+  /** Unix seconds when a provider that is limiting checks is checked again. */
+  retryAt?: number | null;
 }
 
 /** Mirrors `Refresh` in src-tauri/src/bar/ai_usage/state.rs. */

@@ -108,6 +108,8 @@ pub(super) struct ProviderView {
     pub warning: Option<Warning>,
     /// Resets the provider reports; `None` hides the resets chip.
     pub resets: Option<u32>,
+    /// Unix seconds when a provider that is limiting checks is next checked.
+    pub retry_at: Option<i64>,
 }
 
 /// Mirrors `AiLimit` in `src/bar/ai-usage/api.ts`.
@@ -264,6 +266,7 @@ fn provider_view(id: &str, provider: &Provider, now: i64, stale_after: i64) -> P
         limits,
         warning: warning.map(|(_, warning)| warning),
         resets: provider.resets,
+        retry_at: provider.retry_at.filter(|at| *at > now),
     }
 }
 

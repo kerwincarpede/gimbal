@@ -76,6 +76,7 @@ fn run(app: &AppHandle, shared: &Shared, inbox: &Receiver<Message>) {
     let mut has_providers = false;
     let mut next_tick = Instant::now() + TICK;
     let mut message = Ok(Message::Settings);
+    shared.state.lock().unwrap().restore(load_saved(app));
     loop {
         let now = Instant::now();
         let unix = unix_now();
@@ -86,14 +87,35 @@ fn run(app: &AppHandle, shared: &Shared, inbox: &Receiver<Message>) {
                 has_providers = !settings.providers.is_empty();
                 interval = Duration::from_secs(u64::from(settings.interval_minutes) * 60);
                 schedule.configure(&settings.providers);
-                changes.include(shared.state.lock().unwrap().configure(&settings, unix));
+                let mut state = shared.state.lock().unwrap();
+                changes.include(state.configure(&settings, unix));
+                // A reading saved before a restart counts as checked then.
+                for &id in &settings.providers {
+                    if let Some(at) = state.checked_at(id.id())
+                        && let Ok(age) = u64::try_from(unix - at)
+                        && let Some(checked) = now.checked_sub(Duration::from_secs(age))
+                    {
+                        schedule.checked_before(id, checked);
+                    }
+                }
+                drop(state);
                 Trigger::Interval
             }
             Ok(Message::Panel) => Trigger::Panel,
             Ok(Message::Refresh) => Trigger::Refresh,
             Ok(Message::Checked(job, result)) => {
-                if schedule.finish(job, now) {
-                    changes.include(shared.state.lock().unwrap().checked(job.0, result, unix));
+                let limited = matches!(result, Err(Error::RateLimited));
+                let succeeded = result.is_ok();
+                if schedule.finish(job, limited, now) {
+                    let retry = schedule.resting_until(job.0).map(|until| {
+                        unix + until.saturating_duration_since(now).as_secs().cast_signed()
+                    });
+                    let mut state = shared.state.lock().unwrap();
+                    changes.include(state.checked(job.0, result, unix));
+                    changes.include(state.set_retry(job.0, retry, unix));
+                    if succeeded {
+                        save(app, &state.saved());
+                    }
                 }
                 Trigger::Interval
             }
@@ -120,6 +142,33 @@ fn run(app: &AppHandle, shared: &Shared, inbox: &Receiver<Message>) {
         } else {
             inbox.recv().map_err(|_| RecvTimeoutError::Disconnected)
         };
+    }
+}
+
+/// Where the last good readings are kept between runs: percentages, reset
+/// times and plan names only, never a credential.
+fn saved_path(app: &AppHandle) -> std::path::PathBuf {
+    app.state::<crate::runtime::RuntimeState>()
+        .data_folder()
+        .join("ai-usage.json")
+}
+
+fn load_saved(app: &AppHandle) -> super::model::Readings {
+    std::fs::read(saved_path(app))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Saves the readings through a temporary file, so a crash never leaves half a file.
+fn save(app: &AppHandle, readings: &super::model::Readings) {
+    let path = saved_path(app);
+    let temporary = path.with_extension("json.tmp");
+    let Ok(bytes) = serde_json::to_vec(readings) else {
+        return;
+    };
+    if std::fs::write(&temporary, bytes).is_ok() {
+        let _ = std::fs::rename(&temporary, &path);
     }
 }
 
@@ -265,7 +314,7 @@ mod tests {
         assert_eq!(jobs.len(), 1);
         assert!(schedule.running());
         // The timed-out result finishes the job, so Refresh stops reading "Checking…".
-        assert!(schedule.finish(jobs[0], now));
+        assert!(schedule.finish(jobs[0], false, now));
         assert!(!schedule.running());
     }
 

@@ -48,6 +48,56 @@ pub(crate) struct Display {
     /// The main display, whose bar also lists Workspaces without a display.
     #[serde(skip)]
     primary: bool,
+    /// How far tiled windows sit from the display's left and right edges, so
+    /// the capsules line up with them. `None` until the tiler has worked it out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    window_sides: Option<WindowSides>,
+}
+
+/// Points from a display's side edges to its tiling area. Mirrors
+/// `BarWindowSides` in `src/bar/api.ts`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub(crate) struct WindowSides {
+    pub left: f64,
+    pub right: f64,
+}
+
+/// Each display's tiling area, left and right, in global points, from the tiler.
+static WINDOW_EDGES: std::sync::Mutex<std::collections::BTreeMap<String, (i32, i32)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Records where tiled windows start and end on each display, by display id,
+/// and redraws the bars when that changed.
+pub(crate) fn publish_window_edges(
+    app: &AppHandle,
+    edges: std::collections::BTreeMap<String, (i32, i32)>,
+) {
+    {
+        let mut current = WINDOW_EDGES
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if *current == edges {
+            return;
+        }
+        *current = edges;
+    }
+    #[cfg(target_os = "macos")]
+    macos::redraw(app);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+/// The sides of the tiling area on a display spanning `x` to `x + width`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn window_sides(id: &str, x: f64, width: f64) -> Option<WindowSides> {
+    let edges = WINDOW_EDGES
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let &(left, right) = edges.get(id)?;
+    Some(WindowSides {
+        left: (f64::from(left) - x).max(0.0),
+        right: (x + width - f64::from(right)).max(0.0),
+    })
 }
 
 /// Whether a display's widget list shows the Workspaces. A list that does not

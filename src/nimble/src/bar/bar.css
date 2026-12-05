@@ -63,8 +63,11 @@
   padding-inline: 0;
 }
 
-.bar-capsules .bar-leading { margin-inline-start: var(--cap-edge, 8px); }
-.bar-capsules .bar-trailing { margin-inline-end: var(--cap-edge, 8px); }
+/* The first capsule lines up with the tiled windows' left edge. On the right
+   the capsules keep at least the preset's distance, clear of the dot macOS
+   draws in that corner while recording. */
+.bar-capsules .bar-leading { margin-inline-start: var(--cap-side-start, var(--cap-edge, 8px)); }
+.bar-capsules .bar-trailing { margin-inline-end: max(var(--cap-side-end, 0px), var(--cap-edge, 8px)); }
 
 /* Beside the notch: the capsules gather at the Workspaces instead of the
    display's edges. The middle column keeps the camera's width even when the

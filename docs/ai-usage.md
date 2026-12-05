@@ -13,7 +13,10 @@ Nimble sends the Claude and GitHub credentials only to their respective endpoint
 
 ## When Nimble checks
 
-- **Check interval** defaults to 5 minutes. Choose 1, 2, 5, 10, 15 or 30 minutes. Scheduled checks run only while a visible bar shows the **AI usage** widget.
+- **Check interval** defaults to 5 minutes. Choose 1, 2, 5, 10, 15 or 30 minutes. Scheduled checks run only while a visible bar shows the **AI usage** widget. Opening the panel shows the last readings and checks only providers that are due.
+- **Claude** is checked at most every 10 minutes, and **Refresh** checks it again only 2 minutes after its last check, because Claude's usage service turns away clients that ask often and keeps doing so for minutes.
+- **After a provider turns a check away** (HTTP 429), Nimble waits 10 minutes before trying it again, then 20, then 30, until a check succeeds. The panel says when the next check is.
+- **The last good readings are saved** in Nimble's data folder as `ai-usage.json`: each provider's limits, reset times, plan and when it was checked, never a credential. After a restart Nimble shows them and checks a provider only once its reading is due.
 - Opening the panel checks each provider unless it was checked in the last 60 seconds.
 - **Refresh** checks all added providers without waiting for the interval.
 

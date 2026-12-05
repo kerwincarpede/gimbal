@@ -62,6 +62,14 @@ it("says a limit is behind pace in its meter, not in a sentence", async () => {
   expect(screen.getByText("40%").closest("li")).toHaveAttribute("data-tone", "warn");
 });
 
+it("says when a provider that is limiting checks is tried again", async () => {
+  const retryAt = Date.UTC(2026, 11, 5, 14, 20) / 1000;
+  mockCommands({ ai_usage: () => usage({ providers: [provider({ id: "claude", name: "Claude", status: "stale", message: "Claude is limiting usage checks, so Nimble is waiting.", retryAt })] }) });
+  panel();
+  const time = new Date(retryAt * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  expect(await screen.findByText(`Claude is limiting usage checks, so Nimble is waiting. Next check at ${time}.`)).toBeInTheDocument();
+});
+
 it("colours each provider's bars", async () => {
   mockCommands({ ai_usage: () => usage({ providers: [provider({ id: "codex", name: "Codex" })] }) });
   panel();
@@ -86,6 +94,7 @@ it("dims a stale provider and shows its age, and says a provider has no reading"
   expect(within(gemini).getByText("Stale")).toHaveAttribute("title", "Checked 33 min ago");
   expect(within(gemini).getByRole("img", { name: "Pro models · Daily: 35% left" })).toBeInTheDocument();
   expect(within(gemini).getByText("Gemini is rate limiting usage checks.")).toBeInTheDocument();
+  expect(within(gemini).queryByText(/Next check at/)).not.toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Codex" })).toHaveTextContent("No reading. Signed out");
 });
 

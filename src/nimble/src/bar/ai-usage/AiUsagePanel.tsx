@@ -2,9 +2,9 @@ import { useContext, useState, type CSSProperties } from "react";
 import { barOpenPage } from "../api";
 import { PanelHeader, RefreshGlyph } from "../panels/PanelHeader";
 import { aiUsageRefresh, type AiLimit, type AiProvider, type AiRefresh } from "./api";
-import { checkedText, limitName, providerRank, resetsInText } from "./format";
+import { checkedText, limitName, nextCheckText, providerRank, resetsInText } from "./format";
 import { AiUsagePanelContext } from "./useAiUsage";
-import { ProviderMark } from "./AiUsageWidget";
+import { ProviderMark } from "./ProviderMark";
 import "./ai-usage-panel.css";
 
 function LimitRow({ limit, index }: { limit: AiLimit; index: number }) {
@@ -54,7 +54,7 @@ function Provider({ provider, first }: { provider: AiProvider; first: number }) 
                 : [row];
             })}
           </ul>
-          {provider.message && <p className="bar-ai-note">{provider.message}</p>}
+          {provider.message && <p className="bar-ai-note">{provider.message}{provider.retryAt ? ` ${nextCheckText(provider.retryAt)}` : ""}</p>}
         </>
       )}
     </section>

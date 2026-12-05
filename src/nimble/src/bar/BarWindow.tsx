@@ -380,6 +380,11 @@ function Bar() {
     "--sleeve-height": `${notched ? display.notchHeight : preset.extH}px`,
     "--bar-camera-width": `${display.notchWidth}px`,
     "--bar-camera-offset": `${display.notchOffset}px`,
+    // The capsules line up with the tiled windows' sides.
+    ...(display.windowSides ? {
+      "--cap-side-start": `${display.windowSides.left}px`,
+      "--cap-side-end": `${display.windowSides.right}px`,
+    } : {}),
     ...look.style,
   } as CSSProperties;
   const groups = widgetGroups(display.widgets);

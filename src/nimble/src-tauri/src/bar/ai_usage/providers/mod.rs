@@ -60,7 +60,7 @@ impl Error {
         match self {
             Self::Missing => format!("Install {tool} to check limits."),
             Self::SignIn => format!("Sign in with {tool} to check limits."),
-            Self::RateLimited => format!("{name} is rate limiting usage checks."),
+            Self::RateLimited => format!("{name} is limiting usage checks, so Nimble is waiting."),
             Self::Http(code) => format!("{name} returned HTTP {code}."),
             Self::TimedOut => format!("The {name} check timed out."),
             Self::Unavailable => format!("Could not check {name} limits."),
