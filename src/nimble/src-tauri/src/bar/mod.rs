@@ -103,6 +103,15 @@ pub(crate) struct Workspace {
 }
 
 #[cfg(any(target_os = "macos", all(unix, test)))]
+impl Workspace {
+    fn belongs_to(&self, id: &str, primary: bool) -> bool {
+        self.display_id
+            .as_deref()
+            .map_or(primary, |display| display == id)
+    }
+}
+
+#[cfg(any(target_os = "macos", all(unix, test)))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DisplayWorkspace {
@@ -119,10 +128,7 @@ pub(crate) fn rows_for_display(
 ) -> Vec<DisplayWorkspace> {
     rows.iter()
         .enumerate()
-        .filter(|(_, row)| match &row.display_id {
-            Some(display) => display == id,
-            None => primary,
-        })
+        .filter(|(_, row)| row.belongs_to(id, primary))
         .map(|(index, row)| DisplayWorkspace {
             workspace: row.clone(),
             position: index + 1,

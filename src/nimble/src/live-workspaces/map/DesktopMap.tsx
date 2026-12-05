@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Platform } from "../../runtime/types";
 import type { ManagementStatus, NamedWorkspace } from "../api";
 import { displayState, plateStyle } from "../presentation";
 import { BAR_PART_NAMES, type BarPart, type Selection } from "../selection";
 import type { TilingSettings } from "../tiling";
 import KeysStrip from "./KeysStrip";
+import MapActions from "./MapActions";
 import { NotConnectedRow } from "./NotConnected";
 import type { NotConnected } from "./remembered";
 import { displayLayout, placeDisplays, sampleWindows } from "./layout";
@@ -18,6 +19,7 @@ export interface DesktopMapProps {
   barOn: boolean;
   paused: boolean;
   onSelect: (selection: Selection) => void;
+  onAction?: (selection: Selection) => void;
   /** Moves a Workspace to another display when its chip is dropped on that display's shelf. */
   onMove?: (workspace: string, display: string) => void;
   /** Remembered displays that aren't connected now. */
@@ -52,7 +54,7 @@ function summary(displays: ManagementStatus["displays"]): string {
   return `${displays.length} ${displays.length === 1 ? "display" : "displays"} · ${main.name} is main`;
 }
 
-export default function DesktopMap({ status, rows, tiling, platform, selection, barOn, paused, onSelect, onMove, away = [], onCreate, hiddenReadings = {} }: DesktopMapProps) {
+export default function DesktopMap({ status, rows, tiling, platform, selection, barOn, paused, onSelect, onAction = onSelect, onMove, away = [], onCreate, hiddenReadings = {} }: DesktopMapProps) {
   const stage = useRef<HTMLDivElement>(null);
   const dragging = useRef<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
@@ -82,12 +84,12 @@ export default function DesktopMap({ status, rows, tiling, platform, selection, 
         <span className="ws-muted">{summary(status.displays)}</span>
         {selection.kind !== "desktop" && <button type="button" className="btn ghost sm" onClick={() => onSelect({ kind: "desktop" })}>Clear selection</button>}
       </header>
-      {!placed.length && <p className="ws-muted">No connected displays were reported.</p>}
       <div className="map-board" onClick={() => onSelect({ kind: "desktop" })}>
+      {!placed.length && <p className="ws-muted">No connected displays were reported.</p>}
       <div ref={stage} className={`map-stage${scrolls ? " scrolls" : ""}`} data-scale={Math.round(scale * 100)}>
         <div className="map-canvas">
           {placed.map(({ display, rect, portrait, bar }) => {
-            const shelf = owners.filter(({ id }) => (id.state?.displayId ?? status.displays.find((screen) => screen.name === id.label)?.id) === display.id);
+            const shelf = owners.filter(({ id }) => id.display?.id === display.id);
             const showing = shelf.find(({ id }) => id.state?.focused) ?? shelf.find(({ id }) => id.state?.active);
             const apps = live ? showing?.id.state?.apps ?? (showing ? [] : undefined) : undefined;
             const { layout: displayDefault, gap } = displayLayout(tiling, display, status.displays);
@@ -106,7 +108,7 @@ export default function DesktopMap({ status, rows, tiling, platform, selection, 
                   {macos && (barOn ? (
                     <div className={`map-bar ${bar}`} style={{ height: barHeight }}>
                       {part(`Workspace bar on ${display.name}`, { kind: "bar", display: display.id }, "map-bar-body")}
-                      {part(`Workspace numbers on ${display.name}`, { kind: "barPart", part: "numbers", display: display.id }, "map-numbers", undefined,
+                      {shelf.length > 0 && part(`Workspace numbers on ${display.name}`, { kind: "barPart", part: "numbers", display: display.id }, "map-numbers", undefined,
                         shelf.slice(0, 9).map(({ row, index, id }) => (
                           <i key={row.name} className={id.state?.focused || id.state?.active ? "on" : undefined}>{index + 1}</i>
                         )))}
@@ -164,28 +166,9 @@ export default function DesktopMap({ status, rows, tiling, platform, selection, 
       {onMove && placed.length > 1 && rows.length > 0 && <p className="map-hint">Drag a Workspace under another display to move it there.</p>}
       <NotConnectedRow displays={away} selection={selection} onSelect={onSelect} />
       {macos && <KeysStrip rows={rows} tiling={tiling} onSelect={onSelect} onCreate={onCreate} />}
-      <MapShortcuts macos={macos} barOn={barOn} onSelect={onSelect} onCreate={onCreate} />
       </div>
+      <MapActions selection={selection} display={"display" in selection ? status.displays.find((screen) => screen.id === selection.display) : undefined}
+        macos={macos} barOn={barOn} onSelect={onAction} onCreate={onCreate} />
     </section>
-  );
-}
-
-function MapShortcuts({ macos, barOn, onSelect, onCreate }: {
-  macos: boolean;
-  barOn: boolean;
-  onSelect: (selection: Selection) => void;
-  onCreate?: (prefill: { display?: string; digit?: string }) => void;
-}) {
-  const go = (selection: Selection) => (event: MouseEvent) => { event.stopPropagation(); onSelect(selection); };
-  return (
-    <nav className="map-shortcuts" aria-label="Go to">
-      {onCreate && <button type="button" className="btn sm" onClick={(event) => { event.stopPropagation(); onCreate({}); }}>New Workspace</button>}
-      {macos && <button type="button" className="btn sm" onClick={go({ kind: "bar", display: null })}>{barOn ? "Workspace bar" : "Workspace bar · Off"}</button>}
-      <button type="button" className="btn sm" onClick={go({ kind: "focus" })}>Focus highlight</button>
-      <button type="button" className="btn sm" onClick={go({ kind: "setup", page: "layout" })}>Layout and spacing</button>
-      <button type="button" className="btn sm" onClick={go({ kind: "setup", page: "keys" })}>Keys</button>
-      <button type="button" className="btn sm" onClick={go({ kind: "setup", page: "rules" })}>App rules</button>
-      <button type="button" className="btn sm" onClick={go({ kind: "setup", page: "events" })}>Events</button>
-    </nav>
   );
 }

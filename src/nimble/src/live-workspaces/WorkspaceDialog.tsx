@@ -3,6 +3,7 @@ import Dialog from "../app/Dialog";
 import { Icon } from "../app/icons";
 import type { NamedWorkspace, WorkspaceEdit, WorkspaceSnapshot } from "./api";
 import { useHost } from "../app/platform";
+import { displayPreference } from "./presentation";
 import { DIGITS, freeDigits } from "./keyBindings";
 import { ColourPicker, DisplayPicker, WorkspaceLinks } from "./WorkspaceInspector";
 
@@ -38,7 +39,10 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
   const index = row ? names.indexOf(row.name) : -1;
   const [name, setName] = useState(row?.name ?? "");
   const [color, setColor] = useState<string | null>(null);
-  const [display, setDisplay] = useState(prefill?.display ?? "");
+  const [display, setDisplay] = useState(() => {
+    const screen = snapshot.status.displays.find((entry) => entry.id === prefill?.display);
+    return screen ? displayPreference(screen, snapshot.status.displays) : prefill?.display ?? "";
+  });
   const [position, setPosition] = useState(names.length);
   const [target, setTarget] = useState(names[index > 0 ? index - 1 : 1] ?? "");
   const [confirm, setConfirm] = useState(false);
@@ -105,11 +109,11 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
           ))}
         </div>}
         {kind === "create" && (step === null || step === 0) && <ColourPicker color={color} onChange={setColor} disabled={saving} />}
-        {kind === "create" && step === null && <DisplayPicker label="Display" local value={display} displays={snapshot.status.displays} automatic="Main display" onChange={setDisplay} disabled={saving} />}
+        {kind === "create" && step === null && <DisplayPicker label="Display" value={display} displays={snapshot.status.displays} automatic="Main display" onChange={setDisplay} disabled={saving} />}
         {kind === "create" && step === 1 && <fieldset className="ws-display-cards" disabled={saving}>
           <legend>Display</legend>
           {[{ id: "", name: "Main display", hint: "Follows whichever display is main" }, ...snapshot.status.displays.map((screen) => ({
-            id: screen.id, name: screen.name, hint: `${screen.workArea.width} × ${screen.workArea.height}${screen.primary ? " · Main" : ""}`,
+            id: displayPreference(screen, snapshot.status.displays), name: screen.name, hint: `${screen.workArea.width} × ${screen.workArea.height}${screen.primary ? " · Main" : ""}`,
           }))].map((card) => (
             <label key={card.id || "main"} className="ws-display-card">
               <input type="radio" name="ws-new-display" checked={display === card.id} onChange={() => setDisplay(card.id)} />

@@ -1,6 +1,6 @@
 import { forget, remembered } from "../../leader/storage";
 import { liveWorkspaces, type KnownDisplay, type ManagementStatus, type NamedWorkspace, type WorkspaceSnapshot } from "../api";
-import { matchDisplay } from "../presentation";
+import { displayLabel, matchDisplay } from "../presentation";
 import type { TilingSettings } from "../tiling";
 
 export type { KnownDisplay } from "../api";
@@ -71,20 +71,28 @@ export function forgetKnownDisplay(id: string): Promise<WorkspaceSnapshot> {
   return liveWorkspaces({ kind: "manage", action: { forgetDisplay: id } });
 }
 
-function names(display: KnownDisplay, wanted: string) {
-  return wanted === display.id || wanted.toLowerCase() === display.name.toLowerCase();
+function ownsName(display: KnownDisplay, wanted: string, known: KnownDisplay[]) {
+  const label = displayLabel(wanted);
+  return !!label && label === displayLabel(display.name)
+    && !known.some((other) => other.id !== display.id && displayLabel(other.name) === label);
 }
 
 export function notConnected(known: KnownDisplay[], status: ManagementStatus, tiling: TilingSettings | null, rows: NamedWorkspace[], barKept: string[] = []): NotConnected[] {
   const unnamed = barKept.filter((id) => !known.some((display) => display.id === id)).map((id) => ({ id, name: id }));
+  const all = [...known, ...status.displays, ...unnamed];
   return [...known, ...unnamed]
     .filter((display) => !status.displays.some((screen) => screen.id === display.id))
     .map((display) => {
-      const rule = tiling?.displays?.find((entry) => entry.id === display.id
-        || (!entry.id && !!entry.name && entry.name.toLowerCase() === display.name.toLowerCase()));
+      const rule = tiling?.displays?.find((entry) => entry.id === display.id)
+        ?? tiling?.displays?.find((entry) => entry.id === undefined && !!entry.name && ownsName(display, entry.name, all));
       return {
         ...display,
-        workspaces: rows.filter((row) => row.display && !matchDisplay(row.display, status.displays) && names(display, row.display)).map((row) => row.name),
+        workspaces: rows.filter((row) => {
+          const wanted = row.display;
+          if (!wanted || matchDisplay(wanted, status.displays)) return false;
+          const byId = all.find((entry) => entry.id === wanted);
+          return byId ? byId.id === display.id : ownsName(display, wanted, all);
+        }).map((row) => row.name),
         layout: rule?.layout !== undefined,
         gaps: rule?.inner !== undefined || rule?.outer !== undefined,
         bar: barKept.includes(display.id),
@@ -93,9 +101,9 @@ export function notConnected(known: KnownDisplay[], status: ManagementStatus, ti
     .filter((display) => display.workspaces.length || display.layout || display.gaps || display.bar);
 }
 
-export function forgetRule(settings: TilingSettings, display: KnownDisplay): TilingSettings {
+export function forgetRule(settings: TilingSettings, display: KnownDisplay, all: KnownDisplay[]): TilingSettings {
   const rules = (settings.displays ?? []).filter((entry) => !(entry.id === display.id
-    || (!entry.id && !!entry.name && entry.name.toLowerCase() === display.name.toLowerCase())));
+    || (entry.id === undefined && !!entry.name && ownsName(display, entry.name, all))));
   if (rules.length) return { ...settings, displays: rules };
   const next = { ...settings };
   delete next.displays;

@@ -316,6 +316,7 @@ function Bar() {
   const workspacesLeft = display.layout === "capsules" && (wsPlace === "left" || (wsPlace === "auto" && !notched));
   const split = (notched || (capsuleLayout && preset.extCam)) && !workspacesLeft;
   const slots = workspaceSlots(workspaces.rows, display.id);
+  const workspaceContent = !workspaces.managing || slots.length > 0;
   const visible = limitSlots(slots);
   const overflow = slots.length - visible.length;
   const buttons = visible.map((slot) => (
@@ -373,7 +374,7 @@ function Bar() {
     if (id === "frontApp") {
       return state.frontApp && <FrontAppWidget key={id} app={state.frontApp} iconOnly={display.narrow || rail} />;
     }
-    if (id !== "workspaces") return null;
+    if (id !== "workspaces" || !workspaceContent) return null;
     return (
       <nav key={id} data-panel-owner aria-label="Workspaces"
         className={workspacesLeft ? "bar-cap bar-workspaces-capsule" : `bar-centre${split ? " bar-split" : ""}`}>
@@ -423,7 +424,7 @@ function Bar() {
         <CentreWing
           leading={<div className="bar-leading">{groups.left.map(widget)}{problem}</div>}
           trailing={<div className="bar-trailing">{rightWidgets}</div>}
-          workspaces={groups.centre.includes("workspaces") ? [
+          workspaces={workspaceContent && groups.centre.includes("workspaces") ? [
             workspaces.managing ? left : <span className="bar-status">Window management is off</span>,
             workspaces.managing && right,
           ] : null}

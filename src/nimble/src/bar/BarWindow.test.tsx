@@ -58,6 +58,36 @@ describe("Workspace bar", () => {
     expect(screen.getAllByRole("button", { current: true })).toEqual([code]);
   });
 
+  it.each(["capsules", "notch-tab", "centre-wing"] as const)("updates the %s workspace background when assignments change", async (layout) => {
+    const state = { ...displayState(4, true, layout), wing: { id: 1, appeared: true } };
+    mockCommands({ bar_state: () => state });
+    render(<BarWindow />);
+    expect(await screen.findByRole("button", { name: "Workspace Code" })).toBeVisible();
+    const cpu = layout === "notch-tab" ? null : screen.getByRole("button", { name: /^CPU/ });
+
+    await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 2, workspaces: { managing: true, rows: [] } }));
+    expect(screen.queryByRole("navigation", { name: /^Workspaces/ })).not.toBeInTheDocument();
+    if (cpu) expect(cpu).toBeVisible();
+    else {
+      await act(() => emit(BAR_PARKED_EVENT));
+      expect(screen.queryByRole("main")).not.toBeInTheDocument();
+    }
+
+    await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 3 }));
+    expect(screen.getByRole("button", { name: "Workspace Code" })).toBeVisible();
+  });
+
+  it("keeps the rail widgets visible when the display loses its last Workspace", async () => {
+    const state = displayState(1, true, "rail-left");
+    mockCommands({ bar_state: () => state });
+    render(<BarWindow />);
+    const cpu = await screen.findByRole("button", { name: /^CPU/ });
+
+    await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 2, workspaces: { managing: true, rows: [] } }));
+    expect(cpu).toBeVisible();
+    expect(screen.getByRole("main")).toHaveClass("bar-rail-left");
+  });
+
   it("styles the bar from the preset and can put the Workspaces in the first left capsule", async () => {
     const { DEFAULT_PRESET, storedPreset } = await import("./preset");
     const state = displayState(4);
@@ -838,6 +868,24 @@ describe("Centre wing", () => {
     expect(animate).toHaveBeenCalledTimes(6);
     unmount();
     expect(disconnect).toHaveBeenCalled();
+  });
+
+  it("hides the centre wing background until a Workspace or another widget has content", async () => {
+    const removeCss = applyCss("src/bar/centre-wing/centre-wing.css");
+    try {
+      const state = wingState(0, false);
+      const widgets = ["cpu", "memory"].map((id) => ({ id, enabled: false }));
+      mockCommands({ bar_state: () => ({ ...state, display: { ...state.display, widgets } }) });
+      render(<BarWindow />);
+      const bar = await screen.findByRole("main");
+      const wing = bar.querySelector(".centre-wing");
+      expect(wing).not.toBeVisible();
+      await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 2 }));
+      expect(screen.getByRole("button", { name: /^CPU/ })).toBeVisible();
+      expect(wing).toBeVisible();
+    } finally {
+      removeCss();
+    }
   });
 
   it("keeps narrow external Workspaces and the overflow panel reachable without replaying the grow-out", async () => {

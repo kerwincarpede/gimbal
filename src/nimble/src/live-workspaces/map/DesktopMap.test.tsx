@@ -36,6 +36,30 @@ describe("DesktopMap", () => {
     expect(screen.getByRole("list", { name: "Workspaces on Built-in" })).toHaveTextContent("Mail");
   });
 
+  it("keeps Workspaces on the correct shelf when monitors share a label", () => {
+    const displays = [status.displays[0], status.displays[1], {
+      ...status.displays[1], id: "3", workArea: { ...status.displays[1].workArea, x: 2592 },
+    }];
+    render(<DesktopMap status={{ ...status, displays }} rows={[row("Design", "3"), row("Mail", "DELL")]}
+      tiling={null} platform="macos" selection={{ kind: "desktop" }} barOn paused={false} onSelect={vi.fn()} />);
+    const shelves = screen.getAllByRole("list", { name: "Workspaces on DELL" });
+    expect(shelves[0]).not.toHaveTextContent("Design");
+    expect(shelves[1]).toHaveTextContent("Design");
+    expect(screen.getByRole("list", { name: "Workspaces on Built-in" })).toHaveTextContent("Mail");
+  });
+
+  it("removes and restores the numbers on the display a Workspace moves from", () => {
+    const map = (workspaces: NamedWorkspace[]) => <DesktopMap status={status} rows={workspaces} tiling={null}
+      platform="macos" selection={{ kind: "desktop" }} barOn paused={false} onSelect={vi.fn()} />;
+    const { rerender } = render(map(rows));
+    expect(screen.getByRole("button", { name: "Workspace numbers on DELL" })).toHaveTextContent("2");
+    rerender(map([rows[0], row("Design", "Built-in")]));
+    expect(screen.queryByRole("button", { name: "Workspace numbers on DELL" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Clock on DELL" })).toBeVisible();
+    rerender(map(rows));
+    expect(screen.getByRole("button", { name: "Workspace numbers on DELL" })).toHaveTextContent("2");
+  });
+
   it("draws a dashed strip while the bar is off and hides the bar off macOS", () => {
     const onSelect = vi.fn();
     const { rerender } = render(<DesktopMap status={status} rows={rows} tiling={null} platform="macos"
@@ -81,7 +105,7 @@ describe("DesktopMap around the displays", () => {
     render(<DesktopMap status={status} rows={rows} tiling={null} platform="macos" selection={{ kind: "desktop" }} barOn={false} paused={false}
       onSelect={onSelect} onCreate={onCreate} />);
     expect(screen.queryByRole("button", { name: "Clear selection" })).toBeNull();
-    const nav = within(screen.getByRole("navigation", { name: "Go to" }));
+    const nav = within(screen.getByRole("navigation", { name: "Next actions" }));
     fireEvent.click(nav.getByRole("button", { name: "Workspace bar · Off" }));
     expect(onSelect).toHaveBeenLastCalledWith({ kind: "bar", display: null });
     fireEvent.click(nav.getByRole("button", { name: "Focus highlight" }));
@@ -99,7 +123,7 @@ describe("DesktopMap around the displays", () => {
 
   it("leaves out the bar shortcut off macOS", () => {
     render(<DesktopMap status={status} rows={rows} tiling={null} platform="linux" selection={{ kind: "desktop" }} barOn paused={false} onSelect={vi.fn()} />);
-    expect(within(screen.getByRole("navigation", { name: "Go to" })).queryByRole("button", { name: /Workspace bar/ })).toBeNull();
+    expect(within(screen.getByRole("navigation", { name: "Next actions" })).queryByRole("button", { name: /Workspace bar/ })).toBeNull();
   });
 });
 
@@ -116,8 +140,8 @@ describe("MapPane", () => {
     expect(onSelect).toHaveBeenLastCalledWith({ kind: "workspace", workspace: "Design", index: 1 });
     fireEvent.click(screen.getByRole("button", { name: "+ New Workspace" }));
     expect(base.onCreate).toHaveBeenLastCalledWith({ display: "2" });
-    expect(screen.getByRole("combobox", { name: "Layout on DELL" })).toHaveValue("");
-    expect(screen.getByRole("combobox", { name: "Layout on DELL" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Global default · Tiles" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Tiles" })).toBeDisabled();
     rerender(<MapPane {...base} selection={{ kind: "bar", display: "2" }} onSelect={onSelect} />);
     expect(screen.getByRole("heading", { name: "Workspace bar" })).toBeVisible();
     expect(await screen.findByRole("button", { name: "Edit look…" })).toBeVisible();
@@ -129,9 +153,9 @@ describe("MapPane", () => {
     rerender(<MapPane {...base} selection={{ kind: "barPart", part: "clock", display: "2" }} onSelect={onSelect} />);
     expect(screen.queryByRole("button", { name: "Edit look…" })).toBeNull();
     rerender(<MapPane {...base} selection={{ kind: "focus" }} onSelect={onSelect} />);
-    expect(screen.getByRole("switch", { name: "Focus highlight" })).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Style" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "When it shows…" })).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Highlight the focused window" })).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "Presets" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^When it shows/ })).toBeVisible();
     rerender(<MapPane {...base} selection={{ kind: "display", display: "2" }} barOn={false} onSelect={onSelect} />);
     expect(screen.getByRole("switch", { name: "Workspace bar" })).not.toBeChecked();
     const saveTiling = vi.fn();
@@ -178,20 +202,21 @@ describe("KeysStrip", () => {
 });
 
 describe("the display layout pane", () => {
-  it("saves this display's own layout and returns it to the default", () => {
+  it.each(["layout", "display"] as const)("sets and clears an override from the %s pane", (kind) => {
     const saveTiling = vi.fn();
     const onSelect = vi.fn();
-    const { rerender } = render(<MapPane status={status} rows={rows} tiling={{ layout: "tiles" }} macos saveStatus={null} onCreate={vi.fn()}
-      selection={{ kind: "layout", display: "2" }} onSelect={onSelect} saveTiling={saveTiling} />);
-    expect(screen.getByText("Uses the default from Layout and spacing.")).toBeVisible();
+    const { rerender } = render(<MapPane status={status} rows={rows} tiling={{ layout: "tiles" }} macos={false} saveStatus={null} onCreate={vi.fn()}
+      selection={{ kind, display: "2" }} onSelect={onSelect} saveTiling={saveTiling} />);
+    expect(screen.getByRole("radio", { name: "Global default · Tiles" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Zones" })).toBeDisabled();
     fireEvent.click(screen.getByRole("radio", { name: /Accordion/ }));
     const update = saveTiling.mock.calls[0][0] as (settings: object) => object;
-    expect(update({ layout: "tiles" })).toEqual({ layout: "tiles", displays: [{ id: "2", layout: "accordion" }] });
-    rerender(<MapPane status={status} rows={rows} tiling={{ layout: "tiles", displays: [{ id: "2", layout: "accordion" }] }} macos saveStatus={null}
-      onCreate={vi.fn()} selection={{ kind: "layout", display: "2" }} onSelect={onSelect} saveTiling={saveTiling} />);
+    expect(update({ layout: "tiles" })).toEqual({ layout: "tiles", displays: [{ name: "DELL", layout: "accordion" }] });
+    rerender(<MapPane status={status} rows={rows} tiling={{ layout: "tiles", displays: [{ name: "DELL", layout: "accordion" }] }} macos={false} saveStatus={null}
+      onCreate={vi.fn()} selection={{ kind, display: "2" }} onSelect={onSelect} saveTiling={saveTiling} />);
     expect(screen.getByRole("radio", { name: /Accordion/ })).toBeChecked();
-    fireEvent.click(screen.getByRole("button", { name: "Use the default" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Global default · Tiles" }));
     const reset = saveTiling.mock.calls[1][0] as (settings: object) => object;
-    expect(reset({ layout: "tiles", displays: [{ id: "2", layout: "accordion" }] })).toEqual({ layout: "tiles" });
+    expect(reset({ layout: "tiles", displays: [{ name: "DELL", layout: "accordion" }] })).toEqual({ layout: "tiles" });
   });
 });

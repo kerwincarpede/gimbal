@@ -3,6 +3,8 @@ pub mod animation;
 pub mod dropzone;
 #[cfg(unix)]
 pub(crate) mod isolation;
+#[cfg(unix)]
+pub(crate) mod restart;
 pub mod rule_edit;
 pub mod rules;
 pub mod tree;
@@ -98,6 +100,21 @@ struct Tracked {
     retries: u8,
     float_moved: bool,
     learned: bool,
+}
+
+impl Tracked {
+    fn new(frame: Rect) -> Self {
+        Self {
+            tree: None,
+            member: None,
+            last: frame,
+            target: None,
+            settled: false,
+            retries: 0,
+            float_moved: false,
+            learned: false,
+        }
+    }
 }
 
 const RETRIES: u8 = 2;
@@ -440,16 +457,10 @@ impl Engine {
             let overlay = self.is_overlay(window, config);
             let floating = self.is_floating(window, config);
             let member = self.desks.members.get(&id).cloned();
-            let tracked = self.windows.entry(id).or_insert_with(|| Tracked {
-                tree: None,
-                member: None,
-                last: window.frame,
-                target: None,
-                settled: false,
-                retries: 0,
-                float_moved: false,
-                learned: false,
-            });
+            let tracked = self
+                .windows
+                .entry(id)
+                .or_insert_with(|| Tracked::new(window.frame));
             if let Some((_, frame)) = finished.iter().find(|(done, _)| *done == id)
                 && tracked
                     .target
@@ -1181,6 +1192,8 @@ pub enum Command {
 }
 
 pub struct Tiler {
+    #[cfg(unix)]
+    pub(crate) restart: restart::Restart,
     engine: Engine,
     desktop: Box<dyn Desktop>,
     active: bool,
@@ -1192,6 +1205,8 @@ pub struct Tiler {
 impl Tiler {
     pub fn new(desktop: Box<dyn Desktop>) -> Self {
         Self {
+            #[cfg(unix)]
+            restart: restart::Restart::default(),
             engine: Engine::default(),
             desktop,
             active: false,
@@ -1957,6 +1972,10 @@ impl Tiler {
                     .windows()
                     .inspect_err(|_| self.active = false)?;
                 let windows = self.logical_windows(windows)?;
+                #[cfg(unix)]
+                if !self.restore_restart(screens, &windows, config) {
+                    return Ok(self.engine.tiled());
+                }
                 self.engine.focus = self.desktop.focused().ok();
                 self.engine.button = self.desktop.button_down();
                 self.engine.gliding = self.desktop.gliding();

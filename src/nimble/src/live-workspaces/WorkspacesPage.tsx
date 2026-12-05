@@ -5,7 +5,7 @@ import { keyLabel } from "../app/keys";
 import { useHost } from "../app/platform";
 import { useInstalledApps } from "../workspace/apps";
 import PanelRow from "../leader/PanelRow";
-import WorkspaceRail from "./WorkspaceRail";
+import WorkspaceRail, { type RailEntry } from "./WorkspaceRail";
 import { remember, remembered } from "../leader/storage";
 import { CONFIG_CHANGED_EVENT } from "../runtime/api";
 import { openConfigFile } from "../runtime/editor";
@@ -23,7 +23,7 @@ import SpacingSetup from "./SpacingSetup";
 import WorkspaceDialog, { type WorkspaceDialogue } from "./WorkspaceDialog";
 import WorkspaceInspector, { WorkspaceStatus } from "./WorkspaceInspector";
 import { useAppRules } from "./useAppRules";
-import { matchDisplay, plateStyle, reorderHint } from "./presentation";
+import { displayPreference, displayState, plateStyle, reorderHint } from "./presentation";
 import { displayLayout } from "./map/layout";
 import DesktopMap from "./map/DesktopMap";
 import MapPane from "./map/Panes";
@@ -138,7 +138,7 @@ export default function WorkspacesPage({ start = null }: {
   const [detail, setDetail] = useState(!!start);
   const list = useRef<HTMLDivElement>(null);
   const railNav = useRef<HTMLElement>(null);
-  const setupButtons = useRef<Partial<Record<SetupPage, HTMLButtonElement | null>>>({});
+  const setupButtons = useRef<Partial<Record<RailEntry["page"], HTMLButtonElement | null>>>({});
   const latest = useRef<WorkspaceSnapshot | null>(null);
   const saves = useRef<Promise<unknown>>(Promise.resolve());
   const queue = useCallback(<T,>(task: () => Promise<T>, writesConfig = true) => {
@@ -364,10 +364,11 @@ export default function WorkspacesPage({ start = null }: {
   const tiling = snapshot.tiling;
   const steps = guideSteps(rows, tiling, platform === "macos", barOn);
   const guiding = !hideGuide && steps.some((step) => !step.done);
-  const away = notConnected(noteDisplays(snapshot.status), snapshot.status, tiling, rows, barKept);
+  const known = noteDisplays(snapshot.status);
+  const away = notConnected(known, snapshot.status, tiling, rows, barKept);
   const forgetDisplay = (display: NotConnected) => {
     void manage({ forgetDisplay: display.id });
-    if (display.layout || display.gaps) void saveSettings((settings) => forgetRule(settings, display));
+    if (display.layout || display.gaps) void saveSettings((settings) => forgetRule(settings, display, known));
     if (display.bar) {
       setBarKept((kept) => kept.filter((id) => id !== display.id));
       void barSettings({ forget: display.id }).then((settings) => setBarKept(settings.kept ?? [])).catch((error: unknown) => toast(String(error), "warn"));
@@ -384,9 +385,10 @@ export default function WorkspacesPage({ start = null }: {
   const hookCount = [tiling?.hooks?.deskChanged, tiling?.hooks?.focusChanged].filter((hook) => hook?.trim()).length;
   const failedHooks = Object.values(snapshot.status.hooks ?? {}).filter((result) => result && !result.ok).length;
   const ruleCount = rules.rules ? ruleRows(rules.rules, platform, installed).length : null;
-  const setupEntries: { page: SetupPage; icon: "display" | "config" | "key" | "exclude" | "blank" | "play"; title: string; summary: string }[] = [
+  const setupEntries: RailEntry[] = [
     { page: "keys", icon: "key", title: "Keys", summary: keyCount ? `${keyCount} set` : "None set" },
     { page: "layout", icon: "config", title: "Layout and spacing", summary: `${tiling?.layout === "accordion" ? "Accordion" : "Tiles"}${tiling?.animation?.retile ? " · Animated" : ""}${tiling?.displays?.length ? ` · ${tiling.displays.length} ${tiling.displays.length === 1 ? "display" : "displays"} with their own` : ""}` },
+    { page: "focus", icon: "capture", title: "Focus highlight", summary: "Style and visibility" },
     { page: "rules", icon: "exclude", title: "App rules", summary: ruleCount === null ? `${SHORT_RULE_NAMES.float} and ${SHORT_RULE_NAMES.exclude}` : ruleCount === 0 ? "No rules" : `${ruleCount} ${ruleCount === 1 ? "rule" : "rules"}` },
     { page: "events", icon: "play", title: "Events", summary: failedHooks ? `${failedHooks} failed` : hookCount ? `${hookCount} set` : "None set" },
   ];
@@ -419,9 +421,10 @@ export default function WorkspacesPage({ start = null }: {
   };
 
   const listHint = rows.length > 1 ? reorderHint(platform) : undefined;
-  const currentSetup = selection && "setup" in selection ? (selection.setup === "spacing" ? "layout" : selection.setup) : null;
+  const currentSetup = selection && "setup" in selection ? (selection.setup === "spacing" ? "layout" : selection.setup) : paneMap?.kind === "focus" ? "focus" : null;
+  const openEntry = (page: RailEntry["page"]) => page === "focus" ? select({ kind: "focus" }) : showSetup(page);
   const rail = (narrow: boolean) => <WorkspaceRail rows={rows} selected={selected} current={currentSetup} entries={setupEntries}
-    canCreate={!saving && !snapshot.problem} onOpen={open} onSetup={(page) => showSetup(page)} onCreate={() => openDialog({ kind: "create" })} navRef={narrow ? railNav : undefined} />;
+    canCreate={!saving && !snapshot.problem} onOpen={open} onSetup={openEntry} onCreate={() => openDialog({ kind: "create" })} navRef={narrow ? railNav : undefined} />;
   const drawList = (fold: ReactNode) => (
     <aside className="ws-list-pane" hidden={compact && detail}>
       <header className="ws-list-head">
@@ -454,8 +457,8 @@ export default function WorkspacesPage({ start = null }: {
       <section className="ws-setup">
         <h2>Behaviour</h2>
         {setupEntries.map(({ page, icon, title, summary }) => (
-          <button key={page} type="button" className="ws-row" aria-current={selection && "setup" in selection && (selection.setup === page || (page === "layout" && selection.setup === "spacing")) ? "page" : undefined}
-            ref={(element) => { setupButtons.current[page] = element; }} onClick={() => showSetup(page)}>
+          <button key={page} type="button" className="ws-row" aria-current={currentSetup === page ? "page" : undefined}
+            ref={(element) => { setupButtons.current[page] = element; }} onClick={() => openEntry(page)}>
             <Icon name={icon} /><span className="ws-row-text"><strong>{title}</strong><small>{summary}</small></span><Icon name="chev" />
           </button>
         ))}
@@ -507,15 +510,20 @@ export default function WorkspacesPage({ start = null }: {
       <PanelRow panel="workspaces" first={compact ? rail(true) : drawList} folded={rail(false)} compact={compact} second={<div className={`ws-centre${compact && detail ? " sheet" : ""}`}><PanelRow panel="pane" compact={compact} first={
         <DesktopMap status={snapshot.status} rows={rows} tiling={tiling} platform={platform} selection={asMapSelection(selection)}
           barOn={barOn} paused={!!snapshot.status.paused} onSelect={select} away={away} hiddenReadings={hidden}
+          onAction={(next) => {
+            select(next);
+            if (!compact) requestAnimationFrame(() => inspector.current?.focus());
+          }}
           onCreate={saving || snapshot.problem ? undefined : (prefill) => openDialog({ kind: "create", ...prefill })}
           onMove={saving || snapshot.problem ? undefined : (name, display) => {
             const row = rows.find((candidate) => candidate.name === name);
-            if (!row) return;
-            setMoved({ name, from: row.display, to: snapshot.status.displays.find((screen) => screen.id === display)?.name ?? display });
-            void save({ kind: "display", name, display });
+            const target = snapshot.status.displays.find((screen) => screen.id === display);
+            if (!row || !target) return;
+            setMoved({ name, from: row.display, to: target.name });
+            void save({ kind: "display", name, display: displayPreference(target, snapshot.status.displays) });
           }} />
       } second={
-        <article ref={inspector} className="ws-inspector" hidden={compact && !detail}
+        <article ref={inspector} className="ws-inspector" tabIndex={-1} aria-label="Selection settings" hidden={compact && !detail}
           onKeyDown={(event) => { if (compact && event.key === "Escape") back(); }}>
           <div className="ws-inspector-content">
             {compact && detail && <button ref={backButton} type="button" className="btn" onClick={back}><Icon name="back" /> Back to the map</button>}
@@ -536,7 +544,7 @@ export default function WorkspacesPage({ start = null }: {
                 rename={() => openDialog({ kind: "rename", row: rows[selected] })}
                 remove={() => openDialog({ kind: "remove", row: rows[selected] })}
                 switchTo={() => void manage({ switch: rows[selected].name })}
-                displayLayout={displayLayout(tiling, matchDisplay(rows[selected].display, snapshot.status.displays) ?? snapshot.status.displays.find((screen) => screen.primary), snapshot.status.displays).layout}
+                displayLayout={displayLayout(tiling, displayState(rows[selected], snapshot.status).display, snapshot.status.displays).layout}
                 keyDigit={platform === "macos" ? {
                   value: switchDigit(tiling, rows[selected].name),
                   free: freeDigits(tiling, snapshot.leaderKeys, platform, rows[selected].name),

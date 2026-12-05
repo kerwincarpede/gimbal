@@ -207,6 +207,7 @@ describe("Workspaces", () => {
     render(<WorkspacesPage />);
     await openWorkspace("Code");
     const layout = screen.getByRole("radiogroup", { name: "Layout for Code" });
+    expect(within(layout).getByRole("radio", { name: "Zones" })).toBeDisabled();
     expect(within(layout).getByRole("radio", { name: "Display default · Tiles" })).toBeChecked();
     fireEvent.click(within(layout).getByRole("radio", { name: "Accordion" }));
     await waitFor(() => expect(edits).toHaveBeenCalledWith({ kind: "layout", name: "Code", layout: "accordion" }));
@@ -345,7 +346,8 @@ describe("Workspaces", () => {
       render(<WorkspacesPage />);
       const rail = within(await screen.findByRole("navigation", { name: "Workspaces and Behaviour" }));
       expect(screen.queryByRole("listbox")).toBeNull();
-      expect(screen.queryByRole("separator")).toBeNull();
+      expect(screen.queryByRole("separator", { name: "Resize pane" })).toBeNull();
+      expect(screen.getByRole("separator", { name: "Resize action panel" })).toBeVisible();
       expect(screen.getAllByRole("heading", { name: "Your desktop" })[0]).toBeVisible();
       fireEvent.click(rail.getByRole("button", { name: "Code" }));
       expect(button("Back to the map")).toHaveFocus();

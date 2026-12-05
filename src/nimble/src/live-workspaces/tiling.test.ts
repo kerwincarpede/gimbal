@@ -77,21 +77,35 @@ describe("display rules", () => {
 
   it("adds a display by name unless another connected display shares it", () => {
     expect(newRule(hisense, displays)).toEqual({ name: "HISENSE 55" });
-    const twin = { ...hisense, id: "H-2" };
-    expect(newRule(twin, [...displays, twin])).toEqual({ id: "H-2" });
+    const twin = { ...hisense, id: "H-2", name: "hisense 55" };
+    const both = [...displays, twin];
+    expect(newRule(twin, both)).toEqual({ id: "H-2" });
+    expect(newRule({ ...twin, name: " " }, [])).toEqual({ id: "H-2" });
+    expect(ruleFor([{ name: hisense.name }], twin, both)).toBe(-1);
+    expect(ruleFor([{ name: hisense.name }, { id: twin.id }], twin, both)).toBe(1);
+    expect(ruleFor([{ name: hisense.name }], twin, [twin])).toBe(0);
   });
 });
 
 describe("setDisplayLayout", () => {
   const dell = { id: "D1", name: "DELL" };
   const lg = { id: "L1", name: "LG" };
-  it("adds a rule by stable ID, keeps gaps and removes an empty rule", () => {
+  it("adds a rule by name, keeps gaps and removes an empty rule", () => {
     const added = setDisplayLayout({ layout: "tiles" }, dell, [dell, lg], "accordion");
-    expect(added.displays).toEqual([{ id: "D1", layout: "accordion" }]);
+    expect(added.displays).toEqual([{ name: "DELL", layout: "accordion" }]);
     expect(setDisplayLayout(added, dell, [dell, lg], null)).toEqual({ layout: "tiles" });
     const gaps = setDisplayLayout({ displays: [{ name: "LG", inner: 4, layout: "accordion" }] }, lg, [dell, lg], null);
     expect(gaps.displays).toEqual([{ name: "LG", inner: 4 }]);
     expect(setDisplayLayout({}, lg, [dell, lg], null)).toEqual({});
+  });
+
+  it("uses an ID for a new rule when another connected display has the same label", () => {
+    const twin = { id: "D2", name: "dell" };
+    const options = [dell, twin];
+    const settings = { displays: [{ name: "DELL", inner: 4 }] };
+    const updated = setDisplayLayout(settings, twin, options, "accordion");
+    expect(updated.displays).toEqual([{ name: "DELL", inner: 4 }, { id: "D2", layout: "accordion" }]);
+    expect(ruleFor(updated.displays!, dell, options)).toBe(-1);
   });
 });
 

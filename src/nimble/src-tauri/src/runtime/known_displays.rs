@@ -21,6 +21,7 @@ pub struct KnownDisplay {
 pub struct Noted {
     folder: Option<PathBuf>,
     names: BTreeMap<String, String>,
+    last_connected: Vec<(String, String)>,
 }
 
 fn usable(text: &str) -> Option<&str> {
@@ -86,6 +87,50 @@ fn write(
     Ok(result)
 }
 
+pub(crate) fn display_label(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
+fn upgrade_assignments(settings: &mut Value, connected: &[(String, String)]) -> bool {
+    let known = names_in(Some(settings));
+    let Some(workspaces) = settings
+        .get_mut(crate::manager::DESK_DISPLAYS)
+        .and_then(Value::as_object_mut)
+    else {
+        return false;
+    };
+    let mut changed = false;
+    for preference in workspaces.values_mut() {
+        let Some(id) = preference.as_str() else {
+            continue;
+        };
+        let name = connected
+            .iter()
+            .find_map(|(live, name)| (live == id).then_some(name))
+            .or_else(|| known.get(id));
+        let Some(name) = name else {
+            continue;
+        };
+        let label = display_label(name);
+        if name != id
+            && known
+                .values()
+                .filter(|other| display_label(other) == label)
+                .count()
+                <= 1
+            && connected
+                .iter()
+                .filter(|(_, live)| display_label(live) == label)
+                .count()
+                == 1
+        {
+            *preference = Value::String(name.clone());
+            changed = true;
+        }
+    }
+    changed
+}
+
 impl Noted {
     fn fresh(&self, store: &ConfigStore) -> bool {
         self.folder.as_deref() == Some(store.folder())
@@ -122,7 +167,27 @@ impl Noted {
     }
 
     pub fn note(&mut self, store: &ConfigStore, displays: &Value) -> Result<bool, ConfigError> {
-        self.merge(store, connected(displays), true)
+        let live = connected(displays);
+        if live.is_empty()
+            || self.fresh(store)
+                && self.last_connected == live
+                && !missing(&self.names, &live, true)
+        {
+            return Ok(false);
+        }
+        let mut migrated = false;
+        if let Some(mut settings) = store.read_namespace(SETTINGS)?
+            && upgrade_assignments(&mut settings, &live)
+        {
+            store.modify_namespace(SETTINGS, |current| {
+                if let Some(settings) = current {
+                    migrated = upgrade_assignments(settings, &live);
+                }
+            })?;
+        }
+        let changed = self.merge(store, live.clone(), true)?;
+        self.last_connected = live;
+        Ok(changed || migrated)
     }
 
     pub fn adopt(
@@ -235,6 +300,31 @@ mod tests {
         assert_eq!(
             super::super::settings::resolve(&store, "textScale"),
             Some(json!(110))
+        );
+    }
+
+    #[test]
+    fn local_workspace_preferences_survive_a_new_id_without_guessing_at_twin_monitors() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let mut noted = Noted::default();
+        noted.note(&store, &displays(&[("old", "Studio")])).unwrap();
+        super::super::settings::save(
+            &store,
+            crate::manager::DESK_DISPLAYS,
+            json!({"Code": "old", "Mail": "a"}),
+        )
+        .unwrap();
+        noted
+            .note(
+                &store,
+                &displays(&[("new", "Studio"), ("a", "Panel"), ("b", "Panel")]),
+            )
+            .unwrap();
+        noted.note(&store, &displays(&[("a", "Panel")])).unwrap();
+        assert_eq!(
+            super::super::settings::resolve(&store, crate::manager::DESK_DISPLAYS),
+            Some(json!({"Code": "Studio", "Mail": "a"}))
         );
     }
 

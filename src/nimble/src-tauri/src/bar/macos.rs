@@ -116,7 +116,25 @@ impl PanelState {
     }
 }
 
+impl Workspaces {
+    fn has_content(&self, display: &Display) -> bool {
+        !self.managing
+            || self
+                .rows
+                .iter()
+                .any(|row| row.belongs_to(&display.id, display.primary))
+    }
+}
+
 impl Registry {
+    fn workspace_tabs_changed(&self, workspaces: &Workspaces) -> bool {
+        self.panels.values().any(|panel| {
+            let display = &panel.display;
+            has_workspace_tab(display)
+                && self.workspaces.has_content(display) != workspaces.has_content(display)
+        })
+    }
+
     fn snapshot(&self, label: &str, display: &Display) -> Snapshot {
         Snapshot {
             revision: self.revision,
@@ -606,6 +624,11 @@ fn tab_label(id: &str) -> String {
     format!("bar-{id}-tab")
 }
 
+fn has_workspace_tab(display: &Display) -> bool {
+    Layout::parse(display.layout).is_some_and(Layout::is_rail)
+        && super::shows_workspaces(&display.widgets)
+}
+
 fn label_for(display: &Display) -> String {
     if display.layout == Layout::NotchTab.name() {
         tab_label(&display.id)
@@ -632,11 +655,22 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings, ai_configured: bool) -> V
     };
     let desktop_top = primary.frame().size.height;
     let preset = saved.active_preset();
-    let mut all: Vec<Screen> = screens
+    let inventory: Vec<_> = screens
         .iter()
         .enumerate()
         .filter_map(|(index, screen)| {
             let id = crate::workspace::display_uuid(crate::workspace::screen_number(&screen)?)?;
+            let name = screen.localizedName().to_string();
+            Some((index, screen, (id, name, false)))
+        })
+        .collect();
+    let connected: Vec<_> = inventory
+        .iter()
+        .map(|(_, _, display)| display.clone())
+        .collect();
+    let mut all: Vec<Screen> = inventory
+        .into_iter()
+        .map(|(index, screen, (id, name, _))| {
             let full = screen.frame();
             let visible = screen.visibleFrame();
             let notch_height = if objc2::available!(macos = 12.0) {
@@ -654,7 +688,7 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings, ai_configured: bool) -> V
             } else {
                 (0.0, 0.0)
             };
-            let choice = saved.displays.get(&id).cloned().unwrap_or_default();
+            let choice = saved.choice(&id, &connected);
             let id_for_sides = id.clone();
             let layout = Layout::resolve(&choice.layout);
             let Geometry { frame, reservation } = layout::geometry_with_row(
@@ -682,8 +716,7 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings, ai_configured: bool) -> V
                 primary: index == 0,
                 window_sides: super::window_sides(&id_for_sides, full.origin.x, full.size.width),
             };
-            let name = screen.localizedName().to_string();
-            Some(Screen {
+            Screen {
                 display,
                 name,
                 full,
@@ -692,15 +725,12 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings, ai_configured: bool) -> V
                 wing_limit,
                 reservation,
                 full_screen,
-            })
+            }
         })
         .collect();
     let tabs: Vec<Screen> = all
         .iter()
-        .filter(|screen| {
-            Layout::parse(screen.display.layout).is_some_and(Layout::is_rail)
-                && super::shows_workspaces(&screen.display.widgets)
-        })
+        .filter(|screen| has_workspace_tab(&screen.display))
         .map(|screen| {
             let notch_height = screen.display.notch_height;
             let Geometry { frame, reservation } = layout::geometry_with_row(
@@ -782,6 +812,7 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
 
     let mut next = BTreeMap::new();
     let mut displays = Vec::new();
+    let mut empty_tabs = BTreeSet::new();
     if enabled {
         for Screen {
             display,
@@ -802,6 +833,12 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             let (panel_state, previous_state) = {
                 let state = app.state::<State>();
                 let mut registry = state.registry.lock().unwrap();
+                if display.layout == Layout::NotchTab.name()
+                    && !registry.workspaces.has_content(&display)
+                {
+                    empty_tabs.insert(label);
+                    continue;
+                }
                 let prior = registry.panels.get(&label);
                 let wing = wing_limit.and_then(|_| {
                     let existing = prior.and_then(|panel| panel.wing);
@@ -895,7 +932,7 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
         remove_panel_state(app, &label);
         hide(app, &mut panel, !enabled);
         let _ = app.emit_to(&label, PARKED, ());
-        if label.ends_with("-tab") && destroy_panel(&panel) {
+        if label.ends_with("-tab") && !empty_tabs.contains(&label) && destroy_panel(&panel) {
             LABELS.with_borrow_mut(|labels| labels.forget(&label));
             continue;
         }
@@ -2032,22 +2069,27 @@ pub(crate) fn publish(app: &AppHandle, workspaces: Workspaces) {
             }
         }
         let state = handle.state::<State>();
-        let snapshots = {
+        let (tabs_changed, snapshots) = {
             let mut registry = state.registry.lock().unwrap();
             if registry.workspaces == workspaces {
                 return;
             }
+            let tabs_changed = registry.workspace_tabs_changed(&workspaces);
             registry.workspaces = workspaces;
             registry.revision += 1;
-            registry
+            let snapshots = registry
                 .panels
                 .iter()
                 .filter(|(_, panel)| panel.shown)
                 .map(|(label, panel)| (label.clone(), registry.snapshot(label, &panel.display)))
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            (tabs_changed, snapshots)
         };
         for (label, snapshot) in snapshots {
             let _ = handle.emit_to(label, STATE_CHANGED, snapshot);
+        }
+        if tabs_changed && let Some(mtm) = MainThreadMarker::new() {
+            reconcile(&handle, mtm);
         }
     });
 }
@@ -2107,6 +2149,61 @@ mod tests {
             top: Some(bottom),
             ..Reservation::default()
         }
+    }
+
+    #[test]
+    fn notch_tab_content_follows_display_assignments_and_the_management_status() {
+        let (_, panel) = panel("external", true, 32);
+        let mut display = panel.display;
+        let mut workspaces = Workspaces::default();
+        assert!(workspaces.has_content(&display));
+        workspaces.managing = true;
+        assert!(!workspaces.has_content(&display));
+        workspaces.rows.push(super::super::Workspace {
+            name: "Code".into(),
+            display_id: Some("external".into()),
+            showing: false,
+            focused: false,
+            windows: 0,
+        });
+        assert!(workspaces.has_content(&display));
+        workspaces.rows[0].display_id = None;
+        assert!(!workspaces.has_content(&display));
+        display.primary = true;
+        assert!(workspaces.has_content(&display));
+    }
+
+    #[test]
+    fn rail_workspace_tab_changes_only_when_its_display_gains_or_loses_content() {
+        let (label, mut rail) = panel("external", true, 32);
+        rail.display.layout = Layout::RailLeft.name();
+        let mut registry = Registry {
+            workspaces: Workspaces {
+                managing: true,
+                rows: vec![super::super::Workspace {
+                    name: "Code".into(),
+                    display_id: Some("primary".into()),
+                    showing: false,
+                    focused: false,
+                    windows: 0,
+                }],
+            },
+            panels: BTreeMap::from([(label.clone(), rail)]),
+            ..Registry::default()
+        };
+        let mut moved = registry.workspaces.clone();
+        moved.rows[0].windows = 1;
+        assert!(!registry.workspace_tabs_changed(&moved));
+        moved.rows[0].display_id = Some("external".into());
+        assert!(registry.workspace_tabs_changed(&moved));
+        let before = std::mem::replace(&mut registry.workspaces, moved);
+        assert!(registry.workspace_tabs_changed(&before));
+
+        registry.panels.get_mut(&label).unwrap().display.widgets = vec![settings::WidgetSetting {
+            id: "workspaces".into(),
+            enabled: false,
+        }];
+        assert!(!registry.workspace_tabs_changed(&before));
     }
 
     #[test]

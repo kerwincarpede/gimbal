@@ -21,7 +21,10 @@ import {
   savePreset,
   tune,
   validColor,
+  swapFocus,
+  thumbWidth,
   waylandSnippet,
+  whenSummary,
 } from "./highlight";
 
 describe("highlight settings", () => {
@@ -169,5 +172,18 @@ describe("highlight settings", () => {
     expect(lookSummary({ ...DEFAULT_HIGHLIGHT, mark: "aura", blend: 30 }).colour).toBe("Accent · 100%");
     expect(lookSummary({ ...DEFAULT_HIGHLIGHT, mark: "none", dimOthers: 40 })).toMatchObject({ shape: "None", effects: "Dims others 40%" });
     expect([colorName("system"), colorName("desk")]).toEqual(["System", "Workspace"]);
+  });
+
+  it("sums up when the mark shows", () => {
+    expect(whenSummary(DEFAULT_HIGHLIGHT)).toBe("Signals · Not in full screen");
+    expect(whenSummary({ signals: false, hideInFullScreen: false, hideWhileMoving: true, ignore: ["Slack"] })).toBe("No signals · Hides while moving · Skips 1 app");
+    expect(whenSummary({ ...DEFAULT_HIGHLIGHT, ignore: ["Slack", "zoom"] })).toBe("Signals · Not in full screen · Skips 2 apps");
+  });
+
+  it("keeps thumbnail marks thin enough to fit and swaps focus between the preview's windows", () => {
+    expect([1, 2, 4, 5, 12].map(thumbWidth)).toEqual([1, 2, 4, 4, 4]);
+    const rects = previewRects(446, 260);
+    expect(swapFocus(rects, false)).toBe(rects);
+    expect(swapFocus(rects, true)).toEqual({ focused: rects.other, other: rects.focused });
   });
 });

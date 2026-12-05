@@ -330,3 +330,21 @@ export function rangeFill(value: number, min: number, max: number): number {
   if (max <= min) return 0;
   return Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
 }
+
+export function whenSummary(settings: Pick<HighlightSettings, "signals" | "hideInFullScreen" | "hideWhileMoving" | "ignore">): string {
+  const parts = [settings.signals ? "Signals" : "No signals"];
+  if (settings.hideInFullScreen) parts.push("Not in full screen");
+  if (settings.hideWhileMoving) parts.push("Hides while moving");
+  if (settings.ignore.length) parts.push(settings.ignore.length === 1 ? "Skips 1 app" : `Skips ${settings.ignore.length} apps`);
+  return parts.join(" · ");
+}
+
+export const THUMB_RECTS = { focused: { x: 16, y: 26, width: 66, height: 38 }, other: { x: 54, y: 9, width: 56, height: 32 } };
+
+export function thumbWidth(width: number): number {
+  return Math.min(width, 4);
+}
+
+export function swapFocus(rects: { focused: HighlightRect; other: HighlightRect }, moved: boolean): { focused: HighlightRect; other: HighlightRect } {
+  return moved ? { focused: rects.other, other: rects.focused } : rects;
+}

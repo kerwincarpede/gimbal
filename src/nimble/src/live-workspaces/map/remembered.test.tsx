@@ -54,10 +54,21 @@ describe("remembered displays", () => {
       { id: "LG-7", name: "LG-7", workspaces: [], layout: false, gaps: false, bar: true },
     ]);
     expect(notConnected(knownDisplays(saved), unplugged, null, [row("Mail", "")])).toEqual([]);
-    expect(forgetRule(tiling, away[0])).toEqual({});
-    expect(forgetRule({ displays: [...tiling.displays, { name: "LG", inner: 2 }] }, away[0])).toEqual({ displays: [{ name: "LG", inner: 2 }] });
+    expect(forgetRule(tiling, away[0], knownDisplays(saved))).toEqual({});
+    expect(forgetRule({ displays: [...tiling.displays, { name: "LG", inner: 2 }] }, away[0], knownDisplays(saved))).toEqual({ displays: [{ name: "LG", inner: 2 }] });
     await forgetKnownDisplay("H1");
     expect(actions).toEqual([{ kind: "manage", action: { forgetDisplay: "H1" } }]);
+  });
+
+  it("keeps a reconnected monitor's name rule when its former ID is forgotten", () => {
+    const known = [{ id: "H1", name: "HISENSE" }, { id: "H2", name: "HISENSE" }];
+    const settings = { displays: [{ name: "HISENSE", inner: 4 }, { id: "H1", inner: 2 }] };
+    const status = { ...unplugged, displays: [builtIn, { ...hisense, id: "H2" }] };
+    expect(notConnected(known, status, { displays: [settings.displays[0]] }, [row("Code", "HISENSE")])).toEqual([]);
+    expect(forgetRule(settings, known[0], known)).toEqual({ displays: [{ name: "HISENSE", inner: 4 }] });
+    expect(notConnected(known, unplugged, settings, [row("Code", "HISENSE")])).toEqual([
+      { id: "H1", name: "HISENSE", workspaces: [], layout: false, gaps: true, bar: false },
+    ]);
   });
 
   it("moves names kept in this browser to the backend once and keeps showing them meanwhile", async () => {

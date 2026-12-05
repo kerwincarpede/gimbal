@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import Dialog from "../../app/Dialog";
 import { Segmented, Switch } from "../../app/controls";
 import { useToast } from "../../app/toast";
@@ -6,10 +6,7 @@ import { barSettings, type BarDisplayStatus } from "../../bar/api";
 import BarSettingsSection, { DisplayChoices } from "../../bar/BarSettingsSection";
 import { copyName, storedPreset, type PresetMarker, type PresetTheme, type PresetValues, type PresetWorkspacesPlace } from "../../bar/preset";
 import { BAR_LAYOUTS, arrangeWidgets, moveWidget, setWidgetEnabled } from "../../bar/widgets";
-import FocusPage, { FOCUS_TAB_KEY } from "../../focus/FocusPage";
-import { PRESETS, applyLook, applyPreset, currentChoice, hexOf, tune, type Look } from "../../focus/highlight";
-import { useHighlight } from "../../focus/useHighlight";
-import { remember } from "../../leader/storage";
+import FocusSettings from "../../focus/FocusSettings";
 import { BAR_PART_NAMES } from "../selection";
 import { widgetId, type Reading } from "./readings";
 import { useBarSettings, type BarLook } from "./useBarSettings";
@@ -212,67 +209,6 @@ export function ReadingControls({ part, displayId, place, onChanged }: {
   );
 }
 
-type ColourChoice = "accent" | "system" | "desk" | "custom";
-
-function colourChoice(color: string): ColourChoice {
-  return color === "accent" || color === "system" || color === "desk" ? color : "custom";
-}
-
 export function FocusControls() {
-  const [settings, save] = useHighlight();
-  const [open, setOpen] = useState<string | null>(null);
-  const choice = currentChoice(settings);
-  const style = choice.kind === "preset" ? choice.id : choice.kind === "saved" ? `saved:${choice.name}` : "custom";
-  const colour = colourChoice(settings.color);
-  const shape = (change: Partial<Look>) => void save(tune(settings, change));
-  const show = (tab: string) => {
-    remember(FOCUS_TAB_KEY, tab);
-    setOpen(tab);
-  };
-  return (
-    <>
-      <section className="ws-card">
-        <Toggle label="Focus highlight" checked={settings.enabled} onChange={(enabled) => void save({ ...settings, enabled })} />
-        <p className="ws-muted">{settings.enabled ? "Marks the window that has the keyboard." : "Off. Turn it on to mark the window that has the keyboard."}</p>
-      </section>
-      <section className="ws-card" aria-labelledby="ws-focus-look">
-        <h3 id="ws-focus-look">Look</h3>
-        <label className="ws-field"><span>Style</span>
-          <select value={style} onChange={(event) => {
-            const value = event.currentTarget.value;
-            if (value.startsWith("saved:")) {
-              const saved = settings.presets.find((preset) => preset.name === value.slice(6));
-              if (saved) void save(applyLook(settings, saved));
-            } else if (value !== "custom") void save(applyPreset(settings, value as (typeof PRESETS)[number]["id"]));
-          }}>
-            {PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
-            {settings.presets.map((preset) => <option key={preset.name} value={`saved:${preset.name}`}>{preset.name}</option>)}
-            {style === "custom" && <option value="custom">Custom</option>}
-          </select>
-        </label>
-        <div className="ws-field"><span>Colour</span>
-          <span className="ws-inline">
-            <Segmented<ColourChoice> label="Colour" size="sm" value={colour}
-              onChange={(next) => shape({ color: next === "custom" ? hexOf(settings.color) : next })}
-              options={[{ value: "accent", label: "Accent" }, { value: "system", label: "System" }, { value: "desk", label: "Workspace" }, { value: "custom", label: "Custom" }]} />
-            {colour === "custom" && <input type="color" aria-label="Custom colour" value={hexOf(settings.color)} onChange={(event) => shape({ color: event.target.value.toLowerCase() })} />}
-          </span>
-        </div>
-        <div className="ws-field"><span>Width</span>
-          <span className="focus-range">
-            <input type="range" aria-label="Width" min={1} max={12} value={settings.width} style={{ "--p": `${((settings.width - 1) / 11) * 100}%` } as CSSProperties}
-              onChange={(event) => shape({ width: Number(event.currentTarget.value) })} />
-            <output className="mono">{settings.width} px</output>
-          </span>
-        </div>
-        <div className="ws-buttons">
-          <button type="button" className="btn" onClick={() => show("customise")}>More options…</button>
-          <button type="button" className="btn" onClick={() => show("when")}>When it shows…</button>
-        </div>
-      </section>
-      {open && <Dialog title="Focus highlight" className="ws-wide-dialog" onClose={() => setOpen(null)}>
-        <div className="dlg-body"><FocusPage key={open} /></div>
-      </Dialog>}
-    </>
-  );
+  return <FocusSettings />;
 }
