@@ -104,6 +104,7 @@ pub fn run() {
             bar::panels::bar_panel_close,
             bar::bar_close,
             bar::bar_release,
+            bar::bar_focus_pass,
             bar::bar_open_workspaces,
             bar::bar_open_page,
             appearance::text_scale,

@@ -4,7 +4,7 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import { Icon } from "../app/icons";
 import { liveWorkspaces } from "../live-workspaces/api";
-import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, BAR_WING_FOLD_EVENT, barPanelClose, barPanelOpen, barRelease, barState, type BarPanelId, type BarState } from "./api";
+import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, BAR_WING_FOLD_EVENT, barFocusPass, barPanelClose, barPanelOpen, barRelease, barState, type BarFocusStart, type BarPanelId, type BarState } from "./api";
 import { CentreWing } from "./centre-wing/CentreWing";
 import { stopDisplayAwake } from "./device/api";
 import { DeviceWidget } from "./device/DeviceWidget";
@@ -13,7 +13,7 @@ import { DisplayAwakeCup } from "./device/DisplayAwake";
 import { DeviceReadingsContext, useDeviceSubscription } from "./device/useDeviceReading";
 import { FrontAppWidget } from "./front-app/FrontAppWidget";
 import { PanelHost } from "./panels/PanelHost";
-import { moveFocus } from "./keyboard";
+import { moveFocus, stepsOut } from "./keyboard";
 import { AiUsageReadings, AiUsageWidget } from "./ai-usage/AiUsageWidget";
 import { SystemReadings, SystemWidget } from "./system/SystemWidget";
 import { WorkspaceButton } from "./WorkspaceButtons";
@@ -57,12 +57,18 @@ function Bar() {
   const [failure, setFailure] = useState<string | null>(null);
   // Set while `bar-focus` has the keyboard, so the white outline shows only then.
   const [keyboard, setKeyboard] = useState(false);
+  // Set while the keyboard passes to this display's other window, so this
+  // window's blur does not give the keyboard back to the app in front.
+  const passing = useRef(false);
   const bar = useRef<HTMLElement>(null);
   const [panelTrigger, setPanelTrigger] = useState<HTMLButtonElement | null>(null);
   const panel = state?.panel;
   // The active preset's look and motion, read before the first state arrives too.
   const active = presetValues(state?.display.preset);
   const capsuleMotion = state?.display.layout === "capsules" || state?.display.layout === "notch-tab";
+  // A rail and its notch tab share one keyboard order: the tab's Workspaces,
+  // then the rail's readings.
+  const paired = state?.display.layout === "notch-tab" || state?.display.layout === "rail-left" || state?.display.layout === "rail-right";
   // A bar window never takes focus, so WebKit can miss the pointer leaving
   // it. Hover shows only while the pointer has moved here since the panel
   // last changed, so another display's click cannot leave a slot lit.
@@ -114,7 +120,7 @@ function Bar() {
     setKeyboard(false);
     // The outline belongs to keyboard mode, so no slot keeps focus after it.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    void barRelease().catch(() => {});
+    if (!passing.current) void barRelease().catch(() => {});
   };
   const onKeyDown = (event: globalThis.KeyboardEvent) => {
     if (event.key === "Escape") {
@@ -125,7 +131,8 @@ function Bar() {
     }
     if (panel) return;
     const active = document.activeElement;
-    const buttons = stops(event.key === "Tab" || Boolean(active?.matches(WIDGET_STOPS)));
+    const includeWidgets = event.key === "Tab" || Boolean(active?.matches(WIDGET_STOPS));
+    const buttons = stops(includeWidgets);
     const index = buttons.findIndex((button) => button === active);
     if (event.key === "Enter" || event.key === " ") {
       if (index >= 0) {
@@ -136,6 +143,21 @@ function Bar() {
       return;
     }
     const next = moveFocus(index, buttons.length, event.key, event.shiftKey);
+    const out = paired && includeWidgets ? stepsOut(index, buttons.length, event.key, event.shiftKey) : null;
+    if (out) {
+      event.preventDefault();
+      passing.current = true;
+      void barFocusPass(out === "first").catch(() => false).then((passed) => {
+        if (passed) {
+          leave();
+          return;
+        }
+        passing.current = false;
+        // No other window took the keyboard, so focus wraps around here.
+        if (next !== null) buttons[next]?.focus();
+      });
+      return;
+    }
     if (next !== null) {
       event.preventDefault();
       buttons[next].focus();
@@ -176,12 +198,17 @@ function Bar() {
     };
     // Subscribe first so a change during the initial read cannot be missed.
     const subscription = getCurrentWindow().listen<BarState>(BAR_STATE_EVENT, ({ payload }) => update(payload));
-    const focus = getCurrentWindow().listen(BAR_FOCUS_EVENT, () => {
+    const focus = getCurrentWindow().listen<BarFocusStart | null>(BAR_FOCUS_EVENT, ({ payload }) => {
       if (disposed) return;
+      passing.current = false;
       setKeyboard(true);
       if (document.activeElement?.closest(".bar-panel")) return;
       const buttons = Array.from(bar.current?.querySelectorAll<HTMLButtonElement>(FOCUS_STOPS) ?? []);
-      (buttons.find((button) => button.hasAttribute("aria-current")) ?? buttons[0])?.focus();
+      // Passed from a rail or its notch tab: start at the near end of this window's stops.
+      const start = payload === "first" ? buttons[0]
+        : payload === "last" ? buttons[buttons.length - 1]
+        : buttons.find((button) => button.hasAttribute("aria-current")) ?? buttons[0];
+      start?.focus();
     });
     // Rust has already released the keyboard, so only the page's own state resets.
     const resigned = getCurrentWindow().listen(BAR_RESIGNED_EVENT, () => {

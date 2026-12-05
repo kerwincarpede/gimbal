@@ -132,8 +132,15 @@ export function barWingUpdate(presentation: number, width?: number): Promise<voi
   return invoke("bar_wing_update", { presentation, width });
 }
 
-/** Sent to this display's bar when `bar-focus` gives it the keyboard. */
+/**
+ * Sent to this display's bar when `bar-focus` gives it the keyboard. When the
+ * keyboard passes between a rail and its notch tab, the payload says which
+ * stop takes focus.
+ */
 export const BAR_FOCUS_EVENT = "bar://focus";
+
+/** Which stop takes focus when the keyboard passes to this window. */
+export type BarFocusStart = "first" | "last";
 
 /** Sent to this display's bar when its panel lost the keyboard to another app. */
 export const BAR_RESIGNED_EVENT = "bar://resigned";
@@ -141,6 +148,14 @@ export const BAR_RESIGNED_EVENT = "bar://resigned";
 /** Gives the keyboard back to the app in front. */
 export function barRelease(): Promise<void> {
   return invoke("bar_release");
+}
+
+/**
+ * Moves the keyboard between a rail and its notch tab, forwards past the last
+ * stop or backwards past the first. Resolves whether it moved.
+ */
+export function barFocusPass(forward: boolean): Promise<boolean> {
+  return invoke("bar_focus_pass", { forward });
 }
 
 /** Gets the initial state of this display's bar. */

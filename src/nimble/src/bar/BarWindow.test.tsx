@@ -208,6 +208,70 @@ describe("Workspace bar", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it("passes the keyboard from a rail's notch tab to the rail's readings and back", async () => {
+    // The notch tab takes the keyboard first and Tab moves on from its last Workspace.
+    const tabCalls = mockCommands({
+      bar_state: () => displayState(4, false, "notch-tab"),
+      bar_release: () => null,
+      bar_focus_pass: () => true,
+    });
+    const { unmount } = render(<BarWindow />);
+    const tab = await screen.findByRole("main");
+    await act(() => emit(BAR_FOCUS_EVENT));
+    await waitFor(() => expect(tab).toHaveAttribute("data-keyboard", "true"));
+    // Arrows stay among the Workspaces and wrap.
+    fireEvent.keyDown(document.activeElement as Element, { key: "End" });
+    const last = screen.getByRole("button", { name: "Workspace Code" });
+    expect(last).toHaveFocus();
+    fireEvent.keyDown(last, { key: "ArrowRight" });
+    expect(screen.getByRole("button", { name: "Workspace 1" })).toHaveFocus();
+    expect(tabCalls.some((call) => call.cmd === "bar_focus_pass")).toBe(false);
+    fireEvent.keyDown(document.activeElement as Element, { key: "End" });
+    fireEvent.keyDown(last, { key: "Tab" });
+    await waitFor(() => expect(tabCalls).toContainEqual({ cmd: "bar_focus_pass", payload: { forward: true } }));
+    await waitFor(() => expect(tab).not.toHaveAttribute("data-keyboard"));
+    // The rail now has the keyboard, so this window's blur does not release it.
+    fireEvent(window, new Event("blur"));
+    expect(tabCalls.some((call) => call.cmd === "bar_release")).toBe(false);
+    unmount();
+
+    // The rail's first reading takes focus, and Enter opens its panel.
+    let passes = true;
+    const railCalls = mockCommands({
+      bar_state: () => displayState(4, false, "rail-left"),
+      bar_release: () => null,
+      bar_panel_open: () => null,
+      bar_focus_pass: () => passes,
+    });
+    render(<BarWindow />);
+    const rail = await screen.findByRole("main");
+    await act(() => emit(BAR_FOCUS_EVENT, "first"));
+    await waitFor(() => expect(rail).toHaveAttribute("data-keyboard", "true"));
+    const readings = Array.from(rail.querySelectorAll<HTMLButtonElement>(".bar-system-reading, .bar-ai-reading, .bar-device-widget, .bar-device-cup"));
+    expect(readings.length).toBeGreaterThan(1);
+    expect(readings[0]).toHaveFocus();
+    fireEvent.keyDown(readings[0], { key: "ArrowDown" });
+    expect(readings[1]).toHaveFocus();
+    fireEvent.keyDown(readings[1], { key: "Enter" });
+    await waitFor(() => expect(railCalls).toContainEqual(expect.objectContaining({ cmd: "bar_panel_open" })));
+
+    // Shift+Tab from the first reading goes back to the notch tab.
+    readings[0].focus();
+    fireEvent.keyDown(readings[0], { key: "Tab", shiftKey: true });
+    await waitFor(() => expect(railCalls).toContainEqual({ cmd: "bar_focus_pass", payload: { forward: false } }));
+    await waitFor(() => expect(rail).not.toHaveAttribute("data-keyboard"));
+
+    // Coming back from the notch tab backwards lands on the last reading; with
+    // no notch tab to take it, Tab wraps around the rail.
+    passes = false;
+    await act(() => emit(BAR_FOCUS_EVENT, "last"));
+    await waitFor(() => expect(rail).toHaveAttribute("data-keyboard", "true"));
+    expect(readings[readings.length - 1]).toHaveFocus();
+    fireEvent.keyDown(readings[readings.length - 1], { key: "Tab" });
+    await waitFor(() => expect(readings[0]).toHaveFocus());
+    expect(rail).toHaveAttribute("data-keyboard", "true");
+  });
+
   it("ignores keys until bar-focus gives it the keyboard", async () => {
     mockCommands({ bar_state: () => displayState(3), bar_release: () => null });
     render(<BarWindow />);

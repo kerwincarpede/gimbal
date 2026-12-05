@@ -1303,20 +1303,73 @@ pub(super) fn focus(app: &AppHandle) -> Result<(), String> {
                         .find_map(|(label, panel)| panel.interactive().then(|| label.clone()))
                 })?
         };
-        DESKTOP.with_borrow(|desktop| {
-            let window = native(&desktop.panels.get(&target)?.window)?;
-            KEYABLE.store(true, Ordering::Relaxed);
-            window.makeKeyWindow();
-            // The bar keeps key status without accepting incidental focus.
-            KEYABLE.store(false, Ordering::Relaxed);
-            // Replaces the monitor of any bar that had the keyboard before.
-            start_monitor(&target);
-            Some(target)
-        })
+        take_keyboard(target)
     })?;
     let label = target.ok_or("No Workspace bar is showing.")?;
     app.emit_to(label, super::FOCUS_EVENT, ())
         .map_err(|error| error.to_string())
+}
+
+/// Makes `target` the key window and watches for the user leaving it.
+fn take_keyboard(target: String) -> Option<String> {
+    DESKTOP.with_borrow(|desktop| {
+        let window = native(&desktop.panels.get(&target)?.window)?;
+        KEYABLE.store(true, Ordering::Relaxed);
+        window.makeKeyWindow();
+        // The bar keeps key status without accepting incidental focus.
+        KEYABLE.store(false, Ordering::Relaxed);
+        // Replaces the monitor of any bar that had the keyboard before.
+        start_monitor(&target);
+        Some(target)
+    })
+}
+
+/// Moves the keyboard from a rail's notch tab to its rail, or back, when the
+/// keyboard steps past the last or first stop of `from`. Answers whether it
+/// moved; the page wraps around its own stops when it did not.
+pub(super) fn pass_keyboard(app: &AppHandle, from: &str, forward: bool) -> Result<bool, String> {
+    let Some(to) = keyboard_sibling(from) else {
+        return Ok(false);
+    };
+    let handle = app.clone();
+    let from = from.to_owned();
+    let passed = on_main(app, move |_| {
+        let holds = MONITOR.with_borrow(|monitor| {
+            monitor
+                .active
+                .as_ref()
+                .is_some_and(|(owner, _)| *owner == from)
+        });
+        let shown = handle
+            .state::<State>()
+            .registry
+            .lock()
+            .unwrap()
+            .panels
+            .get(&to)
+            .is_some_and(PanelState::interactive);
+        (holds && shown).then(|| take_keyboard(to)).flatten()
+    })?;
+    let Some(label) = passed else {
+        return Ok(false);
+    };
+    app.emit_to(label, super::FOCUS_EVENT, pass_start(forward))
+        .map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
+/// Where focus lands in the window the keyboard passed to.
+fn pass_start(forward: bool) -> &'static str {
+    if forward { "first" } else { "last" }
+}
+
+/// The other window of a rail display: the rail for its notch tab, and the
+/// notch tab for a bar. Only a rail's bar has a notch tab.
+fn keyboard_sibling(label: &str) -> Option<String> {
+    if let Some(bar) = label.strip_suffix("-tab") {
+        return bar.starts_with("bar-").then(|| bar.to_owned());
+    }
+    label.starts_with("bar-").then(|| format!("{label}-tab"))
 }
 
 /// Whether a label is a display's bar rather than a rail's notch tab.
@@ -1331,7 +1384,8 @@ fn steps_aside(label: &str, aside: Option<&str>) -> bool {
 }
 
 /// The bar that takes the keyboard on a display: a rail's notch tab, which
-/// holds its Workspaces, or else the display's bar.
+/// holds its Workspaces, or else the display's bar. Tab moves on from the
+/// notch tab to the rail's readings through `pass_keyboard`.
 fn keyboard_label(id: &str, interactive: impl Fn(&str) -> bool) -> Option<String> {
     [tab_label(id), label(id)]
         .into_iter()
@@ -2408,6 +2462,16 @@ mod tests {
         let bar_only = |label: &str| label == "bar-a";
         assert_eq!(keyboard_label("a", bar_only).as_deref(), Some("bar-a"));
         assert_eq!(keyboard_label("b", both), None);
+    }
+
+    #[test]
+    fn the_keyboard_passes_between_a_rail_and_its_notch_tab() {
+        assert_eq!(keyboard_sibling("bar-a-tab").as_deref(), Some("bar-a"));
+        assert_eq!(keyboard_sibling("bar-a").as_deref(), Some("bar-a-tab"));
+        assert_eq!(keyboard_sibling("main"), None);
+        assert_eq!(keyboard_sibling("settings-tab"), None);
+        assert_eq!(pass_start(true), "first");
+        assert_eq!(pass_start(false), "last");
     }
 
     #[test]

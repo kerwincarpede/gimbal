@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { moveFocus } from "./keyboard";
+import { moveFocus, stepsOut } from "./keyboard";
 
 describe("bar keyboard focus", () => {
   it("steps with arrows and Tab and wraps at the ends", () => {
@@ -21,5 +21,23 @@ describe("bar keyboard focus", () => {
   it("ignores other keys and an empty bar", () => {
     expect(moveFocus(0, 4, "a")).toBeNull();
     expect(moveFocus(0, 0, "ArrowRight")).toBeNull();
+  });
+
+  it("steps out forwards from the last stop and backwards from the first", () => {
+    expect(stepsOut(3, 4, "Tab")).toBe("first");
+    expect(stepsOut(3, 4, "ArrowRight")).toBe("first");
+    expect(stepsOut(0, 4, "Tab", true)).toBe("last");
+    expect(stepsOut(0, 4, "ArrowUp")).toBe("last");
+    expect(stepsOut(0, 0, "Tab")).toBe("first");
+    expect(stepsOut(-1, 0, "Tab", true)).toBe("last");
+  });
+
+  it("stays inside for middle stops, nothing focused, Home, End and other keys", () => {
+    expect(stepsOut(1, 4, "Tab")).toBeNull();
+    expect(stepsOut(3, 4, "Tab", true)).toBeNull();
+    expect(stepsOut(-1, 4, "Tab")).toBeNull();
+    expect(stepsOut(3, 4, "End")).toBeNull();
+    expect(stepsOut(0, 4, "Home")).toBeNull();
+    expect(stepsOut(0, 0, "a")).toBeNull();
   });
 });

@@ -219,6 +219,19 @@ pub(crate) fn bar_release(window: WebviewWindow) -> Result<(), String> {
     Err("This window has no Workspace bar.".into())
 }
 
+/// Moves the keyboard between a rail and its notch tab when it steps past the
+/// last stop, forwards, or the first, backwards. Answers whether it moved.
+#[tauri::command]
+pub(crate) fn bar_focus_pass(window: WebviewWindow, forward: bool) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    return macos::pass_keyboard(window.app_handle(), window.label(), forward);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, forward);
+        Ok(false)
+    }
+}
+
 /// Gives a bar its own display when the page first mounts.
 #[tauri::command]
 pub(crate) fn bar_state(window: WebviewWindow) -> Result<Snapshot, String> {

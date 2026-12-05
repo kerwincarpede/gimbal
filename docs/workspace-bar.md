@@ -90,6 +90,7 @@ Run `nimble bar-focus`, or press a key bound to it, to move the keyboard to the 
 
 - A white outline marks the Workspace the keyboard is on. It starts on the current Workspace and stays apart from the fill and ring that show which Workspaces are showing.
 - The arrow keys, Tab and Shift+Tab move it to every Workspace and the **+N** count, wrapping at the ends. Home and End jump to the first and last.
+- With a rail, the keyboard starts in the notch tab with the Workspaces. Tab from the last Workspace, or Shift+Tab from the first, moves it to the rail's readings. Among the readings, the arrow keys, Tab and Shift+Tab move past either end back to the Workspaces, and Return or Space opens a reading's panel.
 - Return or Space switches to a different Workspace and gives the keyboard back to the app in front. On the current Workspace or **+N**, it opens the overview.
 - In the overview, use Left and Right to move within a display row, or Up and Down to move to another row. Press Return to switch to the focused Workspace.
 - Escape, or clicking another app, also gives the keyboard back. The outline goes away when the keyboard does.

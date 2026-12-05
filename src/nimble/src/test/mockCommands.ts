@@ -33,6 +33,7 @@ type Commands = {
   bar_panel_open: (args: { id: BarPanelId }) => null;
   bar_panel_close: () => null;
   bar_release: () => null;
+  bar_focus_pass: (args: { forward: boolean }) => boolean;
   system_reading: () => SystemReading;
   open_activity_monitor: () => null;
   ai_usage: () => AiUsage;
