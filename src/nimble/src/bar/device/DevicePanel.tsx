@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { keyLabel } from "../../app/keys";
-import { audioOutputs, batteryHealth, setAudioOutput, type DeviceAudio, type DeviceBattery, type DeviceBatteryHealth, type DeviceOutputChoice } from "./api";
+import { audioOutputs, batteryHealth, batteryHistory, setAudioOutput, type DeviceAudio, type DeviceBattery, type DeviceBatteryHealth, type DeviceBatterySample, type DeviceOutputChoice } from "./api";
+import { BATTERY_SPAN_SECONDS, historyPath } from "./batteryHistory";
 import { BatteryIcon, SpeakerIcon } from "./DeviceWidget";
 import { CupIcon } from "./DisplayAwake";
 import { awakeDuration, batteryStatus, currentWeek, monthCalendar, orderedChord } from "./format";
@@ -67,6 +68,36 @@ function useBatteryHealth() {
   return health;
 }
 
+/** Reads the last 12 hours of charge each time the panel opens. */
+function useBatteryHistory() {
+  const [samples, setSamples] = useState<DeviceBatterySample[]>([]);
+  useEffect(() => {
+    let current = true;
+    batteryHistory().then((next) => { if (current) setSamples(next); }, () => {});
+    return () => { current = false; };
+  }, []);
+  return samples;
+}
+
+/** The charge over the last 12 hours, with a low line at 20%. */
+function BatteryHistory() {
+  const samples = useBatteryHistory();
+  if (samples.length < 2) return null;
+  const end = samples[samples.length - 1].at;
+  const { line, area } = historyPath(samples, end, 240, 56);
+  const low = 56 - 56 * 0.2;
+  return (
+    <figure className="bar-device-history" aria-label={`Charge over the last ${BATTERY_SPAN_SECONDS / 3600} hours`}>
+      <svg viewBox="0 0 240 56" preserveAspectRatio="none" aria-hidden="true">
+        <line className="bar-device-history-low" x1="0" x2="240" y1={low} y2={low} />
+        <path className="bar-device-history-area" d={area} />
+        <path className="bar-device-history-line" d={line} />
+      </svg>
+      <figcaption><span>12 h ago</span><span>Now</span></figcaption>
+    </figure>
+  );
+}
+
 function BatteryDetails({ battery }: { battery: DeviceBattery }) {
   const health = useBatteryHealth();
   const onPower = battery.power.kind !== "discharging";
@@ -95,6 +126,7 @@ export function BatteryPanel() {
           <p className="bar-device-card-note">{batteryStatus(battery)}</p>
         </div>
       </section> : <p className="bar-device-card-note">No battery</p>}
+      {battery && <BatteryHistory />}
       {battery && <BatteryDetails battery={battery} />}
       {displayAwake && <div className="bar-device-awake">
         <CupIcon />

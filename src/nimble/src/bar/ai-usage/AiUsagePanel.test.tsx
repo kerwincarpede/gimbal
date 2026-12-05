@@ -117,3 +117,18 @@ it("shows that a check is already running", async () => {
   panel();
   expect(await screen.findByRole("button", { name: "Checking…" })).toBeDisabled();
 });
+
+it("shows a resets chip only when a provider reports resets", async () => {
+  mockCommands({
+    ai_usage: () => usage({
+      providers: [
+        provider({ id: "claude", name: "Claude", resets: 2 }),
+        provider({ id: "codex", name: "Codex" }),
+      ],
+    }),
+  });
+  panel();
+  const claude = await screen.findByRole("region", { name: "Claude" });
+  expect(within(claude).getByText("2 resets")).toBeInTheDocument();
+  expect(within(screen.getByRole("region", { name: "Codex" })).queryByText(/resets?$/)).not.toBeInTheDocument();
+});

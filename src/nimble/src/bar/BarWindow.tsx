@@ -4,7 +4,7 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import { Icon } from "../app/icons";
 import { liveWorkspaces } from "../live-workspaces/api";
-import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, BAR_WING_FOLD_EVENT, barClose, barOpenWorkspaces, barPanelClose, barPanelOpen, barRelease, barState, type BarPanelId, type BarState } from "./api";
+import { BAR_FOCUS_EVENT, BAR_RESIGNED_EVENT, BAR_STATE_EVENT, BAR_WING_FOLD_EVENT, barPanelClose, barPanelOpen, barRelease, barState, type BarPanelId, type BarState } from "./api";
 import { CentreWing } from "./centre-wing/CentreWing";
 import { stopDisplayAwake } from "./device/api";
 import { DeviceWidget } from "./device/DeviceWidget";
@@ -19,7 +19,11 @@ import { SystemReadings, SystemWidget } from "./system/SystemWidget";
 import { WorkspaceButton } from "./WorkspaceButtons";
 import { limitSlots, splitSlots, workspaceSlots } from "./workspaces";
 import { widgetGroups } from "./widgets";
+import { capsuleGroups } from "./capsules";
+import { presetValues } from "./preset";
+import { presetStyle } from "./presetStyle";
 import "./bar.css";
+import "./motion.css";
 
 const WIDGET_STOPS = ".bar-system-reading, .bar-ai-reading, .bar-device-widget, .bar-device-cup";
 const FOCUS_STOPS = `nav .bar-slot, ${WIDGET_STOPS}`;
@@ -67,7 +71,6 @@ function Bar() {
     setFailure(null);
     void action.catch((error: unknown) => setFailure(String(error)));
   };
-  const openWorkspaces = () => run(barOpenWorkspaces());
   const changePanel = (action: () => Promise<unknown>) => {
     if (changingPanel.current) return;
     changingPanel.current = true;
@@ -195,6 +198,10 @@ function Bar() {
   const { display, workspaces } = state;
   const rail = display.layout === "rail-left" || display.layout === "rail-right";
   const notched = !rail && display.notchHeight > 0 && display.notchWidth > 0;
+  const { wsPlace, group } = presetValues(display.preset);
+  // Rails keep the Workspaces at the notch; capsules can move them into the first left capsule.
+  const workspacesLeft = display.layout === "capsules" && (wsPlace === "left" || (wsPlace === "auto" && !notched));
+  const split = notched && !workspacesLeft;
   const slots = workspaceSlots(workspaces.rows, display.id);
   const visible = limitSlots(slots);
   const overflow = slots.length - visible.length;
@@ -217,11 +224,13 @@ function Bar() {
     );
   }
   const centreWing = display.layout === "centre-wing";
-  const [left, right] = splitSlots(buttons, notched || centreWing);
+  const [left, right] = splitSlots(buttons, split || centreWing);
+  const look = presetStyle(display.preset);
   const geometry = {
     "--bar-height": `${Math.max(32, display.notchHeight)}px`,
     "--bar-camera-width": `${display.notchWidth}px`,
     "--bar-camera-offset": `${display.notchOffset}px`,
+    ...look.style,
   } as CSSProperties;
   const groups = widgetGroups(display.widgets);
   const widget = (id: string) => {
@@ -248,11 +257,12 @@ function Bar() {
     }
     if (id !== "workspaces") return null;
     return (
-      <nav key={id} data-panel-owner aria-label="Workspaces" className={`bar-centre${notched ? " bar-split" : ""}`}>
+      <nav key={id} data-panel-owner aria-label="Workspaces"
+        className={workspacesLeft ? "bar-cap bar-workspaces-capsule" : `bar-centre${split ? " bar-split" : ""}`}>
         <div className="bar-workspace-row">
           {workspaces.managing ? left : <span className="bar-status">{rail ? "Off" : "Window management is off"}</span>}
         </div>
-        {notched && <div className="bar-workspace-row">{workspaces.managing && right}</div>}
+        {split && <div className="bar-workspace-row">{workspaces.managing && right}</div>}
       </nav>
     );
   };
@@ -265,16 +275,16 @@ function Bar() {
   const rightWidgets = cupBefore
     ? groups.right.flatMap((id) => id === cupBefore ? [cup, widget(id)] : [widget(id)])
     : [...groups.right.map(widget), cup];
-  const open = (
-    <button type="button" className="bar-slot bar-control" aria-label="Open Workspaces" title="Open Workspaces" onClick={openWorkspaces}>
-      <Icon name="tiles" />
-    </button>
-  );
-  const close = (
-    <button type="button" className="bar-slot bar-control" title="Close Workspace bar" aria-label="Close Workspace bar" onClick={() => run(barClose())}>
-      <Icon name="x" />
-    </button>
-  );
+  // Capsules keep the cup's place before the battery, so it joins the Device capsule.
+  const rightIds = cupBefore
+    ? groups.right.flatMap((id) => id === cupBefore ? ["cup", id] : [id])
+    : [...groups.right, "cup"];
+  const capsules = (ids: string[], side: string) => capsuleGroups(ids, group).map((members, index) => (
+    <div key={`${side}:${members.join(",")}`} className={`bar-cap${group === "tabs" ? " bar-tab" : ""}`}
+      style={{ "--cap-index": index } as CSSProperties}>
+      {members.map((id) => id === "cup" ? cup : widget(id))}
+    </div>
+  ));
   const problem = failure && (
     <span className="bar-error" role="alert" title={failure}><Icon name="warn" /> {rail ? "" : failure}</span>
   );
@@ -293,11 +303,11 @@ function Bar() {
 
   if (centreWing) {
     return (
-      <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}
+      <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined} {...look.data}
         data-hover={hovering || undefined} onPointerMove={pointerMoved} onPointerLeave={pointerLeft}>
         <CentreWing
-          leading={<div className="bar-leading">{open}{groups.left.map(widget)}{problem}</div>}
-          trailing={<div className="bar-trailing">{rightWidgets}{close}</div>}
+          leading={<div className="bar-leading">{groups.left.map(widget)}{problem}</div>}
+          trailing={<div className="bar-trailing">{rightWidgets}</div>}
           workspaces={groups.centre.includes("workspaces") ? [
             workspaces.managing ? left : <span className="bar-status">Window management is off</span>,
             workspaces.managing && right,
@@ -313,28 +323,42 @@ function Bar() {
   }
   if (rail) {
     return (
-      <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}
+      <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined} {...look.data}
         data-hover={hovering || undefined} onPointerMove={pointerMoved} onPointerLeave={pointerLeft}>
         <div className="bar-rail-top" data-panel-owner>
-          {open}
-          {groups.left.map(widget)}
+          {capsules(groups.left, "left")}
         </div>
         <hr className="bar-divider" />
         <div className="bar-rail-middle">{groups.centre.map(widget)}</div>
         <div className="bar-rail-bottom" data-panel-owner>
           {problem}
-          {rightWidgets}
-          {close}
+          {capsules(rightIds, "right")}
+        </div>
+        {detail}
+      </main>
+    );
+  }
+  if (display.layout === "capsules") {
+    return (
+      <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined} {...look.data}
+        data-hover={hovering || undefined} onPointerMove={pointerMoved} onPointerLeave={pointerLeft}>
+        <div className="bar-leading" data-panel-owner>
+          {workspacesLeft && groups.centre.map(widget)}
+          {capsules(groups.left, "left")}
+          {problem}
+        </div>
+        {!workspacesLeft && groups.centre.map(widget)}
+        <div className="bar-trailing-track">
+          <div className="bar-trailing" data-panel-owner>{capsules(rightIds, "right")}</div>
         </div>
         {detail}
       </main>
     );
   }
   return (
-    <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined}
+    <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined} {...look.data}
         data-hover={hovering || undefined} onPointerMove={pointerMoved} onPointerLeave={pointerLeft}>
       <div className="bar-leading" data-panel-owner>
-        {open}
         {groups.left.map(widget)}
         {problem}
       </div>
@@ -342,7 +366,6 @@ function Bar() {
       <div className="bar-trailing-track">
         <div className="bar-trailing" data-panel-owner>
           {rightWidgets}
-          {close}
         </div>
       </div>
       {detail}

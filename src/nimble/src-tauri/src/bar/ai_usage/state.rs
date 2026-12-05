@@ -272,7 +272,7 @@ mod tests {
         assert!(state.usage(true).refresh.running);
         assert!(!state.set_running(true).any());
         let settings = AiUsageSettings {
-            display: AiUsageDisplay::ByProvider,
+            display: AiUsageDisplay::Lowest,
             ..Default::default()
         };
         assert_eq!(
@@ -282,7 +282,7 @@ mod tests {
                 detail: false
             }
         );
-        assert_eq!(state.usage(false).display, AiUsageDisplay::ByProvider);
+        assert_eq!(state.usage(false).display, AiUsageDisplay::Lowest);
         assert!(!state.configure(&settings, 1000).any());
     }
 }

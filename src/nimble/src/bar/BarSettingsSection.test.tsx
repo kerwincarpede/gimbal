@@ -96,7 +96,7 @@ it("opts in to providers one at a time and saves the check interval", async () =
   await waitFor(() => expect(calls).toContainEqual(saved([], 1)));
 });
 
-it("offers Lowest balance by default and saves By provider without changing providers", async () => {
+it("offers By provider by default and saves Lowest balance without changing providers", async () => {
   resetSettings({ aiUsage: { providers: ["codex"], intervalMinutes: 15 } });
   const calls = mockCommands({
     bar_settings: () => ({ enabled: true, menuBarAutoHide: true, displays: [] }),
@@ -104,13 +104,6 @@ it("offers Lowest balance by default and saves By provider without changing prov
   });
   render(<BarSettingsSection />);
   const group = await screen.findByRole("radiogroup", { name: "AI usage display" });
-  expect(within(group).getByRole("radio", { name: "Lowest balance" })).toHaveAttribute("aria-checked", "true");
-
-  fireEvent.click(within(group).getByRole("radio", { name: "By provider" }));
-  await waitFor(() => expect(calls).toContainEqual({
-    cmd: "runtime_request",
-    payload: { request: { kind: "setSetting", key: "aiUsage", value: { providers: ["codex"], intervalMinutes: 15, display: "byProvider" } } },
-  }));
   expect(within(group).getByRole("radio", { name: "By provider" })).toHaveAttribute("aria-checked", "true");
   expect(screen.getByText("Each provider's mark and its lowest remaining balance.")).toBeInTheDocument();
 
@@ -119,4 +112,41 @@ it("offers Lowest balance by default and saves By provider without changing prov
     cmd: "runtime_request",
     payload: { request: { kind: "setSetting", key: "aiUsage", value: { providers: ["codex"], intervalMinutes: 15, display: "lowest" } } },
   }));
+  expect(within(group).getByRole("radio", { name: "Lowest balance" })).toHaveAttribute("aria-checked", "true");
+
+  fireEvent.click(within(group).getByRole("radio", { name: "By provider" }));
+  await waitFor(() => expect(calls).toContainEqual({
+    cmd: "runtime_request",
+    payload: { request: { kind: "setSetting", key: "aiUsage", value: { providers: ["codex"], intervalMinutes: 15, display: "byProvider" } } },
+  }));
+});
+
+it("keeps Default read-only and edits a user preset live", async () => {
+  const { storedPreset, DEFAULT_PRESET } = await import("./preset");
+  const values = storedPreset(DEFAULT_PRESET);
+  let active = "Default";
+  let presets = [{ name: "Default", readOnly: true, values }];
+  const calls = mockCommands({
+    bar_settings: (request) => {
+      const change = request.preset;
+      const saved = change?.save;
+      if (saved) presets = [...presets.filter((entry) => entry.name !== saved.name), { name: saved.name, readOnly: false, values: saved.values }];
+      if (change?.select) active = change.select;
+      return { enabled: true, menuBarAutoHide: true, displays: [], preset: active, presets };
+    },
+  });
+  render(<BarSettingsSection />);
+  const height = await screen.findByRole("slider", { name: "Height" });
+  expect(height).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Preset" })).toHaveValue("Default copy"));
+  expect(calls).toContainEqual({ cmd: "bar_settings", payload: { preset: { save: { name: "Default copy", values }, select: "Default copy" } } });
+
+  const editable = screen.getByRole("slider", { name: "Height" });
+  expect(editable).not.toBeDisabled();
+  fireEvent.change(editable, { target: { value: "28" } });
+  await waitFor(() => expect(calls).toContainEqual({ cmd: "bar_settings", payload: { preset: { save: { name: "Default copy", values: { ...values, capH: 2800 } } } } }));
+  expect(within(screen.getByRole("group", { name: "Shape" })).getByText("28 pt")).toBeInTheDocument();
 });

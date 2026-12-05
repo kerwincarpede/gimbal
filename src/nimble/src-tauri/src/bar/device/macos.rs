@@ -21,7 +21,9 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use super::{
     audio::{Listener, Output},
     awake::{Awake, AwakeError},
-    clock, power,
+    clock,
+    history::{BatteryHistory, BatterySample},
+    power,
     reading::{self, Changes, Refresh},
     reading_types::{Audio, Battery, Clock, DisplayAwake, Snapshot},
 };
@@ -34,6 +36,7 @@ struct DeviceState {
     reading: Snapshot,
     awake: DisplayAwakeState,
     awake_stop_chord: Option<String>,
+    history: BatteryHistory,
 }
 
 impl DeviceState {
@@ -274,6 +277,7 @@ fn update<E>(
         let state = app.state::<State>();
         let mut state = state.0.lock().unwrap();
         let changes = change(&mut state)?;
+        record_battery(&mut state);
         (changes, state.reading.clone())
     };
     if changes.any() {
@@ -282,6 +286,30 @@ fn update<E>(
         }
     }
     Ok(reading)
+}
+
+/// Keeps the current charge in the Battery panel's history.
+fn record_battery(state: &mut DeviceState) {
+    let Some(battery) = &state.reading.sample.battery else {
+        return;
+    };
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64);
+    let sample = BatterySample {
+        at,
+        percent: battery.percent,
+        charging: matches!(battery.power, super::reading_types::Power::Charging { .. }),
+    };
+    state.history.record(sample);
+}
+
+/// The Battery panel's history, with the current charge last.
+pub(super) fn battery_history(app: &AppHandle) -> Vec<BatterySample> {
+    let state = app.state::<State>();
+    let mut state = state.0.lock().unwrap();
+    record_battery(&mut state);
+    state.history.samples()
 }
 
 extern "C" fn power_changed(_: *mut c_void) {

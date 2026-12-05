@@ -31,6 +31,9 @@ function Provider({ provider }: { provider: AiProvider }) {
         <h3>{provider.name}</h3>
         {provider.detail && <span>{provider.detail}</span>}
         {stale && <span className="bar-ai-stale" title={checkedText(provider.ageMinutes)}>Stale</span>}
+        {provider.resets != null && (
+          <span className="bar-ai-resets">{provider.resets} {provider.resets === 1 ? "reset" : "resets"}</span>
+        )}
       </header>
       {provider.status === "none" ? (
         <p className="bar-ai-empty">No reading{provider.message ? `. ${provider.message}` : ""}</p>

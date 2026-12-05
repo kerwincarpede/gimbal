@@ -33,7 +33,7 @@ pub struct AiUsageSettings {
     #[serde(deserialize_with = "check_interval")]
     #[schemars(extend("enum" = [1, 2, 5, 10, 15, 30]))]
     pub interval_minutes: u8,
-    /// What the bar's AI usage widget shows. Lowest balance when unset.
+    /// What the bar's AI usage widget shows. Each provider when unset.
     pub display: AiUsageDisplay,
 }
 
@@ -42,7 +42,7 @@ impl Default for AiUsageSettings {
         Self {
             providers: Vec::new(),
             interval_minutes: 5,
-            display: AiUsageDisplay::Lowest,
+            display: AiUsageDisplay::ByProvider,
         }
     }
 }
@@ -101,9 +101,9 @@ impl ProviderId {
 #[serde(rename_all = "camelCase")]
 pub enum AiUsageDisplay {
     /// One ring with the lowest balance across providers.
-    #[default]
     Lowest,
     /// Each provider's mark and its own lowest balance.
+    #[default]
     ByProvider,
 }
 
@@ -158,7 +158,9 @@ mod tests {
             serde_json::from_value(json!({"refreshCommand": "old-script"})).unwrap();
         assert!(defaults.providers.is_empty());
         assert_eq!(defaults.interval_minutes, 5);
-        assert_eq!(defaults.display, AiUsageDisplay::Lowest);
+        assert_eq!(defaults.display, AiUsageDisplay::ByProvider);
+        let saved: AiUsageSettings = serde_json::from_value(json!({"display": "lowest"})).unwrap();
+        assert_eq!(saved.display, AiUsageDisplay::Lowest);
         let configured: AiUsageSettings = serde_json::from_value(json!({
             "providers": ["claude", "codex", "copilot", "antigravity"],
             "intervalMinutes": 2, "display": "byProvider"

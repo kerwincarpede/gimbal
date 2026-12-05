@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { StoredPreset } from "./preset";
 
 /** The layouts a display can choose. */
-export type BarLayout = "wings" | "centre-wing" | "full" | "rail-left" | "rail-right";
+export type BarLayout = "capsules" | "centre-wing" | "full" | "rail-left" | "rail-right";
 
 /** A widget's place in a display's order and whether it shows. Mirrors `WidgetSetting` in src-tauri/src/bar/settings.rs. */
 export interface BarWidgetSetting {
@@ -21,6 +22,8 @@ export interface BarDisplay {
   /** Below about 1,500 points wide. */
   narrow: boolean;
   widgets: BarWidgetSetting[];
+  /** The active preset as stored; read it with `presetValues`, which fills gaps from Default. */
+  preset?: StoredPreset;
 }
 
 /** Mirrors `Workspace` in src-tauri/src/bar/mod.rs. */
@@ -169,6 +172,25 @@ export interface BarSettingsStatus {
   enabled: boolean;
   menuBarAutoHide: boolean;
   displays: BarDisplayStatus[];
+  /** The active preset's name. */
+  preset?: string;
+  /** Default first, then the user's presets. */
+  presets?: BarPresetEntry[];
+}
+
+/** Mirrors `Entry` in src-tauri/src/bar/preset.rs. */
+export interface BarPresetEntry {
+  name: string;
+  readOnly: boolean;
+  values: StoredPreset;
+}
+
+/** Mirrors `Change` in src-tauri/src/bar/preset.rs. */
+export interface BarPresetChange {
+  select?: string;
+  save?: { name: string; values: StoredPreset };
+  rename?: { from: string; to: string };
+  delete?: string;
 }
 
 /** A connected display and its saved choices. `auto` means the display's default layout. */
@@ -184,6 +206,7 @@ export interface BarSettingsRequest {
   enabled?: boolean;
   openMenuBarSettings?: boolean;
   display?: { id: string; layout?: BarLayout | "auto"; widgets?: BarWidgetSetting[] };
+  preset?: BarPresetChange;
 }
 
 /** Reads or saves the opt-in and can open the macOS menu bar preferences. */

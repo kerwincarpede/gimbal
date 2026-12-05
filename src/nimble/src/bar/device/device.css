@@ -1,6 +1,12 @@
 .bar-device-widget { color: var(--bar-ink); }
 .bar-device-widget[aria-expanded="true"] { background: var(--surface); }
-.bar-device-date { color: var(--bar-ink-muted); }
+.bar-device-date { color: var(--bar-ink); }
+
+/* Readings use full ink; only the battery's state adds colour. */
+.bar-device-battery[data-power="full"] .bar-battery-level,
+.bar-device-battery[data-power="charging"] .bar-battery-level { fill: var(--good, #30d158); }
+.bar-device-battery[data-power="low"],
+.bar-device-battery[data-power="low"] .bar-battery-level { color: var(--bad, #ff453a); fill: var(--bad, #ff453a); }
 .bar-device-clock { gap: 8px; }
 .bar-device-icon { flex: none; width: 16px; height: 16px; }
 .bar-battery-icon { width: 19px; }
@@ -85,3 +91,11 @@
 .bar-device-output { display: flex; width: 100%; justify-content: flex-start; gap: 8px; color: var(--bar-ink); }
 .bar-device-output span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }
 .bar-device-output[aria-pressed="true"] { background: var(--surface-2); }
+
+/* The Battery panel's 12-hour charge history. */
+.bar-device-history { margin: 0; }
+.bar-device-history svg { display: block; width: 100%; height: 56px; }
+.bar-device-history-line { fill: none; stroke: var(--bar-ink); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.bar-device-history-area { fill: color-mix(in srgb, var(--bar-ink) 12%, transparent); }
+.bar-device-history-low { stroke: var(--bad, #ff453a); stroke-dasharray: 3 3; stroke-width: 1; vector-effect: non-scaling-stroke; opacity: .6; }
+.bar-device-history figcaption { display: flex; justify-content: space-between; margin-block-start: 4px; color: var(--bar-ink-muted); font-size: 11px; }

@@ -2,21 +2,21 @@
 
 On macOS, open the **Bar** page, after **Focus** in Nimble's toolbar, and turn on **Show Workspace bar**. In System Settings, set **Automatically hide and show the menu bar** to **Always**. Nimble can open that setting for you. Move the pointer to the top edge to reveal the macOS menu bar: the bar on that display steps under it until you move the pointer back down. If the menu bar stays visible, the bar sits under it.
 
-Each display has its own bar. The default is three wings on a display with a camera notch and a full-width bar elsewhere. Turn on window management from **Workspaces** to see your Workspaces in their configured order.
+Each display has its own bar. The default on every display is capsules: readings float in capsules along the top, and the Workspaces sit in a black notch extension around the camera, or in a notch tab at the top centre of a display without one. Turn on window management from **Workspaces** to see your Workspaces in their configured order. Each bar lists only the Workspaces on its own display; a Workspace without a display shows on the main display. The overview still lists every Workspace.
 
 Select a different Workspace in the bar to switch to it. The Workspace showing on this display is a white pill with its number in bold black; its name is in the tooltip and read by screen readers. A ring marks a Workspace showing on another display. Workspaces with windows are bright, while empty Workspaces are dimmer. Select the current Workspace or **+N** to open the **Workspaces overview**.
 
-Nimble keeps tiled windows clear of the bar. The bar hides in a native full-screen Space and while the displays sleep. Use **Close Workspace bar** to give the space back on one display. Turn **Show Workspace bar** off and on to reopen it, or turn it off to close it on every display. To recover parked windows, choose **Bring all windows back** on the **Workspaces** page.
+Nimble keeps tiled windows clear of the bar. The bar hides in a native full-screen Space and while the displays sleep. Turn **Show Workspace bar** off to close it on every display. To recover parked windows, choose **Bring all windows back** on the **Workspaces** page.
 
 ## Layouts and widgets
 
 On the **Bar** page, each connected display lists its own choices. They are saved by the display's macOS UUID under `bar` in `settings.toml`, so they come back when you reconnect the display.
 
-- **Three wings**: black wings hang from the top edge. The Workspaces split around the camera, with the extra one on the left.
+- **Capsules**: the readings sit in capsules styled by the active [preset](#presets). The Workspaces split around the camera in the notch extension, with the extra one on the left; on a display without a camera they sit together in the notch tab. A preset can instead put the Workspaces in the first capsule on the left, always or only on displays without a camera. A saved **Three wings** choice shows capsules.
 - **Centre wing**: one black wing holds the whole bar. It grows out from the camera notch, or from the middle of a display without a notch, and folds back when the bar hides. With **Reduce motion** on, it appears and hides at once. Panels open under the control without shifting the wing.
 - **Full bar**: one black bar across the top. The camera notch disappears into it. On a display without a camera the Workspaces sit together in the centre.
 - **Left rail** and **Right rail**: a full-height bar 48 points wide, with the Workspaces under a divider and the right group at the bottom. Labels stay upright. A rail stays clear of the Dock, and on a display with a camera the row under it stays clear of windows.
-- **Default** picks three wings or the full bar for that display.
+- **Default** uses capsules.
 
 Nimble applies outer gaps to the area the bar leaves free on each display. **Workspaces → Setup → Spacing** shows the bar's space in the display preview.
 
@@ -26,6 +26,23 @@ The **AI usage** widget sits in the left group and is off until you turn it on i
 
 A display narrower than about 1,500 points is flagged narrow, and the Front app widget shows only the app's icon there, as it does on a rail. Every Workspace stays reachable by keyboard. If a Centre wing runs out of room, scroll sideways within either half to reach its controls. When you have more than ten Workspaces, **+N** opens the full list.
 
+## Presets
+
+A preset sets how every bar looks and moves: its theme, capsules, the notch and its Workspaces, glass, shape, type and motion. Nimble ships a read-only **Default** preset. On the **Bar** page, choose a preset from **Preset**, or choose **Duplicate** to make your own copy. Your own presets can be renamed, deleted and edited; every bar follows each change as you make it.
+
+The active preset and your presets are saved under `bar` in `settings.toml`. Numbers are stored as whole hundredths of their unit, and tracking as ten-thousandths of an em:
+
+```toml
+[bar]
+preset = "Night"
+
+[bar.presets.Night]
+theme = "black"
+capH = 2800   # 28 points
+```
+
+A preset without some values uses Default's.
+
 ## Panels
 
 Select a reading on the right to open its panel. Each panel floats 6 points clear of its wing, bar or rail, with rounded corners. Press Escape or select the reading again to close it; focus goes back to the reading. Nimble reads a panel's details only while it is open.
@@ -34,7 +51,7 @@ The CPU and Memory charts show the last minute on a fixed scale: 0 to 100% for C
 
 - **CPU**: a chip icon and the percentage. The panel shows the last minute of CPU use with a dashed average line and its peak marked, the load on each core, the apps using the most CPU, and **Open Activity Monitor**.
 - **Memory**: the percentage in use. The panel shows used of total memory, memory pressure, the last minute of memory use on a scale up to all installed memory, how much goes to apps, wired memory, compressed memory and cached files, swap in use, the apps using the most memory, and **Open Activity Monitor**. On a narrow display Memory shows just its icon beside CPU.
-- **Battery**: the charge. The panel shows the charge, whether it is charging, the time left, the power source, and the cycle count, maximum capacity and condition that macOS reports, read each time the panel opens. While the display is kept awake, it also shows for how long.
+- **Battery**: the charge, in red at 20% or less on battery and green while charging or full. The panel shows the charge, whether it is charging, the time left, a chart of the last 12 hours of charge, sampled every 30 minutes and kept only in memory, the power source, and the cycle count, maximum capacity and condition that macOS reports, read each time the panel opens. While the display is kept awake, it also shows for how long.
 - **Volume**: the output's volume. The panel shows the output's name, a volume slider, which has focus when the panel opens, and **Mute**. With more than one output, choose another to make it the default; the slider follows it.
 - **Clock**: the time, and the date on wider displays. The panel shows the time, the full date and a month calendar with ISO week numbers. Use the arrows to page between months, and **Today** to come back. Every month shows six weeks, so the panel keeps its size.
 

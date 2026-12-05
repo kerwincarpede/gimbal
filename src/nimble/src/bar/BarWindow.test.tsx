@@ -12,7 +12,7 @@ import * as workspaceButtons from "./WorkspaceButtons";
 function displayState(
   count: number,
   notched = true,
-  layout: BarLayout = notched ? "wings" : "full",
+  layout: BarLayout = notched ? "capsules" : "full",
   widgets: BarWidgetSetting[] = [],
 ): BarState {
   return {
@@ -39,7 +39,7 @@ describe("Workspace bar", () => {
     mockCommands({ bar_state: () => displayState(7) });
     render(<BarWindow />);
     const bar = await screen.findByRole("main");
-    expect(bar).toHaveClass("bar-wings");
+    expect(bar).toHaveClass("bar-capsules");
     const nav = screen.getByRole("navigation", { name: "Workspaces" });
     expect(nav.children[0].children).toHaveLength(4);
     expect(nav.children[1].children).toHaveLength(3);
@@ -59,12 +59,39 @@ describe("Workspace bar", () => {
     expect(screen.getAllByRole("button", { current: true })).toEqual([code]);
   });
 
+  it("styles the bar from the preset and can put the Workspaces in the first left capsule", async () => {
+    const { DEFAULT_PRESET, storedPreset } = await import("./preset");
+    const state = displayState(4);
+    const left = storedPreset({ ...DEFAULT_PRESET, wsPlace: "left", theme: "black", capH: 28 });
+    mockCommands({ bar_state: () => ({ ...state, display: { ...state.display, preset: left } }) });
+    const { unmount } = render(<BarWindow />);
+    const bar = await screen.findByRole("main");
+    expect(bar).toHaveAttribute("data-bar-theme", "black");
+    expect(bar.style.getPropertyValue("--cap-h")).toBe("28px");
+    const nav = screen.getByRole("navigation", { name: "Workspaces" });
+    expect(nav).toHaveClass("bar-workspaces-capsule");
+    expect(nav.parentElement).toHaveClass("bar-leading");
+    expect(nav.children).toHaveLength(1);
+    expect(nav.children[0].children).toHaveLength(4);
+    unmount();
+
+    // Auto keeps them at the notch on a notched display and moves them left elsewhere.
+    const auto = storedPreset({ ...DEFAULT_PRESET, wsPlace: "auto" });
+    mockCommands({ bar_state: () => ({ ...state, display: { ...state.display, preset: auto } }) });
+    const notched = render(<BarWindow />);
+    expect(await screen.findByRole("navigation", { name: "Workspaces" })).toHaveClass("bar-centre", "bar-split");
+    notched.unmount();
+    const flat = displayState(4, false, "capsules");
+    mockCommands({ bar_state: () => ({ ...flat, display: { ...flat.display, preset: auto } }) });
+    render(<BarWindow />);
+    expect(await screen.findByRole("navigation", { name: "Workspaces" })).toHaveClass("bar-workspaces-capsule");
+  });
+
   it("keeps the current Workspace visible when the last slot becomes overflow", async () => {
     const state = displayState(12);
     const calls = mockCommands({
       bar_state: () => state,
       bar_panel_open: () => null,
-      bar_close: () => null,
     });
     render(<BarWindow />);
     const nav = await screen.findByRole("navigation", { name: "Workspaces" });
@@ -74,11 +101,10 @@ describe("Workspace bar", () => {
     const overflow = within(nav).getByRole("button", { name: "3 more Workspaces" });
     expect(overflow).toHaveTextContent("+3");
     fireEvent.click(overflow);
-    fireEvent.click(screen.getByRole("button", { name: "Close Workspace bar" }));
-    await waitFor(() => {
-      expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_panel_open" }));
-      expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_close" }));
-    });
+    await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_panel_open" })));
+    // The bar no longer offers Open Workspaces or Close Workspace bar.
+    expect(screen.queryByRole("button", { name: "Close Workspace bar" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open Workspaces" })).not.toBeInTheDocument();
   });
 
   it("switches using the manager and follows its pushed states in the full bar", async () => {
@@ -112,7 +138,6 @@ describe("Workspace bar", () => {
     expect(nav.children).toHaveLength(1);
     expect(nav.children[0].children).toHaveLength(4);
     expect(bar.querySelector("hr")).not.toBeNull();
-    expect(screen.getByRole("button", { name: "Close Workspace bar" })).toBeInTheDocument();
   });
 
   it("leaves a rail on a notched display unsplit and hides a turned-off widget", async () => {
@@ -127,7 +152,6 @@ describe("Workspace bar", () => {
     render(<BarWindow />);
     expect(await screen.findByRole("main")).toHaveClass("bar-full");
     expect(screen.queryByRole("navigation", { name: "Workspaces" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open Workspaces" })).toBeInTheDocument();
   });
 
   it("takes the keyboard on bar-focus, moves a white outline with the arrows and activates with Return", async () => {
@@ -247,10 +271,10 @@ describe("Workspace bar system readings", () => {
   beforeEach(() => mockWindows("bar-local"));
 
   it.each([
-    { layout: "wings", slot: ".bar-trailing" },
+    { layout: "capsules", slot: ".bar-trailing" },
     { layout: "rail-left", slot: ".bar-rail-bottom" },
   ] as const)("shows CPU and memory in the right group on $layout, then memory as an icon when narrow", async ({ layout, slot }) => {
-    const state = displayState(3, layout === "wings", layout);
+    const state = displayState(3, layout === "capsules", layout);
     mockCommands({ bar_state: () => state, system_reading: () => systemReading });
     render(<BarWindow />);
     const cpu = await screen.findByRole("button", { name: "CPU: 18%" });
@@ -326,7 +350,7 @@ describe("Workspace bar system readings", () => {
 
   it("honours saved widget visibility", async () => {
     mockCommands({
-      bar_state: () => displayState(3, true, "wings", [{ id: "cpu", enabled: false }]),
+      bar_state: () => displayState(3, true, "capsules", [{ id: "cpu", enabled: false }]),
       system_reading: () => systemReading,
     });
     render(<BarWindow />);
@@ -418,10 +442,10 @@ describe("System panel", () => {
   }
 
   it.each([
-    { layout: "wings" },
+    { layout: "capsules" },
     { layout: "rail-right" },
   ] as const)("opens CPU and Memory in their own panels on $layout with the bar's readings", async ({ layout }) => {
-    const state = displayState(3, layout === "wings", layout);
+    const state = displayState(3, layout === "capsules", layout);
     const calls = mockSystem(state);
     fireEvent.click(await screen.findByRole("button", { name: "CPU: 18%" }));
     const panel = await screen.findByRole("dialog", { name: "CPU" });
@@ -566,7 +590,7 @@ describe("System panel", () => {
   });
 
   it("leaves an icon-only Memory button when only Memory is enabled on a narrow display", async () => {
-    const state = displayState(3, true, "wings", [{ id: "cpu", enabled: false }]);
+    const state = displayState(3, true, "capsules", [{ id: "cpu", enabled: false }]);
     mockSystem({ ...state, display: { ...state.display, narrow: true } });
     const trigger = await screen.findByRole("button", { name: "Memory" });
     expect(trigger).not.toHaveTextContent("%");
@@ -807,7 +831,7 @@ describe("Centre wing", () => {
     const state = wingState(4, true);
     const calls = mockCommands({ bar_state: () => state, bar_wing_update: () => null });
     render(<BarWindow />);
-    expect(await screen.findByRole("button", { name: "Close Workspace bar" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Workspace 1" })).toBeInTheDocument();
     await act(() => emit(BAR_WING_FOLD_EVENT, 17));
     expect(animate).not.toHaveBeenCalled();
     expect(calls).toContainEqual({ cmd: "bar_wing_update", payload: { presentation: 17, width: undefined } });
@@ -817,8 +841,8 @@ describe("Centre wing", () => {
 describe("Workspaces overview", () => {
   beforeEach(() => mockWindows("bar-local"));
 
-  function mockOverview(layout: BarLayout = "wings") {
-    const state = displayState(12, layout === "wings", layout);
+  function mockOverview(layout: BarLayout = "capsules") {
+    const state = displayState(12, layout === "capsules", layout);
     let revision = state.revision;
     const push = (panel: BarPanel | null) => emit(BAR_STATE_EVENT, { ...state, revision: ++revision, panel });
     const calls = mockCommands({
@@ -1005,7 +1029,6 @@ describe("Empty Workspace dimming", () => {
     expect(getComputedStyle(screen.getByRole("button", { name: "Workspace 1" })).color).toBe("var(--bar-ink)");
     for (const control of [
       await screen.findByRole("button", { name: "CPU: 18%" }),
-      screen.getByRole("button", { name: "Close Workspace bar" }),
       await screen.findByRole("button", { name: "Mute" }),
     ]) {
       expect(getComputedStyle(control).opacity).toBe("1");

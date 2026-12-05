@@ -63,6 +63,8 @@ export interface AiProvider {
   message: string | null;
   limits: AiLimit[];
   warning: AiWarning | null;
+  /** Resets the provider reports. The panel shows a resets chip only when set. */
+  resets?: number | null;
 }
 
 /** Mirrors `Refresh` in src-tauri/src/bar/ai_usage/state.rs. */

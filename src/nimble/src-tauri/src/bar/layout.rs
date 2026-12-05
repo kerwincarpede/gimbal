@@ -5,6 +5,10 @@ use crate::tiling::Rect;
 /// The height of a bar along the top, or more where a camera needs it.
 pub(super) const BAR_HEIGHT: f64 = 32.0;
 
+/// The row capsules float in: the Default preset's 32-point capsules,
+/// 4 points from the top, with room below for their shadow.
+pub(super) const CAPSULE_ROW: f64 = 40.0;
+
 /// The rail's width in points.
 pub(super) const RAIL_WIDTH: f64 = 48.0;
 /// The row under a camera that stays clear of windows.
@@ -17,7 +21,8 @@ const WING_MARGIN: f64 = 12.0;
 /// How a display draws its bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Layout {
-    Wings,
+    /// Readings in floating capsules beside a notch extension or notch tab.
+    Capsules,
     CentreWing,
     Full,
     RailLeft,
@@ -28,7 +33,8 @@ impl Layout {
     /// Reads a stored name. Unknown names, and `auto`, mean the default.
     pub(super) fn parse(name: &str) -> Option<Self> {
         match name {
-            "wings" => Some(Self::Wings),
+            // Three wings gave way to capsules; a saved choice shows them.
+            "capsules" | "wings" => Some(Self::Capsules),
             "centre-wing" => Some(Self::CentreWing),
             "full" => Some(Self::Full),
             "rail-left" => Some(Self::RailLeft),
@@ -40,7 +46,7 @@ impl Layout {
     /// Mirrors `BarLayout` in `src/bar/api.ts`.
     pub(super) fn name(self) -> &'static str {
         match self {
-            Self::Wings => "wings",
+            Self::Capsules => "capsules",
             Self::CentreWing => "centre-wing",
             Self::Full => "full",
             Self::RailLeft => "rail-left",
@@ -48,9 +54,9 @@ impl Layout {
         }
     }
 
-    /// The stored choice, or three wings on a notched display and a full bar elsewhere.
-    pub(super) fn resolve(stored: &str, notched: bool) -> Self {
-        Self::parse(stored).unwrap_or(if notched { Self::Wings } else { Self::Full })
+    /// The stored choice, or capsules on every display.
+    pub(super) fn resolve(stored: &str) -> Self {
+        Self::parse(stored).unwrap_or(Self::Capsules)
     }
 
     pub(super) fn is_rail(self) -> bool {
@@ -123,7 +129,12 @@ pub(super) fn geometry(
             },
         };
     }
-    let height = BAR_HEIGHT.max(notch_height);
+    let row = if layout == Layout::Capsules {
+        CAPSULE_ROW
+    } else {
+        BAR_HEIGHT
+    };
+    let height = row.max(notch_height);
     Geometry {
         frame: Frame {
             x: full.x,
@@ -207,12 +218,14 @@ mod tests {
 
     #[test]
     fn unknown_layouts_fall_back_to_the_display_default() {
-        assert_eq!(Layout::resolve("rail-left", true), Layout::RailLeft);
-        assert_eq!(Layout::resolve("sideways", true), Layout::Wings);
-        assert_eq!(Layout::resolve("auto", false), Layout::Full);
-        assert_eq!(Layout::resolve("", false), Layout::Full);
+        assert_eq!(Layout::resolve("rail-left"), Layout::RailLeft);
+        assert_eq!(Layout::resolve("sideways"), Layout::Capsules);
+        assert_eq!(Layout::resolve("auto"), Layout::Capsules);
+        assert_eq!(Layout::resolve(""), Layout::Capsules);
+        assert_eq!(Layout::resolve("wings"), Layout::Capsules);
+        assert_eq!(Layout::resolve("full"), Layout::Full);
         for layout in [
-            Layout::Wings,
+            Layout::Capsules,
             Layout::CentreWing,
             Layout::Full,
             Layout::RailLeft,
@@ -387,9 +400,11 @@ mod tests {
 
     #[test]
     fn top_bars_cover_the_width_and_grow_to_the_camera() {
-        let wings = geometry(Layout::Wings, MACBOOK, MACBOOK, 38.0, 982.0);
-        assert_eq!(wings.frame, frame(0.0, 944.0, 1512.0, 38.0));
-        assert_eq!(wings.reservation.top, Some(38));
+        let capsules = geometry(Layout::Capsules, MACBOOK, MACBOOK, 38.0, 982.0);
+        assert_eq!(capsules.frame, frame(0.0, 942.0, 1512.0, 40.0));
+        assert_eq!(capsules.reservation.top, Some(40));
+        let external = geometry(Layout::Capsules, MACBOOK, MACBOOK, 0.0, 982.0);
+        assert_eq!(external.frame.height, CAPSULE_ROW);
         let full = geometry(Layout::Full, MACBOOK, MACBOOK, 0.0, 982.0);
         assert_eq!(full.frame.height, 32.0);
         assert_eq!(

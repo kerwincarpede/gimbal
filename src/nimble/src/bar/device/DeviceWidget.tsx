@@ -1,15 +1,27 @@
+import type { DeviceBattery } from "./api";
 import { batteryStatus, clockDate } from "./format";
 import { useDeviceReading } from "./useDeviceReading";
 import "./device.css";
 
 export type DeviceWidgetId = "battery" | "volume" | "clock";
 
+/** At or below this charge, on battery, the reading turns red. */
+export const LOW_BATTERY = 20;
+
+/** The battery's state as the bar draws it: `low`, `charging`, `full` on power, or `battery`. */
+export function batteryPower(battery: DeviceBattery): "low" | "charging" | "full" | "battery" {
+  const { kind } = battery.power;
+  if (kind === "charging") return "charging";
+  if (kind === "charged" || kind === "pluggedIn") return "full";
+  return battery.percent <= LOW_BATTERY ? "low" : "battery";
+}
+
 export function BatteryIcon({ percent, charging }: { percent: number; charging: boolean }) {
   return (
     <svg className="bar-device-icon bar-battery-icon" viewBox="0 0 24 16" aria-hidden="true">
       <rect x="1" y="3" width="20" height="10" rx="2.5" fill="none" stroke="currentColor" />
       <path d="M23 6v4" stroke="currentColor" strokeLinecap="round" />
-      <rect x="3" y="5" width={16 * percent / 100} height="6" rx="1" fill="currentColor" opacity={charging ? 0.45 : 1} />
+      <rect className="bar-battery-level" x="3" y="5" width={16 * Math.max(percent, 6) / 100} height="6" rx="1" fill="currentColor" opacity={charging ? 0.45 : 1} />
       {charging && <path d="M12 4 8.5 8.7H11L10 12l3.5-4.7H11z" fill="currentColor" />}
     </svg>
   );
@@ -36,6 +48,7 @@ export function DeviceWidget({ kind, showDate, expanded, onOpen }: {
   const { clock, battery, audio } = reading;
   let title: string;
   let content: React.ReactNode;
+  let power: string | undefined;
   switch (kind) {
     case "clock": {
       if (!clock) return null;
@@ -47,6 +60,7 @@ export function DeviceWidget({ kind, showDate, expanded, onOpen }: {
     case "battery": {
       if (!battery) return null;
       title = `Battery: ${battery.percent}%. ${batteryStatus(battery)}`;
+      power = batteryPower(battery);
       content = <><BatteryIcon percent={battery.percent} charging={battery.power.kind === "charging"} /><span>{battery.percent}<span className="bar-device-unit">%</span></span></>;
       break;
     }
@@ -59,7 +73,7 @@ export function DeviceWidget({ kind, showDate, expanded, onOpen }: {
   }
   return (
     <button type="button" className={`bar-slot bar-device-widget bar-device-${kind}`} aria-label={title} title={title}
-      aria-haspopup="dialog" aria-expanded={expanded} data-panel-trigger onClick={(event) => onOpen(event.currentTarget)}>
+      aria-haspopup="dialog" aria-expanded={expanded} data-power={power} data-panel-trigger onClick={(event) => onOpen(event.currentTarget)}>
       {content}
     </button>
   );

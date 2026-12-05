@@ -98,6 +98,7 @@ pub fn run() {
             bar::device::audio_outputs,
             bar::device::set_audio_output,
             bar::device::battery_health,
+            bar::device::battery_history,
             bar::panels::bar_panel_open,
             bar::panels::bar_panel_close,
             bar::bar_close,

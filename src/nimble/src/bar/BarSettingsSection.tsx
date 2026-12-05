@@ -6,6 +6,7 @@ import { CONFIG_CHANGED_EVENT } from "../runtime/api";
 import { saveSetting, setting, subscribeSettings } from "../runtime/settingStore";
 import { barSettings, type BarDisplayStatus, type BarSettingsRequest, type BarSettingsStatus } from "./api";
 import type { AiDisplay, AiProviderId } from "./ai-usage/api";
+import BarPresetEditor from "./BarPresetEditor";
 import { arrangeWidgets, moveWidget, setWidgetEnabled } from "./widgets";
 
 const AI_PROVIDERS: { id: AiProviderId; name: string; login: string }[] = [
@@ -25,7 +26,7 @@ type DisplayChange = NonNullable<BarSettingsRequest["display"]>;
 
 const LAYOUTS: SegmentOption<BarDisplayStatus["layout"]>[] = [
   { value: "auto", label: "Default" },
-  { value: "wings", label: "Three wings" },
+  { value: "capsules", label: "Capsules" },
   { value: "centre-wing", label: "Centre wing" },
   { value: "full", label: "Full bar" },
   { value: "rail-left", label: "Left rail" },
@@ -39,7 +40,7 @@ function DisplayChoices({ display, disabled, onChange }: { display: BarDisplaySt
       <div className="set-row">
         <div>
           <b>{display.name}</b>
-          <p>{display.notched ? "Three wings by default, around the camera." : "A full bar by default."}</p>
+          <p>{display.notched ? "Capsules by default, with Workspaces beside the camera." : "Capsules by default, with Workspaces in a notch tab."}</p>
         </div>
         <Segmented<BarDisplayStatus["layout"]>
           label={`${display.name} layout`}
@@ -75,7 +76,7 @@ function aiUsageSettings(value: unknown): AiUsageSettings {
   return {
     providers: AI_PROVIDERS.map(({ id }) => id).filter((id) => selected.includes(id)),
     intervalMinutes: typeof interval === "number" && AI_INTERVALS.includes(interval) ? interval : 5,
-    display: stored.display === "byProvider" ? "byProvider" : "lowest",
+    display: stored.display === "lowest" ? "lowest" : "byProvider",
   };
 }
 
@@ -187,6 +188,10 @@ export default function BarSettingsSection() {
           </div>
         )}
       </section>
+      {status?.enabled && (
+        <BarPresetEditor active={status.preset ?? "Default"} presets={status.presets ?? []} disabled={saving}
+          onChange={(preset) => save({ preset })} />
+      )}
       {status?.enabled && status.displays.map((display) => (
         <DisplayChoices key={display.id} display={display} disabled={saving} onChange={(change) => save({ display: change })} />
       ))}

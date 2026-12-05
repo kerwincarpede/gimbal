@@ -13,6 +13,7 @@ mod macos;
 #[cfg(any(test, target_os = "macos"))]
 pub(crate) mod overview;
 pub(crate) mod panels;
+pub(crate) mod preset;
 pub(crate) mod settings;
 #[cfg(target_os = "macos")]
 mod spaces;
@@ -41,6 +42,11 @@ pub(crate) struct Display {
     /// Below about 1,500 points.
     narrow: bool,
     widgets: Vec<settings::WidgetSetting>,
+    /// The active preset, the same on every display.
+    preset: preset::Preset,
+    /// The main display, whose bar also lists Workspaces without a display.
+    #[serde(skip)]
+    primary: bool,
 }
 
 /// Mirrors `BarWorkspace` in `src/bar/api.ts`.
@@ -53,6 +59,19 @@ pub(crate) struct Workspace {
     pub focused: bool,
     pub showing: bool,
     pub windows: usize,
+}
+
+/// The rows one display's bar lists: its own Workspaces, and on the main
+/// display any Workspace without one.
+#[cfg(any(target_os = "macos", all(unix, test)))]
+pub(crate) fn rows_for_display(rows: &[Workspace], id: &str, primary: bool) -> Vec<Workspace> {
+    rows.iter()
+        .filter(|row| match &row.display_id {
+            Some(display) => display == id,
+            None => primary,
+        })
+        .cloned()
+        .collect()
 }
 
 /// Mirrors `BarWorkspaces` in `src/bar/api.ts`.
@@ -233,4 +252,38 @@ fn open_main_at(window: &WebviewWindow, event: &str) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     let _ = (window, event);
     Err("This window has no Workspace bar.".into())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{Workspace, rows_for_display};
+
+    fn row(name: &str, display: Option<&str>) -> Workspace {
+        Workspace {
+            name: name.into(),
+            display_id: display.map(Into::into),
+            focused: false,
+            showing: false,
+            windows: 0,
+        }
+    }
+
+    #[test]
+    fn each_bar_lists_only_its_own_displays_workspaces() {
+        let rows = vec![
+            row("1", Some("built-in")),
+            row("2", Some("external")),
+            row("3", None),
+            row("4", Some("built-in")),
+        ];
+        let names = |id: &str, primary: bool| {
+            rows_for_display(&rows, id, primary)
+                .into_iter()
+                .map(|row| row.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("built-in", true), ["1", "3", "4"]);
+        assert_eq!(names("external", false), ["2"]);
+        assert!(names("elsewhere", false).is_empty());
+    }
 }

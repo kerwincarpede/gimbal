@@ -15,7 +15,7 @@ const reading = { revision: 1, clock: { time: "10:42", minuteMs, offsetSeconds: 
 const panel: BarPanel = { id: "volume", session: 2, width: 340, height: 280, inset: 0, lastStart: 800, overview: null };
 const panelFor = (id: BarPanelId): BarPanel => ({ ...panel, id });
 const state = (layout: BarLayout, narrow = false): BarState => ({
-  display: { id: "local", layout, notchWidth: layout === "wings" ? 160 : 0, notchHeight: layout === "wings" ? 32 : 0, notchOffset: 0, narrow, widgets: [] },
+  display: { id: "local", layout, notchWidth: layout === "capsules" ? 160 : 0, notchHeight: layout === "capsules" ? 32 : 0, notchOffset: 0, narrow, widgets: [] },
   frontApp: null,
   panel: null,
   revision: 1,
@@ -35,7 +35,7 @@ function pendingWrite() {
 beforeEach(() => mockWindows("bar-local"));
 
 it.each([
-  { layout: "wings", slot: ".bar-trailing", name: /^Clock:/, id: "clock", title: "Clock" },
+  { layout: "capsules", slot: ".bar-trailing", name: /^Clock:/, id: "clock", title: "Clock" },
   { layout: "full", slot: ".bar-trailing", name: /^Volume:/, id: "volume", title: "Volume" },
   { layout: "rail-left", slot: ".bar-rail-bottom", name: /^Battery:/, id: "battery", title: "Battery" },
   { layout: "rail-right", slot: ".bar-rail-bottom", name: /^Clock:/, id: "clock", title: "Clock" },
@@ -79,7 +79,7 @@ it.each([
   expect(calls).toContainEqual(expect.objectContaining({ cmd: "bar_panel_close" }));
 });
 
-it.each(["wings", "full", "rail-left", "rail-right"] as const)("shows a stop-only cup before the battery in the %s layout", async (layout) => {
+it.each(["capsules", "full", "rail-left", "rail-right"] as const)("shows a stop-only cup before the battery in the %s layout", async (layout) => {
   const calls = mockCommands({
     bar_state: () => state(layout),
     device_reading: () => reading,
@@ -153,7 +153,7 @@ it("ends the right group with the cup when every Device widget is off", async ()
   render(<BarWindow />);
   const cup = await screen.findByRole("button", { name: "Let the display sleep" });
   expect(screen.queryByRole("button", { name: /^(Clock|Battery|Volume):/ })).not.toBeInTheDocument();
-  expect(cup.nextElementSibling).toBe(screen.getByRole("button", { name: "Close Workspace bar" }));
+  expect(cup.nextElementSibling).toBeNull();
   fireEvent.click(cup);
   expect(calls).toContainEqual({ cmd: "set_display_awake", payload: { enabled: false } });
 });
@@ -189,7 +189,7 @@ it("shows elapsed time and the current stop key only while the display is kept a
 });
 
 it("moves the date to the panel on a narrow display and omits a missing battery", async () => {
-  const initial = state("wings", true);
+  const initial = state("capsules", true);
   mockCommands({ bar_state: () => ({ ...initial, panel, workspaces: { managing: false, rows: [] } }), device_reading: () => ({ ...reading, battery: null, audio: { ...audio, volume: null, volumeSettable: false, muteSettable: false } }) });
   render(<BarWindow />);
   const clock = await screen.findByRole("button", { name: /^Clock:/ });
@@ -420,7 +420,7 @@ it("drops a queued slider change when the default output changes", async () => {
 });
 
 it("keeps Device entry points in the compact group with a crowded notched bar", async () => {
-  const initial = state("wings", true);
+  const initial = state("capsules", true);
   mockCommands({
     bar_state: () => ({ ...initial, workspaces: { managing: true, rows: Array.from({ length: 12 }, (_, i) => ({ name: `Workspace with a long name ${i}`, displayId: "local", showing: i === 11, focused: i === 11, windows: 1 })) } }),
     device_reading: () => ({ ...reading, clock: { ...reading.clock, time: "10:42 AM" }, displayAwake: { sinceMs: minuteMs, stopChord: null } }),
@@ -430,7 +430,6 @@ it("keeps Device entry points in the compact group with a crowded notched bar", 
   expect(clock).toHaveTextContent(/^10:42 AM$/);
   const trailing = clock.closest(".bar-trailing");
   expect(trailing?.parentElement).toHaveClass("bar-trailing-track");
-  expect(trailing).toContainElement(screen.getByRole("button", { name: "Close Workspace bar" }));
   expect(trailing).toContainElement(screen.getByRole("button", { name: "Let the display sleep" }));
   expect(screen.getByRole("navigation", { name: "Workspaces" })).toHaveClass("bar-split");
   expect(screen.getByRole("button", { name: "3 more Workspaces" })).toBeInTheDocument();
@@ -473,7 +472,7 @@ it("keeps the bar and panel battery summaries together across power sources", as
 });
 
 it("drops a hover the pointer left without a leave event once the panel closes", async () => {
-  const initial = state("wings");
+  const initial = state("capsules");
   mockCommands({ bar_state: () => initial, device_reading: () => reading, bar_panel_open: () => null });
   render(<BarWindow />);
   const clock = await screen.findByRole("button", { name: /^Clock:/ });
@@ -495,7 +494,7 @@ it("drops a hover the pointer left without a leave event once the panel closes",
 });
 
 it("keeps the panel's battery card class off the bar's battery widget", async () => {
-  mockCommands({ bar_state: () => ({ ...state("wings"), panel: panelFor("battery") }), device_reading: () => reading });
+  mockCommands({ bar_state: () => ({ ...state("capsules"), panel: panelFor("battery") }), device_reading: () => reading });
   render(<BarWindow />);
   const widget = await screen.findByRole("button", { name: /^Battery:/ });
   const card = screen.getByRole("region", { name: "Battery" });

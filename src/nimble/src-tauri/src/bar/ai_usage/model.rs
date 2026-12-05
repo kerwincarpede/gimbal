@@ -11,6 +11,9 @@ pub(super) struct Provider {
     pub checked_at: Option<i64>,
     pub error: Option<String>,
     pub limits: Vec<Limit>,
+    /// How many limit resets the provider reports, when its check fills it.
+    /// The panel shows a resets chip only then; no check reports it yet.
+    pub resets: Option<u32>,
 }
 
 /// One quota window of a provider.

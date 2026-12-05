@@ -86,6 +86,8 @@ pub(super) struct ProviderView {
     pub limits: Vec<LimitView>,
     /// The limit furthest behind pace.
     pub warning: Option<Warning>,
+    /// Resets the provider reports; `None` hides the resets chip.
+    pub resets: Option<u32>,
 }
 
 /// Mirrors `AiLimit` in `src/bar/ai-usage/api.ts`.
@@ -241,6 +243,7 @@ fn provider_view(id: &str, provider: &Provider, now: i64, stale_after: i64) -> P
         message: provider.error.clone(),
         limits,
         warning: warning.map(|(_, warning)| warning),
+        resets: provider.resets,
     }
 }
 
@@ -404,6 +407,21 @@ mod tests {
             STALE_AFTER,
         );
         assert_eq!((unknown.status, unknown.age_minutes), ("stale", None));
+    }
+
+    #[test]
+    fn resets_pass_through_only_when_a_check_reports_them() {
+        assert_eq!(one(limit("Weekly", 50.0, None)).resets, None);
+        let reported = provider_view(
+            "claude",
+            &Provider {
+                resets: Some(2),
+                ..provider(0, Vec::new())
+            },
+            NOW,
+            STALE_AFTER,
+        );
+        assert_eq!(reported.resets, Some(2));
     }
 
     #[test]

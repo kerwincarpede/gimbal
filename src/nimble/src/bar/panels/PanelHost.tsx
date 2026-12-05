@@ -65,7 +65,9 @@ export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: Conte
     if (!host || !bar) return;
     const bounds = bar.getBoundingClientRect();
     const owner = trigger?.closest("[data-panel-owner]") ?? bar.querySelector(".centre-wing") ?? bar;
-    const anchor = (layout === "wings" ? owner : trigger ?? owner).getBoundingClientRect();
+    // In capsules a panel grows from the capsule that holds its reading.
+    const capsule = trigger?.closest(".bar-cap");
+    const anchor = (layout === "capsules" ? capsule ?? owner : trigger ?? owner).getBoundingClientRect();
     const rail = layout === "rail-left" || layout === "rail-right";
     // A click during the grow-out still anchors to the control's resting
     // position. Only the half's horizontal translation is temporary.

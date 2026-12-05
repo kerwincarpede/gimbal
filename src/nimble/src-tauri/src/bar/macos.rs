@@ -127,7 +127,10 @@ impl Registry {
         Snapshot {
             revision: self.revision,
             display: display.clone(),
-            workspaces: self.workspaces.clone(),
+            workspaces: Workspaces {
+                managing: self.workspaces.managing,
+                rows: super::rows_for_display(&self.workspaces.rows, &display.id, display.primary),
+            },
             front_app: self.front_app.clone(),
             panel: self.details.get(label).cloned(),
             wing: self.panels.get(label).and_then(|panel| panel.wing),
@@ -677,9 +680,11 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
         return Vec::new();
     };
     let desktop_top = primary.frame().size.height;
+    let preset = saved.active_preset();
     screens
         .iter()
-        .filter_map(|screen| {
+        .enumerate()
+        .filter_map(|(index, screen)| {
             let id = crate::workspace::display_uuid(crate::workspace::screen_number(&screen)?)?;
             let full = screen.frame();
             let visible = screen.visibleFrame();
@@ -699,7 +704,7 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
                 (0.0, 0.0)
             };
             let choice = saved.displays.get(&id).cloned().unwrap_or_default();
-            let layout = Layout::resolve(&choice.layout, notch_height > 0.0);
+            let layout = Layout::resolve(&choice.layout);
             let Geometry { frame, reservation } = layout::geometry(
                 layout,
                 to_frame(full),
@@ -720,6 +725,8 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
                 wing_limit: wing_limit.map(|limit| limit.width),
                 narrow: layout::is_narrow(full.size.width),
                 widgets: choice.widgets,
+                preset: preset.clone(),
+                primary: index == 0,
             };
             let name = screen.localizedName().to_string();
             Some(Screen {
@@ -1780,6 +1787,8 @@ mod tests {
             wing_limit: None,
             narrow: false,
             widgets: Vec::new(),
+            preset: super::super::preset::Preset::default(),
+            primary: false,
         };
         (
             label(id),
@@ -2174,7 +2183,7 @@ mod tests {
     fn detail_frames_grow_inward_and_keep_clear_of_the_dock() {
         let visible = NSRect::new(NSPoint::new(80.0, 50.0), NSSize::new(1432.0, 900.0));
         let top = rect(0.0, 950.0);
-        let (frame, panel) = detail_frame(top, visible, Layout::Wings, PanelId::Overview, 1, 2);
+        let (frame, panel) = detail_frame(top, visible, Layout::Capsules, PanelId::Overview, 1, 2);
         assert_eq!(frame.origin.y + frame.size.height, 982.0);
         // The window reaches past the panel's bottom by the shadow's reach.
         assert_eq!(
@@ -2232,7 +2241,7 @@ mod tests {
         let roomy = NSRect::new(NSPoint::new(0.0, 50.0), NSSize::new(1512.0, 900.0));
         let short = NSRect::new(NSPoint::new(0.0, 700.0), NSSize::new(1512.0, 250.0));
         for layout in [
-            Layout::Wings,
+            Layout::Capsules,
             Layout::Full,
             Layout::RailLeft,
             Layout::RailRight,

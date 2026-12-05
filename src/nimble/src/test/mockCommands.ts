@@ -6,7 +6,7 @@ import type { Theme } from "../app/theme";
 import type { InstallProgress, UpdateChannel, UpdateInfo } from "../app/updates";
 import type { BarPanelId, BarSettingsRequest, BarSettingsStatus, BarState } from "../bar/api";
 import type { AiUsage } from "../bar/ai-usage/api";
-import type { DeviceBatteryHealth, DeviceOutputChoice, DeviceReading } from "../bar/device/api";
+import type { DeviceBatteryHealth, DeviceBatterySample, DeviceOutputChoice, DeviceReading } from "../bar/device/api";
 import type { SystemReading } from "../bar/system/api";
 import type { DropZoneState } from "../dropzone/DropZoneWindow";
 import type { HighlightRequest, HighlightResults } from "../focus/api";
@@ -43,6 +43,7 @@ type Commands = {
   audio_outputs: () => DeviceOutputChoice[];
   set_audio_output: (args: { outputId: number }) => null;
   battery_health: () => DeviceBatteryHealth | null;
+  battery_history: () => DeviceBatterySample[];
   text_scale: () => number;
   set_text_scale: (args: { scale: number }) => number;
   step_text_scale: (args: { step: TextSizeStep }) => number;

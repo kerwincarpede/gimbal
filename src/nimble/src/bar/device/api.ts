@@ -95,6 +95,19 @@ export function setAudioOutput(outputId: number): Promise<void> {
   return invoke("set_audio_output", { outputId });
 }
 
+/** One kept charge reading. Mirrors `BatterySample` in src-tauri/src/bar/device/history.rs. */
+export interface DeviceBatterySample {
+  /** Unix seconds. */
+  at: number;
+  percent: number;
+  charging: boolean;
+}
+
+/** The last 12 hours of charge, sampled every 30 minutes and kept in memory. */
+export function batteryHistory(): Promise<DeviceBatterySample[]> {
+  return invoke("battery_history");
+}
+
 /** Reads cycle count, capacity and condition when the Battery panel opens. */
 export function batteryHealth(): Promise<DeviceBatteryHealth | null> {
   return invoke("battery_health");

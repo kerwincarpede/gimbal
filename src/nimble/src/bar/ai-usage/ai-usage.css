@@ -167,6 +167,14 @@
   margin-inline-start: auto;
 }
 
+/* Shown only when a provider's check reports resets. */
+.bar-ai-resets {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+
 .bar-ai-limits {
   display: flex;
   flex-direction: column;
