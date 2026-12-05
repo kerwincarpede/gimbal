@@ -25,7 +25,7 @@ pub(super) enum Tone {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Summary {
-    /// The lowest balance across providers with a reading. `None` is no reading.
+    /// The lowest provider balance (see `Balance`). `None` is no reading.
     pub percent: Option<u8>,
     pub tone: Tone,
     pub stale: bool,
@@ -37,7 +37,8 @@ pub(super) struct Summary {
     pub balances: Vec<Balance>,
 }
 
-/// One provider's lowest balance. Mirrors `AiBalance` in `src/bar/ai-usage/api.ts`.
+/// What one provider has left to use now: its session window, or 0 once any
+/// of its limits has run out. Mirrors `AiBalance` in `src/bar/ai-usage/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Balance {
@@ -53,22 +54,40 @@ pub(super) struct Balance {
     pub limit: Option<String>,
 }
 
+/// Whether a limit is a provider's short session window, such as "5-hour".
+fn is_session(name: &str) -> bool {
+    name == "Session"
+        || name
+            .strip_suffix("-hour")
+            .is_some_and(|hours| !hours.is_empty() && hours.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The limit a provider's balance shows: one that has run out, since nothing
+/// is left to use then; else its lowest session window; else its lowest limit.
+fn shown_limit(limits: &[LimitView]) -> Option<&LimitView> {
+    limits
+        .iter()
+        .find(|limit| limit.remaining == 0)
+        .or_else(|| {
+            limits
+                .iter()
+                .filter(|limit| is_session(&limit.name))
+                .min_by_key(|limit| limit.remaining)
+        })
+        .or_else(|| limits.iter().min_by_key(|limit| limit.remaining))
+}
+
 fn balance(provider: &ProviderView) -> Balance {
-    let lowest = provider.limits.iter().min_by_key(|limit| limit.remaining);
+    let shown = shown_limit(&provider.limits);
     let stale = provider.status == "stale";
     Balance {
         id: provider.id.clone(),
         name: provider.name.clone(),
-        percent: lowest.map(|limit| limit.remaining),
-        tone: provider
-            .limits
-            .iter()
-            .map(|limit| limit.tone)
-            .max()
-            .unwrap_or_default(),
+        percent: shown.map(|limit| limit.remaining),
+        tone: shown.map(|limit| limit.tone).unwrap_or_default(),
         stale,
         age_minutes: stale.then_some(provider.age_minutes).flatten(),
-        limit: lowest.map(|limit| qualified(&limit.name, limit.group.as_deref())),
+        limit: shown.map(|limit| qualified(&limit.name, limit.group.as_deref())),
     }
 }
 
@@ -249,31 +268,25 @@ fn provider_view(id: &str, provider: &Provider, now: i64, stale_after: i64) -> P
 }
 
 fn summary(providers: &[ProviderView]) -> Summary {
-    let mut lowest: Option<(&ProviderView, &LimitView)> = None;
-    let mut tone = Tone::Ok;
-    for provider in providers {
-        for limit in &provider.limits {
-            tone = tone.max(limit.tone);
-            if lowest.is_none_or(|(_, best)| limit.remaining < best.remaining) {
-                lowest = Some((provider, limit));
-            }
-        }
-    }
-    let balances = providers.iter().map(balance).collect();
-    let Some((provider, limit)) = lowest else {
+    let balances: Vec<Balance> = providers.iter().map(balance).collect();
+    let Some(lowest) = balances
+        .iter()
+        .filter(|balance| balance.percent.is_some())
+        .min_by_key(|balance| balance.percent)
+        .cloned()
+    else {
         return Summary {
             balances,
             ..Summary::default()
         };
     };
-    let stale = provider.status == "stale";
     Summary {
-        percent: Some(limit.remaining),
-        tone,
-        stale,
-        age_minutes: stale.then_some(provider.age_minutes).flatten(),
-        provider: Some(provider.name.clone()),
-        limit: Some(qualified(&limit.name, limit.group.as_deref())),
+        percent: lowest.percent,
+        tone: lowest.tone,
+        stale: lowest.stale,
+        age_minutes: lowest.age_minutes,
+        provider: Some(lowest.name),
+        limit: lowest.limit,
         balances,
     }
 }
@@ -470,29 +483,52 @@ mod tests {
         // The lowest reading is stale, so the ring dims and shows its age.
         assert!(view.summary.stale);
         assert_eq!(view.summary.age_minutes, Some(33));
-        let lowest = view
-            .providers
-            .iter()
-            .flat_map(|provider| &provider.limits)
-            .map(|limit| limit.remaining)
-            .min();
-        assert_eq!(lowest, view.summary.percent);
-
-        // By provider: each provider's lowest balance in provider-id order.
+        // By provider: each provider's session window in provider-id order,
+        // or its lowest limit when it has no session window.
         let balances = &view.summary.balances;
         assert_eq!(
             balances
                 .iter()
                 .map(|balance| (balance.id.as_str(), balance.percent))
                 .collect::<Vec<_>>(),
-            [("claude", Some(64)), ("codex", None), ("gemini", Some(35))]
+            [("claude", Some(80)), ("codex", None), ("gemini", Some(35))]
         );
         assert_eq!(balances[0].name, "Claude");
-        assert_eq!(balances[0].limit.as_deref(), Some("Weekly"));
+        assert_eq!(balances[0].limit.as_deref(), Some("Session"));
         assert!(!balances[0].stale);
         assert_eq!(balances[1].limit, None);
         assert!(balances[2].stale);
         assert_eq!(balances[2].age_minutes, Some(33));
+    }
+
+    #[test]
+    fn a_balance_is_the_session_window_until_any_limit_runs_out() {
+        let shown = |limits: Vec<Limit>| {
+            let view = one_balance(limits);
+            (view.percent, view.limit)
+        };
+        assert_eq!(
+            shown(vec![
+                limit("5-hour", 76.0, None),
+                limit("Weekly", 21.0, None)
+            ]),
+            (Some(76), Some("5-hour".into()))
+        );
+        assert_eq!(
+            shown(vec![
+                limit("5-hour", 76.0, None),
+                limit("Weekly", 0.2, None)
+            ]),
+            (Some(0), Some("Weekly".into()))
+        );
+        assert!(is_session("Session") && is_session("5-hour"));
+        assert!(!is_session("Weekly") && !is_session("-hour") && !is_session("x-hour"));
+    }
+
+    fn one_balance(limits: Vec<Limit>) -> Balance {
+        let mut file = Readings::new();
+        file.insert("a".into(), provider(0, limits));
+        build(&file, NOW, STALE_AFTER).summary.balances.remove(0)
     }
 
     #[test]

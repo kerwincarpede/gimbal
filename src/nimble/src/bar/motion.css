@@ -65,8 +65,7 @@
   .workspace-bar .bar-cap,
   .workspace-bar .bar-centre,
   .workspace-bar .bar-slot,
-  .workspace-bar .bar-panel,
-  .workspace-bar .bar-panel::before {
+  .workspace-bar .bar-panel {
     animation: none !important;
     transition: none !important;
   }

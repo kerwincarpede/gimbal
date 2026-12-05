@@ -100,8 +100,8 @@ export function PanelHost({ panel, displayId, layout, trigger: openedBy, onSwitc
     return () => rememberPanel(host);
   }, [layout]);
 
-  // Native glass cannot follow the opening's fade and clip, so it waits
-  // behind a panel until it has grown in, and nothing scrolls meanwhile.
+  // Nothing scrolls while a panel grows in; the native glass follows its
+  // fade, scale and clip frame by frame.
   useLayoutEffect(() => {
     const host = element.current;
     const running = host && typeof host.getAnimations === "function" ? host.getAnimations() : [];

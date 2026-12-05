@@ -250,10 +250,18 @@
 }
 
 /* Hairlines between readings. */
-.bar-capsules[data-dividers] .bar-cap:not(.bar-workspaces-capsule) > * + * {
-  border-inline-start: 0.5px solid rgb(255 255 255 / 0.14);
-  border-start-start-radius: 0;
-  border-end-start-radius: 0;
+/* The hairline sits in the gap between readings, so each reading keeps all
+   four rounded corners when it is hovered or open. */
+.bar-capsules[data-dividers] .bar-cap:not(.bar-workspaces-capsule) > * + * { position: relative; }
+
+.bar-capsules[data-dividers] .bar-cap:not(.bar-workspaces-capsule) > * + *::before {
+  position: absolute;
+  inset-block: 6px;
+  inset-inline-start: calc(var(--cap-item-gap, 3px) / -2 - 0.25px);
+  width: 0.5px;
+  background: rgb(255 255 255 / 0.14);
+  content: "";
+  pointer-events: none;
 }
 
 .bar-centre.bar-split {

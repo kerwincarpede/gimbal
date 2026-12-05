@@ -23,6 +23,14 @@ pub(crate) struct GlassRect {
     /// at the top edge of the display.
     #[serde(default)]
     pub top_radius: f64,
+    /// How opaque the glass is, from 0 to 1, so it fades in and out with the
+    /// capsule or panel it sits behind.
+    #[serde(default = "opaque")]
+    pub alpha: f64,
+}
+
+fn opaque() -> f64 {
+    1.0
 }
 
 /// The most rectangles one bar may ask for: capsules, the sleeve and a panel.
@@ -40,6 +48,7 @@ fn sanitised(rects: Vec<GlassRect>) -> Vec<GlassRect> {
                 rect.height,
                 rect.radius,
                 rect.top_radius,
+                rect.alpha,
             ]
             .iter()
             .all(|value| value.is_finite())
@@ -51,6 +60,7 @@ fn sanitised(rects: Vec<GlassRect>) -> Vec<GlassRect> {
             GlassRect {
                 radius: rect.radius.clamp(0.0, limit),
                 top_radius: rect.top_radius.clamp(0.0, limit),
+                alpha: rect.alpha.clamp(0.0, 1.0),
                 ..rect
             }
         })
@@ -216,6 +226,7 @@ mod native {
         // any, is its backing CALayer.
         unsafe {
             let _: () = msg_send![view, setFrame: frame];
+            let _: () = msg_send![view, setAlphaValue: rect.alpha];
             if !flipped {
                 let _: () = msg_send![view, setAutoresizingMask: PIN_TOP];
             }
@@ -351,6 +362,7 @@ mod tests {
             height,
             radius,
             top_radius: radius,
+            alpha: 1.0,
         }
     }
 
@@ -369,6 +381,11 @@ mod tests {
             rect(0.0, 0.0, 40.0, 32.0, 40.0),
         ]);
         assert_eq!(kept, [rect(0.0, 0.0, 40.0, 32.0, 16.0)]);
+        let faded = GlassRect {
+            alpha: 1.5,
+            ..rect(0.0, 0.0, 40.0, 32.0, 4.0)
+        };
+        assert_eq!(sanitised(vec![faded])[0].alpha, 1.0);
         let many = sanitised(vec![rect(0.0, 0.0, 10.0, 10.0, 0.0); LIMIT + 5]);
         assert_eq!(many.len(), LIMIT);
     }
@@ -380,6 +397,7 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(parsed[0].radius, 0.0);
+        assert_eq!(parsed[0].alpha, 1.0);
         let tab: Vec<GlassRect> = serde_json::from_value(serde_json::json!([
             {"x": 0, "y": 0, "width": 80, "height": 36, "radius": 12, "topRadius": 0}
         ]))

@@ -90,7 +90,15 @@
 .bar-ai-provider-balance { display: inline-flex; align-items: center; gap: 3px; }
 .bar-ai-provider-balance[data-state="stale"],
 .bar-ai-provider-balance[data-state="none"] { opacity: 0.6; }
-/* Balances keep the bar's text colour; the panel shows which limit is low. */
+/* Each provider's colour, shared by its mark in the bar and its bars in the panel. */
+[data-provider="claude"] { --ai-brand: #d97757; }
+[data-provider="codex"] { --ai-brand: #10a37f; }
+[data-provider="copilot"] { --ai-brand: #a371f7; }
+[data-provider="antigravity"] { --ai-brand: #4c8df6; }
+
+/* Balances keep the bar's text colour; the provider's mark takes its colour,
+   so each is easy to spot. The panel shows which limit is low. */
+.bar-ai-provider-balance .bar-ai-mark { color: var(--ai-brand, currentColor); }
 .bar-ai-mark { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .bar-ai-monogram { display: inline-grid; place-items: center; border-radius: 3px; background: color-mix(in oklab, currentColor 18%, transparent); font-size: 9px; font-weight: 700; }
 /* On a rail, each provider stacks its mark over its value, so the button

@@ -12,6 +12,8 @@ export interface GlassRect {
   radius: number;
   /** Top corner radius; tabs and the notch extension are square at the top. */
   topRadius: number;
+  /** How opaque the glass is, from 0 to 1, so it fades with its element. */
+  alpha: number;
 }
 
 /** Places native glass behind these areas of this bar, replacing the last report. */
@@ -21,7 +23,7 @@ export function barGlassUpdate(rects: GlassRect[]): Promise<void> {
 
 /** What gets glass: under Glass every capsule and the open panel, plus the sleeve when it is glass. */
 export function glassSelector(theme: string, sleeve: string): string {
-  const parts = theme === "glass" ? [".bar-cap", ".bar-panel:not(.bar-panel-moving)"] : [];
+  const parts = theme === "glass" ? [".bar-cap", ".bar-panel"] : [];
   if (sleeve === "glass") parts.push(".bar-capsules .bar-centre");
   if (sleeve === "split") parts.push(".bar-capsules .bar-centre.bar-split .bar-workspace-row");
   return parts.join(", ") || ":not(*)";
@@ -29,19 +31,43 @@ export function glassSelector(theme: string, sleeve: string): string {
 
 const px = (value: string) => Number.parseFloat(value) || 0;
 
-/** The visible glass areas under `root`, rounded to whole points. */
+/**
+ * The insets of an `inset()` clip path in the element's own pixels, as
+ * top, right, bottom and left. Lengths are pixels or percentages of the
+ * element's size; one to four values expand as margins do.
+ */
+export function clipInsets(clipPath: string, width: number, height: number): [number, number, number, number] {
+  const match = /^inset\(([^)]*)\)$/.exec(clipPath.trim());
+  if (!match) return [0, 0, 0, 0];
+  const values = match[1].split(/\s+round\s+/)[0].trim().split(/\s+/).filter(Boolean);
+  if (values.length === 0) return [0, 0, 0, 0];
+  const [top, right = top, bottom = top, left = right] = values;
+  const length = (value: string, of: number) => value.endsWith("%") ? (Number.parseFloat(value) || 0) * of / 100 : px(value);
+  return [length(top, height), length(right, width), length(bottom, height), length(left, width)];
+}
+
+/**
+ * The visible glass areas under `root`, rounded to whole points. An area
+ * follows its element's transform and clip and fades with its opacity, so
+ * the glass moves with a panel as it grows in, glides and closes.
+ */
 export function glassRects(root: HTMLElement, theme: string, sleeve: string): GlassRect[] {
   return [...root.querySelectorAll<HTMLElement>(glassSelector(theme, sleeve))]
     .map((element) => {
       const box = element.getBoundingClientRect();
       const style = getComputedStyle(element);
+      const scaleX = element.offsetWidth > 0 ? box.width / element.offsetWidth : 1;
+      const scaleY = element.offsetHeight > 0 ? box.height / element.offsetHeight : 1;
+      const [top, right, bottom, left] = clipInsets(style.clipPath || "none", element.offsetWidth, element.offsetHeight);
+      const opacity = Number.parseFloat(style.opacity);
       return {
-        x: Math.round(box.left),
-        y: Math.round(box.top),
-        width: Math.round(box.width),
-        height: Math.round(box.height),
+        x: Math.round(box.left + left * scaleX),
+        y: Math.round(box.top + top * scaleY),
+        width: Math.round(box.width - (left + right) * scaleX),
+        height: Math.round(box.height - (top + bottom) * scaleY),
         radius: px(style.borderBottomLeftRadius),
         topRadius: px(style.borderTopLeftRadius),
+        alpha: Number.isFinite(opacity) ? Math.round(Math.min(1, Math.max(0, opacity)) * 100) / 100 : 1,
       };
     })
     .filter((rect) => rect.width >= 1 && rect.height >= 1);

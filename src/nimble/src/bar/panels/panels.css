@@ -92,29 +92,6 @@
 /* While a panel grows in or moves, its content never shows a scrollbar. */
 .bar-panel.bar-panel-moving { overflow: hidden; }
 
-/* Native glass joins a Glass panel only once it has grown in or moved, so
-   until then the panel is solid, and the solid layer fades out to the glass
-   behind it rather than the panel showing through first. */
-.workspace-bar[data-bar-theme="glass"] .bar-panel { isolation: isolate; }
-
-.workspace-bar[data-bar-theme="glass"] .bar-panel::before {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  border-radius: inherit;
-  background: rgb(var(--glass-rgb, 18 20 24) / 92%);
-  content: "";
-  opacity: 0;
-  pointer-events: none;
-  /* A short wait lets the glass arrive before the solid layer fades. */
-  transition: opacity calc(160ms * var(--motion-speed, 1)) ease-out 50ms;
-}
-
-.workspace-bar[data-bar-theme="glass"] .bar-panel.bar-panel-moving::before {
-  opacity: 1;
-  transition: none;
-}
-
 @keyframes bar-panel-grow {
   from { transform: translateY(-4px); opacity: 0; }
 }

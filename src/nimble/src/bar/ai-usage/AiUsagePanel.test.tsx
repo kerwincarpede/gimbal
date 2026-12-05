@@ -38,14 +38,15 @@ it("lists each provider's limits with balance, reset time and pace line", async 
   expect(within(claude).getByTestId("pace")).toHaveStyle({ insetInlineStart: "50%" });
   // One compact row per limit, and no separate lowest-balance card.
   expect(screen.queryByRole("region", { name: "Lowest balance" })).not.toBeInTheDocument();
-  expect(within(dialog).getByText("Even use until the reset")).toBeInTheDocument();
+  // The pace tick explains itself in each meter's label, so no legend shows.
+  expect(within(dialog).queryByText("Even use until the reset")).not.toBeInTheDocument();
   // The native bar handles panel-open checks; mounting reads the cached state.
   const commands = calls.map(({ cmd }) => cmd);
   expect(commands).toContain("ai_usage");
   expect(commands).not.toContain("ai_usage_refresh");
 });
 
-it("warns when a limit is behind pace", async () => {
+it("says a limit is behind pace in its meter, not in a sentence", async () => {
   mockCommands({
     ai_usage: () => usage({
       providers: [provider({
@@ -55,9 +56,17 @@ it("warns when a limit is behind pace", async () => {
     }),
   });
   panel();
-  expect(await screen.findByText("Weekly is 18% behind pace.")).toBeInTheDocument();
+  expect(await screen.findByRole("img", { name: "Weekly: 40% left, 18% behind pace" })).toBeInTheDocument();
+  expect(screen.queryByText(/behind pace\./)).not.toBeInTheDocument();
   expect(screen.getByRole("img", { name: "Weekly: 40% left, 18% behind pace" })).toBeInTheDocument();
   expect(screen.getByText("40%").closest("li")).toHaveAttribute("data-tone", "warn");
+});
+
+it("colours each provider's bars", async () => {
+  mockCommands({ ai_usage: () => usage({ providers: [provider({ id: "codex", name: "Codex" })] }) });
+  panel();
+  const codex = await screen.findByRole("region", { name: "Codex" });
+  expect(codex).toHaveAttribute("data-provider", "codex");
 });
 
 it("dims a stale provider and shows its age, and says a provider has no reading", async () => {

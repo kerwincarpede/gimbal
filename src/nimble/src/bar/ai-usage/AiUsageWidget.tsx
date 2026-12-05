@@ -1,6 +1,6 @@
 import { useContext, type MouseEventHandler, type ReactNode } from "react";
 import type { AiBalance } from "./api";
-import { ageText, balanceText, summaryText } from "./format";
+import { balanceText, summaryText } from "./format";
 import { AiDisplayContext, AiSummaryContext, AiUsagePanelContext, useAiUsage } from "./useAiUsage";
 import "./ai-usage.css";
 
@@ -36,7 +36,7 @@ export function ProviderMark({ id, name }: { id: string; name: string }) {
   );
 }
 
-/** Each provider's mark and lowest balance, in provider-id order, as one control. */
+/** Each provider's mark and what it has left now, in provider-id order, as one control. A stale reading dims. */
 function ProviderBalances({ balances, expanded, onClick }: {
   balances: AiBalance[];
   expanded: boolean;
@@ -52,7 +52,6 @@ function ProviderBalances({ balances, expanded, onClick }: {
           <span key={balance.id} className="bar-ai-provider-balance" data-provider={balance.id} data-state={state} data-tone={balance.tone}>
             <ProviderMark id={balance.id} name={balance.name} />
             <span className="bar-ai-value" aria-hidden="true">{balance.percent === null ? "—" : `${balance.percent}%`}</span>
-            {state === "stale" && balance.ageMinutes !== null && <span className="bar-ai-age" aria-hidden="true">{ageText(balance.ageMinutes)}</span>}
           </span>
         );
       })}
@@ -73,7 +72,6 @@ export function AiUsageWidget({ expanded, onClick }: {
   const percent = summary?.percent ?? null;
   const description = summary ? summaryText(summary) : "AI usage: no reading";
   const state = percent === null ? "none" : summary?.stale ? "stale" : "live";
-  const age = summary?.ageMinutes ?? null;
   return (
     <button type="button" className="bar-slot bar-ai-reading" aria-label={description}
       aria-haspopup="dialog" aria-expanded={expanded} data-panel-trigger
@@ -86,7 +84,6 @@ export function AiUsageWidget({ expanded, onClick }: {
         )}
       </svg>
       <span className="bar-ai-value" aria-hidden="true">{percent === null ? "AI —" : `${percent}%`}</span>
-      {state === "stale" && age !== null && <span className="bar-ai-age" aria-hidden="true">{ageText(age)}</span>}
     </button>
   );
 }

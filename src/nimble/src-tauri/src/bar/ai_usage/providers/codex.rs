@@ -124,7 +124,23 @@ fn parse(usage: &Value) -> Result<Reading, Error> {
             )
         })
         .collect();
-    Reading::new(limits, windows["planType"].as_str().map(label))
+    let mut reading = Reading::new(limits, windows["planType"].as_str().map(label))?;
+    reading.resets = resets(&usage["rateLimitResetCredits"]);
+    Ok(reading)
+}
+
+/// Free limit resets you can use now: the count Codex gives, or else the
+/// credits it lists as available. `None` when it reports none at all.
+fn resets(credits: &Value) -> Option<u32> {
+    if let Some(count) = credits["availableCount"].as_u64() {
+        return u32::try_from(count).ok();
+    }
+    let list = credits["credits"].as_array()?;
+    let available = list
+        .iter()
+        .filter(|credit| credit["status"].as_str() == Some("available"))
+        .count();
+    u32::try_from(available).ok()
 }
 
 #[cfg(test)]
@@ -165,6 +181,22 @@ mod tests {
             (legacy.limits[0].name.as_str(), legacy.limits[0].remaining),
             ("Session", 94.0)
         );
+    }
+
+    #[test]
+    fn reads_the_free_limit_resets_codex_reports() {
+        let window = json!({"usedPercent": 10, "windowDurationMins": 300});
+        let mut usage = json!({
+            "rateLimits": {"primary": window},
+            "rateLimitResetCredits": {"availableCount": 1, "credits": [{"status": "available"}]},
+        });
+        assert_eq!(parse(&usage).unwrap().resets, Some(1));
+        usage["rateLimitResetCredits"] = json!({"credits": [
+            {"status": "available"}, {"status": "used"}, {"status": "available"}
+        ]});
+        assert_eq!(parse(&usage).unwrap().resets, Some(2));
+        usage["rateLimitResetCredits"] = Value::Null;
+        assert_eq!(parse(&usage).unwrap().resets, None);
     }
 
     #[test]

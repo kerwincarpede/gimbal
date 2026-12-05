@@ -12,7 +12,7 @@ pub(super) struct Provider {
     pub error: Option<String>,
     pub limits: Vec<Limit>,
     /// How many limit resets the provider reports, when its check fills it.
-    /// The panel shows a resets chip only then; no check reports it yet.
+    /// The panel shows a resets chip only then; Codex reports them.
     pub resets: Option<u32>,
 }
 

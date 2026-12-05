@@ -2,7 +2,7 @@ import { useContext, useState, type CSSProperties } from "react";
 import { barOpenPage } from "../api";
 import { PanelHeader, RefreshGlyph } from "../panels/PanelHeader";
 import { aiUsageRefresh, type AiLimit, type AiProvider, type AiRefresh } from "./api";
-import { checkedText, limitName, providerRank, resetsInText, warningText } from "./format";
+import { checkedText, limitName, providerRank, resetsInText } from "./format";
 import { AiUsagePanelContext } from "./useAiUsage";
 import { ProviderMark } from "./AiUsageWidget";
 import "./ai-usage-panel.css";
@@ -29,7 +29,7 @@ function Provider({ provider, first }: { provider: AiProvider; first: number }) 
   const stale = provider.status === "stale";
   const resets = provider.resets;
   return (
-    <section className="bar-ai-provider" aria-label={provider.name} data-status={provider.status}>
+    <section className="bar-ai-provider" aria-label={provider.name} data-provider={provider.id} data-status={provider.status}>
       <header className="bar-ai-provider-head">
         <span className="bar-ai-tile"><ProviderMark id={provider.id} name={provider.name} /></span>
         <h3>{provider.name}</h3>
@@ -54,7 +54,6 @@ function Provider({ provider, first }: { provider: AiProvider; first: number }) 
                 : [row];
             })}
           </ul>
-          {provider.warning && <p className="bar-ai-warning" role="status">{warningText(provider.warning)}</p>}
           {provider.message && <p className="bar-ai-note">{provider.message}</p>}
         </>
       )}
@@ -106,7 +105,6 @@ export function AiUsagePanel() {
       <div className="bar-ai-providers-list">
         {providers.map((provider, at) => <Provider key={provider.id} provider={provider} first={firsts[at]} />)}
       </div>
-      {shown && <div className="bar-ai-legend"><i />Even use until the reset</div>}
       {!configured && (
         <p className="bar-ai-note">Add providers to check on the{" "}
           <button type="button" className="bar-ai-link" onClick={openPage}>Bar page</button>.</p>

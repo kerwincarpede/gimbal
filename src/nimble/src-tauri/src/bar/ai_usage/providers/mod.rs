@@ -18,6 +18,8 @@ const WEEK: i64 = 7 * 24 * 60 * 60;
 pub(super) struct Reading {
     pub detail: Option<String>,
     pub limits: Vec<Limit>,
+    /// Limit resets the provider says you can use now, when it reports them.
+    pub resets: Option<u32>,
 }
 
 impl Reading {
@@ -25,7 +27,11 @@ impl Reading {
         if limits.is_empty() {
             Err(Error::NoLimits)
         } else {
-            Ok(Self { detail, limits })
+            Ok(Self {
+                detail,
+                limits,
+                resets: None,
+            })
         }
     }
 }

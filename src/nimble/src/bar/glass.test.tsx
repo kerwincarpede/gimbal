@@ -3,7 +3,7 @@ import { useRef } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mockCommands } from "../test/mockCommands";
 import { MOTION_EVENT } from "./barMotion";
-import { glassRects, glassSelector, useGlass } from "./glass";
+import { clipInsets, glassRects, glassSelector, useGlass } from "./glass";
 
 let frames: FrameRequestCallback[] = [];
 const flush = () => act(() => {
@@ -21,7 +21,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 it("asks for glass behind capsules and panels under Glass, and the sleeve when it is glass", () => {
-  expect(glassSelector("glass", "black")).toBe(".bar-cap, .bar-panel:not(.bar-panel-moving)");
+  expect(glassSelector("glass", "black")).toBe(".bar-cap, .bar-panel");
   expect(glassSelector("black", "glass")).toBe(".bar-capsules .bar-centre");
   expect(glassSelector("black", "black")).toBe(":not(*)");
 });
@@ -33,7 +33,27 @@ it("reports each visible capsule's rect with its top and bottom corner radii", (
   const [shown, hidden] = root.querySelectorAll<HTMLElement>(".bar-cap");
   shown.getBoundingClientRect = () => new DOMRect(8.4, 4, 120, 32);
   hidden.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
-  expect(glassRects(root, "glass", "black")).toEqual([{ x: 8, y: 4, width: 120, height: 32, radius: 10, topRadius: 0 }]);
+  expect(glassRects(root, "glass", "black")).toEqual([{ x: 8, y: 4, width: 120, height: 32, radius: 10, topRadius: 0, alpha: 1 }]);
+  root.remove();
+});
+
+it("reads an inset clip in pixels or percentages, expanding shorthand as margins do", () => {
+  expect(clipInsets("none", 400, 300)).toEqual([0, 0, 0, 0]);
+  expect(clipInsets("inset(0px 12px 30px 0px round 16px)", 400, 300)).toEqual([0, 12, 30, 0]);
+  expect(clipInsets("inset(0px 0px 70% round 16px)", 400, 300)).toEqual([0, 0, 210, 0]);
+  expect(clipInsets("inset(10px)", 400, 300)).toEqual([10, 10, 10, 10]);
+});
+
+it("follows a panel's scale, clip and opacity, so the glass fades and grows with it", () => {
+  const root = document.createElement("main");
+  root.innerHTML = '<section class="bar-panel" style="clip-path: inset(0px 0px 50% 0px); opacity: 0.4"></section>';
+  document.body.append(root);
+  const panel = root.querySelector<HTMLElement>(".bar-panel")!;
+  Object.defineProperty(panel, "offsetWidth", { value: 400 });
+  Object.defineProperty(panel, "offsetHeight", { value: 300 });
+  // Scaled to 90% around its top-left corner.
+  panel.getBoundingClientRect = () => new DOMRect(10, 50, 360, 270);
+  expect(glassRects(root, "glass", "black")).toEqual([{ x: 10, y: 50, width: 360, height: 135, radius: 0, topRadius: 0, alpha: 0.4 }]);
   root.remove();
 });
 

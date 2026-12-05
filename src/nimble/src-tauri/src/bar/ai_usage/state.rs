@@ -106,6 +106,7 @@ impl State {
             Ok(reading) => {
                 provider.detail = reading.detail;
                 provider.limits = reading.limits;
+                provider.resets = reading.resets;
                 provider.checked_at = Some(now);
                 provider.error = None;
             }
@@ -167,6 +168,7 @@ mod tests {
     fn reading(remaining: f64) -> Reading {
         Reading {
             detail: None,
+            resets: None,
             limits: vec![Limit {
                 name: "Daily".into(),
                 group: None,

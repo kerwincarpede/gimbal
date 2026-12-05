@@ -50,13 +50,12 @@ export function useMarkerGlide(root: RefObject<HTMLElement | null>, current: str
 }
 
 
-/** Class on a panel while a scripted move or close runs: native glass leaves it until it ends. */
+/** Class on a panel while it grows in, moves or closes, so its content never scrolls meanwhile. */
 export const PANEL_MOVING = "bar-panel-moving";
 
 /**
- * Native glass cannot follow a clipped, scaled panel frame for frame, so
- * while the animation runs the panel keeps its tinted CSS surface and the
- * glass is reported again once it ends.
+ * Marks a panel as moving until its animation ends. The native glass keeps
+ * following it frame by frame through its transform, clip and opacity.
  */
 function holdGlass(panel: HTMLElement, animation: { finished: Promise<unknown> }) {
   panel.classList.add(PANEL_MOVING);

@@ -100,6 +100,10 @@
   list-style: none;
 }
 
+/* Each provider's bars take its colour from ai-usage.css; a low balance
+   shows in its figure. */
+.bar-ai-provider:not([data-provider="claude"], [data-provider="codex"], [data-provider="copilot"], [data-provider="antigravity"]) { --ai-brand: var(--p-ink); }
+
 .bar-ai-limit { --ai-colour: var(--p-ink); }
 .bar-ai-limit[data-tone="warn"] { --ai-colour: var(--p-warn); }
 .bar-ai-limit[data-tone="bad"] { --ai-colour: var(--p-bad); }
@@ -150,7 +154,7 @@
   position: absolute;
   inset: 0 auto 0 0;
   border-radius: 4px;
-  background: var(--ai-colour);
+  background: var(--ai-brand);
   transform-origin: left;
   animation: bar-grow 560ms var(--ease) both;
   animation-delay: calc(var(--i, 0) * 30ms + 90ms);
@@ -172,13 +176,6 @@
 .bar-ai-provider[data-status="stale"] .bar-ai-fill { opacity: 0.45; }
 .bar-ai-provider[data-status="stale"] .bar-ai-limit > strong { color: var(--p-ink-2); }
 
-.bar-ai-warning {
-  margin: 0;
-  padding-inline-start: 102px;
-  color: var(--p-warn);
-  font-size: 11.5px;
-}
-
 .bar-ai-note,
 .bar-ai-empty,
 .bar-ai-error {
@@ -187,21 +184,6 @@
 }
 
 .bar-ai-error { color: var(--p-bad); }
-
-.bar-ai-legend {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--p-ink-2);
-  font-size: 11.5px;
-}
-
-.bar-ai-legend i {
-  width: 2px;
-  height: 12px;
-  border-radius: 2px;
-  background: var(--p-ink);
-}
 
 .bar-ai-link {
   padding: 0;
