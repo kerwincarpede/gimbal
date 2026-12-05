@@ -101,7 +101,7 @@ export default function WorkspaceInspector({ row, index, total, status, benches,
   else if (status.workspaceMode === "recoveryPending") switchReason = "Bring your windows back before switching.";
   return (
     <>
-      <header className="ws-inspector-head">
+      <header className="ws-inspector-head ws-workspace-head">
         <span className="ws-plate large" style={plateStyle(row.color, index)}>{index + 1}</span>
         <div>
           <h2><button type="button" className="ws-title-button" aria-label={`Rename ${row.name}`} disabled={disabled} onClick={rename}>{row.name}</button></h2>

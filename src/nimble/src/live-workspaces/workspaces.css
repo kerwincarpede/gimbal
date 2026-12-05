@@ -23,6 +23,12 @@
 .ws-actions { display: flex; align-items: flex-start; gap: 6px; }
 .ws-action { display: grid; justify-items: start; gap: 4px; }
 .ws-action small { max-width: 17ch; }
+/* The Workspace pane is 300 to 560 points wide: plate and title on one row, the actions on their own row below. */
+.ws-workspace-head { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px 12px; }
+.ws-workspace-head > div:not(.ws-actions) { min-width: 0; }
+.ws-workspace-head .ws-actions { grid-column: 1 / -1; margin-inline-start: 0; flex-wrap: wrap; align-items: center; }
+.ws-workspace-head .ws-action { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ws-workspace-head .ws-action small { max-width: none; }
 .ws-list { display: grid; gap: 4px; border-radius: 8px; }
 .ws-row { width: 100%; box-sizing: border-box; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ink); text-align: start; cursor: pointer; }
 .ws-row[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent-edge); }
