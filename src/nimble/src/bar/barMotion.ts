@@ -44,6 +44,23 @@ export function useMarkerGlide(root: RefObject<HTMLElement | null>, current: str
   }, [root, current, enabled, speed, bounce, sweep]);
 }
 
+/** The curve for moving a panel: it eases out and never passes its place. */
+const MOVE_EASE = "cubic-bezier(.3, .7, .1, 1)";
+
+/** Class on a panel while a scripted move or close runs: native glass leaves it until it ends. */
+export const PANEL_MOVING = "bar-panel-moving";
+
+/**
+ * Native glass cannot follow a clipped, scaled panel frame for frame, so
+ * while the animation runs the panel keeps its tinted CSS surface and the
+ * glass is reported again once it ends.
+ */
+function holdGlass(panel: HTMLElement, animation: { finished: Promise<unknown> }) {
+  panel.classList.add(PANEL_MOVING);
+  const release = () => { panel.classList.remove(PANEL_MOVING); };
+  animation.finished.then(release, release);
+}
+
 /** Where the last panel sat, how big it was and when it went, so the next one can move from there. */
 let lastPanel: { left: number; width: number; height: number; at: number } | null = null;
 
@@ -59,7 +76,7 @@ export function rememberPanel(panel: HTMLElement) {
  * revealed from the old size with a clip, a smaller one shrinks into its size
  * from the old size with a scale. Returns whether it moved.
  */
-export function movePanelFromLast(panel: HTMLElement, speed: number, bounce: number): boolean {
+export function movePanelFromLast(panel: HTMLElement, speed: number): boolean {
   const from = lastPanel;
   lastPanel = null;
   if (!from || performance.now() - from.at > 200 || !canAnimate(panel)) return false;
@@ -72,13 +89,16 @@ export function movePanelFromLast(panel: HTMLElement, speed: number, bounce: num
   if (Math.abs(dx) < 0.5 && narrower < 0.5 && shorter < 0.5 && scaleX - 1 < 0.002 && scaleY - 1 < 0.002) return false;
   const round = "round var(--panel-r, 16px)";
   panel.style.animation = "none";
-  panel.animate([
+  // An overshooting spring would carry the panel past its place, off the
+  // window or the display, so a move settles without overshoot.
+  const animation = panel.animate([
     { transform: `translateX(${dx}px) scale(${scaleX}, ${scaleY})`, transformOrigin: "0 0", clipPath: `inset(0 ${narrower}px ${shorter}px 0 ${round})` },
     { transform: "none", transformOrigin: "0 0", clipPath: `inset(0 0 0 0 ${round})` },
   ], {
     duration: BASE_MS.base * speed,
-    easing: spring(bounce),
+    easing: MOVE_EASE,
   });
+  holdGlass(panel, animation);
   announce(panel);
   return true;
 }
@@ -102,6 +122,7 @@ export function closeIntoCapsule(bar: HTMLElement | null, speed: number): Promis
     { opacity: 1, transform: "none", clipPath: "inset(0 0 0 0 round var(--panel-r, 16px))" },
     { opacity: 0, transform: "scale(.92)", clipPath: "inset(0 0 70% 0 round var(--panel-r, 16px))" },
   ], { duration: BASE_MS.fast * speed, easing: "cubic-bezier(.3, .7, .1, 1)", fill: "forwards" });
+  holdGlass(panel, animation);
   announce(panel);
   return animation.finished.then(() => {}, () => {});
 }

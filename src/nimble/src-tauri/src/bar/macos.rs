@@ -227,6 +227,9 @@ struct Panel {
     shown: bool,
     /// Transparent room under the capsule row, where clicks pass through.
     shadow_room: f64,
+    /// The window's class before it became a bar panel, so a window that is
+    /// no longer needed can be turned back and destroyed safely.
+    original_class: Option<&'static objc2::runtime::AnyClass>,
 }
 
 thread_local! {
@@ -959,6 +962,12 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
         // Tao never destroys the window, so its page stops rendering until
         // the next state it receives brings it back.
         let _ = app.emit_to(&label, PARKED, ());
+        // A rail's notch tab exists only while the rail shows it. Once it is
+        // not wanted its window is destroyed, so its webview process exits.
+        if label.ends_with("-tab") && destroy_panel(&panel) {
+            LABELS.with_borrow_mut(|labels| labels.forget(&label));
+            continue;
+        }
         parked.insert(label, panel);
     }
     DESKTOP.with_borrow_mut(|desktop| {
@@ -1103,6 +1112,25 @@ fn set_levels() {
     });
 }
 
+/// Destroys a hidden bar window so its webview process exits. Tao aborts when
+/// it tears down a window of a swapped class, so the window is turned back
+/// into its own class first. Answers whether it was destroyed; a window that
+/// cannot be turned back stays parked instead.
+fn destroy_panel(panel: &Panel) -> bool {
+    let (Some(window), Some(original)) = (native(&panel.window), panel.original_class) else {
+        return false;
+    };
+    window.orderOut(None);
+    window.setIgnoresMouseEvents(false);
+    window.setStyleMask(window.styleMask() & !NSWindowStyleMask::NonactivatingPanel);
+    let object: &AnyObject = window.as_ref();
+    // SAFETY: The window is hidden on the main thread, and `original` is the
+    // class it had before `convert` swapped it for the fieldless bar panel.
+    unsafe { objc2::ffi::object_setClass(std::ptr::from_ref(object).cast_mut(), original) };
+    let _ = panel.window.destroy();
+    true
+}
+
 fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
     let window =
         WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html?window=bar".into()))
@@ -1117,6 +1145,10 @@ fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
             .visible(false)
             .build()
             .ok()?;
+    let original_class = native(&window).map(|native| {
+        let object: &AnyObject = native.as_ref();
+        object.class()
+    });
     if let Some(native) = native(&window)
         && convert(native)
     {
@@ -1133,6 +1165,7 @@ fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
             fold: Fold::default(),
             shown: false,
             shadow_room: 0.0,
+            original_class,
         });
     }
     remove_panel_state(app, label);

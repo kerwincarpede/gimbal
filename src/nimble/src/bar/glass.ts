@@ -21,7 +21,7 @@ export function barGlassUpdate(rects: GlassRect[]): Promise<void> {
 
 /** What gets glass: under Glass every capsule and the open panel, plus the sleeve when it is glass. */
 export function glassSelector(theme: string, sleeve: string): string {
-  const parts = theme === "glass" ? [".bar-cap", ".bar-panel"] : [];
+  const parts = theme === "glass" ? [".bar-cap", ".bar-panel:not(.bar-panel-moving)"] : [];
   if (sleeve === "glass") parts.push(".bar-capsules .bar-centre");
   if (sleeve === "split") parts.push(".bar-capsules .bar-centre.bar-split .bar-workspace-row");
   return parts.join(", ") || ":not(*)";

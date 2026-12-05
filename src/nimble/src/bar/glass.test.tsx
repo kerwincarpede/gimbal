@@ -21,7 +21,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 it("asks for glass behind capsules and panels under Glass, and the sleeve when it is glass", () => {
-  expect(glassSelector("glass", "black")).toBe(".bar-cap, .bar-panel");
+  expect(glassSelector("glass", "black")).toBe(".bar-cap, .bar-panel:not(.bar-panel-moving)");
   expect(glassSelector("black", "glass")).toBe(".bar-capsules .bar-centre");
   expect(glassSelector("black", "black")).toBe(":not(*)");
 });

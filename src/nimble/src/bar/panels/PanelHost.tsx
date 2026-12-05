@@ -96,8 +96,7 @@ export function PanelHost({ panel, displayId, layout, trigger: openedBy, onSwitc
     if (!host || !bar || layout === "rail-left" || layout === "rail-right") return;
     const style = getComputedStyle(bar);
     const speed = Number.parseFloat(style.getPropertyValue("--motion-speed")) || 1.5;
-    const bounce = Number.parseFloat(style.getPropertyValue("--motion-bounce")) || 0;
-    movePanelFromLast(host, speed, bounce);
+    movePanelFromLast(host, speed);
     return () => rememberPanel(host);
   }, [layout]);
 
