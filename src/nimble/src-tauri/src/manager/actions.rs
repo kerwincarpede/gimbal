@@ -656,6 +656,7 @@ mod tests {
             name: name.into(),
             display: String::new(),
             color: None,
+            layout: None,
             enter,
             leave,
         }

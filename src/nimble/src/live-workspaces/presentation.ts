@@ -40,5 +40,5 @@ export function displayState(row: NamedWorkspace, status: ManagementStatus) {
 }
 
 export function reorderHint(platform: Platform) {
-  return platform === "macos" ? "Reorder with ⌥ ↑ or ⌥ ↓." : "Reorder with Alt + ↑ or Alt + ↓.";
+  return platform === "macos" ? "Drag, or press ⌥ ↑ or ⌥ ↓, to reorder." : "Drag, or press Alt + ↑ or Alt + ↓, to reorder.";
 }

@@ -76,6 +76,16 @@ describe("New Workspace", () => {
     expect(screen.getByRole("button", { name: "1, in use" })).toHaveAttribute("title", "In use");
   });
 
+  it("suggests names that aren't taken and offers key 0", () => {
+    const { name } = open();
+    const suggested = within(screen.getByRole("group", { name: "Suggested names" }));
+    expect(suggested.queryByRole("button", { name: "Code" })).toBeNull();
+    fireEvent.click(suggested.getByRole("button", { name: "Web" }));
+    expect(name).toHaveValue("Web");
+    expect(screen.queryByRole("group", { name: "Suggested names" })).toBeNull();
+    expect(screen.getByRole("button", { name: "0" })).toBeEnabled();
+  });
+
   it("opens with a shelf's display, and Cancel creates nothing", () => {
     const { onSave, onClose } = open({ kind: "create", display: "D" });
     expect(screen.getByLabelText("Display")).toHaveValue("D");

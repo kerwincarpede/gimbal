@@ -1774,7 +1774,14 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             crate::tiling::TilingConfig::from_namespace(tiling.as_ref())
         };
         let observe_app = app.clone();
-        let observe = move || crate::workspace::manager_observation(&observe_app);
+        let observe = move || {
+            use tauri::Manager as _;
+            let observation = crate::workspace::manager_observation(&observe_app);
+            observe_app
+                .state::<crate::runtime::RuntimeState>()
+                .note_displays(&observation.displays);
+            observation
+        };
         let bench_app = app.clone();
         let run_bench = move |command: &str, target: Option<&str>| {
             crate::workspace::run_cli(&bench_app, command, target)

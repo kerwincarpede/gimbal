@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ManagementStatus, NamedWorkspace } from "../api";
+import { mockCommands } from "../../test/mockCommands";
+import type { LiveWorkspaceRequest, ManagementStatus, NamedWorkspace, WorkspaceSnapshot } from "../api";
 import DesktopMap from "./DesktopMap";
 import MapPane from "./Panes";
-import { forgetKnownDisplay, forgetRule, knownDisplays, notConnected, noteDisplays } from "./remembered";
+import { forgetRule, notConnected } from "./remembered";
 
 const builtIn = { id: "1", name: "Built-in", primary: true, builtIn: true, workArea: { x: 0, y: 0, width: 1512, height: 945 } };
 const hisense = { id: "H1", name: "HISENSE", primary: false, workArea: { x: 1512, y: 0, width: 3840, height: 2160 } };
@@ -12,33 +13,90 @@ const row = (name: string, display: string): NamedWorkspace =>
 const rows = [row("Code", "H1"), row("Mail", "")];
 const tiling = { displays: [{ id: "H1", layout: "accordion" as const, inner: 4 }] };
 const unplugged: ManagementStatus = { ownership: "manager", displays: [builtIn] };
+const EARLIER = "nimble.workspaces.knownDisplays";
+
+async function fresh() {
+  vi.resetModules();
+  return import("./remembered");
+}
+
+function backend() {
+  const actions: LiveWorkspaceRequest[] = [];
+  const calls = mockCommands({
+    live_workspace_request: ({ request }) => {
+      actions.push(request);
+      return {} as WorkspaceSnapshot;
+    },
+  });
+  return { actions, calls };
+}
 
 describe("remembered displays", () => {
   beforeEach(() => localStorage.clear());
 
-  it("keeps a display's settings while it's unplugged and lists it until forgotten", () => {
-    noteDisplays([builtIn, hisense]);
-    noteDisplays([builtIn, { ...hisense, name: "HISENSE 55" }]);
-    expect(knownDisplays()).toEqual([{ id: "1", name: "Built-in" }, { id: "H1", name: "HISENSE 55" }]);
-    expect(notConnected(knownDisplays(), { ownership: "manager", displays: [builtIn, hisense] }, tiling, rows)).toEqual([]);
-    const away = notConnected(noteDisplays([builtIn]), unplugged, tiling, rows);
+  it("lists the names Nimble saved on this Mac with the connected ones, and forgets through the backend", async () => {
+    const { knownDisplays, noteDisplays, forgetKnownDisplay } = await fresh();
+    const { actions } = backend();
+    const saved: ManagementStatus = { ...unplugged, knownDisplays: [{ id: "1", name: "Built-in" }, { id: "H1", name: "HISENSE 55" }] };
+    expect(knownDisplays(saved)).toEqual(saved.knownDisplays);
+    expect(knownDisplays(unplugged)).toEqual([]);
+    expect(noteDisplays({ ownership: "manager", displays: [{ ...builtIn, name: "Retina" }, hisense] })).toEqual([
+      { id: "1", name: "Retina" }, { id: "H1", name: "HISENSE" },
+    ]);
+    expect(noteDisplays({ ...saved, displays: [builtIn, { ...hisense, id: "LG", name: "LG" }] })).toEqual([
+      { id: "1", name: "Built-in" }, { id: "H1", name: "HISENSE 55" }, { id: "LG", name: "LG" },
+    ]);
+    expect(notConnected(knownDisplays(saved), { ownership: "manager", displays: [builtIn, hisense] }, tiling, rows)).toEqual([]);
+    const away = notConnected(noteDisplays(saved), unplugged, tiling, rows);
     expect(away).toEqual([{ id: "H1", name: "HISENSE 55", workspaces: ["Code"], layout: true, gaps: true, bar: false }]);
-    expect(notConnected(knownDisplays(), unplugged, null, [], ["H1", "LG-7"])).toEqual([
+    expect(notConnected(knownDisplays(saved), unplugged, null, [], ["H1", "LG-7"])).toEqual([
       { id: "H1", name: "HISENSE 55", workspaces: [], layout: false, gaps: false, bar: true },
       { id: "LG-7", name: "LG-7", workspaces: [], layout: false, gaps: false, bar: true },
     ]);
-    expect(notConnected(knownDisplays(), unplugged, null, [row("Mail", "")])).toEqual([]);
+    expect(notConnected(knownDisplays(saved), unplugged, null, [row("Mail", "")])).toEqual([]);
     expect(forgetRule(tiling, away[0])).toEqual({});
     expect(forgetRule({ displays: [...tiling.displays, { name: "LG", inner: 2 }] }, away[0])).toEqual({ displays: [{ name: "LG", inner: 2 }] });
-    forgetKnownDisplay("H1");
-    expect(knownDisplays()).toEqual([{ id: "1", name: "Built-in" }]);
+    await forgetKnownDisplay("H1");
+    expect(actions).toEqual([{ kind: "manage", action: { forgetDisplay: "H1" } }]);
   });
 
-  it("ignores a broken list", () => {
-    localStorage.setItem("nimble.workspaces.knownDisplays", "{");
-    expect(knownDisplays()).toEqual([]);
-    localStorage.setItem("nimble.workspaces.knownDisplays", "[{\"id\":1}]");
-    expect(knownDisplays()).toEqual([]);
+  it("moves names kept in this browser to the backend once and keeps showing them meanwhile", async () => {
+    const { noteDisplays, moveEarlierDisplays, forgetKnownDisplay } = await fresh();
+    const { actions } = backend();
+    localStorage.setItem(EARLIER, JSON.stringify([{ id: "H1", name: "HISENSE" }, { id: 2 }]));
+    expect(noteDisplays(unplugged)).toEqual([{ id: "H1", name: "HISENSE" }, { id: "1", name: "Built-in" }]);
+    noteDisplays(unplugged);
+    await moveEarlierDisplays();
+    await waitFor(() => expect(localStorage.getItem(EARLIER)).toBeNull());
+    expect(actions).toEqual([{ kind: "manage", action: { rememberDisplays: [{ id: "H1", name: "HISENSE" }] } }]);
+    void forgetKnownDisplay("H1");
+    expect(noteDisplays(unplugged)).toEqual([{ id: "1", name: "Built-in" }]);
+  });
+
+  it("drops a broken earlier list and tries again after a failed move", async () => {
+    const { moveEarlierDisplays } = await fresh();
+    const { actions } = backend();
+    localStorage.setItem(EARLIER, "{");
+    expect(await moveEarlierDisplays()).toBeNull();
+    expect(localStorage.getItem(EARLIER)).toBeNull();
+    expect(await moveEarlierDisplays()).toBeNull();
+    expect(actions).toEqual([]);
+
+    let fail = true;
+    mockCommands({
+      live_workspace_request: ({ request }) => {
+        actions.push(request);
+        if (fail) throw new Error("Window management is starting.");
+        return {} as WorkspaceSnapshot;
+      },
+    });
+    localStorage.setItem(EARLIER, JSON.stringify([{ id: "H1", name: "HISENSE" }]));
+    expect(await moveEarlierDisplays()).toBeNull();
+    expect(localStorage.getItem(EARLIER)).not.toBeNull();
+    fail = false;
+    expect(await moveEarlierDisplays()).toEqual({});
+    expect(localStorage.getItem(EARLIER)).toBeNull();
+    expect(actions).toHaveLength(2);
   });
 
   it("draws the Not connected row and forgets from its pane", () => {

@@ -68,7 +68,9 @@ export default function DesktopMap({ status, rows, tiling, platform, selection, 
   const now = new Date();
   const macos = platform === "macos";
   const owners = rows.map((row, index) => ({ row, index, id: displayState(row, status) }));
-  const focusDisplay = placed.find(({ display }) => display.primary) ?? placed[0];
+  const focusedOn = status.workspaces?.find((workspace) => workspace.focused)?.displayId;
+  const focusDisplay = placed.find(({ display }) => display.id === focusedOn) ?? placed.find(({ display }) => display.primary) ?? placed[0];
+  const live = status.ownership === "manager" && !!status.enabled && !!status.workspaces?.some((workspace) => workspace.apps !== undefined);
   const part = (label: string, value: Selection, className: string, style?: CSSProperties, content?: ReactNode) => (
     <button key={label} type="button" className={`map-part ${className}`} style={style} aria-label={label} title={label}
       aria-pressed={same(selection, value)} onClick={(event) => { event.stopPropagation(); onSelect(value); }}>{content}</button>
@@ -85,11 +87,15 @@ export default function DesktopMap({ status, rows, tiling, platform, selection, 
       <div ref={stage} className={`map-stage${scrolls ? " scrolls" : ""}`} data-scale={Math.round(scale * 100)}>
         <div className="map-canvas">
           {placed.map(({ display, rect, portrait, bar }) => {
-            const { layout, gap } = displayLayout(tiling, display, status.displays);
+            const shelf = owners.filter(({ id }) => (id.state?.displayId ?? status.displays.find((screen) => screen.name === id.label)?.id) === display.id);
+            const showing = shelf.find(({ id }) => id.state?.focused) ?? shelf.find(({ id }) => id.state?.active);
+            const apps = live ? showing?.id.state?.apps ?? (showing ? [] : undefined) : undefined;
+            const { layout: displayDefault, gap } = displayLayout(tiling, display, status.displays);
+            const layout = showing?.row.layout ?? displayDefault;
             const barHeight = macos ? Math.max(14, Math.round(rect.height * 0.07)) : 0;
             const area = { x: 0, y: 0, width: rect.width - 8, height: rect.height - 8 - barHeight };
-            const windows = sampleWindows(area, layout, Math.max(5, gap * 0.5 * scale), portrait || !!display.builtIn);
-            const shelf = owners.filter(({ id }) => (id.state?.displayId ?? status.displays.find((screen) => screen.name === id.label)?.id) === display.id);
+            const windows = sampleWindows(area, layout, Math.max(5, gap * 0.5 * scale), portrait || !!display.builtIn, apps?.length);
+            const more = apps ? apps.length - windows.length : 0;
             const focused = display === focusDisplay?.display;
             return (
               <div key={display.id} className={`map-display${portrait ? " portrait" : ""}`} style={{ width: Math.max(rect.width, 140), marginTop: rect.y }}>
@@ -114,16 +120,21 @@ export default function DesktopMap({ status, rows, tiling, platform, selection, 
                     { height: barHeight }, bar === "full" ? "Workspace bar is off" : null))}
                   <div className="map-windows" style={{ height: area.height }}>
                     {part(`Layout on ${display.name}`, { kind: "layout", display: display.id }, "map-space")}
+                    {apps && !apps.length && <span className="map-empty">{showing ? `No windows on ${showing.row.name}` : "No windows"}</span>}
                     {windows.map((window, index) => {
                       const highlight = focused && index === 0;
                       const style = { left: window.x, top: window.y, width: window.width, height: window.height };
+                      const app = apps?.[index] || (apps ? "Window" : "");
+                      const title = app ? <span className="map-window-app">{app}{index === windows.length - 1 && more > 0 ? ` +${more}` : ""}</span> : undefined;
                       return highlight
-                        ? part("Focus highlight", { kind: "focus" }, `map-window focus${paused ? " paused" : ""}`, style)
-                        : <span key={index} className="map-window-wrap">{part(`Sample window on ${display.name}`, { kind: "layout", display: display.id }, "map-window", style)}</span>;
+                        ? part("Focus highlight", { kind: "focus" }, `map-window focus${paused ? " paused" : ""}`, style, title)
+                        : <span key={index} className="map-window-wrap">{part(app ? `${app} window on ${display.name}` : `Sample window on ${display.name}`, { kind: "layout", display: display.id }, "map-window", style, title)}</span>;
                     })}
                   </div>
                 </div>
                 </div>
+                {display.builtIn ? <span className="map-base" style={{ width: rect.width + 24 }} aria-hidden="true" />
+                  : <span className="map-stand" aria-hidden="true"><i /><b /></span>}
                 <div className="map-name"><strong>{display.name}</strong>{display.primary && <span className="map-tag">Main</span>}{display.builtIn && <span className="map-tag">Built-in</span>}
                   <small>{display.workArea.width} × {display.workArea.height}</small></div>
                 <ul className={`map-shelf${over === display.id ? " drop" : ""}`} aria-label={`Workspaces on ${display.name}`}
@@ -150,6 +161,7 @@ export default function DesktopMap({ status, rows, tiling, platform, selection, 
           })}
         </div>
       </div>
+      {onMove && placed.length > 1 && rows.length > 0 && <p className="map-hint">Drag a Workspace under another display to move it there.</p>}
       <NotConnectedRow displays={away} selection={selection} onSelect={onSelect} />
       {macos && <KeysStrip rows={rows} tiling={tiling} onSelect={onSelect} onCreate={onCreate} />}
       <MapShortcuts macos={macos} barOn={barOn} onSelect={onSelect} onCreate={onCreate} />

@@ -17,9 +17,17 @@ export interface ActionResult {
   atMs: number;
 }
 
+export type WorkspaceLayout = "tiles" | "accordion";
+
+export interface KnownDisplay {
+  id: string;
+  name: string;
+}
+
 export interface NamedWorkspace {
   name: string;
   color: string | null;
+  layout?: WorkspaceLayout | null;
   /** The display on this computer, by stable ID or name; empty for the main display. */
   display: string;
   enter: WorkspaceAction[];
@@ -37,6 +45,7 @@ export interface WorkspaceState {
   focused: boolean;
   members: number;
   parked: number;
+  apps?: string[];
 }
 
 export interface HookResult {
@@ -67,6 +76,7 @@ export interface ManagementStatus {
   pendingExclusionReleases?: PendingExclusionRelease[];
   displays: (WorkspaceDisplay & { builtIn?: boolean; availableArea?: WorkspaceDisplay["workArea"]; systemBottomInset?: number })[];
   workspaces?: WorkspaceState[];
+  knownDisplays?: KnownDisplay[];
   actionResults?: Record<string, { enter: (ActionResult | null)[]; leave: (ActionResult | null)[] }>;
 }
 
@@ -91,13 +101,24 @@ export type WorkspaceEdit =
   | { kind: "remove"; name: string; target: string | null }
   | { kind: "reorder"; name: string; position: number }
   | { kind: "color"; name: string; color: string | null }
+  | { kind: "layout"; name: string; layout: WorkspaceLayout | null }
   | { kind: "display"; name: string; display: string }
   | { kind: "addAction"; name: string; trigger: ActionTrigger; action: WorkspaceAction }
   | { kind: "reorderAction"; name: string; trigger: ActionTrigger; from: number; to: number }
   | { kind: "removeAction"; name: string; trigger: ActionTrigger; index: number }
   | { kind: "overlay"; app: string };
 
-export type Management = "enable" | "disable" | "pause" | "resume" | "recover" | "retryRelease" | "restore" | { switch: string };
+export type Management =
+  | "enable"
+  | "disable"
+  | "pause"
+  | "resume"
+  | "recover"
+  | "retryRelease"
+  | "restore"
+  | { switch: string }
+  | { forgetDisplay: string }
+  | { rememberDisplays: KnownDisplay[] };
 
 export type LiveWorkspaceRequest =
   | { kind: "load" }

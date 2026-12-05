@@ -39,7 +39,7 @@ export function stripState(status: ManagementStatus, empty: boolean): StripState
   if (managing && status.paused) {
     return {
       shape: "paused", heading: "Paused", primary: "resume",
-      reason: "Hidden windows are back and windows stay where you put them. Workspace and window keys are released until you resume; events keep running.",
+      reason: "Windows stay where they are and hidden windows are back. Workspace and window keys don’t work until you resume, and the focus highlight on the map is dashed. Events keep running.",
     };
   }
   if (managing) {

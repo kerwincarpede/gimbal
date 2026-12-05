@@ -5,13 +5,14 @@ import { keyLabel } from "../app/keys";
 import { useHost } from "../app/platform";
 import { useInstalledApps } from "../workspace/apps";
 import PanelRow from "../leader/PanelRow";
+import WorkspaceRail from "./WorkspaceRail";
 import { remember, remembered } from "../leader/storage";
 import { CONFIG_CHANGED_EVENT } from "../runtime/api";
 import { openConfigFile } from "../runtime/editor";
 import { useToast } from "../app/toast";
 import AppRulesPanel from "./AppRules";
 import { SHORT_RULE_NAMES, ruleRows } from "./ruleModel";
-import { liveWorkspaces, saveTiling, type Management, type WorkspaceEdit, type WorkspaceSnapshot } from "./api";
+import { liveWorkspaces, saveTiling, type Management, type NamedWorkspace, type WorkspaceEdit, type WorkspaceSnapshot } from "./api";
 import EventsSetup from "./EventsSetup";
 import { bindDigit, chordsFor, freeDigits, switchDigit, unbindDigit, windowCells } from "./keyBindings";
 import KeysSetup from "./KeysSetup";
@@ -22,14 +23,15 @@ import SpacingSetup from "./SpacingSetup";
 import WorkspaceDialog, { type WorkspaceDialogue } from "./WorkspaceDialog";
 import WorkspaceInspector, { WorkspaceStatus } from "./WorkspaceInspector";
 import { useAppRules } from "./useAppRules";
-import { plateStyle, reorderHint } from "./presentation";
+import { matchDisplay, plateStyle, reorderHint } from "./presentation";
+import { displayLayout } from "./map/layout";
 import DesktopMap from "./map/DesktopMap";
 import MapPane from "./map/Panes";
 import Guide from "./map/Guide";
 import { guideHidden, guideSteps, setGuideHidden } from "./map/guideSteps";
 import { rememberSelection, rememberedSelection, type Selection as MapSelectionAll } from "./selection";
 import { barSettings } from "../bar/api";
-import { forgetKnownDisplay, forgetRule, notConnected, noteDisplays, type NotConnected } from "./map/remembered";
+import { forgetRule, notConnected, noteDisplays, type NotConnected } from "./map/remembered";
 import { hiddenReadings, type Reading } from "./map/readings";
 import "./workspaces.css";
 import "./map/map.css";
@@ -123,6 +125,7 @@ export default function WorkspacesPage({ start = null }: {
   const [barRevision, setBarRevision] = useState(0);
   const [hideGuide, setHideGuide] = useState(guideHidden);
   const [moved, setMoved] = useState<{ name: string; from: string; to: string } | null>(null);
+  const [removed, setRemoved] = useState<{ row: NamedWorkspace; index: number; digit: string | null; target: string | null } | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
   const [dialogue, setDialogue] = useState<{ value: WorkspaceDialogue; base: WorkspaceSnapshot } | null>(null);
   const [pendingEdits, setPendingEdits] = useState(0);
@@ -134,6 +137,7 @@ export default function WorkspacesPage({ start = null }: {
   const [compact, setCompact] = useState(() => window.innerWidth < 860);
   const [detail, setDetail] = useState(!!start);
   const list = useRef<HTMLDivElement>(null);
+  const railNav = useRef<HTMLElement>(null);
   const setupButtons = useRef<Partial<Record<SetupPage, HTMLButtonElement | null>>>({});
   const latest = useRef<WorkspaceSnapshot | null>(null);
   const saves = useRef<Promise<unknown>>(Promise.resolve());
@@ -211,7 +215,8 @@ export default function WorkspacesPage({ start = null }: {
   const back = () => {
     setDetail(false);
     requestAnimationFrame(() => {
-      (selection && "setup" in selection ? setupButtons.current[selection.setup] : list.current)?.focus();
+      const inRail = railNav.current?.querySelector<HTMLElement>('[aria-pressed="true"], [aria-current="page"]') ?? railNav.current?.querySelector<HTMLElement>("button");
+      (compact ? inRail : selection && "setup" in selection ? setupButtons.current[selection.setup] : list.current)?.focus();
     });
   };
   const open = (index: number) => {
@@ -253,9 +258,14 @@ export default function WorkspacesPage({ start = null }: {
   const saveEdit = async (edit: WorkspaceEdit, base: WorkspaceSnapshot | null) => {
     if (!base) return;
     setFailure(null);
+    const gone = edit.kind === "remove" ? base.workspaces.find((row) => row.name === edit.name) : undefined;
     try {
       const next = await liveWorkspaces({ kind: "edit", edit, folder: base.folder, basedOn: base.revision });
       accept(next);
+      if (gone && edit.kind === "remove") {
+        setRemoved({ row: gone, index: base.workspaces.indexOf(gone), digit: switchDigit(base.tiling, gone.name), target: edit.target });
+        setMoved(null);
+      }
       if (edit.kind === "overlay") {
         setAnnouncement(edit.app ? "Overlay app saved." : "Overlay app turned off.");
         return;
@@ -272,7 +282,6 @@ export default function WorkspacesPage({ start = null }: {
       if (edit.kind === "remove" && !next.workspaces.length) setDetail(false);
       if (edit.kind === "create") toast(`Created ${edit.name}`);
       else if (edit.kind === "rename") toast(`Renamed ${edit.name} to ${edit.target}`);
-      else if (edit.kind === "remove") toast(`Removed ${edit.name}`);
       else setAnnouncement(edit.kind === "reorder" ? `${edit.name} moved to position ${index + 1} of ${next.workspaces.length}.`
         : edit.kind === "addAction" ? "Action added."
           : edit.kind === "reorderAction" ? `Action moved to position ${edit.to + 1}.`
@@ -281,6 +290,21 @@ export default function WorkspacesPage({ start = null }: {
     } catch (error) {
       setFailure({ message: String(error), kind: "save" });
     }
+  };
+  const restore = (gone: NonNullable<typeof removed>) => {
+    setRemoved(null);
+    const { row, index, digit } = gone;
+    const steps: WorkspaceEdit[] = [
+      { kind: "create", name: row.name, color: row.color, display: row.display, position: index },
+      ...(row.layout ? [{ kind: "layout" as const, name: row.name, layout: row.layout }] : []),
+      ...row.enter.map((action) => ({ kind: "addAction" as const, name: row.name, trigger: "enter" as const, action })),
+      ...row.leave.map((action) => ({ kind: "addAction" as const, name: row.name, trigger: "leave" as const, action })),
+    ];
+    void queueEdit(async () => {
+      for (const step of steps) await saveEdit(step, latest.current);
+    }).then(() => {
+      if (digit) void saveSettings((settings) => bindDigit(settings, row.name, digit));
+    });
   };
   const manage = (action: Management) => queueEdit(async () => {
     setFailure((current) => current?.kind === "save" ? current : null);
@@ -340,9 +364,9 @@ export default function WorkspacesPage({ start = null }: {
   const tiling = snapshot.tiling;
   const steps = guideSteps(rows, tiling, platform === "macos", barOn);
   const guiding = !hideGuide && steps.some((step) => !step.done);
-  const away = notConnected(noteDisplays(snapshot.status.displays), snapshot.status, tiling, rows, barKept);
+  const away = notConnected(noteDisplays(snapshot.status), snapshot.status, tiling, rows, barKept);
   const forgetDisplay = (display: NotConnected) => {
-    forgetKnownDisplay(display.id);
+    void manage({ forgetDisplay: display.id });
     if (display.layout || display.gaps) void saveSettings((settings) => forgetRule(settings, display));
     if (display.bar) {
       setBarKept((kept) => kept.filter((id) => id !== display.id));
@@ -395,6 +419,9 @@ export default function WorkspacesPage({ start = null }: {
   };
 
   const listHint = rows.length > 1 ? reorderHint(platform) : undefined;
+  const currentSetup = selection && "setup" in selection ? (selection.setup === "spacing" ? "layout" : selection.setup) : null;
+  const rail = (narrow: boolean) => <WorkspaceRail rows={rows} selected={selected} current={currentSetup} entries={setupEntries}
+    canCreate={!saving && !snapshot.problem} onOpen={open} onSetup={(page) => showSetup(page)} onCreate={() => openDialog({ kind: "create" })} navRef={narrow ? railNav : undefined} />;
   const drawList = (fold: ReactNode) => (
     <aside className="ws-list-pane" hidden={compact && detail}>
       <header className="ws-list-head">
@@ -463,6 +490,13 @@ export default function WorkspacesPage({ start = null }: {
         </div>
       </div>}
       <div className="ws-announcement" role="status">{announcement}</div>
+      {removed && <div className="notice info" role="status">
+        <Icon name="info" />
+        <div>Removed {removed.row.name}.{removed.target ? ` Its windows moved to ${removed.target}, and stay there if you undo.` : ""}{" "}
+          <button type="button" className="btn" disabled={saving} onClick={() => restore(removed)}>Undo</button>{" "}
+          <button type="button" className="btn" onClick={() => setRemoved(null)}>Dismiss</button>
+        </div>
+      </div>}
       {moved && <div className="notice info" role="status">
         <Icon name="info" />
         <div>Moved {moved.name} to {moved.to}.{" "}
@@ -470,7 +504,7 @@ export default function WorkspacesPage({ start = null }: {
           <button type="button" className="btn" onClick={() => setMoved(null)}>Dismiss</button>
         </div>
       </div>}
-      <PanelRow panel="workspaces" first={drawList} compact={compact} second={<div className={`ws-centre${compact && detail ? " sheet" : ""}`}><PanelRow panel="pane" compact={compact} first={
+      <PanelRow panel="workspaces" first={compact ? rail(true) : drawList} folded={rail(false)} compact={compact} second={<div className={`ws-centre${compact && detail ? " sheet" : ""}`}><PanelRow panel="pane" compact={compact} first={
         <DesktopMap status={snapshot.status} rows={rows} tiling={tiling} platform={platform} selection={asMapSelection(selection)}
           barOn={barOn} paused={!!snapshot.status.paused} onSelect={select} away={away} hiddenReadings={hidden}
           onCreate={saving || snapshot.problem ? undefined : (prefill) => openDialog({ kind: "create", ...prefill })}
@@ -484,7 +518,7 @@ export default function WorkspacesPage({ start = null }: {
         <article ref={inspector} className="ws-inspector" hidden={compact && !detail}
           onKeyDown={(event) => { if (compact && event.key === "Escape") back(); }}>
           <div className="ws-inspector-content">
-            {compact && detail && <button ref={backButton} type="button" className="btn" onClick={back}><Icon name="back" /> Workspaces</button>}
+            {compact && detail && <button ref={backButton} type="button" className="btn" onClick={back}><Icon name="back" /> Back to the map</button>}
             {((!selection && !rows.length) || (selection && "map" in selection && selection.map.kind === "guide")) && guiding ? <Guide steps={steps}
               onOpen={select} onCreate={() => openDialog({ kind: "create" })} canCreate={!saving && !snapshot.problem}
               footer={<div className="ws-card"><p>Changes save to tiling.toml in your Nimble folder.</p>{codeButton}</div>}
@@ -502,6 +536,7 @@ export default function WorkspacesPage({ start = null }: {
                 rename={() => openDialog({ kind: "rename", row: rows[selected] })}
                 remove={() => openDialog({ kind: "remove", row: rows[selected] })}
                 switchTo={() => void manage({ switch: rows[selected].name })}
+                displayLayout={displayLayout(tiling, matchDisplay(rows[selected].display, snapshot.status.displays) ?? snapshot.status.displays.find((screen) => screen.primary), snapshot.status.displays).layout}
                 keyDigit={platform === "macos" ? {
                   value: switchDigit(tiling, rows[selected].name),
                   free: freeDigits(tiling, snapshot.leaderKeys, platform, rows[selected].name),

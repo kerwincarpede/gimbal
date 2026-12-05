@@ -49,6 +49,20 @@ describe("DesktopMap", () => {
   });
 });
 
+describe("DesktopMap with live windows", () => {
+  it("draws the showing Workspace's windows with their apps, and says when a display has none", () => {
+    const live: ManagementStatus = { ...status, enabled: true, workspaces: [
+      { name: "Mail", displayId: "1", fallback: false, active: true, focused: true, members: 2, parked: 0, apps: ["Safari", ""] },
+      { name: "Design", displayId: "2", fallback: false, active: true, focused: false, members: 0, parked: 0, apps: [] },
+    ] };
+    render(<DesktopMap status={live} rows={[{ ...rows[0], layout: "tiles" }, rows[1]]} tiling={null} platform="macos" selection={{ kind: "desktop" }} barOn paused={false} onSelect={vi.fn()} />);
+    expect(screen.getAllByRole("button", { name: "Focus highlight" })[0]).toHaveTextContent("Safari");
+    expect(screen.getByRole("button", { name: "Window window on Built-in" })).toBeInTheDocument();
+    expect(screen.getByText("No windows on Design")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Sample window/ })).toBeNull();
+  });
+});
+
 describe("DesktopMap around the displays", () => {
   it("dims hidden readings, sums up the displays and clears the selection", () => {
     const onSelect = vi.fn();
@@ -102,8 +116,8 @@ describe("MapPane", () => {
     expect(onSelect).toHaveBeenLastCalledWith({ kind: "workspace", workspace: "Design", index: 1 });
     fireEvent.click(screen.getByRole("button", { name: "+ New Workspace" }));
     expect(base.onCreate).toHaveBeenLastCalledWith({ display: "2" });
-    fireEvent.click(screen.getByRole("button", { name: "Change layout" }));
-    expect(onSelect).toHaveBeenLastCalledWith({ kind: "layout", display: "2" });
+    expect(screen.getByRole("combobox", { name: "Layout on DELL" })).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Layout on DELL" })).toBeDisabled();
     rerender(<MapPane {...base} selection={{ kind: "bar", display: "2" }} onSelect={onSelect} />);
     expect(screen.getByRole("heading", { name: "Workspace bar" })).toBeVisible();
     expect(await screen.findByRole("button", { name: "Edit look…" })).toBeVisible();

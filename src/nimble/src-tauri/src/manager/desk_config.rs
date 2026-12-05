@@ -3,6 +3,8 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::tiling::tree::Mode;
+
 pub(crate) const MAX_ACTIONS: usize = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -113,6 +115,8 @@ pub(crate) struct Named {
     pub(crate) display: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) layout: Option<Mode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) enter: Vec<WorkspaceAction>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -151,6 +155,7 @@ impl Config {
                     name: i.to_string(),
                     display: if i < 6 { "HISENSE" } else { "built-in" }.into(),
                     color: None,
+                    layout: None,
                     enter: Vec::new(),
                     leave: Vec::new(),
                 })

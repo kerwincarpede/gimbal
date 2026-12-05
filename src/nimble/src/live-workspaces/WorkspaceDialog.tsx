@@ -9,6 +9,8 @@ import { ColourPicker, DisplayPicker, WorkspaceLinks } from "./WorkspaceInspecto
 /** A New Workspace dialog can open with a display (the + on a shelf) or a free key filled in. */
 export type WorkspaceDialogue = { kind: "create"; display?: string; digit?: string } | { kind: "rename" | "remove"; row: NamedWorkspace };
 
+const SUGGESTIONS = ["Code", "Web", "Chat", "Mail", "Design", "Docs", "Notes", "Music"];
+
 const STEPS = ["Name", "Display and place", "Keys"] as const;
 const FIRST_FIELD = 'input:not([type="radio"]):not([type="checkbox"]), input[type="radio"]:checked, select, button.kc:not([disabled])';
 
@@ -97,6 +99,11 @@ export default function WorkspaceDialog({ dialogue, snapshot, saving, error, onS
             {nameError && <span id={nameErrorId} role="alert">{nameError}</span>}
           </label>
         )}
+        {kind === "create" && !trimmed && (step === null || step === 0) && <div className="ws-suggest" role="group" aria-label="Suggested names">
+          {SUGGESTIONS.filter((suggestion) => !names.some((taken) => taken.toLowerCase() === suggestion.toLowerCase())).slice(0, 4).map((suggestion) => (
+            <button key={suggestion} type="button" className="btn sm ghost" disabled={saving} onClick={() => setName(suggestion)}>{suggestion}</button>
+          ))}
+        </div>}
         {kind === "create" && (step === null || step === 0) && <ColourPicker color={color} onChange={setColor} disabled={saving} />}
         {kind === "create" && step === null && <DisplayPicker label="Display" local value={display} displays={snapshot.status.displays} automatic="Main display" onChange={setDisplay} disabled={saving} />}
         {kind === "create" && step === 1 && <fieldset className="ws-display-cards" disabled={saving}>

@@ -45,11 +45,12 @@ function readStoredWidth(panel: PanelName, storageKey: string, customKey: string
   return stored;
 }
 
-export default function PanelRow({ panel, first, second, compact = false }: {
+export default function PanelRow({ panel, first, second, compact = false, folded: railContent }: {
   panel: PanelName;
   first: ReactNode | ((fold: ReactNode) => ReactNode);
   second: ReactNode;
   compact?: boolean;
+  folded?: ReactNode;
 }) {
   const { initial, min, max, direction, row, fold } = panels[panel];
   const { storageKey, customKey, foldKey } = panelKeys(panel);
@@ -61,6 +62,7 @@ export default function PanelRow({ panel, first, second, compact = false }: {
   const toggled = useRef(false);
   const foldButton = useRef<HTMLButtonElement>(null);
   const rail = useRef<HTMLButtonElement>(null);
+  const railBox = useRef<HTMLDivElement>(null);
   const toggle = (next: boolean) => {
     toggled.current = true;
     setFolded(next);
@@ -68,7 +70,8 @@ export default function PanelRow({ panel, first, second, compact = false }: {
   };
   useEffect(() => {
     if (!toggled.current) return;
-    (folded ? rail : foldButton).current?.focus();
+    if (folded && railBox.current) railBox.current.querySelector<HTMLElement>("button")?.focus();
+    else (folded ? rail : foldButton).current?.focus();
   }, [folded]);
   const container = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; width: number; id: number } | null>(null);
@@ -116,7 +119,12 @@ export default function PanelRow({ panel, first, second, compact = false }: {
   );
   const firstPanel = typeof first === "function" ? first(foldControl) : first;
   if (fold && folded && !compact) {
-    const foldedRail = (
+    const foldedRail = railContent ? <div ref={railBox} className="lc-rail-box">
+      <button type="button" className="icon-btn lc-rail-expand" aria-expanded={false} aria-label={`Show ${foldLabel}`} title={`Show ${foldLabel}`} onClick={() => toggle(false)}>
+        <Icon name={firstFolds ? "chev" : "back"} />
+      </button>
+      {railContent}
+    </div> : (
       <button ref={rail} type="button" className="lc-rail" aria-expanded={false} aria-label={`Show ${foldLabel}`} title={`Show ${foldLabel}`} onClick={() => toggle(false)}>
         <Icon name={firstFolds ? "chev" : "back"} />
         <span>{fold}</span>

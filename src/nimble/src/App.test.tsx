@@ -206,7 +206,7 @@ describe("App", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Focus highlight" })).toBeInTheDocument();
     expect(localStorage.getItem("nimble.view")).toBe("live-workspaces");
-    fireEvent.click(screen.getByRole("button", { name: "Customise…" }));
+    fireEvent.click(screen.getByRole("button", { name: "More options…" }));
     const dialog = await screen.findByRole("dialog", { name: "Focus highlight" });
     expect(await within(dialog).findByRole("switch", { name: "Highlight the focused window" })).toHaveAttribute("aria-checked", "false");
   });

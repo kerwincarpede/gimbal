@@ -24,6 +24,7 @@ pub struct SharedSettings {
     pub keyboard: Option<String>,
     #[serde(rename = "workspaceDisplays", alias = "deskDisplays")]
     pub desk_displays: Option<std::collections::BTreeMap<String, String>>,
+    pub known_displays: Option<std::collections::BTreeMap<String, String>>,
 }
 
 const KEYS: [&str; 12] = [
@@ -226,6 +227,8 @@ mod tests {
         assert!(check_settings(&json!({"deskDisplays": {"Code": "DELL"}})).is_ok());
         assert!(check_settings(&json!({"workspaceDisplays": {"Code": "DELL"}})).is_ok());
         assert!(check_settings(&json!({"deskDisplays": 1})).is_err());
+        assert!(check_settings(&json!({"knownDisplays": {"H1": "HISENSE"}})).is_ok());
+        assert!(check_settings(&json!({"knownDisplays": {"H1": 3}})).is_err());
         assert!(check_settings(&json!({"highlight": {"enabled": true, "mark": "aura"}})).is_ok());
         assert!(check_settings(&json!({"highlight": {"mark": "neon"}})).is_err());
         assert!(check_settings(&json!({"highlight": {"dimOthers": "lots"}})).is_err());

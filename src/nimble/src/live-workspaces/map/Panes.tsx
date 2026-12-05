@@ -60,9 +60,9 @@ export default function MapPane({ selection, status, rows, tiling, macos, saveSt
       }
       const own = rows.map((row, index) => ({ row, index, state: displayState(row, status) }))
         .filter(({ state }) => (state.state?.displayId ?? status.displays.find((screen) => screen.name === state.label)?.id) === selection.display);
-      const { layout } = displayLayout(tiling, display, status.displays);
+      const { layout, own: ownLayout } = displayLayout(tiling, display, status.displays);
       return <>
-        <PaneHeader title={display?.name ?? "Display"} selection={selection} />
+        <PaneHeader title={display?.name ?? "Display"} selection={selection} saveStatus={saveStatus} />
         <section className="ws-card">
           <h3>Workspaces on {name}</h3>
           {!own.length && <p className="ws-muted">No Workspaces on this display.</p>}
@@ -75,10 +75,17 @@ export default function MapPane({ selection, status, rows, tiling, macos, saveSt
             <li><button type="button" className="map-part map-chip map-add" onClick={() => onCreate({ display: selection.display })}>+ New Workspace</button></li>
           </ul>
         </section>
-        <section className="ws-card">
-          <h3>Layout</h3>
-          <p>{layout === "accordion" ? "Accordion" : "Tiles"}</p>
-          <button type="button" className="btn" onClick={() => onSelect({ kind: "layout", display: selection.display })}>Change layout</button>
+        <section className="ws-card" aria-labelledby="ws-display-layout">
+          <h3 id="ws-display-layout">Layout</h3>
+          <label className="ws-field"><span>Layout on {name}</span>
+            <select value={ownLayout ? layout : ""} disabled={!display || !saveTiling}
+              onChange={(event) => display && saveTiling?.((settings) => setDisplayLayout(settings, display, status.displays, (event.currentTarget.value || null) as "tiles" | "accordion" | null))}>
+              <option value="">Default · {(tiling?.layout ?? "tiles") === "accordion" ? "Accordion" : "Tiles"}</option>
+              <option value="tiles">Tiles</option>
+              <option value="accordion">Accordion</option>
+            </select>
+          </label>
+          <p className="ws-muted">A Workspace with its own layout keeps it on every display. Select the windows on the map for gaps.</p>
         </section>
         {macos && (barOn
           ? <DisplayBarControls displayId={selection.display} onChanged={onBarChanged} />

@@ -54,6 +54,7 @@ pub struct DeskView {
     pub members: BTreeMap<WindowId, String>,
     pub displays: BTreeMap<String, String>,
     pub selected: BTreeMap<String, String>,
+    pub layouts: BTreeMap<String, tree::Mode>,
 }
 
 impl DeskView {
@@ -237,6 +238,9 @@ impl Engine {
     }
 
     fn layout_for(&self, screens: &[Screen], config: &TilingConfig, key: &str) -> tree::Mode {
+        if let Some(layout) = self.desks.layouts.get(key) {
+            return *layout;
+        }
         let display = self.desks.display(key);
         screens
             .iter()
@@ -1358,6 +1362,43 @@ impl Tiler {
                 }
             }
         }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn window_apps(&self) -> Vec<(WindowId, String)> {
+        let engine = &self.engine;
+        let name = |id: WindowId| {
+            engine
+                .apps
+                .get(&id)
+                .map(|(_, app)| app.clone())
+                .or_else(|| {
+                    self.observed
+                        .iter()
+                        .find(|window| window.id == id)
+                        .map(|window| window.app_name.clone())
+                })
+                .unwrap_or_default()
+        };
+        let mut listed = BTreeSet::new();
+        let mut apps = Vec::new();
+        let rest: BTreeSet<WindowId> = engine
+            .apps
+            .keys()
+            .copied()
+            .chain(self.observed.iter().map(|window| window.id))
+            .collect();
+        for id in engine
+            .trees
+            .values()
+            .flat_map(Container::windows)
+            .chain(rest)
+        {
+            if listed.insert(id) {
+                apps.push((id, name(id)));
+            }
+        }
+        apps
     }
 
     #[cfg(unix)]
@@ -2651,7 +2692,81 @@ mod tests {
                 .collect(),
             displays: owned(displays),
             selected: owned(selected),
+            layouts: BTreeMap::new(),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn window_apps_follow_the_tiling_order_then_the_other_known_windows() {
+        let mut tiler = Tiler::new(Box::new(Fake {
+            windows: Arc::new(Mutex::new(Ok(Vec::new()))),
+            applied: Arc::new(Mutex::new(Vec::new())),
+        }));
+        let mut design = Container::default();
+        design.insert(5);
+        design.insert(2);
+        tiler.engine.trees.insert("Design".into(), design);
+        tiler.engine.apps.insert(2, (None, "Safari".into()));
+        tiler.engine.apps.insert(5, (None, "Mail".into()));
+        tiler.observed = vec![window(1, "Notes", rect(0, 0, 10, 10))];
+        assert_eq!(
+            tiler.window_apps(),
+            [
+                (5, "Mail".to_owned()),
+                (2, "Safari".to_owned()),
+                (1, "Notes".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_workspace_layout_wins_over_its_display_and_the_default() {
+        let screens = vec![screen("B", "DELL", rect(0, 0, 1000, 500), true)];
+        let mut windows = vec![
+            window(1, "Editor", rect(10, 10, 100, 100)),
+            window(2, "Browser", rect(20, 20, 100, 100)),
+        ];
+        let mut config = no_gaps();
+        config.displays = vec![rules::DisplayRule {
+            id: Some("B".into()),
+            layout: Some(tree::Mode::Accordion),
+            ..Default::default()
+        }];
+        let mut engine = Engine {
+            desks: desks(
+                &[(1, "Design"), (2, "Design")],
+                &[("Design", "B")],
+                &[("B", "Design")],
+            ),
+            ..Engine::default()
+        };
+        engine
+            .desks
+            .layouts
+            .insert("Design".into(), tree::Mode::Tiles);
+        let moves = engine.step(&screens, &windows, &config);
+        settle(&mut windows, &moves);
+        engine.step(&screens, &windows, &config);
+        assert_eq!(engine.trees["Design"].mode, tree::Mode::Tiles);
+
+        engine.trees.get_mut("Design").unwrap().mode = tree::Mode::Accordion;
+        engine.step(&screens, &windows, &config);
+        assert_eq!(engine.trees["Design"].mode, tree::Mode::Accordion);
+
+        engine.trees.get_mut("Design").unwrap().mode = tree::Mode::Tiles;
+        engine.desks.layouts.clear();
+        engine.step(&screens, &windows, &config);
+        assert_eq!(engine.trees["Design"].mode, tree::Mode::Accordion);
+
+        config.displays.clear();
+        config.layout = tree::Mode::Accordion;
+        engine
+            .desks
+            .layouts
+            .insert("Design".into(), tree::Mode::Tiles);
+        engine.step(&screens, &windows, &config);
+        assert_eq!(engine.trees["Design"].mode, tree::Mode::Tiles);
     }
 
     #[test]

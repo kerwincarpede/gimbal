@@ -104,7 +104,8 @@ describe("the Workspaces map", () => {
     const shelf = await screen.findByRole("list", { name: "Workspaces on Built-in" });
     expect(shelf.previousElementSibling).toHaveTextContent("Built-in");
     expect(shelf.previousElementSibling).toHaveTextContent("1512 × 945");
-    expect(shelf.previousElementSibling?.previousElementSibling).toHaveClass("map-frame");
+    expect(shelf.previousElementSibling?.previousElementSibling).toHaveClass("map-base");
+    expect(shelf.previousElementSibling?.previousElementSibling?.previousElementSibling).toHaveClass("map-frame");
     expect(screen.getByRole("button", { name: "Workspace numbers on Built-in" })).toHaveTextContent("1");
     expect(screen.getByRole("button", { name: "Battery on Built-in" })).toHaveTextContent("100%");
     expect(screen.getByRole("button", { name: "Clock on Built-in" })).toHaveTextContent(/^\d\d:\d\d$/);

@@ -2,6 +2,7 @@ pub mod action;
 pub mod code_editor;
 pub mod config;
 pub mod executor;
+pub mod known_displays;
 pub mod leaders_file;
 pub mod permissions;
 pub mod schemas;
@@ -32,6 +33,7 @@ pub struct RuntimeState {
     workspace_data: PathBuf,
     inner: Mutex<ConfigStore>,
     watch: Mutex<Option<watch::ConfigWatch>>,
+    known_displays: Mutex<known_displays::Noted>,
 }
 
 pub fn touches_settings(file: Option<&str>) -> bool {
@@ -108,6 +110,7 @@ impl RuntimeState {
             inner: Mutex::new(store),
             workspace_data,
             watch: Mutex::new(None),
+            known_displays: Mutex::new(known_displays::Noted::default()),
             app_config,
             app_data,
         }
@@ -135,6 +138,42 @@ impl RuntimeState {
 
     pub(crate) fn desks(&self, store: &ConfigStore, desks: Option<Value>) -> Option<Value> {
         crate::manager::editor::with_implied(store, &self.workspace_data, desks)
+    }
+
+    pub(crate) fn note_displays(&self, displays: &Value) {
+        let store = self.store();
+        let mut noted = self
+            .known_displays
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Err(error) = noted.note(&store, displays) {
+            eprintln!("Nimble could not save the display names: {error}");
+        }
+    }
+
+    pub(crate) fn known_displays(&self) -> Vec<known_displays::KnownDisplay> {
+        known_displays::Noted::list(&self.store())
+    }
+
+    pub(crate) fn adopt_displays(
+        &self,
+        earlier: &[known_displays::KnownDisplay],
+    ) -> Result<bool, String> {
+        let store = self.store();
+        let mut noted = self
+            .known_displays
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        noted.adopt(&store, earlier).map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn forget_display(&self, id: &str) -> Result<bool, String> {
+        let store = self.store();
+        let mut noted = self
+            .known_displays
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        noted.forget(&store, id).map_err(|e| e.to_string())
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, ConfigStore> {

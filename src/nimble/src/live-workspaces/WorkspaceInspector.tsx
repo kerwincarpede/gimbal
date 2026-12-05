@@ -3,7 +3,8 @@ import { keyLabel } from "../app/keys";
 import { DIGITS, describe } from "./keyBindings";
 import Menu from "../app/Menu";
 import { useHost } from "../app/platform";
-import type { ManagementStatus, NamedWorkspace, WorkspaceEdit, WorkspaceState } from "./api";
+import type { ManagementStatus, NamedWorkspace, WorkspaceEdit, WorkspaceLayout, WorkspaceState } from "./api";
+import { Segmented } from "../app/controls";
 import WorkspaceActions from "./WorkspaceActions";
 
 import { displayState, matchDisplay, plateStyle, PLATES, type Displays } from "./presentation";
@@ -95,7 +96,7 @@ export interface DigitChoice {
   onChange: (digit: string | null) => void;
 }
 
-export default function WorkspaceInspector({ row, index, total, status, benches, saveStatus, editBlockedReason, edit, rename, remove, switchTo, keyDigit }: {
+export default function WorkspaceInspector({ row, index, total, status, benches, saveStatus, editBlockedReason, edit, rename, remove, switchTo, keyDigit, displayLayout = "tiles" }: {
   row: NamedWorkspace;
   index: number;
   total: number;
@@ -108,6 +109,7 @@ export default function WorkspaceInspector({ row, index, total, status, benches,
   remove: () => void;
   switchTo: () => void;
   keyDigit?: DigitChoice;
+  displayLayout?: WorkspaceLayout;
 }) {
   const { state, fallback, label, wanted } = displayState(row, status);
   const switchReasonId = useId();
@@ -147,6 +149,17 @@ export default function WorkspaceInspector({ row, index, total, status, benches,
           <strong>{label}</strong>
           {fallback && <small>{wanted} is disconnected. This Workspace falls back to {label}.</small>}
         </div>
+      </section>
+      <section className="ws-card" aria-labelledby={`${switchReasonId}-layout`}>
+        <h3 id={`${switchReasonId}-layout`}>Layout</h3>
+        <Segmented<"default" | WorkspaceLayout> label={`Layout for ${row.name}`} size="sm" value={row.layout ?? "default"}
+          onChange={(layout) => edit({ kind: "layout", name: row.name, layout: layout === "default" ? null : layout })}
+          options={[
+            { value: "default", label: `Display default · ${displayLayout === "accordion" ? "Accordion" : "Tiles"}`, disabled: disabled ? editBlockedReason : undefined },
+            { value: "tiles", label: "Tiles", disabled: disabled ? editBlockedReason : undefined },
+            { value: "accordion", label: "Accordion", disabled: disabled ? editBlockedReason : undefined },
+          ]} />
+        <p className="ws-muted">{row.layout ? `${row.name} uses ${row.layout === "accordion" ? "Accordion" : "Tiles"} on every display.` : `${row.name} follows its display's layout.`}</p>
       </section>
       <section className="ws-card">
         <ColourPicker color={row.color} index={index} disabled={disabled} onChange={(color) => edit({ kind: "color", name: row.name, color })} />
