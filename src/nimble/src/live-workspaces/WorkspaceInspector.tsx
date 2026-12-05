@@ -4,10 +4,10 @@ import { DIGITS, describe } from "./keyBindings";
 import Menu from "../app/Menu";
 import { useHost } from "../app/platform";
 import type { ManagementStatus, NamedWorkspace, WorkspaceEdit, WorkspaceLayout, WorkspaceState } from "./api";
-import { Segmented } from "../app/controls";
+import LayoutPicker from "./LayoutPicker";
 import WorkspaceActions from "./WorkspaceActions";
 
-import { displayState, matchDisplay, plateStyle, PLATES, type Displays } from "./presentation";
+import { displayPreference, displayState, matchDisplay, plateStyle, PLATES, type Displays } from "./presentation";
 
 export function ColourPicker({ color, onChange, disabled, index }: {
   color: string | null;
@@ -39,23 +39,16 @@ export function WorkspaceStatus({ row, status }: { row: NamedWorkspace; status: 
   return <>{label}</>;
 }
 
-export function DisplayPicker({ label, value, displays, automatic, onChange, disabled, local = false }: {
+export function DisplayPicker({ label, value, displays, automatic, onChange, disabled }: {
   label: string;
   value: string;
   displays: Displays;
   automatic: string;
   onChange: (display: string) => void;
   disabled?: boolean;
-  local?: boolean;
 }) {
   const defaultOption = <option value="">{automatic}</option>;
   const matched = matchDisplay(value, displays);
-  const preference = (display: Displays[number]) => {
-    if (matched === display) return value;
-    if (display.builtIn) return "built-in";
-    if (!local && displays.filter((candidate) => candidate.name.toLowerCase() === display.name.toLowerCase()).length === 1) return display.name;
-    return display.id;
-  };
   return (
     <label className="ws-field">
       <span>{label}</span>
@@ -63,7 +56,7 @@ export function DisplayPicker({ label, value, displays, automatic, onChange, dis
         {defaultOption}
         {value && !matched && <option value={value}>{value} · Not connected</option>}
         {displays.map((display) => (
-          <option key={display.id} value={preference(display)}>
+          <option key={display.id} value={matched === display ? value : displayPreference(display, displays)}>
             {display.name}{display.primary ? " · Main" : ""}
           </option>
         ))}
@@ -142,7 +135,7 @@ export default function WorkspaceInspector({ row, index, total, status, benches,
       </header>
       <section className="ws-card">
         <h3>Display</h3>
-        <DisplayPicker label="Preferred display" value={row.display} displays={status.displays} automatic="Main display" local disabled={disabled}
+        <DisplayPicker label="Preferred display" value={row.display} displays={status.displays} automatic="Main display" disabled={disabled}
           onChange={(display) => edit({ kind: "display", name: row.name, display })} />
         <div className="ws-field">
           <span>Shows on</span>
@@ -151,14 +144,10 @@ export default function WorkspaceInspector({ row, index, total, status, benches,
         </div>
       </section>
       <section className="ws-card" aria-labelledby={`${switchReasonId}-layout`}>
-        <h3 id={`${switchReasonId}-layout`}>Layout</h3>
-        <Segmented<"default" | WorkspaceLayout> label={`Layout for ${row.name}`} size="sm" value={row.layout ?? "default"}
-          onChange={(layout) => edit({ kind: "layout", name: row.name, layout: layout === "default" ? null : layout })}
-          options={[
-            { value: "default", label: `Display default · ${displayLayout === "accordion" ? "Accordion" : "Tiles"}`, disabled: disabled ? editBlockedReason : undefined },
-            { value: "tiles", label: "Tiles", disabled: disabled ? editBlockedReason : undefined },
-            { value: "accordion", label: "Accordion", disabled: disabled ? editBlockedReason : undefined },
-          ]} />
+        <h3 id={`${switchReasonId}-layout`}>Default Layout</h3>
+        <LayoutPicker label={`Layout for ${row.name}`} disabled={disabled} value={row.layout ?? null}
+          inherited={{ title: "Display default", layout: displayLayout }}
+          onChange={(layout: WorkspaceLayout | null) => edit({ kind: "layout", name: row.name, layout })} />
         <p className="ws-muted">{row.layout ? `${row.name} uses ${row.layout === "accordion" ? "Accordion" : "Tiles"} on every display.` : `${row.name} follows its display's layout.`}</p>
       </section>
       <section className="ws-card">

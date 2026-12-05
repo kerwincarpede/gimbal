@@ -23,7 +23,7 @@
 .ws-list-pane, .ws-inspector { min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 20px 14px; }
 .ws-list-pane[hidden], .ws-inspector[hidden] { display: none; }
 .ws-list-pane { background: var(--chrome); }
-.ws-inspector { padding-inline: clamp(16px, 3vw, 42px); }
+.ws-inspector { padding: 12px clamp(8px, 1vw, 16px); }
 .ws-inspector-content { width: 100%; max-width: 740px; margin-inline: auto; display: flex; flex-direction: column; gap: 14px; }
 .ws-list-head, .ws-inspector-head { display: flex; align-items: center; gap: 8px; }
 .ws-list-head h1 { margin-right: auto; }

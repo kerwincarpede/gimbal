@@ -1,3 +1,5 @@
+import { displayLabel } from "./presentation";
+
 export type InnerGap = number | { horizontal?: number; vertical?: number };
 
 export type Side = "top" | "bottom" | "left" | "right";
@@ -94,14 +96,15 @@ export function setGap(settings: TilingSettings, field: keyof Gaps, value: numbe
 export function ruleFor(rules: DisplayRule[], display: DisplayInfo, displays: DisplayInfo[]): number {
   const byId = rules.findIndex((rule) => rule.id === display.id);
   if (byId >= 0) return byId;
-  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-  const exact = rules.findIndex((rule) => !rule.id && rule.name !== undefined && same(rule.name, display.name));
-  if (exact >= 0) return exact;
+  const label = displayLabel(display.name);
+  if (!label) return -1;
+  const exact = rules.findIndex((rule) => rule.id === undefined && rule.name !== undefined && displayLabel(rule.name) === label);
+  if (exact >= 0) return displays.filter((other) => displayLabel(other.name) === label).length === 1 ? exact : -1;
   return rules.findIndex((rule) => {
-    if (rule.id || !rule.name) return false;
-    const wanted = rule.name.toLowerCase();
-    if (displays.some((other) => same(other.name, wanted))) return false;
-    const matches = displays.filter((other) => other.name.toLowerCase().includes(wanted));
+    if (rule.id !== undefined || !rule.name) return false;
+    const wanted = displayLabel(rule.name);
+    if (!wanted || displays.some((other) => displayLabel(other.name) === wanted)) return false;
+    const matches = displays.filter((other) => displayLabel(other.name).includes(wanted));
     return matches.length === 1 && matches[0].id === display.id;
   });
 }
@@ -170,8 +173,9 @@ export function setRuleValue(rule: DisplayRule, field: keyof Gaps, value: number
 }
 
 export function newRule(display: DisplayInfo, displays: DisplayInfo[]): DisplayRule {
-  const shared = displays.filter((other) => other.name.toLowerCase() === display.name.toLowerCase()).length > 1;
-  return shared ? { id: display.id } : { name: display.name };
+  const label = displayLabel(display.name);
+  const shared = displays.some((other) => other.id !== display.id && displayLabel(other.name) === label);
+  return shared || !label ? { id: display.id } : { name: display.name.trim() };
 }
 
 /** Gives one display its own layout, or returns it to the default with `null`. A rule left with only its match is removed. */
@@ -180,7 +184,7 @@ export function setDisplayLayout(settings: TilingSettings, display: DisplayInfo,
   const index = ruleFor(rules, display, displays);
   if (index < 0) {
     if (!layout) return settings;
-    return { ...settings, displays: [...rules, { id: display.id, layout }] };
+    return { ...settings, displays: [...rules, { ...newRule(display, displays), layout }] };
   }
   const next: DisplayRule = { ...rules[index] };
   if (layout) next.layout = layout;

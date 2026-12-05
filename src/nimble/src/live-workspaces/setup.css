@@ -99,3 +99,19 @@
 @media (prefers-reduced-motion: reduce) {
   .ws-chip, .ws-choice { transition: none; }
 }
+
+.ws-layout-options { grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px), 1fr)); }
+.ws-layout-inherit { grid-column: 1 / -1; align-items: center; }
+.ws-layout-tile { display: grid; grid-template-columns: auto 1fr; align-content: start; gap: 6px; }
+.ws-layout-tile small, .ws-layout-preview { grid-column: 1 / -1; }
+.ws-layout-tile:has(input:disabled) { color: var(--ink-3); cursor: default; }
+.ws-layout-tile .ws-layout-preview { position: relative; display: block; height: 44px; background: var(--sunk); border-radius: 5px; }
+.ws-layout-preview i { position: absolute; inset: 5px 51% 5px 5px; background: var(--surface); border: 1px solid var(--ink-3); border-radius: 3px; }
+.ws-layout-preview.tiles i:nth-child(2) { inset: 5px 5px 51% 51%; }
+.ws-layout-preview.tiles i:last-child { inset: 51% 5px 5px 51%; }
+.ws-layout-preview.accordion i { right: 32%; }
+.ws-layout-preview.accordion i:nth-child(2) { left: 16%; right: 16%; }
+.ws-layout-preview.accordion i:last-child { left: 32%; right: 5px; }
+.ws-layout-preview.zones i { inset: 5px 68% 5px 5px; border-style: dashed; }
+.ws-layout-preview.zones i:nth-child(2) { left: 35%; right: 35%; }
+.ws-layout-preview.zones i:last-child { left: 68%; right: 5px; }

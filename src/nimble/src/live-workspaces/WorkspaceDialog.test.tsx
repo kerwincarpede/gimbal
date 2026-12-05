@@ -61,7 +61,7 @@ describe("New Workspace", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "No keys for now" }));
     expect(onSave).not.toHaveBeenCalled();
     fireEvent.submit(document.querySelector("form")!);
-    expect(onSave).toHaveBeenCalledWith({ kind: "create", name: "Design", color: null, display: "D", position: 1 });
+    expect(onSave).toHaveBeenCalledWith({ kind: "create", name: "Design", color: null, display: "DELL", position: 1 });
     expect(onKeys).not.toHaveBeenCalled();
   });
 
@@ -88,7 +88,7 @@ describe("New Workspace", () => {
 
   it("opens with a shelf's display, and Cancel creates nothing", () => {
     const { onSave, onClose } = open({ kind: "create", display: "D" });
-    expect(screen.getByLabelText("Display")).toHaveValue("D");
+    expect(screen.getByLabelText("Display")).toHaveValue("DELL");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onClose).toHaveBeenCalled();
     expect(onSave).not.toHaveBeenCalled();

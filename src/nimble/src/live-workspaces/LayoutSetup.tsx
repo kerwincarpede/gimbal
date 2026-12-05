@@ -1,9 +1,10 @@
+import LayoutPicker from "./LayoutPicker";
 import { keyLabel } from "../app/keys";
 import { useHost } from "../app/platform";
 import { SHORT_RULE_NAMES } from "./ruleModel";
 import { Switch } from "../app/controls";
 import { ChoiceCards, NumberField, type SetupProps } from "./SetupControls";
-import { DEFAULT_ACCORDION, DEFAULT_ANIMATION_MS, LAYOUT_CHOICES, MAX_ANIMATION_MS, type Easing, type TilingSettings } from "./tiling";
+import { DEFAULT_ACCORDION, DEFAULT_ANIMATION_MS, MAX_ANIMATION_MS, type Easing, type TilingSettings } from "./tiling";
 
 function commandKey(direct: Record<string, unknown>, command: string) {
   return Object.entries(direct).find(([, value]) => value === command)?.[0];
@@ -31,11 +32,10 @@ export default function LayoutSetup({ snapshot, disabled, save, saveStatus, open
         {saveStatus}
       </header>
       <section className="ws-card" aria-labelledby="ws-layout-title">
-        <h3 id="ws-layout-title">Layout</h3>
+        <h3 id="ws-layout-title">Default Layout</h3>
         <p className="ws-muted">The default for every Workspace</p>
-        <ChoiceCards label="Layout" value={layout} disabled={disabled}
-          onChange={(next) => void save((current) => ({ ...current, layout: next }))}
-          options={LAYOUT_CHOICES} />
+        <LayoutPicker label="Default Layout" value={layout} disabled={disabled}
+          onChange={(next) => void save((current) => ({ ...current, layout: next }))} />
         {layout === "accordion" && <p className="ws-muted">
           Accordion offset · {tiling.accordionPadding ?? DEFAULT_ACCORDION} pt{" "}
           <button type="button" className="ws-link" onClick={openSpacing}>Edit in Spacing</button>

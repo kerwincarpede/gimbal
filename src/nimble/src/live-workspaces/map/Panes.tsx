@@ -1,14 +1,14 @@
 import type { ReactNode } from "react";
-import type { ManagementStatus, NamedWorkspace } from "../api";
+import type { ManagementStatus, NamedWorkspace, WorkspaceLayout } from "../api";
 import { displayState, plateStyle } from "../presentation";
 import { BAR_PART_NAMES, guidance, type Selection } from "../selection";
-import { LAYOUT_CHOICES, setDisplayLayout, type TilingSettings } from "../tiling";
+import { setDisplayLayout, type TilingSettings } from "../tiling";
 import { displayLayout } from "./layout";
 import { BarControls, DisplayBarControls, FocusControls, NumbersControls, ReadingControls } from "./BarFocusPanes";
 import DesktopSummary from "./DesktopSummary";
 import DisplayGaps from "./DisplayGaps";
 import { NotConnectedPane } from "./NotConnected";
-import { ChoiceCards } from "../SetupControls";
+import LayoutPicker from "../LayoutPicker";
 import type { NotConnected } from "./remembered";
 
 export function PaneHeader({ title, selection, saveStatus, guide = guidance(selection) }: { title: string; selection: Selection; saveStatus?: ReactNode; guide?: string }) {
@@ -41,6 +41,10 @@ export interface MapPaneProps {
 export default function MapPane({ selection, status, rows, tiling, macos, saveStatus, onSelect, onCreate, barOn = true, onBarChanged = () => {}, saveTiling, away = [], onForget }: MapPaneProps) {
   const display = "display" in selection ? status.displays.find((screen) => screen.id === selection.display) : undefined;
   const name = display?.name ?? "every display";
+  const resolved = displayLayout(tiling, display, status.displays);
+  const layoutPicker = <LayoutPicker label={`Layout on ${name}`} disabled={!display || !saveTiling}
+    value={resolved.own ? resolved.layout : null} inherited={{ title: "Global default", layout: tiling?.layout ?? "tiles" }}
+    onChange={(layout: WorkspaceLayout | null) => display && saveTiling?.((settings) => setDisplayLayout(settings, display, status.displays, layout))} />;
   switch (selection.kind) {
     case "desktop":
     case "guide":
@@ -59,8 +63,7 @@ export default function MapPane({ selection, status, rows, tiling, macos, saveSt
         </>;
       }
       const own = rows.map((row, index) => ({ row, index, state: displayState(row, status) }))
-        .filter(({ state }) => (state.state?.displayId ?? status.displays.find((screen) => screen.name === state.label)?.id) === selection.display);
-      const { layout, own: ownLayout } = displayLayout(tiling, display, status.displays);
+        .filter(({ state }) => state.display?.id === selection.display);
       return <>
         <PaneHeader title={display?.name ?? "Display"} selection={selection} saveStatus={saveStatus} />
         <section className="ws-card">
@@ -76,15 +79,8 @@ export default function MapPane({ selection, status, rows, tiling, macos, saveSt
           </ul>
         </section>
         <section className="ws-card" aria-labelledby="ws-display-layout">
-          <h3 id="ws-display-layout">Layout</h3>
-          <label className="ws-field"><span>Layout on {name}</span>
-            <select value={ownLayout ? layout : ""} disabled={!display || !saveTiling}
-              onChange={(event) => display && saveTiling?.((settings) => setDisplayLayout(settings, display, status.displays, (event.currentTarget.value || null) as "tiles" | "accordion" | null))}>
-              <option value="">Default · {(tiling?.layout ?? "tiles") === "accordion" ? "Accordion" : "Tiles"}</option>
-              <option value="tiles">Tiles</option>
-              <option value="accordion">Accordion</option>
-            </select>
-          </label>
+          <h3 id="ws-display-layout">Default Layout</h3>
+          {layoutPicker}
           <p className="ws-muted">A Workspace with its own layout keeps it on every display. Select the windows on the map for gaps.</p>
         </section>
         {macos && (barOn
@@ -108,16 +104,11 @@ export default function MapPane({ selection, status, rows, tiling, macos, saveSt
         <FocusControls />
       </>;
     case "layout": {
-      const { layout, own } = displayLayout(tiling, display, status.displays);
-      const choose = (value: "tiles" | "accordion" | null) => display && saveTiling?.((settings) => setDisplayLayout(settings, display, status.displays, value));
       return <>
-        <PaneHeader title={`Layout on ${display?.name ?? "this display"}`} selection={selection} saveStatus={saveStatus} />
+        <PaneHeader title="Default Layout" selection={selection} saveStatus={saveStatus} />
         <section className="ws-card ws-layout-choice">
-          <h3>Layout</h3>
-          <ChoiceCards label={`Layout on ${display?.name ?? "this display"}`} value={layout} options={LAYOUT_CHOICES}
-            disabled={!display || !saveTiling} onChange={choose} />
-          <p className="ws-muted">{own ? "This display has its own layout." : "Uses the default from Layout and spacing."}</p>
-          {own && <button type="button" className="btn" disabled={!saveTiling} onClick={() => choose(null)}>Use the default</button>}
+          <h3>{name}</h3>
+          {layoutPicker}
         </section>
         {display && <DisplayGaps display={display} displays={status.displays} tiling={tiling} saveTiling={saveTiling} />}
       </>;

@@ -329,24 +329,24 @@ pub struct HookConfig {
     pub focus_changed: Option<String>,
 }
 
+use crate::runtime::known_displays::display_label;
+
 pub fn named_display<'a, T>(
     wanted: &str,
     displays: &'a [T],
     name: impl Fn(&T) -> &str,
 ) -> Option<&'a T> {
+    let wanted = display_label(wanted);
     if wanted.is_empty() {
         return None;
     }
-    if let Some(exact) = displays
-        .iter()
-        .find(|d| name(d).eq_ignore_ascii_case(wanted))
-    {
-        return Some(exact);
+    let mut exact = displays.iter().filter(|d| display_label(name(d)) == wanted);
+    if let Some(first) = exact.next() {
+        return exact.next().is_none().then_some(first);
     }
-    let wanted = wanted.to_lowercase();
     let mut partial = displays
         .iter()
-        .filter(|d| name(d).to_lowercase().contains(&wanted));
+        .filter(|d| display_label(name(d)).contains(&wanted));
     match (partial.next(), partial.next()) {
         (Some(only), None) => Some(only),
         _ => None,
@@ -493,19 +493,26 @@ impl TilingConfig {
             .displays
             .iter()
             .filter(|rule| rule.id.is_none())
-            .filter_map(|rule| rule.name.as_deref())
-            .filter(|wanted| names.iter().any(|n| n.eq_ignore_ascii_case(wanted)))
-            .map(str::to_owned)
+            .filter_map(|rule| rule.name.as_deref().map(display_label))
+            .filter(|wanted| names.iter().any(|n| display_label(n) == *wanted))
             .collect();
-        for rule in &mut self.displays {
-            if rule.id.is_none()
-                && let Some(wanted) = &rule.name
-                && let Some(found) = named_display(wanted, names, |n| n)
-                && !exact.iter().any(|e| e.eq_ignore_ascii_case(found))
-            {
-                rule.name = Some((*found).to_owned());
+        self.displays.retain_mut(|rule| {
+            if rule.id.is_some() {
+                return true;
             }
-        }
+            let Some(wanted) = &rule.name else {
+                return false;
+            };
+            let Some(found) = named_display(wanted, names, |n| n) else {
+                return false;
+            };
+            let label = display_label(found);
+            if label != display_label(wanted) && exact.contains(&label) {
+                return false;
+            }
+            rule.name = Some(label);
+            true
+        });
         self
     }
 
@@ -514,12 +521,16 @@ impl TilingConfig {
             .iter()
             .find(|rule| rule.id.as_deref() == Some(id))
             .or_else(|| {
+                let name = display_label(name);
+                if name.is_empty() {
+                    return None;
+                }
                 self.displays.iter().find(|rule| {
                     rule.id.is_none()
                         && rule
                             .name
                             .as_deref()
-                            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+                            .is_some_and(|n| display_label(n) == name)
                 })
             })
     }
@@ -764,6 +775,23 @@ mod tests {
             InnerGaps::all(5)
         );
         assert_eq!(named_display("", &names, |n| n), None);
+    }
+
+    #[test]
+    fn duplicate_labels_only_apply_the_rule_for_the_selected_id() {
+        let config = TilingConfig::from_namespace(Some(&json!({
+            "displays": [{"name": "DELL", "inner": 2}, {"id": "second", "inner": 4}]
+        })))
+        .unwrap();
+        let both = config.clone().with_display_names(&["DELL", "dell"]);
+        assert_eq!(both.inner_for("first", "DELL"), InnerGaps::all(8));
+        assert_eq!(both.inner_for("second", "dell"), InnerGaps::all(4));
+        assert_eq!(
+            config
+                .with_display_names(&["dell"])
+                .inner_for("new", "dell"),
+            InnerGaps::all(2)
+        );
     }
 
     #[test]

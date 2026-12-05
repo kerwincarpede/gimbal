@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::layout::Layout;
 use super::preset::{self, Preset};
+use crate::runtime::known_displays::display_label;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
@@ -19,6 +20,8 @@ pub struct BarSettings {
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DisplaySettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub layout: String,
     pub widgets: Vec<WidgetSetting>,
 }
@@ -83,6 +86,62 @@ fn stored_layout(stored: &str) -> &'static str {
 }
 
 impl BarSettings {
+    pub(super) fn saved_key<'a>(
+        &'a self,
+        id: &str,
+        connected: &[(String, String, bool)],
+    ) -> Option<&'a str> {
+        if let Some((key, _)) = self.displays.get_key_value(id) {
+            return Some(key);
+        }
+        let (_, name, _) = connected.iter().find(|(screen, _, _)| screen == id)?;
+        let wanted = display_label(name);
+        if wanted.is_empty()
+            || connected
+                .iter()
+                .filter(|(_, label, _)| display_label(label) == wanted)
+                .count()
+                != 1
+        {
+            return None;
+        }
+        let mut matches = self.displays.iter().filter(|(key, choice)| {
+            choice
+                .name
+                .as_ref()
+                .is_some_and(|label| display_label(label) == wanted)
+                && !connected.iter().any(|(screen, _, _)| screen == *key)
+        });
+        let (key, _) = matches.next()?;
+        matches.next().is_none().then_some(key)
+    }
+
+    pub(super) fn choice(&self, id: &str, connected: &[(String, String, bool)]) -> DisplaySettings {
+        self.saved_key(id, connected)
+            .and_then(|key| self.displays.get(key))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn change_connected(
+        &mut self,
+        change: DisplayChange,
+        connected: &[(String, String, bool)],
+    ) -> Result<(), String> {
+        let (_, name, _) = connected
+            .iter()
+            .find(|(id, _, _)| id == &change.id)
+            .ok_or("This display is no longer connected.")?;
+        let previous = self.saved_key(&change.id, connected).map(str::to_owned);
+        let mut choice = previous
+            .and_then(|id| self.displays.remove(&id))
+            .unwrap_or_default();
+        choice.name = Some(name.clone());
+        self.displays.insert(change.id.clone(), choice);
+        self.change(change);
+        Ok(())
+    }
+
     fn change(&mut self, change: DisplayChange) {
         let entry = self.displays.entry(change.id).or_default();
         if let Some(layout) = change.layout {
@@ -103,7 +162,8 @@ impl BarSettings {
         self.displays
             .iter()
             .filter(|(id, choice)| {
-                !connected.contains(&id.as_str()) && **choice != DisplaySettings::default()
+                !connected.contains(&id.as_str())
+                    && (!choice.layout.is_empty() || !choice.widgets.is_empty())
             })
             .map(|(id, _)| id.clone())
             .collect()
@@ -121,10 +181,23 @@ impl BarSettings {
 #[cfg(target_os = "macos")]
 pub(super) fn load(app: &tauri::AppHandle) -> BarSettings {
     use tauri::Manager;
-    app.state::<crate::runtime::RuntimeState>()
+    let runtime = app.state::<crate::runtime::RuntimeState>();
+    let mut settings: BarSettings = runtime
         .setting("bar")
         .and_then(|value| serde_json::from_value(value).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if settings
+        .displays
+        .values()
+        .any(|choice| choice.name.is_none())
+    {
+        for known in runtime.known_displays() {
+            if let Some(choice) = settings.displays.get_mut(&known.id) {
+                choice.name.get_or_insert(known.name);
+            }
+        }
+    }
+    settings
 }
 
 #[cfg(target_os = "macos")]
@@ -184,6 +257,7 @@ pub(crate) async fn bar_settings(
                 };
                 SystemLauncher.spawn_detached("open", &[pane.into()])?;
             }
+            let connected = super::connected_displays(&app);
             if enabled.is_some() || display.is_some() || preset.is_some() || forget.is_some() {
                 let runtime = app.state::<crate::runtime::RuntimeState>();
                 let mut settings = load(&app);
@@ -193,7 +267,7 @@ pub(crate) async fn bar_settings(
                 if let Some(display) = display {
                     let change: DisplayChange =
                         serde_json::from_value(display).map_err(|e| e.to_string())?;
-                    settings.change(change);
+                    settings.change_connected(change, &connected)?;
                 }
                 if let Some(id) = &forget {
                     settings.forget(id);
@@ -211,17 +285,19 @@ pub(crate) async fn bar_settings(
             }
             let saved = load(&app);
             let ai_configured = super::ai_usage::configured(&app);
-            let connected = super::connected_displays(&app);
-            let ids: Vec<&str> = connected.iter().map(|(id, _, _)| id.as_str()).collect();
+            let ids: Vec<&str> = connected
+                .iter()
+                .filter_map(|(id, _, _)| saved.saved_key(id, &connected))
+                .collect();
             let kept = saved.kept(&ids);
             let displays = connected
-                .into_iter()
+                .iter()
                 .map(|(id, name, notched)| {
-                    let choice = saved.displays.get(&id).cloned().unwrap_or_default();
+                    let choice = saved.choice(id, &connected);
                     DisplayStatus {
-                        id,
-                        name,
-                        notched,
+                        id: id.clone(),
+                        name: name.clone(),
+                        notched: *notched,
                         layout: stored_layout(&choice.layout).into(),
                         widgets: with_ai_default(choice.widgets, ai_configured),
                     }
@@ -332,6 +408,35 @@ mod tests {
         assert_eq!(loaded.displays["built-in"].layout, "");
         assert!(
             settings::check_settings(&json!({"bar": {"displays": {"x": {"layout": 3}}}})).is_err()
+        );
+    }
+
+    #[test]
+    fn a_unique_name_recovers_bar_settings_after_the_display_id_changes() {
+        let mut bar = BarSettings::default();
+        let change = |id: &str, layout: &str| DisplayChange {
+            id: id.into(),
+            layout: Some(layout.into()),
+            widgets: None,
+        };
+        bar.change_connected(
+            change("old", "rail-left"),
+            &[("old".into(), "Studio".into(), false)],
+        )
+        .unwrap();
+        let screens = [
+            ("new".into(), "Studio".into(), false),
+            ("other".into(), "Studio".into(), false),
+        ];
+        assert!(bar.saved_key("new", &screens).is_none());
+        assert_eq!(bar.choice("new", &screens[..1]).layout, "rail-left");
+        bar.change_connected(change("new", "rail-right"), &screens[..1])
+            .unwrap();
+        assert!(!bar.displays.contains_key("old"));
+        assert_eq!(bar.choice("new", &screens).layout, "rail-right");
+        assert!(
+            bar.change_connected(change("old", "rail-left"), &screens)
+                .is_err()
         );
     }
 

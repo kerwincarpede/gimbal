@@ -500,6 +500,8 @@ describe("Layout", () => {
     expect(screen.getByText("OpenWhispr follows focus instead")).toBeVisible();
     expect(screen.queryByRole("region", { name: "Switching" })).toBeNull();
     expect(screen.queryByRole("radio", { name: /Isolated/ })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Default Layout" })).toBeVisible();
+    expect(screen.getByRole("radio", { name: "Zones" })).toBeDisabled();
     fireEvent.click(screen.getByRole("radio", { name: /Accordion/ }));
     await waitFor(() => expect(saves).toHaveLength(1));
     expect(saves[0].layout).toBe("accordion");

@@ -32,7 +32,7 @@ export default function DesktopSummary({ status, rows, away, macos, onSelect, on
         {management && <p className="ws-muted">{management}</p>}
         <ul className="ws-now">
           {status.displays.map((display) => {
-            const here = states.filter(({ state }) => (state.state?.displayId ?? status.displays.find((screen) => screen.name === state.label)?.id) === display.id);
+            const here = states.filter(({ state }) => state.display?.id === display.id);
             const showing = here.find(({ state }) => state.state?.active || state.state?.focused);
             const windows = showing?.state.state?.members ?? 0;
             return (

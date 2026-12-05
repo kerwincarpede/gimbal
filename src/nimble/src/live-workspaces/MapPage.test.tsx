@@ -77,7 +77,7 @@ describe("the Workspaces map", () => {
     fireEvent.dragStart(chip.closest("li")!, { dataTransfer: { setData: () => {}, effectAllowed: "" } });
     fireEvent.dragOver(target);
     fireEvent.drop(target);
-    await waitFor(() => expect(edits).toContainEqual({ kind: "display", name: "Code", display: "D" }));
+    await waitFor(() => expect(edits).toContainEqual({ kind: "display", name: "Code", display: "DELL" }));
     expect(await screen.findByText(/Moved Code to DELL\./)).toBeVisible();
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Workspaces on DELL" })).getByRole("button", { name: "Code, Workspace 1" })).toBeVisible());
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));

@@ -5,7 +5,7 @@ import { plateStyle } from "./presentation";
 import type { BehaviourPage } from "./selection";
 
 export interface RailEntry {
-  page: BehaviourPage | "spacing";
+  page: BehaviourPage | "spacing" | "focus";
   icon: IconName;
   title: string;
   summary: string;
@@ -14,11 +14,11 @@ export interface RailEntry {
 export default function WorkspaceRail({ rows, selected, current, entries, canCreate, onOpen, onSetup, onCreate, navRef }: {
   rows: NamedWorkspace[];
   selected: number;
-  current: BehaviourPage | "spacing" | null;
+  current: RailEntry["page"] | null;
   entries: RailEntry[];
   canCreate: boolean;
   onOpen: (index: number) => void;
-  onSetup: (page: BehaviourPage | "spacing") => void;
+  onSetup: (page: RailEntry["page"]) => void;
   onCreate: () => void;
   navRef?: Ref<HTMLElement>;
 }) {

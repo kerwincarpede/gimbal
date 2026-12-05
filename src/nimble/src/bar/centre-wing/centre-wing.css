@@ -17,6 +17,10 @@
 }
 
 .centre-wing[data-notched] { --wing-camera: min(var(--wing-limit), calc(var(--bar-camera-width) + 16px)); }
+.centre-wing:not(:has(.bar-leading > *, .bar-trailing > *, nav > *)) {
+  visibility: hidden;
+  inline-size: 1px;
+}
 .centre-wing[data-preparing] { visibility: hidden; }
 .centre-wing-camera { grid-column: 2; background: var(--bar-bg); }
 .centre-wing-left { grid-column: 1; }

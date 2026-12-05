@@ -23,10 +23,13 @@ impl Named {
     fn preferred_screen<'a>(&self, screens: &'a [Screen]) -> Option<&'a Screen> {
         screens
             .iter()
-            .find(|s| {
-                s.id == self.display
-                    || s.name.eq_ignore_ascii_case(&self.display)
-                    || (self.display == "built-in" && s.built_in)
+            .find(|s| s.id == self.display)
+            .or_else(|| {
+                let mut built_in = screens
+                    .iter()
+                    .filter(|s| self.display == "built-in" && s.built_in);
+                let first = built_in.next()?;
+                built_in.next().is_none().then_some(first)
             })
             .or_else(|| named_display(&self.display, screens, |s| &s.name))
     }
@@ -121,6 +124,25 @@ impl Desks {
         if let Some(screen) = self.config.named[index].screen(screens) {
             self.select_on(&screen.id, name);
         }
+    }
+
+    pub fn restore_selection(
+        &mut self,
+        screens: &[Screen],
+        selected: &BTreeMap<String, String>,
+        current: &str,
+    ) {
+        for (screen, desk) in selected {
+            if self
+                .config
+                .index(desk)
+                .and_then(|index| self.config.named[index].screen(screens))
+                .is_some_and(|found| &found.id == screen)
+            {
+                self.select_on(screen, desk);
+            }
+        }
+        self.select(current, screens);
     }
 
     fn select_on(&mut self, screen: &str, name: &str) {
@@ -1058,6 +1080,34 @@ mod tests {
         assert_eq!(display("55").as_deref(), Some("d"));
         assert_eq!(display("dell").as_deref(), Some("a"));
         assert_eq!(display("").as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn workspace_names_follow_the_display_but_do_not_choose_between_duplicate_labels() {
+        let displays = |id: &str, twin: bool| {
+            let mut entries = vec![
+                json!({"id":"main","name":"Laptop","primary":true,
+                    "workArea":{"x":0,"y":0,"width":1000,"height":800}}),
+                json!({"id":id,"name":"Écran","primary":false,
+                    "workArea":{"x":1000,"y":0,"width":800,"height":500}}),
+            ];
+            if twin {
+                entries.push(json!({"id":"twin","name":"éCRAN","primary":false,
+                    "workArea":{"x":1800,"y":0,"width":800,"height":500}}));
+            }
+            crate::tiling::screens(&json!(entries))
+        };
+        let config = Config::parse(Some(&json!({"named":[
+            {"name":"Code","display":"Écran"}, {"name":"Mail","display":"old"}
+        ]})))
+        .unwrap();
+        let screen = |index: usize, screens: &[Screen]| {
+            config.named[index].screen(screens).map(|s| s.id.clone())
+        };
+        assert_eq!(screen(0, &displays("old", false)).as_deref(), Some("old"));
+        assert_eq!(screen(0, &displays("new", false)).as_deref(), Some("new"));
+        assert_eq!(screen(0, &displays("old", true)).as_deref(), Some("main"));
+        assert_eq!(screen(1, &displays("old", true)).as_deref(), Some("old"));
     }
 
     #[test]

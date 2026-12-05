@@ -14,17 +14,30 @@ export function plateStyle(color: string | null, index: number): CSSProperties {
 
 export type Displays = ManagementStatus["displays"];
 
-export function matchDisplay(wanted: string, displays: Displays) {
-  if (!wanted) return;
-  const exact = displays.find((display) =>
-    display.id === wanted || display.name.toLowerCase() === wanted.toLowerCase() || (wanted === "built-in" && display.builtIn));
-  if (exact) return exact;
-  const matches = displays.filter((display) => display.name.toLowerCase().includes(wanted.toLowerCase()));
-  return matches.length === 1 ? matches[0] : undefined;
+export function displayLabel(name: string): string {
+  return name.trim().toLowerCase();
 }
 
-function displayName(wanted: string, displays: Displays) {
-  return matchDisplay(wanted, displays)?.name ?? (wanted || "Main display");
+export function displayPreference(display: Displays[number], displays: Displays): string {
+  if (display.builtIn && matchDisplay("built-in", displays)?.id === display.id) return "built-in";
+  const name = display.name.trim();
+  return matchDisplay(name, displays)?.id === display.id ? name : display.id;
+}
+
+export function matchDisplay(wanted: string, displays: Displays): Displays[number] | undefined {
+  if (!wanted) return;
+  const byId = displays.find((display) => display.id === wanted);
+  if (byId) return byId;
+  if (wanted === "built-in") {
+    const builtIn = displays.filter((display) => display.builtIn);
+    if (builtIn.length === 1) return builtIn[0];
+  }
+  const label = displayLabel(wanted);
+  if (!label) return;
+  const exact = displays.filter((display) => displayLabel(display.name) === label);
+  if (exact.length) return exact.length === 1 ? exact[0] : undefined;
+  const matches = displays.filter((display) => displayLabel(display.name).includes(label));
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 export function displayState(row: NamedWorkspace, status: ManagementStatus) {
@@ -35,8 +48,8 @@ export function displayState(row: NamedWorkspace, status: ManagementStatus) {
   const resolved = status.displays.find((display) => display.id === state?.displayId)
     ?? preferred ?? status.displays.find((display) => display.primary) ?? status.displays[0];
   const fallback = state?.fallback ?? (!!wanted && !preferred && !!resolved);
-  const label = resolved?.name ?? displayName(wanted, status.displays);
-  return { state, fallback, label, wanted };
+  const label = resolved?.name ?? (wanted || "Main display");
+  return { state, fallback, label, wanted, display: resolved };
 }
 
 export function reorderHint(platform: Platform) {

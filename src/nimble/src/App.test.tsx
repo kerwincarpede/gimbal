@@ -200,15 +200,15 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "Open a whole project in one go" })).toBeInTheDocument();
   });
 
-  it("opens the focus highlight's settings from its pane on the Workspaces page", async () => {
+  it("shows every focus highlight setting in its pane on the Workspaces page", async () => {
     backend();
     localStorage.setItem("nimble.view", "focus");
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Focus highlight" })).toBeInTheDocument();
     expect(localStorage.getItem("nimble.view")).toBe("live-workspaces");
-    fireEvent.click(screen.getByRole("button", { name: "More options…" }));
-    const dialog = await screen.findByRole("dialog", { name: "Focus highlight" });
-    expect(await within(dialog).findByRole("switch", { name: "Highlight the focused window" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("switch", { name: "Highlight the focused window" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("radiogroup", { name: "Presets" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("shows each saved leader's key in the toolbar and opens that leader in Leader Cuts", async () => {

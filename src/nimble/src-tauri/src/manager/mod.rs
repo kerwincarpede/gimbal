@@ -1430,6 +1430,15 @@ impl Manager {
             if !state.observation.supported {
                 return Ok(());
             }
+            if !state.quitting {
+                let screens = crate::tiling::screens(&state.observation.displays);
+                let tiler = self.tiler.lock().unwrap();
+                if let Err(error) =
+                    tiler.save_restart(&screens, state.desks.view(&screens), state.desks.focus().0)
+                {
+                    eprintln!("Could not save the tiling layout before quitting: {error}");
+                }
+            }
             state.quitting = true;
             state.requested = false;
             state.paused = false;
@@ -1532,6 +1541,13 @@ impl Manager {
             state.pending_exclusion_releases.clone(),
         );
         let topology = Self::check_isolation(state, tiler, &screens);
+        let restoring = state.tiling() && !screens.is_empty() && tiler.restart.pending.is_some();
+        if restoring && let Some(saved) = &tiler.restart.pending {
+            state
+                .desks
+                .restore_selection(&screens, &saved.selected, &saved.current);
+            state.actions.rebase(Some(state.desks.focus().0));
+        }
         let overlay = if state.tiling_config.excludes_macos(
             Some(&state.desks.config.overlay),
             &state.desks.config.overlay,
@@ -1556,9 +1572,13 @@ impl Manager {
                 for (id, desk) in tiler.take_reassigned() {
                     state.desks.assign(id, &desk);
                 }
+                let focused = tiler.focused();
+                if restoring && tiler.restart.pending.is_none() {
+                    state.desks.acknowledge_focus(focused);
+                }
                 state.desks.observe_with_mode(
                     &tiler.observed,
-                    tiler.focused(),
+                    focused,
                     &screens,
                     topology.is_some(),
                 );
@@ -1803,6 +1823,9 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
         {
             use tauri::Manager as _;
             let runtime = app.state::<crate::runtime::RuntimeState>();
+            manager.tiler.lock().unwrap().restart = crate::tiling::restart::Restart::open(
+                runtime.workspace_data().join("tiling-layout.json"),
+            );
             let path = runtime.workspace_data().join("desk-recovery.json");
             let mut state = manager.state.lock().unwrap();
             state.workspace_edit_pending = runtime.store().has_workspace_edit();
@@ -4183,6 +4206,68 @@ mod tests {
         });
         manager.refresh();
         manager
+    }
+
+    #[test]
+    fn quitting_saves_workspace_membership_and_selection_before_restoring_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = dir.path().join("tiling-layout.json");
+        let journal = dir.path().join("desk-recovery.json");
+        let first = observed_win(1, "com.example.Editor", "Editor", 20, 50, 300, 300);
+        let second = observed_win(2, "com.example.Editor", "Editor", 320, 50, 300, 300);
+        let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
+            windows: vec![first.clone(), second.clone()],
+            hidden_or_protected: Default::default(),
+            focused: Some(1),
+            raised: Vec::new(),
+            closed: Vec::new(),
+            topology: isolated_topology(),
+            stale: Default::default(),
+            unavailable: Default::default(),
+            permission_lost: false,
+            fresh_snapshot: true,
+            refuse_parking: None,
+            written: Vec::new(),
+        }));
+        let obs = Arc::new(Mutex::new(Observation {
+            displays: isolated_displays(),
+            ..observation()
+        }));
+        let start = || {
+            let manager = isolated_manager(desktop.clone(), obs.clone(), journal.clone());
+            manager.tiler.lock().unwrap().restart =
+                crate::tiling::restart::Restart::open(layout.clone());
+            manager
+        };
+        let old = start();
+        let mut config = rider_config(false);
+        old.tile(&mut config, || Ok(rider_config(false)));
+        old.update(|state| {
+            let screens = crate::tiling::screens(&state.observation.displays);
+            state.desks.assign(2, "2");
+            state
+                .desks
+                .restore_selection(&screens, &[("int".into(), "7".into())].into(), "2");
+            true
+        });
+        old.tile(&mut config, || Ok(rider_config(false)));
+        assert_ne!(frame_in(&desktop, 2), second.frame);
+        old.exit().unwrap();
+        assert_eq!(frame_in(&desktop, 1), first.frame);
+        assert_eq!(frame_in(&desktop, 2), second.frame);
+        assert!(layout.exists());
+
+        let new = start();
+        new.tile(&mut config, || Ok(rider_config(false)));
+        assert!(!layout.exists());
+        let state = new.state.lock().unwrap();
+        let screens = crate::tiling::screens(&state.observation.displays);
+        let view = state.desks.view(&screens);
+        assert_eq!(view.members[&1], "1");
+        assert_eq!(view.members[&2], "2");
+        assert_eq!(view.selected["ext"], "2");
+        assert_eq!(view.selected["int"], "7");
+        assert_eq!(state.desks.focus().0, "2");
     }
 
     fn rider_config(float_rider: bool) -> crate::tiling::TilingConfig {
