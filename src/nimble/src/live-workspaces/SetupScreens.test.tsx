@@ -323,6 +323,22 @@ describe("Spacing", () => {
     expect(firstTile).toHaveAttribute("y", "18");
   });
 
+  it("shows macOS bottom space separately from the configured gap", async () => {
+    const { saves } = backend({
+      tiling: { outer: { bottom: 8 } },
+      status: { displays: [hisense, { ...builtIn, systemBottomInset: 63 }] },
+    });
+    page();
+    await open(/^Spacing/);
+    expect(screen.queryByText(/macOS reserves 63 pt below the usable area/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "Preview display" }), { target: { value: "B-1" } });
+    const preview = screen.getByRole("img", { name: /Built-in with gaps:.*macOS reserves 63 pt at the bottom/ });
+    expect(within(preview).getByText("8 bottom")).toBeVisible();
+    expect(preview.querySelector("svg")).toHaveAttribute("viewBox", "0 0 1512 1008");
+    expect(screen.getByText("Automatically hide and show the Dock")).toBeVisible();
+    expect(saves).toHaveLength(0);
+  });
+
   it("saves a value the stepper changed without leaving the field", async () => {
     const { saves } = backend({ tiling: { outer: { top: 40, bottom: 16, left: 16, right: 16 } } });
     page();

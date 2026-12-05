@@ -22,6 +22,9 @@ export function SpacingPreview({ display, gaps, layout = "tiles", accordion = DE
   const width = work?.width || 1600;
   const height = work?.height || 900;
   const available = work && display?.availableArea;
+  const systemBottomInset = display?.systemBottomInset ?? 0;
+  const showReservations = !!available || systemBottomInset > 0;
+  const displayHeight = height + systemBottomInset;
   const free = available && work
     ? { ...available, x: available.x - work.x, y: available.y - work.y }
     : { x: 0, y: 0, width, height };
@@ -39,12 +42,14 @@ export function SpacingPreview({ display, gaps, layout = "tiles", accordion = DE
   const described = layout === "accordion"
     ? `${display?.name ?? "Display"} with gaps: Accordion, ${accordion} offset, ${top} top, ${bottom} bottom, ${left} left, ${right} right`
     : `${display?.name ?? "Display"} with gaps: ${gaps.horizontal} side by side, ${gaps.vertical} stacked, ${top} top, ${bottom} bottom, ${left} left, ${right} right`;
+  const barDescription = available ? ". Workspace bar space reserved." : "";
+  const systemDescription = systemBottomInset > 0 ? `${available ? " " : ". "}macOS reserves ${systemBottomInset} pt at the bottom.` : "";
   return (
-    <div className="ws-preview" role="img" aria-label={available ? `${described}. Workspace bar space reserved.` : described}>
+    <div className="ws-preview" role="img" aria-label={`${described}${barDescription}${systemDescription}`}>
       {SIDES.map((side) => <span key={side} className={`ws-preview-edge ${side}`}>{edges[side]} {side}</span>)}
-      <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
-        <rect className={available ? "ws-preview-screen reserved" : "ws-preview-screen"} x={0} y={0} width={width} height={height} rx={width / 80} />
-        {available && <rect className="ws-preview-screen" {...free} rx={width / 80} />}
+      <svg viewBox={`0 0 ${width} ${displayHeight}`} aria-hidden="true">
+        <rect className={showReservations ? "ws-preview-screen reserved" : "ws-preview-screen"} x={0} y={0} width={width} height={displayHeight} rx={width / 80} />
+        {showReservations && <rect className="ws-preview-screen" {...free} rx={width / 80} />}
         {layout === "accordion" ? <>
           <rect className="ws-preview-tile back" x={area.x} y={area.y} width={Math.max(0, area.width - offset)} height={area.height} rx={radius} />
           <rect className="ws-preview-tile back" x={area.x + offset} y={area.y} width={Math.max(0, area.width - offset)} height={area.height} rx={radius} />
@@ -111,6 +116,10 @@ export default function SpacingSetup({ snapshot, disabled, save, saveStatus }: S
           </select>
         </div>
         <SpacingPreview display={shown} gaps={gaps} layout={accordion ? "accordion" : "tiles"} accordion={tiling.accordionPadding ?? DEFAULT_ACCORDION} />
+        {!!shown?.systemBottomInset && <p className="ws-muted">
+          macOS reserves {shown.systemBottomInset} pt below the usable area in addition to your bottom gap.
+          If you use a hidden Dock and the gap looks too large, try turning <strong>Automatically hide and show the Dock</strong> off and back on in <strong>System Settings → Desktop &amp; Dock</strong>.
+        </p>}
         <p className="ws-muted">
           {shownRule >= 0 ? `${shown?.name} has its own spacing. ` : "Every display uses the shared spacing. "}
           {accordion
@@ -150,7 +159,7 @@ export default function SpacingSetup({ snapshot, disabled, save, saveStatus }: S
       </section>
       <section className="ws-card" aria-labelledby="ws-per-display-title">
         <h3 id="ws-per-display-title">Each display</h3>
-        <p className="ws-muted">Window gaps start at the edge of the area left by the Workspace bar. Give a display its own gaps if it needs more or less room.</p>
+        <p className="ws-muted">Window gaps start at the edges of the usable display area after the system and the Workspace bar reserve space.</p>
         <ul className="ws-displays">
           {displays.map((display) => {
             const index = ruleFor(rules, display, displays);

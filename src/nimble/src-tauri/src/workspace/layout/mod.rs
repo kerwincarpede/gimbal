@@ -144,7 +144,15 @@ pub(super) struct Display {
     pub(super) primary: bool,
     #[cfg(target_os = "macos")]
     #[serde(skip)]
-    pub(super) app_kit: Option<(usize, bool)>,
+    pub(super) app_kit: Option<AppKitDisplay>,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct AppKitDisplay {
+    pub(super) index: usize,
+    pub(super) built_in: bool,
+    pub(super) system_bottom_inset: i32,
 }
 
 #[derive(Debug, Serialize)]

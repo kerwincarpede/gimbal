@@ -981,9 +981,12 @@ pub(crate) fn manager_observation(app: &AppHandle) -> crate::manager::Observatio
             #[cfg(target_os = "macos")]
             let value = {
                 let mut value = value;
-                if let Some((index, builtin)) = display.app_kit {
-                    value["appKitScreenIndex"] = serde_json::json!(index);
-                    value["builtIn"] = serde_json::json!(builtin);
+                if let Some(native) = display.app_kit {
+                    value["appKitScreenIndex"] = serde_json::json!(native.index);
+                    value["builtIn"] = serde_json::json!(native.built_in);
+                    if native.system_bottom_inset > 0 {
+                        value["systemBottomInset"] = serde_json::json!(native.system_bottom_inset);
+                    }
                 }
                 value
             };

@@ -65,7 +65,7 @@ export interface ManagementStatus {
   loginManagementReason?: string;
   hooks?: Partial<Record<HookName, HookResult>>;
   pendingExclusionReleases?: PendingExclusionRelease[];
-  displays: (WorkspaceDisplay & { builtIn?: boolean; availableArea?: WorkspaceDisplay["workArea"] })[];
+  displays: (WorkspaceDisplay & { builtIn?: boolean; availableArea?: WorkspaceDisplay["workArea"]; systemBottomInset?: number })[];
   workspaces?: WorkspaceState[];
   actionResults?: Record<string, { enter: (ActionResult | null)[]; leave: (ActionResult | null)[] }>;
 }
