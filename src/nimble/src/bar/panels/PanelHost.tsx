@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { barPanelFit, type BarLayout, type BarPanel, type BarPanelId } from "../api";
 import { AiUsagePanel } from "../ai-usage/AiUsagePanel";
 import { BatteryPanel, ClockPanel, VolumePanel } from "../device/DevicePanel";
@@ -50,10 +50,14 @@ const panels: Record<BarPanelId, { title: string; content: (props: ContentProps)
 const keepsFocus = new Set<BarPanelId>(["overview", "volume", "clock", "battery"]);
 
 /** Anchors the registered detail to the control's owning wing, band or rail. */
-export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: ContentProps & {
+export function PanelHost({ panel, displayId, layout, trigger: openedBy, onSwitch }: ContentProps & {
   layout: BarLayout;
   trigger: HTMLButtonElement | null;
 }) {
+  // The reading that opened this panel. The bar points at the next reading
+  // before its panel replaces this one, and this panel must stay where it was
+  // until then, so the next one can glide from it.
+  const [trigger] = useState(openedBy);
   const titleId = useId();
   const element = useRef<HTMLElement>(null);
   const title_ = useRef<HTMLHeadingElement>(null);
@@ -111,6 +115,13 @@ export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: Conte
     if (!fits || !host || !content || typeof ResizeObserver !== "function") return;
     let last = 0;
     const fit = () => {
+      // The window keeps its size until a move or resize has played, so the
+      // panel is not cut off mid-glide.
+      const moving = (typeof host.getAnimations === "function" ? host.getAnimations() : []).filter((animation) => animation.playState === "running" || animation.pending);
+      if (moving.length > 0) {
+        void Promise.allSettled(moving.map((animation) => animation.finished)).then(fit);
+        return;
+      }
       if (content.offsetHeight <= 0) return;
       const style = getComputedStyle(host);
       // One more point, so a fractional layout never leaves a scrollbar.

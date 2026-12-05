@@ -42,3 +42,26 @@ it("reports the content's height so the window fits the panel, once per change",
   await waitFor(() => expect(calls).toContainEqual({ cmd: "bar_panel_fit", payload: { session: 1, height: 301 } }));
   vi.restoreAllMocks();
 });
+
+it("stays where it opened when the bar points at the next reading, so the next panel can glide from it", async () => {
+  mockCommands({ ai_usage: () => usage({ providers: [provider()] }) });
+  const at = (left: number) => {
+    const button = document.createElement("button");
+    button.getBoundingClientRect = () => new DOMRect(left, 0, 40, 32);
+    return button;
+  };
+  const first = at(600);
+  const next = at(800);
+  const view = (trigger: HTMLButtonElement) => (
+    <div className="workspace-bar">
+      <AiUsageReadings>
+        <PanelHost panel={panel} displayId="local" layout="full" trigger={trigger} onSwitch={() => {}} />
+      </AiUsageReadings>
+    </div>
+  );
+  const { rerender } = render(view(first));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.style.getPropertyValue("--panel-start")).toBe("420px");
+  rerender(view(next));
+  expect(dialog.style.getPropertyValue("--panel-start")).toBe("420px");
+});

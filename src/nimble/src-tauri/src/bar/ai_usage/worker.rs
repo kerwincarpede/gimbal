@@ -126,25 +126,37 @@ fn run(app: &AppHandle, shared: &Shared, inbox: &Receiver<Message>) {
 /// The longest a provider check may run before the panel stops waiting for it.
 const CHECK_LIMIT: Duration = Duration::from_secs(45);
 
+/// Waits for a check's answer for at most `limit`. A check that never answers
+/// is reported as timed out, so the schedule can clear it and run again; a
+/// check whose thread vanished without answering is unavailable.
+fn wait_for_check(
+    finished: &Receiver<Result<Reading, Error>>,
+    limit: Duration,
+) -> Result<Reading, Error> {
+    match finished.recv_timeout(limit) {
+        Ok(result) => result,
+        Err(RecvTimeoutError::Timeout) => Err(Error::TimedOut),
+        Err(RecvTimeoutError::Disconnected) => Err(Error::Unavailable),
+    }
+}
+
 fn start_check(shared: &Shared, job: Job) {
     let sender = shared.messages.clone();
     if std::thread::Builder::new()
         .name(format!("bar-ai-{}", job.0.id()))
         .spawn(move || {
-            // A check that panics or hangs must still end, or Refresh would
-            // read "Checking…" for good and the provider would never run again.
-            let (done, finished) = std::sync::mpsc::channel();
+            // A hung check must still end, or Refresh would read "Checking…"
+            // for good. The check runs on its own thread, which is left to
+            // finish by itself after the limit. A panic is not caught: the
+            // release build aborts on panic, so a check must not panic.
+            let (done, finished) = channel();
             let id = job.0;
             let _ = std::thread::Builder::new()
                 .name(format!("bar-ai-{}-check", id.id()))
                 .spawn(move || {
-                    let outcome = std::panic::catch_unwind(|| providers::check(id));
-                    let _ = done.send(outcome);
+                    let _ = done.send(providers::check(id));
                 });
-            let result = match finished.recv_timeout(CHECK_LIMIT) {
-                Ok(Ok(result)) => result,
-                Ok(Err(_)) | Err(_) => Err(Error::Unavailable),
-            };
+            let result = wait_for_check(&finished, CHECK_LIMIT);
             let _ = sender.send(Message::Checked(job, result));
         })
         .is_err()
@@ -222,4 +234,44 @@ pub(super) fn refresh(app: &AppHandle) -> Result<(), String> {
         .messages
         .send(Message::Refresh)
         .map_err(|_| "Could not start the AI usage check.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bar::ai_usage::ProviderId;
+
+    #[test]
+    fn a_check_that_never_answers_times_out_and_frees_its_provider() {
+        // The sender stays alive and silent, as a hung check does.
+        let (_hung, finished) = channel::<Result<Reading, Error>>();
+        let result = wait_for_check(&finished, Duration::from_millis(10));
+        assert!(matches!(result, Err(Error::TimedOut)));
+
+        let mut schedule = Schedule::default();
+        schedule.configure(&[ProviderId::Claude]);
+        let now = Instant::now();
+        let jobs = schedule.start(Trigger::Refresh, true, Duration::from_secs(300), now);
+        assert_eq!(jobs.len(), 1);
+        assert!(schedule.running());
+        // The timed-out result finishes the job, so Refresh stops reading "Checking…".
+        assert!(schedule.finish(jobs[0], now));
+        assert!(!schedule.running());
+    }
+
+    #[test]
+    fn a_check_that_vanishes_is_unavailable_and_an_answer_passes_through() {
+        let (gone, finished) = channel::<Result<Reading, Error>>();
+        drop(gone);
+        assert!(matches!(
+            wait_for_check(&finished, Duration::from_secs(1)),
+            Err(Error::Unavailable)
+        ));
+        let (answer, finished) = channel::<Result<Reading, Error>>();
+        answer.send(Err(Error::SignIn)).unwrap();
+        assert!(matches!(
+            wait_for_check(&finished, Duration::from_secs(1)),
+            Err(Error::SignIn)
+        ));
+    }
 }

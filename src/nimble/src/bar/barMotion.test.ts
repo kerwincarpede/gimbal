@@ -28,8 +28,8 @@ it("moves a panel that replaces another across from the old place, scaled by spe
   expect(movePanelFromLast(next, 1.5, 0)).toBe(true);
   expect(animate).toHaveBeenCalledWith(
     [
-      { transform: "translateX(-300px)", clipPath: "inset(0 0px 0px 0 round var(--panel-r, 16px))" },
-      { transform: "none", clipPath: "inset(0 0 0 0 round var(--panel-r, 16px))" },
+      { transform: "translateX(-300px) scale(1, 1)", transformOrigin: "0 0", clipPath: "inset(0 0px 0px 0 round var(--panel-r, 16px))" },
+      { transform: "none", transformOrigin: "0 0", clipPath: "inset(0 0 0 0 round var(--panel-r, 16px))" },
     ],
     { duration: 360, easing: spring(0) },
   );
@@ -41,9 +41,18 @@ it("also resizes from the old panel's size by revealing the new one", () => {
   rememberPanel(panelAt(100, 300, 200));
   expect(movePanelFromLast(panelAt(100, 400, 320), 1, 0)).toBe(true);
   expect(animate.mock.calls[0][0][0]).toMatchObject({
-    transform: "translateX(0px)",
+    transform: "translateX(0px) scale(1, 1)",
     clipPath: "inset(0 100px 120px 0 round var(--panel-r, 16px))",
   });
+});
+
+it("shrinks into a smaller panel from the old size, where it used to jump", () => {
+  rememberPanel(panelAt(100, 400, 520));
+  expect(movePanelFromLast(panelAt(100, 340, 260), 1, 0)).toBe(true);
+  const [start, end] = animate.mock.calls[0][0];
+  expect(start.transform).toBe(`translateX(0px) scale(${400 / 340}, 2)`);
+  expect(start.clipPath).toBe("inset(0 0px 0px 0 round var(--panel-r, 16px))");
+  expect(end.transform).toBe("none");
 });
 
 it("shrinks the panel into its capsule before closing, and closes at once under Reduce motion", async () => {
